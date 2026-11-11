@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis server: read-only status page (JARVIS_STATUS_BIND, default 127.0.0.1:8787; reach it via Tailscale or an SSH tunnel)
+[Service]
+ExecStart=%h/.local/bin/jarvis-status serve
+Restart=on-failure
+[Install]
+WantedBy=default.target

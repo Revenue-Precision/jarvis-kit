@@ -61,6 +61,20 @@ doctor)
   bad=$((bad+miss))
   left=$(mf template | while read -r dst _; do [ -f "$dst" ] && grep -l '@@[A-Z_]*@@' "$dst"; done)
   [ -z "$left" ] && ok "templates filled in" || { warn "unfilled @@placeholders@@ in: $left (set them in kit.env, then jarvis-kit render)"; bad=$((bad+1)); }
+  if [ "${JARVIS_HEADLESS:-0}" = 1 ]; then   # the server module: no voice, keys or plugins to check
+    info "Server"
+    chk "Claude Code CLI" "command -v claude" "install Claude Code, then log in as the company account: claude (then /login)"
+    chk "Claude is logged in" "[ -s '$HOME/.claude/.credentials.json' ] || [ -n '${ANTHROPIC_API_KEY:-}' ]" "run claude once and /login with the company account"
+    sec=${JARVIS_SECRETS_FILE:-$HOME/.config/jarvis/secrets.env}
+    chk "secrets file is private (600)" "[ \"\$(stat -c %a '$sec' 2>/dev/null)\" = 600 ]" "chmod 600 $sec"
+    chk "notifier writes files only ($JARVIS_NOTIFIER)" "[[ '${JARVIS_NOTIFIER:-}' =~ ^(file|dryrun|none)$ ]]"
+    chk "data dir $JARVIS_DATA_DIR" "[ -d '${JARVIS_DATA_DIR:-$HOME/jarvis-data}' ] && [ -L '$HOME/.local/share/jarvis' ]"
+    chk "git hook that keeps pushes on jarvis/*" "[ -x '$HOME/.config/jarvis/git-hooks/pre-push' ]"
+    chk "headless browser (playwright-mcp)" "command -v '${JARVIS_PLAYWRIGHT_MCP:-playwright-mcp}'" "npm i -g @playwright/mcp && npx playwright install --with-deps chromium"
+    chk "linger on (timers run when nobody is logged in)" "[ \"\$(loginctl show-user \"\$(id -un)\" -p Linger --value 2>/dev/null)\" = yes ] || [ '$NOSYS' = 1 ]" "sudo loginctl enable-linger $(id -un)"
+    ~/.local/bin/jarvis-ctl paused >/dev/null 2>&1 && say_ "  ${c_yel}!${c_off} $(~/.local/bin/jarvis-ctl paused)"
+    say_ "  more: jarvis-server check   (repos, tokens, tools)"
+  else
   info "Voice"
   chk "Kokoro model" "[ -s '$HOME/.local/share/kokoro/kokoro-v1.0.onnx' ] && [ -x '$HOME/.local/share/kokoro/venv/bin/python' ]" "run: jarvis-kit setup-voice"
   chk "voice: $(cat "$HOME/.config/say/voice" 2>/dev/null)" "[ -s '$HOME/.config/say/voice' ]"
@@ -88,6 +102,7 @@ doctor)
     [ -d "$HOME/.config/omarchy/plugins/$p" ] || continue
     chk "$p enabled" "grep -q '\"$p\"' '$HOME/.config/omarchy/shell.json'" "omarchy plugin enable $p"
   done
+  fi
   info "Units"
   if [ "$NOSYS" = 0 ] && command -v systemctl >/dev/null; then
     for m in $MODULES; do for u in $(module_conf "$m" UNITS_ENABLE) $(module_conf "$m" UNITS_OPTIONAL); do
@@ -150,7 +165,8 @@ uninstall)
   # tidy empty folders it created (never ones with your data in them)
   for d in .config/omarchy/plugins/jarviskit.hud .config/omarchy/plugins/jarviskit.panel .config/jarvis/self-idle \
            .config/voice-command/shortcuts.d .local/share/jarvis-wake .local/share/jarvis-gestures .local/share/brief \
-           .config/systemd/user/jarvis-agent-.service.d .config/systemd/user/omarchy-crash-watch.service.d; do
+           .config/systemd/user/jarvis-agent-.service.d .config/systemd/user/omarchy-crash-watch.service.d \
+           .config/jarvis/server/prompts .config/jarvis/server .config/jarvis/git-hooks .local/libexec/jarvis .local/share/jarvis-status; do
     [ -d "$HOME/$d" ] && [ -z "$(ls -A "$HOME/$d")" ] && run rmdir "$HOME/$d"
   done
   if [ "$NOSYS" = 0 ] && [ "$DRY" != 1 ]; then
@@ -164,7 +180,8 @@ uninstall)
     done
     ok "kit removed; backups kept in $KIT_STATE/backups"
   fi
-  say_ "  Your data is untouched: ~/.local/share/jarvis (tasks, jobs, agent notes), your briefs folder, ~/.local/share/kokoro." ;;
+  say_ "  Your data is untouched: ~/.local/share/jarvis (tasks, jobs, agent notes), your briefs folder, ~/.local/share/kokoro."
+  [ -d "$HOME/jarvis-data" ] && say_ "  Server: ~/jarvis-data (memory, reports, queue, logs) and ~/.config/jarvis/secrets.env are kept too." ;;
 
 # ------------------------------------------------------------------------------------------------ setup
 setup-voice)

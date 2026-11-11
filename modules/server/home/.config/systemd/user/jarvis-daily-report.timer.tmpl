@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: daily report per product (*-*-* 07:00:00 @@JARVIS_TZ@@)
+[Timer]
+OnCalendar=*-*-* 07:00:00 @@JARVIS_TZ@@
+Persistent=true
+RandomizedDelaySec=120
+[Install]
+WantedBy=timers.target

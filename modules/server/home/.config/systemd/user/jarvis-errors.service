@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: error-fix pass (new Vercel runtime errors)
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-server job errors
+TimeoutStartSec=3h
+Nice=5

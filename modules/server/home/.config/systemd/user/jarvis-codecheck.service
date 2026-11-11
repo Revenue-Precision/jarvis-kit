@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: nightly code check
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-server job codecheck
+TimeoutStartSec=4h
+Nice=5

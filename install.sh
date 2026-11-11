@@ -5,9 +5,11 @@
 #   ./install.sh --dry-run             show everything it would do, change nothing
 #   ./install.sh --yes --modules core,desktop --name Sam --voice af_heart
 #   ./install.sh --profile alex        the profile-alex preset (exact keys, voice shortcuts, persona, agents)
+#   ./install.sh --profile server      headless team server (Ubuntu 24.04): see docs/server-setup.md
 #
 # Options:
 #   --modules LIST       comma/space list of: core agents work desktop self   (core is always included)
+#                        or just: server   (headless; installs alone, reusing the headless scripts of core/agents/work)
 #   --profile NAME       preset from profiles/NAME (sets values and overrides files; default modules core,agents,work,desktop)
 #   --name NAME          your first name (what Jarvis calls you)
 #   --voice ID           Kokoro voice id (af_heart, af_nicole, af_bella, am_michael, bf_emma, bm_george, ...)
@@ -22,6 +24,7 @@
 #   --overwrite-config   replace existing config files (persona, shortcuts, agents.json, ...) instead of keeping them (backed up)
 #   --setup-voice        also download the Kokoro voice model into a venv (jarvis-kit setup-voice)
 #   --build-apps         also build and install the switcher and swipes apps (desktop; makepkg asks for sudo)
+#   --notifier MODE      where Jarvis's messages go: desktop (laptop default), file (server default), dryrun, none
 #
 # Everything it replaces is backed up under ~/.local/share/jarvis-kit/backups/<time>/ and listed in
 # ~/.local/share/jarvis-kit/manifest, which `jarvis-kit uninstall` uses to remove and restore.
@@ -33,7 +36,7 @@ kitlib() { python3 "$KIT_SRC/lib/kitlib.py" "$@"; }
 VERSION=$(sed -n 's/^## \[\([0-9.]*\)\].*/\1/p' "$KIT_SRC/CHANGELOG.md" 2>/dev/null | head -1)
 
 YES=0; DRY=0; DO_SYSTEMD=1; DO_HYPR=1; DO_PLUGINS=1; OVERWRITE_CONFIG=0; SETUP_VOICE=0; BUILD_APPS=0
-PROFILE=""; ARG_MODULES=""; ARG_NAME=""; ARG_VOICE=""; ARG_VOICE_NAME=""; ARG_WITH=""; BIND_CLASH=""
+PROFILE=""; ARG_MODULES=""; ARG_NAME=""; ARG_VOICE=""; ARG_VOICE_NAME=""; ARG_WITH=""; BIND_CLASH=""; ARG_NOTIFIER=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --modules) ARG_MODULES=$2; shift 2 ;;     --modules=*) ARG_MODULES=${1#*=}; shift ;;
@@ -43,6 +46,7 @@ while [ $# -gt 0 ]; do
     --voice-name) ARG_VOICE_NAME=$2; shift 2 ;; --voice-name=*) ARG_VOICE_NAME=${1#*=}; shift ;;
     --with) ARG_WITH=$2; shift 2 ;;           --with=*) ARG_WITH=${1#*=}; shift ;;
     --bind-clash) BIND_CLASH=$2; shift 2 ;;   --bind-clash=*) BIND_CLASH=${1#*=}; shift ;;
+    --notifier) ARG_NOTIFIER=$2; shift 2 ;;   --notifier=*) ARG_NOTIFIER=${1#*=}; shift ;;
     --yes|-y) YES=1; shift ;;
     --dry-run|-n) DRY=1; shift ;;
     --no-systemd) DO_SYSTEMD=0; shift ;;
@@ -61,6 +65,12 @@ export DRY
 [ -z "$BIND_CLASH" ] && { [ "$YES" = 1 ] && BIND_CLASH=skip || BIND_CLASH=ask; }
 [[ $BIND_CLASH =~ ^(ask|skip|replace|keep)$ ]] || die "--bind-clash must be ask, skip, replace or keep"
 [ -n "$PROFILE" ] && { [ -d "$KIT_SRC/profiles/$PROFILE" ] || die "no profile '$PROFILE' (have: $(ls "$KIT_SRC/profiles" | tr '\n' ' '))"; }
+[ -z "$ARG_NOTIFIER" ] || [[ $ARG_NOTIFIER =~ ^(desktop|file|dryrun|none)$ ]] || die "--notifier must be desktop, file, dryrun or none"
+# a profile may name its modules (profile.env JARVIS_MODULES); the server module is headless and installs on its own
+PROFILE_MODULES=""
+[ -n "$PROFILE" ] && PROFILE_MODULES=$(sed -n 's/^JARVIS_MODULES="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$KIT_SRC/profiles/$PROFILE/profile.env" 2>/dev/null)
+SERVER=0; [[ " $(tr ',' ' ' <<<"${ARG_MODULES:-$PROFILE_MODULES}") " == *" server "* ]] && SERVER=1
+[ "$SERVER" = 1 ] && { DO_HYPR=0; DO_PLUGINS=0; }
 
 # Installing into a HOME that isn't your login home (a test, a container): never touch the live session.
 REAL_HOME=$(getent passwd "$(id -un)" | cut -d: -f6)
@@ -119,26 +129,48 @@ set_default JARVIS_CHROMIUM "$(command -v chromium 2>/dev/null || echo /usr/bin/
 [ -n "$ARG_NAME" ] && CFG[JARVIS_USER_NAME]=$ARG_NAME
 [ -n "$ARG_VOICE" ] && CFG[JARVIS_VOICE]=$ARG_VOICE
 [ -n "$ARG_VOICE_NAME" ] && CFG[JARVIS_VOICE_NAME]=$ARG_VOICE_NAME
+if [ "$SERVER" = 1 ]; then   # headless team server: no voice, no desktop; messages go to files + status.json
+  CFG[JARVIS_HEADLESS]=1
+  set_default JARVIS_NOTIFIER file
+  set_default JARVIS_MAX_AGENTS 3
+  set_default JARVIS_PR_BASE dev
+  set_default JARVIS_PR_ALLOWED_BASES dev
+  set_default JARVIS_TZ "$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)"
+  set_default JARVIS_DATA_DIR '$HOME/jarvis-data'
+  set_default JARVIS_REPORTS_DIR '$HOME/jarvis-data/reports'
+  set_default JARVIS_REPOS_DIR '$HOME/repos'
+  set_default JARVIS_BACKUP_DIR '$HOME/jarvis-backups'
+  set_default JARVIS_STATUS_BIND 127.0.0.1:8787
+  set_default JARVIS_DISPLAY :99
+  CFG[JARVIS_WORK_DIR]='$HOME/repos'
+  pw=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux*/chrome 2>/dev/null | tail -1 || true)
+  [ -n "$pw" ] && [ "${CFG[JARVIS_CHROMIUM]}" = /usr/bin/chromium ] && CFG[JARVIS_CHROMIUM]=$pw
+fi
+[ -n "$ARG_NOTIFIER" ] && CFG[JARVIS_NOTIFIER]=$ARG_NOTIFIER
 
 info "jarvis-kit ${VERSION:-} installer"
 ask v "Your first name (what Jarvis calls you)" "${CFG[JARVIS_USER_NAME]}"; CFG[JARVIS_USER_NAME]=$v
 old_voice=${CFG[JARVIS_VOICE]}
-if [ "$YES" != 1 ] && [ -t 0 ]; then
+if [ "$SERVER" = 1 ]; then :   # no voice on a server
+elif [ "$YES" != 1 ] && [ -t 0 ]; then
   say_ "  Voices (Kokoro): af_heart af_nicole af_bella af_sarah am_michael am_adam bf_emma bf_isabella bm_george bm_lewis"
 fi
-ask v "Voice" "${CFG[JARVIS_VOICE]}"; CFG[JARVIS_VOICE]=$v
-vdefault=${CFG[JARVIS_VOICE]#*_}; vdefault=$(cap "$vdefault")
-# a new voice gets a new name unless one was given
-[ -z "$ARG_VOICE_NAME" ] && [ "${CFG[JARVIS_VOICE]}" != "$old_voice" ] && CFG[JARVIS_VOICE_NAME]=""
-ask v "What the voice is called" "${CFG[JARVIS_VOICE_NAME]:-$vdefault}"; CFG[JARVIS_VOICE_NAME]=$v
+if [ "$SERVER" != 1 ]; then
+  ask v "Voice" "${CFG[JARVIS_VOICE]}"; CFG[JARVIS_VOICE]=$v
+  vdefault=${CFG[JARVIS_VOICE]#*_}; vdefault=$(cap "$vdefault")
+  # a new voice gets a new name unless one was given
+  [ -z "$ARG_VOICE_NAME" ] && [ "${CFG[JARVIS_VOICE]}" != "$old_voice" ] && CFG[JARVIS_VOICE_NAME]=""
+  ask v "What the voice is called" "${CFG[JARVIS_VOICE_NAME]:-$vdefault}"; CFG[JARVIS_VOICE_NAME]=$v
+else CFG[JARVIS_VOICE_NAME]=Jarvis; fi
 
 # ---------------------------------------------------------------- modules
 default_modules="core agents work desktop"
 [ -n "${CFG[JARVIS_MODULES]:-}" ] && [ -z "$PROFILE" ] && default_modules=${CFG[JARVIS_MODULES]}
+[ -n "$PROFILE_MODULES" ] && default_modules=$PROFILE_MODULES
 if [ -z "$ARG_MODULES" ] && [ "$YES" != 1 ] && [ -t 0 ]; then
   say_ ""; say_ "  Modules (core is always installed):"
   for m in $ALL_MODULES; do printf '    %-8s %s\n' "$m" "$(module_conf "$m" DESC)"; done
-  say_ "    (work is Revenue Precision–specific by origin; self is opt-in self-tracking)"
+  say_ "    (work is Revenue Precision–specific by origin; self is opt-in self-tracking; server is headless and installs alone)"
   ask ARG_MODULES "Modules" "$default_modules"
 fi
 MODULES=" core "
@@ -146,6 +178,11 @@ for m in $(tr ',' ' ' <<<"${ARG_MODULES:-$default_modules}"); do
   [[ " $ALL_MODULES " == *" $m "* ]] || die "unknown module: $m (have: $ALL_MODULES)"
   [[ $MODULES == *" $m "* ]] || MODULES="$MODULES$m "
 done
+if [[ $MODULES == *" server "* ]]; then
+  for m in desktop self; do [[ $MODULES == *" $m "* ]] && die "the server module is headless: it can't be combined with $m"; done
+  [ "$SERVER" = 1 ] || die "server must be chosen up front (--modules server or --profile server)"
+  MODULES=" server "   # core/agents/work aren't installed whole: server borrows their headless scripts (module.conf BORROW)
+fi
 MODULES=$(xargs <<<"$MODULES"); CFG[JARVIS_MODULES]=$MODULES
 [ -n "$PROFILE" ] && CFG[JARVIS_PROFILE]=$PROFILE
 info "Modules: $MODULES${PROFILE:+ (profile: $PROFILE)}"
@@ -169,7 +206,7 @@ for m in $MODULES; do
 done
 if [ ${#missing[@]} -gt 0 ]; then warn "missing: ${missing[*]}"; else ok "all required commands found"; fi
 [ ${#optmissing[@]} -gt 0 ] && warn "optional, missing: ${optmissing[*]}"
-[ -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] || warn "no Kokoro voice model yet: run 'jarvis-kit setup-voice' (or install with --setup-voice)"
+[ "$SERVER" = 1 ] || [ -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] || warn "no Kokoro voice model yet: run 'jarvis-kit setup-voice' (or install with --setup-voice)"
 if [ ${#missing[@]} -gt 0 ] && [ "$DRY" != 1 ]; then
   yesno "Some required commands are missing (Jarvis features using them won't work). Continue anyway?" y || exit 1
 fi
@@ -187,6 +224,10 @@ for m in $MODULES; do
         jarvis-crashfix.service) q='Crash fixer (Claude diagnoses and fixes crashes; replaces Omarchy crash toasts)' ;;
         jarvis-autopilot.timer) q='Autopilot (hands backlog items to agents every 10 min)' ;;
         jarvis-report-fixer.timer) q='Daily-report fixer at 09:00 (configure JARVIS_FIXER_* first)' ;;
+        jarvis-spare.timer) q='Spare-capacity offers in the Hub (needs the Hub MCP; hub.enabled in server.json)' ;;
+        jarvis-issues.timer) q='GitHub issues labelled jarvis → tasks (github_issues in server.json)' ;;
+        jarvis-display.service|jarvis-novnc.service) q="$u: virtual display + noVNC to watch the agents' browser (apt: xvfb x11vnc novnc websockify)" ;;
+        jarvis-night.timer) q='Night shift (jtask --for claude) at 02:00' ;;
         *) q=$u ;;
       esac
       yesno "Enable: $q?" n && OPT_UNITS+=("$u")
@@ -222,6 +263,13 @@ for m in $ALL_MODULES; do
     PROVIDED[$t]=1
     has_module "$m" && SRC_OF[$t]=$f
   done < <(find "$KIT_SRC/modules/$m/home" -type f -print0)
+done
+# a module may install single files from another module (server: the headless scripts of core/agents/work)
+for m in $MODULES; do
+  for b in $(module_conf "$m" BORROW); do
+    f=$KIT_SRC/modules/${b%%:*}/home/${b#*:}; [ -f "$f" ] || die "$m borrows a missing file: $b"
+    t=${b#*:}; SRC_OF[${t%.tmpl}]=$f
+  done
 done
 if [ -n "$PROFILE" ] && [ -d "$KIT_SRC/profiles/$PROFILE/home" ]; then
   while IFS= read -r -d '' f; do
@@ -269,6 +317,27 @@ elif [ "$KIT_SRC" != "$KIT_STATE/kit" ]; then
   grep -qxF "file $HOME/.local/bin/jarvis-kit" "$MANIFEST" || manifest_add file "$HOME/.local/bin/jarvis-kit"
   grep -qxF "dir $KIT_STATE/kit" "$MANIFEST" || manifest_add dir "$KIT_STATE/kit"
   ok "jarvis-kit → $KIT_STATE/kit"
+fi
+
+# ---------------------------------------------------------------- server: data dir, secrets file
+if [ "$SERVER" = 1 ]; then
+  info "Server data and secrets"
+  DD=$(kitlib env-get "$KIT_ENV" JARVIS_DATA_DIR 2>/dev/null); DD=${DD:-$HOME/jarvis-data}
+  [ "$DRY" = 1 ] && DD=${CFG[JARVIS_DATA_DIR]//\$HOME/$HOME}
+  # everything Jarvis remembers (agent notes, sessions' data, queue, reports, logs) lives under one dir: easy to back up
+  for pair in "share:.local/share/jarvis" "state:.local/state/jarvis"; do
+    sub=${pair%%:*}; lnk=$HOME/${pair#*:}
+    if [ -L "$lnk" ]; then ok "~/${pair#*:} → $(readlink "$lnk")"
+    elif [ -e "$lnk" ]; then warn "~/${pair#*:} already exists as a folder: left as is (move it into $DD/$sub and link it to keep one data dir)"
+    elif [ "$DRY" = 1 ]; then say_ "  [dry-run] mkdir $DD/$sub and link ~/${pair#*:} to it"
+    else mkdir -p "$DD/$sub" "$(dirname "$lnk")"; ln -s "$DD/$sub" "$lnk"; manifest_add file "$lnk"; ok "~/${pair#*:} → $DD/$sub"; fi
+  done
+  [ "$DRY" = 1 ] || { mkdir -p "$DD/reports"; chmod 700 "$DD"; }
+  SEC=$HOME/.config/jarvis/secrets.env
+  if [ -e "$SEC" ]; then
+    if [ "$(stat -c %a "$SEC")" != 600 ]; then run chmod 600 "$SEC"; warn "secrets.env was not mode 600: fixed"; else ok "secrets.env exists (mode 600; not shown)"; fi
+  elif [ "$DRY" = 1 ]; then say_ "  [dry-run] create $SEC (mode 600) from secrets.env.example"
+  else (umask 077; cp "$HOME/.config/jarvis/secrets.env.example" "$SEC"); chmod 600 "$SEC"; ok "created $SEC (mode 600): fill it in, it's never shown or backed up"; fi
 fi
 
 # ---------------------------------------------------------------- keybindings
@@ -349,6 +418,9 @@ if [[ " ${OPT_UNITS[*]} " == *" jarvis-crashfix.service "* ]]; then   # Jarvis f
   else mkdir -p "$(dirname "$d")"; backup_file "$d"; cp "$KIT_SRC/modules/core/extras/omarchy-crash-watch-jarvis.conf" "$d"; grep -qxF "file $d" "$MANIFEST" || manifest_add file "$d"; fi
 fi
 info "Systemd user units"
+if [ "$SERVER" = 1 ] && [ "$DO_SYSTEMD" = 1 ] && [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
+  warn "linger is off: the timers stop when you log out. Run once: sudo loginctl enable-linger $(id -un)"
+fi
 if [ "$DO_SYSTEMD" = 1 ]; then
   run systemctl --user daemon-reload
   for u in "${UNITS[@]}"; do
@@ -369,7 +441,13 @@ fi
 
 say_ ""
 if [ "$DRY" = 1 ]; then info "Dry run finished: nothing was changed."; else info "Done. Backups and the manifest are in ~/.local/share/jarvis-kit."; fi
-if [ "$DRY" != 1 ]; then
+if [ "$DRY" != 1 ] && [ "$SERVER" = 1 ]; then
+  say_ "  Next: fill in ~/.config/jarvis/secrets.env, then:"
+  say_ "        jarvis-kit doctor            check everything is in place"
+  say_ "        jarvis-server check          config, secrets (never shown), tools"
+  say_ "        jarvis-server repos sync && jarvis-server seed"
+  say_ "        jarvis-status                what it's doing (docs/server-setup.md has the first-run smoke test)"
+elif [ "$DRY" != 1 ]; then
   say_ "  Next: jarvis-kit doctor        check everything is in place"
   if [ ! -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ]; then say_ "        jarvis-kit setup-voice   download the voice (Kokoro, local)"; fi
   if has_module desktop && ! command -v switcher >/dev/null; then say_ "        ./install.sh --build-apps   build and install switcher + swipes"; fi

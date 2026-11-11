@@ -1,0 +1,11 @@
+{
+  "_doc": "Products this server works on. Order = priority. See docs/server-setup.md (Add a repo) for every field.",
+  "org": "@@JARVIS_GITHUB_ORG@@",
+  "base": "dev",
+  "github_issues": false,
+  "issue_label": "jarvis",
+  "hub": {"enabled": false, "server_name": "hub", "offer_to": "@@JARVIS_USER_NAME@@", "max_offers_per_day": 1, "candidates": 3,
+          "tools": {"read_board": "read_board", "post_message": "post_message", "read_replies": "read_replies"}},
+  "defaults": {"jobs": ["errors", "codecheck", "report", "queue", "automerge"], "max_next_tasks": 2},
+  "agents": {}
+}

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # tests/run.sh — dry run, then real installs into throwaway HOMEs (never your own): core only, then everything with
-# profile-alex. Checks templates are filled, no /home/<you> path or secret is left, doctor runs, uninstall restores.
+# profile-alex, then the headless server profile (tests/server.sh). Checks templates are filled, no /home/<you> path or
+# secret is left, doctor runs, uninstall restores, and the server's guardrails actually hold.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 KIT=$PWD; ME_HOME=$HOME; pass=0; failn=0
@@ -78,6 +79,9 @@ check "python scripts compile" "for f in jtask jarvis-backlog jarvis-autopilot j
 check "bash scripts parse" "for f in \$(grep -lE '^#!.*bash' '$H3'/.local/bin/*); do bash -n \"\$f\" || exit 1; done"
 check "jarvis-backlog reads backlog.json" "HOME='$H3' python3 '$H3/.local/bin/jarvis-backlog' list --json | grep -qx '\\[\\]'"
 check "report fixer exits quietly when its repo is missing" "HOME='$H3' '$H3/.local/bin/jarvis-report-fixer' 2>&1 | grep -q \"isn't configured\""
+
+echo "== 5. --profile server into a throwaway HOME (headless; notifier dry-run; fake claude/gh, local git remote)"
+. "$KIT/tests/server.sh"
 
 echo
 echo "logs: $T"

@@ -12,6 +12,8 @@
 # never buys, sends, or deletes user data. Report: ~/.local/share/jarvis/jobs/<id>/result.md
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
+SUDO_RULE="The only sudo allowed is installing a missing package: sudo pacman -S --needed --noconfirm <pkg> (never -Syu, never remove packages)."
+[ "${JARVIS_HEADLESS:-0}" = 1 ] && SUDO_RULE="This is a headless server: never use sudo or install system packages."
 ME=${JARVIS_USER_NAME:-the user}; VN=${JARVIS_VOICE_NAME:-Jarvis}; WORKCTX=${JARVIS_WORK_CONTEXT:-$HOME/Work/JARVIS-WORK.md}
 JOBS=~/.local/share/jarvis/jobs; mkdir -p "$JOBS"
 CWD=""; IMG=""; QUIET=0; WAIT=0; SOURCE="manual"; ADD=(); EXTRA=()
@@ -50,7 +52,7 @@ EOF
   [[ -n "$IMG" ]] && echo "A screenshot of what $ME was looking at is at $J/screen.png. Read it first."
   [[ -n "$BRANCH" ]] && echo "This is a separate git worktree of $REPO on a fresh branch '$BRANCH', based on the last commit ($ME may have uncommitted work in the main checkout; do not touch $REPO itself). Make the change, build and run the tests (bin/build, bin/test, make, npm test etc.), and COMMIT on this branch. Never push, merge, deploy, or switch branches."
   cat <<EOF
-Rules: never send emails or messages, never buy anything, never delete user data, never deploy. The only sudo allowed is installing a missing package: sudo pacman -S --needed --noconfirm <pkg> (never -Syu, never remove packages). If the real fix needs something you are not allowed to do (sudo, a package install, a purchase, a decision), do everything up to that point and say exactly what $ME needs to do.
+Rules: never send emails or messages, never buy anything, never delete user data, never deploy. $SUDO_RULE If the real fix needs something you are not allowed to do (sudo, a package install, a purchase, a decision), do everything up to that point and say exactly what $ME needs to do.
 Finish with a report in exactly this shape:
 SPOKEN: <one or two sentences for $VN to say aloud: the outcome, in persona>
 ---
@@ -83,8 +85,7 @@ DIRS=(); for d in "${ADD[@]}"; do DIRS+=(--add-dir "$d"); done
   status=done; [[ $rc -eq 0 ]] || status=failed
   jq --arg s "$status" --arg sp "$spoken" '.status=$s | .spoken=$sp | .finished=(now|todate)' "$J/job.json" > "$J/job.tmp" && mv "$J/job.tmp" "$J/job.json"
   if [[ $QUIET -eq 0 ]]; then
-    a=$(notify-send -a Jarvis -t 60000 -A open="Open report" "🤖 ${TASK:0:60}" "$spoken") && [[ "$a" == open ]] && omarchy launch editor "$J/result.md" &
-    [[ -e ~/.config/say/muted ]] || flock ~/.config/say/.lock ~/.local/bin/say "$spoken"
+    ~/.local/bin/jarvis-notify --title "🤖 ${TASK:0:60}" --level "$([[ $status == done ]] && echo ok || echo error)" --file "$J/result.md" --action editor --timeout 60000 --speak --source "do:$SOURCE" "$spoken"
   fi
 ) > /dev/null 2>&1 &
 JOBPID=$!

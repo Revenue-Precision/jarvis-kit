@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: daily report per product
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-server job report
+TimeoutStartSec=1h
+Nice=5

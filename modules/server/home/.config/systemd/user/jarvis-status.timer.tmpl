@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: status.json refresh (*-*-* *:00/5:00)
+[Timer]
+OnCalendar=*-*-* *:00/5:00
+Persistent=true
+AccuracySec=30s
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# jarvis-display — optional: a virtual screen so a human can WATCH the agents' browser (it stays headless otherwise).
+#   jarvis-display run       (jarvis-display.service) Xvfb on $JARVIS_DISPLAY (default :99) + x11vnc, view-only, localhost only
+#   jarvis-display novnc     (jarvis-novnc.service) noVNC web viewer on 127.0.0.1:${JARVIS_NOVNC_PORT:-6080}
+#   jarvis-display status    is it on, and how to reach it
+# While the display is up, agent runs use ~/.config/jarvis/mcp-browser-display.json (a headed Chromium on that display)
+# instead of the headless one. Nothing here listens on a public address: publish the viewer with `tailscale serve` (see
+# docs/server-setup.md) or an SSH tunnel. VNC needs a password file: x11vnc -storepasswd ~/.config/jarvis/vnc.passwd
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
+DISP=${JARVIS_DISPLAY:-:99}; N=${DISP#:}; PORT=${JARVIS_NOVNC_PORT:-6080}; VNCPORT=$((5900 + N))
+PW=$HOME/.config/jarvis/vnc.passwd
+case "${1:-status}" in
+run)
+  command -v Xvfb >/dev/null && command -v x11vnc >/dev/null || { echo "install: sudo apt install xvfb x11vnc" >&2; exit 1; }
+  [ -s "$PW" ] || { echo "no VNC password: x11vnc -storepasswd $PW && chmod 600 $PW" >&2; exit 1; }
+  Xvfb "$DISP" -screen 0 1440x900x24 -nolisten tcp &
+  xpid=$!; trap 'kill $xpid 2>/dev/null' EXIT
+  for _ in $(seq 50); do [ -e "/tmp/.X11-unix/X$N" ] && break; sleep 0.1; done
+  view=-viewonly; [ "${JARVIS_VNC_CONTROL:-0}" = 1 ] && view=""
+  ~/.local/bin/jarvis-log display "on $DISP (vnc ${view:-with control})"
+  x11vnc -display "$DISP" -rfbport "$VNCPORT" -localhost -rfbauth "$PW" -forever -shared $view -quiet ;;
+novnc)
+  web=$(ls -d /usr/share/novnc 2>/dev/null || true)
+  command -v websockify >/dev/null && [ -n "$web" ] || { echo "install: sudo apt install novnc websockify" >&2; exit 1; }
+  exec websockify --web "$web" "127.0.0.1:$PORT" "127.0.0.1:$VNCPORT" ;;
+status)
+  if [ -e "/tmp/.X11-unix/X$N" ]; then
+    echo "display $DISP is up; agents' browser is headed on it."
+    echo "watch it: http://127.0.0.1:$PORT/vnc.html  (from your laptop: tailscale serve, or ssh -L $PORT:127.0.0.1:$PORT <server>)"
+  else echo "display off: agents' browser is headless. Turn on: systemctl --user start jarvis-display jarvis-novnc"; fi ;;
+*) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

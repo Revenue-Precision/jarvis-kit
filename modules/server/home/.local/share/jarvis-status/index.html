@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis server</title>
+<style>
+  :root { --bg:#fbfbfa; --fg:#1d1d1b; --mut:#6b6b66; --line:#e4e3df; --ok:#2f7d4f; --warn:#a66a00; --bad:#b3261e; --card:#fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --fg:#ecebe7; --mut:#9a9a94; --line:#2c2c2a; --ok:#6cc08b; --warn:#e0a83a; --bad:#f08a80; --card:#1e1e1c; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui, sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:20px 16px 40px; }
+  h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:15px; margin:24px 0 8px; }
+  .mut { color:var(--mut); } .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  .pill { display:inline-block; padding:2px 10px; border-radius:99px; border:1px solid var(--line); font-weight:600; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-weight:600; color:var(--mut); font-size:12px; }
+  .wrap { overflow-x:auto; }
+  a { color:inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Jarvis server <span id="state" class="pill">…</span></h1>
+  <div class="mut" id="sub">loading…</div>
+  <h2>Products</h2><div class="wrap"><table id="agents"></table></div>
+  <h2>Recent runs</h2><div class="wrap"><table id="runs"></table></div>
+  <h2>Open Jarvis PRs</h2><div class="wrap"><table id="prs"></table></div>
+  <h2>Waiting for a human</h2><div class="wrap"><table id="human"></table></div>
+  <h2>Schedules</h2><div class="wrap"><table id="timers"></table></div>
+  <p class="mut">Read-only. Refreshes every 30 s. JSON: <a href="status.json">status.json</a></p>
+</main>
+<script>
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const cls = s => /done|ok|fetched|merged/.test(s) ? "ok" : /fail|error/.test(s) ? "bad" : /skip|wait|paused|limit/.test(s) ? "warn" : "";
+function table(id, head, rows) {
+  document.getElementById(id).innerHTML = "<tr>" + head.map(h => `<th>${h}</th>`).join("") + "</tr>" +
+    (rows.length ? rows.map(r => "<tr>" + r.map(c => `<td>${c}</td>`).join("") + "</tr>").join("") : `<tr><td colspan="${head.length}" class="mut">nothing</td></tr>`);
+}
+async function load() {
+  const s = await (await fetch("status.json", {cache: "no-store"})).json();
+  const st = document.getElementById("state"); st.textContent = s.state; st.className = "pill " + cls(s.state);
+  const u = s.usage_today;
+  document.getElementById("sub").textContent = `${s.host} · ${s.generated} · agents ${s.agents_running.now.length}/${s.agents_running.max} · ` +
+    `${u.calls} Claude calls today` + (s.usage_limit ? ` · usage limit until ${s.usage_limit.until}` : "") + (s.paused ? ` · paused: ${s.paused.reason}` : "");
+  table("agents", ["Product", "Repo", "Queue", "Last runs"], Object.entries(s.agents).map(([n, a]) => [
+    `<b>${esc(a.title)}</b>${a.enabled ? "" : ' <span class="mut">(off)</span>'}`, esc(a.repo), a.queue.queued,
+    Object.entries(a.last).map(([k, v]) => `${esc(k)}: <span class="${cls(v.status)}">${esc(v.status)}</span> <span class="mut">${esc((v.ts||"").slice(5,16))}</span>`).join("<br>")]));
+  table("runs", ["When", "Product", "Job", "Status", "Summary"], s.recent_runs.map(r => [esc((r.ts||"").slice(5,16)), esc(r.agent), esc(r.kind),
+    `<span class="${cls(r.status)}">${esc(r.status)}</span>`, esc(r.summary)]));
+  table("prs", ["Product", "PR", "Job", "Opened", "Auto-merge"], s.jarvis_prs_open.map(p => [esc(p.agent), `<a href="${esc(p.pr)}">${esc(p.pr)}</a>`, esc(p.kind), esc(p.at), esc((p.automerge_why||[]).join("; ") || "-")]));
+  table("human", ["What", "Product", "Since", "Details"], [
+    ...s.proposals_pending.map(p => ["Proposed data change", esc(p.agent), esc(p.created), esc(p.report)]),
+    ...s.hub_offers.map(o => ["Hub offer (no answer yet)", esc(o.agent), esc(o.at), esc(o.item)])]);
+  table("timers", ["Unit", "Next", "Last"], s.timers.map(t => [esc(t.unit), esc(t.next), esc(t.last)]));
+}
+load(); setInterval(load, 30000);
+</script>
+</body>
+</html>

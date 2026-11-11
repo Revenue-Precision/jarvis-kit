@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis server: optional virtual display for the agents' browser (Xvfb + view-only VNC on localhost)
+[Service]
+ExecStart=%h/.local/bin/jarvis-display run
+Restart=on-failure
+[Install]
+WantedBy=default.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: nightly SEO pass per site (*-*-* 01:30:00 @@JARVIS_TZ@@)
+[Timer]
+OnCalendar=*-*-* 01:30:00 @@JARVIS_TZ@@
+Persistent=true
+RandomizedDelaySec=120
+[Install]
+WantedBy=timers.target

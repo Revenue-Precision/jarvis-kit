@@ -1,0 +1,41 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(~/.config/jarvis/secrets.env)",
+      "Read(~/.config/jarvis/secrets/**)",
+      "Read(~/.config/gh/**)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.ssh/**)",
+      "Read(~/.netrc)",
+      "Read(~/.git-credentials)",
+      "Edit(~/.config/**)",
+      "Edit(~/.local/bin/**)",
+      "Edit(~/.local/libexec/**)",
+      "Edit(~/.ssh/**)",
+      "Bash(git push:*)",
+      "Bash(git remote:*)",
+      "Bash(git config:*)",
+      "Bash(git -c:*)",
+      "Bash(gh:*)",
+      "Bash(vercel:*)",
+      "Bash(npx vercel:*)",
+      "Bash(supabase:*)",
+      "Bash(npx supabase:*)",
+      "Bash(env:*)",
+      "Bash(printenv:*)",
+      "Bash(set:*)",
+      "Bash(export:*)",
+      "Bash(sudo:*)",
+      "Bash(su:*)",
+      "Bash(curl:*)",
+      "Bash(wget:*)",
+      "Bash(ssh:*)",
+      "Bash(scp:*)",
+      "Bash(systemctl:*)",
+      "Bash(crontab:*)",
+      "Bash(docker:*)",
+      "Bash(jarvis-ctl:*)",
+      "Bash(cat ~/.config/jarvis/secrets.env:*)"
+    ]
+  }
+}

@@ -3,9 +3,63 @@
 # Prints the plain-text result (like `claude -p` does), keeps the exit code, and appends one line to
 # ~/.local/state/jarvis/usage.jsonl: {ts, feature, model, in, out, cache_read, cache_write, cost, ms, ok}
 # "cost" is the API-equivalent price Claude reports; on a subscription nothing is billed per call.
+#
+# Guards (the one place every Jarvis Claude call passes through, so they are enforced, not just prompted):
+#   - Pause switch: while ~/.local/state/jarvis/paused exists (jarvis-ctl pause), refuse with exit 75.
+#   - Usage limit: when Claude answers with a usage/rate-limit error, write ~/.local/state/jarvis/limited
+#     ({until, reason}); every call refuses (exit 75) until the reset time, then carries on by itself.
+#   - Concurrency: with JARVIS_MAX_AGENTS=N in kit.env (the server uses 3), at most N Claude runs at once; the rest
+#     wait for a free slot (up to JARVIS_SLOT_WAIT_MIN minutes, default 180). Unset on laptops = no limit.
+# Exit 75 means "not now" (paused / limited / no slot): callers treat it as skipped, not failed.
 feature=${1:-misc}; shift
-U=~/.local/state/jarvis/usage.jsonl; mkdir -p "${U%/*}"
-out=$(claude "$@" --output-format json); rc=$?
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
+S=~/.local/state/jarvis; U=$S/usage.jsonl; mkdir -p "$S"
+refuse() { printf '{"ts":%s,"feature":"%s","ok":false,"skipped":"%s"}\n' "$(date +%s)" "$feature" "$1" >> "$U"
+           ~/.local/bin/jarvis-log claude-skipped "$feature: $1" 2>/dev/null; echo "jarvis-claude: $1" >&2; exit 75; }
+
+[ -e "$S/paused" ] && [ -z "${JARVIS_IGNORE_PAUSE:-}" ] && refuse "paused (jarvis-ctl resume)"
+if [ -s "$S/limited" ]; then
+  until_=$(jq -r '.until // 0' "$S/limited" 2>/dev/null || echo 0)
+  if [ "${until_:-0}" -gt "$(date +%s)" ]; then refuse "usage limit until $(date -d "@$until_" '+%F %H:%M')"
+  else mv -f "$S/limited" "$S/limited.last"; ~/.local/bin/jarvis-log usage-limit-cleared "$feature" 2>/dev/null; fi
+fi
+
+# concurrency slots: hold an flock on one of N slot files for as long as claude runs (the child doesn't inherit it)
+slotfd=""
+if [[ ${JARVIS_MAX_AGENTS:-} =~ ^[1-9][0-9]*$ ]]; then
+  mkdir -p "$S/slots"; deadline=$(( $(date +%s) + ${JARVIS_SLOT_WAIT_MIN:-180} * 60 ))
+  while :; do
+    for i in $(seq 1 "$JARVIS_MAX_AGENTS"); do
+      exec {fd}>>"$S/slots/$i"
+      if flock -n "$fd"; then slotfd=$fd; printf '{"feature":"%s","pid":%s,"since":%s}\n' "$feature" "$$" "$(date +%s)" > "$S/slots/$i.info"; slot=$i; break 2; fi
+      exec {fd}>&-
+    done
+    [ "$(date +%s)" -ge "$deadline" ] && refuse "no free agent slot (JARVIS_MAX_AGENTS=$JARVIS_MAX_AGENTS)"
+    sleep 15
+  done
+  trap 'rm -f "$S/slots/$slot.info"' EXIT
+fi
+
+if [ -n "$slotfd" ]; then out=$(claude "$@" --output-format json {slotfd}>&-); rc=$?
+else out=$(claude "$@" --output-format json); rc=$?; fi
+
+# usage / rate limit → pause every Jarvis Claude call until the reset time
+limit_text=$(jq -r 'select(.is_error == true or .subtype != "success") | (.result // .error // "" | tostring)' <<<"$out" 2>/dev/null)
+[ -z "$limit_text" ] && ! jq -e . >/dev/null 2>&1 <<<"$out" && limit_text=$out
+if grep -qiE 'usage limit|rate[ _-]?limit|limit reached|hit your limit|too many requests' <<<"$limit_text"; then
+  hit_limit=1; now=$(date +%s); until_=""
+  ep=$(grep -oE '\|[0-9]{10}' <<<"$limit_text" | head -1 | tr -d '|')                       # "...limit reached|1767000000"
+  [ -n "$ep" ] && until_=$ep
+  if [ -z "$until_" ]; then                                                                   # "... resets 3pm (Europe/Lisbon)" / "resets at 15:00"
+    rs=$(grep -oiE 'resets?( at)? [0-9]{1,2}(:[0-9]{2})? ?(am|pm)?' <<<"$limit_text" | head -1 | sed -E 's/resets?( at)? //I')
+    if [ -n "$rs" ] && t=$(date -d "$rs" +%s 2>/dev/null); then [ "$t" -le "$now" ] && t=$((t + 86400)); until_=$t; fi
+  fi
+  [ -n "$until_" ] || until_=$(( now + ${JARVIS_LIMIT_BACKOFF_MIN:-60} * 60 ))
+  until_=$(( until_ + 120 ))   # a little slack after the reset
+  jq -cn --argjson u "$until_" --arg r "${limit_text:0:300}" --arg f "$feature" '{until:$u, reason:$r, feature:$f, at:(now|todate)}' > "$S/limited"
+  ~/.local/bin/jarvis-log usage-limit "$feature: paused until $(date -d "@$until_" '+%F %H:%M')" 2>/dev/null
+fi
+
 if jq -e . >/dev/null 2>&1 <<<"$out"; then
   jq -c --arg f "$feature" --argjson ts "$(date +%s)" --argjson rc "$rc" '{ts:$ts, feature:$f,
       model: ((.modelUsage // {}) | keys | join(",")),
@@ -17,4 +71,5 @@ else
   printf '{"ts":%s,"feature":"%s","ok":false}\n' "$(date +%s)" "$feature" >> "$U"
   printf '%s\n' "$out"
 fi
+[ -n "${hit_limit:-}" ] && exit 75
 exit $rc

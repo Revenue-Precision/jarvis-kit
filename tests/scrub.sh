@@ -48,6 +48,7 @@ SOFT='\bAlex\b|\bgrafto\b|Grafto|\bLowk\b|\bFil\b|Thomas\b|Revenue[- ]Precision|
 allowed() {   # path → 0 if personal data is intentional there
   case $1 in
     profiles/alex/*) return 0 ;;                                   # the profile-alex preset
+    profiles/server/*) return 0 ;;                                 # the RP team-server preset (company repos, no secrets)
     README.md|CHANGELOG.md|docs/*) return 0 ;;                     # say where it came from / what's RP-specific
     modules/desktop/apps/*/LICENSE) return 0 ;;                    # copyright line of Alex's own apps
     tests/scrub.sh) return 0 ;;                                    # the names it looks for

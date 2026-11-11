@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: spare capacity: offers in the Hub
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-server job spare
+TimeoutStartSec=30min
+Nice=5

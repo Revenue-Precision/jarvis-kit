@@ -1,5 +1,14 @@
 #!/usr/bin/env bash
-# jarvis-log <event> [detail] — count something Jarvis did that didn't need Claude (for jarvis-stats).
-#   events: voice-fast, typed, gesture, focus, reply-sent, discord-read, crash-fixed, usb-fixed, …
-L=~/.local/state/jarvis/events.tsv; mkdir -p "${L%/*}"
-d="${2:-}"; printf '%s\t%s\t%s\n' "$(date +%s)" "${1:-event}" "${d//$'\t'/ }" >> "$L"
+# jarvis-log <event> [detail] — record something Jarvis did.
+#   events.tsv  (for jarvis-stats): voice-fast, typed, gesture, focus, reply-sent, discord-read, crash-fixed, usb-fixed, …
+#   audit.jsonl (every action, with anything key-shaped redacted): {ts, event, detail, unit}
+D=~/.local/state/jarvis; mkdir -p "$D"
+d="${2:-}"; d=${d//$'\t'/ }; d=${d//$'\n'/ }
+# never write a secret into a log: key-shaped strings, bearer tokens, URLs with credentials, webhook URLs
+d=$(sed -E -e 's/(sk-ant-|sk_|ghp_|gho_|ghs_|github_pat_|xox[abposr]-|AIza|eyJ)[A-Za-z0-9_.-]{8,}/[redacted]/g' \
+          -e 's#(Bearer|Bot|token|password|apikey|api_key)([=: ]+)[^ ]+#\1\2[redacted]#Ig' \
+          -e 's#([a-z]+://)[^/ :@]+:[^/ @]+@#\1[redacted]@#g' <<<"$d")
+printf '%s\t%s\t%s\n' "$(date +%s)" "${1:-event}" "$d" >> "$D/events.tsv"
+if command -v jq >/dev/null; then
+  jq -cn --arg e "${1:-event}" --arg d "$d" --arg u "${INVOCATION_ID:+${JARVIS_UNIT:-systemd}}" '{ts:(now|todate), event:$e, detail:$d} + (if $u != "" then {unit:$u} else {} end)' >> "$D/audit.jsonl"
+fi

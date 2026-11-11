@@ -1,0 +1,1153 @@
+#!/usr/bin/env python3
+"""jarvis-server — the headless team Jarvis: scheduled passes per product repo, PR-only, files + status JSON out.
+
+  jarvis-server check                       config, secrets file, tools (never prints a secret)
+  jarvis-server repos [sync]                list / clone + fetch the repos in server.json and register their agents
+  jarvis-server seed [AGENT...]             create each agent's long-lived Claude session (orientation, read-only)
+  jarvis-server job KIND [AGENT...] [--dry-run]
+        KIND: errors     new Vercel runtime errors → reproduce → fix branches (hourly; skips if nothing new)
+              seo        Search Console + live site → SEO improvements (nightly, sites only)
+              codecheck  typecheck/lint/tests/build + advisories → fix branches + findings (nightly)
+              report     daily report per product → reports dir (JSON + Markdown) + tomorrow's tasks (07:00)
+              queue      run the tasks the daily report planned (the feedback loop)
+              spare      queue empty and not usage-limited: offer to take something off a human's plate via the Hub
+                         (MCP), and pick up offers a human accepted. Off until "hub" is enabled in server.json.
+              automerge  open Jarvis PRs that match an enabled "super safe" rule in automerge.json and pass every
+                         check (and the reviewer hook, if on) are merged into dev. OFF by default. Never main.
+              issues     optional: GitHub issues labelled "jarvis" → task, result commented on the issue
+  jarvis-server task AGENT "TASK" [--dry-run]   one ad-hoc task (from an SSH session)
+  jarvis-server publish AGENT [--dry-run]       push the agent's committed jarvis/AGENT-* branches, open PRs into dev
+  jarvis-server proposals                   proposed production data changes waiting for a human
+  jarvis-server fetch vercel|gsc|github AGENT   show what a job would feed the agent (debug)
+  jarvis-server backup [DEST_DIR]           tar.gz of the data dir (memory, reports, queue, logs, Claude sessions); no secrets
+
+Config: ~/.config/jarvis/server.json (repos/agents), ~/.config/jarvis/kit.env (settings), ~/.config/jarvis/secrets.env
+(mode 600; or the same names in the environment). Everything is logged to ~/.local/state/jarvis/audit.jsonl; runs to
+~/.local/state/jarvis/server/runs.jsonl; reports to $JARVIS_REPORTS_DIR. --dry-run (or JARVIS_SERVER_DRYRUN=1) builds
+inputs and prompts but calls no Claude, pushes nothing and opens nothing.
+"""
+import base64, concurrent.futures as cf, datetime as dt, fcntl, hashlib, json, os, re, shutil, stat, subprocess, sys, time
+import threading, urllib.error, urllib.parse, urllib.request
+
+H = os.path.expanduser("~")
+BIN = f"{H}/.local/bin"
+CONF = f"{H}/.config/jarvis"
+STATE = f"{H}/.local/state/jarvis"
+SST = f"{STATE}/server"
+DATA = f"{H}/.local/share/jarvis/server"
+AGROOT = f"{H}/.local/share/jarvis/agents"
+WTROOT = f"{H}/.local/share/jarvis/worktrees"
+HOOKS = f"{CONF}/git-hooks"
+ASKPASS = f"{H}/.local/libexec/jarvis/git-askpass"
+for d in (SST, DATA, WTROOT):
+    os.makedirs(d, exist_ok=True)
+
+
+def kit_env():
+    env = {}
+    try:
+        for line in open(f"{CONF}/kit.env", encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env[k.strip()] = os.path.expandvars(v.strip().strip('"').strip("'"))
+    except OSError:
+        pass
+    return env
+
+
+KIT = kit_env()
+DRY = os.environ.get("JARVIS_SERVER_DRYRUN", "") not in ("", "0")
+REPOS_DIR = os.path.expanduser(KIT.get("JARVIS_REPOS_DIR") or f"{H}/repos")
+DATA_ROOT = os.path.expanduser(KIT.get("JARVIS_DATA_DIR") or f"{H}/jarvis-data")
+REPORTS = os.path.expanduser(KIT.get("JARVIS_REPORTS_DIR") or f"{DATA_ROOT}/reports")
+MAX_AGENTS = int(KIT.get("JARVIS_MAX_AGENTS") or 3)
+ALLOWED_BASES = (KIT.get("JARVIS_PR_ALLOWED_BASES") or "dev").split()
+TODAY = time.strftime("%F")
+_LOCK = threading.RLock()   # shared state files (published.json, last-errors-run.json) are updated from worker threads
+NOW = time.time()
+
+
+# ------------------------------------------------------------------------------------------------ logging / audit
+def audit(event, detail=""):
+    subprocess.run([f"{BIN}/jarvis-log", event, detail], check=False)
+
+
+def notify(title, msg, level="info", file=None, source="server"):
+    a = [f"{BIN}/jarvis-notify", "--title", title, "--level", level, "--source", source]
+    if file:
+        a += ["--file", file]
+    subprocess.run(a + [msg], check=False)
+
+
+def record_run(rec):
+    rec["_recorded"] = True
+    rec = {"ts": dt.datetime.now().astimezone().isoformat(timespec="seconds"), **rec}
+    with _LOCK, open(f"{SST}/runs.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({k: v for k, v in rec.items() if k != "_recorded"}) + "\n")
+    subprocess.run([f"{BIN}/jarvis-status", "--write"], check=False, capture_output=True)
+
+
+def load_json(path, default):
+    try:
+        return json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def save_json(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=1, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+# ------------------------------------------------------------------------------------------------ secrets
+class SecretError(Exception):
+    pass
+
+
+_secrets = None
+
+
+def secrets_file():
+    return os.path.expanduser(KIT.get("JARVIS_SECRETS_FILE") or os.environ.get("JARVIS_SECRETS_FILE") or f"{CONF}/secrets.env")
+
+
+def check_private(path):
+    st = os.stat(path)
+    if st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077:
+        raise SecretError(f"{path} must be owned by you and mode 600 (chmod 600 {path}); refusing to read it")
+
+
+def secret(name, required=False):
+    """From the environment, else secrets.env (refused unless mode 600). Never logged or printed."""
+    global _secrets
+    if os.environ.get(name):
+        return os.environ[name]
+    if _secrets is None:
+        _secrets, f = {}, secrets_file()
+        if os.path.exists(f):
+            check_private(f)
+            for line in open(f, encoding="utf-8"):
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    _secrets[k.strip().removeprefix("export ").strip()] = v.strip().strip('"').strip("'")
+    v = _secrets.get(name, "")
+    if required and not v:
+        raise SecretError(f"{name} is not set (add it to {secrets_file()})")
+    return v
+
+
+def secret_names():
+    try:
+        secret("JARVIS_GITHUB_TOKEN")
+    except SecretError:
+        pass
+    return set(_secrets or {}) | {"JARVIS_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "JARVIS_VERCEL_TOKEN", "VERCEL_TOKEN",
+                                  "JARVIS_GIT_TOKEN", "SUPABASE_ACCESS_TOKEN", "JARVIS_GSC_SA_FILE"}
+
+
+def clean_env(extra=None):
+    """The environment for an agent: no secrets at all (the agent gets only what `extra` hands it)."""
+    names = secret_names()
+    env = {k: v for k, v in os.environ.items() if k not in names and not k.endswith("_DB_RO_URL")}
+    env.update(extra or {})
+    return env
+
+
+# ------------------------------------------------------------------------------------------------ config
+def config():
+    cfg = load_json(f"{CONF}/server.json", {})
+    cfg.setdefault("agents", {})
+    return cfg
+
+
+def agent_cfg(cfg, name):
+    a = dict(cfg.get("defaults", {}))
+    a.update(cfg["agents"].get(name) or {})
+    a.setdefault("base", cfg.get("base", "dev"))
+    a.setdefault("title", name)
+    a.setdefault("product", a["title"])
+    a["name"] = name
+    a["slug"] = f"{cfg.get('org', '')}/{a.get('repo', name)}".strip("/")
+    a["path"] = f"{REPOS_DIR}/{a.get('repo', name)}"
+    return a
+
+
+def agents_for(cfg, kind, names):
+    out = []
+    for n in names or list(cfg["agents"]):
+        if n not in cfg["agents"]:
+            sys.exit(f"no agent '{n}' in {CONF}/server.json")
+        a = agent_cfg(cfg, n)
+        if a.get("enabled", True) and (kind in ("task", "publish") or kind in a.get("jobs", [])):
+            out.append(a)
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ git / GitHub
+def git_env():
+    tok = secret("JARVIS_GITHUB_TOKEN")
+    e = clean_env({"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": ASKPASS})
+    if tok:
+        e["JARVIS_GIT_TOKEN"] = tok
+    return e
+
+
+def git(path, *args, check=False):
+    cmd = ["git", "-c", "credential.helper=", "-c", f"core.hooksPath={HOOKS}", "-C", path, *args]
+    return subprocess.run(cmd, env=git_env(), capture_output=True, text=True, check=check)
+
+
+def gh(*args, input_=None):
+    e = clean_env({"GH_TOKEN": secret("JARVIS_GITHUB_TOKEN", required=True), "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"})
+    return subprocess.run(["gh", *args], env=e, capture_output=True, text=True, input=input_)
+
+
+def gh_json(*args):
+    r = gh(*args)
+    if r.returncode != 0:
+        raise RuntimeError(f"gh {' '.join(args[:3])}: {r.stderr.strip()[:300]}")
+    return json.loads(r.stdout or "null")
+
+
+def sync_repo(a):
+    if not os.path.isdir(f"{a['path']}/.git"):
+        if DRY:
+            return f"would clone {a['slug']}"
+        os.makedirs(REPOS_DIR, exist_ok=True)
+        r = subprocess.run(["git", "-c", "credential.helper=", "clone", "-q", f"https://github.com/{a['slug']}.git", a["path"]],
+                           env=git_env(), capture_output=True, text=True)
+        audit("repo-clone", f"{a['slug']} rc={r.returncode}")
+        return "cloned" if r.returncode == 0 else f"clone failed: {r.stderr.strip()[:200]}"
+    if DRY:
+        return "would fetch"
+    r = git(a["path"], "fetch", "-q", "--prune", "origin")
+    return "fetched" if r.returncode == 0 else f"fetch failed: {r.stderr.strip()[:200]}"
+
+
+def register_agents(cfg):
+    """agents.json (what jarvis-agent reads) follows server.json; existing session ids are kept."""
+    path = f"{CONF}/agents.json"
+    cur = load_json(path, {})
+    for n in cfg["agents"]:
+        a = agent_cfg(cfg, n)
+        e = cur.get(n, {})
+        e.update({"title": a["title"], "short": a.get("short", a["title"]), "repo": a["path"], "product": a["product"], "base": a["base"]})
+        cur[n] = e
+    save_json(path, cur)
+
+
+# ------------------------------------------------------------------------------------------------ publishing (PR-only)
+def publish(a, kind="task"):
+    """Push every committed jarvis/<agent>-* branch and open a PR into the agent's base. The only way code leaves."""
+    with _LOCK:
+        return _publish(a, kind)
+
+
+def _publish(a, kind):
+    out, repo, base = [], a["path"], a["base"]
+    if base not in ALLOWED_BASES:
+        msg = f"{a['name']}: base branch '{base}' is not allowed (JARVIS_PR_ALLOWED_BASES={' '.join(ALLOWED_BASES)}); nothing published"
+        audit("publish-refused", msg); notify(f"{a['title']}: not published", msg, "error", source=a["name"])
+        return out
+    pub = load_json(f"{SST}/published.json", {})
+    refs = git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/jarvis/").stdout.split()   # (patterns match whole path parts)
+    wts = {}
+    for blk in git(repo, "worktree", "list", "--porcelain").stdout.split("\n\n"):
+        m = re.search(r"^worktree (.+)$", blk, re.M); b = re.search(r"^branch refs/heads/(.+)$", blk, re.M)
+        if m and b:
+            wts[b.group(1)] = m.group(1)
+    for br in refs:
+        if not re.fullmatch(rf"jarvis/{re.escape(a['name'])}-[A-Za-z0-9._/-]+", br):
+            continue
+        wt = wts.get(br)
+        if wt and git(wt, "status", "--porcelain").stdout.strip():
+            out.append({"branch": br, "state": "uncommitted changes left (not published)"}); continue
+        ahead = int((git(repo, "rev-list", "--count", f"origin/{base}..{br}").stdout or "0").strip() or 0)
+        sha = git(repo, "rev-parse", br).stdout.strip()
+        if ahead == 0:
+            if not DRY:
+                if wt:
+                    git(repo, "worktree", "remove", "--force", wt)
+                git(repo, "branch", "-D", br)
+            out.append({"branch": br, "state": "no commits (removed)"}); continue
+        if pub.get(br, {}).get("sha") == sha:
+            out.append({"branch": br, "state": "already published", "pr": pub[br].get("pr")}); continue
+        prfile = f"{wt}.pr.md" if wt else ""
+        title, body = "", ""
+        if prfile and os.path.exists(prfile):
+            lines = open(prfile, encoding="utf-8").read().strip().splitlines()
+            title, body = (lines[0].lstrip("# ").strip() if lines else ""), "\n".join(lines[1:]).strip()
+        if not title:
+            title = git(repo, "log", "-1", "--format=%s", br).stdout.strip() or br
+        body += (f"\n\n---\nOpened automatically by Jarvis (server, {a['name']} agent, branch `{br}`, {ahead} commit(s)). "
+                 f"Not merged and not deployed: a human reviews and merges into `{base}`.")
+        if DRY:
+            out.append({"branch": br, "state": f"would push and open a PR into {base}", "title": title}); continue
+        r = git(repo, "push", "-q", "--force-with-lease", "origin", f"{br}:refs/heads/{br}")
+        audit("push", f"{a['slug']} {br} {sha[:10]} rc={r.returncode}")
+        if r.returncode != 0:
+            out.append({"branch": br, "state": f"push failed: {r.stderr.strip()[:200]}"}); continue
+        existing = gh("pr", "list", "-R", a["slug"], "--head", br, "--state", "open", "--json", "url", "-q", ".[0].url").stdout.strip()
+        if existing:
+            pr = existing
+        else:
+            r = gh("pr", "create", "-R", a["slug"], "--base", base, "--head", br, "--title", title[:200], "--body-file", "-", input_=body)
+            pr = r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ""
+            audit("pr-create", f"{a['slug']} {br} → {base}: {pr or 'failed ' + r.stderr.strip()[:200]}")
+        if pr:
+            pub[br] = {"sha": sha, "pr": pr, "at": TODAY, "agent": a["name"], "kind": kind, "base": base}
+            if wt:
+                git(repo, "worktree", "remove", "--force", wt)
+                if os.path.exists(prfile):
+                    os.replace(prfile, f"{AGROOT}/{a['name']}/runs/{os.path.basename(prfile)}") if os.path.isdir(f"{AGROOT}/{a['name']}/runs") else os.remove(prfile)
+            git(repo, "branch", "-D", br)
+            out.append({"branch": br, "state": "PR opened" if not existing else "PR updated", "pr": pr, "title": title})
+        else:
+            out.append({"branch": br, "state": "pushed, PR not opened (see audit log)"})
+    if not DRY:
+        save_json(f"{SST}/published.json", pub)
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ running an agent
+def ensure_seeded(a):
+    agents = load_json(f"{CONF}/agents.json", {})
+    if agents.get(a["name"], {}).get("session"):
+        return True
+    if DRY:
+        return True
+    r = subprocess.run([f"{BIN}/jarvis-agent", "seed", a["name"]], env=clean_env({"JARVIS_HEADLESS": "1"}), capture_output=True, text=True)
+    audit("agent-seed", f"{a['name']} rc={r.returncode}")
+    return bool(load_json(f"{CONF}/agents.json", {}).get(a["name"], {}).get("session"))
+
+
+def proposals_from(a, kind, report_md, result_path):
+    m = re.search(r"^#+\s*PROPOSED DATA CHANGE.*?(?=^#{1,2}\s|\Z)", report_md, re.M | re.S)
+    if not m:
+        return None
+    pid = f"{TODAY}-{a['name']}-{hashlib.sha1(m.group(0).encode()).hexdigest()[:6]}"
+    p = {"id": pid, "agent": a["name"], "repo": a["slug"], "kind": kind, "created": dt.datetime.now().isoformat(timespec="seconds"),
+         "status": "pending", "text": m.group(0).strip()[:8000], "report": result_path}
+    save_json(f"{DATA}/proposals/{pid}.json", p)
+    audit("data-change-proposed", f"{pid} (needs a human; never applied by Jarvis)")
+    notify(f"{a['title']}: data change proposed", f"{pid}: a production data change is proposed; a human must review it "
+           "(jarvis-server proposals).", "decision", result_path, a["name"])
+    return pid
+
+
+def run_agent(a, kind, task, input_dir=None, extra_rules=""):
+    """jarvis-agent run in headless mode, then publish its branches. Returns a run record."""
+    t0 = time.time()
+    rec = {"kind": kind, "agent": a["name"], "repo": a["slug"]}
+    runs = f"{DATA}/runs/{a['name']}"; os.makedirs(runs, exist_ok=True)
+    stamp = time.strftime("%F-%H%M%S")
+    result = f"{runs}/{stamp}-{kind}.md"
+    sync = sync_repo(a)
+    if "failed" in sync:
+        rec.update(status="failed", error=sync); record_run(rec); return rec
+    if not ensure_seeded(a):
+        rec.update(status="failed", error="couldn't seed the agent session"); record_run(rec); return rec
+    env = {"JARVIS_HEADLESS": "1", "JARVIS_QUIET": "1", "JARVIS_RESULT_FILE": result, "JARVIS_FEATURE": f"{kind}:{a['name']}",
+           "JARVIS_AGENT_WAIT": "5400", "JARVIS_TASK_RULES": " ".join(x for x in (a.get("rules", ""), extra_rules) if x)}
+    if input_dir:
+        env["JARVIS_INPUT_DIR"] = input_dir
+    if a.get("model"):
+        env["JARVIS_AGENT_MODEL"] = a["model"]
+    db = secret(f"{a['name'].upper().replace('-', '_')}_DB_RO_URL")
+    if db:
+        env["JARVIS_DB_RO_URL"] = db   # a read-only Postgres role: the one credential an agent is meant to hold
+    if DRY:
+        with open(result, "w", encoding="utf-8") as f:
+            f.write(f"(dry run) {kind} for {a['name']}\n\nTASK:\n{task}\n")
+        rec.update(status="dry-run", task=task[:300], report=result, published=publish(a, kind)); record_run(rec); return rec
+    audit("agent-run", f"{kind} {a['name']}")
+    r = subprocess.run([f"{BIN}/jarvis-agent", "run", a["name"], task, "--now"], env=clean_env(env), capture_output=True, text=True)
+    rc = r.returncode
+    status = "done" if rc == 0 else ("skipped" if rc == 75 else "failed")
+    report = open(result, encoding="utf-8").read() if os.path.exists(result) else ""
+    rec.update(status=status, rc=rc, report=result if report else None, minutes=round((time.time() - t0) / 60, 1))
+    sp = re.search(r"^SPOKEN:\s*(.+)$", report, re.M)
+    rec["summary"] = sp.group(1).strip() if sp else ""
+    if status != "skipped":
+        rec["published"] = publish(a, kind)
+        pid = proposals_from(a, kind, report, result)
+        if pid:
+            rec["proposal"] = pid
+    else:
+        rec["summary"] = (r.stderr.strip().splitlines() or ["paused / usage limit / busy"])[-1][:200]
+    record_run(rec)
+    prs = [p["pr"] for p in rec.get("published", []) if p.get("pr") and p["state"].startswith("PR ")]
+    notify(f"{a['title']} · {kind}", (rec["summary"] or status) + (f" PRs: {' '.join(prs)}" if prs else ""),
+           "ok" if status == "done" else ("info" if status == "skipped" else "error"), rec.get("report"), a["name"])
+    return rec
+
+
+def prompt(kind, a, **kv):
+    t = open(f"{CONF}/server/prompts/{kind}.md", encoding="utf-8").read()
+    vals = {"TITLE": a["title"], "PRODUCT": a["product"], "REPO": a["slug"], "BASE": a["base"], "SITE": a.get("site", ""),
+            "VERCEL_PROJECT": a.get("vercel_project", ""), "DATE": time.strftime("%A %-d %B %Y"), **kv}
+    return re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: str(vals.get(m.group(1), m.group(0))), t)
+
+
+def input_dir(a, kind):
+    d = f"{DATA}/inputs/{a['name']}/{kind}-{time.strftime('%F-%H%M')}"
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+# ------------------------------------------------------------------------------------------------ data fetchers
+def http_json(url, headers=None, data=None, timeout=30):
+    req = urllib.request.Request(url, data=data, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read().decode("utf-8", "replace")
+    try:
+        return json.loads(raw)
+    except ValueError:   # some endpoints stream JSON lines
+        return [json.loads(x) for x in raw.splitlines() if x.strip().startswith("{")]
+
+
+def vercel_errors(a):
+    """New production runtime errors for the agent's Vercel project. Returns (errors, note)."""
+    proj = a.get("vercel_project")
+    if not proj:
+        return None, "no vercel_project configured"
+    tok = secret("JARVIS_VERCEL_TOKEN")
+    if not tok:
+        return None, "no JARVIS_VERCEL_TOKEN"
+    team = KIT.get("JARVIS_VERCEL_TEAM", "")
+    q = f"?slug={urllib.parse.quote(team)}" if team else ""
+    hd = {"Authorization": f"Bearer {tok}"}
+    api = "https://api.vercel.com"
+    try:
+        p = http_json(f"{api}/v9/projects/{urllib.parse.quote(proj)}{q}", hd)
+        deps = http_json(f"{api}/v6/deployments{q}{'&' if q else '?'}projectId={p['id']}&target=production&state=READY&limit=1", hd)
+        dep = (deps.get("deployments") or [None])[0]
+        if not dep:
+            return [], "no production deployment"
+        logs = http_json(f"{api}/v1/projects/{p['id']}/deployments/{dep['uid']}/runtime-logs{q}", hd, timeout=40)
+    except (urllib.error.URLError, KeyError, ValueError, TimeoutError) as e:
+        return None, f"Vercel API: {str(e)[:200]}"
+    if isinstance(logs, dict):
+        logs = logs.get("logs") or logs.get("data") or []
+    groups = {}
+    for l in logs if isinstance(logs, list) else []:
+        lvl = str(l.get("level", "")).lower(); code = int(l.get("responseStatusCode") or l.get("statusCode") or 0)
+        if lvl not in ("error", "fatal") and code < 500:
+            continue
+        msg = str(l.get("message", ""))[:2000]; path = str(l.get("requestPath") or l.get("path") or "")
+        norm = re.sub(r"\b[0-9a-f]{8,}\b|\d+", "#", f"{path}|{msg[:200]}")
+        fp = hashlib.sha1(norm.encode()).hexdigest()[:10]
+        ts = l.get("timestampInMs") or l.get("timestamp") or 0
+        g = groups.setdefault(fp, {"fingerprint": fp, "count": 0, "path": path, "status": code, "level": lvl, "sample": msg, "first": ts, "last": ts})
+        g["count"] += 1; g["first"] = min(g["first"], ts) if ts else g["first"]; g["last"] = max(g["last"], ts)
+    return sorted(groups.values(), key=lambda g: -g["count"]), f"deployment {dep.get('url', dep['uid'])}"
+
+
+def gsc_token(scope="https://www.googleapis.com/auth/webmasters.readonly"):
+    f = secret("JARVIS_GSC_SA_FILE")
+    if not f:
+        return None
+    f = os.path.expanduser(f)
+    check_private(f)
+    sa = json.load(open(f))
+    b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=")
+    now = int(time.time())
+    head = b64(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+    claim = b64(json.dumps({"iss": sa["client_email"], "scope": scope, "aud": "https://oauth2.googleapis.com/token", "iat": now, "exp": now + 3600}).encode())
+    keyfd = os.memfd_create("gsc-key")   # the private key goes to openssl through an anonymous in-memory file, never disk/argv
+    os.write(keyfd, sa["private_key"].encode())
+    sig = subprocess.run(["openssl", "dgst", "-sha256", "-sign", f"/proc/self/fd/{keyfd}"], input=head + b"." + claim,
+                         capture_output=True, pass_fds=(keyfd,)).stdout
+    os.close(keyfd)
+    jwt = (head + b"." + claim + b"." + b64(sig)).decode()
+    body = urllib.parse.urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": jwt}).encode()
+    return http_json("https://oauth2.googleapis.com/token", {"Content-Type": "application/x-www-form-urlencoded"}, body)["access_token"]
+
+
+def gsc_data(a):
+    prop = a.get("gsc_property")
+    if not prop:
+        return None, "no gsc_property configured"
+    try:
+        tok = gsc_token()
+    except (SecretError, OSError, KeyError, ValueError, urllib.error.URLError) as e:
+        return None, f"Search Console auth: {str(e)[:200]}"
+    if not tok:
+        return None, "no JARVIS_GSC_SA_FILE"
+    end = dt.date.today() - dt.timedelta(days=3)   # Search Console data lags a few days
+    cur = (end - dt.timedelta(days=27), end); prev = (cur[0] - dt.timedelta(days=28), cur[0] - dt.timedelta(days=1))
+    url = f"https://www.googleapis.com/webmasters/v3/sites/{urllib.parse.quote(prop, safe='')}/searchAnalytics/query"
+    hd = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
+
+    def q(rng, dims):
+        body = json.dumps({"startDate": str(rng[0]), "endDate": str(rng[1]), "dimensions": dims, "rowLimit": 250}).encode()
+        return http_json(url, hd, body).get("rows", [])
+    try:
+        out = {"property": prop, "current": [str(x) for x in cur], "previous": [str(x) for x in prev]}
+        for dim in ("query", "page"):
+            c = {r["keys"][0]: r for r in q(cur, [dim])}; p = {r["keys"][0]: r for r in q(prev, [dim])}
+            rows = []
+            for k in set(c) | set(p):
+                cc, pp = c.get(k, {}), p.get(k, {})
+                rows.append({dim: k, "clicks": cc.get("clicks", 0), "clicks_prev": pp.get("clicks", 0), "impressions": cc.get("impressions", 0),
+                             "impressions_prev": pp.get("impressions", 0), "ctr": round(cc.get("ctr", 0), 4), "position": round(cc.get("position", 0), 1),
+                             "position_prev": round(pp.get("position", 0), 1)})
+            rows.sort(key=lambda r: -r["impressions"])
+            out[f"top_{dim}"] = rows[:50]
+            out[f"movers_{dim}"] = sorted(rows, key=lambda r: -abs(r["clicks"] - r["clicks_prev"]))[:15]
+        t = lambda rows, k: sum(r[k] for r in rows)
+        allq = out["top_query"]
+        out["totals"] = {"clicks": t(allq, "clicks"), "clicks_prev": t(allq, "clicks_prev"), "impressions": t(allq, "impressions"), "impressions_prev": t(allq, "impressions_prev")}
+        return out, "ok"
+    except (urllib.error.URLError, KeyError, ValueError, TimeoutError) as e:
+        return None, f"Search Console API: {str(e)[:200]}"
+
+
+def fetch_public(url, dest):
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "jarvis-kit-seo-check"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            open(dest, "wb").write(r.read(2_000_000))
+        return True
+    except (urllib.error.URLError, ValueError, TimeoutError):
+        return False
+
+
+def github_facts(a):
+    since = (dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - dt.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    f = {"merged_24h": [], "open_prs": []}
+    try:
+        f["merged_24h"] = gh_json("pr", "list", "-R", a["slug"], "--state", "merged", "--search", f"merged:>={since[:10]}", "--limit", "50",
+                                  "--json", "number,title,author,mergedAt,url,baseRefName")
+        prs = gh_json("pr", "list", "-R", a["slug"], "--state", "open", "--limit", "50", "--json",
+                      "number,title,author,isDraft,reviewDecision,reviewRequests,url,createdAt,headRefName,baseRefName,statusCheckRollup")
+    except (RuntimeError, SecretError, ValueError) as e:
+        f["error"] = str(e)[:300]
+        return f
+    for p in prs:
+        author = (p.get("author") or {}).get("login", "?")
+        checks = [c.get("conclusion") or c.get("state") for c in (p.get("statusCheckRollup") or [])]
+        failing = any(str(c).upper() in ("FAILURE", "ERROR", "TIMED_OUT") for c in checks)
+        reviewers = [r.get("login") or r.get("name") or r.get("slug") for r in (p.get("reviewRequests") or [])]
+        if p.get("isDraft"):
+            who = f"{author} (draft)"
+        elif failing:
+            who = f"{author} (checks failing)"
+        elif p.get("reviewDecision") == "CHANGES_REQUESTED":
+            who = f"{author} (changes requested)"
+        elif p.get("reviewDecision") == "APPROVED":
+            who = "whoever merges (approved)"
+        elif reviewers:
+            who = ", ".join(x for x in reviewers if x)
+        else:
+            who = "a reviewer (nobody requested)"
+        age = (dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - dt.datetime.strptime(p["createdAt"][:19], "%Y-%m-%dT%H:%M:%S")).days
+        f["open_prs"].append({"number": p["number"], "title": p["title"], "url": p["url"], "author": author, "base": p.get("baseRefName"),
+                              "jarvis": p.get("headRefName", "").startswith("jarvis/"), "waiting_on": who, "age_days": age})
+    return f
+
+
+# ------------------------------------------------------------------------------------------------ jobs
+def job_errors(a):
+    errs, note = vercel_errors(a)
+    if errs is None:
+        return {"kind": "errors", "agent": a["name"], "status": "not configured" if "configured" in note or "no JARVIS" in note else "failed", "summary": note}
+    seenp = f"{DATA}/errors-seen-{a['name']}.json"
+    seen = load_json(seenp, {}); muted = set(a.get("mute_errors", []))
+    week = NOW - 7 * 86400
+    new = [e for e in errs if e["fingerprint"] not in muted and seen.get(e["fingerprint"], 0) < week]
+    save_json(f"{DATA}/latest/{a['name']}/errors.json", {"at": dt.datetime.now().isoformat(timespec="seconds"), "source": note,
+                                                         "errors": errs[:50], "new": [e["fingerprint"] for e in new]})
+    if not new:
+        return {"kind": "errors", "agent": a["name"], "status": "nothing new", "summary": f"{len(errs)} known error group(s), none new"}
+    gap = float(a.get("errors_min_gap_hours", 3))
+    last = load_json(f"{SST}/last-errors-run.json", {}).get(a["name"], 0)
+    if NOW - last < gap * 3600:
+        return {"kind": "errors", "agent": a["name"], "status": "waiting", "summary": f"{len(new)} new; last fix run under {gap}h ago"}
+    d = input_dir(a, "errors")
+    save_json(f"{d}/errors.json", new)
+    with open(f"{d}/errors.md", "w", encoding="utf-8") as f:
+        f.write(f"# New production errors ({note})\n\n")
+        for e in new[:20]:
+            f.write(f"## {e['fingerprint']} · {e['count']}× · {e['status'] or e['level']} · {e['path']}\n\n```\n{e['sample'][:1500]}\n```\n\n")
+    for e in new:
+        seen[e["fingerprint"]] = NOW
+    if not DRY:
+        save_json(seenp, seen)
+        with _LOCK:
+            st = load_json(f"{SST}/last-errors-run.json", {}); st[a["name"]] = NOW; save_json(f"{SST}/last-errors-run.json", st)
+    return run_agent(a, "errors", prompt("errors", a, INPUT_DIR=d), d)
+
+
+def job_seo(a):
+    if not a.get("site"):
+        return {"kind": "seo", "agent": a["name"], "status": "not configured", "summary": "no site configured"}
+    d = input_dir(a, "seo")
+    data, note = gsc_data(a)
+    if data:
+        save_json(f"{d}/gsc.json", data); save_json(f"{DATA}/latest/{a['name']}/gsc.json", {"at": TODAY, **data})
+        tot = data["totals"]
+        with open(f"{d}/gsc.md", "w", encoding="utf-8") as f:
+            f.write(f"# Search Console {data['current'][0]}..{data['current'][1]} vs previous 28 days\n\nclicks {tot['clicks']} "
+                    f"(prev {tot['clicks_prev']}), impressions {tot['impressions']} (prev {tot['impressions_prev']})\n")
+    else:
+        open(f"{d}/gsc.md", "w").write(f"Search Console: {note}\n")
+    site = a["site"].rstrip("/")
+    if not DRY:
+        fetch_public(f"{site}/robots.txt", f"{d}/robots.txt"); fetch_public(f"{site}/sitemap.xml", f"{d}/sitemap.xml")
+    prev = sorted(x for x in os.listdir(f"{DATA}/runs/{a['name']}") if x.endswith("-seo.md"))[-3:] if os.path.isdir(f"{DATA}/runs/{a['name']}") else []
+    with open(f"{d}/previous.md", "w", encoding="utf-8") as f:
+        for p in prev:
+            f.write(f"# {p}\n" + open(f"{DATA}/runs/{a['name']}/{p}", encoding="utf-8").read()[:3000] + "\n\n")
+    return run_agent(a, "seo", prompt("seo", a, INPUT_DIR=d), d)
+
+
+def job_codecheck(a):
+    d = input_dir(a, "codecheck")
+    try:
+        alerts = gh_json("api", f"repos/{a['slug']}/dependabot/alerts?state=open&per_page=100") if not DRY else []
+    except (RuntimeError, SecretError, ValueError) as e:
+        alerts = {"error": str(e)[:300]}
+    save_json(f"{d}/dependabot.json", alerts)
+    return run_agent(a, "codecheck", prompt("codecheck", a, INPUT_DIR=d), d)
+
+
+def queue_path(a):
+    return f"{DATA}/queue/{a['name']}.json"
+
+
+def job_queue(a):
+    q = load_json(queue_path(a), [])
+    todo = [t for t in q if t.get("status") == "queued"]
+    if not todo:
+        return {"kind": "queue", "agent": a["name"], "status": "empty", "summary": "nothing planned"}
+    t = todo[0]
+    t["status"] = "running"; t["started"] = dt.datetime.now().isoformat(timespec="seconds")
+    if not DRY:
+        save_json(queue_path(a), q)
+    kind = t.get("kind", "task")
+    rec = run_agent(a, "queue", f"(Planned by yesterday's daily report because: {t.get('why', '')})\n{t['task']}")
+    t["status"] = {"done": "done", "skipped": "queued", "dry-run": "queued"}.get(rec["status"], "failed")
+    t["result"] = rec.get("summary", ""); t["prs"] = [p.get("pr") for p in rec.get("published", []) if p.get("pr")]
+    t["attempts"] = t.get("attempts", 0) + (0 if rec["status"] in ("skipped", "dry-run") else 1)
+    if t["status"] == "failed" and t["attempts"] < 2:
+        t["status"] = "queued"
+    q = load_json(queue_path(a), q)
+    for i, x in enumerate(q):
+        if x.get("id") == t.get("id"):
+            q[i] = t
+    if not DRY:
+        save_json(queue_path(a), q)
+    rec["queue_task"] = t.get("id"); rec["queue_kind"] = kind
+    return rec
+
+
+def job_issues(a, cfg):
+    if not cfg.get("github_issues", False):
+        return {"kind": "issues", "agent": a["name"], "status": "off", "summary": "github_issues is off in server.json"}
+    label = cfg.get("issue_label", "jarvis")
+    try:
+        issues = gh_json("api", f"repos/{a['slug']}/issues?labels={urllib.parse.quote(label)}&state=open&per_page=20")
+    except (RuntimeError, SecretError, ValueError) as e:
+        return {"kind": "issues", "agent": a["name"], "status": "failed", "summary": str(e)[:200]}
+    done = load_json(f"{SST}/issues-handled.json", {})
+    for it in issues:
+        key = f"{a['slug']}#{it['number']}"
+        if "pull_request" in it or key in done:
+            continue
+        if it.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"):
+            audit("issue-ignored", f"{key}: author is {it.get('author_association')}"); done[key] = "ignored (not a team member)"; continue
+        d = input_dir(a, "issue")
+        with open(f"{d}/issue.md", "w", encoding="utf-8") as f:
+            f.write(f"# #{it['number']} {it['title']}\n\n{it.get('body') or ''}\n")
+        rec = run_agent(a, "issue", prompt("issue", a, INPUT_DIR=d, ISSUE=it["number"], ISSUE_TITLE=it["title"]) , d)
+        if rec["status"] in ("skipped", "dry-run"):
+            continue
+        body = (open(rec["report"], encoding="utf-8").read() if rec.get("report") else rec.get("summary", ""))[:60000]
+        prs = [p["pr"] for p in rec.get("published", []) if p.get("pr")]
+        body = f"Jarvis ({a['name']} agent): **{rec['status']}**. " + (f"PRs: {' '.join(prs)}\n\n" if prs else "\n\n") + body
+        r = gh("issue", "comment", str(it["number"]), "-R", a["slug"], "--body-file", "-", input_=body)
+        audit("issue-comment", f"{key} rc={r.returncode}")
+        done[key] = rec["status"]
+        save_json(f"{SST}/issues-handled.json", done)
+        return rec   # one issue per agent per tick
+    if not DRY:
+        save_json(f"{SST}/issues-handled.json", done)
+    return {"kind": "issues", "agent": a["name"], "status": "nothing new", "summary": ""}
+
+
+def job_report(a):
+    """Facts (deterministic) + Claude's summary and tomorrow's plan. Feeds the queue and the agent's feedback file."""
+    day = TODAY
+    facts = {"agent": a["name"], "title": a["title"], "repo": a["slug"], "date": day}
+    facts.update(github_facts(a) if not DRY else {"merged_24h": [], "open_prs": []})
+    facts["errors"] = load_json(f"{DATA}/latest/{a['name']}/errors.json", {})
+    g = load_json(f"{DATA}/latest/{a['name']}/gsc.json", {})
+    facts["seo"] = {"totals": g.get("totals"), "movers": g.get("movers_query", [])[:10], "as_of": g.get("at")} if g else {}
+    since = NOW - 86400
+    runs = []
+    for line in open(f"{SST}/runs.jsonl", encoding="utf-8") if os.path.exists(f"{SST}/runs.jsonl") else []:
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if r.get("agent") == a["name"] and r.get("kind") != "report" and dt.datetime.fromisoformat(r["ts"]).timestamp() >= since:
+            runs.append({k: r.get(k) for k in ("ts", "kind", "status", "summary", "published", "proposal")})
+    facts["jarvis_runs_24h"] = runs
+    facts["proposals_pending"] = [p for p in (load_json(f"{DATA}/proposals/{x}", {}) for x in
+                                  (os.listdir(f"{DATA}/proposals") if os.path.isdir(f"{DATA}/proposals") else []))
+                                  if p.get("agent") == a["name"] and p.get("status") == "pending"]
+    facts["planned_yesterday"] = [t for t in load_json(queue_path(a), []) if t.get("planned") and t["planned"] < day][-10:]
+    d = input_dir(a, "report")
+    save_json(f"{d}/facts.json", facts)
+    out = {}
+    note = ""
+    if not DRY:
+        r = subprocess.run([f"{BIN}/jarvis-claude", f"report:{a['name']}", "-p", prompt("report", a, INPUT_DIR=d, MAX_NEXT=a.get("max_next_tasks", 2)),
+                            "--model", KIT.get("JARVIS_REPORT_MODEL") or "sonnet", "--add-dir", d, "--allowedTools", "Read",
+                            "--settings", f"{CONF}/server/claude-settings.json", "--strict-mcp-config"],
+                           cwd=d, env=clean_env({"JARVIS_HEADLESS": "1"}), capture_output=True, text=True)
+        m = re.search(r"\{.*\}", r.stdout, re.S)
+        try:
+            out = json.loads(m.group(0)) if m else {}
+        except ValueError:
+            out = {}
+        if not out:
+            note = "Claude unavailable (paused, usage limit or error): facts only." if r.returncode else "Claude's reply wasn't JSON: facts only."
+    report = {"schema": "jarvis-daily-report/1", "date": day, "generated": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+              "agent": a["name"], "title": a["title"], "repo": a["slug"],
+              "summary": out.get("summary") or note or "(dry run)", "shipped": out.get("shipped", [f"#{p['number']} {p['title']}" for p in facts["merged_24h"]]),
+              "errors": out.get("errors", ""), "seo": out.get("seo", ""),
+              "waiting": out.get("waiting", [f"#{p['number']} {p['title']}: {p['waiting_on']} ({p['age_days']}d)" for p in facts["open_prs"]]),
+              "next_tasks": out.get("next_tasks", [])[: int(a.get("max_next_tasks", 2))], "feedback_for_agent": out.get("feedback_for_agent", ""),
+              "facts": facts}
+    rd = f"{REPORTS}/{day}"; os.makedirs(rd, exist_ok=True)
+    save_json(f"{rd}/{a['name']}.json", report)
+    with open(f"{rd}/{a['name']}.md", "w", encoding="utf-8") as f:
+        f.write(report_md(report))
+    # the feedback loop: tomorrow's tasks into the agent's queue, feedback into what its next prompts read
+    if not DRY:
+        q = load_json(queue_path(a), [])
+        q = [t for t in q if t.get("status") in ("queued", "running") or t.get("planned", "") >= (dt.date.today() - dt.timedelta(days=14)).isoformat()]
+        for i, t in enumerate(report["next_tasks"]):
+            if isinstance(t, dict) and t.get("task"):
+                q.append({"id": f"{day}-{i + 1}", "planned": day, "kind": t.get("kind", "task"), "task": t["task"], "why": t.get("why", ""), "status": "queued"})
+        save_json(queue_path(a), q)
+        if report["feedback_for_agent"]:
+            os.makedirs(f"{AGROOT}/{a['name']}", exist_ok=True)
+            with open(f"{AGROOT}/{a['name']}/feedback.md", "a", encoding="utf-8") as f:
+                f.write(f"- {day}: {report['feedback_for_agent']}\n")
+    rec = {"kind": "report", "agent": a["name"], "status": "done" if out else ("dry-run" if DRY else "facts only"),
+           "summary": report["summary"][:300], "report": f"{rd}/{a['name']}.md"}
+    record_run(rec)
+    return rec
+
+
+def report_md(r):
+    L = [f"# {r['title']} · daily report {r['date']}", "", r["summary"], ""]
+    def sec(t, items):
+        L.extend([f"## {t}", ""] + ([f"- {x}" for x in items] if items else ["- nothing"]) + [""])
+    sec("Shipped (last 24h)", r["shipped"])
+    L.extend(["## Errors", "", r["errors"] or "-", "", "## SEO", "", r["seo"] or "-", ""])
+    sec("Open PRs: waiting on", r["waiting"])
+    sec("Jarvis runs (last 24h)", [f"{x['kind']}: {x['status']} {x.get('summary') or ''}" for x in r["facts"]["jarvis_runs_24h"]])
+    sec("Proposed data changes (need a human)", [f"{p['id']}" for p in r["facts"]["proposals_pending"]])
+    sec("Planned for next", [f"{t.get('task')} (why: {t.get('why')})" for t in r["next_tasks"] if isinstance(t, dict)])
+    if r["feedback_for_agent"]:
+        L.extend(["## Feedback to the agent", "", r["feedback_for_agent"], ""])
+    return "\n".join(L)
+
+
+def report_index(results):
+    day = TODAY; rd = f"{REPORTS}/{day}"
+    os.makedirs(rd, exist_ok=True)
+    prods = []
+    for n in sorted(x[:-5] for x in os.listdir(rd) if x.endswith(".json") and x != "index.json"):
+        r = load_json(f"{rd}/{n}.json", {})
+        prods.append({k: r.get(k) for k in ("agent", "title", "repo", "summary", "shipped", "errors", "seo", "waiting", "next_tasks")} | {"json": f"{n}.json", "markdown": f"{n}.md"})
+    idx = {"schema": "jarvis-daily-report-index/1", "date": day, "generated": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "products": prods}
+    save_json(f"{rd}/index.json", idx)
+    with open(f"{rd}/README.md", "w", encoding="utf-8") as f:
+        f.write(f"# Jarvis daily report {day}\n\n" + "\n".join(f"- **{p['title']}** ({p['repo']}): {p['summary']} → [{p['markdown']}]({p['markdown']})" for p in prods) + "\n")
+    lnk = f"{REPORTS}/latest"
+    if os.path.islink(lnk) or not os.path.exists(lnk):
+        try:
+            os.remove(lnk)
+        except FileNotFoundError:
+            pass
+        os.symlink(day, lnk)
+    notify(f"Daily report {day}", f"{len(prods)} product(s). Reports: {rd}", "info", f"{rd}/README.md", "report")
+
+
+# ------------------------------------------------------------------------------------------------ automerge (off by default)
+def automerge_cfg():
+    return load_json(f"{CONF}/server/automerge.json", {"enabled": False})
+
+
+def glob_match(path, pats):
+    import fnmatch
+    return any(fnmatch.fnmatch(path, p) or fnmatch.fnmatch("/" + path, p) for p in pats)
+
+
+def reviewer_verdict(cfg, a, pr):
+    """The hook for a later second "reviewer" agent. Contract: the command gets the PR URL, the agent name and the
+    repo checkout path as arguments, may read the PR (it is given GH_TOKEN), and prints ONE JSON line:
+      {"verdict": "approve" | "request_changes" | "comment", "notes": "<markdown>", "reviewer": "<name/version>"}
+    Exit 0 = it ran. Only "approve" lets a PR merge. No command configured = no reviewer (rules decide alone)."""
+    rv = cfg.get("reviewer", {})
+    if not rv.get("enabled"):
+        return {"verdict": "approve", "notes": "no reviewer configured", "reviewer": "none"}
+    cmd = os.path.expanduser(rv.get("command", ""))
+    if not cmd or not os.access(cmd.split()[0], os.X_OK):
+        return {"verdict": "comment", "notes": f"reviewer command not found: {cmd}", "reviewer": "missing"}
+    env = clean_env({"GH_TOKEN": secret("JARVIS_GITHUB_TOKEN"), "JARVIS_HEADLESS": "1"})
+    r = subprocess.run(cmd.split() + [pr, a["name"], a["path"]], env=env, capture_output=True, text=True, timeout=int(rv.get("timeout_s", 1800)))
+    try:
+        v = json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        v = {"verdict": "comment", "notes": f"reviewer gave no JSON (rc {r.returncode})"}
+    audit("review", f"{pr}: {v.get('verdict')}")
+    return v
+
+
+def automerge_eval(a, br, info, cfg):
+    """Why this PR may or may not merge itself. Returns (ok, reasons)."""
+    reasons = []
+    base = info.get("base") or a["base"]
+    if base in ("main", "master", "production", "prod") or base != cfg.get("base", "dev") or base not in ALLOWED_BASES:
+        return False, [f"base {base} is never auto-merged"]
+    cats = [c for c in cfg.get("categories", []) if c.get("enabled") and info.get("kind") in c.get("kinds", [])
+            and (not c.get("agents") or a["name"] in c["agents"])]
+    if not cats:
+        return False, [f"no enabled category for kind '{info.get('kind')}'"]
+    files = [l.split("\t") for l in git(a["path"], "diff", "--numstat", f"origin/{base}...{br}").stdout.splitlines() if l.count("\t") >= 2]
+    lines = sum(int(x[0]) + int(x[1]) for x in files if x[0].isdigit() and x[1].isdigit())
+    for c in cats:
+        why = []
+        if len(files) > c.get("max_files", 5):
+            why.append(f"{len(files)} files > {c.get('max_files', 5)}")
+        if lines > c.get("max_lines", 80):
+            why.append(f"{lines} lines > {c.get('max_lines', 80)}")
+        bad = [f[2] for f in files if not glob_match(f[2], c.get("paths", [])) or glob_match(f[2], c.get("never_paths", []) + cfg.get("never_paths", []))]
+        if bad:
+            why.append("paths outside the rule: " + ", ".join(bad[:5]))
+        if not why:
+            return True, [f"category {c['name']}: {len(files)} file(s), {lines} line(s)"]
+        reasons.append(f"{c['name']}: " + "; ".join(why))
+    return False, reasons
+
+
+def verify_checks(a, br):
+    """Run the repo's own checks (server.json "checks") on the PR branch in a throwaway worktree. All must pass."""
+    checks = a.get("checks", [])
+    if not checks:
+        return False, "no checks configured for this repo (server.json \"checks\"), so nothing can merge itself"
+    wt = f"{WTROOT}/verify-{a['name']}-{int(time.time())}"
+    git(a["path"], "worktree", "add", "-q", "--detach", wt, br)
+    try:
+        env = clean_env({"CI": "1"})
+        for c in checks:
+            r = subprocess.run(c, shell=True, cwd=wt, env=env, capture_output=True, text=True, timeout=3600)
+            if r.returncode != 0:
+                return False, f"`{c}` failed: {(r.stdout + r.stderr).strip()[-300:]}"
+        return True, f"{len(checks)} check(s) passed"
+    finally:
+        git(a["path"], "worktree", "remove", "--force", wt)
+
+
+def job_automerge(a):
+    cfg = automerge_cfg()
+    if not cfg.get("enabled"):
+        return {"kind": "automerge", "agent": a["name"], "status": "off", "summary": "automerge.json: enabled is false"}
+    pub = load_json(f"{SST}/published.json", {})
+    done = []
+    for br, info in pub.items():
+        if info.get("agent") != a["name"] or info.get("merged") or info.get("automerge") == "no":
+            continue
+        try:
+            pr = gh_json("pr", "view", info["pr"], "--json", "state,baseRefName,headRefOid,mergeable,statusCheckRollup,isDraft")
+        except (RuntimeError, SecretError, ValueError) as e:
+            done.append(f"{br}: {e}"); continue
+        if pr["state"] != "OPEN":
+            info["merged"] = pr["state"]; continue
+        info["base"] = pr["baseRefName"]
+        ok, why = automerge_eval(a, br, info, cfg)
+        if not ok:
+            info["automerge"] = "no"; info["automerge_why"] = why; done.append(f"{br}: stays for a human ({'; '.join(why)})"); continue
+        states = [str(c.get("conclusion") or c.get("state") or "").upper() for c in pr.get("statusCheckRollup") or []]
+        if any(s in ("", "PENDING", "QUEUED", "IN_PROGRESS", "EXPECTED") for s in states):
+            done.append(f"{br}: GitHub checks still running"); continue
+        if any(s not in ("SUCCESS", "NEUTRAL", "SKIPPED") for s in states) or pr.get("isDraft") or pr.get("mergeable") == "CONFLICTING":
+            info["automerge"] = "no"; info["automerge_why"] = ["GitHub checks not green / draft / conflicts"]; done.append(f"{br}: not green"); continue
+        okc, note = verify_checks(a, br) if not DRY else (True, "dry run")
+        if not okc:
+            info["automerge"] = "no"; info["automerge_why"] = [note]; done.append(f"{br}: {note}"); continue
+        v = reviewer_verdict(cfg, a, info["pr"])
+        if v.get("verdict") != "approve":
+            info["automerge"] = "no"; info["automerge_why"] = [f"reviewer: {v.get('verdict')}"]; done.append(f"{br}: reviewer said {v.get('verdict')}"); continue
+        if DRY:
+            done.append(f"{br}: would merge into {pr['baseRefName']}"); continue
+        r = gh("pr", "merge", info["pr"], "--squash", "--match-head-commit", pr["headRefOid"], "--delete-branch")
+        audit("automerge", f"{info['pr']} into {pr['baseRefName']} ({'; '.join(why)}; {note}) rc={r.returncode}")
+        if r.returncode == 0:
+            info["merged"] = "MERGED (automerge)"; done.append(f"{br}: merged into {pr['baseRefName']}")
+            notify(f"{a['title']}: merged into {pr['baseRefName']}", f"{info['pr']} merged itself under rule: {'; '.join(why)}", "ok", source=a["name"])
+        else:
+            done.append(f"{br}: merge refused by GitHub: {r.stderr.strip()[:200]}")
+    if not DRY:
+        save_json(f"{SST}/published.json", pub)
+    return {"kind": "automerge", "agent": a["name"], "status": "done", "summary": " | ".join(done) or "no candidate PRs"}
+
+
+# ------------------------------------------------------------------------------------------------ spare capacity via the Hub (MCP)
+def hub_cfg(cfg):
+    h = dict(cfg.get("hub") or {})
+    h.setdefault("enabled", False)
+    h.setdefault("server_name", "hub")
+    h.setdefault("tools", {"read_board": "read_board", "post_message": "post_message", "read_replies": "read_replies"})
+    return h
+
+
+def hub_claude(h, feature, prompt_text, tools):
+    """One Claude call that may only use the named Hub MCP tools. The Hub URL/token go to Claude through the environment
+    (${JARVIS_HUB_MCP_URL} / ${JARVIS_HUB_TOKEN} are expanded inside mcp-hub.json), never into a file."""
+    env = clean_env({"JARVIS_HUB_MCP_URL": secret("JARVIS_HUB_MCP_URL", required=True), "JARVIS_HUB_TOKEN": secret("JARVIS_HUB_TOKEN"), "JARVIS_HEADLESS": "1"})
+    allowed = [f"mcp__{h['server_name']}__{h['tools'][t]}" for t in tools]
+    r = subprocess.run([f"{BIN}/jarvis-claude", feature, "-p", prompt_text, "--model", KIT.get("JARVIS_REPORT_MODEL") or "sonnet",
+                        "--mcp-config", f"{CONF}/mcp-hub.json", "--strict-mcp-config", "--allowedTools", *allowed,
+                        "--settings", f"{CONF}/server/claude-settings.json"], env=env, capture_output=True, text=True, cwd=DATA)
+    m = re.search(r"\{.*\}", r.stdout, re.S)
+    try:
+        return r.returncode, json.loads(m.group(0)) if m else {}
+    except ValueError:
+        return r.returncode, {}
+
+
+def job_spare(cfg, names):
+    h = hub_cfg(cfg)
+    if not h["enabled"]:
+        return [{"kind": "spare", "agent": "*", "status": "off", "summary": "hub.enabled is false in server.json"}]
+    offers_p = f"{DATA}/hub/offers.json"
+    offers = load_json(offers_p, [])
+    out = []
+    ags = {a["name"]: a for a in agents_for(cfg, "task", names)}
+    # 1. replies to open offers: only an explicit human yes turns an offer into work
+    pending = [o for o in offers if o.get("status") == "offered"]
+    if pending and not DRY:
+        rc, res = hub_claude(h, "hub:replies", (
+            "You check replies to offers Jarvis posted in the team Hub. For each offer below, read its replies with the Hub "
+            "tools and decide: accepted (a human clearly said yes), declined, or pending (no clear answer). Never post anything.\n"
+            f"Offers: {json.dumps(pending, ensure_ascii=False)}\n"
+            'Reply with ONE JSON object: {"offers": [{"id": "<offer id>", "status": "accepted|declined|pending", "by": "<who>", "note": "<their words, short>"}]}'),
+            ["read_replies"])
+        for x in res.get("offers", []):
+            for o in offers:
+                if o["id"] == x.get("id") and x.get("status") in ("accepted", "declined"):
+                    o.update(status=x["status"], by=x.get("by", ""), note=x.get("note", ""), decided=TODAY)
+                    audit("hub-offer-" + x["status"], f"{o['id']} by {x.get('by', '?')}")
+                    if x["status"] == "accepted" and o.get("agent") in ags:
+                        q = load_json(queue_path(ags[o["agent"]]), [])
+                        q.append({"id": f"hub-{o['id']}", "planned": TODAY, "kind": "hub", "task": o["task"], "status": "queued",
+                                  "why": f"accepted in the Hub by {x.get('by', 'a human')}: {o.get('item', '')}"})
+                        save_json(queue_path(ags[o["agent"]]), q)
+        out.append({"kind": "spare", "agent": "*", "status": "checked replies", "summary": f"{len(pending)} open offer(s)"})
+    # 2. offer more only when there is truly spare capacity
+    queued = sum(1 for a in ags.values() for t in load_json(queue_path(a), []) if t.get("status") in ("queued", "running"))
+    today_offers = sum(1 for o in offers if o.get("at") == TODAY)
+    lim = os.path.exists(f"{STATE}/limited") and load_json(f"{STATE}/limited", {}).get("until", 0) > time.time()
+    recent_limit = os.path.exists(f"{STATE}/limited.last") and os.path.getmtime(f"{STATE}/limited.last") > time.time() - 6 * 3600
+    if queued or lim or recent_limit or today_offers >= int(h.get("max_offers_per_day", 1)) or any(o.get("status") == "offered" for o in offers):
+        out.append({"kind": "spare", "agent": "*", "status": "no spare capacity",
+                    "summary": f"queued={queued} limited={bool(lim or recent_limit)} offers_today={today_offers}"})
+        if not DRY:
+            save_json(offers_p, offers)
+        return out
+    repos = {n: {"title": a["title"], "repo": a["slug"], "product": a["product"]} for n, a in ags.items()}
+    ask = (f"You are Jarvis, the team's background engineering agent, and you have spare time and usage today. Read the team board "
+           f"with the Hub tools (read only). Pick at most {h.get('candidates', 3)} items that one of these product agents could finish "
+           f"alone as a PR into dev, without decisions, credentials or data changes: {json.dumps(repos, ensure_ascii=False)}. "
+           f"Prefer items owned by {h.get('offer_to', 'the CTO')} and the products listed first. Then post ONE short message in the "
+           f"Hub to {h.get('offer_to', 'the CTO')} (with post_message), in this spirit: \"Hey, I have spare time and usage: want me "
+           f"to take X off your plate?\", listing the candidates. Do not start any work. Reply with ONE JSON object: "
+           '{"posted": true|false, "message_ref": "<id/url of your Hub message>", "candidates": [{"item": "<board item id/title>", '
+           '"agent": "<agent name>", "task": "<self-contained task for that agent>"}]}')
+    if DRY:
+        out.append({"kind": "spare", "agent": "*", "status": "dry-run", "summary": "would read the board and post one offer"})
+        return out
+    rc, res = hub_claude(h, "hub:offer", ask, ["read_board", "post_message"])
+    if res.get("posted"):
+        for i, c in enumerate(res.get("candidates", [])):
+            offers.append({"id": f"{TODAY}-{i + 1}", "at": TODAY, "status": "offered", "message_ref": res.get("message_ref", ""), **c})
+        audit("hub-offer", f"{len(res.get('candidates', []))} candidate(s) offered: {res.get('message_ref', '')}")
+    save_json(offers_p, offers)
+    out.append({"kind": "spare", "agent": "*", "status": "offered" if res.get("posted") else "nothing offered", "summary": str(res.get("message_ref", ""))[:200]})
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ backup
+def backup(dest=None):
+    dest = os.path.expanduser(dest or KIT.get("JARVIS_BACKUP_DIR") or f"{H}/jarvis-backups")
+    os.makedirs(dest, exist_ok=True)
+    os.chmod(dest, 0o700)
+    out = f"{dest}/jarvis-data-{time.strftime('%F-%H%M')}.tar.gz"
+    cfgs = [x for x in ("kit.env", "server.json", "agents.json", "autopilot.json", "backlog.json", "persona.md", "server") if os.path.exists(f"{CONF}/{x}")]
+    items = [("-C", os.path.dirname(DATA_ROOT), os.path.basename(DATA_ROOT))]
+    if os.path.isdir(f"{H}/.claude/projects"):
+        items.append(("-C", f"{H}/.claude", "projects"))   # the agents' Claude sessions are part of their memory
+    cmd = ["tar", "-czf", out, "--exclude=*/worktrees", "--exclude=*/browser", "--exclude=*/inputs", "--exclude=*/slots", "--exclude=*.lock",
+           "--exclude=secrets.env", "--exclude=*.credentials.json"]
+    for it in items:
+        cmd += list(it)
+    cmd += ["-C", f"{H}/.config", *[f"jarvis/{x}" for x in cfgs]]
+    if DRY:
+        print(" ".join(cmd)); return 0
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    os.chmod(out, 0o600) if os.path.exists(out) else None
+    keep = int(KIT.get("JARVIS_BACKUP_KEEP") or 14)
+    olds = sorted(x for x in os.listdir(dest) if x.startswith("jarvis-data-") and x.endswith(".tar.gz"))
+    for x in olds[:-keep]:
+        os.remove(f"{dest}/{x}")
+    audit("backup", f"{out} rc={r.returncode}")
+    print(out if r.returncode == 0 else r.stderr.strip())
+    return r.returncode
+
+
+JOBS = {"errors": job_errors, "seo": job_seo, "codecheck": job_codecheck, "queue": job_queue, "report": job_report, "automerge": job_automerge}
+
+
+def paused():
+    r = subprocess.run([f"{BIN}/jarvis-ctl", "paused"], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def run_job(kind, names):
+    cfg = config()
+    lock = open(f"{SST}/job-{kind}.lock", "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print(f"{kind}: already running"); return 0
+    why = paused()
+    if why and kind != "report":   # the report still writes its facts while paused
+        audit("job-skipped", f"{kind}: {why}"); record_run({"kind": kind, "agent": "*", "status": "skipped", "summary": why})
+        print(f"{kind}: skipped ({why})"); return 0
+    if kind == "spare":
+        res_ = _safe(lambda _: job_spare(cfg, names), {"name": "*"}, kind)
+        for res in res_ if isinstance(res_, list) else [res_]:
+            record_run(res); print(f"{'*':<12} spare      {res.get('status')}: {res.get('summary', '')}")
+        return 0
+    ags = agents_for(cfg, "task", names) if kind in ("issues", "automerge") else agents_for(cfg, kind, names)
+    audit("job-start", f"{kind} {' '.join(a['name'] for a in ags)}")
+    fn = (lambda a: job_issues(a, cfg)) if kind == "issues" else JOBS[kind]
+    results = []
+    with cf.ThreadPoolExecutor(max_workers=max(1, MAX_AGENTS)) as ex:
+        for a, res in zip(ags, ex.map(lambda a: _safe(fn, a, kind), ags)):
+            results.append(res)
+            if not res.get("_recorded"):
+                record_run(res)
+            print(f"{a['name']:<12} {kind:<10} {res.get('status')}: {res.get('summary', '')}")
+    if kind == "report":
+        report_index(results)
+    audit("job-end", f"{kind}: " + ", ".join(f"{r.get('agent')}={r.get('status')}" for r in results))
+    return 0
+
+
+def _safe(fn, a, kind):
+    try:
+        return fn(a)
+    except SecretError as e:
+        return {"kind": kind, "agent": a["name"], "status": "failed", "summary": str(e)}
+    except Exception as e:   # one product failing must not stop the others
+        audit("job-error", f"{kind} {a['name']}: {type(e).__name__}: {str(e)[:200]}")
+        return {"kind": kind, "agent": a["name"], "status": "failed", "summary": f"{type(e).__name__}: {str(e)[:200]}"}
+
+
+# ------------------------------------------------------------------------------------------------ CLI
+def cmd_check():
+    bad = 0
+    def line(ok, msg):
+        nonlocal bad
+        bad += 0 if ok else 1
+        print(f"  {'✓' if ok else '!'} {msg}")
+    cfg = config()
+    line(os.path.exists(f"{CONF}/server.json"), f"server.json ({len(cfg['agents'])} agent(s))")
+    for n in cfg["agents"]:
+        a = agent_cfg(cfg, n)
+        line(a["base"] in ALLOWED_BASES, f"{n}{'' if a.get('enabled', True) else ' (off)'}: {a['slug']} → PRs into {a['base']}; jobs {', '.join(a.get('jobs', []))}"
+             + ("" if a.get("site") or "seo" not in a.get("jobs", []) else " (seo needs site)")
+             + ("" if a.get("vercel_project") or "errors" not in a.get("jobs", []) else " (errors needs vercel_project)"))
+    f = secrets_file()
+    try:
+        if os.path.exists(f):
+            check_private(f); line(True, f"secrets file {f} is private")
+        else:
+            line(False, f"no secrets file at {f} (copy secrets.env.example)")
+        for k in ("JARVIS_GITHUB_TOKEN", "JARVIS_VERCEL_TOKEN", "JARVIS_GSC_SA_FILE"):
+            line(bool(secret(k)), f"{k} {'set' if secret(k) else 'not set'}")
+    except SecretError as e:
+        line(False, str(e))
+    for t in ("claude", "git", "gh", "jq", "openssl", "node", "pnpm", "psql"):
+        line(bool(shutil.which(t)), f"{t}{'' if shutil.which(t) else ' missing'}")
+    line(KIT.get("JARVIS_NOTIFIER") in ("file", "dryrun", "none"), f"notifier: {KIT.get('JARVIS_NOTIFIER', 'desktop')}")
+    print(f"  max agents at once: {MAX_AGENTS}   PR bases allowed: {' '.join(ALLOWED_BASES)}   reports: {REPORTS}")
+    return 1 if bad else 0
+
+
+def main(argv):
+    global DRY
+    if "--dry-run" in argv:
+        DRY = True; argv = [x for x in argv if x != "--dry-run"]
+    cmd = argv[0] if argv else "help"
+    cfg = config()
+    if cmd == "check":
+        return cmd_check()
+    if cmd == "repos":
+        if argv[1:2] == ["sync"]:
+            for n in cfg["agents"]:
+                a = agent_cfg(cfg, n); print(f"{n:<12} {a['slug']:<45} {sync_repo(a)}")
+            register_agents(cfg); return 0
+        for n in cfg["agents"]:
+            a = agent_cfg(cfg, n); print(f"{n:<12} {a['slug']:<45} {'cloned' if os.path.isdir(a['path'] + '/.git') else 'not cloned'}  jobs: {','.join(a.get('jobs', []))}")
+        return 0
+    if cmd == "seed":
+        register_agents(cfg)
+        for a in agents_for(cfg, "task", argv[1:]):
+            sync_repo(a); print(f"{a['name']}: {'seeded' if ensure_seeded(a) else 'seeding failed'}")
+        return 0
+    if cmd == "backup":
+        return backup(argv[1] if len(argv) > 1 else None)
+    if cmd == "job" and len(argv) > 1 and argv[1] in list(JOBS) + ["issues", "spare"]:
+        register_agents(cfg)
+        return run_job(argv[1], argv[2:])
+    if cmd == "task" and len(argv) > 2:
+        register_agents(cfg)
+        a = agents_for(cfg, "task", [argv[1]])[0]
+        why = paused()
+        if why:
+            print(f"paused: {why}"); return 75
+        rec = run_agent(a, "task", " ".join(argv[2:]))
+        print(json.dumps(rec, indent=1)); return 0 if rec["status"] in ("done", "dry-run") else 1
+    if cmd == "publish" and len(argv) > 1:
+        print(json.dumps(publish(agents_for(cfg, "publish", [argv[1]])[0]), indent=1)); return 0
+    if cmd == "proposals":
+        d = f"{DATA}/proposals"
+        for x in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            p = load_json(f"{d}/{x}", {}); print(f"{p.get('id')}  {p.get('status')}  {p.get('repo')}  report: {p.get('report')}")
+        return 0
+    if cmd == "fetch" and len(argv) > 2:
+        a = agents_for(cfg, "task", [argv[2]])[0]
+        res = {"vercel": lambda: vercel_errors(a), "gsc": lambda: gsc_data(a), "github": lambda: (github_facts(a), "ok")}[argv[1]]()
+        print(json.dumps(res, indent=1, default=str)); return 0
+    print(__doc__); return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except SecretError as e:
+        print(f"jarvis-server: {e}", file=sys.stderr); sys.exit(1)

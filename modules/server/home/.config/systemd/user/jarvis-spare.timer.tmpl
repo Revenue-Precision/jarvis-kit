@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: spare capacity: offers in the Hub (Mon..Fri *-*-* 11,15:30:00 @@JARVIS_TZ@@)
+[Timer]
+OnCalendar=Mon..Fri *-*-* 11,15:30:00 @@JARVIS_TZ@@
+Persistent=true
+RandomizedDelaySec=120
+[Install]
+WantedBy=timers.target

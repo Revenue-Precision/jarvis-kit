@@ -3,7 +3,7 @@
 KIT_STATE=${KIT_STATE:-$HOME/.local/share/jarvis-kit}     # installed copy of the kit, manifest, backups
 KIT_ENV=${KIT_ENV:-$HOME/.config/jarvis/kit.env}
 MANIFEST=$KIT_STATE/manifest
-ALL_MODULES="core agents work desktop self"
+ALL_MODULES="core agents work desktop self server"
 DRY=${DRY:-0}
 
 c_bold=$'\e[1m'; c_dim=$'\e[2m'; c_red=$'\e[31m'; c_grn=$'\e[32m'; c_yel=$'\e[33m'; c_off=$'\e[0m'
@@ -39,7 +39,7 @@ backup_file() {
 has_module() { [[ " $MODULES " == *" $1 "* ]]; }
 
 module_conf() {   # module_conf <module> <VAR>
-  ( DESC=""; DEPS=""; OPTDEPS=""; UNITS_ENABLE=""; UNITS_OPTIONAL=""; PLUGINS=""
+  ( DESC=""; DEPS=""; OPTDEPS=""; UNITS_ENABLE=""; UNITS_OPTIONAL=""; PLUGINS=""; BORROW=""
     # shellcheck disable=SC1090
     . "$KIT_SRC/modules/$1/module.conf"; eval "printf '%s' \"\${$2}\"" )
 }

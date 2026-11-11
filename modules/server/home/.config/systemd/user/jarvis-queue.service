@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: planned tasks from the daily report
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-server job queue
+TimeoutStartSec=4h
+Nice=5

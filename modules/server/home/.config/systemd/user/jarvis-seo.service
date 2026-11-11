@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: nightly SEO pass per site
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-server job seo
+TimeoutStartSec=5h
+Nice=5

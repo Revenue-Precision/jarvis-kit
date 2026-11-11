@@ -6,7 +6,7 @@ case "${1:-list}" in
     for f in $(ls -1d "$JOBS"/*/ 2>/dev/null | sort -r | head -${2:-8}); do
       jq -r '"\(.status | if .=="running" then "⏳" elif .=="done" then "✅" else "⚠️" end) \(.id)  \(.task[0:70])\(if .spoken then "\n     → " + .spoken else "" end)"' "$f/job.json" 2>/dev/null
     done ;;
-  open) omarchy launch editor "$JOBS/$2/result.md" ;;
+  open) if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v omarchy >/dev/null; then omarchy launch editor "$JOBS/$2/result.md"; else cat "$JOBS/$2/result.md"; fi ;;
   say)  # one spoken sentence for "how are my agents doing?"
     r=$(grep -l '"running"' "$JOBS"/*/job.json 2>/dev/null | wc -l)
     d=$(find "$JOBS" -name job.json -newermt "-12 hours" -exec grep -l '"done"' {} + 2>/dev/null | wc -l)

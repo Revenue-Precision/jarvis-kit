@@ -35,7 +35,7 @@ trap '[ "$(jq -r .status "$JD/job.json" 2>/dev/null)" = running ] && finish_job 
 # fresh worktree on the base branch
 git -C "$REPO" fetch -q origin 2>>"$LOG"
 BR=jarvis/$FID-$STAMP; WT=~/.local/share/jarvis/worktrees/$FID-$STAMP
-git -C "$REPO" worktree add -q -b "$BR" "$WT" "origin/$BASE" 2>>"$LOG" || { notify-send -a Jarvis "$PRODUCT fixer" "Couldn't make a worktree; see $LOG"; exit 1; }
+git -C "$REPO" worktree add -q -b "$BR" "$WT" "origin/$BASE" 2>>"$LOG" || { ~/.local/bin/jarvis-notify --title "$PRODUCT fixer" --level error --source "$FID" "Couldn't make a worktree; see $LOG"; exit 1; }
 
 # one long-lived session
 if [ -s "$AG/session-id" ]; then SESS=(--resume "$(cat "$AG/session-id")"); FIRST=0
@@ -129,6 +129,5 @@ NF=~/.local/share/jarvis/night/$(date -d tomorrow +%F).md; mkdir -p "${NF%/*}"  
 echo "- $PRODUCT fixer (report ${rdate:-?}): $spoken ${pr:+PR to review: $pr} Report: $F" >> "$NF"
 ~/.local/bin/jarvis-log "$FID" "${rdate:-?} commits=$commits"
 finish_job "$([ $rc -eq 0 ] && echo done || echo failed)" "$spoken"
-systemd-run --user --quiet --collect ~/.local/bin/jarvis-brief notify-file "$F" "🩺 $PRODUCT daily report" "$spoken"
-[ -e ~/.config/say/muted ] || flock ~/.config/say/.lock ~/.local/bin/say "$spoken"
+~/.local/bin/jarvis-notify --title "🩺 $PRODUCT daily report" --file "$F" --speak --source "$FID" --level "$([ $rc -eq 0 ] && echo ok || echo error)" "$spoken"
 echo "$spoken"

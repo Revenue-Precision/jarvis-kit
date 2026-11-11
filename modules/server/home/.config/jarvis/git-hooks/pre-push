@@ -1,0 +1,13 @@
+#!/bin/sh
+# jarvis-kit server: git hook used for every push made on the server (agents get it through GIT_CONFIG_*, jarvis-server
+# passes it with -c core.hooksPath). Agents may never push; Jarvis itself may only push jarvis/* branches.
+if [ -n "${JARVIS_AGENT_RUN:-}" ]; then
+  echo "jarvis: agents can't push. Commit on your jarvis/* branch; Jarvis publishes it as a PR after your run." >&2; exit 1
+fi
+while read -r _ _ remote_ref _; do
+  case $remote_ref in
+    refs/heads/jarvis/*) ;;
+    *) echo "jarvis: refusing to push to $remote_ref (only refs/heads/jarvis/* are allowed from this server)" >&2; exit 1 ;;
+  esac
+done
+exit 0

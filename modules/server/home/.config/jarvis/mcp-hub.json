@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "hub": {
+      "type": "http",
+      "url": "${JARVIS_HUB_MCP_URL}",
+      "headers": {"Authorization": "Bearer ${JARVIS_HUB_TOKEN}"}
+    }
+  }
+}

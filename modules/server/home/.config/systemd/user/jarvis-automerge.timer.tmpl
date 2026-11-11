@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: auto-merge super-safe PRs into dev (off in automerge.json by default) (*-*-* *:20,50:00)
+[Timer]
+OnCalendar=*-*-* *:20,50:00
+Persistent=true
+RandomizedDelaySec=120
+[Install]
+WantedBy=timers.target

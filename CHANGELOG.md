@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.2.0] - 2026-11-11
+
+The **server** profile: Jarvis headless on a team server, working on its own.
+
+### Added
+- **`--profile server` / module `server`** for Ubuntu 24.04 LTS: no Omarchy, Hyprland, Wayland or voice. Installs on its
+  own and reuses the headless scripts of core/agents/work (new `BORROW` list in `module.conf`). Writes
+  `~/.config/jarvis/secrets.env` (mode 600) from an example, and keeps all memory and state in one data dir
+  (`~/jarvis-data`, with `~/.local/share/jarvis` and `~/.local/state/jarvis` linked into it).
+- **`jarvis-server`**: per-product passes run by user timers (Europe/Lisbon): `errors` hourly (new Vercel runtime
+  errors → reproduce → fix branch; skips without a Claude call when nothing is new), `seo` nightly (Search Console via a
+  service account + live robots/sitemap), `codecheck` nightly (typecheck/lint/tests/build, audits, Dependabot),
+  `report` at 07:00 (per product: shipped, errors, SEO movement, open PRs and who they wait on; JSON + Markdown for the
+  Hub) and `queue` (runs the tasks the report planned, with the report's feedback fed into the agent's next prompts).
+  Optional, off by default: `spare` (offers in the Hub via its MCP, acts only on accepted items), `issues` (GitHub issues
+  labelled `jarvis`, result commented back), `automerge` (rules in `automerge.json`, all off; never `main`; hook for a
+  future reviewer agent). Also `check`, `repos sync`, `seed`, `task`, `publish`, `proposals`, `fetch`, `backup`.
+- Agents commit on `jarvis/<agent>-*` branches but can't push (no GitHub credentials in their environment, plus a
+  pre-push hook); Jarvis pushes those branches and opens PRs only into `dev` (`JARVIS_PR_ALLOWED_BASES`). Production
+  data is read-only for agents (a read-only Postgres role); data changes become proposals for a human.
+- **`jarvis-status`** (text, `--json`, `--write` → `status.json`, `serve` → a read-only page on 127.0.0.1) and
+  **`jarvis-display`** (optional Xvfb + view-only VNC + noVNC, so a human can watch the agents' real Chromium).
+- **`jarvis-notify`** (core): the one way any script tells a human something. Sinks: `desktop` (unchanged laptop
+  behaviour), `file`, `dryrun`, `none`. `install.sh --notifier`.
+- `docs/server-setup.md` (the weekend checklist) and `docs/hub-format.md` (formats and the Hub MCP contract);
+  `tests/server.sh` (server profile in a throwaway HOME with fake `claude`/`gh` and a local git remote).
+
+### Changed
+- `jarvis-claude` is now the guard every Claude call passes: refuses while paused (`jarvis-ctl pause|resume|paused`),
+  detects usage/rate-limit answers and pauses until the reset time, and limits concurrent runs when
+  `JARVIS_MAX_AGENTS` is set (the server uses 3; laptops are unchanged). Exit 75 = skipped.
+- `jarvis-agent`, `jarvis-do`, `jarvis-report-fixer` notify through `jarvis-notify`; `jarvis-agent` has a headless mode
+  (server rules, Claude deny-rules file, headless or display browser, `JARVIS_RESULT_FILE`, waits for its agent lock).
+- `jarvis-log` also writes `audit.jsonl`, with key-shaped strings redacted.
+- `jarvis-jobs open` prints the report when there's no desktop.
+
 ## [0.1.0] - 2026-11-11
 
 First packaging of Alex's Jarvis setup as jarvis-kit.

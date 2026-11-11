@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# jarvis-notify — the one way Jarvis tells a human something. Scripts call this instead of notify-send / say /
+# jarvis-brief, so the same scripts work on a laptop (desktop) and on a headless server (files only).
+#
+#   jarvis-notify [options] "message"
+#     --title T          headline (default "Jarvis")
+#     --level L          info | ok | warn | error | decision
+#     --file PATH        the full report. Desktop: an "Open" button. Files sink: linked from the entry.
+#     --action A         desktop only, with --file: reader (default: jarvis-brief's reader) | editor (omarchy launch editor)
+#     --speak            desktop only: also say it aloud (skipped when muted)       --say TEXT  say TEXT instead of the message
+#     --timeout MS       desktop only: notification timeout
+#     --source S         who is talking (agent name, job kind); stored with the entry
+#
+# Sink: $JARVIS_NOTIFIER from kit.env
+#   desktop  (laptop default) notify-send + the brief reader + optional voice, exactly as before
+#   file     (server default) append one JSON line to ~/.local/state/jarvis/inbox.jsonl and a line to inbox.md;
+#            nothing leaves the machine. jarvis-status puts the latest entries in status.json (for the Hub).
+#   dryrun   like file, plus a "[notify:dry-run]" line on stderr (tests)
+#   none     drop it (still audited)
+# JARVIS_NOTIFY_DRYRUN=1 forces dryrun. Every call is also written to the audit log (jarvis-log).
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
+ST=~/.local/state/jarvis; mkdir -p "$ST"
+TITLE=Jarvis; LEVEL=info; FILE=""; ACTION=reader; SPEAK=0; SAYTEXT=""; TIMEOUT=""; SOURCE=""
+while [ $# -gt 0 ]; do case $1 in
+  --title) TITLE=$2; shift 2 ;; --level) LEVEL=$2; shift 2 ;; --file) FILE=$2; shift 2 ;; --action) ACTION=$2; shift 2 ;;
+  --speak) SPEAK=1; shift ;; --say) SAYTEXT=$2; SPEAK=1; shift 2 ;; --timeout) TIMEOUT=$2; shift 2 ;;
+  --source) SOURCE=$2; shift 2 ;; --) shift; break ;; -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) break ;; esac; done
+MSG="$*"
+SINK=${JARVIS_NOTIFIER:-desktop}
+[ -n "${JARVIS_NOTIFY_DRYRUN:-}" ] && [ "$JARVIS_NOTIFY_DRYRUN" != 0 ] && SINK=dryrun
+~/.local/bin/jarvis-log notify "$SINK $LEVEL ${SOURCE:+[$SOURCE] }$TITLE: ${MSG:0:200}" 2>/dev/null || true
+
+to_files() {
+  local f=${FILE:+$(readlink -f "$FILE" 2>/dev/null || echo "$FILE")}
+  jq -cn --arg t "$TITLE" --arg l "$LEVEL" --arg m "$MSG" --arg f "$f" --arg s "$SOURCE" \
+    '{ts:(now|todate), level:$l, source:$s, title:$t, message:$m, file:$f}' >> "$ST/inbox.jsonl"
+  printf -- '- %s **%s** (%s%s): %s%s\n' "$(date '+%F %H:%M')" "$TITLE" "$LEVEL" "${SOURCE:+, $SOURCE}" "$MSG" "${f:+ → $f}" >> "$ST/inbox.md"
+}
+
+case $SINK in
+none) ;;
+file) to_files ;;
+dryrun) to_files; echo "[notify:dry-run] $LEVEL $TITLE: $MSG${FILE:+ (report: $FILE)}" >&2 ;;
+desktop)
+  urg=(); case $LEVEL in error|decision) urg=(-u critical) ;; esac
+  if [ -n "$FILE" ] && [ "$ACTION" = reader ]; then
+    systemd-run --user --quiet --collect ~/.local/bin/jarvis-brief notify-file "$FILE" "$TITLE" "$MSG"
+  elif [ -n "$FILE" ]; then
+    ( a=$(notify-send -a Jarvis -t "${TIMEOUT:-60000}" "${urg[@]}" -A open="Open report" "$TITLE" "$MSG") && [ "$a" = open ] && omarchy launch editor "$FILE" ) >/dev/null 2>&1 &
+  else
+    notify-send -a Jarvis ${TIMEOUT:+-t "$TIMEOUT"} "${urg[@]}" "$TITLE" "$MSG"
+  fi
+  if [ "$SPEAK" = 1 ] && [ ! -e ~/.config/say/muted ]; then flock ~/.config/say/.lock ~/.local/bin/say "${SAYTEXT:-$MSG}"; fi ;;
+*) echo "jarvis-notify: unknown JARVIS_NOTIFIER '$SINK' (desktop, file, dryrun, none)" >&2; exit 2 ;;
+esac
+exit 0

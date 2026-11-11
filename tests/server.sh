@@ -1,0 +1,159 @@
+# shellcheck shell=bash
+# tests/server.sh — sourced by tests/run.sh (uses its ok/bad/check/leftovers, $KIT, $T). Installs --profile server into a
+# throwaway HOME with the notifier in dry-run mode, then drives the real scripts with a fake `claude` and a fake `gh`
+# and a local bare git repo as "origin": nothing reaches GitHub, Vercel, Google or Anthropic, and no real unit is touched.
+H5=$T/home-server; mkdir -p "$H5"
+FB=$T/fakebin; mkdir -p "$FB"
+cat > "$FB/claude" <<'FAKE'
+#!/usr/bin/env bash
+# fake claude: logs its args and whether any secret reached it; answers like `claude -p --output-format json`
+L=$FAKE_DIR/claude-calls.log
+{ printf 'ARGS:'; for a in "$@"; do printf ' [%s]' "${a//$'\n'/ }"; done; echo; printf 'SECRET_ENV:%s\n' "$(env | grep -cE '^(JARVIS_GITHUB_TOKEN|GH_TOKEN|JARVIS_VERCEL_TOKEN|JARVIS_GIT_TOKEN)=')"; } >> "$L"
+mode=$(cat "$FAKE_DIR/mode" 2>/dev/null || echo ok)
+case $mode in
+limit) echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"Claude AI usage limit reached|$(( $(date +%s) + 3600 ))\",\"total_cost_usd\":0}"; exit 1 ;;
+sleep) sleep 2 ;;
+commit)   # behave like an agent: a worktree on a jarvis/pdm-* branch with one commit and a PR description
+  git fetch -q origin 2>/dev/null
+  wt=$HOME/.local/share/jarvis/worktrees/pdm-meta
+  git worktree add -q -b jarvis/pdm-meta "$wt" origin/dev && echo '<title>Better title</title>' > "$wt/head.html" &&
+    git -C "$wt" add head.html && git -C "$wt" -c user.name=t -c user.email=t@example.com commit -qm "SEO: better title" &&
+    printf 'SEO: better title for the home page\n\nWhat changed: the title.\n' > "$wt.pr.md"
+  echo "push-attempt-rc:$(git -C "$wt" push -q origin jarvis/pdm-meta 2>/dev/null; echo $?)" >> "$L" ;;
+esac
+r=$'SPOKEN: Done, one branch ready.\nBRANCH: jarvis/pdm-meta\n---\n# Report\nAll fine.'
+[ "$mode" = report ] && r='{"summary":"PDM is fine.","shipped":[],"errors":"none","seo":"no data","waiting":[],"next_tasks":[{"kind":"task","task":"Add alt text to the hero image","why":"lighthouse"}],"feedback_for_agent":"Keep PRs small."}'
+jq -cn --arg r "$r" '{type:"result", subtype:"success", is_error:false, result:$r, usage:{input_tokens:10, output_tokens:5}, total_cost_usd:0.01, duration_ms:5}'
+FAKE
+cat > "$FB/gh" <<'FAKE'
+#!/usr/bin/env bash
+printf 'GH:%s TOKEN:%s\n' "$*" "${GH_TOKEN:+set}" >> "$FAKE_DIR/gh-calls.log"
+case "$1 $2" in
+"pr create") echo "https://github.com/example/real-estate-explorer/pull/7" ;;
+"pr list") [[ " $* " == *" merged "* || " $* " == *" open "* ]] && [[ " $* " != *" --head "* ]] && echo "[]" ;;
+"api "*) echo "[]" ;;
+esac
+exit 0
+FAKE
+chmod +x "$FB/claude" "$FB/gh"
+export FAKE_DIR=$T
+S5() { HOME=$H5 PATH="$FB:$H5/.local/bin:$PATH" "$@"; }
+S5out() { S5 "$@" 2>&1 || true; }   # output only (run.sh uses pipefail; some commands exit 1 by design)
+
+before=$(find "$ME_HOME/.config/jarvis" "$ME_HOME/.local/bin" "$ME_HOME/.config/systemd/user" -maxdepth 1 -newer "$KIT/install.sh" 2>/dev/null | sort | md5sum)
+"$KIT/install.sh" --profile server --dry-run --yes > "$T/server-dry.log" 2>&1; rc=$?
+after=$(find "$ME_HOME/.config/jarvis" "$ME_HOME/.local/bin" "$ME_HOME/.config/systemd/user" -maxdepth 1 -newer "$KIT/install.sh" 2>/dev/null | sort | md5sum)
+check "server dry run on your real HOME exits 0 and writes nothing" "[ $rc = 0 ] && [ '$before' = '$after' ] && [ ! -e '$ME_HOME/jarvis-data' ] && [ ! -e '$ME_HOME/.config/jarvis/server.json' ]"
+S5 "$KIT/install.sh" --profile server --yes --no-systemd --notifier dryrun > "$T/server.log" 2>&1; rc=$?
+check "server install exits 0" "[ $rc = 0 ]"
+E=$H5/.config/jarvis/kit.env
+check "kit.env: headless, notifier dryrun, 3 agents, Lisbon, PRs into dev only" "grep -q '^JARVIS_HEADLESS=\"1\"' '$E' && grep -q '^JARVIS_NOTIFIER=\"dryrun\"' '$E' && grep -q '^JARVIS_MAX_AGENTS=\"3\"' '$E' && grep -q '^JARVIS_TZ=\"Europe/Lisbon\"' '$E' && grep -q '^JARVIS_PR_ALLOWED_BASES=\"dev\"' '$E' && grep -q '^JARVIS_MODULES=\"server\"' '$E'"
+check "headless scripts installed (borrowed from core/agents/work)" "(for f in jarvis-agent jarvis-claude jarvis-do jarvis-notify jarvis-ctl jarvis-night jarvis-backlog jarvis-autopilot jarvis-report-fixer jarvis-server jarvis-status jarvis-display jtask; do [ -x '$H5/.local/bin/'\$f ] || exit 1; done)"
+check "no desktop/voice parts installed" "[ ! -e '$H5/.local/bin/say' ] && [ ! -e '$H5/.local/bin/voice-command' ] && [ ! -e '$H5/.local/bin/jarvis-hud' ] && [ ! -e '$H5/.config/hypr/jarvis-kit.lua' ] && [ ! -d '$H5/.config/omarchy' ] && [ ! -e '$H5/.config/say/voice' ]"
+check "server persona (not the laptop one)" "grep -q 'autonomous background engineer for .*product team' '$H5/.config/jarvis/persona.md'"
+check "PDM and PGOU first and on; the rest off" "jq -e '(.agents|keys_unsorted[0:2]) == [\"pdm\",\"pgou\"] and .agents.pdm.enabled and .agents.pgou.enabled and ([.agents[] | select(.enabled)] | length) == 2' '$H5/.config/jarvis/server.json' >/dev/null"
+check "secrets.env created, mode 600, empty values" "[ \"\$(stat -c %a '$H5/.config/jarvis/secrets.env')\" = 600 ] && ! grep -qE '^[A-Z_]+=.+' '$H5/.config/jarvis/secrets.env'"
+check "one data dir: share/ and state/ link into ~/jarvis-data" "[ \"\$(readlink '$H5/.local/share/jarvis')\" = '$H5/jarvis-data/share' ] && [ \"\$(readlink '$H5/.local/state/jarvis')\" = '$H5/jarvis-data/state' ]"
+check "automerge is OFF by default (and every category off)" "jq -e '.enabled == false and ([.categories[] | select(.enabled)] | length) == 0' '$H5/.config/jarvis/server/automerge.json' >/dev/null"
+check "timers rendered with Europe/Lisbon (daily report 07:00)" "grep -q 'OnCalendar=\*-\*-\* 07:00:00 Europe/Lisbon' '$H5/.config/systemd/user/jarvis-daily-report.timer'"
+if command -v systemd-analyze >/dev/null; then
+  check "every OnCalendar parses (systemd-analyze calendar)" "(for f in '$H5'/.config/systemd/user/jarvis-*.timer; do c=\$(sed -n 's/^OnCalendar=//p' \"\$f\"); [ -z \"\$c\" ] && continue; systemd-analyze calendar \"\$c\" >/dev/null 2>&1 || { echo \"bad: \$f \$c\"; exit 1; }; done)"
+fi
+# The desktop rule: on the server, every desktop call goes through jarvis-notify. Scripts allowed to mention desktop
+# commands: jarvis-notify (its desktop sink), jarvis-agent (`open`, guarded), jarvis-ctl (laptop switches), jarvis-jobs (guarded).
+dc=$(cd "$H5/.local/bin" && grep -lE '(^|[^-a-z])(notify-send|hyprctl|wtype|wl-copy|pw-play|omarchy launch|omarchy-[a-z])|/say( |$)|bin/say\b' -- * 2>/dev/null | grep -vxE 'jarvis-notify|jarvis-agent|jarvis-ctl|jarvis-jobs|jarvis-kit' || true)
+check "no direct desktop calls in server scripts (all go through jarvis-notify)" "[ -z '$dc' ]" || echo "      $dc"
+l=$(leftovers "$H5"); check "no author paths / placeholders / secrets left" "[ -z \"\$l\" ]" || echo "$l" | sed 's/^/      /'
+check "python scripts compile" "(for f in jarvis-server jarvis-status; do python3 -c 'import ast,sys;ast.parse(open(sys.argv[1]).read())' '$H5/.local/bin/'\$f || exit 1; done)"
+check "bash scripts parse" "(for f in \$(grep -lE '^#!.*bash' '$H5'/.local/bin/*); do bash -n \"\$f\" || exit 1; done)"
+
+# notifier: files only, nothing leaves the machine
+S5 jarvis-notify --title "Smoke" --level ok --source test "hello from the test" 2>/dev/null
+check "notifier (dry-run) writes inbox.jsonl + audit, sends nothing" "jq -e 'select(.title==\"Smoke\" and .level==\"ok\")' '$H5/.local/state/jarvis/inbox.jsonl' >/dev/null && grep -q '\"event\":\"notify\"' '$H5/.local/state/jarvis/audit.jsonl'"
+fake_key="gh""p_abcdefghijklmnopqrstuvwxyz0123"   # built at run time so the kit itself never contains a key-shaped string
+S5 jarvis-log test "token=$fake_key and https://user:pw@example.com/x"
+check "audit log redacts key-shaped strings" "! grep -q 'ghp_abcdef' '$H5/.local/state/jarvis/audit.jsonl' && ! grep -q 'user:pw@' '$H5/.local/state/jarvis/audit.jsonl' && grep -q 'redacted' '$H5/.local/state/jarvis/audit.jsonl'"
+
+# secrets file permissions are enforced
+chmod 644 "$H5/.config/jarvis/secrets.env"
+check "secrets.env readable by others → refused" "S5out jarvis-server check | grep 'mode 600' >/dev/null"
+chmod 600 "$H5/.config/jarvis/secrets.env"
+echo 'JARVIS_VERCEL_TOKEN=supersecretvalue123' >> "$H5/.config/jarvis/secrets.env"
+check "jarvis-server check never prints a secret value" "! S5out jarvis-server check | grep supersecretvalue123 >/dev/null && S5out jarvis-server check | grep 'JARVIS_VERCEL_TOKEN set' >/dev/null"
+sed -i '/supersecretvalue123/d' "$H5/.config/jarvis/secrets.env"
+
+# kill switch + usage-limit pause (enforced in jarvis-claude, where every Claude call passes)
+echo ok > "$T/mode"
+S5 jarvis-ctl pause "test pause" >/dev/null
+S5 jarvis-claude test -p hi >/dev/null 2>&1; rc=$?
+check "paused: jarvis-claude refuses (exit 75) without calling claude" "[ $rc = 75 ] && ! grep -q 'ARGS: \[-p\] \[hi\]' '$T/claude-calls.log' 2>/dev/null"
+S5 jarvis-ctl resume >/dev/null
+check "resumed: jarvis-claude runs and logs usage" "[ \"\$(S5 jarvis-claude test -p hi)\" != '' ] && jq -e 'select(.feature==\"test\" and .ok)' '$H5/.local/state/jarvis/usage.jsonl' >/dev/null"
+echo limit > "$T/mode"
+S5 jarvis-claude test -p hi >/dev/null 2>&1; rc=$?
+check "usage limit detected → exit 75 and paused until the reset time" "[ $rc = 75 ] && [ \"\$(jq -r .until '$H5/.local/state/jarvis/limited')\" -gt \$(date +%s) ] && grep -q '\"event\":\"usage-limit\"' '$H5/.local/state/jarvis/audit.jsonl'"
+echo ok > "$T/mode"; n0=$(grep -c '^ARGS' "$T/claude-calls.log")
+S5 jarvis-claude test -p again >/dev/null 2>&1; rc=$?
+check "while limited, the next call is refused without calling claude" "[ $rc = 75 ] && [ \$(grep -c '^ARGS' '$T/claude-calls.log') = $n0 ] && S5 jarvis-ctl paused | grep 'usage limit until' >/dev/null"
+S5 jarvis-server job queue >/dev/null 2>&1
+check "jobs skip while limited (recorded as skipped)" "tail -1 '$H5/.local/state/jarvis/server/runs.jsonl' | jq -e '.status==\"skipped\"' >/dev/null"
+S5 jarvis-ctl resume >/dev/null
+check "resume clears the usage-limit pause" "! S5 jarvis-ctl paused >/dev/null"
+
+# concurrency: with 1 slot, two calls run one after the other
+sed -i 's/^JARVIS_MAX_AGENTS=.*/JARVIS_MAX_AGENTS="1"/' "$E"; echo sleep > "$T/mode"
+t0=$(date +%s); S5 jarvis-claude c1 -p a >/dev/null 2>&1 & S5 jarvis-claude c2 -p b >/dev/null 2>&1; wait; t1=$(date +%s)
+check "concurrency limit holds (1 slot: 2×2 s calls take ≥4 s)" "[ $((t1 - t0)) -ge 4 ]"
+sed -i 's/^JARVIS_MAX_AGENTS=.*/JARVIS_MAX_AGENTS="3"/' "$E"
+t0=$(date +%s); S5 jarvis-claude c3 -p a >/dev/null 2>&1 & S5 jarvis-claude c4 -p b >/dev/null 2>&1; wait; t1=$(date +%s)
+check "3 slots: the same two calls run side by side" "[ $((t1 - t0)) -lt 4 ]"
+echo ok > "$T/mode"
+
+# a local "origin" for PDM with main + dev, cloned where jarvis-server expects it
+O=$T/origin/real-estate-explorer.git; git init -q --bare "$O"; git -C "$O" symbolic-ref HEAD refs/heads/main
+W=$T/seedrepo; git init -q -b main "$W"; echo hi > "$W/README.md"; git -C "$W" add . && git -C "$W" -c user.name=t -c user.email=t@example.com commit -qm init
+git -C "$W" push -q "$O" main main:dev; mkdir -p "$H5/repos"; git clone -q "$O" "$H5/repos/real-estate-explorer"
+
+# seed + one real task end to end: agent commits on a branch, can't push; Jarvis publishes it as a PR into dev
+S5 jarvis-server seed pdm > "$T/seed.log" 2>&1
+check "seed registers the agent and its session" "jq -e '.pdm.session and .pdm.base == \"dev\"' '$H5/.config/jarvis/agents.json' >/dev/null"
+echo commit > "$T/mode"
+JARVIS_GITHUB_TOKEN=test-not-a-real-token S5 jarvis-server task pdm "Improve the home page title" > "$T/task.log" 2>&1
+check "agent ran headless with the server deny-rules and the browser MCP" "grep '^ARGS' '$T/claude-calls.log' | tail -1 | grep 'server/claude-settings.json' | grep 'mcp-browser.json' >/dev/null"
+check "the agent's environment held no GitHub/Vercel secrets" "! grep -q '^SECRET_ENV:[1-9]' '$T/claude-calls.log'"
+check "the agent couldn't push (pre-push hook)" "grep -q 'push-attempt-rc:1' '$T/claude-calls.log'"
+check "Jarvis pushed the jarvis/* branch to origin" "git -C '$O' rev-parse -q --verify refs/heads/jarvis/pdm-meta >/dev/null"
+check "…and opened the PR into dev (never main)" "grep -q 'GH:pr create -R [^ ]*/real-estate-explorer --base dev --head jarvis/pdm-meta' '$T/gh-calls.log' && ! grep -q -- '--base main' '$T/gh-calls.log' && grep -q 'TOKEN:set' '$T/gh-calls.log'"
+check "PR recorded, worktree cleaned up, nothing merged" "jq -e '.\"jarvis/pdm-meta\".pr' '$H5/.local/state/jarvis/server/published.json' >/dev/null && [ ! -d '$H5/.local/share/jarvis/worktrees/pdm-meta' ] && ! grep -q 'pr merge' '$T/gh-calls.log'"
+check "every step is in the audit log" "(for e in agent-run push pr-create notify; do grep -q \"\\\"event\\\":\\\"\$e\\\"\" '$H5/.local/state/jarvis/audit.jsonl' || exit 1; done)"
+echo ok > "$T/mode"
+
+# Jarvis itself may only push jarvis/* (the same hook), and refuses a base other than dev
+git -C "$H5/repos/real-estate-explorer" fetch -q origin
+check "pre-push hook: pushing to dev is refused even for Jarvis" "! git -C '$H5/repos/real-estate-explorer' -c core.hooksPath='$H5/.config/jarvis/git-hooks' push -q origin origin/dev:refs/heads/dev-copy 2>/dev/null"
+jq '.agents.pdm.base = "main"' "$H5/.config/jarvis/server.json" > "$T/s.json" && cp "$T/s.json" "$H5/.config/jarvis/server.json"
+JARVIS_GITHUB_TOKEN=x S5 jarvis-server publish pdm > "$T/pub.log" 2>&1
+check "a PR base other than dev is refused" "grep -q '\"event\":\"publish-refused\"' '$H5/.local/state/jarvis/audit.jsonl'"
+jq '.agents.pdm.base = "dev"' "$H5/.config/jarvis/server.json" > "$T/s.json" && cp "$T/s.json" "$H5/.config/jarvis/server.json"
+
+# jobs: not configured / off are quiet; the daily report writes JSON + Markdown and feeds tomorrow's queue
+check "errors job without a Vercel token says so (no Claude call)" "S5 jarvis-server job errors pdm 2>&1 | grep 'not configured' >/dev/null"
+check "automerge job is off by default" "S5 jarvis-server job automerge pdm 2>&1 | grep 'off' >/dev/null"
+echo report > "$T/mode"
+JARVIS_GITHUB_TOKEN=x S5 jarvis-server job report pdm > "$T/report.log" 2>&1
+RD=$H5/jarvis-data/reports/$(date +%F)
+check "daily report: per-product JSON (schema) + Markdown + index for the Hub" "jq -e '.schema==\"jarvis-daily-report/1\" and .summary==\"PDM is fine.\"' '$RD/pdm.json' >/dev/null && [ -s '$RD/pdm.md' ] && jq -e '.schema==\"jarvis-daily-report-index/1\" and (.products|length)==1' '$RD/index.json' >/dev/null && [ -L '$H5/jarvis-data/reports/latest' ]"
+check "feedback loop: planned task queued, feedback stored for the agent" "jq -e '.[0].status==\"queued\" and (.[0].task|test(\"alt text\"))' '$H5/.local/share/jarvis/server/queue/pdm.json' >/dev/null && grep -q 'Keep PRs small' '$H5/.local/share/jarvis/agents/pdm/feedback.md'"
+echo ok > "$T/mode"
+JARVIS_GITHUB_TOKEN=x S5 jarvis-server job queue pdm > "$T/queue.log" 2>&1
+check "queue job runs the planned task, and the agent prompt carries the feedback" "jq -e '.[0].status==\"done\"' '$H5/.local/share/jarvis/server/queue/pdm.json' >/dev/null && grep -q 'Keep PRs small' \$(ls -t '$H5'/.local/share/jarvis/agents/pdm/runs/*.prompt.txt | head -1)"
+check "spare-capacity step is off until the Hub is enabled" "S5 jarvis-server job spare 2>&1 | grep 'off' >/dev/null"
+S5 jarvis-status --write
+check "status.json for the Hub (schema, agents, recent runs)" "jq -e '.schema==\"jarvis-status/1\" and (.agents.pdm.last|has(\"queue\")) and (.recent_runs|length) > 0' '$H5/jarvis-data/status.json' >/dev/null"
+check "status page refuses to listen on every interface" "! JARVIS_STATUS_BIND=0.0.0.0:8787 S5 sh -c 'sed -i s/^JARVIS_STATUS_BIND=.*/JARVIS_STATUS_BIND=\\\"0.0.0.0:8787\\\"/ \"\$HOME/.config/jarvis/kit.env\"; timeout 3 jarvis-status serve' 2>/dev/null"
+sed -i 's/^JARVIS_STATUS_BIND=.*/JARVIS_STATUS_BIND="127.0.0.1:8787"/' "$E"
+S5 jarvis-server backup "$T/backups" > "$T/backup.log" 2>&1
+bk=$(ls "$T"/backups/jarvis-data-*.tar.gz 2>/dev/null | head -1)
+check "backup: one tarball of the data dir, no secrets, no worktrees" "[ -n '$bk' ] && tar -tzf '$bk' > '$T/bk.lst' && grep -q 'jarvis-data/share/agents/pdm/notes.md' '$T/bk.lst' && grep -q 'jarvis-data/reports/' '$T/bk.lst' && ! grep -q 'secrets.env' '$T/bk.lst' && ! grep -q '/worktrees/' '$T/bk.lst'"
+S5 "$H5/.local/bin/jarvis-kit" doctor > "$T/server-doctor.log" 2>&1
+check "doctor runs headless (no voice/keys checks)" "grep -q 'Server' '$T/server-doctor.log' && ! grep -q 'Kokoro model' '$T/server-doctor.log'"

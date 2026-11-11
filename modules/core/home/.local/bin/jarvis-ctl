@@ -4,7 +4,12 @@
 #   jarvis-ctl set <key> on|off       keys: voice wake gestures saver theme nudges
 #   jarvis-ctl motion auto|off|on     HUD animation
 #   jarvis-ctl power-watch            (service) battery saver: camera gestures off while unplugged
+#   jarvis-ctl pause ["reason"]       kill switch: every Jarvis Claude call (agents, jobs, timers) refuses until resume;
+#                                     with --stop, also stops the running agent units now
+#   jarvis-ctl resume                 lift the pause (and any usage-limit pause)
+#   jarvis-ctl paused                 exit 0 if paused (prints why)
 set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
 C=~/.config/jarvis; ST=~/.local/state/jarvis; mkdir -p "$C" "$ST"
 SAVER=$C/battery-saver            # exists = saver enabled
 SAVED=$ST/saver-stopped-gestures  # exists = saver is the one that stopped gestures
@@ -20,7 +25,26 @@ active() { systemctl --user is-active --quiet "$1"; }
 b() { "$@" && echo true || echo false; }
 
 case "${1:-status}" in
+pause)
+  shift; stop=0; [ "${1:-}" = --stop ] && { stop=1; shift; }
+  jq -n --arg r "${*:-paused by hand}" --arg u "$(id -un)" '{since:(now|todate), reason:$r, by:$u}' > "$ST/paused"
+  ~/.local/bin/jarvis-log pause "${*:-paused by hand}"
+  if [ $stop = 1 ]; then
+    for u in $(systemctl --user list-units --plain --no-legend 'jarvis-agent-*' 'jarvis-job-*' 2>/dev/null | awk '{print $1}'); do
+      systemctl --user stop "$u" && ~/.local/bin/jarvis-log pause-stopped "$u"
+    done
+  fi
+  echo "Jarvis paused. Nothing new starts until: jarvis-ctl resume" ;;
+resume)
+  rm -f "$ST/paused"; [ -e "$ST/limited" ] && mv -f "$ST/limited" "$ST/limited.last"
+  ~/.local/bin/jarvis-log resume "by $(id -un)"; echo "Jarvis resumed." ;;
+paused)
+  if [ -e "$ST/paused" ]; then jq -r '"paused since \(.since): \(.reason)"' "$ST/paused"; exit 0; fi
+  if [ -s "$ST/limited" ] && [ "$(jq -r '.until // 0' "$ST/limited")" -gt "$(date +%s)" ]; then
+    echo "usage limit until $(date -d "@$(jq -r .until "$ST/limited")" '+%F %H:%M')"; exit 0; fi
+  echo "running"; exit 1 ;;
 status)
+  if [ "${JARVIS_HEADLESS:-0}" = 1 ]; then exec ~/.local/bin/jarvis-status --json; fi
   focus=$(~/.local/bin/jarvis-focus status 2>/dev/null)
   [ "$focus" = "Not in focus mode." ] && focus=""
   agents=$(~/.local/bin/jarvis-hud info 2>/dev/null | jq -r '.agents // 0' 2>/dev/null || echo 0)

@@ -1,0 +1,27 @@
+{
+  "_doc": "Super-safe PRs that MAY merge themselves into dev. OFF by default: for the first month humans review every PR. A PR merges itself only if ALL hold: enabled is true here AND its category is enabled; it was opened by a job of one of the category's kinds; every changed file matches the category's paths and none matches never_paths; it is within max_files/max_lines; every GitHub check is green (none pending); the repo's own checks (server.json \"checks\") pass again on the server in a fresh worktree; and the reviewer hook (if enabled) answers approve. Base must be dev: main/master/production are refused in code, whatever this file says. Merging never deploys anything to production.",
+  "enabled": false,
+  "base": "dev",
+  "never_paths": ["**/.env*", "**/*.sql", "**/migrations/**", "supabase/**", "**/package.json", "**/pnpm-lock.yaml", "**/package-lock.json",
+                  ".github/**", "vercel.json", "next.config.*", "middleware.*", "**/middleware.*", "**/auth/**", "**/api/**", "**/*stripe*", "**/*payment*"],
+  "reviewer": {
+    "enabled": false,
+    "command": "",
+    "timeout_s": 1800,
+    "_doc": "Hook for a later reviewer agent: the command gets <pr-url> <agent> <repo-path> and prints one JSON line {\"verdict\": \"approve|request_changes|comment\", \"notes\": \"...\", \"reviewer\": \"...\"}. Only approve lets a PR merge."
+  },
+  "categories": [
+    {"name": "seo-meta", "enabled": false, "kinds": ["seo"], "max_files": 4, "max_lines": 60,
+     "paths": ["**/sitemap*", "**/robots*", "**/metadata.ts", "**/metadata.tsx", "**/head.tsx", "**/seo/**", "**/*seo*.ts", "**/*seo*.tsx", "public/*.txt", "public/*.xml"],
+     "_doc": "titles, meta descriptions, canonical/hreflang, sitemap and robots"},
+    {"name": "seo-copy", "enabled": false, "kinds": ["seo"], "max_files": 3, "max_lines": 120,
+     "paths": ["**/content/**/*.md", "**/content/**/*.mdx", "**/locales/**/*.json", "**/messages/**/*.json", "**/i18n/**/*.json"],
+     "_doc": "marketing copy and translations only (no code)"},
+    {"name": "alt-text", "enabled": false, "kinds": ["seo", "codecheck"], "max_files": 5, "max_lines": 40,
+     "paths": ["**/*.tsx", "**/*.jsx"],
+     "_doc": "only enable together with the reviewer: path rules can't tell an alt attribute from logic"},
+    {"name": "lint-format", "enabled": false, "kinds": ["codecheck"], "max_files": 8, "max_lines": 80,
+     "paths": ["**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "**/*.css"],
+     "_doc": "lint/format-only fixes; enable only with the reviewer"}
+  ]
+}

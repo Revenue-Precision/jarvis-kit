@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""jarvis-status — what the server Jarvis is doing, for humans (text), machines (JSON) and the Hub (status file).
+
+  jarvis-status              short text summary
+  jarvis-status --json       the status object on stdout
+  jarvis-status --write      write it to $JARVIS_DATA_DIR/status.json (atomic; timers and every job call this)
+  jarvis-status serve        a read-only page + status.json + the reports, on JARVIS_STATUS_BIND (default
+                             127.0.0.1:8787). Never bind it to a public address: reach it over Tailscale
+                             (tailscale serve) or an SSH tunnel. GET only; nothing on it can change anything.
+
+The JSON format ("schema": "jarvis-status/1") is documented in docs/hub-format.md.
+"""
+import datetime as dt, glob, http.server, json, os, socket, subprocess, sys, time, urllib.parse
+
+H = os.path.expanduser("~")
+
+
+def kit_env():
+    env = {}
+    try:
+        for line in open(f"{H}/.config/jarvis/kit.env", encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env[k.strip()] = os.path.expandvars(v.strip().strip('"').strip("'"))
+    except OSError:
+        pass
+    return env
+
+
+KIT = kit_env()
+ST = f"{H}/.local/state/jarvis"
+DATA = f"{H}/.local/share/jarvis/server"
+DATA_ROOT = os.path.expanduser(KIT.get("JARVIS_DATA_DIR") or f"{H}/jarvis-data")
+REPORTS = os.path.expanduser(KIT.get("JARVIS_REPORTS_DIR") or f"{DATA_ROOT}/reports")
+OUT = f"{DATA_ROOT}/status.json"
+
+
+def load(p, d):
+    try:
+        return json.load(open(p, encoding="utf-8"))
+    except (OSError, ValueError):
+        return d
+
+
+def tail_jsonl(p, n):
+    try:
+        lines = open(p, encoding="utf-8").read().splitlines()[-n:]
+    except OSError:
+        return []
+    out = []
+    for l in lines:
+        try:
+            out.append(json.loads(l))
+        except ValueError:
+            pass
+    return out
+
+
+def iso(ts):
+    return dt.datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds") if ts else None
+
+
+def timers():
+    import pwd
+    if pwd.getpwuid(os.getuid()).pw_dir != H:   # a test HOME: don't report the real user's timers
+        return []
+    try:
+        r = subprocess.run(["systemctl", "--user", "list-timers", "--all", "--output=json", "jarvis-*"], capture_output=True, text=True, timeout=5)
+        out = []
+        for t in json.loads(r.stdout or "[]"):
+            nxt, last = t.get("next"), t.get("last")
+            out.append({"unit": t.get("unit"), "next": iso(nxt / 1e6) if nxt else None, "last": iso(last / 1e6) if last else None})
+        return out
+    except Exception:
+        return []
+
+
+def status():
+    now = time.time()
+    paused = load(f"{ST}/paused", None) if os.path.exists(f"{ST}/paused") else None
+    limited = load(f"{ST}/limited", None)
+    if limited and limited.get("until", 0) <= now:
+        limited = None
+    if limited:
+        limited = {"until": iso(limited["until"]), "reason": limited.get("reason", "")[:200]}
+    slots = []
+    for f in sorted(glob.glob(f"{ST}/slots/*.info")):
+        s = load(f, {})
+        if s.get("pid") and os.path.exists(f"/proc/{s['pid']}"):
+            slots.append({"feature": s.get("feature"), "since": iso(s.get("since"))})
+    midnight = dt.datetime.combine(dt.date.today(), dt.time()).timestamp()
+    usage = [u for u in tail_jsonl(f"{ST}/usage.jsonl", 5000) if u.get("ts", 0) >= midnight]
+    runs = tail_jsonl(f"{ST}/server/runs.jsonl", 400)
+    cfg = load(f"{H}/.config/jarvis/server.json", {"agents": {}})
+    agents = {}
+    for n, a in (cfg.get("agents") or {}).items():
+        mine = [r for r in runs if r.get("agent") == n]
+        q = load(f"{DATA}/queue/{n}.json", [])
+        last_by_kind = {}
+        for r in mine:
+            last_by_kind[r.get("kind")] = {k: r.get(k) for k in ("ts", "status", "summary", "report")}
+        agents[n] = {"title": a.get("title", n), "repo": f"{cfg.get('org', '')}/{a.get('repo', n)}", "enabled": a.get("enabled", True),
+                     "jobs": a.get("jobs", (cfg.get("defaults") or {}).get("jobs", [])), "last": last_by_kind,
+                     "queue": {"queued": sum(1 for t in q if t.get("status") == "queued"), "running": sum(1 for t in q if t.get("status") == "running")}}
+    pub = load(f"{ST}/server/published.json", {})
+    open_prs = [{"branch": b, **{k: v.get(k) for k in ("agent", "pr", "kind", "at", "automerge_why")}} for b, v in pub.items() if not v.get("merged")]
+    props = [load(p, {}) for p in sorted(glob.glob(f"{DATA}/proposals/*.json"))]
+    latest = os.path.realpath(f"{REPORTS}/latest") if os.path.exists(f"{REPORTS}/latest") else None
+    state = "paused" if paused else ("limited" if limited else ("working" if slots else "idle"))
+    return {
+        "schema": "jarvis-status/1", "generated": iso(now), "host": socket.gethostname(), "state": state,
+        "paused": paused, "usage_limit": limited,
+        "agents_running": {"max": int(KIT.get("JARVIS_MAX_AGENTS") or 3), "now": slots},
+        "usage_today": {"calls": len(usage), "ok": sum(1 for u in usage if u.get("ok")), "skipped": sum(1 for u in usage if u.get("skipped")),
+                        "cost_usd_equivalent": round(sum(u.get("cost", 0) or 0 for u in usage), 2),
+                        "tokens_in": sum(u.get("in", 0) or 0 for u in usage), "tokens_out": sum(u.get("out", 0) or 0 for u in usage)},
+        "timers": timers(),
+        "agents": agents,
+        "jarvis_prs_open": open_prs[-50:],
+        "proposals_pending": [{k: p.get(k) for k in ("id", "agent", "repo", "created", "report")} for p in props if p.get("status") == "pending"],
+        "hub_offers": [o for o in load(f"{DATA}/hub/offers.json", []) if o.get("status") == "offered"],
+        "recent_runs": [{k: r.get(k) for k in ("ts", "kind", "agent", "status", "summary", "report")} for r in runs[-25:]][::-1],
+        "inbox": tail_jsonl(f"{ST}/inbox.jsonl", 20)[::-1],
+        "latest_report": {"date": os.path.basename(latest), "index": f"{latest}/index.json"} if latest else None,
+    }
+
+
+def write():
+    s = status()
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    tmp = OUT + ".tmp"
+    json.dump(s, open(tmp, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
+    os.replace(tmp, OUT)
+    return s
+
+
+PAGE = f"{H}/.local/share/jarvis-status/index.html"
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version = "jarvis-status"
+
+    def _send(self, code, body, ctype):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path in ("/", "/index.html"):
+            return self._send(200, open(PAGE, "rb").read(), "text/html; charset=utf-8")
+        if path == "/status.json":
+            return self._send(200, json.dumps(status(), ensure_ascii=False).encode(), "application/json")
+        if path.startswith("/reports/"):
+            rel = os.path.normpath(urllib.parse.unquote(path[len("/reports/"):]))
+            full = os.path.realpath(os.path.join(REPORTS, rel))
+            if full.startswith(os.path.realpath(REPORTS) + os.sep) and os.path.isfile(full) and full.endswith((".json", ".md")):
+                return self._send(200, open(full, "rb").read(), "application/json" if full.endswith(".json") else "text/plain; charset=utf-8")
+        return self._send(404, b"not found", "text/plain")
+
+    def log_message(self, *a):
+        pass
+
+
+def text(s):
+    L = [f"Jarvis server on {s['host']}: {s['state'].upper()}"]
+    if s["paused"]:
+        L.append(f"  paused since {s['paused'].get('since')}: {s['paused'].get('reason')}   (jarvis-ctl resume)")
+    if s["usage_limit"]:
+        L.append(f"  usage limit until {s['usage_limit']['until']}")
+    ar = s["agents_running"]
+    L.append(f"  agents running: {len(ar['now'])}/{ar['max']}  " + ", ".join(x["feature"] for x in ar["now"]))
+    u = s["usage_today"]
+    L.append(f"  today: {u['calls']} Claude calls ({u['skipped']} skipped), ~${u['cost_usd_equivalent']} API-equivalent")
+    for n, a in s["agents"].items():
+        last = ", ".join(f"{k} {v['status']} {(v['ts'] or '')[5:16]}" for k, v in a["last"].items())
+        L.append(f"  {n:<12} {'on ' if a['enabled'] else 'off'} queue {a['queue']['queued']}  {last}")
+    L.append(f"  open Jarvis PRs: {len(s['jarvis_prs_open'])}   data changes waiting for a human: {len(s['proposals_pending'])}")
+    for t in s["timers"]:
+        L.append(f"  {t['unit']:<32} next {t['next'] or '-'}")
+    if s["latest_report"]:
+        L.append(f"  latest report: {s['latest_report']['index']}")
+    return "\n".join(L)
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a[:1] == ["--json"]:
+        print(json.dumps(status(), indent=1, ensure_ascii=False))
+    elif a[:1] == ["--write"]:
+        write()
+    elif a[:1] == ["serve"]:
+        bind = KIT.get("JARVIS_STATUS_BIND") or "127.0.0.1:8787"
+        host, port = bind.rsplit(":", 1)
+        if host in ("0.0.0.0", "::", ""):
+            sys.exit("jarvis-status: refusing to listen on every interface; use 127.0.0.1 (then tailscale serve / an SSH tunnel) or the Tailscale IP")
+        http.server.ThreadingHTTPServer((host, int(port)), Handler).serve_forever()
+    elif a[:1] in (["-h"], ["--help"]):
+        print(__doc__)
+    else:
+        print(text(status()))

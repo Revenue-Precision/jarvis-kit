@@ -1,0 +1,31 @@
+{
+  "_doc": "Revenue Precision products. Order = priority: PDM and PGOU first (they earn the most). The others are listed but off; turn one on with \"enabled\": true once its fields are checked. Fields in _unverified were guessed while packaging: check them on the first run (jarvis-server check / fetch).",
+  "_unverified": ["vercel_project of every product (assumed = repo name)", "site and gsc_property (empty until Alex/Fil confirm the domains and add the service account in Search Console)", "checks (the commands each repo uses)"],
+  "org": "Revenue-Precision",
+  "base": "dev",
+  "github_issues": false,
+  "issue_label": "jarvis",
+  "hub": {"enabled": false, "server_name": "hub", "offer_to": "Alex", "max_offers_per_day": 1, "candidates": 3,
+          "tools": {"read_board": "read_board", "post_message": "post_message", "read_replies": "read_replies"}},
+  "defaults": {"jobs": ["errors", "codecheck", "report", "queue", "automerge"], "max_next_tasks": 2},
+  "agents": {
+    "pdm": {"repo": "real-estate-explorer", "title": "PDM", "product": "Consulta o PDM (real-estate-explorer)", "enabled": true,
+            "jobs": ["errors", "seo", "codecheck", "report", "queue", "automerge"], "max_next_tasks": 3,
+            "site": "", "gsc_property": "", "vercel_project": "real-estate-explorer", "checks": []},
+    "pgou": {"repo": "consultaelpgou", "title": "PGOU", "product": "Consulta el PGOU (consultaelpgou)", "enabled": true,
+             "jobs": ["errors", "seo", "codecheck", "report", "queue", "automerge"], "max_next_tasks": 3,
+             "site": "", "gsc_property": "", "vercel_project": "consultaelpgou", "checks": []},
+    "emily": {"repo": "emily", "title": "Emily", "product": "Emily (the app)", "enabled": false,
+              "jobs": ["errors", "codecheck", "report", "queue", "automerge"], "vercel_project": "emily", "checks": []},
+    "call-emily": {"repo": "call-emily", "title": "Call Emily", "product": "Emily's website", "enabled": false,
+                   "jobs": ["errors", "seo", "codecheck", "report", "queue", "automerge"], "site": "https://call-emily.com", "gsc_property": "",
+                   "vercel_project": "call-emily", "checks": []},
+    "contratos": {"repo": "rp-contratos-na-hora", "title": "Contratos na Hora", "product": "Contratos na Hora", "enabled": false,
+                  "jobs": ["errors", "codecheck", "report", "queue"], "vercel_project": "rp-contratos-na-hora", "checks": []},
+    "hub": {"repo": "rp-builder", "title": "Hub", "product": "the Hub (internal app)", "enabled": false,
+            "jobs": ["codecheck", "report", "queue"], "checks": []},
+    "argus": {"repo": "torrestir-sales-assistant", "title": "Argus", "product": "Argus (Torrestir sales assistant)", "enabled": false,
+              "jobs": ["codecheck", "report"], "checks": [],
+              "rules": "Argus runs against Torrestir's network: never try to reach their VPN, their box or any Torrestir host; offline checks and code only."}
+  }
+}

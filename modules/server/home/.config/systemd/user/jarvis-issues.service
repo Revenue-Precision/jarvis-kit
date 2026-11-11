@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: GitHub issues labelled jarvis (optional)
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-server job issues
+TimeoutStartSec=3h
+Nice=5

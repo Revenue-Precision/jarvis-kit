@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: auto-merge super-safe PRs into dev (off in automerge.json by default)
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-server job automerge
+TimeoutStartSec=1h
+Nice=5

@@ -1,0 +1,9 @@
+[Unit]
+Description=Jarvis server: noVNC web viewer for the virtual display (localhost only; publish with tailscale serve)
+Requires=jarvis-display.service
+After=jarvis-display.service
+[Service]
+ExecStart=%h/.local/bin/jarvis-display novnc
+Restart=on-failure
+[Install]
+WantedBy=default.target

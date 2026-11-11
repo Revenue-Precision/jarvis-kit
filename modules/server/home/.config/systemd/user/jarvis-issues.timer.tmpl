@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: GitHub issues labelled jarvis (optional) (*-*-* *:00/15:00)
+[Timer]
+OnCalendar=*-*-* *:00/15:00
+Persistent=true
+RandomizedDelaySec=120
+[Install]
+WantedBy=timers.target

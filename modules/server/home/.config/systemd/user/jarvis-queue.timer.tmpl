@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: planned tasks from the daily report (*-*-* 09,13,16:00:00 @@JARVIS_TZ@@)
+[Timer]
+OnCalendar=*-*-* 09,13,16:00:00 @@JARVIS_TZ@@
+Persistent=true
+RandomizedDelaySec=120
+[Install]
+WantedBy=timers.target

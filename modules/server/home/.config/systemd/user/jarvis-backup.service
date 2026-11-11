@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: backup of the data dir
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-server backup
+TimeoutStartSec=30min
+Nice=5
