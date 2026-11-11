@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# jarvis-kit — manage an installed Jarvis.
+#
+#   jarvis-kit doctor              check dependencies, settings, files, units, keybindings, plugins, voice
+#   jarvis-kit render [--dry-run]  refill the config templates from ~/.config/jarvis/kit.env (changed files are backed up)
+#   jarvis-kit uninstall [--dry-run] [--yes] [--no-systemd]
+#                                  stop/disable the units it enabled, disable its shell plugins, remove its include from
+#                                  hyprland.lua, delete the files it installed and put back everything it replaced
+#   jarvis-kit setup-voice         Kokoro text-to-speech: venv + model (~340 MB download) in ~/.local/share/kokoro
+#   jarvis-kit setup-wake          "Hey Jarvis" wake word: venv with openWakeWord in ~/.local/share/jarvis-wake
+#   jarvis-kit setup-gestures      hand gestures: venv with MediaPipe + model in ~/.local/share/jarvis-gestures
+#   jarvis-kit status              modules, profile and manifest summary
+#
+# Your data (tasks, briefs, jobs, agent notes in ~/.local/share/jarvis) is never touched by uninstall.
+set -uo pipefail
+SELF=$(readlink -f "${BASH_SOURCE[0]}")
+KIT_SRC=$(cd "$(dirname "$SELF")/.." && pwd)
+# shellcheck source=../lib/common.sh
+. "$KIT_SRC/lib/common.sh"
+kitlib() { python3 "$KIT_SRC/lib/kitlib.py" "$@"; }
+
+cmd=${1:-help}; shift || true
+YES=0; NOSYS=0
+for a in "$@"; do case $a in --dry-run|-n) DRY=1 ;; --yes|-y) YES=1 ;; --no-systemd) NOSYS=1 ;; esac; done
+export DRY
+[ "$HOME" != "$(getent passwd "$(id -un)" | cut -d: -f6)" ] && NOSYS=1   # never touch the live session from a test HOME
+mf() { [ -f "$MANIFEST" ] && grep "^$1 " "$MANIFEST" | cut -d' ' -f2- | awk '!seen[$0]++'; }
+
+venv_setup() {   # venv_setup <dir> <pip packages...>
+  local d=$1; shift
+  command -v python3 >/dev/null || die "python3 is missing"
+  run mkdir -p "$d"
+  [ -x "$d/venv/bin/python" ] || run python3 -m venv "$d/venv"
+  run "$d/venv/bin/pip" install --upgrade "$@"
+}
+fetch() {   # fetch <url> <dest>
+  [ -s "$2" ] && { ok "have $(basename "$2")"; return 0; }
+  run curl -fL --progress-bar -o "$2.part" "$1" && run mv "$2.part" "$2"
+}
+
+case $cmd in
+# ------------------------------------------------------------------------------------------------ doctor
+doctor)
+  bad=0
+  chk() { if eval "$2" >/dev/null 2>&1; then ok "$1"; else warn "$1${3:+ — $3}"; bad=$((bad+1)); fi; }
+  info "Settings"
+  chk "kit.env at $KIT_ENV" "[ -f '$KIT_ENV' ]" "run install.sh"
+  # shellcheck disable=SC1090
+  [ -f "$KIT_ENV" ] && . "$KIT_ENV"
+  MODULES=${JARVIS_MODULES:-core}
+  say_ "  name: ${JARVIS_USER_NAME:-?}   voice: ${JARVIS_VOICE:-?} (${JARVIS_VOICE_NAME:-?})   modules: $MODULES${JARVIS_PROFILE:+   profile: $JARVIS_PROFILE}"
+  info "Commands"
+  for m in $MODULES; do
+    for d in $(module_conf "$m" DEPS); do chk "$d ($m)" "command -v '$d'" "missing"; done
+    for d in $(module_conf "$m" OPTDEPS); do command -v "$d" >/dev/null || say_ "  ${c_dim}-${c_off} optional, not found: $d ($m)"; done
+  done
+  info "Files"
+  n=0; miss=0
+  while IFS= read -r f; do n=$((n+1)); [ -e "$f" ] || { warn "missing: $f"; miss=$((miss+1)); }; done < <(mf file)
+  [ "$n" -gt 0 ] && [ "$miss" -eq 0 ] && ok "$n installed files present"
+  bad=$((bad+miss))
+  left=$(mf template | while read -r dst _; do [ -f "$dst" ] && grep -l '@@[A-Z_]*@@' "$dst"; done)
+  [ -z "$left" ] && ok "templates filled in" || { warn "unfilled @@placeholders@@ in: $left (set them in kit.env, then jarvis-kit render)"; bad=$((bad+1)); }
+  info "Voice"
+  chk "Kokoro model" "[ -s '$HOME/.local/share/kokoro/kokoro-v1.0.onnx' ] && [ -x '$HOME/.local/share/kokoro/venv/bin/python' ]" "run: jarvis-kit setup-voice"
+  chk "voice: $(cat "$HOME/.config/say/voice" 2>/dev/null)" "[ -s '$HOME/.config/say/voice' ]"
+  [ -e "$HOME/.config/say/muted" ] && say_ "  ${c_dim}-${c_off} voice is muted (SUPER+SHIFT+M)"
+  chk "Claude Code CLI" "command -v claude" "install Claude Code and log in"
+  chk "Superwhisper (speech to text)" "command -v superwhisper" "push-to-talk needs it"
+  info "Keybindings"
+  if [ -f "$HOME/.config/hypr/jarvis-kit.lua" ]; then
+    chk "jarvis-kit.lua included from hyprland.lua" "grep -qF 'hypr.jarvis-kit' '$HOME/.config/hypr/hyprland.lua'"
+    if command -v hyprctl >/dev/null && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ "$NOSYS" = 0 ]; then
+      chk "Hyprland loaded them (\"Voice command (hold to talk)\")" "hyprctl binds -j | grep -q 'Voice command (hold to talk)'" "hyprctl reload, then check hyprctl configerrors"
+      dup=$(hyprctl binds -j 2>/dev/null | jq -r '[.[] | select(.release|not) | "\(.modmask) \(.key)"] | group_by(.) | map(select(length>1) | .[0]) | .[]' 2>/dev/null)
+      jk=$(grep -oE 'o\.(bind|rebind|bind_hold)\("[^"]+"' "$HOME/.config/hypr/jarvis-kit.lua" | sed 's/.*("//; s/"$//')
+      clash=""
+      while IFS= read -r k; do
+        [ -n "$k" ] || continue
+        mm=$(python3 -c 'import sys,importlib.util as u;s=u.spec_from_file_location("k",sys.argv[1]);m=u.module_from_spec(s);s.loader.exec_module(m);print("%d %s"%m.key_of(sys.argv[2]))' "$KIT_SRC/lib/kitlib.py" "$k")
+        grep -qxF "$mm" <<<"$dup" && clash="$clash, $k"
+      done <<<"$jk"
+      [ -z "$clash" ] && ok "no Jarvis key is bound twice" || say_ "  ${c_yel}!${c_off} bound twice (both actions fire):${clash#,}"
+    fi
+  else say_ "  ${c_dim}-${c_off} no ~/.config/hypr/jarvis-kit.lua (installed with --no-hypr?)"; fi
+  info "Shell plugins"
+  for p in jarviskit.hud jarviskit.panel; do
+    [ -d "$HOME/.config/omarchy/plugins/$p" ] || continue
+    chk "$p enabled" "grep -q '\"$p\"' '$HOME/.config/omarchy/shell.json'" "omarchy plugin enable $p"
+  done
+  info "Units"
+  if [ "$NOSYS" = 0 ] && command -v systemctl >/dev/null; then
+    for m in $MODULES; do for u in $(module_conf "$m" UNITS_ENABLE) $(module_conf "$m" UNITS_OPTIONAL); do
+      [ -f "$HOME/.config/systemd/user/$u" ] || continue
+      st=$(systemctl --user is-enabled "$u" 2>/dev/null); ac=$(systemctl --user is-active "$u" 2>/dev/null)
+      printf '  %-34s %-9s %s\n' "$u" "${st:-?}" "${ac:-?}"
+    done; done
+  else say_ "  (skipped)"; fi
+  info "Leftovers"
+  # any /home/<someone-else> path in an installed file means something wasn't templated
+  hits=$(mf file | xargs -r grep -oIE '/home/[a-z_][a-z0-9_-]*' 2>/dev/null | grep -v ":$HOME\$" | cut -d: -f1 | sort -u || true)
+  if [ -n "$hits" ]; then warn "files with another user's /home path: $hits"; bad=$((bad+1)); else ok "no other user's /home paths in installed files"; fi
+  say_ ""; [ $bad -eq 0 ] && info "All good." || info "$bad thing(s) to look at."
+  exit $((bad > 0)) ;;
+
+# ------------------------------------------------------------------------------------------------ render
+render)
+  [ -f "$KIT_ENV" ] || die "no $KIT_ENV (run install.sh first)"
+  [ -f "$MANIFEST" ] || die "no manifest: nothing installed"
+  BACKUP_DIR=$KIT_STATE/backups/render-$(date +%Y%m%d-%H%M%S)
+  info "Refilling templates from $KIT_ENV"
+  mf template | while read -r dst src; do
+    [ -f "$KIT_SRC/$src" ] || { warn "template gone: $src"; continue; }
+    tmp=$(mktemp); kitlib render "$KIT_ENV" "$KIT_SRC/$src" "$tmp"
+    if [ -f "$dst" ] && cmp -s "$tmp" "$dst"; then rm -f "$tmp"; continue; fi
+    if [ "$DRY" = 1 ]; then say_ "  [dry-run] update $dst"; diff -u "$dst" "$tmp" | sed -n '3,12p' | sed 's/^/      /'; rm -f "$tmp"; continue; fi
+    backup_file "$dst"; mv "$tmp" "$dst"; ok "updated $dst (old copy backed up)"
+  done
+  # the voice file follows JARVIS_VOICE
+  v=$(kitlib env-get "$KIT_ENV" JARVIS_VOICE)
+  if [ -n "$v" ] && [ "$(cat "$HOME/.config/say/voice" 2>/dev/null)" != "$v" ]; then
+    run sh -c "printf '%s\n' '$v' > '$HOME/.config/say/voice'"; ok "voice → $v"
+  fi ;;
+
+# ------------------------------------------------------------------------------------------------ uninstall
+uninstall)
+  [ -f "$MANIFEST" ] || die "nothing to uninstall (no $MANIFEST)"
+  info "Uninstalling jarvis-kit$([ "$DRY" = 1 ] && echo ' (dry run)')"
+  say_ "  $(mf file | wc -l) files, $(mf unit | wc -l) units, $(mf plugin | wc -l) plugins, $(mf backup | wc -l) backups to restore"
+  if [ "$YES" != 1 ] && [ "$DRY" != 1 ] && [ -t 0 ]; then
+    read -r -p "  Go ahead? [y/N]: " a; [[ ${a:-n} =~ ^[Yy] ]] || exit 1
+  fi
+  if [ "$NOSYS" = 0 ]; then
+    for u in $(mf unit); do run systemctl --user disable --now "$u" >/dev/null 2>&1 && ok "disabled $u"; done
+  fi
+  for p in $(mf plugin); do
+    if [ "$NOSYS" = 0 ] && command -v omarchy-plugin-disable >/dev/null; then run omarchy-plugin-disable "$p" >/dev/null 2>&1 && ok "disabled plugin $p"; fi
+  done
+  for h in $(mf hyprinclude); do
+    [ -f "$h" ] || continue
+    if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove the jarvis-kit line from $h"
+    else sed -i '/hypr\.jarvis-kit/d' "$h"; sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$h"; ok "removed the include from $h"; fi
+  done
+  mf file | while IFS= read -r f; do [ -e "$f" ] || [ -L "$f" ] && run rm -f "$f"; done
+  ok "removed installed files"
+  mf backup | while read -r orig bkp; do
+    [ -e "$bkp" ] || { warn "backup missing: $bkp"; continue; }
+    run mkdir -p "$(dirname "$orig")"; run cp -a "$bkp" "$orig"; ok "restored $orig"
+  done
+  # tidy empty folders it created (never ones with your data in them)
+  for d in .config/omarchy/plugins/jarviskit.hud .config/omarchy/plugins/jarviskit.panel .config/jarvis/self-idle \
+           .config/voice-command/shortcuts.d .local/share/jarvis-wake .local/share/jarvis-gestures .local/share/brief \
+           .config/systemd/user/jarvis-agent-.service.d .config/systemd/user/omarchy-crash-watch.service.d; do
+    [ -d "$HOME/$d" ] && [ -z "$(ls -A "$HOME/$d")" ] && run rmdir "$HOME/$d"
+  done
+  if [ "$NOSYS" = 0 ] && [ "$DRY" != 1 ]; then
+    systemctl --user daemon-reload 2>/dev/null
+    [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && hyprctl reload >/dev/null 2>&1
+  fi
+  if [ "$DRY" != 1 ]; then
+    mv "$MANIFEST" "$MANIFEST.uninstalled-$(date +%Y%m%d-%H%M%S)"
+    for d in $(grep '^dir ' "$MANIFEST".uninstalled-* 2>/dev/null | cut -d' ' -f2- | sort -u); do
+      case $d in "$KIT_STATE"/kit) rm -rf "$d" ;; esac
+    done
+    ok "kit removed; backups kept in $KIT_STATE/backups"
+  fi
+  say_ "  Your data is untouched: ~/.local/share/jarvis (tasks, jobs, agent notes), your briefs folder, ~/.local/share/kokoro." ;;
+
+# ------------------------------------------------------------------------------------------------ setup
+setup-voice)
+  K=$HOME/.local/share/kokoro
+  info "Kokoro text-to-speech in $K"
+  venv_setup "$K" kokoro-onnx==0.6.1   # the version known to work with speak.py
+  fetch https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx "$K/kokoro-v1.0.onnx"
+  fetch https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin "$K/voices-v1.0.bin"
+  [ "$DRY" = 1 ] || { "$HOME/.local/bin/say" "Hello. Jarvis can talk now." && ok "spoke a test line"; } ;;
+setup-wake)
+  W=$HOME/.local/share/jarvis-wake
+  info "openWakeWord in $W"
+  venv_setup "$W" openwakeword==0.4.0 numpy onnxruntime   # 0.4.0 bundles hey_jarvis_v0.1.onnx and the wakeword_model_paths API wake.py uses
+  say_ "  enable it: systemctl --user enable --now jarvis-wake.service" ;;
+setup-gestures)
+  G=$HOME/.local/share/jarvis-gestures
+  info "MediaPipe gestures in $G"
+  venv_setup "$G" mediapipe==0.10.14 opencv-python-headless
+  fetch https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task "$G/gesture_recognizer.task"
+  say_ "  enable it: systemctl --user enable --now jarvis-gestures.service" ;;
+
+status)
+  [ -f "$KIT_ENV" ] && grep -E '^JARVIS_(USER_NAME|VOICE|MODULES|PROFILE)=' "$KIT_ENV"
+  [ -f "$MANIFEST" ] && say_ "$(mf file | wc -l) files, $(mf unit | wc -l) units, $(mf plugin | wc -l) plugins (manifest: $MANIFEST)" || say_ "not installed" ;;
+version) sed -n 's/^## \[\([0-9.]*\)\].*/\1/p' "$KIT_SRC/CHANGELOG.md" | head -1 ;;
+*) sed -n '2,/^set -uo/p' "$SELF" | sed '$d; s/^# \{0,1\}//' ;;
+esac
