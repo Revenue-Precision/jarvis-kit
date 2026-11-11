@@ -1,0 +1,772 @@
+#!/usr/bin/env python3
+"""jarvis-self-report [day|week] [--date YYYY-MM-DD] [--save] [--out FILE]
+
+Self-tracking ("Learning you"): a markdown summary of where the day/week went, computed locally from
+  ~/.local/share/jarvis/self/timeline/*.jsonl   (jarvis-self-timeline.service)
+  ~/.local/share/jarvis/self/backfill/*.jsonl   (one-time import of jarvis-nudge's activity.tsv, approximate)
+  superwhisper history                          (timestamps only; the text is never stored)
+It also writes ~/.local/share/jarvis/self/dictation.jsonl: each dictation's time and the
+app it went into (no words, just a word count).
+
+  day   today (or --date)                 week  the 7 days ending yesterday (or --date)
+  --save   write to <briefs folder>/self-<today>.md as well as stdout
+  --backfill   import ~/.local/state/jarvis/activity.tsv (before the timeline began) and exit
+
+Nothing leaves the laptop.
+"""
+import argparse, collections, datetime as dt, difflib, json, os, re, statistics, subprocess, sys
+from pathlib import Path
+
+HOME = Path.home()
+SELF = HOME / ".local/share/jarvis/self"
+TL = SELF / "timeline"
+BF = SELF / "backfill"
+DICT = SELF / "dictation.jsonl"
+AGENTS = HOME / ".config/jarvis/agents.json"
+ACTIVITY = HOME / ".local/state/jarvis/activity.tsv"
+
+
+def kit_env():
+    """~/.config/jarvis/kit.env (written by jarvis-kit's installer) as a dict, with $HOME expanded."""
+    env = {}
+    try:
+        for line in open(HOME / ".config/jarvis/kit.env", encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env[k.strip()] = os.path.expandvars(v.strip().strip('"').strip("'"))
+    except OSError:
+        pass
+    return env
+
+
+KIT = kit_env()
+WORK = Path(KIT.get("JARVIS_WORK_DIR") or HOME / "Work")
+BRIEFS = Path(KIT.get("JARVIS_BRIEFS_DIR") or WORK / "briefs")
+
+BOUNCE_S = 2.0      # focus shorter than this, then another switch
+HUNT_WIN = 10.0     # >= HUNT_HOPS focus changes within this many seconds...
+HUNT_HOPS = 3
+SETTLE_S = 30.0     # ...before settling this long
+BREAK_S = 600       # idle this long counts as a break
+APPROX_CAP = 900    # backfill has no idle data: cap a focus at 15 min
+LIVE_CAP = 3 * 3600 # safety cap (suspend without an idle event)
+AWAY = {"org.omarchy.screensaver", "hyprlock"}
+
+# ------------------------------------------------------------------ naming
+APPS = {
+    "google-chrome": "Chrome", "chromium": "Chromium",
+    "chrome-discord.com__channels_@me-Default": "Discord",
+    "chrome-mail.google.com__-Default": "Gmail", "chrome-web.whatsapp.com__-Default": "WhatsApp",
+    "chrome-x.com__-Default": "X", "chrome-chatgpt.com__-Default": "ChatGPT",
+    "chrome-photos.google.com__-Default": "Google Photos",
+    "org.omarchy.agent": "Jarvis session (Claude)", "com.mitchellh.ghostty": "Ghostty",
+    "org.omarchy.terminal": "Terminal", "antigravity-ide": "Antigravity IDE", "omawrite": "Omawrite",
+    "org.gnome.Nautilus": "Files", "com.anthropic.Claude": "Claude desktop", "claude-desktop": "Claude desktop",
+    "Spotify": "Spotify", "GeForceNOW": "GeForce NOW", "org.omarchy.nvim": "Neovim",
+}
+
+
+# Extra window-class → name mappings: ~/.config/jarvis/app-names.json  {"<class>": "<name>"}
+# and window-class → project (for app windows that are really one project): app-projects.json  {"<class>": "<repo>"}
+def _json(name):
+    try:
+        return json.loads((HOME / ".config/jarvis" / name).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+APPS.update(_json("app-names.json"))
+APP_PROJECTS = _json("app-projects.json")
+
+
+def load_agents():
+    try:
+        return json.loads(AGENTS.read_text())
+    except Exception:
+        return {}
+
+
+AG = load_agents()
+
+
+def app_name(cls):
+    if not cls:
+        return "(none)"
+    if cls in APPS:
+        return APPS[cls]
+    if cls.startswith("org.omarchy.agent."):
+        n = cls.rsplit(".", 1)[1]
+        return f"Agent: {AG.get(n, {}).get('title', n)}"
+    m = re.match(r"chrome-(.+?)__.*-Default", cls)
+    if m:
+        return m.group(1)
+    return cls
+
+
+def project_keys():
+    keys = {}
+    for d in (WORK.iterdir() if WORK.is_dir() else []):
+        if (d / ".git").exists():
+            keys[d.name.lower()] = d.name
+    for n, a in AG.items():
+        repo = Path(os.path.expanduser(a.get("repo", ""))).name or n
+        proj = "jarvis (OS)" if n == "jarvis" else repo
+        for k in {n, a.get("title", ""), repo}:
+            if k and len(k) >= 3:
+                keys[k.lower()] = proj
+    keys.update({"omarchy": "jarvis (OS)", "jarvis": "jarvis (OS)"})
+    keys.update({k.lower(): v for k, v in _json("project-keys.json").items()})   # extra "word in a title" → project
+    return sorted(keys.items(), key=lambda kv: -len(kv[0]))
+
+
+PKEYS = project_keys()
+
+
+def project(cls, title):
+    cls = cls or ""
+    if cls.startswith("org.omarchy.agent."):
+        n = cls.rsplit(".", 1)[1]
+        a = AG.get(n)
+        if a:
+            return Path(os.path.expanduser(a["repo"])).name
+    if cls == "org.omarchy.agent":
+        return "jarvis (OS)"
+    if cls in APP_PROJECTS:
+        return APP_PROJECTS[cls]
+    t = (title or "").lower()
+    for k, p in PKEYS:
+        if re.search(r"(?<![\w-])" + re.escape(k) + r"(?![\w-])", t):
+            return p
+    if cls.startswith("chrome-discord"):
+        return "Discord"
+    return f"other ({app_name(cls)})"
+
+
+def label(cls, title, n=48):
+    t = (title or "").strip()
+    t = t if len(t) <= n else t[: n - 1] + "…"
+    return f"{app_name(cls)}: {t}" if t else app_name(cls)
+
+
+def hms(s):
+    s = int(round(s))
+    h, m = divmod(s // 60, 60)
+    return f"{h}h{m:02d}" if h else f"{m}m" if m else f"{s}s"
+
+
+def clock(ts):
+    return dt.datetime.fromtimestamp(ts).strftime("%H:%M")
+
+
+# ------------------------------------------------------------------ backfill
+def backfill():
+    """Import jarvis-nudge's activity.tsv (ts, class, title per title/focus change; ~2 days)
+    for the time before the timeline started. Approximate: no addresses, no idle."""
+    sys.path.insert(0, str(HOME / ".local/bin"))
+    from importlib.machinery import SourceFileLoader
+    clean = SourceFileLoader("tl", str(HOME / ".local/bin/jarvis-self-timeline")).load_module().clean_title
+    starts = [e["ts"] for e in read_dir(TL) if e["ev"] == "daemon_start"]
+    first = min(starts) if starts else float("inf")
+    BF.mkdir(parents=True, exist_ok=True)
+    out = collections.defaultdict(list)
+    for line in ACTIVITY.read_text(encoding="utf-8", errors="replace").splitlines():
+        p = line.split("\t")
+        if len(p) < 3 or not p[0].isdigit() or int(p[0]) >= first:
+            continue
+        ts, cls, title = int(p[0]), p[1], p[2]
+        rec = {"ts": ts, "ev": "focus", "cls": cls or None, "title": clean(cls, title), "addr": None, "approx": True}
+        out[dt.date.fromtimestamp(ts).isoformat()].append(rec)
+    n = 0
+    for day, recs in out.items():
+        with open(BF / f"{day}.jsonl", "w", encoding="utf-8") as f:
+            for r in recs:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n"); n += 1
+    print(f"backfilled {n} records into {BF} ({len(out)} days)")
+
+
+# ------------------------------------------------------------------ loading
+def read_dir(d, days=None):
+    out = []
+    files = sorted(d.glob("*.jsonl")) if days is None else [d / f"{x}.jsonl" for x in days]
+    for p in files:
+        if p.exists():
+            for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass
+    return out
+
+
+def load(t0, t1):
+    days = [(dt.date.fromtimestamp(t0) + dt.timedelta(d)).isoformat() for d in range(-1, (int(t1 - t0) // 86400) + 2)]
+    live = read_dir(TL, days)
+    starts = [e["ts"] for e in read_dir(TL) if e["ev"] == "daemon_start"]
+    first = min(starts) if starts else float("inf")
+    ev = live + [e for e in read_dir(BF, days) if e["ts"] < first]
+    ev.sort(key=lambda e: e["ts"])
+    return ev, first
+
+
+# ------------------------------------------------------------------ model
+class Seg:
+    __slots__ = ("start", "end", "cls", "title", "addr", "approx", "cont", "via")
+
+    def __init__(self, start, cls, title, addr, approx, cont):
+        self.start, self.end, self.cls, self.title, self.addr, self.approx, self.cont = start, None, cls, title, addr, approx, cont
+        self.via = None
+
+    @property
+    def dur(self):
+        return max(0.0, (self.end or self.start) - self.start)
+
+    def key(self):
+        return self.addr or (self.cls if self.approx else f"{self.cls}|{self.title}")
+
+
+def build(ev, t0, t1):
+    """Focus segments (active time only), visits (one per focus change), idle intervals, switcher sessions."""
+    segs, idle, sw = [], [], []
+    cur = None          # current open segment
+    focused = None      # (cls, title, addr, approx) even while idle
+    idle_since = None
+    sw_open = None
+    last_sw_close = 0.0
+
+    def close(ts):
+        nonlocal cur
+        if cur:
+            cap = APPROX_CAP if cur.approx else LIVE_CAP
+            cur.end = min(ts, cur.start + cap)
+            if cur.end > cur.start or not cur.cont:
+                segs.append(cur)
+            cur = None
+
+    for e in ev:
+        ts, k = e["ts"], e["ev"]
+        if k in ("focus", "title"):
+            cont = k == "title" or (focused is not None and e.get("addr") and e.get("addr") == focused[2])
+            if e.get("approx") and focused is not None and focused[3] and e.get("cls") == focused[0]:
+                cont = True   # backfill can't tell a tab/title change from a window switch: same app = same window
+            focused = (e.get("cls"), e.get("title"), e.get("addr"), bool(e.get("approx")))
+            close(ts)
+            if idle_since is None:
+                cur = Seg(ts, *focused, cont)
+                via = e.get("via")
+                if k == "focus" and (sw_open is not None or ts - last_sw_close < 0.6):
+                    via = "switcher"
+                cur.via = via
+            elif not cont:
+                # focus changed while "idle" (e.g. a window opened by a script): note the new focus only
+                pass
+        elif k == "idle_start":
+            close(ts)
+            if idle_since is None:
+                idle_since = ts
+        elif k == "idle_end":
+            if idle_since is not None:
+                idle.append((idle_since, ts))
+            idle_since = None
+            if focused:
+                cur = Seg(ts, *focused, True)
+        elif k in ("daemon_start", "disconnected"):
+            close(ts)
+            if idle_since is not None:
+                idle.append((idle_since, ts)); idle_since = None
+            if k == "daemon_start":
+                focused = None
+        elif k == "switcher_open":
+            sw_open = e
+        elif k == "switcher_close" and sw_open:
+            sw.append((sw_open["ts"], ts, sw_open.get("from_addr")))
+            sw_open = None
+            last_sw_close = ts
+    close(min(t1, ev[-1]["ts"] + 1) if ev else t1)
+    if idle_since is not None:
+        idle.append((idle_since, min(t1, dt.datetime.now().timestamp())))
+
+    segs = [s for s in segs if s.end > t0 and s.start < t1]
+    for s in segs:
+        s.start, s.end = max(s.start, t0), min(s.end, t1)
+    # approximate days: gaps between capped segments are "away"
+    return segs, [(a, b) for a, b in idle if b > t0 and a < t1], [x for x in sw if t0 <= x[0] < t1]
+
+
+def visits_of(segs):
+    """Merge continuation pieces into visits (one per focus change)."""
+    vs = []
+    for s in segs:
+        if s.cls in AWAY or not s.cls:
+            vs.append(None)
+            continue
+        if s.cont and vs and vs[-1] is not None and vs[-1]["key"] == s.key() and s.start - vs[-1]["last"] < 1.0:
+            v = vs[-1]
+            v["dur"] += s.dur; v["last"] = s.end; v["titles"][s.title] += s.dur
+            continue
+        if s.cont and vs and vs[-1] is not None and vs[-1]["key"] == s.key():
+            # same window after an idle gap: a new visit, but not a switch
+            vs.append({"key": s.key(), "cls": s.cls, "start": s.start, "last": s.end, "dur": s.dur,
+                       "titles": collections.Counter({s.title: s.dur}), "approx": s.approx, "switch": False, "via": s.via})
+            continue
+        vs.append({"key": s.key(), "cls": s.cls, "start": s.start, "last": s.end, "dur": s.dur,
+                   "titles": collections.Counter({s.title: s.dur}), "approx": s.approx, "via": s.via,
+                   "switch": bool(vs) and vs[-1] is not None and vs[-1]["key"] != s.key() and s.start - vs[-1]["last"] < 1.0})
+    out = []
+    for v in vs:
+        if v is None:
+            out.append(None)
+        else:
+            v["title"] = v["titles"].most_common(1)[0][0] if v["titles"] else ""
+            out.append(v)
+    return out
+
+
+def chains(visits):
+    """Split visits into runs with no away/idle gap between them."""
+    run = []
+    for v in visits:
+        if v is None:
+            if run: yield run
+            run = []
+        elif run and v["start"] - run[-1]["last"] > 1.0:
+            yield run; run = [v]
+        else:
+            run.append(v)
+    if run:
+        yield run
+
+
+def similar(a, b):
+    if a["cls"] != b["cls"]:
+        return False, 0.0
+    r = difflib.SequenceMatcher(None, a["title"] or "", b["title"] or "").ratio()
+    return True, r
+
+
+# ------------------------------------------------------------------ analysis
+def analyse(t0, t1):
+    ev, first_live = load(t0, t1)
+    segs, idle, sw = build(ev, t0, t1)
+    visits = visits_of(segs)
+    vv = [v for v in visits if v]
+    A = {"t0": t0, "t1": t1, "segs": segs, "idle": idle, "visits": vv, "first_live": first_live,
+         "approx": any(s.approx for s in segs), "live": any(not s.approx for s in segs)}
+
+    # time per app / project
+    app_t, proj_t = collections.Counter(), collections.Counter()
+    for s in segs:
+        if s.cls in AWAY or not s.cls:
+            continue
+        app_t[app_name(s.cls)] += s.dur
+        proj_t[project(s.cls, s.title)] += s.dur
+    A["app_t"], A["proj_t"] = app_t, proj_t
+    A["active"] = sum(app_t.values())
+
+    # switches per hour (by clock hour)
+    hour_sw, hour_act = collections.Counter(), collections.Counter()
+    for s in segs:
+        if s.cls in AWAY or not s.cls:
+            continue
+        a = s.start
+        while a < s.end:
+            h = dt.datetime.fromtimestamp(a).replace(minute=0, second=0, microsecond=0)
+            b = min(s.end, (h + dt.timedelta(hours=1)).timestamp())
+            hour_act[h.hour] += b - a
+            a = b
+    for v in vv:
+        if v["switch"]:
+            hour_sw[dt.datetime.fromtimestamp(v["start"]).hour] += 1
+    A["hour_sw"], A["hour_act"] = hour_sw, hour_act
+    A["switches"] = sum(hour_sw.values())
+
+    # bounces, hunts, confused pairs
+    bounces, hunts, pairs, flyovers = [], [], collections.Counter(), []
+    pair_info = {}
+
+    def add_pair(wrong, want, kind):
+        if wrong["key"] == want["key"]:
+            return
+        k = (label(wrong["cls"], wrong["title"]), label(want["cls"], want["title"]))
+        pairs[k] += 1
+        same, r = similar(wrong, want)
+        pi = pair_info.setdefault(k, {"same_cls": same, "ratio": r, "bounce": 0, "hunt": 0, "approx": wrong["approx"]})
+        pi[kind] += 1
+
+    pingpong = collections.Counter()
+    for run in chains(visits):
+        for i, v in enumerate(run):
+            if i > 0 and run[i - 1]["key"] != v["key"]:
+                pingpong[tuple(sorted((label(run[i - 1]["cls"], run[i - 1]["title"]), label(v["cls"], v["title"]))))] += 1
+            if 0 < i < len(run) - 1 and v["dur"] < BOUNCE_S and v["switch"] and run[i + 1]["switch"]:
+                if v.get("via") == "mouse" and run[i + 1].get("via") == "mouse":
+                    flyovers.append(v)   # the pointer crossed it on the way somewhere (focus follows mouse)
+                    continue
+                bounces.append(v)
+                # the window he wanted: the next one he stayed on for >= BOUNCE_S
+                want = next((w for w in run[i + 1:] if w["dur"] >= BOUNCE_S), run[i + 1])
+                add_pair(v, want, "bounce")
+            if v["dur"] >= SETTLE_S and v["switch"]:
+                hops = [w for w in run[: i + 1] if w["switch"] and w["start"] >= v["start"] - HUNT_WIN]
+                if len(hops) >= HUNT_HOPS:
+                    hunts.append({"target": v, "hops": hops, "secs": v["start"] - hops[0]["start"],
+                                  "approx": v["approx"]})
+                    for w in hops[:-1]:
+                        add_pair(w, v, "hunt")
+    A["flyovers"] = flyovers
+    A["bounces"], A["hunts"], A["pairs"], A["pair_info"], A["pingpong"] = bounces, hunts, pairs, pair_info, pingpong
+
+    # streaks
+    A["streaks"] = sorted(vv, key=lambda v: -v["dur"])[:5]
+    # project streaks: consecutive visits in the same project, no break
+    pst = []
+    for run in chains(visits):
+        cur = None
+        for v in run:
+            if v["dur"] < 30:
+                continue   # a quick look elsewhere doesn't end a project streak
+            p = project(v["cls"], v["title"])
+            if cur and cur["p"] == p:
+                cur["end"] = v["last"]; cur["dur"] += v["dur"]
+            else:
+                cur = {"p": p, "start": v["start"], "end": v["last"], "dur": v["dur"]}
+                pst.append(cur)
+    A["pstreaks"] = sorted(pst, key=lambda x: -x["dur"])[:5]
+
+    # switcher
+    sess = []
+    for o, c, frm in sw:
+        nxt = next((v for v in vv if c - 0.05 <= v["start"] <= c + 1.0), None)
+        picked = nxt if nxt and nxt["key"] != frm else None
+        sess.append({"open": o, "secs": c - o, "picked": picked,
+                     "left": bool(picked and picked["dur"] < BOUNCE_S)})
+    A["switcher"] = sess
+
+    # idle / days
+    days = collections.defaultdict(lambda: {"first": None, "last": None, "active": 0.0})
+    for s in segs:
+        if s.cls in AWAY or not s.cls:
+            continue
+        d = days[dt.date.fromtimestamp(s.start).isoformat()]
+        d["first"] = s.start if d["first"] is None else min(d["first"], s.start)
+        d["last"] = s.end if d["last"] is None else max(d["last"], s.end)
+        d["active"] += s.dur
+    A["days"] = dict(sorted(days.items()))
+    # breaks: idle intervals >= BREAK_S, plus (approx days) gaps between activity >= BREAK_S
+    brk = [(a, b) for a, b in idle if b - a >= BREAK_S]
+    act = sorted((s.start, s.end) for s in segs if s.cls not in AWAY and s.cls)
+    for (a0, a1), (b0, b1) in zip(act, act[1:]):
+        if b0 - a1 >= BREAK_S and dt.date.fromtimestamp(a1) == dt.date.fromtimestamp(b0) \
+                and not any(i0 <= a1 + 130 and i1 >= b0 - 5 for i0, i1 in idle):
+            brk.append((a1, b0))
+    A["breaks"] = sorted(set(brk))
+    # longest stretch without a >= 5 min pause
+    stretch, best, last_end, st0 = 0, (0, None, None), None, None
+    for a, b in act:
+        if last_end is None or a - last_end >= 300:
+            st0 = a
+        last_end = max(b, last_end or b)
+        if last_end - st0 > best[0]:
+            best = (last_end - st0, st0, last_end)
+    A["longest_stretch"] = best
+    A["idle_short"] = sum(1 for a, b in idle if b - a < BREAK_S)
+
+    A["dictation"] = dictation(t0, t1, segs)
+    return A
+
+
+# ------------------------------------------------------------------ dictation
+def dictation(t0, t1, segs):
+    """Join Superwhisper history timestamps with the timeline. Stores no text."""
+    items, off = [], 0
+    while True:
+        try:
+            r = json.loads(subprocess.run(["superwhisper", "history", "list", "--limit", "500", "--offset", str(off)],
+                                          capture_output=True, text=True, timeout=20).stdout)
+        except Exception:
+            break
+        items += r.get("items", [])
+        off += 500
+        if off >= int(r.get("total", 0) or 0) or not r.get("items"):
+            break
+    known = {}
+    if DICT.exists():
+        for line in DICT.read_text().splitlines():
+            try:
+                d = json.loads(line); known[d["ts"]] = d
+            except ValueError:
+                pass
+    allsegs = segs
+    new = []
+    for it in items:
+        m = it.get("metadata", {})
+        ts = (m.get("linux") or {}).get("createdAt") or int(it.get("timestamp", 0))
+        dur = (m.get("duration") or 0) / 1000
+        src = "wake word / file" if m.get("recordingDevice") == "From File" else "mic"
+        at = ts + dur
+        seg = next((s for s in allsegs if s.start <= at <= s.end + 1), None) or \
+            next((s for s in allsegs if s.start <= ts <= s.end + 1), None)
+        rec = {"ts": ts, "secs": round(dur, 1), "words": len((m.get("result") or "").split()), "source": src,
+               "delivery": (m.get("linux") or {}).get("delivery"),
+               "context_flag": m.get("applicationContextEnabled"),
+               "cls": seg.cls if seg else None, "app": app_name(seg.cls) if seg else None,
+               "project": project(seg.cls, seg.title) if seg else None}
+        if ts not in known or (known[ts].get("cls") is None and rec["cls"]):
+            known[ts] = rec; new.append(rec)
+    if new:
+        SELF.mkdir(parents=True, exist_ok=True)
+        with open(DICT, "w") as f:
+            for ts in sorted(known):
+                f.write(json.dumps(known[ts]) + "\n")
+    return [d for d in known.values() if t0 <= d["ts"] < t1]
+
+
+# ------------------------------------------------------------------ suggestion
+def suggest(A):
+    cands = []
+    pi = A["pair_info"]
+    # 1. Claude windows (Jarvis session + agents) mixed up with each other
+    def is_claude(lbl):
+        return lbl.startswith("Agent: ") or lbl.startswith("Jarvis session")
+    cl = [(n, k) for k, n in A["pairs"].items() if is_claude(k[0]) and is_claude(k[1])]
+    if cl:
+        total = sum(n for n, _ in cl)
+        n, (a, b) = max(cl)
+        same = sum(n for n, k in cl if k[0].endswith(": Claude Code") or k[1].endswith(": Claude Code"))
+        cands.append((total * 8, f"**Tell the Claude windows apart.** {total} wrong-window events were between Claude "
+                                 f"windows (the Jarvis session and the agents); top: `{a}` → `{b}` ({n}×)"
+                                 + (f", and {same} involved an agent titled just \"Claude Code\"" if same else "") + ". "
+                                 "Agent windows opened with `jarvis-agent open <name>` are now titled after the agent and "
+                                 "repo (e.g. \"Billing · billing-api\"): close each agent window once and "
+                                 "reopen it that way. If it still happens next week, pin each agent to its own workspace "
+                                 "with a window rule on `org.omarchy.agent.<name>` so SUPER+<n> lands on it directly."))
+    # 1b. other confusable windows (same app, similar titles)
+    conf = [(n, k) for k, n in A["pairs"].items() if pi[k]["same_cls"] and pi[k]["ratio"] >= 0.6
+            and not (is_claude(k[0]) and is_claude(k[1]))]
+    conf.sort(reverse=True)
+    if conf:
+        n, (a, b) = conf[0]
+        total = sum(x for x, _ in conf)
+        cands.append((total * 6, f"**Make the windows you confuse look different.** {total} wrong-window events were "
+                                 f"between same-app windows with near-identical titles; the top pair was "
+                                 f"`{a}` vs `{b}` ({n}×). Give them different homes: separate workspaces or "
+                                 f"separate Chrome profiles/app windows, so the switcher preview and badge differ."))
+    # 2. switcher slow / wrong picks
+    s = A["switcher"]
+    if len(s) >= 5:
+        med = statistics.median(x["secs"] for x in s)
+        left = sum(x["left"] for x in s)
+        if med > 1.5 or left >= 3:
+            cands.append((len(s) * med + left * 10,
+                          f"**Make Alt+Tab rank by what you pick.** Median time in the switcher is {med:.1f}s over "
+                          f"{len(s)} uses and {left} picks were left within 2 s. Teach the switcher to put the "
+                          f"window you usually pick next first (per previous window), so one Alt+Tab is enough."))
+    # 3. ping-pong between two windows
+    if A["pingpong"]:
+        (a, b), n = A["pingpong"].most_common(1)[0]
+        if n >= 30:
+            cands.append((n * 2, f"**Put your two ping-pong windows side by side.** You flipped between `{a}` and "
+                                 f"`{b}` {n} times. Tile them on one workspace (or one per monitor) so both stay "
+                                 f"visible and the flip disappears."))
+    # 4. hunts
+    if len(A["hunts"]) >= 3:
+        tgt = collections.Counter((h["target"]["cls"], label(h["target"]["cls"], h["target"]["title"])) for h in A["hunts"])
+        (tcls, t), n = tgt.most_common(1)[0]
+        if tcls == "org.omarchy.agent":
+            how = ("`jarvis-session` already focuses it (or opens it): bind it, e.g. in ~/.config/hypr/bindings.lua "
+                   "`o.bind(\"SUPER + ALT + J\", \"Jarvis session\", \"~/.local/bin/jarvis-session\")`")
+        elif tcls and tcls.startswith("org.omarchy.agent."):
+            nm = tcls.rsplit(".", 1)[1]
+            how = (f"`jarvis-agent open {nm}` focuses it: bind it, e.g. "
+                   f"`o.bind(\"SUPER + ALT + {nm[0].upper()}\", \"{nm} agent\", \"~/.local/bin/jarvis-agent open {nm}\")`")
+        else:
+            how = "a SUPER+ALT+<letter> binding that focuses it by class (`hyprctl dispatch focuswindow class:...`)"
+        cands.append((sum(h["secs"] for h in A["hunts"]) + n * 5,
+                      f"**Give your most-hunted window a direct key.** {len(A['hunts'])} hunts this period "
+                      f"({hms(sum(h['secs'] for h in A['hunts']))} of hopping); the window you were hunting for most "
+                      f"was `{t}` ({n}×). {how}. One key instead of a hunt."))
+    # 6. focus follows mouse
+    fo, bo = len(A["flyovers"]), len(A["bounces"])
+    if fo >= 20 and fo >= bo * 0.5:
+        cands.append((fo * 2, f"**Stop focus jumping as the mouse passes.** {fo} times focus landed on a window for under "
+                              f"2 s only because the pointer crossed it (focus follows mouse is on for tiled "
+                              f"workspaces). Set `follow_mouse = 2` everywhere in ~/.config/hypr/input.lua (hover still "
+                              f"scrolls, a click picks the window), as the floating workspaces already do."))
+    # 5. no breaks
+    st = A["longest_stretch"]
+    if st[0] >= 2.5 * 3600:
+        cands.append((st[0] / 120, f"**Take a break inside long stretches.** Your longest run without a 5-minute pause "
+                                   f"was {hms(st[0])} ({clock(st[1])}–{clock(st[2])}). A gentle 'stand up' nudge after "
+                                   f"90 minutes of unbroken activity (Jarvis can do this from the idle log)."))
+    if not cands:
+        return ("Not enough data yet for a confident tweak. Keep the timeline running for a few days; the "
+                "wrong-window and switcher numbers become meaningful after ~100 switches.")
+    return max(cands)[1]
+
+
+# ------------------------------------------------------------------ render
+def render(A, mode, label_):
+    L = []
+    w = L.append
+    w(f"# What I learned about you: {label_}")
+    w("")
+    src = []
+    if A["live"]:
+        src.append("live window timeline")
+    if A["approx"]:
+        src.append("backfill from jarvis-nudge's activity log (approximate: no idle data, a focus is capped at 15 min, tab changes inside one app aren't seen, and mouse fly-overs (focus follows mouse) can't be told from wrong windows, so its bounce counts are an upper bound)")
+    w(f"_Local only. Sources: {', '.join(src) or 'none yet'}. Generated {dt.datetime.now():%Y-%m-%d %H:%M}._")
+    w("")
+    if not A["segs"]:
+        w("No activity recorded in this period yet.")
+        return "\n".join(L)
+
+    w("## Suggested OS tweak")
+    w(suggest(A))
+    w("")
+
+    w("## The day at a glance" if mode == "day" else "## The week at a glance")
+    w(f"- **Active time:** {hms(A['active'])} · **switches:** {A['switches']} "
+      f"({A['switches'] / max(A['active'] / 3600, 0.01):.0f} per active hour)")
+    w(f"- **Wrong-window signs:** {len(A['bounces'])} bounces (<{BOUNCE_S:.0f} s then away)"
+      + (f" (plus {len(A['flyovers'])} mouse fly-overs, not counted)" if A["flyovers"] else "") + ", "
+      f"{len(A['hunts'])} hunts ({HUNT_HOPS}+ hops in {HUNT_WIN:.0f} s before settling {SETTLE_S:.0f} s+)"
+      + (f", about {hms(sum(h['secs'] for h in A['hunts']))} spent hunting" if A["hunts"] else ""))
+    s = A["switcher"]
+    if s:
+        secs = sorted(x["secs"] for x in s)
+        w(f"- **Switcher:** {len(s)} uses, median {statistics.median(secs):.1f}s open-to-pick, "
+          f"p90 {secs[int(0.9 * (len(secs) - 1))]:.1f}s, {sum(1 for x in s if not x['picked'])} closed without switching, "
+          f"{sum(x['left'] for x in s)} picks left within 2 s")
+    else:
+        w("- **Switcher:** no uses recorded yet (timed from its overlay opening and closing)")
+    w("")
+
+    w("## Start and finish")
+    w("| Day | Start | Finish | Active |")
+    w("|---|---|---|---|")
+    for d, x in A["days"].items():
+        w(f"| {dt.date.fromisoformat(d):%a %d %b} | {clock(x['first'])} | {clock(x['last'])} | {hms(x['active'])} |")
+    w("")
+
+    w("## Time per app")
+    for a, t in A["app_t"].most_common(10):
+        w(f"- {a}: {hms(t)} ({100 * t / A['active']:.0f}%)")
+    w("")
+    w("## Time per project")
+    w("_From window titles: repo names, agent windows, product names._")
+    for p, t in A["proj_t"].most_common(10):
+        w(f"- {p}: {hms(t)} ({100 * t / A['active']:.0f}%)")
+    w("")
+
+    w("## Switches per hour")
+    w("| Hour | Active | Switches | Per active hour |")
+    w("|---|---|---|---|")
+    ndays = max(1, len(A["days"]))
+    for h in sorted(A["hour_act"]):
+        act = A["hour_act"][h]
+        if act < 120:
+            continue
+        n = A["hour_sw"][h]
+        w(f"| {h:02d}:00 | {hms(act / ndays)}{' avg' if ndays > 1 else ''} | {n / ndays:.0f}{' avg' if ndays > 1 else ''} | {n / (act / 3600):.0f} |")
+    w("")
+
+    w("## Wrong windows")
+    if A["pairs"]:
+        w("Top confused pairs (landed on the first, wanted the second):")
+        w("")
+        for (a, b), n in A["pairs"].most_common(8):
+            pi = A["pair_info"][(a, b)]
+            tag = " ⚠ same app, similar titles" if pi["same_cls"] and pi["ratio"] >= 0.6 else (" · same app" if pi["same_cls"] else "")
+            w(f"- {n}× `{a}` → `{b}`{tag} ({pi['bounce']} bounces, {pi['hunt']} hunt hops)")
+    else:
+        w("No bounces or hunts yet.")
+    if A["hunts"]:
+        w("")
+        w("Longest hunts:")
+        for h in sorted(A["hunts"], key=lambda h: -len(h["hops"]))[:3]:
+            path = " → ".join(app_name(x["cls"]) for x in h["hops"])
+            w(f"- {clock(h['target']['start'])}: {len(h['hops'])} hops in {h['secs']:.0f}s ({path}), settled on "
+              f"`{label(h['target']['cls'], h['target']['title'])}` for {hms(h['target']['dur'])}")
+    w("")
+
+    w("## Longest focus streaks")
+    w("One window, no switch:")
+    for v in A["streaks"]:
+        w(f"- {hms(v['dur'])} from {clock(v['start'])}: `{label(v['cls'], v['title'])}`")
+    w("")
+    w("One project, no break (switching windows within it, or glances under 30 s elsewhere, are fine):")
+    for p in A["pstreaks"]:
+        w(f"- {hms(p['dur'])} on {p['p']}, {clock(p['start'])}–{clock(p['end'])}")
+    w("")
+
+    w("## Idle and breaks")
+    st = A["longest_stretch"]
+    br = A["breaks"]
+    if A["idle"] or br:
+        w(f"- Breaks of {BREAK_S // 60}+ min: {len(br)}" + (f", totalling {hms(sum(b - a for a, b in br))}" if br else ""))
+        w(f"- Short pauses (2–10 min idle): {A['idle_short']}")
+    if st[1]:
+        w(f"- Longest stretch without a 5-minute pause: {hms(st[0])} ({clock(st[1])}–{clock(st[2])})")
+    if mode == "day":
+        for a, b in br[:12]:
+            w(f"  - {clock(a)}–{clock(b)} ({hms(b - a)})")
+    if not A["idle"]:
+        w("- _Idle detection started with the live timeline; earlier breaks are inferred from gaps._")
+    w("")
+
+    w("## Dictation by app")
+    d = A["dictation"]
+    mic = [x for x in d if x["source"] == "mic"]
+    wake = [x for x in d if x["source"] != "mic"]
+    if not d:
+        w("No dictations in this period.")
+    else:
+        by = collections.Counter(x["app"] or "unknown (before the timeline)" for x in mic)
+        wds = collections.Counter()
+        for x in mic:
+            wds[x["app"] or "unknown (before the timeline)"] += x["words"]
+        for a, n in by.most_common():
+            w(f"- {a}: {n} dictations, {wds[a]} words")
+        if not mic:
+            w("- No dictations into apps.")
+        if wake:
+            w(f"- {'Plus ' if mic else ''}{len(wake)} wake-word/voice commands (\"Jarvis, …\"), not typed into an app")
+    w("")
+    return "\n".join(L)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("mode", nargs="?", default="day", choices=["day", "week"])
+    ap.add_argument("--date")
+    ap.add_argument("--save", action="store_true")
+    ap.add_argument("--out")
+    ap.add_argument("--backfill", action="store_true")
+    a = ap.parse_args()
+    if a.backfill:
+        return backfill()
+    today = dt.date.today()
+    if a.mode == "day":
+        d = dt.date.fromisoformat(a.date) if a.date else today
+        t0 = dt.datetime.combine(d, dt.time()).timestamp(); t1 = t0 + 86400
+        lab = f"{d:%A %d %B %Y}"
+    else:
+        end = dt.date.fromisoformat(a.date) if a.date else today - dt.timedelta(days=1)
+        start = end - dt.timedelta(days=6)
+        t0 = dt.datetime.combine(start, dt.time()).timestamp()
+        t1 = dt.datetime.combine(end + dt.timedelta(days=1), dt.time()).timestamp()
+        lab = f"week of {start:%d %b} – {end:%d %b %Y}"
+    md = render(analyse(t0, t1), a.mode, lab)
+    print(md)
+    outs = [a.out] if a.out else []
+    if a.save:
+        outs.append(str(BRIEFS / f"self-{today.isoformat()}.md"))
+    for o in outs:
+        Path(o).parent.mkdir(parents=True, exist_ok=True)
+        Path(o).write_text(md + "\n")
+        print(f"\n(saved to {o})", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

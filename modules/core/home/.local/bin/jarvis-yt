@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# jarvis-yt — let Jarvis actually PLAY YouTube, not just open a search page.
+#   jarvis-yt search "chill lofi mix" [n]    → id | title | channel | length (n results, default 8)
+#   jarvis-yt play <id|url>                  → opens the video in Chrome (logged in → autoplay + history)
+#   jarvis-yt lucky "chill lofi mix"         → plays the top result
+#   jarvis-yt bg "query"                     → audio-only in the background via mpv (no browser); `jarvis-yt stop`
+set -u
+case "${1:-}" in
+  search) timeout 40 yt-dlp "ytsearch${3:-8}:$2" --flat-playlist --print "%(id)s | %(title)s | %(channel)s | %(duration_string)s" 2>/dev/null ;;
+  play)   id="$2"; [[ "$id" == http* ]] || id="https://www.youtube.com/watch?v=$id"
+          omarchy-launch-browser "$id" >/dev/null 2>&1 & ;;
+  lucky)  id=$(timeout 40 yt-dlp "ytsearch1:$2" --flat-playlist --print "%(id)s" 2>/dev/null | head -1)
+          [[ -n "$id" ]] && "$0" play "$id" && echo "playing $id" ;;
+  bg)     pkill -f 'mpv --no-video --title=jarvis-yt' 2>/dev/null
+          setsid -f mpv --no-video --title=jarvis-yt "ytdl://ytsearch1:$2" >/dev/null 2>&1; echo "playing in background" ;;
+  stop)   pkill -f 'mpv --no-video --title=jarvis-yt' && echo stopped ;;
+  *)      sed -n '2,7p' "$0"; exit 1 ;;
+esac

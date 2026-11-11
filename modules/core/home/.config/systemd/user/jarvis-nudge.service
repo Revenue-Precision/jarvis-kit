@@ -1,0 +1,10 @@
+[Unit]
+Description=Jarvis task nudges from window titles (local only)
+After=graphical-session.target
+PartOf=graphical-session.target
+[Service]
+ExecStart=%h/.local/bin/jarvis-nudge
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=graphical-session.target

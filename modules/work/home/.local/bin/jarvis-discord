@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# jarvis-discord — Discord DMs, for free (no Claude calls; that's jarvis-reply read).
+#   jarvis-discord watch                 (service) announce new DMs; log them
+#   jarvis-discord unread                unread count from the Discord window title
+#   jarvis-discord summary [--since EPOCH|--hours N]   plain-text digest for briefs / "any messages?"
+# Sources:
+#   1. Discord's desktop notifications (sender + text): they land in the Omarchy notification history.
+#      Needs desktop notifications turned on in Discord (Settings > Notifications) and allowed in Chrome.
+#   2. The Discord window title "(N) Discord": unread count, always works.
+# Log: ~/.local/state/jarvis/discord.tsv   (epoch \t kind \t who \t text)   kind = dm | server | count
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
+ST=~/.local/state/jarvis; mkdir -p "$ST"; LOGF=$ST/discord.tsv
+HIST=~/.local/state/omarchy/notifications/history.json
+say_() { [ -e ~/.config/say/muted ] || flock -w 30 ~/.config/say/.lock ~/.local/bin/say "$1"; }
+
+unread() { hyprctl clients -j 2>/dev/null | jq -r '[.[] | select(.class|test("discord";"i")) | .title | capture("^\\((?<n>[0-9]+)\\)").n | tonumber] | add // 0'; }
+discord_focused() { hyprctl activewindow -j 2>/dev/null | jq -e '.class|test("discord";"i")' >/dev/null; }
+
+case "${1:-summary}" in
+unread) unread ;;
+watch)
+  last_ts=$(jq -r '[.[].ts] | max // 0' "$HIST" 2>/dev/null || echo 0)
+  last_n=$(unread)
+  while :; do
+    # 1) new Discord desktop notifications → who said what
+    new=$(jq -c --argjson t "$last_ts" '[.[] | select(.ts > $t)] | sort_by(.ts) | .[]' "$HIST" 2>/dev/null)
+    while IFS= read -r e; do
+      [ -n "$e" ] || continue
+      last_ts=$(jq -r .ts <<<"$e")
+      blob=$(jq -r '[.app, .appIcon, .source, .summary, .body, .rawBody, .execArgv] | map(tostring) | join(" ")' <<<"$e")
+      [[ "${blob,,}" == *discord* ]] || continue
+      [ "$(jq -r .app <<<"$e")" = Jarvis ] && continue
+      echo "$e" >> "$ST/discord-raw.jsonl"   # kept to tune the parsing once real ones arrive
+      who=$(jq -r '.summary' <<<"$e"); text=$(jq -r '.body' <<<"$e" | sed -e 's/<[^>]*>//g' -e '/^discord\.com$/d' | tr '\n' ' ' | sed 's/  */ /g; s/^ //; s/ $//')
+      kind=dm; [[ "$who" == *"#"* ]] && kind=server
+      printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$kind" "${who//$'\t'/ }" "${text//$'\t'/ }" >> "$LOGF"
+      if [ "$kind" = dm ] && ! discord_focused; then
+        name=${who//[^[:alnum:] _.-]/}
+        ~/.local/bin/jarvis-log dm-alert "$name"; say_ "$name says: ${text:0:200}" &
+      fi
+    done <<<"$new"
+    # 2) unread count went up → note it (quietly; DMs with text were already spoken above)
+    n=$(unread)
+    if [ "${n:-0}" -gt "${last_n:-0}" ]; then
+      printf '%s\tcount\t\t%s\n' "$(date +%s)" "$n" >> "$LOGF"
+      recent=$(awk -F'\t' -v t="$(( $(date +%s) - 20 ))" '$1>=t && $2=="dm"' "$LOGF" | wc -l)
+      if [ "$recent" -eq 0 ] && ! discord_focused; then
+        notify-send -a Jarvis -t 5000 "💬 Discord" "New message ($n unread). Ask \"any Discord messages?\""
+      fi
+    fi
+    last_n=${n:-0}
+    sleep 5
+  done ;;
+summary)
+  since=$(( $(date +%s) - 24*3600 ))
+  [ "${2:-}" = --since ] && since=${3:-$since}
+  [ "${2:-}" = --hours ] && since=$(( $(date +%s) - ${3:-24}*3600 ))
+  n=$(unread)
+  dms=$(awk -F'\t' -v t="$since" '$1>=t && $2=="dm" {printf "- %s (%s): %s\n", $3, strftime("%H:%M",$1), $4}' "$LOGF" 2>/dev/null | tail -15)
+  echo "Unread in Discord right now: ${n:-0}"
+  if [ -n "$dms" ]; then echo "DMs received:"; echo "$dms"
+  else
+    bumps=$(awk -F'\t' -v t="$since" '$1>=t && $2=="count"' "$LOGF" 2>/dev/null | wc -l)
+    echo "No DM text captured (Discord desktop notifications are off); new-message events seen: $bumps"
+  fi ;;
+*) sed -n '2,6p' "$0"; exit 2 ;;
+esac

@@ -1,0 +1,34 @@
+#!/bin/bash
+# Super+Down, as on Windows: a maximised (or fullscreen) window goes back to
+# its normal size; any other window is minimised to Omarchy's dock.
+# Bound in ~/.config/hypr/bindings.lua. Super+Ctrl+Up (window-restore) or
+# Alt+Tab brings a minimised window back.
+
+read -r ADDRESS FULLSCREEN WORKSPACE < <(hyprctl activewindow -j | jq -r '"\(.address // "") \(.fullscreen // 0) \(.workspace.id // "")"')
+[[ -n $ADDRESS ]] || exit 0
+TARGET="window = \"address:$ADDRESS\""
+
+# Our Windows-style maximise (~/.config/hypr/winmax.lua) isn't a fullscreen state.
+if [[ $(hyprctl repl "return tostring(winmax_is_max and winmax_is_max('$ADDRESS'))" 2>/dev/null) == true ]]; then
+  exec hyprctl eval "winmax_toggle('$ADDRESS')" >/dev/null
+fi
+
+case $FULLSCREEN in
+  1) exec hyprctl dispatch "hl.dsp.window.fullscreen({ mode = \"maximized\", action = \"toggle\", $TARGET })" >/dev/null ;;
+  2) exec hyprctl dispatch "hl.dsp.window.fullscreen({ mode = \"fullscreen\", action = \"toggle\", $TARGET })" >/dev/null ;;
+esac
+
+# Windows on a special workspace (scratchpad, already minimised) stay put.
+[[ $WORKSPACE =~ ^[0-9]+$ ]] || exit 0
+
+# Floating workspaces have the dock, so use Omarchy's own minimise there.
+if [[ $(omarchy-hyprland-workspace-layout-current "$WORKSPACE") == "floating" ]]; then
+  exec omarchy-hyprland-window-minimize "$ADDRESS"
+fi
+
+# Tiled workspaces have no dock, and Omarchy's minimise does nothing there, so
+# do the same thing it does: park the window on the minimised workspace,
+# remember where it came from, and hand focus back to the workspace.
+hyprctl dispatch "hl.dsp.window.tag({ tag = \"+omarchy-minimized-from-$WORKSPACE\", $TARGET })" >/dev/null
+hyprctl dispatch "hl.dsp.window.move({ workspace = \"special:minimized\", follow = false, $TARGET })" >/dev/null
+hyprctl dispatch "hl.dsp.focus({ workspace = \"$WORKSPACE\" })" >/dev/null

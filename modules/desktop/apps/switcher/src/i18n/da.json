@@ -1,0 +1,13 @@
+{
+  "Switcher": "Vinduesskifter",
+  "Keyboard shortcuts": "Tastaturgenveje",
+  "Next window": "Næste vindue",
+  "Previous window": "Forrige vindue",
+  "Previous or next window": "Forrige eller næste vindue",
+  "Row above or below": "Rækken over eller under",
+  "Release Alt": "Slip Alt",
+  "Switch to the selected window": "Skift til det valgte vindue",
+  "Close without switching": "Luk uden at skifte",
+  "Show or hide these shortcuts": "Vis eller skjul disse genveje",
+  "Window previews are unavailable: Hyprland isn't offering window capture.": "Vinduesforhåndsvisninger er ikke tilgængelige: Hyprland tilbyder ikke vinduesoptagelse."
+}

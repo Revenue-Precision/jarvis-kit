@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Welcome back: after the screen has been locked for 20+ minutes, recap where you were.
+# (The first unlock of the day is the morning brief's job, so that one is skipped.)
+locked_at=""
+while :; do
+  if pgrep -x hyprlock >/dev/null; then
+    [ -z "$locked_at" ] && locked_at=$(date +%s)
+  elif [ -n "$locked_at" ]; then
+    away=$(( $(date +%s) - locked_at ))
+    if [ $away -ge 1200 ] && [ "$(cat ~/.local/state/brief/done 2>/dev/null)" = "$(date +%F)" ] && [ "$(date +%H)" -ge 7 ]; then
+      sleep 4; ~/.local/bin/jarvis-whereami --since "$locked_at"
+    fi
+    locked_at=""
+  fi
+  sleep 10
+done

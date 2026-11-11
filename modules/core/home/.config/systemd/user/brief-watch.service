@@ -1,0 +1,11 @@
+[Unit]
+Description=Jarvis morning brief (first unlock after 07:00)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/brief-watch
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target

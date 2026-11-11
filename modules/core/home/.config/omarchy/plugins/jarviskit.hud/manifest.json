@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "jarviskit.hud",
+  "name": "Jarvis HUD",
+  "version": "1.0.0",
+  "author": "jarvis-kit",
+  "description": "Floating Jarvis status: listening / thinking / speaking, what was said, running agents, next meeting and focus time.",
+  "kinds": ["service"],
+  "entryPoints": { "service": "Hud.qml" }
+}

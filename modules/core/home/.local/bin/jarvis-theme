@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# jarvis-theme on|off|toggle — Jarvis as your desktop (test run; "off" puts everything back).
+#   on:  the Jarvis HUD lives BEHIND your windows (always on, reacts when you talk to it),
+#        windows go slightly see-through so it glows through; the top pill shows what's said.
+#   off: back to the overlay that appears only while Jarvis is active.
+#   motion auto|off|on: auto = still while idle, animated only while Jarvis listens/thinks/speaks
+#        (default, saves battery); off = always still; on = always animated.
+set -u
+if [ "${1:-}" = motion ]; then
+  case "${2:-}" in auto|off|on) echo "$2" > ~/.config/jarvis/hud-motion; echo "HUD motion: $2" ;;
+    *) echo "HUD motion: $(cat ~/.config/jarvis/hud-motion 2>/dev/null || echo auto)  (set: jarvis-theme motion auto|off|on)" ;; esac
+  exit 0
+fi
+M=~/.config/jarvis/hud-mode; H=~/.config/hypr/jarvis-theme.lua
+cur=$(cat "$M" 2>/dev/null || echo overlay)
+want=${1:-toggle}; [ "$want" = toggle ] && { [ "$cur" = theme ] && want=off || want=on; }
+if [ "$want" = on ]; then
+  cat > "$H" <<'LUA'
+-- Jarvis theme: on (managed by jarvis-theme)
+hl.config({
+  general = {
+    gaps_out = 28,
+  },
+  decoration = {
+    active_opacity = 0.86,
+    inactive_opacity = 0.78,
+  },
+})
+LUA
+  echo theme > "$M"
+else
+  echo '-- Jarvis theme: off' > "$H"; echo overlay > "$M"
+fi
+hyprctl reload >/dev/null 2>&1
+err=$(hyprctl configerrors 2>/dev/null | grep -v '^$' || true)
+if [ -n "$err" ] && [ "$want" = on ]; then
+  echo '-- Jarvis theme: off (config error, reverted)' > "$H"; hyprctl reload >/dev/null 2>&1
+  echo "window transparency failed ($err); HUD theme is on without it"
+fi
+echo "Jarvis theme: $want"

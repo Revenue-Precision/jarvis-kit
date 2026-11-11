@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""jarvis-insights — what you use Jarvis for, and how it could be used better.
+
+  jarvis-insights [--json] [week|all|today]   intents, most-asked, busiest hours, misfires, unused features, tips
+  jarvis-insights --refresh [period]          also ask Claude (Haiku, ~$0.003) for fresh tips; cached for a day
+
+Everything except the tips is counted locally for free. Tips are cached in
+~/.local/state/jarvis/insights.json and refreshed in the background when over a day old.
+"""
+import json, os, re, subprocess, sys, time
+from collections import Counter
+
+H = os.path.expanduser("~")
+
+def kit_env():
+    """~/.config/jarvis/kit.env (written by jarvis-kit's installer) as a dict, with $HOME expanded."""
+    env = {}
+    try:
+        for line in open(os.path.expanduser("~/.config/jarvis/kit.env"), encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env[k.strip()] = os.path.expandvars(v.strip().strip('"').strip("'"))
+    except OSError:
+        pass
+    return env
+ME = kit_env().get("JARVIS_USER_NAME") or "the user"
+ST = f"{H}/.local/state/jarvis"
+args = [a for a in sys.argv[1:] if not a.startswith("--")]
+AS_JSON, REFRESH = "--json" in sys.argv, "--refresh" in sys.argv
+period = args[0] if args else "week"
+now = time.time()
+lt = time.localtime()
+since = {"today": time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1)),
+         "week": now - 7 * 86400, "all": 0}.get(period, now - 7 * 86400)
+
+# ---- requests (text) and instant commands -------------------------------------------------
+asks, fast = [], []
+try:
+    for l in open(f"{ST}/events.tsv", errors="replace"):
+        p = l.rstrip("\n").split("\t")
+        if len(p) < 3 or not p[0].isdigit() or int(p[0]) < since:
+            continue
+        if p[1].startswith("ask:"):
+            asks.append((int(p[0]), p[1][4:], p[2]))
+        elif p[1] == "fast":
+            fast.append(p[2])
+except FileNotFoundError:
+    pass
+
+INTENTS = [  # first match wins
+    ("Messages", r"discord|message|reply|\bdm\b|email|inbox|text (him|her|them)"),
+    ("Music & video", r"music|spotify|youtube|song|track|playlist|lo-?fi|\bplay\b|pause|pulls|skip|next|previous|volume|chill"),
+    ("Focus & tasks", r"focus|remind|task|todo|to-do|where was i|set me up|work mode|jobs?\b|agents?"),
+    ("Apps & windows", r"\bopen\b|launch|close|workspace|monitor|window|move|put .* on|fullscreen|switch to"),
+    ("Look & research", r"look at|what.?s this|research|look up|search|find (out|me)|explain|what do you think"),
+    ("System", r"mute|unmute|reboot|shut ?down|install|lock|brightness|wifi|bluetooth|battery|theme|gesture|camera"),
+    ("Questions", r"\b(what|who|when|why|how|which|is|are|can|could)\b.*|\?$"),
+]
+def intent(t):
+    t = t.lower()
+    for name, rx in INTENTS:
+        if re.search(rx, t):
+            return name
+    return "Unclear"
+intents = Counter(intent(t) for _, _, t in asks)
+
+# misfires: Jarvis's reply said it didn't understand, or the text is a known silence hallucination
+misheard_re = re.compile(r"didn.?t catch|did not catch|not a command|not sure what|couldn.?t (understand|work out)|no command", re.I)
+noise_re = re.compile(r"^(thanks for watching|thank you)[.!]*$", re.I)
+misfires, pairs = [], []
+try:
+    last = None
+    for l in open(f"{H}/.local/state/voice-command/log.txt", errors="replace"):
+        m = re.match(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] ([><]) (.*)", l)
+        if not m:
+            continue
+        ts = time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S"))
+        if ts < since:
+            continue
+        if m.group(2) == ">":
+            last = m.group(3)
+            if noise_re.match(last.strip()):
+                misfires.append(last)
+        elif last is not None:
+            pairs.append((last, m.group(3)))
+            if misheard_re.search(m.group(3)):
+                misfires.append(last)
+            last = None
+except FileNotFoundError:
+    pass
+
+# requests that went to Claude but are simple enough to be instant (a fast.tsv shortcut would answer in <1 s, free)
+INSTANT = [(r"^(jarvis |hey jarvis )?(pause|pulls|stop) (the )?music|^pause$", "pause the music"),
+           (r"(next|skip) (track|song)", "next track"),
+           (r"^(hey jarvis )?open (discord|spotify|chrome|x|amazon|claude|my emails?)[.!]?$", "open <app>"),
+           (r"^(un)?mute", "mute / unmute")]
+could_be_instant = Counter()
+for _, via, t in asks:
+    for rx, label in INSTANT:
+        if re.search(rx, t.lower().strip()):
+            could_be_instant[label] += 1
+            break
+
+norm = lambda t: re.sub(r"\s+", " ", re.sub(r"^(hey )?jarvis[,.]? ", "", t.lower()).strip(" .!?"))
+top_asks = Counter(norm(t) for _, _, t in asks if len(norm(t)) > 2).most_common(5)
+hours = Counter(time.localtime(ts).tm_hour for ts, _, _ in asks)
+busiest = [f"{h:02d}:00" for h, _ in hours.most_common(2)]
+via = Counter(v for _, v, _ in asks)
+
+FEATURES = {  # what exists, and how we can tell it was used
+    "Where was I?": r"where was i", "Focus mode": r"focus", "Look at this": r"look at|what.?s this|explain this",
+    "Discord replies": r"reply|message lo", "What did X say?": r"what did .* say|any messages", "Delegate a job": r"jarvis,? (do|fix|build)|delegate|in the background",
+    "Spotify by name": r"play .* (on spotify|by )", "YouTube": r"youtube", "Tasks list": r"task|remind|to-?do",
+}
+used_text = " ".join(t.lower() for _, _, t in asks)
+unused = [f for f, rx in FEATURES.items() if not re.search(rx, used_text)]
+gestures = sum(1 for l in open(f"{ST}/events.tsv", errors="replace")
+               if "\tgesture\t" in l and int(l.split("\t")[0]) >= since) if os.path.exists(f"{ST}/events.tsv") else 0
+if gestures == 0:
+    unused.append("Hand gestures")
+
+data = {
+    "period": period, "asks": len(asks), "instant": len(fast),
+    "intents": [{"name": k, "count": v} for k, v in intents.most_common()],
+    "topAsks": [{"text": t, "count": c} for t, c in top_asks],
+    "busiest": busiest, "via": dict(via),
+    "misfires": len(misfires), "misfireExamples": list(dict.fromkeys(misfires))[:4],
+    "couldBeInstant": [{"what": k, "count": v} for k, v in could_be_instant.most_common()],
+    "unused": unused,
+}
+
+# ---- tips (Claude, cached) -----------------------------------------------------------------
+CACHE = f"{ST}/insights.json"
+cache = {}
+try:
+    cache = json.load(open(CACHE))
+except Exception:
+    pass
+stale = now - cache.get("ts", 0) > 20 * 3600
+if REFRESH:
+    prompt = f"""You help {ME} get more out of Jarvis, a voice/typed assistant on their Linux desktop.
+Here is how {ME} used it ({period}), counted from logs:
+{json.dumps(data, indent=1)}
+Jarvis can: voice (wake word "Hey Jarvis", push-to-talk SUPER+ALT+V), typing (SUPER+ALT+J or the bar panel), instant
+shortcuts for common commands, Spotify/YouTube by name, focus mode, "where was I?", "look at this" (screen),
+delegating jobs that run in the background, Discord replies and "what did X say?", tasks, morning brief and end-of-day wrap,
+hand gestures (camera).
+Rules: "misfireExamples" are speech-recognition mistakes or background noise, never real commands: don't suggest shortcuts for them; suggest clearer speech, push-to-talk or typing instead if they're frequent.
+"couldBeInstant" requests went to Claude but match simple patterns: suggest adding instant shortcuts for those (and for misheard versions of real commands like "pulls the music" for "pause the music").
+Only call a feature unused if it is in "unused".
+Write 3 or 4 tips. Each: one plain sentence under 22 words, specific to the numbers above (e.g. a misheard phrase to add as an
+instant shortcut, a feature they never used that fits what they do most, a better way to ask). No preamble, no markdown.
+Output ONLY a JSON array of strings."""
+    try:
+        out = subprocess.run([f"{H}/.local/bin/jarvis-claude", "insights", "-p", prompt, "--model", "claude-haiku-5-5",
+                              "--tools", "", "--no-session-persistence"], capture_output=True, text=True, timeout=120,
+                             stdin=subprocess.DEVNULL, cwd=H).stdout
+        tips = json.loads(re.search(r"\[.*\]", out, re.S).group(0))
+        cache = {"ts": int(now), "period": period, "tips": [str(t)[:200] for t in tips][:4]}
+        json.dump(cache, open(CACHE, "w"))
+    except Exception:
+        pass
+elif stale:  # refresh quietly in the background; this run returns the old tips
+    subprocess.Popen([sys.argv[0], "--refresh", period], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     stdin=subprocess.DEVNULL, start_new_session=True)
+data["tips"] = cache.get("tips", [])
+data["tipsAge"] = int((now - cache["ts"]) / 3600) if cache.get("ts") else None
+
+if AS_JSON:
+    print(json.dumps(data)); sys.exit(0)
+print(f"Jarvis insights ({period}): {len(asks)} asks, {len(fast)} instant")
+print("  Used for: " + ", ".join(f"{i['name']} {i['count']}" for i in data["intents"]))
+if top_asks: print("  Most asked: " + "; ".join(f"\"{t}\" ×{c}" for t, c in top_asks))
+if busiest: print("  Busiest: " + ", ".join(busiest))
+if misfires: print(f"  Misfires: {len(misfires)} (e.g. " + "; ".join(f'"{m}"' for m in data["misfireExamples"]) + ")")
+if could_be_instant: print("  Could be instant: " + ", ".join(f"{k} ×{v}" for k, v in could_be_instant.items()))
+if unused: print("  Never used: " + ", ".join(unused))
+for t in data["tips"]: print("  Tip: " + t)

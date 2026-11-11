@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Jarvis: "where was I?" — recap what you were doing before a break.
+
+  jarvis-whereami                 recap of the last ~90 min of work (spoken + notification)
+  jarvis-whereami --since EPOCH   the break started at EPOCH (used by jarvis-return after unlock)
+  jarvis-whereami --print         print the recap, don't speak
+
+Everything is gathered locally (window history, git, Claude Code transcripts, tasks, Jarvis jobs);
+only the gathered summary goes to Claude (Haiku) to be phrased.
+"""
+import glob, json, os, re, subprocess, sys, time
+from collections import defaultdict
+from pathlib import Path
+
+HOME = Path.home()
+
+def kit_env():
+    """~/.config/jarvis/kit.env (written by jarvis-kit's installer) as a dict, with $HOME expanded."""
+    env = {}
+    try:
+        for line in open(os.path.expanduser("~/.config/jarvis/kit.env"), encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env[k.strip()] = os.path.expandvars(v.strip().strip('"').strip("'"))
+    except OSError:
+        pass
+    return env
+KIT = kit_env()
+ME = KIT.get("JARVIS_USER_NAME") or "the user"
+WORK = Path(KIT.get("JARVIS_WORK_DIR") or HOME / "Work")
+args = sys.argv[1:]
+PRINT = "--print" in args
+break_start = int(args[args.index("--since") + 1]) if "--since" in args else int(time.time())
+WINDOW = 90 * 60   # look at the 90 minutes before the break
+
+def sh(*cmd, timeout=10):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout.rstrip()
+    except Exception:
+        return ""
+
+# 1) Windows: dwell time per window in the 90 min before the break
+rows = []
+try:
+    for line in open(HOME / ".local/state/jarvis/activity.tsv", encoding="utf-8"):
+        p = line.rstrip("\n").split("\t", 2)
+        if len(p) == 3 and p[0].isdigit():
+            rows.append((int(p[0]), p[1], p[2]))
+except FileNotFoundError:
+    pass
+rows = [r for r in rows if break_start - WINDOW <= r[0] <= break_start]
+dwell = defaultdict(int)
+for (t, c, ti), nxt in zip(rows, rows[1:] + [(break_start, "", "")]):
+    if c and ti:
+        dwell[(c, ti)] += max(0, min(nxt[0], break_start) - t)
+top = sorted(dwell.items(), key=lambda kv: -kv[1])[:8]
+windows = "\n".join(f"- {m // 60} min: [{c}] {ti[:90]}" for (c, ti), s in top if (m := s) >= 30) or "none recorded"
+last = "\n".join(f"- [{c}] {ti[:90]}" for _, c, ti in rows[-4:]) or "none"
+
+# 2) Git: repos in the work folder touched in the last 3 hours
+git = []
+for d in sorted(glob.glob(str(WORK / "*/.git"))):
+    repo = Path(d).parent
+    if not sh("find", str(repo), "(", "-name", "node_modules", "-o", "-name", ".git", "-o", "-name", "build", ")", "-prune",
+              "-o", "-type", "f", "-mmin", "-180", "-print", "-quit"):
+        continue
+    status = sh("git", "-C", str(repo), "status", "--short")
+    branch = sh("git", "-C", str(repo), "branch", "--show-current")
+    lastc = sh("git", "-C", str(repo), "log", "-1", "--format=%s (%cr)")
+    git.append(f"- {repo.name} on {branch}: {len(status.splitlines())} uncommitted file(s)"
+               + (f" ({', '.join(l[3:] for l in status.splitlines()[:5])})" if status else "") + f"; last commit: {lastc}")
+git = "\n".join(git) or "no repos touched recently"
+
+# 3) Claude Code: last few things you typed in recent sessions (not voice/background runs)
+claude = []
+for f in sorted(glob.glob(str(HOME / ".claude/projects/*/*.jsonl")), key=os.path.getmtime, reverse=True)[:6]:
+    if os.path.getmtime(f) < break_start - WINDOW:
+        continue
+    proj = Path(f).parent.name.replace(str(HOME).replace("/", "-") + "-", "~/").replace("-", "/")
+    msgs = []
+    for line in open(f, encoding="utf-8", errors="replace"):
+        try:
+            o = json.loads(line)
+        except Exception:
+            continue
+        if o.get("type") != "user" or o.get("isMeta") or o.get("entrypoint") == "sdk-cli" or "toolUseResult" in o:
+            continue
+        m = o.get("message", {}).get("content")
+        if isinstance(m, list):
+            if any(x.get("type") == "tool_result" for x in m):
+                continue
+            m = " ".join(x.get("text", "") for x in m if x.get("type") == "text")
+        if isinstance(m, str) and m.strip() and not m.lstrip().startswith("<"):
+            msgs.append(re.sub(r"\s+", " ", m)[:160])
+    if msgs:
+        claude.append(f"- in {proj}: " + " | ".join(msgs[-3:]))
+claude = "\n".join(claude[:3]) or "none"
+
+# 4) Tasks, focus, Jarvis jobs finished during the break
+tasks = sh(str(HOME / ".local/bin/jtask"), "list") or "nothing open"
+focus = sh(str(HOME / ".local/bin/jarvis-focus"), "status")
+jobs = []
+for jf in glob.glob(str(HOME / ".local/share/jarvis/jobs/*/job.json")):
+    try:
+        j = json.load(open(jf))
+        fin = j.get("finished")
+        if fin and time.mktime(time.strptime(fin[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone >= break_start - 60:
+            jobs.append(f"- {j['task'][:80]} → {j.get('spoken', j['status'])}")
+    except Exception:
+        pass
+jobs = "\n".join(jobs) or "none"
+away = int(time.time()) - break_start
+
+persona = (HOME / ".config/jarvis/persona.md").read_text() if (HOME / ".config/jarvis/persona.md").exists() else ""
+prompt = f"""{persona}
+
+{ME} {"is back after " + str(away // 60) + " minutes away" if away > 120 else "asked: where was I?"}. Using ONLY the facts below, tell {ME} what they were in the middle of, so they can pick it straight back up.
+Lead with the main thing (the project/task with most time and uncommitted work), then the obvious next step. Mention anything Jarvis finished while they were away.
+Window time before the break:
+{windows}
+Last windows used (most recent last):
+{last}
+Git:
+{git}
+What {ME} was asking Claude Code:
+{claude}
+Open tasks:
+{tasks}
+Focus: {focus}
+Jarvis jobs finished while away:
+{jobs}
+
+Output: first line SPOKEN: then at most 2 sentences for Jarvis to say. Then a line --- then 3 to 6 short markdown bullets with specifics (files, repos, tabs)."""
+
+res = sh(str(HOME / ".local/bin/jarvis-claude"), "whereami", "-p", prompt, "--model", "claude-haiku-5-5", "--tools", "", timeout=120)
+spoken = next((re.sub(r"^\**SPOKEN:?\**:?\s*", "", l, flags=re.I) for l in res.splitlines() if re.match(r"^\**SPOKEN", l, re.I)), "")
+detail = res.split("\n---\n", 1)[1].strip() if "\n---\n" in res else res
+if not spoken:
+    spoken = "I couldn't piece that together; have a look at the notification."
+if PRINT:
+    print(spoken + "\n\n" + detail); sys.exit(0)
+subprocess.Popen(["notify-send", "-a", "Jarvis", "-t", "60000", "↩ Where you were", detail[:600]])
+if not (HOME / ".config/say/muted").exists():
+    subprocess.run(["flock", str(HOME / ".config/say/.lock"), str(HOME / ".local/bin/say"), spoken])

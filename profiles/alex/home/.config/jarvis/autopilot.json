@@ -1,0 +1,13 @@
+{
+  "enabled": true,
+  "agents": [
+    "pgou"
+  ],
+  "hours": [
+    8,
+    22
+  ],
+  "maxRunsPerDay": 30,
+  "retryAfterHours": 24,
+  "skip": []
+}

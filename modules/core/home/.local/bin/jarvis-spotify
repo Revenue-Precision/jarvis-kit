@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# jarvis-spotify — play exactly what was asked on Spotify (no API key needed; uses the desktop app over MPRIS).
+#   jarvis-spotify play <open.spotify.com URL | spotify:… URI>   play a track/album/playlist/artist
+#   jarvis-spotify find "Mr Brightside The Killers" [track|album|artist|playlist]   find + play (web search, no API)
+#   jarvis-spotify liked              play Liked Songs
+#   jarvis-spotify search "query"     open the search page in the app (fallback)
+#   jarvis-spotify now                what's playing
+set -u
+DEST=org.mpris.MediaPlayer2.spotify; OBJ=/org/mpris/MediaPlayer2
+ensure() {
+  busctl --user status "$DEST" >/dev/null 2>&1 && return
+  gtk-launch spotify >/dev/null 2>&1 &
+  for _ in $(seq 30); do sleep 0.5; busctl --user status "$DEST" >/dev/null 2>&1 && { sleep 1.5; return; }; done
+}
+open_uri() { # hand the URI to the running app (MPRIS OpenUri ignores single tracks), then make sure it plays
+  ensure
+  local before; before=$("$0" now 2>/dev/null)
+  local uri="$1"
+  if [[ "$uri" =~ ^spotify:(playlist|album|artist):([A-Za-z0-9]{22})$ ]]; then
+    # The app only starts single tracks reliably, so take one from the public embed page
+    # (playlists: a random one of the first 15 for variety; albums/artists: the first). Autoplay continues.
+    mapfile -t ts < <(curl -sS --max-time 8 "https://open.spotify.com/embed/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}" | grep -oE 'spotify:track:[A-Za-z0-9]{22}' | awk '!s[$0]++' | head -15)
+    if [[ ${#ts[@]} -gt 0 ]]; then
+      if [[ ${BASH_REMATCH[1]} == playlist ]]; then uri=${ts[$((RANDOM % ${#ts[@]}))]}; else uri=${ts[0]}; fi
+    fi
+  fi
+  # Spotify ignores a handoff while paused, so resume first (a moment of the old song), then switch.
+  if [[ $(busctl --user get-property $DEST $OBJ org.mpris.MediaPlayer2.Player PlaybackStatus 2>/dev/null) != *Playing* ]]; then
+    dbus-send --dest=$DEST $OBJ org.mpris.MediaPlayer2.Player.Play; sleep 0.6
+  fi
+  (systemd-run --user --scope --collect -q spotify --disable-gpu --uri="$uri" >/dev/null 2>&1 &)
+  for _ in 1 2 3 4 5 6; do sleep 0.7; [[ "$("$0" now 2>/dev/null)" != "$before" ]] && break; done
+  [[ $(busctl --user get-property $DEST $OBJ org.mpris.MediaPlayer2.Player PlaybackStatus 2>/dev/null) == *Playing* ]] || dbus-send --dest=$DEST $OBJ org.mpris.MediaPlayer2.Player.Play
+}
+to_uri() { # https://open.spotify.com/intl-xx/track/ID?si=… → spotify:track:ID
+  local u="${1%%\?*}"; u=$(sed -E 's#https?://open\.spotify\.com/(intl-[a-z-]+/)?##' <<<"$u")
+  [[ "$u" == spotify:* ]] && echo "$u" || echo "spotify:${u//\//:}"
+}
+case "${1:-}" in
+  play)   open_uri "$(to_uri "$2")"; sleep 1; "$0" now ;;
+  find)   kind="${3:-track}"
+          url=$(cd ~ && timeout 60 ~/.local/bin/jarvis-claude spotify -p "Use WebSearch to find the open.spotify.com/$kind/ link for: $2. Output ONLY the single best URL, nothing else." \
+                --model claude-haiku-5-5 --tools WebSearch --allowedTools WebSearch < /dev/null 2>/dev/null \
+                | grep -oE 'https://open\.spotify\.com/(intl-[a-z-]+/)?(track|album|artist|playlist)/[A-Za-z0-9]{22}' | head -1)
+          if [[ -n "$url" ]]; then "$0" play "$url"; else "$0" search "$2"; echo "no link found; opened search"; fi ;;
+  liked)  open_uri "spotify:collection:tracks"; sleep 1; "$0" now ;;
+  search) open_uri "spotify:search:$(jq -rn --arg q "$2" '$q|@uri')" ;;
+  now)    busctl --user get-property $DEST $OBJ org.mpris.MediaPlayer2.Player Metadata --json=short 2>/dev/null \
+            | jq -r '.data | "\(.["xesam:title"].data) — \(.["xesam:artist"].data[0])"' ;;
+  *)      sed -n '2,7p' "$0"; exit 1 ;;
+esac

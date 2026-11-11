@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""jarvis-backlog — your backlog file ($JARVIS_BACKLOG, default ~/Work/BACKLOG.md) as data, so items can be started with one click.
+
+  jarvis-backlog list [--json]     open items: id, product section, agent, owner, title
+  jarvis-backlog start <id>        hand that item to its product agent (jarvis-agent run, background)
+  jarvis-backlog prs [--json]      open Jarvis PRs (branches jarvis/*) across the product repos, with check status
+  jarvis-backlog release <id>      in progress → open again (the run ended without a PR)
+  jarvis-backlog sync              update item states from their PRs (run automatically by list --sync and the panel)
+
+Item states: "- [ ]" open · "- [>]" in progress (an agent is on it) · "- [~]" in review (has PR #N / pull URL, not merged) · "- [x]" done.
+An item's PRs are found as "PR #N" (repo from its section) or full GitHub pull URLs. All merged → [x] with the
+date; any still open → [~]; all closed without merging → back to [ ] with a note.
+
+Section → agent and section → GitHub repo come from ~/.config/jarvis/backlog.json:
+  {"sections": [{"match": "<regex on the ## heading>", "agent": "<name in agents.json>", "repo": "<org>/<repo>"}],
+   "repos": {"<agent>": "<org>/<repo>"}}          (repos: where `prs` looks for open jarvis/* PRs)
+Items owned by you (e.g. "*Sam*" or "*Sam decides*") aren't startable; "*Jarvis*" and "*Jarvis drafts → Sam reviews*" are.
+"""
+import hashlib, json, os, re, subprocess, sys
+
+H = os.path.expanduser("~")
+
+
+def kit_env():
+    """~/.config/jarvis/kit.env (written by jarvis-kit's installer) as a dict, with $HOME expanded."""
+    env = {}
+    try:
+        for line in open(f"{H}/.config/jarvis/kit.env", encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env[k.strip()] = os.path.expandvars(v.strip().strip('"').strip("'"))
+    except OSError:
+        pass
+    return env
+
+
+KIT = kit_env()
+ME = KIT.get("JARVIS_USER_NAME") or "you"
+BACKLOG = KIT.get("JARVIS_BACKLOG") or f"{H}/Work/BACKLOG.md"
+try:
+    CFG = json.load(open(f"{H}/.config/jarvis/backlog.json", encoding="utf-8"))
+except (OSError, ValueError):
+    CFG = {}
+SECTION_REPO = [(s["match"], s["repo"]) for s in CFG.get("sections", []) if s.get("match") and s.get("repo")]
+SECTION_AGENT = [(s["match"], s["agent"]) for s in CFG.get("sections", []) if s.get("match") and s.get("agent")]
+REPOS = CFG.get("repos", {})
+
+
+def items():
+    out, section, agent = [], "", None
+    if not os.path.exists(BACKLOG):
+        return out
+    for line in open(BACKLOG, encoding="utf-8"):
+        if line.startswith("## "):
+            section = line[3:].strip()
+            agent = next((a for rx, a in SECTION_AGENT if re.search(rx, section)), None)
+            continue
+        m = re.match(r"^\s*- \[ \] (.+)$", line.rstrip())   # [~] in review and [x] done aren't listed
+        if not m:
+            continue
+        text = m.group(1)
+        owner = (re.findall(r"\*([^*]+)\*\s*$", text) or [""])[-1].strip()
+        title = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
+        title = re.sub(r"\s*\*[^*]+\*\s*$", "", title)
+        short = re.split(r"(?<=\.)\s", title, maxsplit=1)[0].strip().rstrip(".:")
+        if len(short) > 90:
+            short = re.split(r"(?<=[:(])\s", short, maxsplit=1)[0].rstrip(":( ")
+        iid = hashlib.sha1(text.encode()).hexdigest()[:8]
+        startable = bool(agent) and "jarvis" in owner.lower()
+        out.append({"id": iid, "section": section.split(":")[0].split("(")[0].strip(), "agent": agent, "owner": owner,
+                    "title": short[:90], "text": text, "startable": startable})
+    return out
+
+
+def prs():
+    res = []
+    for agent, repo in REPOS.items():
+        try:
+            raw = subprocess.run(["gh", "pr", "list", "-R", repo, "--state", "open", "--search", "head:jarvis/",
+                                  "--json", "number,title,url,headRefName,createdAt,isDraft,statusCheckRollup,reviewDecision"],
+                                 capture_output=True, text=True, timeout=30).stdout or "[]"
+            for p in json.loads(raw):
+                checks = p.get("statusCheckRollup") or []
+                states = {(c.get("conclusion") or c.get("state") or "").upper() for c in checks}
+                status = ("failing" if states & {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT"} else
+                          "pending" if states & {"PENDING", "IN_PROGRESS", "QUEUED", ""} and checks else
+                          "passing" if checks else "no checks")
+                res.append({"repo": repo.split("/")[1], "agent": agent, "number": p["number"], "title": p["title"],
+                            "url": p["url"], "branch": p["headRefName"], "created": p["createdAt"][:10], "checks": status})
+        except Exception:
+            pass
+    return sorted(res, key=lambda p: p["created"], reverse=True)
+
+
+def set_mark(iid, frm, to):
+    lines = open(BACKLOG, encoding="utf-8").read().split("\n")
+    for i, line in enumerate(lines):
+        m = re.match(r"^(\s*)- \[([ x~>])\] (.*)$", line)
+        if m and m.group(2) in frm and hashlib.sha1(m.group(3).encode()).hexdigest()[:8] == iid:
+            lines[i] = f"{m.group(1)}- [{to}] {m.group(3)}"
+            open(BACKLOG, "w", encoding="utf-8").write("\n".join(lines)); return True
+    return False
+
+
+def sync():
+    """Set each item's state from its PRs. Returns the number of lines changed."""
+    if not os.path.exists(BACKLOG):
+        return 0
+    lines = open(BACKLOG, encoding="utf-8").read().split("\n")
+    section_repo, changed, cache = None, 0, {}
+    def state(repo, n):
+        key = (repo, n)
+        if key not in cache:
+            try:
+                raw = subprocess.run(["gh", "pr", "view", str(n), "-R", repo, "--json", "state,mergedAt"],
+                                     capture_output=True, text=True, timeout=20).stdout
+                cache[key] = json.loads(raw)
+            except Exception:
+                cache[key] = None
+        return cache[key]
+    for i, line in enumerate(lines):
+        if line.startswith("## "):
+            section_repo = next((r for rx, r in SECTION_REPO if re.search(rx, line)), None)
+            continue
+        m = re.match(r"^(\s*)- \[([ x~>])\] (.*)$", line)
+        if not m:
+            continue
+        indent, mark, text = m.group(1), m.group(2), m.group(3)
+        refs = [(f"{o}/{r}", int(n)) for o, r, n in re.findall(r"github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)", text)]
+        if section_repo:
+            refs += [(section_repo, int(n)) for n in re.findall(r"\bPR #(\d+)", text)]
+        refs = list(dict.fromkeys(refs))
+        if not refs:
+            continue
+        sts = [state(r, n) for r, n in refs]
+        if any(x is None for x in sts):
+            continue
+        kinds = [x["state"] for x in sts]
+        if all(k == "MERGED" for k in kinds):
+            new = "x"
+            if "✓ merged" not in text:
+                text += f" ✓ merged {max(x['mergedAt'] for x in sts)[:10]}"
+        elif "OPEN" in kinds:
+            new = "~"
+        elif all(k == "CLOSED" for k in kinds):
+            new = " "
+            if "(PR closed without merging)" not in text:
+                text += " (PR closed without merging)"
+        else:
+            new = "x" if "MERGED" in kinds else mark
+        out = f"{indent}- [{new}] {text}"
+        if out != line:
+            lines[i] = out; changed += 1
+    if changed:
+        open(BACKLOG, "w", encoding="utf-8").write("\n".join(lines))
+    return changed
+
+
+args = sys.argv[1:]
+cmd = args[0] if args else "list"
+if cmd == "sync":
+    print(f"{sync()} item(s) updated"); sys.exit(0)
+if cmd == "list":
+    if "--sync" in args:
+        sync()
+    its = items()
+    if "--json" in args:
+        print(json.dumps(its)); sys.exit(0)
+    for i in its:
+        print(f"{i['id']}  {'▶' if i['startable'] else ' '} [{i['section']}] {i['title']}  ({i['owner']})")
+elif cmd == "start":
+    iid = args[1] if len(args) > 1 else ""
+    it = next((i for i in items() if i["id"] == iid), None)
+    if not it:
+        print("no such item"); sys.exit(1)
+    if not it["startable"]:
+        print(f"'{it['title']}' isn't a Jarvis item"); sys.exit(1)
+    task = (f"Backlog item from {BACKLOG} ({it['section']}), started by {ME} with one click:\n{it['text']}\n"
+            f"Do it end to end. If the owner says 'Jarvis drafts → {ME} reviews', open the PR for review (never merge).")
+    set_mark(iid, " ", ">")   # in progress: off the Start list until a PR exists or the run ends
+    subprocess.run([f"{H}/.local/bin/jarvis-agent", "run", it["agent"], task], check=False,
+                   env=dict(os.environ, JARVIS_ITEM=iid))
+    print(f"Started: {it['title']} → {it['agent']} agent")
+elif cmd == "release":
+    print("released" if set_mark(args[1] if len(args) > 1 else "", ">", " ") else "not in progress")
+elif cmd == "prs":
+    p = prs()
+    if "--json" in args:
+        print(json.dumps(p)); sys.exit(0)
+    for x in p:
+        print(f"{x['repo']}#{x['number']}  [{x['checks']}]  {x['title']}  {x['url']}")
+else:
+    print(__doc__); sys.exit(2)

@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# jarvis-ctl — one place to read and flip Jarvis settings (used by the bar panel).
+#   jarvis-ctl status                 JSON of every switch
+#   jarvis-ctl set <key> on|off       keys: voice wake gestures saver theme nudges
+#   jarvis-ctl motion auto|off|on     HUD animation
+#   jarvis-ctl power-watch            (service) battery saver: camera gestures off while unplugged
+set -u
+C=~/.config/jarvis; ST=~/.local/state/jarvis; mkdir -p "$C" "$ST"
+SAVER=$C/battery-saver            # exists = saver enabled
+SAVED=$ST/saver-stopped-gestures  # exists = saver is the one that stopped gestures
+
+# On battery = there is a battery and no mains adapter is online (adapter names differ: AC, ACAD, ADP1, ...).
+on_battery() {
+  local p; ls -d /sys/class/power_supply/BAT* >/dev/null 2>&1 || return 1
+  for p in /sys/class/power_supply/*; do
+    [ "$(cat "$p/type" 2>/dev/null)" = Mains ] && [ "$(cat "$p/online" 2>/dev/null)" = 1 ] && return 1
+  done; return 0
+}
+active() { systemctl --user is-active --quiet "$1"; }
+b() { "$@" && echo true || echo false; }
+
+case "${1:-status}" in
+status)
+  focus=$(~/.local/bin/jarvis-focus status 2>/dev/null)
+  [ "$focus" = "Not in focus mode." ] && focus=""
+  agents=$(~/.local/bin/jarvis-hud info 2>/dev/null | jq -r '.agents // 0' 2>/dev/null || echo 0)
+  jq -n \
+    --argjson voice "$(b test ! -e ~/.config/say/muted)" \
+    --argjson wake "$(b active jarvis-wake)" \
+    --argjson gestures "$(b active jarvis-gestures)" \
+    --argjson saver "$(b test -e "$SAVER")" \
+    --argjson saverHolding "$(b test -e "$SAVED")" \
+    --argjson onBattery "$(b on_battery)" \
+    --argjson theme "$(b test "$(cat $C/hud-mode 2>/dev/null)" = theme)" \
+    --arg motion "$(cat $C/hud-motion 2>/dev/null || echo auto)" \
+    --argjson nudges "$(b test ! -e $C/nudge-paused)" \
+    --argjson speaking "$(b pgrep --quiet -f "^$HOME/.local/share/kokoro/venv/bin/python")" \
+    --arg focus "$focus" --argjson agents "${agents:-0}" \
+    '{voice:$voice, wake:$wake, gestures:$gestures, saver:$saver, saverHolding:$saverHolding, onBattery:$onBattery,
+      theme:$theme, motion:$motion, nudges:$nudges, speaking:$speaking, focus:$focus, agents:$agents}' ;;
+set)
+  k=${2:-}; v=${3:-}; [[ "$v" =~ ^(on|off)$ ]] || { echo "usage: jarvis-ctl set <key> on|off" >&2; exit 2; }
+  case "$k" in
+    voice)    [ "$v" = on ] && { rm -f ~/.config/say/muted; setsid -f ~/.local/bin/jarvis-brief catchup >/dev/null 2>&1; } || { ~/.local/bin/say-stop >/dev/null 2>&1; touch ~/.config/say/muted; } ;;
+    wake|gestures)
+      u=jarvis-$k
+      if [ "$v" = on ]; then rm -f "$ST/privacy"; [ "$k" = gestures ] && rm -f "$SAVED"; systemctl --user start "$u"
+      else systemctl --user stop "$u"; active jarvis-wake || active jarvis-gestures || touch "$ST/privacy"; fi ;;
+    saver)    if [ "$v" = on ]; then touch "$SAVER"; else rm -f "$SAVER"; [ -e "$SAVED" ] && { rm -f "$SAVED"; [ -e "$ST/privacy" ] || systemctl --user start jarvis-gestures; }; fi ;;
+    theme)    ~/.local/bin/jarvis-theme "$v" >/dev/null ;;
+    nudges)   [ "$v" = on ] && rm -f $C/nudge-paused || touch $C/nudge-paused ;;
+    *) echo "unknown key: $k" >&2; exit 2 ;;
+  esac ;;
+motion) ~/.local/bin/jarvis-theme motion "${2:-auto}" >/dev/null ;;
+power-watch)
+  while :; do
+    if [ -e "$SAVER" ] && on_battery; then
+      if active jarvis-gestures; then
+        systemctl --user stop jarvis-gestures; touch "$SAVED"
+        notify-send -a Jarvis -t 3000 "🔋 Battery saver" "Unplugged: camera gestures paused until you're back on charge."
+      fi
+    elif [ -e "$SAVED" ]; then
+      rm -f "$SAVED"
+      [ -e "$ST/privacy" ] || systemctl --user start jarvis-gestures
+    fi
+    sleep 15
+  done ;;
+*) sed -n '2,7p' "$0"; exit 2 ;;
+esac

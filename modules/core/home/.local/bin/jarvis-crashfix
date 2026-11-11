@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# jarvis-crashfix — watch for crashes and fix them automatically (no clicks).
+# Replaces Omarchy's "Process crashed — click to diagnose" toast (muted via a
+# drop-in on omarchy-crash-watch.service). Per program: at most one fix attempt
+# every 30 min, one fix at a time. Your own apps in $JARVIS_WORK_DIR are fixed in their repo
+# (on a jarvis/ branch); other apps get user-level fixes (~/.config, launchers).
+# Anything needing sudo/an update goes on your task list instead.
+#   jarvis-crashfix            run the watcher (systemd: jarvis-crashfix.service)
+#   jarvis-crashfix <pid>      fix one crash from `coredumpctl list` by hand
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
+ME=${JARVIS_USER_NAME:-the user}; WORKDIR=${JARVIS_WORK_DIR:-$HOME/Work}
+STATE=~/.local/state/jarvis-crashfix; mkdir -p "$STATE"
+SKILL="${OMARCHY_PATH:-/usr/share/omarchy}/default/agents/skills/diagnose-crash/SKILL.md"
+
+fix() {
+  local pid=$1 name=$2 exe=$3 sig=$4 cwd add=() note
+  local now; now=$(date +%s)
+  local last; last=$(cat "$STATE/$name.last" 2>/dev/null || echo 0)
+  (( now - last < 1800 )) && return
+  [[ -e "$STATE/running" ]] && kill -0 "$(cat "$STATE/running")" 2>/dev/null && return
+  echo "$now" > "$STATE/$name.last"
+  if [[ -d $WORKDIR/$name ]]; then cwd=$WORKDIR/$name; note="This is $ME's own app; its source is the working directory. Fix the root cause in the code."
+  else cwd=~/.config; add=(--add-dir ~/.local/share/applications --add-dir ~/.cache); note="This is a third-party app. Prefer user-level fixes: launch flags via a ~/.local/share/applications override, its config in ~/.config, clearing its cache in ~/.cache. If the real fix is a package update/downgrade or needs sudo, do not attempt it: add it to $ME's list with: jtask add \"<what to do>\" --keys $name"; fi
+  notify-send -a Jarvis -t 4000 "🔧 $name crashed" "Looking into it…"
+  ~/.local/bin/jarvis-do --source crash --wait --cwd "$cwd" "${add[@]}" \
+    --tools "Bash(jtask:*)" --tools "Bash(gdb:*)" --tools "Bash(eu-stack:*)" --tools "Bash(pgrep:*)" \
+    "A process crashed on $ME's Omarchy laptop. Diagnose it AND fix it so it stops happening, without asking $ME anything.
+Process: $name  PID: $pid  binary: $exe  signal: $sig  time: $(date '+%F %T')
+Follow the diagnose-crash method in $SKILL (read it first; use coredumpctl info $pid, journalctl around the time).
+$note
+In SPOKEN, say what crashed, why, and what you did (or what $ME must do), in one or two sentences." &
+  echo $! > "$STATE/running"; wait; rm -f "$STATE/running"
+}
+
+if [[ $# -ge 1 ]]; then
+  read -r pid exe sig < <(coredumpctl list "$1" --no-pager --json=short 2>/dev/null | jq -r '.[-1] | "\(.pid) \(.exe) \(.sig // "?")"')
+  fix "${pid:-$1}" "$(basename "${exe:-unknown}")" "${exe:-unknown}" "${sig:-?}"; exit
+fi
+journalctl -f -n 0 -o json MESSAGE_ID=fc2e22bc6ee647b6b90729ab34a250b1 2>/dev/null | while IFS= read -r e; do
+  IFS=$'\t' read -r uid comm pid exe sig < <(jq -r '[._UID // "-", .COREDUMP_COMM // "-", .COREDUMP_PID // "-", .COREDUMP_EXE // "-", .COREDUMP_SIGNAL_NAME // "-"] | @tsv' <<<"$e")
+  [[ "$uid" == "$UID" && "$pid" =~ ^[0-9]+$ ]] || continue
+  name=$comm; [[ $exe == /* ]] && name=${exe##*/}; name=${name##*/}
+  [[ -z $name || $name == - || $name == jarvis* || $name == claude ]] && continue
+  fix "$pid" "$name" "$exe" "$sig" &
+done

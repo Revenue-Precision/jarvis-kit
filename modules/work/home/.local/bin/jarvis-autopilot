@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""jarvis-autopilot — work through the backlog ($JARVIS_BACKLOG) without being asked (timer, every 10 min).
+
+  jarvis-autopilot            one tick: give each free agent its next open item
+  jarvis-autopilot status     what it's doing today
+  jarvis-autopilot on|off     enable / pause it
+
+Config ~/.config/jarvis/autopilot.json: agents it may use, active hours, max runs a day, retry window, ids to skip.
+Picks the first startable "- [ ]" item in each agent's section (file order = priority). Runs are quiet: results show
+in the panel's Work view and the morning brief; you're only notified when an agent needs a decision.
+"""
+import fcntl, json, os, subprocess, sys, time
+H = os.path.expanduser("~")
+CFG = f"{H}/.config/jarvis/autopilot.json"
+ST = f"{H}/.local/state/jarvis/autopilot.json"
+_lock = open(f"{H}/.local/state/jarvis/autopilot.lock", "a")
+try:
+    fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)   # one tick at a time
+except BlockingIOError:
+    sys.exit(0)
+cfg = json.load(open(CFG))
+today = time.strftime("%F")
+try:
+    st = json.load(open(ST))
+except Exception:
+    st = {}
+if st.get("date") != today:
+    st = {"date": today, "runs": [], "attempted": st.get("attempted", {})}
+save = lambda: json.dump(st, open(ST, "w"), indent=1)
+arg = sys.argv[1] if len(sys.argv) > 1 else "tick"
+
+if arg in ("on", "off"):
+    cfg["enabled"] = arg == "on"; json.dump(cfg, open(CFG, "w"), indent=2); print(f"autopilot {arg}"); sys.exit(0)
+if arg == "status":
+    print(f"autopilot {'on' if cfg['enabled'] else 'off'} · agents {', '.join(cfg['agents'])} · {len(st['runs'])}/{cfg['maxRunsPerDay']} runs today")
+    for r in st["runs"]:
+        print(f"  {r['at']}  {r['agent']:<5} {r['title']}")
+    sys.exit(0)
+
+if not cfg.get("enabled"):
+    sys.exit(0)
+h = int(time.strftime("%H"))
+if not (cfg["hours"][0] <= h < cfg["hours"][1]):
+    sys.exit(0)
+if len(st["runs"]) >= cfg["maxRunsPerDay"]:
+    sys.exit(0)
+
+def busy(agent):
+    try:
+        f = open(f"{H}/.local/share/jarvis/agents/{agent}/.lock", "a")
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); fcntl.flock(f, fcntl.LOCK_UN); return False
+    except BlockingIOError:
+        return True
+
+items = json.loads(subprocess.run([f"{H}/.local/bin/jarvis-backlog", "list", "--json", "--sync"],
+                                  capture_output=True, text=True, timeout=180).stdout or "[]")
+now = time.time()
+for agent in cfg["agents"]:
+    if len(st["runs"]) >= cfg["maxRunsPerDay"] or busy(agent):
+        continue
+    for it in items:
+        if not it["startable"] or it["agent"] != agent or it["id"] in cfg.get("skip", []):
+            continue
+        if now - st["attempted"].get(it["id"], 0) < cfg["retryAfterHours"] * 3600:
+            continue
+        env = dict(os.environ, JARVIS_QUIET="1")
+        subprocess.run([f"{H}/.local/bin/jarvis-backlog", "start", it["id"]], env=env, timeout=60)
+        st["attempted"][it["id"]] = now
+        st["runs"].append({"at": time.strftime("%H:%M"), "agent": agent, "id": it["id"], "title": it["title"]})
+        subprocess.run([f"{H}/.local/bin/jarvis-log", "autopilot", f"{agent} {it['id']}"])
+        break
+save()

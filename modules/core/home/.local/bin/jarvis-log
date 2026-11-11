@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# jarvis-log <event> [detail] — count something Jarvis did that didn't need Claude (for jarvis-stats).
+#   events: voice-fast, typed, gesture, focus, reply-sent, discord-read, crash-fixed, usb-fixed, …
+L=~/.local/state/jarvis/events.tsv; mkdir -p "${L%/*}"
+d="${2:-}"; printf '%s\t%s\t%s\n' "$(date +%s)" "${1:-event}" "${d//$'\t'/ }" >> "$L"

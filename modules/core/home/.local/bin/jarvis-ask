@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# jarvis-ask "text" — type to Jarvis (same brain as voice). Prints Jarvis's answer.
+# Used by the text box in the Jarvis bar panel and the SUPER+J prompt. Jarvis still speaks unless muted.
+S=~/.local/state/voice-command; text="$*"
+[ -n "${text// }" ] || exit 0
+rm -f "$S/last-reply.txt"
+JARVIS_VIA=typed ~/.local/bin/voice-command "$text" </dev/null >/dev/null 2>&1
+# routes that answer later (look, delegations) leave their first status line here
+cat "$S/last-reply.txt" 2>/dev/null || echo "On it."

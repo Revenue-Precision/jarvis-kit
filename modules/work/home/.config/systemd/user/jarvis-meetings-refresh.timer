@@ -1,0 +1,7 @@
+[Unit]
+Description=Refresh calendar for the meeting bodyguard (hourly 07-19, weekdays)
+[Timer]
+OnCalendar=Mon..Fri 07..19:05
+Persistent=true
+[Install]
+WantedBy=timers.target

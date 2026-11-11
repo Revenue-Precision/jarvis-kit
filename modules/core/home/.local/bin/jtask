@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Jarvis task list — a small to-do list Claude and you share.
+
+  jtask add "Pay the hosting invoice" [--keys hosting,invoice] [--source brief]
+  jtask add "Fix mobile menu" --for claude [--project ~/Work/my-app]   (night-shift list)
+  jtask done "hetzner"        tick off the open task that best matches (or its id)
+  jtask undo "hetzner"        reopen the most recently ticked match
+  jtask list [--all] [--for claude|all]   open tasks (default: yours)
+  jtask count [--for claude]  number of open tasks
+  jtask json                  raw data (for scripts)
+
+Data: ~/.local/share/jarvis/tasks.json. Keys are words the title-watcher
+(jarvis-nudge) looks for in window titles to ask "doing this now?".
+"""
+import json, os, re, sys, time, fcntl
+from pathlib import Path
+
+DB = Path.home() / ".local/share/jarvis/tasks.json"
+STOP = set("the a an to my me for and or of on in at with from this that it is be do get go pay up out off "
+           "remind about some need needs please just make sure check".split())
+
+def load():
+    try: return json.loads(DB.read_text())
+    except Exception: return {"next": 1, "tasks": []}
+
+def save(d):
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    tmp = DB.with_suffix(".tmp"); tmp.write_text(json.dumps(d, indent=1)); tmp.replace(DB)
+
+def words(s): return [w for w in re.findall(r"[a-z0-9]+", s.lower()) if len(w) >= 4 and w not in STOP]
+
+def match(tasks, q):
+    if q.isdigit():
+        return next((t for t in tasks if t["id"] == int(q)), None)
+    qw = set(words(q)) or {q.lower()}
+    best, score = None, 0
+    for t in tasks:
+        tw = set(words(t["text"])) | set(t.get("keys", []))
+        s = len(qw & tw) + (2 if q.lower() in t["text"].lower() else 0)
+        if s > score: best, score = t, s
+    return best
+
+def main(a):
+    if not a: a = ["list"]
+    cmd, rest = a[0], a[1:]
+    lock = open(str(DB) + ".lock", "a") if DB.parent.exists() else None
+    if lock: fcntl.flock(lock, fcntl.LOCK_EX)
+    d = load()
+    who = "me"   # your tasks; older lists stored owner "alex" etc., anything but "claude" is yours
+    if "--for" in rest:
+        i = rest.index("--for"); who = rest[i+1]; rest = rest[:i] + rest[i+2:]
+    def mine(t):
+        if who == "all": return True
+        return (t.get("owner") == "claude") == (who == "claude")
+    opened = [t for t in d["tasks"] if not t.get("done") and (cmd in ("done", "undo") or mine(t))]
+    if cmd == "add":
+        keys, source, text, project = [], "manual", [], None
+        i = 0
+        while i < len(rest):
+            if rest[i] == "--keys": keys = [k.strip().lower() for k in rest[i+1].split(",") if k.strip()]; i += 2
+            elif rest[i] == "--source": source = rest[i+1]; i += 2
+            elif rest[i] == "--project": project = rest[i+1]; i += 2
+            else: text.append(rest[i]); i += 1
+        text = " ".join(text).strip()
+        if not text: sys.exit("nothing to add")
+        keys = keys or words(text)[:4]
+        dup = next((t for t in opened if t["text"].lower() == text.lower() or (keys and set(keys) & set(t.get("keys", [])) and source == "brief")), None)
+        if dup: print(f"already on the list: #{dup['id']} {dup['text']}"); return
+        t = {"id": d["next"], "text": text, "keys": keys, "source": source, "owner": "claude" if who == "claude" else "me", "added": time.strftime("%F %H:%M")}
+        if project: t["project"] = project
+        d["next"] += 1; d["tasks"].append(t); save(d)
+        print(f"added #{t['id']}{' to the night list' if who == 'claude' else ''}: {text}")
+    elif cmd in ("done", "undo"):
+        q = " ".join(rest)
+        pool = opened if cmd == "done" else sorted([t for t in d["tasks"] if t.get("done")], key=lambda t: t["done"], reverse=True)
+        t = match(pool, q)
+        if not t: print(f"no {'open' if cmd == 'done' else 'finished'} task matches '{q}'"); sys.exit(1)
+        if cmd == "done": t["done"] = time.strftime("%F %H:%M")
+        else: t.pop("done", None)
+        save(d); print(f"{'done' if cmd == 'done' else 'reopened'} #{t['id']}: {t['text']}")
+    elif cmd == "list":
+        show = [t for t in d["tasks"] if mine(t)] if "--all" in rest else opened
+        if not show: print("nothing on the list"); return
+        for t in show:
+            extra = f" [{t['project']}]" if t.get("project") else ""
+            tag = "🤖 " if t.get("owner") == "claude" and who == "all" else ""
+            print(f"{'[x]' if t.get('done') else '[ ]'} #{t['id']} {tag}{t['text']}{extra}  (added {t['added']})")
+    elif cmd == "count": print(len(opened))
+    elif cmd == "json": print(json.dumps(d))
+    else: print(__doc__); sys.exit(1)
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

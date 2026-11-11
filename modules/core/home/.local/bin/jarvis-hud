@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# jarvis-hud <idle|listening|thinking|speaking> [text]   — tell the HUD what Jarvis is doing
+# jarvis-hud info                                        — ambient info for the HUD (JSON)
+ST=~/.local/state/jarvis; mkdir -p "$ST"; F=$ST/hud.json
+case "${1:-}" in
+  idle|listening|thinking|speaking)
+    # "idle" from a speaker only clears its own speaking state, so overlapping writers don't stomp each other
+    if [ "$1" = idle ] && [ -n "${2:-}" ] && [ "$(jq -r .state "$F" 2>/dev/null)" != "$2" ]; then exit 0; fi
+    t="${2:-}"; [ "$1" = idle ] && t=""
+    jq -nc --arg s "$1" --arg t "${t:0:300}" '{state:$s, text:$t, ts:now}' > "$F.tmp" && mv "$F.tmp" "$F" ;;
+  info)
+    agents=$(grep -l '"running"' ~/.local/share/jarvis/jobs/*/job.json 2>/dev/null | wc -l)
+    focus=0; [ -f "$ST/focus.json" ] && focus=$(( ($(jq -r .until "$ST/focus.json") - $(date +%s)) / 60 ))
+    meeting=$(jq -r --argjson n "$(date +%s)" '[.[] | select(.s > $n and .s - $n <= 3600)] | sort_by(.s) | .[0] // empty | "\(.title) in \(((.s - $n)/60)|floor)m"' "$ST/events.json" 2>/dev/null)
+    inmeeting=0; [ -e "$ST/in-meeting" ] && inmeeting=1
+    tasks=$(~/.local/bin/jtask count 2>/dev/null || echo 0)
+    # system: cpu % (two /proc/stat samples), memory %, battery
+    read -r _ u1 n1 s1 i1 w1 x1 y1 z1 _ < /proc/stat; sleep 0.25; read -r _ u2 n2 s2 i2 w2 x2 y2 z2 _ < /proc/stat
+    t1=$((u1+n1+s1+i1+w1+x1+y1+z1)); t2=$((u2+n2+s2+i2+w2+x2+y2+z2)); cpu=$(( (100*((t2-t1)-((i2+w2)-(i1+w1)))) / ((t2-t1)>0?(t2-t1):1) ))
+    mem=$(awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{printf "%d", (t-a)*100/t}' /proc/meminfo)
+    bat=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -1); bat=${bat:-0}
+    # Claude subscription usage (5-hour window and weekly), from Omarchy's agent-usage cache
+    cl=$(ls -t ~/.cache/omarchy/agent-usage/claude-limits-*.json 2>/dev/null | head -1)
+    c5=$(jq -r '[.limits[]? | select(.label|test("5-hour")) | .percent][0] // 0 | . * 100 | floor' "$cl" 2>/dev/null || echo 0)
+    cw=$(jq -r '[.limits[]? | select(.label|test("^Weekly")) | .percent][0] // 0 | . * 100 | floor' "$cl" 2>/dev/null || echo 0)
+    c5r=$(jq -r '[.limits[]? | select(.label|test("5-hour")) | .resetsAt][0] // ""' "$cl" 2>/dev/null)
+    cwr=$(jq -r '[.limits[]? | select(.label|test("^Weekly")) | .resetsAt][0] // ""' "$cl" 2>/dev/null)
+    c5r=$([ -n "$c5r" ] && date -d "$c5r" +%H:%M 2>/dev/null); cwr=$([ -n "$cwr" ] && date -d "$cwr" '+%a %H:%M' 2>/dev/null)
+    chg=$(cat /sys/class/power_supply/BAT*/status 2>/dev/null | head -1)
+    temp=$(awk '{printf "%d", $1/1000}' /sys/class/thermal/thermal_zone0/temp 2>/dev/null); temp=${temp:-0}
+    lastjob=$(ls -1t ~/.local/share/jarvis/jobs/*/job.json 2>/dev/null | head -1 | xargs -r jq -r '.spoken // .task' 2>/dev/null | head -c 140)
+    nexttask=$(~/.local/bin/jtask list 2>/dev/null | sed -nE '1s/^\[ \] #[0-9]+ (.*)  \(added.*/\1/p' | head -c 60)
+    jq -nc --argjson a "$agents" --argjson f "$focus" --arg m "$meeting" --argjson im "$inmeeting" --argjson t "$tasks" --argjson c5 "${c5:-0}" --argjson cw "${cw:-0}" --arg c5r "$c5r" --arg cwr "$cwr" \
+      --argjson cpu "$cpu" --argjson mem "$mem" --argjson bat "$bat" --arg chg "$chg" --argjson temp "$temp" --arg lj "$lastjob" --arg nt "$nexttask" \
+      '{agents:$a, focus:([$f,0]|max), meeting:$m, inMeeting:($im==1), tasks:$t, cpu:$cpu, mem:$mem, bat:$bat, charging:($chg=="Charging" or $chg=="Full"), temp:$temp, lastJob:$lj, nextTask:$nt, claude5h:$c5, claudeWeek:$cw, claude5hReset:$c5r, claudeWeekReset:$cwr}' ;;
+  *) sed -n '2,3p' "$0"; exit 1 ;;
+esac

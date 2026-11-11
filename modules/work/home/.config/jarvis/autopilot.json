@@ -1,0 +1,8 @@
+{
+  "enabled": false,
+  "agents": [],
+  "hours": [8, 22],
+  "maxRunsPerDay": 10,
+  "retryAfterHours": 24,
+  "skip": []
+}

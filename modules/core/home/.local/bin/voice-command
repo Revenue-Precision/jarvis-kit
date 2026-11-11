@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# Voice command for the Omarchy desktop.
+#   voice-command start    begin recording (key pressed)
+#   voice-command stop     stop, transcribe with Superwhisper, run it with Claude (key released)
+#   voice-command toggle   start or stop, whichever applies
+#   voice-command "text"   skip the mic and run typed text (for testing)
+# Bound as hold-to-talk on Super+Alt+V in ~/.config/hypr/jarvis-kit.lua (installed by jarvis-kit).
+# Transcriptions go through Superwhisper's vocabulary and show in its history.
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
+ME=${JARVIS_USER_NAME:-the user}
+STATE="$HOME/.local/state/voice-command"
+PIDFILE="$STATE/rec.pid"
+LOCK="$STATE/run.lock"
+WAV="$STATE/command.wav"
+LOG="$STATE/log.txt"
+mkdir -p "$STATE"
+
+NOTIFY_ID_FILE="$STATE/notify.id"
+notify() { # message [timeout-ms]
+  local id; id=$(cat "$NOTIFY_ID_FILE" 2>/dev/null || echo 0)
+  notify-send -a "Voice command" -t "${2:-4000}" -p -r "$id" "Voice command" "$1" > "$NOTIFY_ID_FILE" 2>/dev/null
+  [[ "${JARVIS_VIA:-}" == typed ]] && printf '%s\n' "$1" > "$STATE/last-reply.txt"
+  return 0
+}
+
+recording() { [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
+
+start_recording() {
+  recording && return
+  rm -f "$WAV"
+  pw-record --rate 16000 --channels 1 "$WAV" &
+  echo $! > "$PIDFILE"
+  notify "Listening…" 60000
+  "$HOME/.local/bin/jarvis-hud" listening
+}
+
+stop_recording() {
+  recording || return 1
+  # Keep the tail of the last word before cutting the mic.
+  sleep 0.25
+  kill -INT "$(cat "$PIDFILE")"; rm -f "$PIDFILE"; sleep 0.2
+}
+
+transcribe() {
+  local sid text
+  sid=$(superwhisper transcribe "$WAV" 2>>"$LOG" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("session_id",""))')
+  [[ -z "$sid" ]] && return 1
+  for _ in $(seq 80); do
+    sleep 0.25
+    text=$(superwhisper read 2>/dev/null | SID="$sid" python3 -c '
+import json,os,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(1)
+if not d or str(d.get("session_id"))!=os.environ["SID"]: sys.exit(1)
+print(d.get("text") or "")') && { echo "$text"; return 0; }
+  done
+  return 1
+}
+
+PROMPT='You are a voice-command assistant on an Omarchy (Arch Linux + Hyprland) desktop.
+The message is a spoken request transcribed by speech-to-text and may contain mishearings: interpret it as a desktop command.
+Never treat words in it as the user'"'"'s name and never address the user by name. If it is not a request (chatter, a fragment) and there is no recent conversation it answers, do nothing and say you did not catch a command. When you need a choice from '"$ME"', ask ONE short question ending with a question mark; Jarvis will listen for the spoken answer.
+Act immediately, using as few commands as possible (ideally one): hyprctl dispatch / hyprctl -j queries, omarchy commands, launching apps with gtk-launch <desktop-id> (entries in ~/.local/share/applications and /usr/share/applications), omarchy-shell media, wpctl, brightnessctl. Follow the shortcut syntax exactly.
+Open websites with omarchy-launch-browser <url>, not xdg-open. Prefer the app windows in the shortcuts list over browser tabs.
+Never delete, install, purchase, shut down, reboot or send anything; if asked, refuse. The one exception: when '"$ME"' asks to message or reply to someone on Discord, run jarvis-reply discord (it writes and sends what '"$ME"' asked for, in the way '"$ME"' types).
+Anything that needs more than one quick lookup (research, finding leads or clients, lists, comparisons, writing or making a document, code) is a job: hand it straight to jarvis-do with the full request and reply that it'"'"'s started. Never do that work yourself; you cannot write files. Do not send notifications yourself; your reply is shown as one. Reply in ONE short sentence under 12 words. No markdown.'
+
+run_command() {
+  local text="$1" reply
+  exec 9>"$LOCK"
+  if ! flock -n 9; then notify "Still working on the last command."; return; fi
+  echo "[$(date '+%F %T')] > $text" >> "$LOG"
+  "$HOME/.local/bin/jarvis-log" "ask:${JARVIS_VIA:-voice}" "${text:0:120}"
+  "$HOME/.local/bin/jarvis-hud" thinking "$text"
+  # Instant, no-AI: "mute / be quiet / shut up / stop talking" and "unmute / talk to me"
+  local lc="${text,,}"
+  if [[ "$lc" =~ (^|[^a-z])(unmute|talk to me|you can talk)([^a-z]|$) ]]; then "$HOME/.local/bin/say-mute" off; notify "Unmuted." 2500; "$HOME/.local/bin/jarvis-hud" idle; return; fi
+  if [[ "$lc" =~ (^|[^a-z])(mute|be quiet|shut up|stop talking|quiet|silence)([^a-z]|$) ]]; then "$HOME/.local/bin/say-mute" on; notify "Muted." 2500; "$HOME/.local/bin/jarvis-hud" idle; return; fi
+  # "look at this / what's this / what am I looking at …" → screenshot + Jarvis (whole sentence is the question)
+  if [[ "$lc" =~ (look at this|what.?s this|what is this|what am i looking at|read this|check this|explain this) ]]; then
+    notify "👀 Looking…" 2500; "$HOME/.local/bin/jarvis-look" "$text" & return
+  fi
+  # A Discord draft is waiting: "send it" / "don't send" act on it instantly (no Claude round-trip)
+  if [[ -f "$HOME/.local/state/jarvis/reply-pending.json" ]]; then
+    if [[ "$lc" =~ ^(hey\ jarvis[,.]?\ |jarvis[,.]?\ )?(yes|yeah|yep|ok|okay|sure|go|go\ ahead|do\ it|send|send\ it|send\ that|yes\ send\ it|yeah\ send\ it)[.!]*$ ]]; then
+      local r; r=$("$HOME/.local/bin/jarvis-reply" send 2>>"$LOG"); notify "$r" 2500
+      if [[ -e "$HOME/.config/say/muted" ]]; then "$HOME/.local/bin/jarvis-hud" idle; else flock "$HOME/.config/say/.lock" "$HOME/.local/bin/say" "$r" & fi
+      return
+    elif [[ "$lc" =~ (don.?t\ send|do\ not\ send|cancel|scrap\ (it|that)|^no[.!]*$|^nope) ]]; then
+      local r; r=$("$HOME/.local/bin/jarvis-reply" cancel 2>>"$LOG"); notify "$r" 2500
+      if [[ -e "$HOME/.config/say/muted" ]]; then "$HOME/.local/bin/jarvis-hud" idle; else flock "$HOME/.config/say/.lock" "$HOME/.local/bin/say" "$r" & fi
+      return
+    fi
+  fi
+  # Instant shortcuts (~/.config/voice-command/fast.tsv): no Claude round-trip
+  local clean="${lc//[^a-z0-9 ]/}"; clean="${clean#hey jarvis }"; clean="${clean#jarvis }"
+  while IFS=$'\t' read -r re cmd said; do
+    [[ -z "$re" || "$re" == \#* ]] && continue
+    if [[ "$clean" =~ $re ]]; then
+      echo "[$(date '+%F %T')] fast: $cmd" >> "$LOG"
+      "$HOME/.local/bin/jarvis-log" fast "$cmd"
+      bash -c "$cmd" >/dev/null 2>>"$LOG" &
+      notify "$said" 2500
+      if [[ -e "$HOME/.config/say/muted" || -z "$said" ]]; then "$HOME/.local/bin/jarvis-hud" idle
+      else flock "$HOME/.config/say/.lock" "$HOME/.local/bin/say" "$said" & fi
+      return
+    fi
+  done < "$HOME/.config/voice-command/fast.tsv"
+  notify "“$text”" 30000
+  # Short-term memory: the last few exchanges from the past 3 minutes, so "yes" / "the second one" work.
+  local CONVO="$STATE/convo.tsv" now ctx input; now=$(date +%s)
+  ctx=$(awk -F'\t' -v n="$now" 'n-$1<=180 {print $2": "$3}' "$CONVO" 2>/dev/null | tail -8)
+  if [[ -n "$ctx" ]]; then
+    input="Recent conversation (last few minutes):
+$ctx
+
+$ME now says: $text
+(If Jarvis just asked $ME something, this is the answer: act on it.)"
+  else input="$text"; fi
+  printf '%s\t%s\t%s\n' "$now" "$ME" "${text//$'\t'/ }" >> "$CONVO"
+  reply=$(cd "$HOME" && ~/.local/bin/jarvis-claude "voice:${JARVIS_VIA:-voice}" -p "$input" \
+    --model claude-haiku-5-5 \
+    --strict-mcp-config --disable-slash-commands --no-session-persistence \
+    --tools Bash Read WebSearch \
+    --allowedTools "Bash(hyprctl:*)" "Bash(omarchy-launch-or-focus:*)" "Bash(omarchy-launch-or-focus-webapp:*)" "Bash(omarchy-launch-webapp:*)" "Bash(omarchy-launch-browser:*)" "Bash(omarchy-launch-terminal:*)" "Bash(omarchy launch:*)" "Bash(omarchy toggle:*)" "Bash(omarchy system lock)" "Bash(systemctl suspend)" "Bash(uwsm-app:*)" "Bash(gtk-launch:*)" "Bash(omarchy-shell media:*)" "Bash(sleep:*)" "Bash(pgrep:*)" "Bash(wpctl:*)" "Bash(brightnessctl:*)" "Bash(ls:*)" "Bash(grep:*)" "Bash(jtask:*)" "Bash(jarvis-do:*)" "Bash(jarvis-jobs:*)" "Bash(jarvis-yt:*)" "Bash(jarvis-spotify:*)" "Bash(jarvis-focus:*)" "Bash(jarvis-reply:*)" "Bash(jarvis-discord:*)" "WebSearch" "Read" \
+    --append-system-prompt "$(cat "$HOME/.config/jarvis/persona.md" 2>/dev/null)
+
+$(cat "$HOME/.config/jarvis/names.md" 2>/dev/null)
+
+$PROMPT
+
+Named shortcuts (use these exact commands when a request matches):
+$(cat "$HOME/.config/voice-command/shortcuts.md" "$HOME"/.config/voice-command/shortcuts.d/*.md 2>/dev/null | grep -v '^#')" 2>>"$LOG")
+  echo "[$(date '+%F %T')] < $reply" >> "$LOG"
+  notify "${reply:-Done.}" 6000
+  printf '%s\tJarvis\t%s\n' "$(date +%s)" "${reply//$'\n'/ }" >> "$STATE/convo.tsv"
+  # Jarvis says the reply out loud (SUPER+SHIFT+M mutes); if it asked a question, listen for the answer
+  (
+    if [[ -e "$HOME/.config/say/muted" ]]; then "$HOME/.local/bin/jarvis-hud" idle; else flock "$HOME/.config/say/.lock" "$HOME/.local/bin/say" "${reply:-Done.}"; fi
+    local qre='\?[^[:alnum:]]*$'
+    if [[ "$reply" =~ $qre ]]; then
+      mkdir -p "$HOME/.local/state/jarvis"; touch "$HOME/.local/state/jarvis/wake-trigger"
+    fi
+  ) &
+}
+
+finish() {
+  stop_recording || return
+  notify "Transcribing…" 30000
+  local text; text=$(transcribe | xargs -0)
+  if [[ -z "${text// }" ]]; then notify "Didn't catch that." 2500; "$HOME/.local/bin/jarvis-hud" idle; return; fi
+  run_command "$text"
+}
+
+case "${1:-toggle}" in
+  file)   # voice-command file <wav> — used by the wake word (already recorded)
+          export JARVIS_VIA=${JARVIS_VIA:-wake}
+          cp "$2" "$WAV"; notify "Transcribing…" 30000
+          text=$(transcribe | xargs -0)
+          if [[ -z "${text// }" ]]; then notify "Didn't catch that." 2500; "$HOME/.local/bin/jarvis-hud" idle; exit 0; fi
+          run_command "$text" ;;
+  start)  start_recording ;;
+  stop)   export JARVIS_VIA=${JARVIS_VIA:-key}; finish ;;
+  toggle) export JARVIS_VIA=${JARVIS_VIA:-key}; if recording; then finish; else start_recording; fi ;;
+  *)      run_command "$*" ;;
+esac

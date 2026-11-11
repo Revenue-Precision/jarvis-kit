@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""jarvis-stats — how much Jarvis gets used, what it costs, and what it does.
+
+  jarvis-stats [today|week|all]     readable summary (default: today)
+  jarvis-stats --json [period]      the same as JSON (for the bar panel)
+
+Sources: ~/.local/state/jarvis/usage.jsonl (every Claude call, via jarvis-claude),
+~/.local/state/jarvis/events.tsv (things that need no Claude, via jarvis-log),
+the USB guardian's journal. "cost" is the API-equivalent price Claude reports;
+on the subscription nothing is billed per call, it counts toward usage limits.
+"""
+import json, os, subprocess, sys, time
+from collections import Counter, defaultdict
+
+H = os.path.expanduser("~")
+args = [a for a in sys.argv[1:] if a != "--json"]
+AS_JSON = "--json" in sys.argv
+period = args[0] if args else "today"
+now = time.time()
+lt = time.localtime()
+midnight = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+since = {"today": midnight, "week": now - 7 * 86400, "all": 0}.get(period, midnight)
+
+usage = []
+try:
+    for l in open(f"{H}/.local/state/jarvis/usage.jsonl"):
+        try:
+            u = json.loads(l)
+        except Exception:
+            continue
+        if u.get("ts", 0) >= since:
+            usage.append(u)
+except FileNotFoundError:
+    pass
+
+events = []
+try:
+    for l in open(f"{H}/.local/state/jarvis/events.tsv", errors="replace"):
+        p = l.rstrip("\n").split("\t")
+        if len(p) >= 2 and p[0].isdigit() and int(p[0]) >= since:
+            events.append((int(p[0]), p[1], p[2] if len(p) > 2 else ""))
+except FileNotFoundError:
+    pass
+
+ev = Counter(k for _, k, _ in events)
+asks = {v: ev.get(f"ask:{v}", 0) for v in ("wake", "key", "typed", "voice")}
+asks_total = sum(v for k, v in ev.items() if k.startswith("ask:"))
+focus_min = sum(int(d) for _, k, d in events if k == "focus" and d.isdigit())
+
+feat = defaultdict(lambda: {"calls": 0, "out": 0, "tokens": 0, "cost": 0.0, "ms": 0})
+for u in usage:
+    f = u.get("feature", "?")
+    f = "voice" if f.startswith("voice:") else ("delegated jobs" if f.startswith("do:") and f != "do:crashfix" else f)
+    f = "crash fixes" if f == "do:crashfix" else f
+    d = feat[f]
+    d["calls"] += 1
+    d["out"] += u.get("out", 0)
+    d["tokens"] += u.get("in", 0) + u.get("out", 0) + u.get("cache_read", 0) + u.get("cache_write", 0)
+    d["cost"] += u.get("cost", 0) or 0
+    d["ms"] += u.get("ms", 0) or 0
+tot = {k: sum(d[k] for d in feat.values()) for k in ("calls", "out", "tokens", "cost")}
+crash_jobs = sum(1 for u in usage if u.get("feature") == "do:crashfix")
+
+usb = 0
+try:
+    out = subprocess.run(["journalctl", "-t", "usb-guardian", "--since", f"@{int(since)}", "-o", "cat", "-q"],
+                         capture_output=True, text=True, timeout=5).stdout
+    usb = sum(1 for l in out.splitlines() if "rebind" in l.lower() or "revived" in l.lower())
+except Exception:
+    pass
+
+data = {
+    "period": period,
+    "asks": asks_total, "byVia": asks, "instant": ev.get("fast", 0),
+    "claudeCalls": tot["calls"], "outTokens": tot["out"], "tokens": tot["tokens"], "cost": round(tot["cost"], 3),
+    "costPartial": any(u.get("backfill") for u in usage),
+    "features": sorted(({"name": k, **{x: (round(v[x], 3) if x == "cost" else v[x]) for x in v}} for k, v in feat.items()),
+                       key=lambda d: -d["calls"]),
+    "gestures": ev.get("gesture", 0), "repliesSent": ev.get("reply-sent", 0), "dmAlerts": ev.get("dm-alert", 0),
+    "focusSessions": ev.get("focus", 0), "focusMinutes": focus_min,
+    "crashFixes": crash_jobs, "usbFixes": usb,
+}
+if AS_JSON:
+    print(json.dumps(data))
+    sys.exit(0)
+
+def k(n): return f"{n/1e6:.1f}M" if n >= 1e6 else (f"{n/1e3:.0f}k" if n >= 1e3 else str(n))
+label = {"today": "Today", "week": "Last 7 days", "all": "All time"}.get(period, period)
+print(f"Jarvis — {label}")
+via = ", ".join(f"{n} {w}" for w, n in (("by wake word", asks["wake"]), ("push-to-talk", asks["key"]),
+                                         ("typed", asks["typed"]), ("voice (older)", asks["voice"])) if n)
+print(f"  Asked: {asks_total}" + (f" ({via})" if via else "") + f"; {data['instant']} answered instantly (no Claude)")
+print(f"  Claude: {tot['calls']} calls, {k(tot['out'])} tokens written, {k(tot['tokens'])} total incl. cached context, "
+      f"${tot['cost']:.3f} API-equivalent" + (" (older calls had no price recorded)" if data["costPartial"] else ""))
+did = [s for s in (f"{data['gestures']} gestures" if data["gestures"] else "",
+                   f"{data['repliesSent']} Discord replies sent" if data["repliesSent"] else "",
+                   f"{data['dmAlerts']} DM alerts" if data["dmAlerts"] else "",
+                   f"{data['focusSessions']} focus sessions ({focus_min} min)" if data["focusSessions"] else "",
+                   f"{crash_jobs} crashes fixed" if crash_jobs else "",
+                   f"{usb} USB revivals" if usb else "") if s]
+print("  Did: " + (", ".join(did) if did else "nothing else yet"))
+if feat:
+    print("  By feature:")
+    for d in data["features"]:
+        print(f"    {d['name']:<28} {d['calls']:>4} calls  {k(d['tokens']):>6} tokens  ${d['cost']:.3f}")

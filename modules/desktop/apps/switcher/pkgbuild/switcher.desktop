@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=Switcher
+Name[da]=Vinduesskifter
+Name[de]=Fensterwechsler
+Name[es]=Selector de ventanas
+Name[fr]=Sélecteur de fenêtres
+Name[pt_BR]=Alternador de janelas
+Comment=Alt+Tab with live window previews on every screen
+Comment[da]=Alt+Tab med levende vinduesforhåndsvisninger på hver skærm
+Comment[de]=Alt+Tab mit Live-Fenstervorschauen auf jedem Bildschirm
+Comment[es]=Alt+Tab con vistas previas en vivo en cada pantalla
+Comment[fr]=Alt+Tab avec aperçus en direct sur chaque écran
+Comment[pt_BR]=Alt+Tab com prévias ao vivo das janelas em cada tela
+Exec=switcher show
+Icon=switcher
+Terminal=false
+Categories=Utility;
+StartupWMClass=switcher

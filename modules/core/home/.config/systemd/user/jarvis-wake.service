@@ -1,0 +1,11 @@
+[Unit]
+Description=Jarvis wake word ("Hey Jarvis", local openWakeWord)
+After=graphical-session.target pipewire.service
+PartOf=graphical-session.target
+[Service]
+ExecStart=%h/.local/share/jarvis-wake/venv/bin/python -u %h/.local/share/jarvis-wake/wake.py
+Restart=always
+RestartSec=3
+Nice=5
+[Install]
+WantedBy=graphical-session.target

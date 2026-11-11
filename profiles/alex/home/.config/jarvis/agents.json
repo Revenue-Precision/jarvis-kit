@@ -1,0 +1,38 @@
+{
+  "jarvis": {
+    "title": "Jarvis",
+    "short": "Jarvis",
+    "repo": "~/Work",
+    "product": "this Omarchy setup (the OS, Jarvis, the agents)"
+  },
+  "pdm": {
+    "title": "Consulta o PDM",
+    "short": "PDM",
+    "repo": "~/Work/real-estate-explorer",
+    "product": "Consulta o PDM (consultaopdm.pt, Portugal)"
+  },
+  "pgou": {
+    "title": "Consulta el PGOU",
+    "short": "PGOU",
+    "repo": "~/Work/consultaelpgou",
+    "product": "Consulta el PGOU (pgou.es, Spain)"
+  },
+  "argus": {
+    "title": "Argus",
+    "short": "Argus",
+    "repo": "~/Work/torrestir-sales-assistant",
+    "product": "Argus (torrestir-sales-assistant: on-prem at Torrestir, becoming self-serve)"
+  },
+  "emily": {
+    "title": "Emily fixer",
+    "short": "Emily",
+    "repo": "~/.local/share/jarvis/agents/emily-fixer",
+    "product": "Emily (the daily-report fixer's session)"
+  },
+  "hub": {
+    "title": "The Hub",
+    "short": "Hub",
+    "repo": "~/Work/rp-builder",
+    "product": "The Hub (rp-builder: RP internal AI Discord: agents, AI everywhere)"
+  }
+}

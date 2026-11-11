@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Night shift: work through Claude's list (jtask --for claude), one job at a time, quietly.
+# Results land in ~/.local/share/jarvis/night/<date>.md; the morning brief reads it.
+set -u
+OUT=~/.local/share/jarvis/night; mkdir -p "$OUT"; F="$OUT/$(date +%F).md"
+mapfile -t ids < <(~/.local/bin/jtask json | jq -r '.tasks[] | select(.owner=="claude" and (.done|not)) | .id')
+[[ ${#ids[@]} -eq 0 ]] && exit 0
+echo "# Night shift $(date '+%a %-d %b')" > "$F"
+for id in "${ids[@]}"; do
+  t=$(~/.local/bin/jtask json | jq -c --argjson i "$id" '.tasks[] | select(.id==$i)')
+  text=$(jq -r .text <<<"$t"); proj=$(jq -r '.project // empty' <<<"$t")
+  job=$(~/.local/bin/jarvis-do --source night --quiet --wait ${proj:+--cwd "$proj"} "$text")
+  st=$(jq -r .status ~/.local/share/jarvis/jobs/$job/job.json); sp=$(jq -r '.spoken // ""' ~/.local/share/jarvis/jobs/$job/job.json)
+  [[ $st == done ]] && ~/.local/bin/jtask done "$id" >/dev/null
+  printf -- '- **%s** (%s): %s  \n  Report: ~/.local/share/jarvis/jobs/%s/result.md\n' "$text" "$st" "$sp" "$job" >> "$F"
+done

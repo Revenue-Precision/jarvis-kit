@@ -1,0 +1,11 @@
+[Unit]
+Description=Jarvis battery saver (pauses camera gestures while unplugged)
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/jarvis-ctl power-watch
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

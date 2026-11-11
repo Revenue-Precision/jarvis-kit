@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+"$ROOT/bin/build"
+cd "$ROOT/pkgbuild"
+makepkg -fsi "$@"
+
+# A running daemon is still the old build; stop it so the next Alt+Tab (or the
+# autostart) brings up the one just installed.
+pkill -x switcher || true

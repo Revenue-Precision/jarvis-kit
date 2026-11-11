@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=Swipes
+Name[da]=Swipes
+Name[de]=Swipes
+Name[es]=Swipes
+Name[fr]=Swipes
+Name[pt_BR]=Swipes
+Comment=Touchpad gestures with three or four fingers, like on Windows and Mac
+Comment[da]=Touchpad-bevægelser med tre eller fire fingre, som på Windows og Mac
+Comment[de]=Touchpad-Gesten mit drei oder vier Fingern, wie unter Windows und auf dem Mac
+Comment[es]=Gestos del touchpad con tres o cuatro dedos, como en Windows y Mac
+Comment[fr]=Gestes du pavé tactile à trois ou quatre doigts, comme sous Windows et sur Mac
+Comment[pt_BR]=Gestos do touchpad com três ou quatro dedos, como no Windows e no Mac
+Keywords=touchpad;trackpad;gestures;swipe;multitouch;
+Exec=swipes open
+Icon=swipes
+Terminal=false
+Categories=Settings;HardwareSettings;
+StartupWMClass=swipes

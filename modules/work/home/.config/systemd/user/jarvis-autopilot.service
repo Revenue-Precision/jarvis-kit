@@ -1,0 +1,5 @@
+[Unit]
+Description=Jarvis autopilot: hand the next backlog item to each free agent
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-autopilot

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# jarvis-look ["question"] — screenshot the focused window and ask Jarvis about it.
+# Read-only: Claude can only look at the screenshot (and search the web); it changes nothing.
+# Bound to SUPER+SHIFT+J; voice: "Hey Jarvis, look at this…" / "what's this?"
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
+ME=${JARVIS_USER_NAME:-the user}; VN=${JARVIS_VOICE_NAME:-Jarvis}
+Q="${*:-Look at this and tell me the useful thing: what it is, what is wrong if anything, and what I should do.}"
+D=~/.local/share/jarvis/look; mkdir -p "$D"; ID=$(date +%m%d-%H%M%S); IMG="$D/$ID.png"
+read -r x y w h title < <(hyprctl activewindow -j | jq -r '"\(.at[0]) \(.at[1]) \(.size[0]) \(.size[1]) \(.title)"')
+grim -g "${x},${y} ${w}x${h}" "$IMG" || grim "$IMG"
+notify-send -a Jarvis -t 3000 "👀 Looking…" "$title"
+~/.local/bin/jarvis-hud thinking "Looking at ${title:0:60}…"
+# Asked to act (fix / sort / deal with / do it)? Hand it to a background agent with the screenshot.
+if [[ "${Q,,}" =~ (fix|sort (it|this|that) out|sort (it|this)|deal with|do it|handle (it|this)|solve) ]]; then
+  wpid=$(hyprctl activewindow -j | jq -r .pid); cwd=""
+  for c in $(pgrep -P "$wpid") $(pgrep -P "$(pgrep -P "$wpid" | head -1)" 2>/dev/null); do   # terminal -> shell -> cwd
+    d=$(readlink "/proc/$c/cwd" 2>/dev/null) && [[ "$d" == "$HOME"/* && "$d" != "$HOME" ]] && cwd="$d"
+  done
+  ~/.local/bin/jarvis-do --source look --image "$IMG" ${cwd:+--cwd "$cwd"} "$ME is looking at a window titled '$title' and asked: $Q" >/dev/null
+  [ -e ~/.config/say/muted ] || ~/.local/bin/say "On it. I'll report back." &
+  exit 0
+fi
+PROMPT="$(cat ~/.config/jarvis/persona.md)
+
+$ME pressed the look-at-this key while looking at a window titled: $title
+Screenshot: $IMG (Read it first).
+$ME asks: $Q
+Be genuinely useful: identify the thing, explain any error and its likely fix (with the exact command or code if relevant), or answer the question.
+Reply as: first line SPOKEN: then at most 2 sentences for $VN to say aloud; then a line with --- ; then the detail in short markdown."
+cd "$D" && RES=$(~/.local/bin/jarvis-claude look -p "$PROMPT" \
+  --model claude-haiku-5-5 --allowedTools Read WebSearch WebFetch < /dev/null 2>>"$D/log.txt")
+SP=$(grep -m1 '^SPOKEN:' <<<"$RES" | sed 's/^SPOKEN: *//'); DETAIL=$(sed '1,/^---$/d' <<<"$RES")
+printf '%s\n' "$RES" > "$D/$ID.md"
+popup() {
+  local a
+  a=$(notify-send -a Jarvis -t 60000 -A copy="Copy answer" -A open="Open" "👀 ${SP:-Here is what I see}" "$(head -c 400 <<<"$DETAIL")")
+  if [ "$a" = copy ]; then wl-copy <<<"$DETAIL"; elif [ "$a" = open ]; then omarchy launch editor "$D/$ID.md"; fi
+}
+popup &
+[ -e ~/.config/say/muted ] || flock ~/.config/say/.lock ~/.local/bin/say "${SP:-Have a look at the notification.}"

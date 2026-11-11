@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# jarvis-report-fixer — the daily-report agent (Revenue Precision–specific by origin; everything is configured in kit.env).
+# Your product emails a daily report (errors, unhappy users); this agent reads the newest ones, investigates them in
+# production (read-only) and fixes what it can on a branch. Runs 09:00 by jarvis-report-fixer.timer, or by hand.
+# One long-lived Claude session (resumed every run) so it builds up knowledge of the product.
+#   Agent home:  ~/.local/share/jarvis/agents/$JARVIS_FIXER_ID   (notes.md, scratch/ queries, runs/<date>.md, session-id)
+#   Code:        a fresh worktree of $JARVIS_FIXER_REPO on branch jarvis/<id>-<date>, based on origin/$JARVIS_FIXER_BASE; if it
+#                commits, Jarvis pushes it, opens a PR and deletes the worktree. Never merged.
+#   Data:        reads production (Supabase $JARVIS_FIXER_SUPABASE_PROJECT, Vercel logs). SELECT only.
+#   Output:      report in runs/, a notification + the voice, and a line in tomorrow's morning brief.
+#   jarvis-report-fixer [--force]     --force: run even if the latest report was already handled
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings (see the "Daily-report fixer" section of the README)
+ME=${JARVIS_USER_NAME:-the user}; VN=${JARVIS_VOICE_NAME:-Jarvis}
+FID=${JARVIS_FIXER_ID:-report-fixer}; PRODUCT=${JARVIS_FIXER_NAME:-the product}; REPO=${JARVIS_FIXER_REPO:-}
+BASE=${JARVIS_FIXER_BASE:-main}; SENDER=${JARVIS_FIXER_REPORT_FROM:-}; SUBJECT=${JARVIS_FIXER_REPORT_SUBJECT:-daily report}
+SB_NAME=${JARVIS_FIXER_SUPABASE_PROJECT:-}; SB_ID=${JARVIS_FIXER_SUPABASE_ID:-}; VPROJ=${JARVIS_FIXER_VERCEL_PROJECT:-}
+EXTRA=${JARVIS_FIXER_NOTES:-}
+if [ -z "$REPO" ] || [ -z "$SENDER" ] || [ ! -d "$REPO" ]; then
+  echo "jarvis-report-fixer isn't configured: set JARVIS_FIXER_REPO (an existing checkout) and JARVIS_FIXER_REPORT_FROM in ~/.config/jarvis/kit.env" >&2; exit 0
+fi
+AG=~/.local/share/jarvis/agents/$FID; mkdir -p "$AG/scratch" "$AG/runs"
+DAY=$(date +%F); STAMP=$(date +%F-%H%M)
+LOG=$AG/runs/$STAMP.log
+exec 9>"$AG/.lock"; flock -n 9 || { echo "already running"; exit 0; }
+last=$(cat "$AG/last-report" 2>/dev/null || echo none); FORCED=no; [ "${1:-}" = --force ] && FORCED=yes
+
+# show up as a running Jarvis job (HUD AGENTS box, jarvis-jobs)
+JOBID=$(date +%m%d-%H%M%S)-$FID; JD=~/.local/share/jarvis/jobs/$JOBID; mkdir -p "$JD"
+jq -n --arg id "$JOBID" --arg t "$PRODUCT fixer: check the latest daily report, investigate errors and unhappy users, fix on a branch" --arg c "$REPO" --arg src "$FID" \
+  '{id:$id, task:$t, cwd:$c, source:$src, status:"running", started:(now|todate)}' > "$JD/job.json"
+finish_job() { jq --arg s "$1" --arg sp "$2" '.status=$s | .spoken=$sp | .finished=(now|todate)' "$JD/job.json" > "$JD/job.tmp" && mv "$JD/job.tmp" "$JD/job.json"; }
+trap '[ "$(jq -r .status "$JD/job.json" 2>/dev/null)" = running ] && finish_job failed "The $PRODUCT fixer stopped unexpectedly."' EXIT
+
+# fresh worktree on the base branch
+git -C "$REPO" fetch -q origin 2>>"$LOG"
+BR=jarvis/$FID-$STAMP; WT=~/.local/share/jarvis/worktrees/$FID-$STAMP
+git -C "$REPO" worktree add -q -b "$BR" "$WT" "origin/$BASE" 2>>"$LOG" || { notify-send -a Jarvis "$PRODUCT fixer" "Couldn't make a worktree; see $LOG"; exit 1; }
+
+# one long-lived session
+if [ -s "$AG/session-id" ]; then SESS=(--resume "$(cat "$AG/session-id")"); FIRST=0
+else id=$(cat /proc/sys/kernel/random/uuid); echo "$id" > "$AG/session-id"; SESS=(--session-id "$id"); FIRST=1; fi
+[ -f "$AG/notes.md" ] || printf '# %s fixer notes\nDurable things learned about %s (schema, where things live, recurring issues, useful queries). Keep it tidy.\n' "$PRODUCT" "$PRODUCT" > "$AG/notes.md"
+SB_RULE="- Production data: Supabase${SB_NAME:+ project \"$SB_NAME\"}${SB_ID:+ (id $SB_ID)}. Use execute_sql with SELECT queries ONLY: never INSERT/UPDATE/DELETE/ALTER, never apply migrations. query_logs and get_advisors are fine."
+[ -n "$SB_NAME$SB_ID" ] || SB_RULE="- Production data: read-only only, if you have a way to read it; never change it."
+V_RULE="- Vercel: runtime errors and logs${VPROJ:+ for the $VPROJ project} (find its id with list_projects; read-only)."
+
+P=$AG/prompt.txt
+{
+  if [ $FIRST = 1 ]; then
+    cat <<EOF
+You are $ME's dedicated $PRODUCT agent. This is your first run; future runs resume this same session, so what you learn now carries over.
+Before anything else, read $WT/CLAUDE.md (if there is one), then skim the README and any dev guide / roadmap docs. Follow CLAUDE.md's rules (especially: check $BASE hasn't already fixed something before fixing it; stage only your own files; never git add -A).
+EOF
+    echo "$ME's work context:"; cat "${JARVIS_WORK_CONTEXT:-$HOME/Work/JARVIS-WORK.md}" 2>/dev/null; echo
+  fi
+  cat <<EOF
+New run, $(date '+%A %-d %B %Y %H:%M').
+1. Read your notes first: $AG/notes.md (and anything useful in $AG/scratch/).
+2. Find the "$SUBJECT" report emails from $SENDER (Gmail; use ToolSearch to load the Gmail tools). The last report you handled was: $last. Forced run: $FORCED.
+   Handle EVERY report newer than that one, oldest first (on a Monday that's normally Friday's, Saturday's and Sunday's; after the laptop was off it can be more, so cap it at the last 4). If there is no newer report and this is not a forced run, just say so and stop. On a forced run with nothing new, redo the newest one.
+   Read each report in full.
+3. For every ERROR and every UNHAPPY user in it: work out what actually happened and why.
+   $SB_RULE
+   $V_RULE
+   ${EXTRA:+- $EXTRA}
+   - Save any query worth reusing in $AG/scratch/ (one .sql file per topic, commented).
+4. Fix what can be fixed in code, in your worktree $WT (branch $BR, based on origin/$BASE). Small, focused commits with clear messages.
+   Install deps if you need them (npm ci) and run npm run check (typecheck + lint + offline tests) before committing. There is no .env.local: don't run anything that needs production secrets.
+   Never push, merge, open PRs or deploy yourself (Jarvis pushes your branch and opens the PR after you finish), and never touch the main checkout at $REPO. If the right fix is a data change, a migration, a prompt/config change in production, or a product decision, don't do it: write exactly what $ME should do.
+   If checks pass, COMMIT your fix on the branch (git add <your files>; git commit). If a check can't run, still commit and say so in the report. Don't leave work uncommitted.
+   If nothing needs fixing, change nothing.
+5. ALWAYS update $AG/notes.md (use the Write/Edit tools) with anything durable you learned, and save the queries you used to $AG/scratch/*.sql. Do this every run, even when nothing needed fixing. Update (keep it short and organised; it's your memory between runs).
+6. Finish with a report in exactly this shape:
+REPORT_DATE: <the date of the NEWEST report you handled, YYYY-MM-DD>
+SPOKEN: <one or two plain sentences for $VN to say: the outcome>
+---
+<markdown: one section per report handled; per error / unhappy user: what happened (with translations), root cause, what you changed (commit hashes) or what $ME needs to do; then the branch name and how to test it>
+EOF
+} > "$P"
+PROMPT=$(cat "$P")
+
+export NODE_OPTIONS=--max-old-space-size=8192   # typecheck runs out of memory with the default heap
+cd "$AG" && OUT=$(~/.local/bin/jarvis-claude "$FID" -p "$PROMPT" "${SESS[@]}" --model claude-opus-5-5 --permission-mode acceptEdits \
+  --add-dir "$WT" --add-dir "$REPO" \
+  --allowedTools Read Edit Write Glob Grep ToolSearch \
+    "Bash(git:*)" "Bash(cd:*)" "Bash(npm ci:*)" "Bash(npm install:*)" "Bash(npm run check:*)" "Bash(npm run typecheck:*)" "Bash(npm run lint:*)" "Bash(npm run test:offline:*)" "Bash(npx tsx:*)" "Bash(npx tsc:*)" "Bash(npx eslint:*)" "Bash(node:*)" "Bash(gh pr list:*)" "Bash(gh pr view:*)" "Bash(ls:*)" "Bash(cat:*)" "Bash(grep:*)" "Bash(rg:*)" "Bash(find:*)" \
+    mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread mcp__claude_ai_Gmail__get_message \
+    mcp__claude_ai_Supabase__execute_sql mcp__claude_ai_Supabase__list_tables mcp__claude_ai_Supabase__query_logs mcp__claude_ai_Supabase__get_advisors mcp__claude_ai_Supabase__list_projects mcp__claude_ai_Supabase__get_project mcp__claude_ai_Supabase__list_migrations mcp__claude_ai_Supabase__list_edge_functions mcp__claude_ai_Supabase__get_edge_function \
+    mcp__claude_ai_Vercel__list_teams mcp__claude_ai_Vercel__list_projects mcp__claude_ai_Vercel__get_project mcp__claude_ai_Vercel__list_deployments mcp__claude_ai_Vercel__get_deployment mcp__claude_ai_Vercel__get_runtime_errors mcp__claude_ai_Vercel__get_runtime_logs \
+  < /dev/null 2>>"$LOG")
+rc=$?
+printf '%s\n' "$OUT" > "$AG/runs/$STAMP.raw.md"
+
+rdate=$(grep -m1 '^REPORT_DATE:' <<<"$OUT" | sed 's/^REPORT_DATE: *//')
+spoken=$(grep -m1 '^SPOKEN:' <<<"$OUT" | sed 's/^SPOKEN: *//')
+report=$(sed '1,/^---$/d' <<<"$OUT"); [ -n "$report" ] || report=$OUT
+[ -n "$rdate" ] && echo "$rdate" > "$AG/last-report"
+commits=$(git -C "$WT" log --oneline "origin/$BASE..HEAD" 2>/dev/null | wc -l)
+dirty=$(git -C "$WT" status --porcelain 2>/dev/null | wc -l)
+if [ "$commits" -eq 0 ] && [ "$dirty" -gt 0 ]; then
+  branchnote="Uncommitted changes in $dirty file(s) on \`$BR\` (kept). Worktree: $WT
+Review: cd $WT && git diff"
+elif [ "$commits" -eq 0 ]; then
+  git -C "$REPO" worktree remove --force "$WT" 2>>"$LOG"; git -C "$REPO" branch -D "$BR" >/dev/null 2>>"$LOG"
+  branchnote="No code changes."
+else
+  # committed: push, open a PR into the base branch, clean up (you review and merge the PR)
+  if git -C "$WT" push -q -u origin "$BR" 2>>"$LOG"; then
+    title=$([ "$commits" -eq 1 ] && git -C "$WT" log -1 --format=%s || echo "$PRODUCT fixer: fixes from the ${rdate:-latest} daily report")
+    { printf '%s\n\n' "$report"; printf -- '---\nOpened automatically by Jarvis (%s fixer, run %s) from the daily report of %s. Not merged: please review.\n' "$PRODUCT" "$STAMP" "${rdate:-?}"; } > "$AG/runs/$STAMP.pr.md"
+    pr=$(cd "$WT" && gh pr create --base "$BASE" --head "$BR" --title "$title" --body-file "$AG/runs/$STAMP.pr.md" 2>>"$LOG" | tail -1)
+    if [ -n "$pr" ]; then
+      git -C "$REPO" worktree remove --force "$WT" 2>>"$LOG"; git -C "$REPO" branch -D "$BR" >/dev/null 2>>"$LOG"
+      branchnote="PR into $BASE: $pr ($commits commit(s)). Worktree cleaned up."
+    else
+      branchnote="Pushed \`$BR\` but couldn't open the PR (see $LOG). Worktree kept: $WT"
+    fi
+  else
+    branchnote="Branch \`$BR\` ($commits commit(s)) couldn't be pushed (see $LOG). Worktree kept: $WT"
+  fi
+fi
+F=$AG/runs/$STAMP.md
+{ echo "# $PRODUCT fixer: report ${rdate:-?} (run $STAMP)"; echo; echo "$report"; echo; echo "---"; echo "$branchnote"; } > "$F"
+ln -sf "$F" "$AG/runs/latest.md"; ln -sf "$F" "$JD/result.md"
+[ -n "$spoken" ] || spoken=$([ $rc -eq 0 ] && echo "The $PRODUCT fixer has finished; the report is ready." || echo "The $PRODUCT fixer hit a snag; the log has the details.")
+# tomorrow's morning brief picks this up from the night-shift file
+NF=~/.local/share/jarvis/night/$(date -d tomorrow +%F).md; mkdir -p "${NF%/*}"   # tomorrow's brief recaps it
+echo "- $PRODUCT fixer (report ${rdate:-?}): $spoken ${pr:+PR to review: $pr} Report: $F" >> "$NF"
+~/.local/bin/jarvis-log "$FID" "${rdate:-?} commits=$commits"
+finish_job "$([ $rc -eq 0 ] && echo done || echo failed)" "$spoken"
+systemd-run --user --quiet --collect ~/.local/bin/jarvis-brief notify-file "$F" "🩺 $PRODUCT daily report" "$spoken"
+[ -e ~/.config/say/muted ] || flock ~/.config/say/.lock ~/.local/bin/say "$spoken"
+echo "$spoken"

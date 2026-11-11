@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Morning brief: today's tasks + yesterday's work (+ unread email and today's calendar with the work module)
+# → spoken + saved to $JARVIS_BRIEFS_DIR/DATE.md. Run once a day by brief-watch (first unlock after 07:00).
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
+ME=${JARVIS_USER_NAME:-the user}; BRIEFS=${JARVIS_BRIEFS_DIR:-$HOME/Work/briefs}; WORKDIR=${JARVIS_WORK_DIR:-$HOME/Work}
+WORKCTX=${JARVIS_WORK_CONTEXT:-$HOME/Work/JARVIS-WORK.md}; BACKLOG=${JARVIS_BACKLOG:-$HOME/Work/BACKLOG.md}
+has_work() { [[ " ${JARVIS_MODULES:-} " == *" work "* ]]; }
+[ -x ~/.local/bin/jarvis-backlog ] && { ~/.local/bin/jarvis-backlog sync >/dev/null 2>&1 || true; }   # tick backlog items whose PRs merged
+mkdir -p "$BRIEFS" ~/.local/state/brief ~/.local/state/jarvis
+DAY=$(date +%F); OUT=$BRIEFS/$DAY.md; LOG=~/.local/state/brief/last.log
+notify-send -a "Jarvis" "Morning brief" "Putting your brief together…"
+# Yesterday's work: files changed in the work folder in the last 24h (skip junk), grouped by project folder
+WORK=$(find "$WORKDIR" -mindepth 2 -type f -mtime -1 \
+  -not -path '*/.git/*' -not -path '*/node_modules/*' -not -path '*/briefs/*' -not -path '*/.cache/*' 2>/dev/null \
+  | sed "s|$WORKDIR/||" | awk -F/ '{print $1}' | sort | uniq -c | sort -rn | head -8)
+GIT=$(for d in "$WORKDIR"/*/; do [ -d "$d/.git" ] && git -C "$d" log --since=yesterday --oneline 2>/dev/null | sed "s|^|$(basename "$d"): |"; done | head -15)
+
+# The work module's prompt adds Gmail + Google Calendar (read-only connectors on your Claude account).
+PF=~/.local/share/brief/prompt.txt; TOOLS=(--tools "")
+if has_work && [ -f ~/.local/share/brief/prompt-work.txt ]; then
+  PF=~/.local/share/brief/prompt-work.txt
+  TOOLS=(--allowedTools "ToolSearch" "mcp__claude_ai_Gmail__search_threads" "mcp__claude_ai_Gmail__get_thread" "mcp__claude_ai_Gmail__get_message" "mcp__claude_ai_Gmail__list_labels" "mcp__claude_ai_Google_Calendar__list_events" "mcp__claude_ai_Google_Calendar__get_event" "mcp__claude_ai_Google_Calendar__list_calendars" "mcp__claude_ai_Google_Calendar__search_events")
+fi
+PROMPT=$(cat "$PF")
+PROMPT=${PROMPT//__NAME__/$ME}
+PROMPT=${PROMPT//__PERSONA__/$(cat ~/.config/jarvis/persona.md 2>/dev/null)}
+PROMPT=${PROMPT//__DATE__/$(date '+%A %-d %B %Y')}
+PROMPT=${PROMPT//__WORK__/${WORK:-nothing changed}}
+PROMPT=${PROMPT//__GIT__/${GIT:-none}}
+PROMPT=${PROMPT//__NIGHT__/$(cat ~/.local/share/jarvis/night/"$(date +%F)".md 2>/dev/null || echo nothing)}
+PROMPT=${PROMPT//__TASKS__/$(~/.local/bin/jtask list)}
+PROMPT=${PROMPT//__WORKCTX__/$(cat "$WORKCTX" 2>/dev/null || echo none)}
+PROMPT=${PROMPT//__BACKLOG__/$(cat "$BACKLOG" 2>/dev/null || echo none)}
+PROMPT=${PROMPT//__BACKLOG_IDS__/$(~/.local/bin/jarvis-backlog list 2>/dev/null || echo none)}
+PROMPT=${PROMPT//__DISCORD__/$(~/.local/bin/jarvis-discord summary --hours 16 2>/dev/null || echo 'not set up')}
+PROMPT=${PROMPT//__DISCORD_CONTACT__/${JARVIS_DISCORD_CONTACT:-nobody in particular}}
+cd ~ && RES=$(timeout 300 ~/.local/bin/jarvis-claude brief -p "$PROMPT" --model sonnet "${TOOLS[@]}" </dev/null 2>>"$LOG")
+[ -z "$RES" ] && { notify-send -a Jarvis "Morning brief failed" "See $LOG"; exit 1; }
+SPOKEN=$(printf '%s' "$RES" | sed '/^===MD===$/,$d')
+printf '%s\n' "$RES" | sed '1,/^===MD===$/d' | sed '/^===TASKS===$/,$d' > "$OUT"
+printf '%s\n' "$RES" | sed '1,/^===TASKS===$/d' | while IFS='|' read -r task keys; do
+  task=$(echo "$task" | xargs); keys=$(echo "$keys" | tr -d ' ')
+  [ -n "$task" ] && ~/.local/bin/jtask add "$task" --keys "${keys:-x}" --source brief >> "$LOG"
+done
+ids=$(sed -n "/^## Today's three/,/^## /p" "$OUT" | grep -oE '\[[0-9a-f]{8}\]' | tr -d '[]' | head -3 | paste -sd, -)
+systemd-run --user --quiet --collect ~/.local/bin/jarvis-brief notify today "☀ Morning brief" "$(head -c 300 <<<"$SPOKEN")…" "$ids"
+printf '%s\n' "$SPOKEN" > "${OUT%.md}.spoken.txt"
+if [ -e ~/.config/say/muted ]; then date +%F > ~/.local/state/jarvis/brief-unheard   # plays when voice is turned back on
+else flock ~/.config/say/.lock ~/.local/bin/say "$SPOKEN"; fi

@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis afternoon task nudge at 15:00
+[Timer]
+OnCalendar=*-*-* 15:00:00
+[Install]
+WantedBy=timers.target

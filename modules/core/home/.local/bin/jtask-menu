@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Click menu for the bar widget: tick a task off, or add a new one.
+mapfile -t items < <(~/.local/bin/jtask list 2>/dev/null | grep '^\[ \]' | sed -E 's/^\[ \] (#[0-9]+) (.*)  \(added.*/\1 \2/')
+ADD="＋ Add a task…"
+pick=$(omarchy-menu-select "Tick off a task" "${items[@]}" "$ADD" -- --width 520) || exit 0
+[ -z "$pick" ] && exit 0
+if [ "$pick" = "$ADD" ]; then
+  t=$(omarchy-menu-input "New task" --width 520) || exit 0
+  [ -n "$t" ] && notify-send -a Jarvis -t 2500 "📋 $(~/.local/bin/jtask add "$t")"
+else
+  id=$(sed -E 's/^#([0-9]+) .*/\1/' <<<"$pick")
+  notify-send -a Jarvis -t 2500 "✓ $(~/.local/bin/jtask done "$id")"
+  [ -e ~/.config/say/muted ] || ~/.local/bin/say "Nice, ticked off." &
+fi

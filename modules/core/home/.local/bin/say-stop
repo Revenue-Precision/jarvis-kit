@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Stop Jarvis talking right now (doesn't mute future replies).
+pkill -f "^$HOME/.local/share/kokoro/venv/bin/python $HOME/.local/share/kokoro/speak.py"; pkill -f '^pw-play -a --rate 24000'; ~/.local/bin/jarvis-hud idle speaking 2>/dev/null; true

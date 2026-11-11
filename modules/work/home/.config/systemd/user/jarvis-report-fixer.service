@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis: daily-report fixer (configure JARVIS_FIXER_* in ~/.config/jarvis/kit.env)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-report-fixer
+TimeoutStartSec=45min

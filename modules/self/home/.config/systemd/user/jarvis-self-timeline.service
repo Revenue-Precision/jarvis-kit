@@ -1,0 +1,11 @@
+[Unit]
+Description=Jarvis self-tracking: window/idle timeline from Hyprland events (local only, ~/.local/share/jarvis/self)
+After=graphical-session.target
+PartOf=graphical-session.target
+[Service]
+ExecStart=%h/.local/bin/jarvis-self-timeline
+Restart=always
+RestartSec=5
+Nice=10
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# jarvis-do — hand Jarvis a job; a background Claude does it and reports back by voice.
+#
+#   jarvis-do "research the cheapest 1TB NVMe in the UK"           any research/analysis job
+#   jarvis-do --cwd ~/Work/swipes "fix the 4-finger swipe bug"      code job (own git branch)
+#   jarvis-do --image shot.png --cwd DIR "fix what's on screen"     with a screenshot
+#   jarvis-do --add-dir ~/.config ...   extra folder it may edit;  --tools "Bash(x:*)" extra tools
+#   jarvis-do --quiet ...   no voice;  --wait  block until finished (batch use)
+#
+# Limits: edits only inside --cwd / --add-dir folders; code goes on a new branch
+# jarvis/<id>, committed, never pushed/merged/deployed; email & calendar read-only;
+# never buys, sends, or deletes user data. Report: ~/.local/share/jarvis/jobs/<id>/result.md
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
+ME=${JARVIS_USER_NAME:-the user}; VN=${JARVIS_VOICE_NAME:-Jarvis}; WORKCTX=${JARVIS_WORK_CONTEXT:-$HOME/Work/JARVIS-WORK.md}
+JOBS=~/.local/share/jarvis/jobs; mkdir -p "$JOBS"
+CWD=""; IMG=""; QUIET=0; WAIT=0; SOURCE="manual"; ADD=(); EXTRA=()
+while [[ $# -gt 0 ]]; do case "$1" in
+  --cwd) CWD="$2"; shift 2;; --image) IMG="$2"; shift 2;; --quiet) QUIET=1; shift;; --wait) WAIT=1; shift;;
+  --source) SOURCE="$2"; shift 2;; --add-dir) ADD+=("$2"); shift 2;; --tools) EXTRA+=("$2"); shift 2;;
+  *) break;; esac; done
+TASK="$*"; [[ -z "$TASK" ]] && { sed -n '2,12p' "$0"; exit 1; }
+ID=$(date +%m%d-%H%M%S)-$RANDOM; J="$JOBS/$ID"; mkdir -p "$J"
+[[ -n "$IMG" ]] && cp "$IMG" "$J/screen.png"
+WORKDIR=$(cd "${CWD:-$J}" 2>/dev/null && pwd) || WORKDIR="$J"
+jq -n --arg id "$ID" --arg task "$TASK" --arg cwd "$WORKDIR" --arg src "$SOURCE" \
+  '{id:$id, task:$task, cwd:$cwd, source:$src, status:"running", started:(now|todate)}' > "$J/job.json"
+echo "$ID"
+
+BRANCH=""; GITNOTE=""; REPO=""
+if git -C "$WORKDIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  # Work in a separate worktree so your checkout, branch and uncommitted changes are never touched.
+  REPO=$(git -C "$WORKDIR" rev-parse --show-toplevel); BRANCH="jarvis/$ID"
+  WT=~/.local/share/jarvis/worktrees/$(basename "$REPO")-$ID
+  if git -C "$REPO" worktree add -q -b "$BRANCH" "$WT" HEAD 2>>"$J/log.txt"; then
+    WORKDIR="$WT${WORKDIR#$REPO}"
+    GITNOTE="Worked in a separate copy (git worktree) based on your last commit; your own checkout and uncommitted changes were not touched."
+  else BRANCH=""; fi
+fi
+{
+  cat ~/.config/jarvis/persona.md 2>/dev/null
+  echo; cat ~/.config/jarvis/names.md 2>/dev/null
+  [[ -f "$WORKCTX" ]] && { echo; echo "$ME's work context (company, products, people, priorities, rules):"; cat "$WORKCTX"; }
+  cat <<EOF
+
+You are doing a delegated job in the background while $ME gets on with their day. Do the whole job yourself, then report.
+JOB: $TASK
+Working directory: $WORKDIR
+EOF
+  [[ -n "$IMG" ]] && echo "A screenshot of what $ME was looking at is at $J/screen.png. Read it first."
+  [[ -n "$BRANCH" ]] && echo "This is a separate git worktree of $REPO on a fresh branch '$BRANCH', based on the last commit ($ME may have uncommitted work in the main checkout; do not touch $REPO itself). Make the change, build and run the tests (bin/build, bin/test, make, npm test etc.), and COMMIT on this branch. Never push, merge, deploy, or switch branches."
+  cat <<EOF
+Rules: never send emails or messages, never buy anything, never delete user data, never deploy. The only sudo allowed is installing a missing package: sudo pacman -S --needed --noconfirm <pkg> (never -Syu, never remove packages). If the real fix needs something you are not allowed to do (sudo, a package install, a purchase, a decision), do everything up to that point and say exactly what $ME needs to do.
+Finish with a report in exactly this shape:
+SPOKEN: <one or two sentences for $VN to say aloud: the outcome, in persona>
+---
+<the full result in markdown: findings, links, what you changed and where, anything $ME must do>
+EOF
+} > "$J/prompt.txt"
+
+TOOLS=(Read Glob Grep Edit Write WebSearch WebFetch ToolSearch TodoWrite
+  "Bash(ls:*)" "Bash(cat:*)" "Bash(head:*)" "Bash(tail:*)" "Bash(wc:*)" "Bash(find:*)" "Bash(grep:*)" "Bash(rg:*)" "Bash(jq:*)" "Bash(file:*)"
+  "Bash(git status:*)" "Bash(git diff:*)" "Bash(git log:*)" "Bash(git show:*)" "Bash(git add:*)" "Bash(git commit:*)" "Bash(git branch:*)"
+  "Bash(npm test:*)" "Bash(npm run:*)" "Bash(pnpm test:*)" "Bash(pnpm run:*)" "Bash(bun test:*)" "Bash(bun run:*)" "Bash(npx tsc:*)"
+  "Bash(cargo test:*)" "Bash(cargo build:*)" "Bash(cargo check:*)" "Bash(make:*)" "Bash(qmake6:*)" "Bash(pytest:*)" "Bash(bin/build:*)" "Bash(bin/test:*)" "Bash(./bin/build:*)" "Bash(./bin/test:*)" "Bash(cmake:*)" "Bash(ninja:*)"
+  "Bash(pacman -Q:*)" "Bash(sudo pacman -S --needed --noconfirm:*)" "Bash(makepkg:*)" "Bash(bin/install:*)" "Bash(./bin/install:*)" "Bash(journalctl:*)" "Bash(coredumpctl:*)"
+  mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread mcp__claude_ai_Gmail__get_message
+  mcp__claude_ai_Google_Calendar__list_events mcp__claude_ai_Google_Calendar__search_events mcp__claude_ai_Google_Calendar__get_event
+  "${EXTRA[@]}")
+DIRS=(); for d in "${ADD[@]}"; do DIRS+=(--add-dir "$d"); done
+
+(
+  cd "$WORKDIR"
+  ~/.local/bin/jarvis-claude "do:${SOURCE:-voice}" -p "$(cat "$J/prompt.txt")" --model claude-opus-5-5 --permission-mode acceptEdits "${DIRS[@]}" \
+    --allowedTools "${TOOLS[@]}" < /dev/null > "$J/raw.txt" 2>>"$J/log.txt"
+  rc=$?
+  sed '1,/^---$/d' "$J/raw.txt" > "$J/result.md"; [[ -s "$J/result.md" ]] || cp "$J/raw.txt" "$J/result.md"
+  spoken=$(grep -m1 '^SPOKEN:' "$J/raw.txt" | sed 's/^SPOKEN: *//')
+  if [[ -z "$spoken" ]]; then
+    if [[ $rc -eq 0 ]]; then spoken="That job is done. Details are in the notification."; else spoken="That job hit a snag. The log has the details."; fi
+  fi
+  [[ -n "$BRANCH" ]] && printf '\n---\nBranch: `%s` in %s (not pushed). Worktree: %s. %s\nMerge: cd %s && git merge %s   Clean up: git worktree remove %s\n' "$BRANCH" "$REPO" "$WT" "$GITNOTE" "$REPO" "$BRANCH" "$WT" >> "$J/result.md"
+  status=done; [[ $rc -eq 0 ]] || status=failed
+  jq --arg s "$status" --arg sp "$spoken" '.status=$s | .spoken=$sp | .finished=(now|todate)' "$J/job.json" > "$J/job.tmp" && mv "$J/job.tmp" "$J/job.json"
+  if [[ $QUIET -eq 0 ]]; then
+    a=$(notify-send -a Jarvis -t 60000 -A open="Open report" "🤖 ${TASK:0:60}" "$spoken") && [[ "$a" == open ]] && omarchy launch editor "$J/result.md" &
+    [[ -e ~/.config/say/muted ]] || flock ~/.config/say/.lock ~/.local/bin/say "$spoken"
+  fi
+) > /dev/null 2>&1 &
+JOBPID=$!
+if [[ $WAIT -eq 1 ]]; then wait $JOBPID; else disown; fi

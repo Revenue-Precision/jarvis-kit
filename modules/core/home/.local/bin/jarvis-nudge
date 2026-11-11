@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Watch window titles (Hyprland IPC, local only — nothing leaves the laptop).
+When the focused window's title mentions an open task's keyword, ask
+"<task> — doing this now?" with Done / Not yet buttons. Each task is asked at
+most once every 2 hours. Mute the voice with SUPER+SHIFT+M; pause nudges with
+  touch ~/.config/jarvis/nudge-paused
+"""
+import json, os, socket, subprocess, threading, time, re
+from pathlib import Path
+
+HOME = Path.home()
+JT = str(HOME / ".local/bin/jtask")
+SAY = str(HOME / ".local/bin/say")
+PAUSE = HOME / ".config/jarvis/nudge-paused"
+ACTIVITY = HOME / ".local/state/jarvis/activity.tsv"   # local window history for "where was I?" (kept ~2 days)
+_last_seen = [None]
+
+def record(cls, title):
+    title = re.sub(r"^[^\w(\[]+", "", title).strip()   # drop leading spinner/status glyphs
+    if (cls, title) == _last_seen[0]:
+        return
+    _last_seen[0] = (cls, title)
+    try:
+        ACTIVITY.parent.mkdir(parents=True, exist_ok=True)
+        with open(ACTIVITY, "a", encoding="utf-8") as f:
+            f.write(f"{int(time.time())}\t{cls}\t{title.replace(chr(9), ' ')}\n")
+        if ACTIVITY.stat().st_size > 2_000_000:   # trim to the last 2 days
+            cutoff = time.time() - 2 * 86400
+            keep = [l for l in ACTIVITY.read_text(encoding="utf-8").splitlines(True) if l.split("\t", 1)[0].isdigit() and int(l.split("\t", 1)[0]) > cutoff]
+            ACTIVITY.write_text("".join(keep), encoding="utf-8")
+    except Exception:
+        pass
+COOLDOWN = 2 * 3600
+last_asked = {}
+busy = threading.Lock()
+
+def open_tasks():
+    try:
+        d = json.loads(subprocess.run([JT, "json"], capture_output=True, text=True, timeout=5).stdout)
+        return [t for t in d["tasks"] if not t.get("done") and t.get("owner") != "claude"]
+    except Exception:
+        return []
+
+def speak(text):
+    if not (HOME / ".config/say/muted").exists():
+        subprocess.Popen(["flock", str(HOME / ".config/say/.lock"), SAY, text])
+
+def ask(t):
+    if not busy.acquire(blocking=False):
+        return
+    try:
+        r = subprocess.run(["notify-send", "-a", "Jarvis", "-u", "normal", "-t", "30000",
+                            "-A", "done=Done ✓", "-A", "later=Not yet",
+                            "Doing this now?", t["text"]], capture_output=True, text=True, timeout=40)
+        if r.stdout.strip() == "done":
+            subprocess.run([JT, "done", str(t["id"])], capture_output=True)
+            speak("Nice, ticked off.")
+    except Exception:
+        pass
+    finally:
+        busy.release()
+
+def on_title(title):
+    if PAUSE.exists():
+        return
+    tl = title.lower()
+    now = time.time()
+    for t in open_tasks():
+        keys = t.get("keys") or []
+        if any(re.search(r"\b" + re.escape(k) + r"\b", tl) for k in keys if len(k) >= 4):
+            if now - last_asked.get(t["id"], 0) > COOLDOWN:
+                last_asked[t["id"]] = now
+                threading.Thread(target=ask, args=(t,), daemon=True).start()
+            return
+
+def sock_path():
+    rt = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if not sig:
+        sig = sorted(Path(rt, "hypr").iterdir(), key=lambda p: p.stat().st_mtime)[-1].name
+    return f"{rt}/hypr/{sig}/.socket2.sock"
+
+def main():
+    while True:
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.connect(sock_path())
+            buf = b""
+            while True:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    line = line.decode(errors="replace")
+                    if line.startswith("activewindow>>"):
+                        _, _, rest = line.partition(">>")
+                        cls, _, title = rest.partition(",")
+                        record(cls, title)
+                        on_title(title)
+        except Exception:
+            pass
+        time.sleep(5)  # Hyprland restarted or socket gone: reconnect
+
+if __name__ == "__main__":
+    main()

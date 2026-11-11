@@ -1,0 +1,5 @@
+# window classes to park during focus (regex, one per line)
+discord
+chrome-x\.com
+chrome-www\.youtube\.com
+GeForceNOW

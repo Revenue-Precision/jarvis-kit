@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# jarvis-brief [today|eod|YYYY-MM-DD|list] — read a morning brief / day wrap in a floating reader.
+#   (briefs live in $JARVIS_BRIEFS_DIR, default ~/Work/briefs: YYYY-MM-DD.md = morning brief, YYYY-MM-DD-eod.md = end-of-day wrap)
+#   jarvis-brief notify today|eod "<title>" "<text>"   notification with an Open button (run via systemd-run)
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
+D=${JARVIS_BRIEFS_DIR:-$HOME/Work/briefs}; ME=${JARVIS_USER_NAME:-}
+# jarvis-brief say [today|eod]   read the spoken version aloud ("read me my brief")
+# jarvis-brief catchup           voice just came back on: play this morning's brief if it was missed (before noon)
+# Open a markdown file in a floating reader titled "$2", on the workspace you're looking at, and focus it.
+# (Omarchy's presentation launcher titles every window "Omarchy" and leaves it wherever Hyprland put it, so a
+#  reader opened from a notification could land on another workspace, unnoticed.)
+open_reader() {
+  local file=$1 title=$2 ws before addr
+  ws=$(hyprctl activeworkspace -j 2>/dev/null | jq -r '.id // empty')
+  before=$(hyprctl clients -j 2>/dev/null | jq -c '[.[].address]' 2>/dev/null); before=${before:-[]}
+  # shellcheck disable=SC2016  # $1 and $code belong to the inner bash
+  setsid uwsm-app -- xdg-terminal-exec --app-id=org.omarchy.terminal --title="$title" -e bash -c \
+    'source omarchy-restart-gum 2>/dev/null; omarchy-show-logo; glow --pager --style "$HOME/.config/glow/jarvis.json" --width 100 "$1"; code=$?; if (( code != 130 )); then omarchy-show-done $code; fi' \
+    _ "$file" >/dev/null 2>&1 &
+  for _ in $(seq 50); do   # up to ~5 s for the window to appear
+    addr=$(hyprctl clients -j 2>/dev/null | jq -r --arg t "$title" --argjson b "$before" \
+      '[.[] | select(.title == $t and (.address as $a | $b | index($a) | not))] | last | .address // empty')
+    [ -n "$addr" ] && break; sleep 0.1
+  done
+  [ -n "$addr" ] || return 0
+  [ -n "$ws" ] && hyprctl dispatch "hl.dsp.window.move({ workspace = \"$ws\", window = \"address:$addr\" })" >/dev/null 2>&1
+  hyprctl dispatch "hl.dsp.focus({ window = \"address:$addr\" })" >/dev/null 2>&1
+}
+reader_title() {   # "Morning brief · 2026-11-11" / "Day wrap · 2026-11-11" / "Jarvis · <name>"
+  local n; n=$(basename "$1" .md)
+  if [[ $n =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})-eod$ ]]; then echo "Day wrap · ${BASH_REMATCH[1]}"
+  elif [[ $n =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then echo "Morning brief · $n"
+  else echo "Jarvis · $n"; fi
+}
+spoken_of() { case "$1" in eod) echo "$D/$(date +%F)-eod.spoken.txt" ;; *) echo "$D/$(date +%F).spoken.txt" ;; esac; }
+if [ "${1:-}" = say ]; then
+  s=$(spoken_of "${2:-today}")
+  if [ ! -s "$s" ]; then   # older brief with no spoken copy: make one from the file (Haiku, ~$0.002)
+    md=$D/$(date +%F)$([ "${2:-}" = eod ] && echo -eod).md
+    [ -f "$md" ] || { notify-send -a Jarvis "No brief yet today"; exit 1; }
+    cd ~ && ~/.local/bin/jarvis-claude brief-say -p "Turn this into what a warm assistant would say aloud: under 90 words, plain sentences, no markdown, no URLs, start with good morning${ME:+ $ME} (or good evening for a day wrap).
+$(cat "$md")" --model claude-haiku-5-5 --tools "" --no-session-persistence </dev/null > "$s" 2>/dev/null
+  fi
+  rm -f ~/.local/state/jarvis/brief-unheard
+  exec env JARVIS_FORCE=1 flock ~/.config/say/.lock ~/.local/bin/say "$(cat "$s")"
+fi
+if [ "${1:-}" = catchup ]; then
+  f=~/.local/state/jarvis/brief-unheard
+  [ "$(cat "$f" 2>/dev/null)" = "$(date +%F)" ] && [ "$(date +%-H)" -lt 12 ] && exec "$0" say today
+  exit 0
+fi
+# jarvis-brief file <path.md>                         read any markdown file in the reader
+# jarvis-brief notify-file <path.md> "<title>" "<text>"  notification whose Open button shows that file
+if [ "${1:-}" = notify-file ]; then
+  # An agent's report (…/jarvis/agents/<name>/runs/…): "Open" brings up that agent's session, so you can answer it there.
+  agent=$(sed -nE 's#.*/jarvis/agents/([^/]+)/runs/.*#\1#p' <<<"$2")
+  [ "$agent" = "${JARVIS_FIXER_ID:-report-fixer}" ] && agent=${JARVIS_FIXER_AGENT:-$agent}
+  if [ -n "$agent" ]; then
+    a=$(notify-send -a Jarvis -t 0 -A default="Open session" -A open="Open session" -A report="Read report" "$3" "$4")
+    case "$a" in default|open) exec ~/.local/bin/jarvis-agent open "$agent" ;; report) exec "$0" file "$2" ;; esac; exit 0
+  fi
+  a=$(notify-send -a Jarvis -t 0 -A open="Open" "$3" "$4"); [ "$a" = open ] && exec "$0" file "$2"; exit 0
+fi
+if [ "${1:-}" = file ]; then
+  open_reader "$2" "$(reader_title "$2")"; exit 0
+fi
+if [ "${1:-}" = notify ]; then   # notify today|eod "<title>" "<text>" [comma-separated backlog ids to offer]
+  acts=(-A open="Open"); [ -n "${5:-}" ] && acts+=(-A start="▶ Start today's three")
+  a=$(notify-send -a Jarvis -t 0 "${acts[@]}" "$3" "$4")
+  case "$a" in
+    open) exec "$0" "$2" ;;
+    start) IFS=, read -ra ids <<<"$5"; for i in "${ids[@]}"; do ~/.local/bin/jarvis-backlog start "$i"; done
+           notify-send -a Jarvis "▶ Started ${#ids[@]} backlog item(s)" "Their agents are working; PRs will show in the panel's Work view." ;;
+  esac; exit 0
+fi
+case "${1:-today}" in
+  today) f=$D/$(date +%F).md ;;
+  eod)   f=$D/$(date +%F)-eod.md ;;
+  list)  ls -1 "$D" | sort -r | head -20; exit 0 ;;
+  *)     f=$D/$1.md ;;
+esac
+[ -f "$f" ] || f=$(ls -1t "$D"/*.md 2>/dev/null | head -1)   # nothing for that day: show the latest
+[ -f "$f" ] || { notify-send -a Jarvis "No briefs yet"; exit 1; }
+open_reader "$f" "$(reader_title "$f")"

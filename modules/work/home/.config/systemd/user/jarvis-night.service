@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis night shift (works through jtask --for claude)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-night
+TimeoutStartSec=6h

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Shut Jarvis up and clear the HUD right now (SUPER+.). Cancels a recording in progress too.
+~/.local/bin/say-stop
+pkill -INT -f "^pw-record --rate 16000 --channels 1 $HOME/.local/state/voice-command/command.wav" 2>/dev/null
+rm -f ~/.local/state/voice-command/rec.pid
+~/.local/bin/jarvis-hud idle

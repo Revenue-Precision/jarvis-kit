@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis self-tracking: weekly "what I learned about you" report (in your briefs folder)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-self-report week --save
+Nice=10

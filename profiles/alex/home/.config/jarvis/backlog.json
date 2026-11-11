@@ -1,0 +1,15 @@
+{
+  "sections": [
+    {"match": "Consulta o PDM", "agent": "pdm", "repo": "Revenue-Precision/real-estate-explorer"},
+    {"match": "Consulta el PGOU", "agent": "pgou", "repo": "Revenue-Precision/consultaelpgou"},
+    {"match": "\\bArgus\\b", "agent": "argus", "repo": "Revenue-Precision/torrestir-sales-assistant"},
+    {"match": "\\bEmily\\b", "repo": "Revenue-Precision/emily"}
+  ],
+  "repos": {
+    "emily": "Revenue-Precision/emily",
+    "pdm": "Revenue-Precision/real-estate-explorer",
+    "pgou": "Revenue-Precision/consultaelpgou",
+    "argus": "Revenue-Precision/torrestir-sales-assistant",
+    "hub": "Revenue-Precision/rp-builder"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "jarviskit.panel",
+  "name": "Jarvis",
+  "version": "1.0.0",
+  "author": "jarvis-kit",
+  "description": "Jarvis controls: voice, wake word, gestures, battery saver, theme, HUD animation, nudges, focus.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Panel.qml" },
+  "barWidget": {
+    "displayName": "Jarvis",
+    "description": "Switch Jarvis features on and off from the bar.",
+    "category": "Status",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

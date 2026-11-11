@@ -1,0 +1,7 @@
+[Unit]
+Description=Run the daily-report fixer each morning on the previous evening's report
+[Timer]
+OnCalendar=*-*-* 09:00
+Persistent=true
+[Install]
+WantedBy=timers.target

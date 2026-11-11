@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis autopilot tick (every 10 minutes; active hours set in ~/.config/jarvis/autopilot.json)
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+[Install]
+WantedBy=timers.target

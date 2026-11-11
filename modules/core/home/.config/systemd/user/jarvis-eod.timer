@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis end-of-day wrap at 18:00 on weekdays
+[Timer]
+OnCalendar=Mon..Fri 18:00
+[Install]
+WantedBy=timers.target

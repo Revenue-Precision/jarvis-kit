@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""jarvis-self-timeline — self-tracking ("Learning you"), phase 1: the window timeline (local only).
+
+Listens on Hyprland's event socket (.socket2.sock) and appends one JSON line per
+event to ~/.local/share/jarvis/self/timeline/YYYY-MM-DD.jsonl:
+
+  focus      a different window got focus   {cls, title, ws, addr}
+  title      the focused window's title changed meaningfully (tab/repo switch)
+  workspace  active workspace changed        {ws}
+  open/close a window opened or closed       {cls, title, ws, addr}
+  switcher_open / switcher_close   the switcher app's overlay (layer "switcher")
+  idle_start / idle_end            no keyboard/mouse input for IDLE_SECS
+                                   (idle_start's ts is the last input, i.e. now - IDLE_SECS)
+  daemon_start
+
+Idle comes from a tiny private Quickshell instance using the ext-idle-notify
+protocol (~/.config/jarvis/self-idle/shell.qml); no root, nothing else touched.
+
+Privacy: nothing leaves the laptop. No keys are read. Terminal titles that look
+like a command line are reduced to the program name (a title can contain what
+was typed). Files older than RETAIN_DAYS are deleted.
+
+Survives Hyprland restarts: on disconnect it waits for a new instance socket.
+Run as the systemd user unit jarvis-self-timeline.service.
+"""
+import json, os, re, socket, subprocess, sys, threading, time
+from pathlib import Path
+
+HOME = Path.home()
+DATA = HOME / ".local/share/jarvis/self/timeline"
+IDLE_QML = HOME / ".config/jarvis/self-idle"
+IDLE_SECS = 120
+RETAIN_DAYS = 120
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+
+TERMINALS = re.compile(r"^(com\.mitchellh\.ghostty|org\.omarchy\.terminal|kitty|Alacritty|foot)$")   # plain shells (agent windows run claude, not a shell)
+SPINNER = re.compile(r"^[^\w(\[~/]+")
+
+_lock = threading.Lock()
+
+
+def clean_title(cls, title):
+    """Drop spinner glyphs; for terminals keep only titles we know are safe."""
+    t = SPINNER.sub("", title or "").strip()
+    t = re.sub(r"^\(\d+\+?\)\s*", "", t)   # unread counters like "(14) Discord"
+    if cls and TERMINALS.match(cls):
+        # Safe: our prompt title "repo · bash", user@host:dir, or short plain words with no flags or
+        # symbols. Anything else may be a typed command line: keep the program name only.
+        plain = re.fullmatch(r"[\w .,'()&-]{0,60}", t) and not re.search(r"(^|\s)-", t) and len(t.split()) <= 8
+        if " · " in t or re.fullmatch(r"\S+@\S+:\S*", t) or plain:
+            return t
+        first = t.split()[0] if t.split() else ""
+        first = first.rsplit("/", 1)[-1]
+        if first == "sudo" and len(t.split()) > 1:
+            first = "sudo " + t.split()[1].rsplit("/", 1)[-1]
+        return f"[cmd] {first}"[:60]
+    return t[:300]
+
+
+def write(ev, ts=None, **kw):
+    ts = time.time() if ts is None else ts
+    rec = {"ts": round(ts, 3), "ev": ev, **kw}
+    day = time.strftime("%Y-%m-%d", time.localtime(ts))
+    with _lock:
+        DATA.mkdir(parents=True, exist_ok=True)
+        with open(DATA / f"{day}.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def prune():
+    cutoff = time.time() - RETAIN_DAYS * 86400
+    for p in DATA.glob("*.jsonl"):
+        try:
+            if p.stat().st_mtime < cutoff:
+                p.unlink()
+        except OSError:
+            pass
+
+
+# ---------------------------------------------------------------- idle (Quickshell)
+def idle_loop():
+    while True:
+        try:
+            p = subprocess.Popen(["qs", "-p", str(IDLE_QML), "--no-color"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True, bufsize=1)
+            for line in p.stdout:
+                m = re.search(r"JSELF (idle_start|idle_end)", line)
+                if m:
+                    now = time.time()
+                    if m.group(1) == "idle_start":
+                        write("idle_start", ts=now - IDLE_SECS, detected=round(now, 3))
+                    else:
+                        write("idle_end", ts=now)
+            p.wait()
+        except Exception as e:
+            print("idle monitor error:", e, file=sys.stderr, flush=True)
+        time.sleep(10)
+
+
+# ---------------------------------------------------------------- Hyprland
+def find_socket():
+    """Newest Hyprland instance with a live event socket (signature changes on restart)."""
+    cands = []
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    for d in (RUNTIME / "hypr").glob("*"):
+        s = d / ".socket2.sock"
+        if s.exists():
+            cands.append((s.stat().st_mtime, d.name, s))
+    for _, name, s in sorted(cands, reverse=True):
+        try:
+            c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            c.connect(str(s))
+            return name, c
+        except OSError:
+            continue
+    return None, None
+
+
+def hyprctl_clients(sig):
+    try:
+        env = dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE=sig)
+        out = subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True, timeout=3, env=env).stdout
+        return {c["address"].removeprefix("0x"): c for c in json.loads(out)}
+    except Exception:
+        return {}
+
+
+def hyprctl_json(sig, what):
+    try:
+        env = dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE=sig)
+        return json.loads(subprocess.run(["hyprctl", what, "-j"], capture_output=True, text=True, timeout=3, env=env).stdout)
+    except Exception:
+        return {}
+
+
+class State:
+    def __init__(self, sig):
+        self.sig = sig
+        self.wins = {}          # addr -> {cls, title, ws}
+        self.focus = None       # addr
+        self.focus_title = None
+        self.pending = None     # (cls, title) from activewindow, completed by activewindowv2
+        self.ws = None
+        self.switcher_layers = 0
+        self.switcher_closed = 0.0
+        self.last_cursor = None
+        self.refresh()
+
+    def refresh(self):
+        for a, c in hyprctl_clients(self.sig).items():
+            self.wins[a] = {"cls": c.get("class", ""), "title": c.get("title", ""),
+                            "ws": (c.get("workspace") or {}).get("name")}
+
+    def win(self, addr):
+        if addr and addr not in self.wins:
+            self.refresh()
+        return self.wins.get(addr, {})
+
+    def on_focus(self, addr):
+        cls, title = self.pending or ("", "")
+        self.pending = None
+        if addr:
+            w = self.wins.setdefault(addr, {})
+            w.update(cls=cls or w.get("cls", ""), title=title or w.get("title", ""))
+        w = self.win(addr) if addr else {}
+        t = clean_title(w.get("cls", cls), w.get("title", title))
+        if addr != self.focus:
+            self.focus, self.focus_title = addr, t
+            write("focus", cls=w.get("cls", cls) or None, title=t, ws=w.get("ws"), addr=addr or None,
+                  via=self.via(addr))
+        elif t != self.focus_title:
+            self.focus_title = t
+            write("title", cls=w.get("cls", cls), title=t, ws=w.get("ws"), addr=addr)
+
+    def via(self, addr):
+        """Best guess at what moved focus: "switcher" (its overlay just closed), "mouse" (the pointer moved
+        since the last focus change and sits inside the new window, off-centre: focus follows mouse is on),
+        or "key" (keyboard, a script, or a window opening/closing)."""
+        now = time.time()
+        if now - self.switcher_closed < 0.6:
+            return "switcher"
+        try:
+            cur = hyprctl_json(self.sig, "cursorpos")
+            cp = (cur.get("x"), cur.get("y"))
+            moved = self.last_cursor is not None and cp != self.last_cursor
+            self.last_cursor = cp
+            if not addr or not moved:
+                return "key"
+            aw = hyprctl_json(self.sig, "activewindow")
+            (x, y), (wd, ht) = aw.get("at", (0, 0)), aw.get("size", (0, 0))
+            inside = x <= cp[0] <= x + wd and y <= cp[1] <= y + ht
+            centre = abs(cp[0] - (x + wd // 2)) <= 2 and abs(cp[1] - (y + ht // 2)) <= 2   # keyboard warps land here
+            return "mouse" if inside and not centre else "key"
+        except Exception:
+            return None
+
+    def handle(self, line):
+        ev, _, data = line.partition(">>")
+        if ev == "activewindow":
+            cls, _, title = data.partition(",")
+            self.pending = (cls, title)
+        elif ev == "activewindowv2":
+            self.on_focus(data.strip() or None)
+        elif ev == "windowtitlev2":
+            addr, _, title = data.partition(",")
+            self.wins.setdefault(addr, {})["title"] = title
+        elif ev == "workspacev2":
+            wid, _, name = data.partition(",")
+            if name != self.ws:
+                self.ws = name
+                write("workspace", ws=name)
+        elif ev == "openwindow":
+            addr, ws, cls, title = (data.split(",", 3) + ["", "", ""])[:4]
+            self.wins[addr] = {"cls": cls, "title": title, "ws": ws}
+            write("open", cls=cls, title=clean_title(cls, title), ws=ws, addr=addr)
+        elif ev == "closewindow":
+            w = self.wins.pop(data, {})
+            write("close", cls=w.get("cls"), title=clean_title(w.get("cls"), w.get("title", "")), ws=w.get("ws"), addr=data)
+        elif ev == "movewindowv2":
+            addr, _, rest = data.partition(",")
+            if addr in self.wins:
+                self.wins[addr]["ws"] = rest.partition(",")[2] or rest
+        elif ev in ("openlayer", "closelayer") and data.strip() == "switcher":
+            # one layer per screen: only the first open / last close count
+            if ev == "openlayer":
+                self.switcher_layers += 1
+                if self.switcher_layers == 1:
+                    write("switcher_open", from_addr=self.focus)
+            else:
+                self.switcher_layers = max(0, self.switcher_layers - 1)
+                if self.switcher_layers == 0:
+                    self.switcher_closed = time.time()
+                    write("switcher_close", focus_addr=self.focus)
+
+
+def main():
+    prune()
+    write("daemon_start", idle_secs=IDLE_SECS)
+    threading.Thread(target=idle_loop, daemon=True).start()
+    last_prune = time.time()
+    while True:
+        sig, sock = find_socket()
+        if not sock:
+            time.sleep(2)
+            continue
+        st = State(sig)
+        aw = hyprctl_json(sig, "activewindow") or {}
+        if aw.get("address"):
+            st.pending = (aw.get("class", ""), aw.get("title", ""))
+            st.on_focus(aw["address"].removeprefix("0x"))
+        ws = (hyprctl_json(sig, "activeworkspace") or {}).get("name")
+        if ws:
+            st.ws = ws
+            write("workspace", ws=ws)
+        write("connected", instance=sig[-12:])
+        buf = b""
+        try:
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                *lines, buf = buf.split(b"\n")
+                for raw in lines:
+                    try:
+                        st.handle(raw.decode("utf-8", "replace"))
+                    except Exception as e:
+                        print("event error:", e, raw[:200], file=sys.stderr, flush=True)
+                if time.time() - last_prune > 86400:
+                    prune(); last_prune = time.time()
+        except OSError as e:
+            print("socket error:", e, file=sys.stderr, flush=True)
+        finally:
+            sock.close()
+        write("disconnected")
+        time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Bar widget output for the Jarvis task list (Waybar-style JSON).
+n=$(~/.local/bin/jtask count 2>/dev/null || echo 0)
+tip=$(~/.local/bin/jtask list 2>/dev/null | sed -E 's/^\[ \] #[0-9]+ /• /; s/  \(added.*//' | head -8)
+[ "$n" -gt 0 ] && text="󰄲 $n" || text="󰄲"
+if [ -f ~/.local/state/jarvis/focus.json ]; then left=$(( ($(jq -r .until ~/.local/state/jarvis/focus.json) - $(date +%s)) / 60 )); text="🎯 ${left}m  $text"; tip="Focusing: $(jq -r .what ~/.local/state/jarvis/focus.json)
+$tip"; fi
+jq -cn --arg t "$text" --arg tip "Jarvis tasks — click to tick off or add
+${tip:-Nothing on the list 🎉}" --arg c "$([ "$n" -gt 0 ] && echo active || echo idle)" '{text:$t, tooltip:$tip, class:$c}'

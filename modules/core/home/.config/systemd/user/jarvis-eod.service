@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis end-of-day wrap
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-eod
+TimeoutStartSec=4h

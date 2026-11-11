@@ -1,0 +1,10 @@
+[Unit]
+Description=Jarvis: "where was I?" recap after a 20+ minute break
+After=graphical-session.target
+PartOf=graphical-session.target
+[Service]
+ExecStart=%h/.local/bin/jarvis-return
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=graphical-session.target

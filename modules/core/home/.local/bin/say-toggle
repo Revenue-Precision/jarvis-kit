@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Stop the voice mid-sentence and toggle mute. Bound to SUPER+SHIFT+M.
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
+VN=${JARVIS_VOICE_NAME:-Jarvis}
+pkill -f "^$HOME/.local/share/kokoro/venv/bin/python $HOME/.local/share/kokoro/speak.py" ; pkill -f '^pw-play -a --rate 24000'
+F=~/.config/say/muted
+if [ -e "$F" ]; then rm -f "$F"; notify-send -a Jarvis -t 2000 "🔊 $VN unmuted"; { say "I'm back."; ~/.local/bin/jarvis-brief catchup; } &
+else touch "$F"; notify-send -a Jarvis -t 2000 "🔇 $VN muted"; fi

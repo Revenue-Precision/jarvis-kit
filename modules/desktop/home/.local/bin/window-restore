@@ -1,0 +1,17 @@
+#!/bin/bash
+# Super+Ctrl+Up: bring the most recently minimised window back onto the
+# workspace in front of you, focused and on top, the way Omarchy's dock does.
+
+ADDRESS=$(hyprctl clients -j | jq -r '[.[] | select(.workspace.name == "special:minimized")] | sort_by(if .focusHistoryID < 0 then 1e9 else .focusHistoryID end) | first | .address // empty')
+[[ -n $ADDRESS ]] || exit 0
+WORKSPACE=$(hyprctl monitors -j | jq -r 'first(.[] | select(.focused)) | .activeWorkspace.id')
+[[ $WORKSPACE =~ ^[0-9]+$ ]] || exit 0
+TARGET="window = \"address:$ADDRESS\""
+
+# A restored window is simply there again, without animating in.
+hyprctl dispatch "hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"1\", $TARGET })" >/dev/null
+hyprctl dispatch "hl.dsp.window.move({ workspace = \"$WORKSPACE\", $TARGET })" >/dev/null
+hyprctl dispatch "hl.dsp.focus({ $TARGET })" >/dev/null
+hyprctl dispatch "hl.dsp.window.alter_zorder({ mode = \"top\", $TARGET })" >/dev/null
+sleep 0.4
+hyprctl dispatch "hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"unset\", $TARGET })" >/dev/null

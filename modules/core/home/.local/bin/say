@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# say "text"  |  echo text | say   — speak via Kokoro (local). VOICE env or ~/.config/say/voice.
+K=~/.local/share/kokoro
+{ [ -e ~/.local/state/jarvis/in-meeting ] || [ -e ~/.local/state/jarvis/focus ]; } && [ -z "${JARVIS_FORCE:-}" ] && exit 0   # quiet during meetings/calls/focus
+VOICE=${VOICE:-$(cat ~/.config/say/voice 2>/dev/null || echo af_heart)}
+if [ $# -gt 0 ]; then text="$*"; elif [ ! -t 0 ]; then text=$(timeout 2 cat); else text=""; fi
+[ -z "$text" ] && exit 0
+~/.local/bin/jarvis-hud speaking "$text" 2>/dev/null
+trap '~/.local/bin/jarvis-hud idle speaking 2>/dev/null' EXIT
+"$K/venv/bin/python" "$K/speak.py" "$VOICE" "$text" 2>/dev/null \
+  | pw-play -a --rate 24000 --channels 1 --format f32 - 2>/dev/null

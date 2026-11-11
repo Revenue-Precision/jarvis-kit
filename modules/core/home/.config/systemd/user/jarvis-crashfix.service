@@ -1,0 +1,10 @@
+[Unit]
+Description=Jarvis: automatically diagnose and fix crashes
+After=graphical-session.target
+PartOf=graphical-session.target
+[Service]
+ExecStart=%h/.local/bin/jarvis-crashfix
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=graphical-session.target

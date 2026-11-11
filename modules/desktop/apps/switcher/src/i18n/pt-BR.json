@@ -1,0 +1,13 @@
+{
+  "Switcher": "Alternador de janelas",
+  "Keyboard shortcuts": "Atalhos de teclado",
+  "Next window": "Próxima janela",
+  "Previous window": "Janela anterior",
+  "Previous or next window": "Janela anterior ou próxima",
+  "Row above or below": "Linha acima ou abaixo",
+  "Release Alt": "Soltar Alt",
+  "Switch to the selected window": "Mudar para a janela selecionada",
+  "Close without switching": "Fechar sem mudar",
+  "Show or hide these shortcuts": "Mostrar ou ocultar estes atalhos",
+  "Window previews are unavailable: Hyprland isn't offering window capture.": "As prévias não estão disponíveis: o Hyprland não oferece captura de janelas."
+}

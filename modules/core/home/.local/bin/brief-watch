@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Runs the morning brief once per day: first moment after 07:00 that the screen is unlocked.
+STAMP=~/.local/state/brief/done
+while true; do
+  if [ "$(date +%H)" -ge 7 ] && [ "$(cat $STAMP 2>/dev/null)" != "$(date +%F)" ] && ! pgrep -x hyprlock >/dev/null; then
+    date +%F > $STAMP
+    sleep 3   # let the desktop settle after unlock
+    ~/.local/bin/morning-brief
+  fi
+  sleep 15
+done

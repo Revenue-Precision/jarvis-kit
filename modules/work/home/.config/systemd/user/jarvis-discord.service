@@ -1,0 +1,12 @@
+[Unit]
+Description=Jarvis: announce new Discord DMs
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/jarvis-discord watch
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target
