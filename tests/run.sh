@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# tests/run.sh — dry run, then real installs into throwaway HOMEs (never your own): core only, then everything with
+# profile-alex. Checks templates are filled, no /home/<you> path or secret is left, doctor runs, uninstall restores.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 2
+KIT=$PWD; ME_HOME=$HOME; pass=0; failn=0
+T=${TEST_TMP:-$(mktemp -d)}
+ok()   { echo "  PASS $*"; pass=$((pass+1)); }
+bad()  { echo "  FAIL $*"; failn=$((failn+1)); }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+leftovers() {   # $1 = HOME: author paths, unfilled placeholders, key-like strings in what was installed
+  local h=$1
+  # (kit.env and mcp-browser.json may hold this machine's real tool paths from `command -v`, e.g. a mise-installed playwright-mcp)
+  grep -rI -- "$ME_HOME/" "$h" 2>/dev/null | grep -v '/.local/share/jarvis-kit/' | grep -v '/.config/jarvis/kit.env:' \
+    | grep -vF "\"$(command -v playwright-mcp 2>/dev/null || echo NONE)\"" | cut -d: -f1 | sort -u
+  grep -rIl '@@[A-Z_]*@@' "$h/.config" "$h/.local/bin" "$h/.local/share/brief" 2>/dev/null | grep -v 'backlog.example' 
+  grep -rIlE 'sk_(live|test)_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[abpr]-|eyJ[A-Za-z0-9_-]{10,}\.' "$h" 2>/dev/null
+}
+
+echo "== 1. ./install.sh --dry-run (your real HOME; must change nothing)"
+before=$(find "$ME_HOME/.config/jarvis" "$ME_HOME/.config/hypr" "$ME_HOME/.local/bin" "$ME_HOME/.config/systemd/user" -maxdepth 1 -newer "$KIT/install.sh" 2>/dev/null | sort | md5sum)
+out=$(./install.sh --dry-run --yes --modules core,agents,work,desktop 2>&1); rc=$?
+after=$(find "$ME_HOME/.config/jarvis" "$ME_HOME/.config/hypr" "$ME_HOME/.local/bin" "$ME_HOME/.config/systemd/user" -maxdepth 1 -newer "$KIT/install.sh" 2>/dev/null | sort | md5sum)
+check "dry run exits 0" "[ $rc = 0 ]"
+check "dry run printed its plan" "grep -q 'dry-run' <<<\"\$out\""
+check "dry run wrote nothing" "[ '$before' = '$after' ] && [ ! -e '$ME_HOME/.config/hypr/jarvis-kit.lua' ] && [ ! -e '$ME_HOME/.local/share/jarvis-kit/manifest' ]"
+echo "$out" > "$T/dry-run.log"
+
+echo "== 2. core only into a throwaway HOME"
+H1=$T/home-core; mkdir -p "$H1"
+HOME=$H1 ./install.sh --modules core --yes --no-systemd --no-plugins --name Sam --voice af_heart > "$T/core.log" 2>&1; rc=$?
+check "install exits 0" "[ $rc = 0 ]"
+check "kit.env written with the answers" "grep -q '^JARVIS_USER_NAME=\"Sam\"' '$H1/.config/jarvis/kit.env' && grep -q '^JARVIS_MODULES=\"core\"' '$H1/.config/jarvis/kit.env'"
+check "persona rendered" "grep -q \"You are Jarvis, Sam's personal assistant\" '$H1/.config/jarvis/persona.md'"
+check "voice set" "[ \"\$(cat '$H1/.config/say/voice')\" = af_heart ]"
+check "scripts executable" "[ -x '$H1/.local/bin/say' ] && [ -x '$H1/.local/bin/jarvis-brief' ] && [ -x '$H1/.local/bin/voice-command' ]"
+check "core only (no agents/work/desktop/self files)" "[ ! -e '$H1/.local/bin/jarvis-agent' ] && [ ! -e '$H1/.local/bin/jarvis-reply' ] && [ ! -e '$H1/.local/bin/window-down' ] && [ ! -e '$H1/.local/bin/jarvis-self-timeline' ]"
+check "units copied, none enabled" "[ -f '$H1/.config/systemd/user/brief-watch.service' ] && [ ! -d '$H1/.config/systemd/user/default.target.wants' ]"
+check "keybindings file written (core keys)" "grep -q 'Voice command (hold to talk)' '$H1/.config/hypr/jarvis-kit.lua' && ! grep -q 'switcher' '$H1/.config/hypr/jarvis-kit.lua'"
+check "jarvis-kit command installed" "[ -L '$H1/.local/bin/jarvis-kit' ] && [ -x '$H1/.local/share/jarvis-kit/kit/bin/jarvis-kit' ]"
+l=$(leftovers "$H1"); check "no author paths / placeholders / secrets left" "[ -z \"\$l\" ]" || echo "$l" | sed 's/^/      /'
+check "no other user's /home path in installed scripts" "! grep -rIE '/home/[a-z]' '$H1/.local/bin' '$H1/.config' --exclude=kit.env -l | grep -v jarvis-kit/ | grep -q ."
+HOME=$H1 "$H1/.local/bin/jarvis-kit" doctor > "$T/core-doctor.log" 2>&1
+check "doctor runs and reports" "grep -q 'Settings' '$T/core-doctor.log' && grep -q 'name: Sam' '$T/core-doctor.log'"
+# a script actually reads kit.env: jtask round trip + jarvis-brief title helper
+check "jtask works in the new HOME" "HOME='$H1' '$H1/.local/bin/jtask' add 'try the kit' >/dev/null && HOME='$H1' '$H1/.local/bin/jtask' count | grep -qx 1"
+check "render is idempotent" "HOME='$H1' '$H1/.local/bin/jarvis-kit' render > '$T/render.log' 2>&1 && ! grep -q updated '$T/render.log'"
+sed -i 's/^JARVIS_USER_NAME=.*/JARVIS_USER_NAME="Robin"/' "$H1/.config/jarvis/kit.env"
+HOME=$H1 "$H1/.local/bin/jarvis-kit" render > "$T/render2.log" 2>&1
+check "render picks up a kit.env change (and backs up)" "grep -q \"Robin's personal assistant\" '$H1/.config/jarvis/persona.md' && ls '$H1/.local/share/jarvis-kit/backups/' | grep -q render-"
+
+echo "== 3. uninstall from that HOME restores it"
+mkdir -p "$T/home-pre/.config/jarvis"; H2=$T/home-pre; echo "my own persona" > "$H2/.config/jarvis/persona.md"
+mkdir -p "$H2/.config/hypr"; printf 'require("hypr.bindings")\n' > "$H2/.config/hypr/hyprland.lua"; cp "$H2/.config/hypr/hyprland.lua" "$T/hyprland.orig"
+mkdir -p "$H2/.local/bin"; echo '#!/bin/sh' > "$H2/.local/bin/say"; cp "$H2/.local/bin/say" "$T/say.orig"
+HOME=$H2 ./install.sh --modules core,desktop --yes --no-systemd --no-plugins --name Kim > "$T/pre.log" 2>&1
+check "kept the existing persona" "[ \"\$(cat '$H2/.config/jarvis/persona.md')\" = 'my own persona' ]"
+check "added the include to hyprland.lua" "grep -q 'hypr.jarvis-kit' '$H2/.config/hypr/hyprland.lua'"
+check "replaced say (backed up)" "! cmp -s '$H2/.local/bin/say' '$T/say.orig' && grep -rq '' '$H2/.local/share/jarvis-kit/backups'"
+HOME=$H2 "$H2/.local/bin/jarvis-kit" uninstall --yes > "$T/uninstall.log" 2>&1
+check "uninstall restored say" "cmp -s '$H2/.local/bin/say' '$T/say.orig'"
+check "uninstall restored hyprland.lua" "cmp -s '$H2/.config/hypr/hyprland.lua' '$T/hyprland.orig'"
+check "uninstall removed kit files" "[ ! -e '$H2/.local/bin/jarvis-brief' ] && [ ! -e '$H2/.config/hypr/jarvis-kit.lua' ] && [ ! -e '$H2/.local/bin/jarvis-kit' ] && [ ! -e '$H2/.config/jarvis/kit.env' ]"
+check "uninstall kept your persona" "[ \"\$(cat '$H2/.config/jarvis/persona.md')\" = 'my own persona' ]"
+
+echo "== 4. everything + profile-alex into a throwaway HOME"
+H3=$T/home-alex; mkdir -p "$H3"
+HOME=$H3 ./install.sh --profile alex --modules core,agents,work,desktop,self --yes --no-systemd --no-plugins > "$T/alex.log" 2>&1; rc=$?
+check "install exits 0" "[ $rc = 0 ]"
+check "profile persona installed" "grep -q 'CTO at' '$H3/.config/jarvis/persona.md'"
+check "profile keybindings (exact)" "grep -q 'Screenshot' '$H3/.config/hypr/jarvis-kit.lua' && ! grep -q 'jarvis-kit: skipped' '$H3/.config/hypr/jarvis-kit.lua'"
+check "agents.json has no session ids" "! grep -q session\\\" '$H3/.config/jarvis/agents.json'"
+check "report fixer configured via kit.env" "grep -q '^JARVIS_FIXER_ID=\"emily-fixer\"' '$H3/.config/jarvis/kit.env'"
+check "mcp config rendered with this HOME" "grep -q '$H3/.local/share/jarvis/browser' '$H3/.config/jarvis/mcp-browser.json'"
+check "self module files present" "[ -x '$H3/.local/bin/jarvis-self-timeline' ] && [ -f '$H3/.config/jarvis/self-idle/shell.qml' ]"
+l=$(leftovers "$H3"); check "no author paths / placeholders / secrets left" "[ -z \"\$l\" ]" || echo "$l" | sed 's/^/      /'
+check "python scripts compile" "for f in jtask jarvis-backlog jarvis-autopilot jarvis-self-report jarvis-self-timeline jarvis-whereami jarvis-insights jarvis-stats jarvis-nudge; do python3 -c 'import ast,sys;ast.parse(open(sys.argv[1]).read())' '$H3/.local/bin/'\$f || exit 1; done"
+check "bash scripts parse" "for f in \$(grep -lE '^#!.*bash' '$H3'/.local/bin/*); do bash -n \"\$f\" || exit 1; done"
+check "jarvis-backlog reads backlog.json" "HOME='$H3' python3 '$H3/.local/bin/jarvis-backlog' list --json | grep -qx '\\[\\]'"
+check "report fixer exits quietly when its repo is missing" "HOME='$H3' '$H3/.local/bin/jarvis-report-fixer' 2>&1 | grep -q \"isn't configured\""
+
+echo
+echo "logs: $T"
+echo "RESULT: $pass passed, $failn failed"
+[ $failn = 0 ]

@@ -1,0 +1,163 @@
+# jarvis-kit
+
+Jarvis is a voice and keyboard assistant for an [Omarchy](https://omarchy.org) laptop (Arch + Hyprland), built
+around Claude Code. You hold a key and talk (or type), and it drives the desktop, runs background jobs that report
+back by voice, gives you a morning brief and an end-of-day wrap, keeps a small task list, and can run long-lived
+Claude agents for your product repos. It started as Alex's own setup. This kit packages it so the rest of the team
+can install it on their laptops, one module at a time, with their own name, voice and keys.
+
+Everything runs as your user: shell and Python scripts in `~/.local/bin`, systemd **user** units, an Omarchy shell
+plugin for the HUD and bar panel, and one included Hyprland file for the keys. Speech-to-text goes through
+Superwhisper. Text-to-speech is Kokoro, running locally. The thinking is `claude -p` on your own Claude account.
+
+## Modules
+
+| Module | Default | What you get |
+|---|---|---|
+| **core** | always | **Voice out:** `say` (Kokoro, local), `say-mute`/`say-stop`/`say-toggle`. **Voice in:** `voice-command` (hold SUPER+ALT+V, Superwhisper → Claude Haiku → desktop action), instant no-AI shortcuts (`fast.tsv`), `jarvis-ask` (typed), plus an optional "Hey Jarvis" wake word and webcam gestures. **Jobs:** `jarvis-do` hands a job to a background Claude (own git worktree, never pushes) and reports back by voice; `jarvis-jobs`. **Briefs:** `morning-brief` (first unlock after 07:00 via `brief-watch`), `jarvis-eod` (18:00 day wrap), `jarvis-brief` (the reader, opened from the notification). **HUD:** the `jarviskit.hud` shell plugin (listening/thinking/speaking overlay + type-to-Jarvis prompt) and the `jarviskit.panel` bar widget (switches, stats, sessions). **Control/logs:** `jarvis-ctl`, `jarvis-log`, `jarvis-stats`, `jarvis-insights`, `jarvis-claude` (runs `claude` and logs what each call cost). **Persona:** `persona.md`, `names.md`. Also `jtask` tasks + bar menu, focus mode, "where was I?", look-at-this (SUPER+SHIFT+J), YouTube/Spotify by name, the HUD theme and an optional crash fixer. |
+| **agents** | on | `jarvis-agent` (one long-lived Claude Code session per product repo: `list`, `open`, `seed`, `run`), `jarvis-session` (your main "jarvis" session), an **empty** `agents.json`, a Playwright browser MCP config for agents, and a systemd drop-in that closes agent browsers cleanly. |
+| **work** | on | *Revenue Precision–specific by origin, configurable.* The Gmail + Google Calendar morning brief, the meeting bodyguard (heads-up, Join button, music paused and Jarvis kept quiet during calls), Discord DM alerts + `jarvis-reply` (writes and sends replies in your style by driving the Discord window), the 02:00 night shift (`jtask --for claude`), backlog → agents (`jarvis-backlog`, `jarvis-autopilot`, the panel's Work view), and the daily-report fixer (`jarvis-report-fixer`). |
+| **desktop** | on | Windows-style desktop. The **switcher** (Alt+Tab with live previews on every screen, C++/Qt) and **swipes** (3/4-finger touchpad gestures, C++/Qt) as sources to build. Super+arrows, Super+Down minimise/restore (`window-down`, `window-restore`), tap Super for the menu, Super+V clipboard, Windows-style maximise on floating workspaces (`winmax.lua`). |
+| **self** | **off** (opt-in) | Self-tracking: `jarvis-self-timeline` records which windows you focus and when you're idle (local only, terminal command lines reduced to the program name, kept 120 days), and `jarvis-self-report` writes a weekly "where did the week go" report to your briefs folder. |
+| **profile-alex** | `--profile alex` | Alex's exact preset in one go: his keybindings, voice shortcuts, persona, names, agents (without session ids), backlog mapping, autopilot settings and fixer settings. Implies core, agents, work and desktop. |
+
+## Install
+
+```sh
+git clone <this repo> ~/Work/jarvis-kit && cd ~/Work/jarvis-kit
+./install.sh --dry-run          # see exactly what it would do
+./install.sh                    # asks your name, voice and modules
+jarvis-kit setup-voice          # download the Kokoro voice (once)
+jarvis-kit doctor
+```
+
+Non-interactive: `./install.sh --yes --modules core,agents,desktop --name Sam --voice af_heart`.
+Alex: `./install.sh --profile alex`.
+
+What the installer does:
+
+1. **Checks dependencies** for the modules you picked and lists any that are missing (required and optional).
+2. **Asks** your name, the Kokoro voice and what to call it, the modules, the work settings (if you picked work)
+   and which optional units to switch on (wake word, gestures, battery saver, crash fixer, autopilot, report fixer).
+3. **Writes `~/.config/jarvis/kit.env`.**
+4. **Copies files** into `~/.local/bin`, `~/.config/...` and `~/.local/share/...`, filling the `*.tmpl` templates
+   from kit.env. It keeps your existing Jarvis config files (persona, shortcuts, agents.json, ...) unless you pass
+   `--overwrite-config`. Anything it replaces is backed up first.
+5. **Keybindings.** It compares the Jarvis keys with your current binds (the running Hyprland and your own
+   `~/.config/hypr/*.lua`). On a clash it asks whether to skip, replace or keep both (`--bind-clash`; `--yes` skips).
+   It writes the result to `~/.config/hypr/jarvis-kit.lua` and adds a single `pcall(require, "hypr.jarvis-kit")` line
+   to `hyprland.lua`, after backing that file up. Your own `bindings.lua` is not edited.
+6. **Shell plugins.** Enables `jarviskit.hud` and `jarviskit.panel` with `omarchy plugin enable`, backing up `shell.json` first.
+7. **Units.** Installs the systemd user units and enables the module defaults (`--no-systemd` copies them only).
+8. Records everything in `~/.local/share/jarvis-kit/manifest` and copies itself there, so the `jarvis-kit`
+   command keeps working after you delete the clone.
+
+`--build-apps` also builds and installs switcher and swipes as Arch packages (`makepkg -si`, so it asks for sudo).
+`--setup-voice` runs `jarvis-kit setup-voice`.
+
+## Configure
+
+Everything personal lives in **`~/.config/jarvis/kit.env`**. Scripts read it each time they run. The config
+templates (persona, names, shortcuts, MCP config) are filled in from it, so after you edit it, run
+**`jarvis-kit render`**: any files that change are backed up first.
+
+| Variable | Used for |
+|---|---|
+| `JARVIS_USER_NAME` | what Jarvis calls you, in every prompt |
+| `JARVIS_VOICE`, `JARVIS_VOICE_NAME` | Kokoro voice id (also in `~/.config/say/voice`) and its name in notifications |
+| `JARVIS_USER_CONTEXT` | one line about your role and products, for the persona |
+| `JARVIS_MODULES`, `JARVIS_PROFILE` | what's installed (morning-brief uses the Gmail/Calendar version only with `work`) |
+| `JARVIS_WORK_DIR`, `JARVIS_BRIEFS_DIR` | where your repos are (default `$HOME/Work`), where briefs go (default `$HOME/Work/briefs`) |
+| `JARVIS_WORK_CONTEXT`, `JARVIS_BACKLOG` | optional markdown files: company/people/priorities, and the backlog agents work from |
+| `JARVIS_COMPANY`, `JARVIS_GITHUB_ORG`, `JARVIS_VERCEL_TEAM` | names.md; example backlog repos; the agents' Vercel rule (left out if empty) |
+| `JARVIS_OPS_CONTACT` | who agents tell you to ask when they need a key or a billing change |
+| `JARVIS_DISCORD_CONTACT`, `JARVIS_DISCORD_SELF_NAME`, `JARVIS_STYLE_DIR` | Discord: who you DM most, your display name, an optional folder with `style-profile.md` and `archive/typed.jsonl` so replies sound like you |
+| `JARVIS_SESSION_TITLE` | regex for the window title of your main Jarvis Claude session (`jarvis-session`) |
+| `JARVIS_PLAYWRIGHT_MCP`, `JARVIS_CHROMIUM` | browser tools for agents (filled in by the installer) |
+| `JARVIS_FIXER_*` | the daily-report fixer, below |
+
+Other config, all in `~/.config/jarvis/` unless noted:
+- `persona.md`, `names.md` (the words speech-to-text gets wrong).
+- `~/.config/voice-command/shortcuts.md` (phrase → command), plus `shortcuts.d/*.md`, and `fast.tsv` (instant, no-AI regexes).
+- `agents.json`: `{name: {title, short, repo, product}}`. Add an agent, then run `jarvis-agent seed <name>`.
+- `backlog.json` (`## heading` → agent and GitHub repo; see `backlog.example.json`) and `autopilot.json` (off by default).
+- `focus-distractions` (window classes parked during focus).
+- Optional bar widget for the task list: add a command widget to `~/.config/omarchy/shell.json` with `"exec": "~/.config/omarchy/bar/scripts/jtask-status"`, `"onClick": "~/.local/bin/jtask-menu"`, `"interval": 5` (the installer leaves your bar layout alone).
+- self-tracking only: `app-names.json`, `app-projects.json`, `project-keys.json`.
+
+### Daily-report fixer (work)
+
+Your product emails a daily report of errors and unhappy users. Each morning `jarvis-report-fixer` reads the
+reports it hasn't handled yet, investigates in production (SELECT-only Supabase, read-only Vercel logs) and fixes what
+it can on a branch in its own worktree. It then pushes and opens a PR (never merges). To set it up, fill these in
+kit.env: `JARVIS_FIXER_REPO` (a checkout), `JARVIS_FIXER_REPORT_FROM` (sender address),
+`JARVIS_FIXER_REPORT_SUBJECT`, `JARVIS_FIXER_BASE` (branch), `JARVIS_FIXER_NAME`, `JARVIS_FIXER_SUPABASE_PROJECT`/`_ID`,
+`JARVIS_FIXER_VERCEL_PROJECT`, `JARVIS_FIXER_NOTES` (any extra instruction), `JARVIS_FIXER_ID` (its folder under
+`~/.local/share/jarvis/agents`) and `JARVIS_FIXER_AGENT` (its name in agents.json, so "Open session" works). Then run
+`systemctl --user enable --now jarvis-report-fixer.timer`. Until `JARVIS_FIXER_REPO` and `JARVIS_FIXER_REPORT_FROM` are
+set, it exits quietly.
+
+## Uninstall
+
+```sh
+jarvis-kit uninstall --dry-run   # what it would remove and restore
+jarvis-kit uninstall
+```
+
+Uninstall disables the units and plugins it enabled and removes its line from `hyprland.lua`. It then deletes the
+files it installed and **restores every file it had backed up**. It doesn't touch your data: tasks, jobs and agent
+notes in `~/.local/share/jarvis`, your briefs folder and the Kokoro model all stay. Backups are kept in
+`~/.local/share/jarvis-kit/backups`.
+
+## Requirements
+
+- Omarchy with the **Lua** Hyprland config (`~/.config/hypr/hyprland.lua`), `omarchy`, `omarchy-shell` (for the HUD/panel plugins), `uwsm-app`, `xdg-terminal-exec`.
+- **Claude Code** (`claude`) logged in to your Claude account. Gmail and Google Calendar connectors are needed for the work brief and meetings, and Supabase/Vercel connectors for the agents and fixer.
+- **Superwhisper** (`superwhisper` CLI) for speech-to-text.
+- PipeWire (`pw-play`, `pw-record`, `pw-dump`), `jq`, `python3`, `glow`, `grim`, `wl-copy`, `notify-send`, `curl`, `git`.
+- Optional: `yt-dlp` + `mpv` (YouTube), Spotify desktop, `wtype` (Discord replies), `gh` (backlog/PRs), `ghostty` (agent windows), `playwright-mcp` + `chromium` (agent browser testing), `qs` (self-tracking idle), `qmake6`/`make`/`makepkg` (building switcher and swipes).
+- Disk: the Kokoro model is about 340 MB. The wake word and gestures each need a Python venv (`jarvis-kit setup-wake`, `jarvis-kit setup-gestures`).
+
+`jarvis-kit doctor` checks all of this, plus whether Hyprland loaded the keys and whether any Jarvis key fires twice.
+
+## Revenue Precision–specific parts
+
+These parts came from Alex's work at Revenue Precision. They're kept but made configurable, and they're harmless if
+you leave them unset:
+
+- **work module**, all of it: the morning brief assumes Gmail + Calendar connectors. Discord replies drive the
+  Discord web app window. Backlog/autopilot assume a markdown backlog with `- [ ]` items, an owner in `*italics*` and
+  product repos on GitHub with `jarvis/*` branches. The report fixer assumes a daily report e-mail and a Supabase +
+  Vercel stack.
+- **agents**: the `run` prompt's house rules (worktree per fix, one PR per fix, browser-test before every PR, run your
+  own SQL and backfills, ask before deleting customer data or touching live Stripe) are RP's way of working. Edit
+  `jarvis-agent` if your team works differently.
+- **profile-alex**: Alex's names, products, people, repos, Supabase project ref, Discord ids and Chrome app ids.
+
+## What's in profile-alex
+
+`profiles/alex/` (installed with `--profile alex`):
+- `profile.env`: his kit.env values (name, Nicole voice, RP context, GitHub org, Vercel team, Discord contact, Emily fixer settings).
+- `hypr/10-alex.lua`: his exact keybindings from `bindings.lua` and `autostart.lua`, including the two that also fire an Omarchy default.
+- `home/.config/jarvis/`: persona, names, agents (no session ids), backlog mapping, autopilot, focus list and app/project names.
+- `home/.config/voice-command/`: his exact shortcuts and instant commands.
+- `home/.config/hypr/winmax.lua`: his copy, with the RP Hub app drawn without a title bar.
+
+It's the only place where personal data is meant to be. `tests/scrub.sh` lists it as intentional.
+
+## Layout
+
+```
+install.sh              installer
+bin/jarvis-kit          doctor / render / uninstall / setup-voice|wake|gestures / status
+lib/                    common.sh (shared shell), kitlib.py (kit.env, templates, keybinding clash scan)
+modules/<m>/module.conf description, dependencies, units, plugins
+modules/<m>/home/       files as they land in $HOME (*.tmpl are filled from kit.env)
+modules/<m>/hypr/       keybinding fragments combined into ~/.config/hypr/jarvis-kit.lua
+modules/desktop/apps/   switcher and swipes sources (bin/build, bin/test, bin/install)
+profiles/alex/          the profile-alex preset
+docs/live-fixes.md      patches for Alex's live laptop (not applied)
+tests/                  scrub.sh (secrets/personal data), run.sh (dry run + throwaway-HOME installs)
+```
+
+Before every commit, run `tests/scrub.sh` and `tests/run.sh`.
