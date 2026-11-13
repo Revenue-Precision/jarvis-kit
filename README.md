@@ -109,6 +109,22 @@ kit.env: `JARVIS_FIXER_REPO` (a checkout), `JARVIS_FIXER_REPORT_FROM` (sender ad
 `systemctl --user enable --now jarvis-report-fixer.timer`. Until `JARVIS_FIXER_REPO` and `JARVIS_FIXER_REPORT_FROM` are
 set, it exits quietly.
 
+## Updates
+
+The kit updates itself. `jarvis-kit-update.timer` checks GitHub at 09:00 and 14:00. When there's something new, it
+pulls into your clone, reinstalls, and sends a notification that opens what changed. **Any kit file you've edited is
+kept as yours**: the update skips it and lists it in the report. Your config files (persona, agents, kit.env) are
+always kept.
+
+```sh
+jarvis-kit update --check   # what's new, without applying it
+jarvis-kit update           # apply now
+systemctl --user disable --now jarvis-kit-update.timer   # stop automatic updates
+```
+
+If you change files inside the clone itself, updates wait until you commit or undo them. Installs from before 0.2.2
+switch this on with `git -C ~/Work/jarvis-kit pull && ~/Work/jarvis-kit/bin/jarvis-kit update`.
+
 ## Uninstall
 
 ```sh

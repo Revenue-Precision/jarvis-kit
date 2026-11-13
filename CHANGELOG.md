@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.2] - 2026-11-13
+
+### Added
+- **Automatic updates.** `jarvis-kit update` pulls the latest kit from GitHub and applies it. Kit files you've edited are kept (it checks them against checksums taken at install) and listed in the report. `jarvis-kit-update.timer` runs it at 09:00 and 14:00 and is on by default. `--check` shows what's new without applying it.
+- **Friday week in review.** On Fridays the 18:00 wrap covers Monday to Friday: earlier day wraps, PRs merged and open per agent repo, jobs, commits, tasks and the open backlog, written up with a stronger model.
+
 ## [0.2.1] - 2026-11-13
 
 ### Added

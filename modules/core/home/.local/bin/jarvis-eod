@@ -14,6 +14,39 @@ OPEN=$(~/.local/bin/jtask list 2>/dev/null)
 JOBS=$(for f in ~/.local/share/jarvis/jobs/*/job.json; do jq -r --arg d "$DAY" 'select(.started|startswith($d)) | "- [\(.source)] \(.task[0:90]) → \(.spoken // .status)"' "$f" 2>/dev/null; done)
 GIT=$(for d in "$WORKDIR"/*/; do [ -d "$d/.git" ] && git -C "$d" log --since=midnight --all --oneline 2>/dev/null | sed "s|^|$(basename "$d"): |"; done | head -25)
 FILES=$(find "$WORKDIR" -mindepth 2 -type f -newermt "$DAY" -not -path '*/.git/*' -not -path '*/node_modules/*' -not -path '*/briefs/*' 2>/dev/null | sed "s|$WORKDIR/||" | cut -d/ -f1 | sort | uniq -c | sort -rn | head -6)
+# Friday: the wrap covers the whole week (Monday 00:00 to now): earlier wraps, PRs per repo, jobs, commits, backlog.
+WEEK=""; MODEL=claude-haiku-5-5
+if [ "$(date +%u)" = 5 ]; then
+  MON=$(date -d "4 days ago" +%F); MODEL=claude-sonnet-5-5   # not "monday this week": GNU date gives next Monday on a Friday
+  WRAPS=$(for f in "$BRIEFS"/*-eod.md; do [ -f "$f" ] || continue; b=$(basename "$f"); [[ ! "$b" < "$MON" ]] && [ "$b" != "$DAY-eod.md" ] && { echo "### $b"; cat "$f"; echo; }; done)
+  REPOS=$(jq -r '.[].repo // empty' ~/.config/jarvis/agents.json 2>/dev/null | sed "s|^~|$HOME|")   # your agents' repos
+  [ -z "$REPOS" ] && REPOS=$(for d in "$WORKDIR"/*/; do [ -d "$d/.git" ] && echo "${d%/}"; done)
+  PRS=$(command -v gh >/dev/null && while IFS= read -r r; do
+    [ -d "$r/.git" ] || continue
+    m=$(cd "$r" && timeout 20 gh pr list --state merged --search "merged:>=$MON" --limit 40 --json number,title --jq '.[] | "  merged #\(.number) \(.title)"' 2>/dev/null)
+    o=$(cd "$r" && timeout 20 gh pr list --state open --limit 20 --json number,title --jq '.[] | "  open #\(.number) \(.title)"' 2>/dev/null)
+    [ -n "$m$o" ] && printf '%s:\n%s\n%s\n' "$(basename "$r")" "$m" "$o"
+  done <<<"$REPOS")
+  WJOBS=$(for f in ~/.local/share/jarvis/jobs/*/job.json; do jq -r --arg d "$MON" 'select(.started >= $d) | "- \(.started[0:10]) [\(.source)] \(.task[0:80]) → \((.spoken // .status)[0:160])"' "$f" 2>/dev/null; done | tail -60)
+  WDONE=$(~/.local/bin/jtask json | jq -r --arg d "$MON" '.tasks[] | select(.done and .done >= $d) | "- " + .text')
+  WGIT=$(for d in "$WORKDIR"/*/; do [ -d "$d/.git" ] && n=$(git -C "$d" log --since="$MON" --all --oneline 2>/dev/null | wc -l) && [ "$n" -gt 0 ] && echo "$(basename "$d"): $n commits"; done)
+  WEEK="IT IS FRIDAY: this wrap is the WEEK IN REVIEW (Monday $MON to now), bigger than a normal day wrap.
+Earlier day wraps this week:
+${WRAPS:-none}
+Pull requests per repo (merged since Monday, and still open):
+${PRS:-none}
+Agent and Jarvis jobs this week:
+${WJOBS:-none}
+Tasks ticked off this week:
+${WDONE:-none}
+Commits this week:
+${WGIT:-none}
+Open work and priorities (backlog, open items only):
+$(grep -E '^## |^- \[ \]|^- \[~\]' "${JARVIS_BACKLOG:-$WORKDIR/BACKLOG.md}" 2>/dev/null | cut -c1-220 | head -80)
+Jarvis usage this week:
+$(~/.local/bin/jarvis-stats week 2>/dev/null)
+"
+fi
 cat > /tmp/jarvis-eod-$$.txt <<P
 $(cat ~/.config/jarvis/persona.md)
 
@@ -31,18 +64,25 @@ Git commits today:
 ${GIT:-none}
 Folders with files changed today:
 ${FILES:-none}
-$( [ "$(date +%u)" = 5 ] && printf 'It is Friday: add ONE spoken sentence on how much Jarvis was used this week, and a "## Jarvis this week" section, from:\n%s\n' "$(~/.local/bin/jarvis-stats week)" )
+${WEEK}
 Discord today (mention only if someone DMed and it may need a reply):
 $(~/.local/bin/jarvis-discord summary --hours 10 2>/dev/null || echo 'not set up')
 
+$(if [ -n "$WEEK" ]; then cat <<W
+Output: first line SPOKEN: then at most 6 short sentences for $VN to say: the week's headline wins per product, what's waiting on $ME, what's lined up for next week, one wry closing line.
+Then a line --- then markdown: "# Week in review, <Mon date> – <Fri date>", "## The week in one paragraph", "## Shipped, per product" (a table: product | shipped/merged | still open), "## Waiting on $ME" (merges, decisions, things only they can do), "## Next week" (what's queued or due, from the backlog and open PRs), "## Today" (short), "## Jarvis this week" (usage, short). Plain English, tables where useful, no time estimates, don't invent anything not in the data.
+W
+else cat <<W
 Output: first line SPOKEN: then at most 4 short sentences for $VN to say (what got done, what carries over, one wry closing line).
 Then a line --- then markdown: "# Day wrap, <date>", "## Done", "## Carried over", "## Jarvis did" (only if any).
+W
+fi)
 P
-RES=$(cd ~ && ~/.local/bin/jarvis-claude eod -p "$(cat /tmp/jarvis-eod-$$.txt)" --model claude-haiku-5-5 --tools "" < /dev/null 2>/dev/null); rm -f /tmp/jarvis-eod-$$.txt
+RES=$(cd ~ && ~/.local/bin/jarvis-claude eod -p "$(cat /tmp/jarvis-eod-$$.txt)" --model "$MODEL" --tools "" < /dev/null 2>/dev/null); rm -f /tmp/jarvis-eod-$$.txt
 [ -z "$RES" ] && exit 1
 SP=$(grep -m1 -iE '^\**SPOKEN:?\**' <<<"$RES" | sed -E 's/^\**SPOKEN:?\**:? *//I')
 if grep -q '^---$' <<<"$RES"; then sed '1,/^---$/d' <<<"$RES" > "$OUT"; else printf '%s\n' "$RES" > "$OUT"; fi
 [ -z "$SP" ] && SP="Day wrapped. The details are in your briefs folder."
-systemd-run --user --quiet --collect ~/.local/bin/jarvis-brief notify eod "🌙 Day wrap" "$SP"
+systemd-run --user --quiet --collect ~/.local/bin/jarvis-brief notify eod "$( [ -n "$WEEK" ] && echo "🗓️ Week in review" || echo "🌙 Day wrap")" "$SP"
 printf '%s\n' "$SP" > "${OUT%.md}.spoken.txt"
 [ -e ~/.config/say/muted ] || flock ~/.config/say/.lock ~/.local/bin/say "$SP"

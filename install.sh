@@ -293,6 +293,9 @@ info "Installing files into $HOME"
 n_new=0; n_upd=0; n_kept=0; n_same=0
 install_one() {   # install_one <target-rel> <src>
   local rel=$1 src=$2 dst=$HOME/$1 tmp
+  if [ -n "${JARVIS_KIT_KEEP:-}" ] && [ -e "$dst" ] && grep -qxF "$dst" "$JARVIS_KIT_KEEP" 2>/dev/null; then   # jarvis-kit update: you edited it
+    n_kept=$((n_kept+1)); return 0
+  fi
   if [ -e "$dst" ] && [ "$OVERWRITE_CONFIG" != 1 ] && [ -z "${FROM_PROFILE[$rel]:-}" ] && keep_if_exists "$rel"; then
     n_kept=$((n_kept+1)); [ "$DRY" = 1 ] && printf '  %s[dry-run]%s keep your %s\n' "$c_dim" "$c_off" "$rel"; return 0
   fi
@@ -454,6 +457,18 @@ fi
 if [ "$SETUP_VOICE" = 1 ]; then run "$KIT_SRC/bin/jarvis-kit" setup-voice; fi
 if [ "$BUILD_APPS" = 1 ] && has_module desktop; then
   for a in switcher swipes; do info "Building $a"; run "$KIT_SRC/modules/desktop/apps/$a/bin/install"; done
+fi
+
+# what `jarvis-kit update` needs: where this came from, and each installed file's checksum (so it can tell your edits apart)
+if [ "$DRY" != 1 ]; then
+  { [ -d "$KIT_SRC/.git" ] && printf 'KIT_REPO=%q\n' "$KIT_SRC"; [ -n "$PROFILE_DIR" ] && printf 'KIT_PROFILE_DIR=%q\n' "$PROFILE_DIR"; } > "$KIT_STATE/source" 2>/dev/null || true
+  mf_files=$(grep '^file ' "$MANIFEST" 2>/dev/null | cut -d' ' -f2- | awk '!seen[$0]++')
+  old_sums=$(cat "$KIT_STATE/installed.sha256" 2>/dev/null || true)
+  while IFS= read -r f; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    if [ -n "${JARVIS_KIT_KEEP:-}" ] && grep -qxF "$f" "$JARVIS_KIT_KEEP"; then grep -F "  $f" <<<"$old_sums" | head -1   # still yours next time
+    else sha256sum "$f"; fi
+  done <<<"$mf_files" > "$KIT_STATE/installed.sha256.new" && mv "$KIT_STATE/installed.sha256.new" "$KIT_STATE/installed.sha256"
 fi
 
 say_ ""

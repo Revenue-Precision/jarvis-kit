@@ -1,0 +1,7 @@
+[Unit]
+Description=Pull and apply jarvis-kit updates from GitHub (keeps files you edited)
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-kit update --quiet
+TimeoutStartSec=15min

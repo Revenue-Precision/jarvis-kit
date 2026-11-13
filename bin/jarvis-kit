@@ -10,6 +10,8 @@
 #   jarvis-kit setup-wake          "Hey Jarvis" wake word: venv with openWakeWord in ~/.local/share/jarvis-wake
 #   jarvis-kit setup-gestures      hand gestures: venv with MediaPipe + model in ~/.local/share/jarvis-gestures
 #   jarvis-kit status              modules, profile and manifest summary
+#   jarvis-kit update [--check]    pull the latest kit from GitHub and apply it. Files you edited yourself are kept
+#                                  (it tells you which). Runs by itself twice a day (jarvis-kit-update.timer).
 #
 # Your data (tasks, briefs, jobs, agent notes in ~/.local/share/jarvis) is never touched by uninstall.
 set -uo pipefail
@@ -202,6 +204,56 @@ setup-gestures)
   venv_setup "$G" mediapipe==0.10.14 opencv-python-headless
   fetch https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task "$G/gesture_recognizer.task"
   say_ "  enable it: systemctl --user enable --now jarvis-gestures.service" ;;
+
+update)
+  QUIET=0; CHECK=0; for a in "$@"; do case $a in --quiet|-q) QUIET=1 ;; --check) CHECK=1 ;; esac; done
+  tell() { [ "$QUIET" = 1 ] && command -v jarvis-notify >/dev/null && jarvis-notify --source jarvis-kit "$@" || say_ "${@: -1}"; }
+  KIT_REPO=""; KIT_PROFILE_DIR=""; [ -f "$KIT_STATE/source" ] && . "$KIT_STATE/source"
+  [ -z "$KIT_REPO" ] && [ -d "$KIT_SRC/.git" ] && KIT_REPO=$KIT_SRC   # first update, run from the clone itself
+  [ -d "$KIT_REPO/.git" ] || die "don't know where your jarvis-kit clone is: run $HOME/Work/jarvis-kit/bin/jarvis-kit update once"
+  [ -f "$MANIFEST" ] || die "nothing installed yet: run ./install.sh"
+  BOOT=0; [ -f "$KIT_STATE/installed.sha256" ] || BOOT=1   # installed before updates existed: compare with the kit copy it came from
+  g() { git -C "$KIT_REPO" "$@"; }
+  g fetch --quiet 2>/dev/null || { [ "$QUIET" = 1 ] && exit 0; die "couldn't reach GitHub"; }
+  g rev-parse -q --verify '@{u}' >/dev/null || die "the clone's branch has no upstream"
+  BEHIND=$(g rev-list --count 'HEAD..@{u}')
+  [ "$BEHIND" = 0 ] && [ "$BOOT" = 0 ] && { [ "$QUIET" = 1 ] || ok "up to date ($(g log -1 --format='%h %s'))"; exit 0; }
+  if [ "$CHECK" = 1 ]; then say_ "$BEHIND new change(s):"; g log --format='  %h %s' 'HEAD..@{u}'; exit 0; fi
+  if [ -n "$(g status --porcelain --untracked-files=no)" ] || [ "$(g rev-list --count '@{u}..HEAD')" != 0 ]; then
+    tell --title "Jarvis update waiting" --level warn "$BEHIND kit update(s) available, but you've changed files inside $KIT_REPO itself. Commit or undo those, then run: jarvis-kit update"
+    exit 1
+  fi
+  OLD=$(g rev-parse HEAD); [ "$BEHIND" = 0 ] || g merge --quiet --ff-only '@{u}' || die "couldn't fast-forward $KIT_REPO"
+  KEEP=$(mktemp)
+  if [ "$BOOT" = 0 ]; then sha256sum -c "$KIT_STATE/installed.sha256" 2>/dev/null | sed -n 's/: FAILED$//p' > "$KEEP"
+  else mf file | while IFS= read -r f; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      orig=$(ls "$KIT_STATE"/kit/modules/*/home/"${f#"$HOME"/}" 2>/dev/null | head -1)
+      [ -n "$orig" ] && ! cmp -s "$f" "$orig" && echo "$f"
+    done > "$KEEP"; fi
+  UNITDIR=$HOME/.config/systemd/user; BEFORE=$(ls "$UNITDIR" 2>/dev/null)
+  LOG=$KIT_STATE/last-update.log
+  if ! JARVIS_KIT_KEEP=$KEEP "$KIT_REPO/install.sh" --yes --no-systemd --no-plugins --no-live-background \
+        ${KIT_PROFILE_DIR:+--profile "$KIT_PROFILE_DIR"} > "$LOG" 2>&1; then
+    g reset --quiet --hard "$OLD"; rm -f "$KEEP"
+    tell --title "Jarvis update failed" --level error --file "$LOG" "The kit update didn't apply; nothing changed. The log has why."
+    exit 1
+  fi
+  if [ "$NOSYS" != 1 ]; then   # new timers/services that the kit switches on by default
+    systemctl --user daemon-reload
+    . "$KIT_ENV" 2>/dev/null; for m in ${JARVIS_MODULES:-core}; do
+      for u in $(. "$KIT_SRC/modules/$m/module.conf" 2>/dev/null; echo "${UNITS_ENABLE:-}"); do
+        grep -qxF "$u" <<<"$BEFORE" || { systemctl --user enable --now "$u" >/dev/null 2>&1 && ok "switched on $u"; }
+      done
+    done
+  fi
+  REPORT=$KIT_STATE/last-update.md
+  { echo "# Jarvis kit updated ($(date '+%-d %b %H:%M'))"; echo; echo "## What changed"; [ "$BEHIND" = 0 ] && echo "- Nothing new on GitHub; this run switched on automatic updates." || g log --format='- %s' "$OLD..HEAD"
+    if [ -s "$KEEP" ]; then echo; echo "## Kept your version of these (you'd edited them)"; sed 's|^'"$HOME"'|- ~|' "$KEEP"
+      echo; echo "The kit's new version of each is under $KIT_REPO/modules/<module>/home/ if you want to compare or copy it over."; fi; } > "$REPORT"
+  N=$(wc -l < "$KEEP"); rm -f "$KEEP"
+  tell --title "Jarvis updated" --level ok --file "$REPORT" "$BEHIND new kit change(s) applied$([ "$N" -gt 0 ] && echo ", $N file(s) you edited kept as yours")."
+  [ "$QUIET" = 1 ] || cat "$REPORT" ;;
 
 status)
   [ -f "$KIT_ENV" ] && grep -E '^JARVIS_(USER_NAME|VOICE|MODULES|PROFILE)=' "$KIT_ENV"

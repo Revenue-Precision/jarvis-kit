@@ -66,6 +66,8 @@ If you'd rather edit by hand, this is where things live:
 | Scripts | `~/.local/bin/` (plain shell and Python: open them, change them) |
 | Scheduled things (brief, day wrap, night shift) | `systemctl --user list-timers` |
 
+**It updates itself.** Twice a day it pulls the latest kit from GitHub and tells you what changed. Any file you've edited is kept as yours. `jarvis-kit update` gets updates now.
+
 Nothing breaks permanently. The installer backs up every file it replaces, `omarchy refresh <thing>` puts an Omarchy default back, and `jarvis-kit uninstall` restores what was there before.
 
 ## 4. The parts you'll see

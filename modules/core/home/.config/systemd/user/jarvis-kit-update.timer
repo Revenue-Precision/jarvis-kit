@@ -1,0 +1,8 @@
+[Unit]
+Description=Check for jarvis-kit updates twice a day
+[Timer]
+OnCalendar=*-*-* 09:00,14:00
+Persistent=true
+RandomizedDelaySec=10min
+[Install]
+WantedBy=timers.target

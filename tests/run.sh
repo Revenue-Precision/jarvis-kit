@@ -88,6 +88,37 @@ else echo "   skipped: no private profile at $PROF"; fi
 echo "== 5. --profile server into a throwaway HOME (headless; notifier dry-run; fake claude/gh, local git remote)"
 . "$KIT/tests/server.sh"
 
+echo "== 6. jarvis-kit update: pulls from GitHub (a local remote here), applies, keeps files you edited"
+U=$T/upd; HU=$U/home; mkdir -p "$U/src" "$HU"
+(cd "$KIT" && tar --exclude=.git -cf - .) | tar -C "$U/src" -xf -
+git -C "$U/src" init -q -b main && git -C "$U/src" add -A && git -C "$U/src" -c user.name=t -c user.email=t@t commit -qm base
+git clone -q --bare "$U/src" "$U/origin.git" && git clone -q "$U/origin.git" "$U/clone"
+(cd "$U/clone" && HOME=$HU ./install.sh --modules core --yes --no-systemd --no-plugins --name Sam --voice af_heart > "$T/upd-install.log" 2>&1)
+check "install records where it came from + checksums" "grep -q 'KIT_REPO=' '$HU/.local/share/jarvis-kit/source' && [ -s '$HU/.local/share/jarvis-kit/installed.sha256' ]"
+echo '# my own tweak' >> "$HU/.local/bin/jarvis-eod"                      # you edited one kit script
+echo '# new upstream line' >> "$U/src/modules/core/home/.local/bin/jarvis-eod"   # upstream changed it too
+echo '# upstream fix' >> "$U/src/modules/core/home/.local/bin/jarvis-brief"     # and another you didn't touch
+git -C "$U/src" -c user.name=t -c user.email=t@t commit -qam "upstream fix" && git -C "$U/src" push -q "$U/origin.git" main
+HOME=$HU "$HU/.local/bin/jarvis-kit" update --check > "$T/upd-check.log" 2>&1
+check "update --check lists the new change, applies nothing" "grep -q 'upstream fix' '$T/upd-check.log' && ! grep -q 'upstream fix' '$HU/.local/bin/jarvis-brief'"
+HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd.log" 2>&1; rc=$?
+check "update exits 0" "[ $rc = 0 ]"
+check "untouched script updated" "grep -q '# upstream fix' '$HU/.local/bin/jarvis-brief'"
+check "your edited script kept as yours, and the report says so" "grep -q '# my own tweak' '$HU/.local/bin/jarvis-eod' && ! grep -q 'new upstream line' '$HU/.local/bin/jarvis-eod' && grep -q 'jarvis-eod' '$HU/.local/share/jarvis-kit/last-update.md'"
+check "installed kit copy refreshed" "grep -q '# upstream fix' '$HU/.local/share/jarvis-kit/kit/modules/core/home/.local/bin/jarvis-brief'"
+echo '# second' >> "$U/src/README.md"; git -C "$U/src" -c user.name=t -c user.email=t@t commit -qam second && git -C "$U/src" push -q "$U/origin.git" main
+HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd2.log" 2>&1
+check "still yours on the next update" "grep -q '# my own tweak' '$HU/.local/bin/jarvis-eod'"
+HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd3.log" 2>&1
+check "nothing new: up to date" "grep -q 'up to date' '$T/upd3.log'"
+# an install from before updates existed (no checksums, no source file), already pulled: run from the clone once
+HB=$U/home-old; mkdir -p "$HB"
+(cd "$U/clone" && HOME=$HB ./install.sh --modules core --yes --no-systemd --no-plugins --name Sam --voice af_heart > "$T/upd-old.log" 2>&1)
+rm -f "$HB/.local/share/jarvis-kit/installed.sha256" "$HB/.local/share/jarvis-kit/source"
+echo '# fil tweak' >> "$HB/.local/bin/jarvis-brief"
+HOME=$HB "$U/clone/bin/jarvis-kit" update > "$T/upd-boot.log" 2>&1; rc=$?
+check "first update on an older install: runs from the clone, keeps edits, records checksums" "[ $rc = 0 ] && grep -q '# fil tweak' '$HB/.local/bin/jarvis-brief' && grep -q jarvis-brief '$HB/.local/share/jarvis-kit/last-update.md' && [ -s '$HB/.local/share/jarvis-kit/installed.sha256' ] && grep -q KIT_REPO '$HB/.local/share/jarvis-kit/source'"
+
 echo
 echo "logs: $T"
 echo "RESULT: $pass passed, $failn failed"
