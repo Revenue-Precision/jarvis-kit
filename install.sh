@@ -4,13 +4,13 @@
 #   ./install.sh                       interactive: asks your name, voice and modules
 #   ./install.sh --dry-run             show everything it would do, change nothing
 #   ./install.sh --yes --modules core,desktop --name Sam --voice af_heart
-#   ./install.sh --profile alex        the profile-alex preset (exact keys, voice shortcuts, persona, agents)
+#   ./install.sh --profile ~/Work/jarvis-profile-NAME   your own private preset folder (profile.env, home/, hypr/), kept outside this repo
 #   ./install.sh --profile server      headless team server (Ubuntu 24.04): see docs/server-setup.md
 #
 # Options:
 #   --modules LIST       comma/space list of: core agents work desktop self   (core is always included)
 #                        or just: server   (headless; installs alone, reusing the headless scripts of core/agents/work)
-#   --profile NAME       preset from profiles/NAME (sets values and overrides files; default modules core,agents,work,desktop)
+#   --profile NAME       preset from profiles/NAME or a path to your own profile folder (sets values and overrides files; default modules core,agents,work,desktop)
 #   --name NAME          your first name (what Jarvis calls you)
 #   --voice ID           Kokoro voice id (af_heart, af_nicole, af_bella, am_michael, bf_emma, bm_george, ...)
 #   --voice-name NAME    what the voice is called in notifications (default: from the voice id)
@@ -66,11 +66,16 @@ export DRY
 [ -z "$BIND_CLASH" ] && [ -n "$PROFILE" ] && BIND_CLASH=keep
 [ -z "$BIND_CLASH" ] && { [ "$YES" = 1 ] && BIND_CLASH=skip || BIND_CLASH=ask; }
 [[ $BIND_CLASH =~ ^(ask|skip|replace|keep)$ ]] || die "--bind-clash must be ask, skip, replace or keep"
-[ -n "$PROFILE" ] && { [ -d "$KIT_SRC/profiles/$PROFILE" ] || die "no profile '$PROFILE' (have: $(ls "$KIT_SRC/profiles" | tr '\n' ' '))"; }
+PROFILE_DIR=""
+if [ -n "$PROFILE" ]; then   # a name under profiles/ (e.g. server) or a path to your own private profile folder
+  if [ -d "$PROFILE" ] && [[ $PROFILE == */* ]]; then PROFILE_DIR=$(cd "$PROFILE" && pwd); PROFILE=$(basename "$PROFILE_DIR"); PROFILE=${PROFILE#jarvis-profile-}
+  else PROFILE_DIR=$KIT_SRC/profiles/$PROFILE; fi
+  [ -d "$PROFILE_DIR" ] || die "no profile '$PROFILE' (have: $(ls "$KIT_SRC/profiles" | tr '\n' ' '), or pass a path to your own profile folder)"
+fi
 [ -z "$ARG_NOTIFIER" ] || [[ $ARG_NOTIFIER =~ ^(desktop|file|dryrun|none)$ ]] || die "--notifier must be desktop, file, dryrun or none"
 # a profile may name its modules (profile.env JARVIS_MODULES); the server module is headless and installs on its own
 PROFILE_MODULES=""
-[ -n "$PROFILE" ] && PROFILE_MODULES=$(sed -n 's/^JARVIS_MODULES="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$KIT_SRC/profiles/$PROFILE/profile.env" 2>/dev/null)
+[ -n "$PROFILE" ] && PROFILE_MODULES=$(sed -n 's/^JARVIS_MODULES="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$PROFILE_DIR/profile.env" 2>/dev/null)
 SERVER=0; [[ " $(tr ',' ' ' <<<"${ARG_MODULES:-$PROFILE_MODULES}") " == *" server "* ]] && SERVER=1
 [ "$SERVER" = 1 ] && { DO_HYPR=0; DO_PLUGINS=0; }
 
@@ -110,7 +115,7 @@ set_default() { [ -n "${CFG[$1]+x}" ] || CFG[$1]=$2; }
 cap() { local s=$1; printf '%s' "${s^}"; }
 
 load_env_file "$KIT_ENV"
-[ -n "$PROFILE" ] && load_env_file "$KIT_SRC/profiles/$PROFILE/profile.env"
+[ -n "$PROFILE" ] && load_env_file "$PROFILE_DIR/profile.env"
 set_default JARVIS_USER_NAME "$(cap "$(id -un)")"
 set_default JARVIS_VOICE af_heart
 set_default JARVIS_USER_CONTEXT "not told yet (edit JARVIS_USER_CONTEXT in ~/.config/jarvis/kit.env, then run jarvis-kit render)."
@@ -277,11 +282,11 @@ for m in $MODULES; do
     t=${b#*:}; SRC_OF[${t%.tmpl}]=$f
   done
 done
-if [ -n "$PROFILE" ] && [ -d "$KIT_SRC/profiles/$PROFILE/home" ]; then
+if [ -n "$PROFILE" ] && [ -d "$PROFILE_DIR/home" ]; then
   while IFS= read -r -d '' f; do
-    rel=${f#"$KIT_SRC/profiles/$PROFILE/home/"}; t=${rel%.tmpl}
+    rel=${f#"$PROFILE_DIR/home/"}; t=${rel%.tmpl}
     if [ -n "${SRC_OF[$t]:-}" ] || [ -z "${PROVIDED[$t]:-}" ]; then SRC_OF[$t]=$f; FROM_PROFILE[$t]=1; fi
-  done < <(find "$KIT_SRC/profiles/$PROFILE/home" -type f -print0)
+  done < <(find "$PROFILE_DIR/home" -type f -print0)
 fi
 
 info "Installing files into $HOME"
@@ -351,8 +356,8 @@ HYPR=$HOME/.config/hypr
 if [ "$DO_HYPR" = 1 ]; then
   info "Keybindings"
   frags=()
-  if [ -n "$PROFILE" ] && compgen -G "$KIT_SRC/profiles/$PROFILE/hypr/*.lua" >/dev/null; then
-    frags=("$KIT_SRC"/profiles/"$PROFILE"/hypr/*.lua)
+  if [ -n "$PROFILE" ] && compgen -G "$PROFILE_DIR/hypr/*.lua" >/dev/null; then
+    frags=("$PROFILE_DIR"/hypr/*.lua)
   else
     for m in $MODULES; do for f in "$KIT_SRC"/modules/"$m"/hypr/*.lua; do [ -e "$f" ] && frags+=("$f"); done; done
   fi

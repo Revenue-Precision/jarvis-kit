@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/run.sh — dry run, then real installs into throwaway HOMEs (never your own): core only, then everything with
-# profile-alex, then the headless server profile (tests/server.sh). Checks templates are filled, no /home/<you> path or
+# a private profile folder (if present), then the headless server profile (tests/server.sh). Checks templates are filled, no /home/<you> path or
 # secret is left, doctor runs, uninstall restores, and the server's guardrails actually hold.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
@@ -64,9 +64,12 @@ check "uninstall restored hyprland.lua" "cmp -s '$H2/.config/hypr/hyprland.lua' 
 check "uninstall removed kit files" "[ ! -e '$H2/.local/bin/jarvis-brief' ] && [ ! -e '$H2/.config/hypr/jarvis-kit.lua' ] && [ ! -e '$H2/.local/bin/jarvis-kit' ] && [ ! -e '$H2/.config/jarvis/kit.env' ]"
 check "uninstall kept your persona" "[ \"\$(cat '$H2/.config/jarvis/persona.md')\" = 'my own persona' ]"
 
-echo "== 4. everything + profile-alex into a throwaway HOME"
+echo "== 4. everything + a private profile folder into a throwaway HOME"
+# A private preset folder lives outside the repo (default ../jarvis-profile-alex, or JARVIS_TEST_PROFILE); skipped if absent.
+PROF=${JARVIS_TEST_PROFILE:-$(cd .. && pwd)/jarvis-profile-alex}
+if [ -d "$PROF" ]; then
 H3=$T/home-alex; mkdir -p "$H3"
-HOME=$H3 ./install.sh --profile alex --modules core,agents,work,desktop,self --yes --no-systemd --no-plugins > "$T/alex.log" 2>&1; rc=$?
+HOME=$H3 ./install.sh --profile "$PROF" --modules core,agents,work,desktop,self --yes --no-systemd --no-plugins > "$T/alex.log" 2>&1; rc=$?
 check "install exits 0" "[ $rc = 0 ]"
 check "profile persona installed" "grep -q 'CTO at' '$H3/.config/jarvis/persona.md'"
 check "profile keybindings (exact)" "grep -q 'Screenshot' '$H3/.config/hypr/jarvis-kit.lua' && ! grep -q 'jarvis-kit: skipped' '$H3/.config/hypr/jarvis-kit.lua'"
@@ -79,6 +82,8 @@ check "python scripts compile" "for f in jtask jarvis-backlog jarvis-autopilot j
 check "bash scripts parse" "for f in \$(grep -lE '^#!.*bash' '$H3'/.local/bin/*); do bash -n \"\$f\" || exit 1; done"
 check "jarvis-backlog reads backlog.json" "HOME='$H3' python3 '$H3/.local/bin/jarvis-backlog' list --json | grep -qx '\\[\\]'"
 check "report fixer exits quietly when its repo is missing" "HOME='$H3' '$H3/.local/bin/jarvis-report-fixer' 2>&1 | grep -q \"isn't configured\""
+
+else echo "   skipped: no private profile at $PROF"; fi
 
 echo "== 5. --profile server into a throwaway HOME (headless; notifier dry-run; fake claude/gh, local git remote)"
 . "$KIT/tests/server.sh"

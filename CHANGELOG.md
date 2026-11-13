@@ -8,7 +8,12 @@
 - `jarvis-said`: click the HUD island or captions to read what Jarvis said; right-click to stop it talking.
 - `mdview`: a Markdown reading window with tables and task lists that re-renders on save (optional deps `cmark-gfm`, `chromium`).
 
+### Removed
+- **profile-alex** and `docs/live-fixes.md` are out of the repo: personal presets now live in a private folder passed with `--profile <path>`. Fresh installs start from empty templates.
+
 ### Changed
+- `persona.md` template: a short base plus empty **Personality / About me / Rules** sections to fill in. Alex's butler style is no longer the default.
+- `jarvis-report-fixer`: skips the run (no Claude call) when another machine already pushed today's `jarvis/<id>-<date>-*` branch. `--force` overrides this.
 - HUD: the island window is only the pill. Its chips are clickable: agents open the job list, the meeting chip opens the calendar.
 - `jarvis-hud` keeps the last 200 spoken lines in `~/.local/state/jarvis/said.tsv`.
 - Agent browser clean-up now applies to every user service, including ad-hoc `systemd-run` jobs (`service.d/jarvis-browser-cleanup.conf`). It only matches automation Chromium (`--remote-debugging-*`), never your own browser.

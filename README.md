@@ -27,7 +27,7 @@ Superwhisper. Text-to-speech is Kokoro, running locally. The thinking is `claude
 | **desktop** | on | Windows-style desktop. The **switcher** (Alt+Tab with live previews on every screen, C++/Qt) and **swipes** (3/4-finger touchpad gestures, C++/Qt) as sources to build. Super+arrows, Super+Down minimise/restore (`window-down`, `window-restore`), tap Super for the menu, Super+V clipboard, Windows-style maximise on floating workspaces (`winmax.lua`). |
 | **self** | **off** (opt-in) | Self-tracking: `jarvis-self-timeline` records which windows you focus and when you're idle (local only, terminal command lines reduced to the program name, kept 120 days), and `jarvis-self-report` writes a weekly "where did the week go" report to your briefs folder. |
 | **server** | `--profile server` | *Headless team server (Ubuntu 24.04), not a laptop.* Installs on its own: no voice, desktop or keys. Reuses the headless scripts (`jarvis-agent run`, `jarvis-claude`, `jarvis-do`, night shift, backlog/autopilot, report fixer) and adds `jarvis-server` (scheduled error-fix, SEO, code-check and daily-report passes per product repo, the report's planned tasks as a feedback loop, optional Hub offers and GitHub-issue input, auto-merge rules that ship off), `jarvis-status` (+ `status.json` and a read-only page) and `jarvis-display` (optional virtual screen to watch the agents' browser). PR-only into `dev`, pause switch, 3 agents at once, usage-limit pause, audit log. See **[docs/server-setup.md](docs/server-setup.md)** and [docs/hub-format.md](docs/hub-format.md). |
-| **profile-alex** | `--profile alex` | Alex's exact preset in one go: his keybindings, voice shortcuts, persona, names, agents (without session ids), backlog mapping, autopilot settings and fixer settings. Implies core, agents, work and desktop. |
+| **your own profile** | `--profile <folder>` | Optional private preset kept **outside** this repo: `profile.env` (kit.env values), `home/` (your config files) and `hypr/*.lua` (exact keybindings). Alex's lives in `~/Work/jarvis-profile-alex`. Everyone else starts from the empty templates. |
 
 ## Install
 
@@ -40,7 +40,7 @@ jarvis-kit doctor
 ```
 
 Non-interactive: `./install.sh --yes --modules core,agents,desktop --name Sam --voice af_heart`.
-Alex: `./install.sh --profile alex`. The team server: `./install.sh --profile server` (see docs/server-setup.md).
+Your own private preset: `./install.sh --profile ~/Work/jarvis-profile-<you>`. The team server: `./install.sh --profile server` (see docs/server-setup.md).
 
 What the installer does:
 
@@ -144,18 +144,12 @@ you leave them unset:
 - **agents**: the `run` prompt's house rules (worktree per fix, one PR per fix, browser-test before every PR, run your
   own SQL and backfills, ask before deleting customer data or touching live Stripe) are RP's way of working. Edit
   `jarvis-agent` if your team works differently.
-- **profile-alex**: Alex's names, products, people, repos, Supabase project ref, Discord ids and Chrome app ids.
 
-## What's in profile-alex
+## Your own profile
 
-`profiles/alex/` (installed with `--profile alex`):
-- `profile.env`: his kit.env values (name, Nicole voice, RP context, GitHub org, Vercel team, Discord contact, Emily fixer settings).
-- `hypr/10-alex.lua`: his exact keybindings from `bindings.lua` and `autostart.lua`, including the two that also fire an Omarchy default.
-- `home/.config/jarvis/`: persona, names, agents (no session ids), backlog mapping, autopilot, focus list and app/project names.
-- `home/.config/voice-command/`: his exact shortcuts and instant commands.
-- `home/.config/hypr/winmax.lua`: his copy, with the RP Hub app drawn without a title bar.
-
-It's the only place where personal data is meant to be. `tests/scrub.sh` lists it as intentional.
+Personal presets aren't in this repo. A fresh install gets **empty templates**: a persona with sections to fill in,
+names, shortcuts, and an empty `agents.json`. To keep your exact setup for reinstalls, copy your files into a folder
+of your own (`profile.env`, `home/...`, `hypr/*.lua`) and pass it with `--profile <folder>`.
 
 ## Layout
 
@@ -167,9 +161,8 @@ modules/<m>/module.conf description, dependencies, units, plugins
 modules/<m>/home/       files as they land in $HOME (*.tmpl are filled from kit.env)
 modules/<m>/hypr/       keybinding fragments combined into ~/.config/hypr/jarvis-kit.lua
 modules/desktop/apps/   switcher and swipes sources (bin/build, bin/test, bin/install)
-profiles/alex/          the profile-alex preset
 profiles/server/        the RP team-server preset (products, PDM and PGOU first)
-docs/live-fixes.md      patches for Alex's live laptop (not applied)
+docs/start-here-mac.md  start here: new users (from macOS/Windows), OS-level control, customising, running agents
 docs/server-setup.md    the team server: accounts/tokens, Hetzner box, hardening, install, smoke test, guardrails
 docs/hub-format.md      status.json / daily-report formats and the Hub MCP tools the server expects
 tests/                  scrub.sh (secrets/personal data), run.sh (dry run + throwaway-HOME installs), server.sh (server profile)

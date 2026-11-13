@@ -34,6 +34,12 @@ trap '[ "$(jq -r .status "$JD/job.json" 2>/dev/null)" = running ] && finish_job 
 
 # fresh worktree on the base branch
 git -C "$REPO" fetch -q origin 2>>"$LOG"
+# Only one fixer per product per day, across every machine: if another person's fixer already pushed today's
+# branch (jarvis/<id>-<today>-*), stop before spending anything. --force skips this check.
+if [ "$FORCED" = no ] && git -C "$REPO" ls-remote --exit-code --heads origin "jarvis/$FID-$DAY-*" >/dev/null 2>&1; then
+  finish_job done "Someone else's $PRODUCT fixer already ran today; skipped."; trap - EXIT
+  echo "skipped: jarvis/$FID-$DAY-* already on origin (another machine ran today)"; exit 0
+fi
 BR=jarvis/$FID-$STAMP; WT=~/.local/share/jarvis/worktrees/$FID-$STAMP
 git -C "$REPO" worktree add -q -b "$BR" "$WT" "origin/$BASE" 2>>"$LOG" || { ~/.local/bin/jarvis-notify --title "$PRODUCT fixer" --level error --source "$FID" "Couldn't make a worktree; see $LOG"; exit 1; }
 

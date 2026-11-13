@@ -2,6 +2,15 @@
 
 This guide is for anyone setting up Jarvis who is used to macOS. Read it once before you run the installer.
 
+## 0. Your machine
+
+Jarvis runs on **Omarchy** (Arch Linux), not on macOS or Windows. On a Windows PC laptop:
+- **Install Omarchy on the laptop itself** from a USB stick: see omarchy.org. It can replace Windows, or sit next to it if you choose your boot drive at start-up.
+- It doesn't work inside Windows (WSL) or in a virtual machine. The voice, the on-screen display and window control all need Omarchy to be the real desktop.
+- Back up anything you need from Windows first.
+
+Your install starts **empty and yours**: a persona with sections to fill in, no agents, and your own name and voice. Nobody else's settings come with it.
+
 ## 1. What you're installing
 
 Jarvis isn't an app. **It's part of your operating system.** On this laptop it can:
@@ -82,7 +91,7 @@ Nothing breaks permanently. The installer backs up every file it replaces, `omar
 
 Talk to it: hold `SUPER + ALT + V`, speak, and let go. Type to it: `SUPER + ALT + J`. Ask about what's on screen: `SUPER + SHIFT + J`.
 
-## 5. Running agents the way Alex does
+## 5. Running agents the way we do
 
 This is the main reason to have Jarvis. The idea is one long-lived Claude agent per product repo. Each agent keeps its own notes and memory, and you hand it work by voice, by typing, or from a backlog.
 
@@ -105,7 +114,10 @@ This is the main reason to have Jarvis. The idea is one long-lived Claude agent 
    | `jarvis-agent list` | shows every agent |
 4. **Small one-off jobs.** `jarvis-do "<task>"` gives a background Claude its own worktree for a single task. It never pushes.
 5. **A backlog.** Write tasks under `## <product>` headings in a markdown file, map the headings to agents in `backlog.json`, and `jarvis-backlog` hands them out. `jarvis-autopilot` does that every 10 minutes if you switch it on. It's off by default.
-6. **Night shift.** Tasks added with `jtask add "<task>" --for claude --project <repo>` run at 02:00.
+6. **Daily-report fixer.** This reads a product's daily error report and fixes what it can. Leave it **off** on your laptop: Alex runs it, and it moves to the team server next.
+
+   If two machines do run it, the second one stops when it sees today's fixer branch already on GitHub. That only catches runs that pushed a fix, though. Runs that changed nothing leave no branch, so the second machine would redo them.
+7. **Night shift.** Tasks added with `jtask add "<task>" --for claude --project <repo>` run at 02:00.
 
 Give agents the same standing rules we do. Put them in each agent's notes (`~/.local/share/jarvis/agents/<name>/notes.md`):
 - PRs into `dev` only.
