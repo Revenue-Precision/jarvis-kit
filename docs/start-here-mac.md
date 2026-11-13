@@ -2,14 +2,7 @@
 
 This guide is for anyone setting up Jarvis who is used to macOS. Read it once before you run the installer.
 
-## 0. Your machine
-
-Jarvis runs on **Omarchy** (Arch Linux), not on macOS or Windows. On a Windows PC laptop:
-- **Install Omarchy on the laptop itself** from a USB stick: see omarchy.org. It can replace Windows, or sit next to it if you choose your boot drive at start-up.
-- It doesn't work inside Windows (WSL) or in a virtual machine. The voice, the on-screen display and window control all need Omarchy to be the real desktop.
-- Back up anything you need from Windows first.
-
-Your install starts **empty and yours**: a persona with sections to fill in, no agents, and your own name and voice. Nobody else's settings come with it.
+Your install starts **empty and yours**: a persona with sections to fill in, no agents, and your own name and voice.
 
 ## 1. What you're installing
 
