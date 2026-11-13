@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# jarvis-said — read what Jarvis said recently (newest first), in a floating reader. Opened by clicking the island.
+F=~/.local/state/jarvis/said.tsv
+if [ "${1:-}" != --print ]; then exec omarchy launch floating terminal with presentation "$0" --print; fi
+{ echo "What Jarvis said (newest first)"; echo
+  if [ -s "$F" ]; then tac "$F" | head -40 | awk -F'\t' '{printf "%s  %s\n\n", $1, $2}' | fold -s -w 96
+  else echo "Nothing yet today."; fi; } | less -R

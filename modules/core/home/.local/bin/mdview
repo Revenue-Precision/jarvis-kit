@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# mdview FILE.md — open a Markdown file fully rendered (tables, code, task lists) in a clean reading window.
+# The window re-renders by itself when the file changes (checks every 2 s), so it can sit next to Omawrite.
+set -euo pipefail
+f="${1:?usage: mdview FILE.md}"; f="$(realpath "$f")"
+out="${XDG_CACHE_HOME:-$HOME/.cache}/mdview"; mkdir -p "$out"
+html="$out/$(printf '%s' "$f" | md5sum | cut -c1-12).html"
+
+render() {
+  local body title
+  body="$(cmark-gfm --unsafe -e table -e strikethrough -e autolink -e tasklist "$f" | sed -E 's#<li><input type="checkbox"#<li class="task"><input type="checkbox"#g')"
+  title="$(basename "$f" .md)"
+  cat > "$html.tmp" <<HTML
+<!doctype html><html><head><meta charset="utf-8"><title>$title</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#fbfaf8;--fg:#1f2328;--muted:#59636e;--line:#d8dee4;--head:#f3f1ee;--code:#f1efec;--link:#0b62c4}
+@media (prefers-color-scheme:dark){:root{--bg:#16181d;--fg:#e6e6e6;--muted:#9aa4b2;--line:#30353d;--head:#1f232a;--code:#21252c;--link:#7cb4ff}}
+html{background:var(--bg)}body{max-width:860px;margin:0 auto;padding:36px 28px 80px;color:var(--fg);
+font:17px/1.65 "iA Writer Quattro S","Noto Sans",system-ui,sans-serif}
+h1,h2,h3{line-height:1.25;margin:1.6em 0 .6em}h1{font-size:1.9em;margin-top:.2em}h2{font-size:1.4em;border-bottom:1px solid var(--line);padding-bottom:.25em}h3{font-size:1.15em}
+a{color:var(--link)}p,ul,ol,table,pre,blockquote{margin:0 0 1em}li{margin:.2em 0}
+code{font:.88em "iA Writer Mono S","FiraCode Nerd Font",monospace;background:var(--code);padding:.1em .35em;border-radius:4px}
+pre{background:var(--code);padding:14px 16px;border-radius:8px;overflow-x:auto}pre code{background:none;padding:0}
+table{border-collapse:collapse;width:100%;font-size:.95em;display:block;overflow-x:auto}
+th,td{border:1px solid var(--line);padding:7px 11px;text-align:left;vertical-align:top}th{background:var(--head);font-weight:600}
+tr:nth-child(even) td{background:color-mix(in srgb,var(--head) 45%,transparent)}
+blockquote{border-left:3px solid var(--line);margin-left:0;padding:.1em 1em;color:var(--muted)}
+hr{border:0;border-top:1px solid var(--line);margin:2em 0}img{max-width:100%}
+li.task{list-style:none;position:relative;padding-left:1.75em;margin:.55em 0 .55em -1.3em}li.task p{margin:0}li.task p+p{margin-top:.4em}li.task>input{appearance:none;position:absolute;left:0;top:.32em;width:1.05em;height:1.05em;margin:0;border:1.5px solid var(--muted);border-radius:4px;background:transparent}li.task>input:checked{background:var(--link);border-color:var(--link)}li.task>input:checked::after{content:"";display:block;width:.3em;height:.55em;margin:.08em auto 0;border:solid var(--bg);border-width:0 2px 2px 0;transform:rotate(45deg)}
+</style>
+<script>let s=null;setInterval(()=>{const x=new XMLHttpRequest();x.onload=()=>{const h=x.responseText.length+":"+x.responseText.slice(-300);if(s&&s!==h)location.reload();s=h};try{x.open("GET",location.href+"?"+Date.now());x.send()}catch(e){}},2000)</script>
+</head><body>
+$body
+</body></html>
+HTML
+  mv "$html.tmp" "$html"
+}
+
+render
+# keep it fresh while the window is open
+( last=""; while sleep 2; do m=$(stat -c %Y "$f" 2>/dev/null || echo gone); [ "$m" = gone ] && break
+  [ "$m" != "$last" ] && [ -n "$last" ] && render; last=$m; pgrep -f "app=file://$html" >/dev/null || [ -z "$last" ] || { sleep 5; pgrep -f "app=file://$html" >/dev/null || break; }; done ) >/dev/null 2>&1 &
+disown
+setsid chromium --allow-file-access-from-files --app="file://$html" >/dev/null 2>&1 &

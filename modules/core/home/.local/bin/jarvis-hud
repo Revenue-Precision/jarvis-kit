@@ -7,7 +7,12 @@ case "${1:-}" in
     # "idle" from a speaker only clears its own speaking state, so overlapping writers don't stomp each other
     if [ "$1" = idle ] && [ -n "${2:-}" ] && [ "$(jq -r .state "$F" 2>/dev/null)" != "$2" ]; then exit 0; fi
     t="${2:-}"; [ "$1" = idle ] && t=""
-    jq -nc --arg s "$1" --arg t "${t:0:300}" '{state:$s, text:$t, ts:now}' > "$F.tmp" && mv "$F.tmp" "$F" ;;
+    jq -nc --arg s "$1" --arg t "${t:0:300}" '{state:$s, text:$t, ts:now}' > "$F.tmp" && mv "$F.tmp" "$F"
+    # Keep the full text of what Jarvis said, so the island can show it (jarvis-said). Last 200 lines.
+    if [ "$1" = speaking ] && [ -n "$t" ]; then
+      printf '%s\t%s\n' "$(date +%H:%M)" "${t//$'\n'/ }" >> "$ST/said.tsv"
+      tail -n 200 "$ST/said.tsv" > "$ST/said.tsv.tmp" && mv "$ST/said.tsv.tmp" "$ST/said.tsv"
+    fi ;;
   info)
     agents=$(grep -l '"running"' ~/.local/share/jarvis/jobs/*/job.json 2>/dev/null | wc -l)
     focus=0; [ -f "$ST/focus.json" ] && focus=$(( ($(jq -r .until "$ST/focus.json") - $(date +%s)) / 60 ))

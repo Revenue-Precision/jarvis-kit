@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.1] - 2026-11-13
+
+### Added
+- **`docs/start-here-mac.md`**: the guide for new users coming from macOS. It covers OS-level control and the safety switches, a Mac → Omarchy cheat sheet, where every setting lives, the live background, alerts and notifications, and running agents.
+- **Live background on by default** (laptops): the installer asks, defaulting to yes, and runs `jarvis-theme on`. `--no-live-background` skips it.
+- `jarvis-said`: click the HUD island or captions to read what Jarvis said; right-click to stop it talking.
+- `mdview`: a Markdown reading window with tables and task lists that re-renders on save (optional deps `cmark-gfm`, `chromium`).
+
+### Changed
+- HUD: the island window is only the pill. Its chips are clickable: agents open the job list, the meeting chip opens the calendar.
+- `jarvis-hud` keeps the last 200 spoken lines in `~/.local/state/jarvis/said.tsv`.
+- Agent browser clean-up now applies to every user service, including ad-hoc `systemd-run` jobs (`service.d/jarvis-browser-cleanup.conf`). It only matches automation Chromium (`--remote-debugging-*`), never your own browser.
+
 ## [0.2.0] - 2026-11-11
 
 The **server** profile: Jarvis headless on a team server, working on its own.

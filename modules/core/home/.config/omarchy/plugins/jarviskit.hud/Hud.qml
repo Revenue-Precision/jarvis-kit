@@ -87,16 +87,17 @@ Item {
       screen: modelData
       readonly property bool onFocused: Hyprland.focusedMonitor && Hyprland.monitorFor(modelData)
                                         && Hyprland.focusedMonitor.name === Hyprland.monitorFor(modelData).name
-      visible: true
+      // The window is exactly the pill (no input mask needed), and only exists while the pill shows.
+      visible: pill.on
       color: "transparent"
       WlrLayershell.namespace: "jarvis-hud"
       WlrLayershell.layer: WlrLayer.Overlay
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
       exclusionMode: ExclusionMode.Normal
       exclusiveZone: 0
-      anchors { top: true; left: true; right: true }
-      implicitHeight: 120
-      mask: Region {}   // never takes clicks
+      anchors { top: true }
+      implicitWidth: pill.width
+      implicitHeight: pill.height + pill.y
 
       Rectangle {
         id: pill
@@ -105,7 +106,7 @@ Item {
         readonly property bool on: (root.themeMode ? (root.full || root.ambient) : (root.ambient && !root.full)) && win.onFocused
         anchors.horizontalCenter: parent.horizontalCenter
         y: Style.spacing.sm
-        width: Math.min(row.implicitWidth + Style.spacing.md * 2, win.width - 80)
+        width: Math.min(row.implicitWidth + Style.spacing.md * 2, (win.screen ? win.screen.width : 1920) - 80)
         height: row.implicitHeight + Style.spacing.sm * 2
         radius: height / 2
         color: Qt.rgba(Commons.Color.popups.background.r, Commons.Color.popups.background.g, Commons.Color.popups.background.b, 0.88)
@@ -118,6 +119,17 @@ Item {
         Behavior on scale { NumberAnimation { duration: Style.duration(180); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
         Behavior on width { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
         Behavior on border.color { ColorAnimation { duration: Style.duration(200) } }
+
+        MouseArea {
+          anchors.fill: parent
+          cursorShape: Qt.PointingHandCursor
+          // click: read what Jarvis said (full text); right-click: stop it talking
+          acceptedButtons: Qt.LeftButton | Qt.RightButton
+          onClicked: function (m) {
+            if (m.button === Qt.RightButton) Quickshell.execDetached([root.home + "/.local/bin/say-stop"])
+            else Quickshell.execDetached([root.home + "/.local/bin/jarvis-said"])
+          }
+        }
 
         Row {
           id: row
@@ -168,7 +180,7 @@ Item {
             width: Math.min(implicitWidth, 560)
           }
 
-          // ambient chips
+          // ambient chips (clickable: agents -> job list, meeting -> calendar)
           Repeater {
             model: [
               root.info.agents > 0 ? "⏳ " + root.info.agents + (root.info.agents === 1 ? " agent" : " agents") : "",
@@ -176,7 +188,21 @@ Item {
               root.info.focus > 0 ? "🎯 " + root.info.focus + "m" : ""
             ].filter(function (s) { return s !== "" })
             Rectangle {
+              id: chip
               required property string modelData
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                hoverEnabled: true
+                onEntered: chip.opacity = 0.75
+                onExited: chip.opacity = 1
+                onClicked: {
+                  if (chip.modelData.indexOf("⏳") === 0)
+                    Quickshell.execDetached(["omarchy", "launch", "floating", "terminal", "with", "presentation", "sh", "-c", "jarvis-jobs | less -R"])
+                  else if (chip.modelData.indexOf("📅") === 0)
+                    Quickshell.execDetached(["omarchy-launch-webapp", "https://calendar.google.com"])
+                }
+              }
               anchors.verticalCenter: parent ? parent.verticalCenter : undefined
               height: chipText.implicitHeight + 6
               width: chipText.implicitWidth + 14

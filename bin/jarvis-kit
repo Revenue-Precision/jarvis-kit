@@ -165,7 +165,7 @@ uninstall)
   # tidy empty folders it created (never ones with your data in them)
   for d in .config/omarchy/plugins/jarviskit.hud .config/omarchy/plugins/jarviskit.panel .config/jarvis/self-idle \
            .config/voice-command/shortcuts.d .local/share/jarvis-wake .local/share/jarvis-gestures .local/share/brief \
-           .config/systemd/user/jarvis-agent-.service.d .config/systemd/user/omarchy-crash-watch.service.d \
+           .config/systemd/user/service.d .config/systemd/user/jarvis-agent-.service.d .config/systemd/user/omarchy-crash-watch.service.d \
            .config/jarvis/server/prompts .config/jarvis/server .config/jarvis/git-hooks .local/libexec/jarvis .local/share/jarvis-status; do
     [ -d "$HOME/$d" ] && [ -z "$(ls -A "$HOME/$d")" ] && run rmdir "$HOME/$d"
   done

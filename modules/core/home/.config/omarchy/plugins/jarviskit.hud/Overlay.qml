@@ -24,7 +24,13 @@ PanelWindow {
   WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
   exclusionMode: ExclusionMode.Ignore
   anchors { top: true; bottom: true; left: true; right: true }
-  mask: Region {}   // clicks go straight through
+  // Clicks go straight through, except on the captions while Jarvis is talking: click them to read it all
+  // (jarvis-said), right-click to stop it talking.
+  mask: Region {
+    x: wordsPlate.x; y: wordsPlate.y
+    width: wordsPlate.visible && !win.themeMode && win.on ? wordsPlate.width : 0
+    height: wordsPlate.visible && !win.themeMode && win.on ? wordsPlate.height : 0
+  }
 
   // palette
   readonly property string mode: hud && hud.active ? hud.mode : "idle"   // a stuck state (stale) shows as idle
@@ -302,7 +308,16 @@ PanelWindow {
 
     // ---------------- words ----------------
     Rectangle {   // glass plate behind the words: captions only while Jarvis is actually talking
+      id: wordsPlate
       visible: win.mode === "speaking"
+      MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: function (m) {
+          Quickshell.execDetached([win.hud.home + (m.button === Qt.RightButton ? "/.local/bin/say-stop" : "/.local/bin/jarvis-said")])
+        }
+      }
       anchors.horizontalCenter: wordsCol.horizontalCenter
       y: wordsCol.y - 14; width: wordsCol.width + 40; height: wordsCol.height + 28
       color: Qt.rgba(0.02, 0.07, 0.11, 0.72); radius: 4

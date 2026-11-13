@@ -1,14 +1,18 @@
 #!/bin/sh
-# Called as ExecStop= for jarvis-agent-*.service (see ~/.config/systemd/user/jarvis-agent-.service.d/browser-cleanup.conf).
+# Called as ExecStop= for every user service (see ~/.config/systemd/user/service.d/jarvis-browser-cleanup.conf).
 # Chromium moves itself into its own app-org.chromium.Chromium-<pid>.scope, so when an agent job is stopped it is NOT
 # killed with the job's cgroup: Playwright's pipe closes under it and it aborts (SIGABRT core dump, 2026-11-09).
-# Fix: before systemd SIGTERMs the job, ask any Chromium started by a process in this job to shut down cleanly.
+# Fix: before systemd SIGTERMs the job, ask any automation Chromium (remote-debugging, i.e. Playwright/CDP) started by
+# a process in this job to shut down cleanly. Your normal desktop Chromium has no --remote-debugging-* flag and is
+# never matched.
+# 2026-11-12: was a drop-in for jarvis-agent-*.service only; an ad-hoc `systemd-run` job
+# escaped it and its browser aborted the same way, so it now applies to all user services.
 cg=$(cut -d: -f3 /proc/self/cgroup)
 procs=/sys/fs/cgroup$cg/cgroup.procs
 [ -r "$procs" ] || exit 0
 pids=""
 for p in $(cat "$procs"); do
-  for c in $(pgrep -P "$p" -x chromium); do pids="$pids $c"; done
+  for c in $(pgrep -P "$p" -f '(chromium|chrome|headless_shell)[^ ]* .*--remote-debugging-(pipe|port)'); do pids="$pids $c"; done
 done
 [ -n "$pids" ] || exit 0
 kill -TERM $pids 2>/dev/null

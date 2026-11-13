@@ -21,6 +21,7 @@
 #   --no-systemd         copy unit files but don't daemon-reload / enable / start anything
 #   --no-hypr            don't write or include the keybindings file
 #   --no-plugins         don't enable the HUD / panel shell plugins
+#   --no-live-background keep the HUD as an overlay only (default: the live Jarvis background behind your windows)
 #   --overwrite-config   replace existing config files (persona, shortcuts, agents.json, ...) instead of keeping them (backed up)
 #   --setup-voice        also download the Kokoro voice model into a venv (jarvis-kit setup-voice)
 #   --build-apps         also build and install the switcher and swipes apps (desktop; makepkg asks for sudo)
@@ -35,7 +36,7 @@ KIT_SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 kitlib() { python3 "$KIT_SRC/lib/kitlib.py" "$@"; }
 VERSION=$(sed -n 's/^## \[\([0-9.]*\)\].*/\1/p' "$KIT_SRC/CHANGELOG.md" 2>/dev/null | head -1)
 
-YES=0; DRY=0; DO_SYSTEMD=1; DO_HYPR=1; DO_PLUGINS=1; OVERWRITE_CONFIG=0; SETUP_VOICE=0; BUILD_APPS=0
+YES=0; DRY=0; DO_SYSTEMD=1; DO_HYPR=1; DO_PLUGINS=1; OVERWRITE_CONFIG=0; SETUP_VOICE=0; BUILD_APPS=0; LIVE_BG=
 PROFILE=""; ARG_MODULES=""; ARG_NAME=""; ARG_VOICE=""; ARG_VOICE_NAME=""; ARG_WITH=""; BIND_CLASH=""; ARG_NOTIFIER=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,6 +53,7 @@ while [ $# -gt 0 ]; do
     --no-systemd) DO_SYSTEMD=0; shift ;;
     --no-hypr) DO_HYPR=0; shift ;;
     --no-plugins) DO_PLUGINS=0; shift ;;
+    --no-live-background) LIVE_BG=0; shift ;;
     --overwrite-config) OVERWRITE_CONFIG=1; shift ;;
     --setup-voice) SETUP_VOICE=1; shift ;;
     --build-apps) BUILD_APPS=1; shift ;;
@@ -234,6 +236,10 @@ for m in $MODULES; do
     fi
   done
 done
+
+# live background: the Jarvis HUD lives behind your windows (jarvis-theme on); laptops only
+if [ "$SERVER" = 1 ] || ! has_module core; then LIVE_BG=0
+elif [ -z "$LIVE_BG" ]; then yesno "Live Jarvis background (HUD behind your windows, windows slightly see-through; jarvis-theme off undoes it)?" y && LIVE_BG=1 || LIVE_BG=0; fi
 
 # ---------------------------------------------------------------- kit.env
 STAMP=$(date +%Y%m%d-%H%M%S); BACKUP_DIR=$KIT_STATE/backups/$STAMP
@@ -434,6 +440,12 @@ else
 fi
 
 # ---------------------------------------------------------------- extras
+if [ "$LIVE_BG" = 1 ]; then
+  info "Live background"
+  if [ "$DRY" = 1 ]; then say_ "  [dry-run] jarvis-theme on (HUD behind windows)"
+  elif [ "$LIVE" = 1 ] && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then "$HOME/.local/bin/jarvis-theme" on >/dev/null 2>&1 && ok "on (turn off: jarvis-theme off)" || warn "couldn't turn it on: run jarvis-theme on"
+  else mkdir -p "$HOME/.config/jarvis"; echo theme > "$HOME/.config/jarvis/hud-mode"; ok "set; run jarvis-theme on after logging in"; fi
+fi
 if [ "$SETUP_VOICE" = 1 ]; then run "$KIT_SRC/bin/jarvis-kit" setup-voice; fi
 if [ "$BUILD_APPS" = 1 ] && has_module desktop; then
   for a in switcher swipes; do info "Building $a"; run "$KIT_SRC/modules/desktop/apps/$a/bin/install"; done
