@@ -16,6 +16,7 @@ What it does, per product (PDM and PGOU first; the others are listed in `server.
 | 07:00 | `report` | daily report per product (shipped, errors, SEO movement, open PRs and who they wait on) → `~/jarvis-data/reports/<date>/` as JSON + Markdown; plans tomorrow's tasks |
 | 09:00, 13:00, 16:00 | `queue` | runs the tasks the report planned: the feedback loop |
 | :20 and :50 | `automerge` | **off** until you turn it on (see "Auto-merge" below) |
+| every hour, :35 | `scripts` | each product's own scheduled scripts, when due (see "Scheduled product scripts"): PDM's orthophoto warm-up weekly and after each production deploy. No Claude |
 | weekdays 11:00, 15:30 | `spare` | optional: offers to take work off someone's plate in the Hub (see "Hub") |
 
 ## 0. Before the weekend: accounts and tokens
@@ -32,6 +33,7 @@ server (mode 600) or into the server's secrets manager as an environment variabl
 | 5 | **Google Search Console service account**: a Google Cloud project with the Search Console API enabled, a service account, its JSON key; add the service account's e-mail as a (Restricted) user on each Search Console property | Fil | `JARVIS_GSC_SA_FILE=$HOME/.config/jarvis/gsc.json` (that file mode 600 too) | Also tell us the property names (`sc-domain:example.com` or the URL prefix) for PDM and PGOU. |
 | 6 | **Read-only Postgres role** per Supabase project (PDM, PGOU first), SQL below | Fil or Alex (an agent can run the SQL; it's additive) | `PDM_DB_RO_URL`, `PGOU_DB_RO_URL` | The only credential an agent holds. Read-only by Postgres, not by prompt. |
 | 7 | **Tailscale** account/tailnet access for the server | Fil | `tailscale up` on the box | For SSH and the status page. |
+| 8b | **PDM `CRON_SECRET`** (the value already set on Vercel for real-estate-explorer) | Fil | `PDM_CRON_SECRET` | Only for PDM's weekly orthophoto warm-up (the `scripts` job). It lets the script ask the site for its town list; it can't read or change data. |
 | 8 | Optional: **Hub user** for Jarvis + the Hub's MCP endpoint and a token | Hub team (rp-builder) | `JARVIS_HUB_MCP_URL`, `JARVIS_HUB_TOKEN` | Only for the "spare capacity" offers. See `docs/hub-format.md` for the tools it expects. |
 
 Also needed, not secrets: the live domains of PDM and PGOU (for `site` in `server.json`), the Vercel project names (the
@@ -255,6 +257,23 @@ usage and notify logs, status of runs, published PRs), `reports/` (daily reports
 without secrets; 14 kept). Copy them off the box, for example to a Hetzner Storage Box:
 `rsync -a ~/jarvis-backups/ <storagebox>:jarvis/` (add it as a cron/timer once the Storage Box exists), or snapshot the
 volume. Restore: stop the timers, untar into `~`, `jarvis-kit doctor`.
+
+## Scheduled product scripts
+
+Some products need a plain script on a schedule (never a Vercel cron). List them per agent in `server.json`:
+
+```json
+"scripts": [{"name": "warm-ortho", "branch": "master", "run": "node scripts/warm-ortho-tiles.mjs --source site",
+             "every_days": 7, "after_deploy": true, "env": {"CRON_SECRET": "PDM_CRON_SECRET"}, "timeout_min": 300}]
+```
+
+and add `"scripts"` to that agent's `jobs`. `jarvis-scripts.timer` checks every hour at :35 and runs a script when
+`every_days` have passed since its last run, or (`after_deploy`, needs `JARVIS_VERCEL_TOKEN`) when the production
+deployment changed since then. Each run: a fresh detached checkout of `origin/<branch>`, `npm ci --ignore-scripts` (or
+pnpm, by lockfile; `"install"` overrides it, `""` skips it), then `run` with a clean environment plus only the `env`
+secrets (script name → `secrets.env` name). No Claude, no agent, nothing pushed. Log: `~/jarvis-data/share/server/scripts/`;
+state: `~/jarvis-data/state/server/scripts.json` (delete a key there to force a run); a failure sends a notification.
+Run it by hand: `jarvis-server job scripts pdm` (`--dry-run` shows what's due).
 
 ## Optional inputs
 

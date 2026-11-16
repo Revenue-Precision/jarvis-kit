@@ -148,6 +148,25 @@ echo ok > "$T/mode"
 JARVIS_GITHUB_TOKEN=x S5 jarvis-server job queue pdm > "$T/queue.log" 2>&1
 check "queue job runs the planned task, and the agent prompt carries the feedback" "jq -e '.[0].status==\"done\"' '$H5/.local/share/jarvis/server/queue/pdm.json' >/dev/null && grep -q 'Keep PRs small' \$(ls -t '$H5'/.local/share/jarvis/agents/pdm/runs/*.prompt.txt | head -1)"
 check "spare-capacity step is off until the Hub is enabled" "S5 jarvis-server job spare 2>&1 | grep 'off' >/dev/null"
+
+# scheduled product scripts: fresh checkout, only the named secret, no Claude; due weekly / after a deploy
+check "PDM's warm-up is configured as a weekly + after-deploy script with only its CRON_SECRET" "jq -e '.agents.pdm.scripts[0] | .name==\"warm-ortho\" and .branch==\"master\" and .every_days==7 and .after_deploy and (.env|keys)==[\"CRON_SECRET\"]' '$H5/.config/jarvis/server.json' >/dev/null && jq -e '.agents.pdm.jobs | index(\"scripts\")' '$H5/.config/jarvis/server.json' >/dev/null"
+check "the scripts timer is installed (hourly at :35)" "grep -q 'OnCalendar=\*-\*-\* \*:35:00 Europe/Lisbon' '$H5/.config/systemd/user/jarvis-scripts.timer' && grep -q 'jarvis-server job scripts' '$H5/.config/systemd/user/jarvis-scripts.service'"
+cp "$H5/.config/jarvis/server.json" "$T/server.json.bak"
+jq --arg run 'sh -c '"'"'echo "secret:${MY_SECRET:+set} gh:${JARVIS_GITHUB_TOKEN:+leak}${GH_TOKEN:+leak}${JARVIS_VERCEL_TOKEN:+leak} dir:$(basename "$PWD")" >> "$FAKE_DIR/script-run.log"; echo all good'"'"'' \
+  '.agents.pdm.scripts = [{"name": "probe", "branch": "main", "run": $run, "every_days": 7, "env": {"MY_SECRET": "TEST_SCRIPT_SECRET"}}]' \
+  "$T/server.json.bak" > "$H5/.config/jarvis/server.json"
+S5out jarvis-server job scripts pdm > "$T/scripts0.log"
+check "a script whose secret isn't set doesn't run (and says why)" "grep -q 'TEST_SCRIPT_SECRET is not set' '$T/scripts0.log' && [ ! -s '$T/script-run.log' ]"
+echo 'TEST_SCRIPT_SECRET=scriptsecretvalue42' >> "$H5/.config/jarvis/secrets.env"
+check "dry run: says the script would run (first run), names the secret, runs nothing" "S5out jarvis-server job scripts pdm --dry-run | grep 'would run (first run)' | grep -q MY_SECRET && [ ! -s '$T/script-run.log' ]"
+n0=$(grep -c '^ARGS' "$T/claude-calls.log")
+JARVIS_GITHUB_TOKEN=test-not-a-real-token JARVIS_VERCEL_TOKEN= S5out jarvis-server job scripts pdm > "$T/scripts1.log"
+check "script ran in a fresh checkout with only its own secret (no GitHub/Vercel token), no Claude call" "grep -qx 'secret:set gh: dir:pdm-script-probe' '$T/script-run.log' && [ \$(grep -c '^ARGS' '$T/claude-calls.log') = $n0 ]"
+check "run recorded (state, run log, audit) and the checkout removed; the secret never in the summary" "jq -e '.\"pdm:probe\".rc == 0' '$H5/.local/state/jarvis/server/scripts.json' >/dev/null && tail -1 '$H5/.local/state/jarvis/server/runs.jsonl' | jq -e '.kind==\"scripts\" and .status==\"done\" and (.summary|test(\"all good\"))' >/dev/null && grep -q '\"event\":\"script-run\"' '$H5/.local/state/jarvis/audit.jsonl' && [ ! -d '$H5/.local/share/jarvis/worktrees/pdm-script-probe' ] && ! grep -rq scriptsecretvalue42 '$H5/.local/state/jarvis' '$H5/jarvis-data/share/server/scripts'"
+S5out jarvis-server job scripts pdm > "$T/scripts2.log"
+check "an hour later it isn't due again (weekly)" "grep -q 'probe: not due' '$T/scripts2.log' && [ \$(wc -l < '$T/script-run.log') = 1 ]"
+cp "$T/server.json.bak" "$H5/.config/jarvis/server.json"; sed -i '/TEST_SCRIPT_SECRET/d' "$H5/.config/jarvis/secrets.env"
 S5 jarvis-status --write
 check "status.json for the Hub (schema, agents, recent runs)" "jq -e '.schema==\"jarvis-status/1\" and (.agents.pdm.last|has(\"queue\")) and (.recent_runs|length) > 0' '$H5/jarvis-data/status.json' >/dev/null"
 check "status page refuses to listen on every interface" "! JARVIS_STATUS_BIND=0.0.0.0:8787 S5 sh -c 'sed -i s/^JARVIS_STATUS_BIND=.*/JARVIS_STATUS_BIND=\\\"0.0.0.0:8787\\\"/ \"\$HOME/.config/jarvis/kit.env\"; timeout 3 jarvis-status serve' 2>/dev/null"

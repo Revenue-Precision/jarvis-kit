@@ -15,6 +15,9 @@
               automerge  open Jarvis PRs that match an enabled "super safe" rule in automerge.json and pass every
                          check (and the reviewer hook, if on) are merged into dev. OFF by default. Never main.
               issues     optional: GitHub issues labelled "jarvis" → task, result commented on the issue
+              scripts    a product's own scheduled scripts (server.json "scripts"), e.g. a weekly cache warm-up: fresh
+                         checkout of the production branch, only the secrets each one names, no Claude (hourly check;
+                         runs what's due: every N days, or after a new production deploy)
   jarvis-server task AGENT "TASK" [--dry-run]   one ad-hoc task (from an SSH session)
   jarvis-server publish AGENT [--dry-run]       push the agent's committed jarvis/AGENT-* branches, open PRs into dev
   jarvis-server proposals                   proposed production data changes waiting for a human
@@ -617,6 +620,121 @@ def job_codecheck(a):
     return run_agent(a, "codecheck", prompt("codecheck", a, INPUT_DIR=d), d)
 
 
+def vercel_prod_deploy(a):
+    """The id of the product's current production deployment (None when unknown: no project/token, API error)."""
+    proj, tok = a.get("vercel_project"), secret("JARVIS_VERCEL_TOKEN")
+    if not proj or not tok:
+        return None
+    team = KIT.get("JARVIS_VERCEL_TEAM", "")
+    q = f"?slug={urllib.parse.quote(team)}" if team else ""
+    hd, api = {"Authorization": f"Bearer {tok}"}, "https://api.vercel.com"
+    try:
+        p = http_json(f"{api}/v9/projects/{urllib.parse.quote(proj)}{q}", hd)
+        deps = http_json(f"{api}/v6/deployments{q}{'&' if q else '?'}projectId={p['id']}&target=production&state=READY&limit=1", hd)
+        dep = (deps.get("deployments") or [None])[0]
+        return dep["uid"] if dep else None
+    except (urllib.error.URLError, KeyError, ValueError, TimeoutError):
+        return None
+
+
+def job_scripts(a):
+    """A product's own scheduled scripts (server.json agents.<name>.scripts), e.g. PDM's weekly orthophoto warm-up.
+
+    No Claude and no agent: each due script runs from a fresh checkout of its branch (default: the production branch),
+    after an install without lifecycle scripts, with a clean environment plus only the secrets it names ("env": {"NAME
+    in the script": "NAME in secrets.env"}). Due when `every_days` have passed since its last run, or (with
+    "after_deploy": true and a Vercel token) when the production deployment changed since then. Output goes to
+    DATA/scripts/; state to SST/scripts.json.
+    """
+    scripts = a.get("scripts") or []
+    if not scripts:
+        return {"kind": "scripts", "agent": a["name"], "status": "skipped", "summary": "no scripts configured"}
+    state = load_json(f"{SST}/scripts.json", {})
+    deploy = None
+    if any(s.get("after_deploy") for s in scripts) and not DRY:
+        deploy = vercel_prod_deploy(a)
+    done, notes = [], []
+    for s in scripts:
+        name = s.get("name") or "script"
+        key = f"{a['name']}:{name}"
+        st = state.get(key, {})
+        last = st.get("last_run", 0)
+        why = ""
+        if NOW - last >= float(s.get("every_days", 7)) * 86400:
+            why = "weekly" if last else "first run"
+        elif s.get("after_deploy") and deploy and st.get("deploy") and deploy != st.get("deploy"):
+            why = "new production deploy"
+        if not why:
+            notes.append(f"{name}: not due")
+            continue
+        try:
+            env = {k: secret(v, required=True) for k, v in (s.get("env") or {}).items()}
+        except SecretError as e:
+            notes.append(f"{name}: {e}")
+            continue
+        if DRY:
+            notes.append(f"{name}: would run ({why}) on {s.get('branch', 'main')}: {s.get('run')} with {', '.join(sorted(env)) or 'no secrets'}")
+            continue
+        rc, tail = run_script(a, s, env)
+        state[key] = {"last_run": int(time.time()), "deploy": deploy or st.get("deploy"), "rc": rc, "why": why}
+        with _LOCK:
+            cur = load_json(f"{SST}/scripts.json", {})
+            cur[key] = state[key]
+            save_json(f"{SST}/scripts.json", cur)
+        audit("script-run", f"{key} ({why}) rc={rc}")
+        done.append((name, rc))
+        notes.append(f"{name}: {'ok' if rc == 0 else f'failed (rc={rc})'} ({why}){' · ' + tail if tail else ''}")
+        if rc != 0:
+            notify(f"{a['title']}: script {name} failed", f"rc={rc} · {tail}", "error", source=a["name"])
+    status = "dry-run" if DRY else ("failed" if any(rc for _, rc in done) else "done" if done else "skipped")
+    return {"kind": "scripts", "agent": a["name"], "status": status, "summary": "; ".join(notes)[:600]}
+
+
+def run_script(a, s, env):
+    """Check out s['branch'] fresh, install, run s['run'] with `env` added to a clean environment. Returns (rc, last line)."""
+    name = re.sub(r"[^A-Za-z0-9_.-]", "-", s.get("name") or "script")
+    wt = f"{WTROOT}/{a['name']}-script-{name}"
+    sync_repo(a)
+    git(a["path"], "worktree", "remove", "--force", wt)
+    shutil.rmtree(wt, ignore_errors=True)
+    r = git(a["path"], "worktree", "add", "-q", "--detach", "--force", wt, f"origin/{s.get('branch', 'main')}")
+    if r.returncode != 0:
+        return 2, f"checkout failed: {r.stderr.strip()[:200]}"
+    os.makedirs(f"{DATA}/scripts", exist_ok=True)
+    log = f"{DATA}/scripts/{a['name']}-{name}-{time.strftime('%F-%H%M')}.log"
+    base_env = clean_env(env)
+    timeout = int(float(s.get("timeout_min", 180)) * 60)
+    try:
+        with open(log, "w", encoding="utf-8") as out:
+            install = s.get("install")
+            if install is None:   # by lockfile; never runs the packages' own install scripts
+                install = ("pnpm install --frozen-lockfile --ignore-scripts" if os.path.exists(f"{wt}/pnpm-lock.yaml")
+                           else "npm ci --ignore-scripts --no-audit --no-fund" if os.path.exists(f"{wt}/package-lock.json") else "")
+            if install:
+                out.write(f"$ {install}\n"); out.flush()
+                ri = subprocess.run(install, shell=True, cwd=wt, env=base_env, stdout=out, stderr=subprocess.STDOUT, timeout=1800)
+                if ri.returncode != 0:
+                    return ri.returncode, "install failed (see the log)"
+            out.write(f"$ {s['run']}\n"); out.flush()
+            rr = subprocess.run(s["run"], shell=True, cwd=wt, env=base_env, stdout=out, stderr=subprocess.STDOUT, timeout=timeout)
+            rc = rr.returncode
+    except subprocess.TimeoutExpired:
+        rc = 124
+    finally:
+        git(a["path"], "worktree", "remove", "--force", wt)
+        shutil.rmtree(wt, ignore_errors=True)
+    try:
+        lines = [x.strip() for x in open(log, encoding="utf-8", errors="replace") if x.strip()]
+    except OSError:
+        lines = []
+    tail = "timed out" if rc == 124 else (lines[-1][:200] if lines else "")
+    # Never let a secret value reach the summary (it's recorded and shown in status.json).
+    for v in env.values():
+        if v:
+            tail = tail.replace(v, "[redacted]")
+    return rc, tail
+
+
 def queue_path(a):
     return f"{DATA}/queue/{a['name']}.json"
 
@@ -1017,7 +1135,8 @@ def backup(dest=None):
     return r.returncode
 
 
-JOBS = {"errors": job_errors, "seo": job_seo, "codecheck": job_codecheck, "queue": job_queue, "report": job_report, "automerge": job_automerge}
+JOBS = {"errors": job_errors, "seo": job_seo, "codecheck": job_codecheck, "queue": job_queue, "report": job_report, "automerge": job_automerge,
+        "scripts": job_scripts}
 
 
 def paused():
