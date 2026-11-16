@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# jarvis-autonomy-report [--date YYYY-MM-DD] — the weekly "what you ask, and what Jarvis should start on its own" report.
+#   Written to <briefs>/jarvis/<date>-autonomy.md and kept as a history, so the trend can be analysed over time.
+#   Each report opens with "Trend vs last week", built from the previous report in that folder.
+#   Runs Monday 08:30 (jarvis-autonomy-report.timer), after the self-report. claude -p on your own account, read-only
+#   except for the report file. When done: one quiet line with an Open button (jarvis-tell).
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
+ME=${JARVIS_USER_NAME:-the user}; BRIEFS=${JARVIS_BRIEFS_DIR:-$HOME/Work/briefs}; WORKCTX=${JARVIS_WORK_CONTEXT:-$HOME/Work/JARVIS-WORK.md}
+DAY=$(date +%F); [ "${1:-}" = --date ] && DAY=$2
+D=$BRIEFS/jarvis; mkdir -p "$D" ~/.local/state/jarvis; OUT=$D/$DAY-autonomy.md; LOG=~/.local/state/jarvis/autonomy-report.log
+PREV=$(ls -1 "$D"/*-autonomy.md 2>/dev/null | grep -v "/$DAY-autonomy.md" | sort | tail -1)
+SELF=$(ls -1t "$BRIEFS"/self-*.md 2>/dev/null | head -1)
+FROM=$(date -d "$DAY -7 days" +%F)
+PROMPT="Write Jarvis's weekly autonomy report for $ME to $OUT. Week: $FROM to $DAY.
+The goal: Jarvis knows what $ME wants before they ask and starts on it. Every week: which asks could Jarvis have predicted and started on its own, what would it need (trigger, schedule, signal, standing rule), and is it getting better?
+
+Sources (read-only; only write $OUT):
+1. $ME's typed messages in Claude Code transcripts ~/.claude/projects/*/*.jsonl modified since $FROM. Extract with a python3 -I script: lines with type user whose content is a plain string or text block, excluding tool results, <system-reminder>, <task-notification>, skill/command expansions, compaction summaries and automated prompts (agent task briefs, brief prompts). Never read the big files whole.
+2. jarvis-insights week (no --refresh). ~/.local/state/jarvis/told.tsv (what Jarvis said unprompted) and ~/.local/state/jarvis/watch.json.
+3. The latest self-report: ${SELF:-none}.
+4. Standing rules and preferences: ~/.claude/projects/*/memory/*.md; work context: $WORKCTX (if present).
+5. What runs on its own: systemctl --user list-timers, headers of ~/.local/bin/jarvis-*.
+6. Last week's report (for the trend): ${PREV:-none (this is the first; say so)}.
+
+Sections, tables first, short: 1. Trend vs last week (typed messages, % repeats, status asks, clipboard asks, PR-admin asks, things Jarvis said before being asked, wrong/forgotten moments; last week's numbers and the direction). 2. Usage at a glance. 3. Predictable asks (example quote, how often, what would have predicted it, mechanism, automatic vs offer; respect the standing rules in memory). 4. Corrections and repeats, with the lesson. 5. What runs on its own and what fired this week. 6. Top 10 changes for next week, ranked by how much asking they'd remove; mark which are built.
+Write the file, then reply with one plain sentence for a notification (the headline number and the top change)."
+cd ~ && RES=$(timeout 2400 ~/.local/bin/jarvis-claude autonomy-report -p --model sonnet \
+  --add-dir ~/.claude/projects --add-dir "$BRIEFS" --add-dir ~/.local/state/jarvis \
+  --allowedTools Read Grep Glob "Write(/$OUT)" "Bash(python3 -I:*)" "Bash(jq:*)" "Bash(ls:*)" "Bash(wc:*)" "Bash(head:*)" "Bash(cat:*)" \
+    "Bash(jarvis-insights week:*)" "Bash(systemctl --user list-timers:*)" "Bash(sed -n:*)" "Bash(grep:*)" \
+  <<<"$PROMPT" 2>>"$LOG")
+if [ -s "$OUT" ]; then
+  ~/.local/bin/jarvis-tell "autonomy:$DAY" "Weekly Jarvis report: ${RES:0:220}" --file "$OUT" --title "🧭 Jarvis weekly report"
+else
+  echo "$(date) no report written" >> "$LOG"; ~/.local/bin/jarvis-tell "autonomy-fail:$DAY" "The weekly Jarvis report didn't get written; see $LOG."
+fi

@@ -34,6 +34,15 @@ PROMPT=${PROMPT//__WORKCTX__/$(cat "$WORKCTX" 2>/dev/null || echo none)}
 PROMPT=${PROMPT//__BACKLOG__/$(cat "$BACKLOG" 2>/dev/null || echo none)}
 PROMPT=${PROMPT//__BACKLOG_IDS__/$(~/.local/bin/jarvis-backlog list 2>/dev/null || echo none)}
 PROMPT=${PROMPT//__DISCORD__/$(~/.local/bin/jarvis-discord summary --hours 16 2>/dev/null || echo 'not set up')}
+# "Where are we": agent runs in the last 24 h, open agent PRs (work module), what Jarvis already said unprompted.
+AGENTS=$(for j in $(find ~/.local/share/jarvis/jobs -name job.json -newermt "$(date -d "24 hours ago" +%FT%T)" 2>/dev/null); do jq -r '"- [\(.status)] \(.task[0:120]) → \(.spoken // "")"' "$j" 2>/dev/null; done | head -25)
+PRS=$([ -x ~/.local/bin/jarvis-backlog ] && ~/.local/bin/jarvis-backlog prs 2>/dev/null | head -30)
+TOLD=$(awk -F'\t' -v d="$(date -d yesterday '+%F %H:%M')" '$1>=d {print "- " $1 " " $3}' ~/.local/state/jarvis/told.tsv 2>/dev/null | tail -20)
+WEEKNOTE=""; [ "$(date +%u)" = 1 ] && WEEKNOTE="It's Monday: ALSO list the whole week ahead (Mon–Fri, by day; flag overlaps and invites not yet answered) in a '## This week' section, and give one spoken line on the week's shape."
+PROMPT=${PROMPT//__AGENTS__/${AGENTS:-none}}
+PROMPT=${PROMPT//__PRS__/${PRS:-none}}
+PROMPT=${PROMPT//__TOLD__/${TOLD:-nothing}}
+PROMPT=${PROMPT//__WEEKNOTE__/$WEEKNOTE}
 PROMPT=${PROMPT//__DISCORD_CONTACT__/${JARVIS_DISCORD_CONTACT:-nobody in particular}}
 cd ~ && RES=$(timeout 300 ~/.local/bin/jarvis-claude brief -p --model sonnet "${TOOLS[@]}" <<<"$PROMPT" 2>>"$LOG")
 [ -z "$RES" ] && { notify-send -a Jarvis "Morning brief failed" "See $LOG"; exit 1; }
@@ -46,5 +55,6 @@ done
 ids=$(sed -n "/^## Today's three/,/^## /p" "$OUT" | grep -oE '\[[0-9a-f]{8}\]' | tr -d '[]' | head -3 | paste -sd, -)
 systemd-run --user --quiet --collect ~/.local/bin/jarvis-brief notify today "☀ Morning brief" "$(head -c 300 <<<"$SPOKEN")…" "$ids"
 printf '%s\n' "$SPOKEN" > "${OUT%.md}.spoken.txt"
+(sleep 2; ~/.local/bin/jarvis-brief today >/dev/null 2>&1 &)   # the brief opens itself on first unlock
 if [ -e ~/.config/say/muted ]; then date +%F > ~/.local/state/jarvis/brief-unheard   # plays when voice is turned back on
 else flock ~/.config/say/.lock ~/.local/bin/say "$SPOKEN"; fi

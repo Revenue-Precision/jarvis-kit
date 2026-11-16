@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis weekly autonomy report (<briefs>/jarvis/<date>-autonomy.md, history kept)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-autonomy-report
+Nice=10
+TimeoutStartSec=45min

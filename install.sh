@@ -231,6 +231,8 @@ for m in $MODULES; do
         jarvis-crashfix.service) q='Crash fixer (Claude diagnoses and fixes crashes; replaces Omarchy crash toasts)' ;;
         jarvis-autopilot.timer) q='Autopilot (hands backlog items to agents every 10 min)' ;;
         jarvis-report-fixer.timer) q='Daily-report fixer at 09:00 (configure JARVIS_FIXER_* first)' ;;
+        jarvis-watch.timer) q='Watcher every 10 min: PR conflicts → agent, merges handled, a comment-only review of new agent PRs, disk guardian' ;;
+        jarvis-metrics-review.timer) q='Monday 08:00 SEO + conversion review per product (needs ~/.config/jarvis/metrics-review.json)' ;;
         jarvis-spare.timer) q='Spare-capacity offers in the Hub (needs the Hub MCP; hub.enabled in server.json)' ;;
         jarvis-issues.timer) q='GitHub issues labelled jarvis → tasks (github_issues in server.json)' ;;
         jarvis-display.service|jarvis-novnc.service) q="$u: virtual display + noVNC to watch the agents' browser (apt: xvfb x11vnc novnc websockify)" ;;

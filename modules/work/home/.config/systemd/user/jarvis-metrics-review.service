@@ -1,0 +1,5 @@
+[Unit]
+Description=Jarvis Monday metrics review (SEO + conversions per product, from ~/.config/jarvis/metrics-review.json)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-metrics-review

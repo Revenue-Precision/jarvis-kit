@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# jarvis-tell — Jarvis speaks up before you ask (one line, once). A dedupe layer over jarvis-notify.
+#   jarvis-tell <key> "<line>" [--file F] [--speak] [--ttl HOURS] [--title T] [--dry]
+#     key      dedupe key: the same key is told at most once per --ttl hours (default 12)
+#     --file   the full report (an Open button on the desktop)
+#     --speak  also say it aloud (say stays quiet when muted, in a meeting or in focus mode)
+#     --dry    print what would happen, change nothing
+#   jarvis-tell recent [N]   the last N lines told (default 20)
+# Every line is kept in ~/.local/state/jarvis/told.tsv (history: the morning brief and the weekly report read it)
+# and said.tsv (the HUD island's "what Jarvis said").
+set -u
+ST=~/.local/state/jarvis; mkdir -p "$ST"; DB=$ST/told.json; LOG=$ST/told.tsv
+[ "${1:-}" = recent ] && { tail -n "${2:-20}" "$LOG" 2>/dev/null | tac; exit 0; }
+key=${1:?key}; line=${2:?line}; shift 2
+file=""; speak=""; ttl=12; title="Jarvis"; dry=""
+while [ $# -gt 0 ]; do case $1 in
+  --file) file=$2; shift ;; --speak) speak=1 ;; --ttl) ttl=$2; shift ;; --title) title=$2; shift ;; --dry) dry=1 ;;
+esac; shift; done
+[ -s "$DB" ] || echo '{}' > "$DB"
+now=$(date +%s); last=$(jq -r --arg k "$key" '.[$k] // 0' "$DB" 2>/dev/null || echo 0)
+if [ $((now - ${last%.*})) -lt $((ttl * 3600)) ]; then [ -n "$dry" ] && echo "skip (told $(( (now-last)/60 ))m ago): $key"; exit 0; fi
+if [ -n "$dry" ]; then echo "would tell [$key] $title: $line${file:+ (file $file)}${speak:+ (spoken)}"; exit 0; fi
+exec 9>"$DB.lock"; flock 9
+jq --arg k "$key" --argjson t "$now" '.[$k]=$t | with_entries(select(.value > ($t - 604800)))' "$DB" > "$DB.tmp" && mv "$DB.tmp" "$DB"
+printf '%s\t%s\t%s\n' "$(date '+%F %H:%M')" "$key" "${line//$'\n'/ }" >> "$LOG"
+printf '%s\t%s\n' "$(date +%H:%M)" "${line//$'\n'/ }" >> "$ST/said.tsv"
+args=(--title "$title" --source tell); [ -n "$file" ] && args+=(--file "$file"); [ -n "$speak" ] && args+=(--speak)
+~/.local/bin/jarvis-notify "${args[@]}" "$line"
+exit 0

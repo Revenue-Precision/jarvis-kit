@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""jarvis-watch — Jarvis keeps an eye on things so you don't have to ask (timer, every 10 min).
+  jarvis-watch            one tick (all checks below)
+  jarvis-watch --dry      print what it would do; change, dispatch and tell nothing
+  jarvis-watch status     state: open PRs seen, pending re-checks, last roll-up
+
+Checks (proactive: Jarvis writes to you before you message it):
+  PRs (jarvis/* branches, product repos):
+    - conflict      → one line to you + a rebase task to the owning agent (once per PR head)
+    - new PR        → a reviewer pass that only comments on the PR (never approves, merges or pushes)
+    - merged        → one line; backlog sync; if the PR describes after-merge steps, the agent runs them once it's live;
+                      pricing / paywall / checkout / funnel merges get metric re-checks 2 and 7 days later
+  Agents: while any run, a roll-up line every 2 h ("shop 40m, site 1h10").
+  Laptop: disk >= 85% → safe cleanup (npm cache, crash dumps, unused tool versions, old journals, pacman cache) + a spoken line.
+  Worktrees: clean jarvis worktrees whose commits are all pushed and whose agent isn't running → removed.
+Lines go through jarvis-tell (deduped, notification + island; spoken only for disk and decisions).
+"""
+import json, os, re, shutil, subprocess, sys, time, fcntl
+H = os.path.expanduser("~")
+ST = f"{H}/.local/state/jarvis/watch.json"
+BIN = f"{H}/.local/bin"
+WT = f"{H}/.local/share/jarvis/worktrees"
+DRY = "--dry" in sys.argv
+# repo slug → owning agent: ~/.config/jarvis/backlog.json "repos" ({agent: "owner/repo"}) plus optional
+# "watchRepos" ({"owner/repo": agent}) for extra repos an agent owns. Nothing configured → PR checks are skipped.
+try:
+    _cfg = json.load(open(f"{H}/.config/jarvis/backlog.json"))
+except Exception:
+    _cfg = {}
+REPOS = {slug: agent for agent, slug in (_cfg.get("repos") or {}).items()}
+REPOS.update(_cfg.get("watchRepos") or {})
+REVIEW = True            # reviewer pass on new agent PRs (comment only)
+REVIEW_PER_TICK = 1
+DISK_PCT = 85
+ROLLUP_EVERY = 2 * 3600
+PRICING = re.compile(r"pric|paywall|checkout|patch[- ]?report|funnel|conversion|stripe|upgrade", re.I)
+AFTER_MERGE = re.compile(r"after (it )?merg|post-merge|once (it'?s )?(merged|live|deployed)|follow-up step|backfill|run .*script", re.I)
+
+
+def sh(*a, timeout=60):
+    try:
+        return subprocess.run(a, capture_output=True, text=True, timeout=timeout).stdout
+    except Exception:
+        return ""
+
+
+def tell(key, line, *extra):
+    if DRY:
+        print(f"TELL [{key}] {line} {' '.join(extra)}"); return
+    subprocess.run([f"{BIN}/jarvis-tell", key, line, *extra], timeout=30)
+
+
+def busy(agent):
+    try:
+        f = open(f"{H}/.local/share/jarvis/agents/{agent}/.lock", "a")
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); fcntl.flock(f, fcntl.LOCK_UN); return False
+    except BlockingIOError:
+        return True
+
+
+def dispatch(agent, task):
+    if DRY:
+        print(f"DISPATCH {agent}: {task[:140]}"); return True
+    if busy(agent):
+        return False
+    subprocess.run([f"{BIN}/jarvis-agent", "run", agent, task], env=dict(os.environ, JARVIS_QUIET="1"), timeout=60)
+    return True
+
+
+try:
+    st = json.load(open(ST))
+except Exception:
+    st = {}
+st.setdefault("open", {}); st.setdefault("conflictTold", {}); st.setdefault("reviewed", []); st.setdefault("rechecks", [])
+st.setdefault("lastRollup", 0)
+
+first_run = "seeded" not in st
+if sys.argv[1:2] == ["status"]:
+    print(json.dumps({k: st[k] for k in ("open", "rechecks", "lastRollup")}, indent=1)); sys.exit(0)
+
+lock = open(ST + ".lock", "a")
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(0)
+now = time.time()
+
+# ---------- PRs ----------
+seen = {}
+reviews_left = REVIEW_PER_TICK
+for repo, agent in REPOS.items():
+    raw = sh("gh", "pr", "list", "-R", repo, "--state", "open", "--search", "head:jarvis/",
+             "--json", "number,title,url,headRefName,headRefOid,mergeable,body", timeout=40)
+    try:
+        prs = json.loads(raw or "[]")
+    except Exception:
+        continue
+    for p in prs:
+        k = f"{repo}#{p['number']}"
+        seen[k] = {"title": p["title"], "url": p["url"], "agent": agent, "branch": p["headRefName"],
+                   "afterMerge": bool(AFTER_MERGE.search(p.get("body") or "")), "pricing": bool(PRICING.search(p["title"] + " " + p["headRefName"]))}
+        short = f"{repo.split('/')[1]} #{p['number']}"
+        if p.get("mergeable") == "CONFLICTING" and st["conflictTold"].get(k) != p["headRefOid"]:
+            ok = dispatch(agent, f"Your PR {p['url']} ({p['title']}) has merge conflicts with its base. Fix them: fetch, "
+                          f"check out {p['headRefName']} in a worktree, merge the base in (don't rebase or force-push), resolve keeping both "
+                          f"sides' intent, run the checks, push to the same branch, remove the worktree. Report what conflicted.")
+            if ok:
+                st["conflictTold"][k] = p["headRefOid"]
+                tell(f"conflict:{k}:{p['headRefOid'][:8]}", f"{short} has conflicts; the {agent} agent is fixing them.")
+        if first_run:
+            st["reviewed"].append(k)   # PRs already open when the watcher started don't get a review
+        if REVIEW and reviews_left > 0 and k not in st["reviewed"] and k not in st["open"]:
+            # new since the last tick: one comment-only review
+            reviews_left -= 1
+            st["reviewed"].append(k)
+            if DRY:
+                print(f"REVIEW {k}")
+            else:
+                subprocess.Popen([f"{BIN}/jarvis-pr-review", repo, str(p["number"])], start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+st["reviewed"] = st["reviewed"][-300:]
+
+# PRs that left the open list: merged or closed?
+for k, info in st["open"].items():
+    if k in seen:
+        continue
+    repo, num = k.split("#")
+    v = sh("gh", "pr", "view", num, "-R", repo, "--json", "state,mergedAt,mergeCommit")
+    try:
+        v = json.loads(v)
+    except Exception:
+        continue
+    if v.get("state") != "MERGED":
+        continue
+    short = f"{repo.split('/')[1]} #{num}"
+    if not DRY:
+        sh(f"{BIN}/jarvis-backlog", "sync", timeout=120)
+    extra = ""
+    if info.get("afterMerge"):
+        dispatch(info["agent"], f"Your PR {info['url']} ({info['title']}) was merged. Once it's live (check the deploy), run its "
+                 f"after-merge steps yourself (backfills, scripts, cache clears; back up first), verify the result, and report.")
+        extra = " The agent is running its after-merge steps once it's live."
+    if info.get("pricing"):
+        for d in (2, 7):
+            st["rechecks"].append({"due": now + d * 86400, "agent": info["agent"], "pr": info["url"], "title": info["title"], "days": d})
+        extra += " Metric re-checks booked for 2 and 7 days from now."
+    tell(f"merged:{k}", f"{short} merged: {info['title']}.{extra}")
+st["open"] = seen
+st["seeded"] = True
+
+# ---------- metric re-checks after pricing / funnel merges ----------
+keep = []
+for r in st["rechecks"]:
+    if r["due"] <= now and not busy(r["agent"]):
+        dispatch(r["agent"], f"Re-check, {r['days']} days after {r['pr']} ({r['title']}) merged: compare conversions, revenue per "
+                 f"visitor and the funnel before vs after it (same number of days, weekdays and weekends apart, sample sizes stated). "
+                 f"Read-only. Say plainly whether it helped, hurt or is still too early. Finish with SPOKEN, ---, then a tables-first report.")
+        tell(f"recheck:{r['pr']}:{r['days']}", f"{r['days']}-day check on {r['title']} started ({r['agent']} agent).")
+    else:
+        keep.append(r)
+st["rechecks"] = keep
+
+# ---------- agents roll-up ----------
+running = []
+for jd in sorted(os.listdir(f"{H}/.local/share/jarvis/jobs")) if os.path.isdir(f"{H}/.local/share/jarvis/jobs") else []:
+    try:
+        j = json.load(open(f"{H}/.local/share/jarvis/jobs/{jd}/job.json"))
+    except Exception:
+        continue
+    if j.get("status") == "running":
+        try:
+            t0 = time.mktime(time.strptime(j["started"][:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
+        except Exception:
+            t0 = now
+        if now - t0 > 6 * 3600:
+            continue   # stale record
+        m = int((now - t0) / 60)
+        running.append(f"{(j.get('task') or '?').split(':')[0][:28]} {m // 60}h{m % 60:02d}" if m >= 60 else f"{(j.get('task') or '?').split(':')[0][:28]} {m}m")
+if running and now - st["lastRollup"] >= ROLLUP_EVERY:
+    st["lastRollup"] = now
+    tell(f"rollup:{int(now // ROLLUP_EVERY)}", f"{len(running)} agent run(s) going: " + "; ".join(running) + ".", "--ttl", "1")
+
+# ---------- disk guardian ----------
+du = shutil.disk_usage("/")
+pct = round(du.used * 100 / du.total)
+if pct >= DISK_PCT:
+    before = du.free
+    steps = [["npm", "cache", "clean", "--force"], ["mise", "prune", "-y"],
+             ["sudo", "-n", "find", "/var/lib/systemd/coredump", "-type", "f", "-delete"],
+             ["sudo", "-n", "journalctl", "--vacuum-size=200M"], ["sudo", "-n", "paccache", "-rk1"]]
+    for s in steps:
+        if DRY:
+            print("CLEAN", " ".join(s))
+        else:
+            sh(*s, timeout=300)
+    freed = (shutil.disk_usage("/").free - before) / 1e9
+    free = shutil.disk_usage("/").free / 1e9
+    tell("disk:high", f"Disk was {pct}% full. I cleared caches and crash dumps ({freed:.1f} GB); {free:.0f} GB free now."
+         + (" Still tight: big folders need your call." if free < 12 else ""), "--speak", "--ttl", "6")
+
+# ---------- leftover worktrees ----------
+for name in os.listdir(WT) if os.path.isdir(WT) else []:
+    p = f"{WT}/{name}"
+    if not os.path.exists(f"{p}/.git") or now - os.path.getmtime(p) < 2 * 3600:
+        continue
+    agent = name.split("-")[0]
+    if os.path.isdir(f"{H}/.local/share/jarvis/agents/{agent}") and busy(agent):
+        continue
+    if sh("git", "-C", p, "status", "--porcelain").strip():
+        continue
+    if sh("git", "-C", p, "rev-list", "HEAD", "--not", "--remotes").strip():
+        continue
+    if DRY:
+        print("REMOVE worktree", p); continue
+    sh("git", "-C", p, "worktree", "remove", p)
+
+if not DRY:
+    json.dump(st, open(ST, "w"), indent=1)

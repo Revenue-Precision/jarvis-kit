@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis watch tick (every 10 minutes)
+[Timer]
+OnBootSec=4min
+OnUnitActiveSec=10min
+[Install]
+WantedBy=timers.target

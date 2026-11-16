@@ -19,3 +19,4 @@ jarvis theme off|theme mode off|turn off (the )?jarvis theme|overlay mode	jarvis
 (open|show|see) (me )?(my |the |today.?s )?(day wrap|end of day|eod)	jarvis-brief eod	Here it is.
 (read|tell|give) (me )?(out )?(my |the |today.?s )?(morning )?(brief|briefing)( out)?	jarvis-brief say today	
 (read|tell|give) (me )?(out )?(my |the |today.?s )?(day wrap|end of day|eod)	jarvis-brief say eod	
+^(please |can you )?(spotify|music)( please)?$|(put|stick) (some )?(music|spotify) on|^play (some )?music$	pgrep -x spotify >/dev/null && omarchy-shell media playPause || gtk-launch spotify	Music on.

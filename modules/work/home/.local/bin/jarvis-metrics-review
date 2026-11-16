@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# jarvis-metrics-review — Monday SEO + conversion review per product, without being asked.
+#   Products: ~/.config/jarvis/metrics-review.json, a list of {"agent": "<jarvis-agent name>", "product": "<name + domain>",
+#   "funnel": "<the funnel steps and where they're recorded>"}. Nothing configured → does nothing.
+#   Each agent gets a read-only review task and finishes with one quiet line (jarvis-tell via jarvis-agent).
+#   Re-checks after pricing/funnel merges are booked by jarvis-watch, not here. Timer: Monday 08:00. --dry prints the tasks.
+set -u
+CFG=~/.config/jarvis/metrics-review.json; [ -s "$CFG" ] || exit 0
+WEEK="the last 7 days vs the 7 before (and vs the same 7 days 4 weeks ago if the data goes back that far)"
+task() { cat <<T
+Weekly metrics review ($(date '+%A %-d %B')), started automatically by Jarvis. Read-only analysis; no AI spend.
+Product: $1.
+1. SEO: Search Console for $WEEK: clicks, impressions, CTR, position; top pages and queries that moved (up and down); pages losing clicks. Note Search Console's ~2-day lag.
+2. Funnel for $WEEK, weekdays and weekends apart: $2. Include revenue per visitor (or per signup), not just rates. State sample sizes; say plainly when numbers are too small to call.
+3. Anything that changed in those weeks (merged PRs, pricing, deploys) and whether the numbers moved after it.
+4. Verdict in one line, then up to 3 concrete actions ranked by expected revenue. Small, clear bugs: PR as usual. Don't change prices or paywalls without asking.
+Finish with SPOKEN (one line: the headline number and the top action), ---, then a tables-first report.
+T
+}
+jq -c '.[]' "$CFG" | while read -r p; do
+  a=$(jq -r .agent <<<"$p"); t=$(task "$(jq -r .product <<<"$p")" "$(jq -r .funnel <<<"$p")")
+  if [ "${1:-}" = --dry ]; then echo "== $a"; echo "$t" | head -2; else JARVIS_QUIET=1 ~/.local/bin/jarvis-agent run "$a" "$t"; fi
+done

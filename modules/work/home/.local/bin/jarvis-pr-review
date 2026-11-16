@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# jarvis-pr-review <owner/repo> <number> [--dry] — a second pair of eyes on an agent's PR, before you look.
+#   Reads the PR and its diff (read-only, Sonnet on the Claude subscription) and posts ONE comment headed
+#   "Jarvis review": real bugs and risks only, or "Looks good". Never approves, requests changes, merges or pushes.
+#   Started by jarvis-watch for each new jarvis/* PR. --dry prints the review instead of posting it.
+set -u
+repo=${1:?owner/repo}; n=${2:?number}; dry=${3:-}
+LOG=~/.local/state/jarvis/pr-review.log; mkdir -p "${LOG%/*}"
+D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
+gh pr view "$n" -R "$repo" --json title,body,headRefName,baseRefName,url > "$D/pr.json" 2>>"$LOG" || exit 0
+gh pr diff "$n" -R "$repo" > "$D/diff.txt" 2>>"$LOG" || exit 0
+size=$(wc -c < "$D/diff.txt")
+[ "$size" -gt 400000 ] && head -c 400000 "$D/diff.txt" > "$D/d2" && mv "$D/d2" "$D/diff.txt"
+PROMPT="You are reviewing a pull request opened by an AI coding agent, before the human owner reviews it. Be a sharp, brief senior reviewer.
+
+PR metadata (JSON):
+$(cat "$D/pr.json")
+
+The diff is in $D/diff.txt (read it with the Read tool; it may be long). $([ "$size" -gt 400000 ] && echo "It was cut at 400 KB.")
+
+Report ONLY things that matter: real bugs, data loss or security risks, broken edge cases, wrong behaviour vs what the PR body claims, missing tests for risky logic, anything that would break production (env, migrations, deploy). No style nits, no praise padding.
+Output exactly the comment to post, in markdown, starting with '### Jarvis review'. If nothing matters: '### Jarvis review' then 'Looks good: <one sentence on what you checked>'. Otherwise a short numbered list: file:line, the problem, the fix. Max ~250 words."
+cd "$D" && OUT=$(timeout 600 ~/.local/bin/jarvis-claude pr-review -p --model sonnet --allowedTools Read Grep Glob --add-dir "$D" <<<"$PROMPT" 2>>"$LOG")
+case "$OUT" in "### Jarvis review"*) ;; *) echo "$(date) $repo#$n: no usable review" >> "$LOG"; exit 0 ;; esac
+if [ "$dry" = --dry ]; then printf '%s\n' "$OUT"; exit 0; fi
+printf '%s\n\n_Automatic pre-review by Jarvis (comment only)._\n' "$OUT" | gh pr comment "$n" -R "$repo" --body-file - >>"$LOG" 2>&1
+grep -qi "Looks good" <<<"$OUT" || ~/.local/bin/jarvis-tell "review:$repo#$n" "Jarvis review flagged issues on ${repo#*/} #$n: $(jq -r .title "$D/pr.json")." >/dev/null

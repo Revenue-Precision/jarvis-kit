@@ -208,6 +208,8 @@ EOF
       --say "The $title agent needs a decision from you. $decision" "$decision"
   elif [ -z "${JARVIS_QUIET:-}" ]; then   # autopilot runs stay quiet: results show in the Work view and the brief
     ~/.local/bin/jarvis-notify --title "🤖 $title agent" --file "$A/runs/$STAMP.md" --speak --source "$n" "$spoken"
+  else   # autopilot / watcher runs: one quiet line (no voice), so you hear about it before you ask
+    ~/.local/bin/jarvis-tell "agent-done:$JOBID" "$title agent finished: $spoken" --file "$A/runs/$STAMP.md" --title "🤖 $title agent"
   fi
   exit $rc ;;
 *) sed -n '2,7p' "$0"; exit 2 ;;

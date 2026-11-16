@@ -7,6 +7,9 @@ __GIT__
 __TASKS__
 3. What Jarvis did on the night shift (mention in one spoken line if anything; add a '## Night shift' section):
 __NIGHT__
+3b. Where we are: background job runs in the last 24 h and what Jarvis already said unprompted. Add a '## Where we are' section if there's anything:
+__AGENTS__
+__TOLD__
 4. __NAME__'s work context (products, people, priorities), if any. Use it to suggest today's top 3 tasks (add a '## Today's three' section and mention them in one spoken line):
 __WORKCTX__
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased] - 2026-11-16
+
+### Added
+- **Jarvis speaks first.** `jarvis-tell` (core): one deduped line (notification, island, optional voice) so Jarvis tells you before you ask; history in `~/.local/state/jarvis/told.tsv`. Autopilot/watcher agent runs now end with one quiet line instead of silence.
+- **`jarvis-watch`** (work, optional timer, every 10 min): PR conflicts on agent branches go back to the owning agent; merges are announced, the backlog synced, after-merge steps handed to the agent, and pricing/funnel merges get metric re-checks 2 and 7 days later; a 2-hourly roll-up while agents run; a disk guardian (85%: safe cache cleanup + a spoken line); leftover pushed worktrees removed. Repos come from `backlog.json` (`repos`, optional `watchRepos`).
+- **`jarvis-pr-review`** (work): a comment-only pre-review of each new agent PR (never approves, merges or pushes).
+- **`jarvis-metrics-review`** (work, optional timer, Monday 08:00): an SEO + conversion review per product from `~/.config/jarvis/metrics-review.json`.
+- **`jarvis-autonomy-report`** (self, Monday 08:30): the weekly "what you ask and what Jarvis should start on its own" report, kept as a history in `<briefs>/jarvis/` with a trend vs last week.
+- **`jarvis-clip-hook`** (core, opt-in Claude Code hook): a new screenshot or text on the clipboard rides along with your next prompt (short single tokens, likely passwords, are never forwarded; headless `claude -p` runs are skipped).
+- Instant "music on" / "put some music on" voice shortcut.
+
+### Changed
+- **Morning brief = "where are we".** It now lists agent runs from the last 24 h, open agent PRs, and what Jarvis already said; on Mondays the week ahead; and it opens itself after it's written.
+- Morning brief passes its prompt on stdin (a large backlog went past the 128 KB argument limit and the brief failed silently).
+
 ## [0.2.2] - 2026-11-13
 
 ### Added
