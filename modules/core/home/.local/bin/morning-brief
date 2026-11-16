@@ -35,7 +35,7 @@ PROMPT=${PROMPT//__BACKLOG__/$(cat "$BACKLOG" 2>/dev/null || echo none)}
 PROMPT=${PROMPT//__BACKLOG_IDS__/$(~/.local/bin/jarvis-backlog list 2>/dev/null || echo none)}
 PROMPT=${PROMPT//__DISCORD__/$(~/.local/bin/jarvis-discord summary --hours 16 2>/dev/null || echo 'not set up')}
 PROMPT=${PROMPT//__DISCORD_CONTACT__/${JARVIS_DISCORD_CONTACT:-nobody in particular}}
-cd ~ && RES=$(timeout 300 ~/.local/bin/jarvis-claude brief -p "$PROMPT" --model sonnet "${TOOLS[@]}" </dev/null 2>>"$LOG")
+cd ~ && RES=$(timeout 300 ~/.local/bin/jarvis-claude brief -p --model sonnet "${TOOLS[@]}" <<<"$PROMPT" 2>>"$LOG")
 [ -z "$RES" ] && { notify-send -a Jarvis "Morning brief failed" "See $LOG"; exit 1; }
 SPOKEN=$(printf '%s' "$RES" | sed '/^===MD===$/,$d')
 printf '%s\n' "$RES" | sed '1,/^===MD===$/d' | sed '/^===TASKS===$/,$d' > "$OUT"
