@@ -119,7 +119,7 @@ run)
   A=$AGROOT/$n; STAMP=$(date +%F-%H%M); mkdir -p "$A/runs"
   exec 9>"$A/.lock"
   if [ -n "${JARVIS_AGENT_WAIT:-}" ]; then flock -w "$JARVIS_AGENT_WAIT" 9 || { echo "$title agent stayed busy" >&2; exit 75; }
-  else flock -n 9 || { ~/.local/bin/jarvis-notify --source "$n" "$title agent is already busy"; exit 0; }; fi
+  else flock -n 9 || { ~/.local/bin/jarvis-notify --source "$n" "$title agent is busy: this task is queued and starts when it finishes"; flock -w 14400 9 || { ~/.local/bin/jarvis-notify --source "$n" "$title agent: queued task gave up after 4 h"; exit 1; }; }; fi
   JOBID=$(date +%m%d-%H%M%S)-$n; JD=~/.local/share/jarvis/jobs/$JOBID; mkdir -p "$JD"
   jq -n --arg id "$JOBID" --arg t "$title: $task" --arg c "$repo" '{id:$id, task:$t, cwd:$c, source:"agent", status:"running", started:(now|todate)}' > "$JD/job.json"
   base=$(git -C "$repo" ls-remote --heads origin dev 2>/dev/null | grep -q dev && echo dev || echo main)
