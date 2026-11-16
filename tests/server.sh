@@ -31,6 +31,8 @@ printf 'GH:%s TOKEN:%s\n' "$*" "${GH_TOKEN:+set}" >> "$FAKE_DIR/gh-calls.log"
 case "$1 $2" in
 "pr create") echo "https://github.com/example/real-estate-explorer/pull/7" ;;
 "pr list") [[ " $* " == *" merged "* || " $* " == *" open "* ]] && [[ " $* " != *" --head "* ]] && echo "[]" ;;
+"pr view") # gh pr view N -R org/repo --json state,mergedAt: the state from $FAKE_DIR/pr-states.json ("org/repo#N"), else OPEN
+  jq -c --arg k "$5#$3" '.[$k] // {"state":"OPEN","mergedAt":null}' "$FAKE_DIR/pr-states.json" 2>/dev/null || echo '{"state":"OPEN","mergedAt":null}' ;;
 "api "*) echo "[]" ;;
 esac
 exit 0
@@ -148,6 +150,39 @@ echo ok > "$T/mode"
 JARVIS_GITHUB_TOKEN=x S5 jarvis-server job queue pdm > "$T/queue.log" 2>&1
 check "queue job runs the planned task, and the agent prompt carries the feedback" "jq -e '.[0].status==\"done\"' '$H5/.local/share/jarvis/server/queue/pdm.json' >/dev/null && grep -q 'Keep PRs small' \$(ls -t '$H5'/.local/share/jarvis/agents/pdm/runs/*.prompt.txt | head -1)"
 check "spare-capacity step is off until the Hub is enabled" "S5 jarvis-server job spare 2>&1 | grep 'off' >/dev/null"
+
+# backlog sync: a PR number written for another repo is looked up in that repo, not the section's
+# (16 Nov 2026: "consultaelpgou PR #68" in the PDM section was ticked as real-estate-explorer #68, merged long before)
+cp "$H5/.config/jarvis/backlog.json" "$T/backlog.json.bak" 2>/dev/null || true
+cat > "$H5/.config/jarvis/backlog.json" <<'JSON'
+{"sections": [{"match": "^## PDM", "agent": "pdm", "repo": "example/real-estate-explorer"}],
+ "repos": {"pdm": "example/real-estate-explorer", "pgou": "example/consultaelpgou"}}
+JSON
+cat > "$T/pr-states.json" <<'JSON'
+{"example/real-estate-explorer#12": {"state": "MERGED", "mergedAt": "2026-11-10T10:00:00Z"},
+ "example/real-estate-explorer#13": {"state": "MERGED", "mergedAt": "2026-11-11T10:00:00Z"},
+ "example/real-estate-explorer#68": {"state": "MERGED", "mergedAt": "2026-11-10T09:00:00Z"},
+ "example/consultaelpgou#68": {"state": "OPEN", "mergedAt": null},
+ "example/consultaelpgou#69": {"state": "MERGED", "mergedAt": "2026-11-12T10:00:00Z"},
+ "example/consultaelpgou#70": {"state": "OPEN", "mergedAt": null}}
+JSON
+cat > "$T/backlog-test.md" <<'MD'
+## PDM
+- [~] A: section repo. PR #12 *Jarvis*
+- [~] B: another repo by name. consultaelpgou PR #68 *Jarvis*
+- [~] C: another repo by agent. PGOU PR #69 *Jarvis*
+- [~] D: both. consultaelpgou#70 and PR #13 *Jarvis*
+- [~] E: a repo the config doesn't know. other-kit PR #12 *Jarvis*
+MD
+echo "JARVIS_BACKLOG=\"$T/backlog-test.md\"" >> "$H5/.config/jarvis/kit.env"
+S5out jarvis-backlog sync > "$T/backlog-sync.log"
+check "backlog sync: plain PR #N is the section's repo (merged → [x] with the date)" "grep -qx -- '- \[x\] A: section repo. PR #12 \*Jarvis\* ✓ merged 2026-11-10' '$T/backlog-test.md'"
+check "backlog sync: 'consultaelpgou PR #68' is that repo's #68 (open → stays [~]), not the section's merged #68" "grep -qx -- '- \[~\] B: another repo by name. consultaelpgou PR #68 \*Jarvis\*' '$T/backlog-test.md'"
+check "backlog sync: an agent name ('PGOU PR #69') means that agent's repo" "grep -q -- '- \[x\] C: .* ✓ merged 2026-11-12' '$T/backlog-test.md'"
+check "backlog sync: 'repo#N' and 'PR #N' on one line: one still open → [~]" "grep -q -- '- \[~\] D: both' '$T/backlog-test.md' && grep -q 'GH:pr view 70 -R example/consultaelpgou' '$T/gh-calls.log' && grep -q 'GH:pr view 13 -R example/real-estate-explorer' '$T/gh-calls.log'"
+check "backlog sync: an unknown repo's 'other-kit PR #12' isn't taken for the section's (merged) #12" "grep -qx -- '- \[~\] E: a repo the config doesn.t know. other-kit PR #12 \*Jarvis\*' '$T/backlog-test.md'"
+sed -i '/^JARVIS_BACKLOG=/d' "$H5/.config/jarvis/kit.env"
+if [ -f "$T/backlog.json.bak" ]; then cp "$T/backlog.json.bak" "$H5/.config/jarvis/backlog.json"; else rm -f "$H5/.config/jarvis/backlog.json"; fi
 S5 jarvis-status --write
 check "status.json for the Hub (schema, agents, recent runs)" "jq -e '.schema==\"jarvis-status/1\" and (.agents.pdm.last|has(\"queue\")) and (.recent_runs|length) > 0' '$H5/jarvis-data/status.json' >/dev/null"
 check "status page refuses to listen on every interface" "! JARVIS_STATUS_BIND=0.0.0.0:8787 S5 sh -c 'sed -i s/^JARVIS_STATUS_BIND=.*/JARVIS_STATUS_BIND=\\\"0.0.0.0:8787\\\"/ \"\$HOME/.config/jarvis/kit.env\"; timeout 3 jarvis-status serve' 2>/dev/null"
