@@ -29,6 +29,8 @@ except Exception:
     _cfg = {}
 REPOS = {slug: agent for agent, slug in (_cfg.get("repos") or {}).items()}
 REPOS.update(_cfg.get("watchRepos") or {})
+# agents whose pricing/funnel merges get 2- and 7-day metric re-checks: backlog.json "recheckAgents" (default: none)
+RECHECK_AGENTS = set(_cfg.get("recheckAgents") or [])
 REVIEW = True            # reviewer pass on new agent PRs (comment only)
 REVIEW_PER_TICK = 1
 DISK_PCT = 85
@@ -140,7 +142,7 @@ for k, info in st["open"].items():
         dispatch(info["agent"], f"Your PR {info['url']} ({info['title']}) was merged. Once it's live (check the deploy), run its "
                  f"after-merge steps yourself (backfills, scripts, cache clears; back up first), verify the result, and report.")
         extra = " The agent is running its after-merge steps once it's live."
-    if info.get("pricing"):
+    if info.get("pricing") and info["agent"] in RECHECK_AGENTS:
         for d in (2, 7):
             st["rechecks"].append({"due": now + d * 86400, "agent": info["agent"], "pr": info["url"], "title": info["title"], "days": d})
         extra += " Metric re-checks booked for 2 and 7 days from now."
@@ -167,7 +169,11 @@ for jd in sorted(os.listdir(f"{H}/.local/share/jarvis/jobs")) if os.path.isdir(f
         j = json.load(open(f"{H}/.local/share/jarvis/jobs/{jd}/job.json"))
     except Exception:
         continue
-    if j.get("status") == "running":
+    parts = jd.split("-")   # <mmdd>-<HHMMSS>-<agent> → unit jarvis-agent-<agent>-<HHMMSS>.service
+    alive = True
+    if j.get("source") == "agent" and len(parts) >= 3:
+        alive = sh("systemctl", "--user", "is-active", f"jarvis-agent-{'-'.join(parts[2:])}-{parts[1]}.service").strip() == "active"
+    if j.get("status") == "running" and alive:   # a crash or reboot leaves "running" records behind
         try:
             t0 = time.mktime(time.strptime(j["started"][:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
         except Exception:
