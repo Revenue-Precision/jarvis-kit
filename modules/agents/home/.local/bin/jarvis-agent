@@ -105,9 +105,9 @@ This first run is orientation only. Don't change any code.
 3. Reply with: a 5-line summary of the product's state, and the 3 backlog items you'd do first and why.
 EOF
   } > "$P"
-  cd "$repo" && ~/.local/bin/jarvis-claude "agent-seed:$n" -p "$(cat "$P")" --session-id "$id" --model claude-opus-5-5 \
+  cd "$repo" && ~/.local/bin/jarvis-claude "agent-seed:$n" -p --session-id "$id" --model claude-opus-5-5 \
     --add-dir "$A" --add-dir "$WORKDIR" --allowedTools Read Glob Grep "Write(/$A/**)" "Edit(/$A/**)" "Bash(git log:*)" "Bash(git status:*)" "Bash(git branch:*)" "Bash(ls:*)" "Bash(cat:*)" \
-    < /dev/null > "$A/seed-result.md" 2>>"$A/seed.log"
+    < "$P" > "$A/seed-result.md" 2>>"$A/seed.log"
   tmp=$(mktemp); jq --arg n "$n" --arg s "$id" '.[$n].session=$s' "$CFG" > "$tmp" && mv "$tmp" "$CFG"
   echo "$n seeded: session $id"; tail -12 "$A/seed-result.md" ;;
 run)
@@ -168,7 +168,7 @@ EOF
     mcp=~/.config/jarvis/mcp-browser.json   # headless Chromium; headed on the virtual display when jarvis-display is up
     d=${JARVIS_DISPLAY:-:99}; [ -e "/tmp/.X11-unix/X${d#:}" ] && [ -f ~/.config/jarvis/mcp-browser-display.json ] && mcp=~/.config/jarvis/mcp-browser-display.json
     export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$HOME/.config/jarvis/git-hooks" JARVIS_AGENT_RUN=1
-    cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "${JARVIS_FEATURE:-agent:$n}" -p "$(cat "$P")" --resume "$sess" --model "${JARVIS_AGENT_MODEL:-claude-opus-5-5}" \
+    cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "${JARVIS_FEATURE:-agent:$n}" -p --resume "$sess" --model "${JARVIS_AGENT_MODEL:-claude-opus-5-5}" \
       --permission-mode acceptEdits --settings ~/.config/jarvis/server/claude-settings.json \
       --add-dir "$A" --add-dir ~/.local/share/jarvis/worktrees --add-dir ~/.local/share/jarvis/browser ${JARVIS_INPUT_DIR:+--add-dir "$JARVIS_INPUT_DIR"} \
       --mcp-config "$mcp" --strict-mcp-config \
@@ -180,10 +180,10 @@ EOF
         "Bash(pnpm install:*)" "Bash(pnpm run:*)" "Bash(pnpm audit:*)" "Bash(pnpm outdated:*)" "Bash(pnpm exec:*)" "Bash(pnpm build:*)" "Bash(pnpm test:*)" "Bash(pnpm lint:*)" \
         "Bash(npx tsc:*)" "Bash(npx eslint:*)" "Bash(npx vitest:*)" "Bash(npx tsx:*)" "Bash(npx next build:*)" "Bash(npx next dev:*)" "Bash(node:*)" \
         "Bash(psql:*)" "Bash(lsof:*)" "Bash(sleep:*)" "Bash(kill:*)" "Bash(pkill -f next:*)" \
-      < /dev/null 2>>"$A/runs/$STAMP.log")
+      < "$P" 2>>"$A/runs/$STAMP.log")
     rc=$?
   else
-  cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "agent:$n" -p "$(cat "$P")" --resume "$sess" --model claude-opus-5-5 --permission-mode acceptEdits \
+  cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "agent:$n" -p --resume "$sess" --model claude-opus-5-5 --permission-mode acceptEdits \
     --add-dir "$A" --add-dir "$WORKDIR" --add-dir ~/.local/share/jarvis/worktrees --add-dir ~/.local/share/jarvis/browser \
     --mcp-config ~/.config/jarvis/mcp-browser.json \
     --allowedTools Read Edit Write Glob Grep ToolSearch Agent "Write(/$A/**)" "Edit(/$A/**)" \
@@ -192,7 +192,7 @@ EOF
       "mcp__browser__*" "Bash(npm run dev:*)" "Bash(npx next dev:*)" "Bash(curl:*)" "Bash(kill:*)" "Bash(pkill -f next:*)" "Bash(lsof:*)" "Bash(sleep:*)" \
       "Bash(gh pr create:*)" "Bash(gh pr list:*)" "Bash(gh pr view:*)" "Bash(vercel logs:*)" "Bash(vercel ls:*)" "Bash(vercel inspect:*)" \
       mcp__claude_ai_Supabase__execute_sql mcp__claude_ai_Supabase__list_tables mcp__claude_ai_Supabase__query_logs mcp__claude_ai_Supabase__get_advisors mcp__claude_ai_Supabase__apply_migration mcp__claude_ai_Supabase__list_migrations \
-    < /dev/null 2>>"$A/runs/$STAMP.log")
+    < "$P" 2>>"$A/runs/$STAMP.log")
   rc=$?
   fi
   printf '%s\n' "$OUT" > "$A/runs/$STAMP.md"; ln -sf "$A/runs/$STAMP.md" "$JD/result.md"
