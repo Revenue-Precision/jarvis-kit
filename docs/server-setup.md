@@ -264,8 +264,11 @@ Some products need a plain script on a schedule (never a Vercel cron). List them
 
 ```json
 "scripts": [{"name": "warm-ortho", "branch": "master", "run": "node scripts/warm-ortho-tiles.mjs --source site",
-             "every_days": 7, "after_deploy": true, "env": {"CRON_SECRET": "PDM_CRON_SECRET"}, "timeout_min": 300}]
+             "every_days": 7, "env": {"CRON_SECRET": "PDM_CRON_SECRET"}, "timeout_min": 120}]
 ```
+
+(PDM's warm-up is weekly only: it tops up a durable tile store, which a deploy doesn't empty. Add `"after_deploy": true`
+to a script that must run after each production deploy.)
 
 and add `"scripts"` to that agent's `jobs`. `jarvis-scripts.timer` checks every hour at :35 and runs a script when
 `every_days` have passed since its last run, or (`after_deploy`, needs `JARVIS_VERCEL_TOKEN`) when the production

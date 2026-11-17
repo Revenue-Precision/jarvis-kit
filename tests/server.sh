@@ -150,7 +150,7 @@ check "queue job runs the planned task, and the agent prompt carries the feedbac
 check "spare-capacity step is off until the Hub is enabled" "S5 jarvis-server job spare 2>&1 | grep 'off' >/dev/null"
 
 # scheduled product scripts: fresh checkout, only the named secret, no Claude; due weekly / after a deploy
-check "PDM's warm-up is configured as a weekly + after-deploy script with only its CRON_SECRET" "jq -e '.agents.pdm.scripts[0] | .name==\"warm-ortho\" and .branch==\"master\" and .every_days==7 and .after_deploy and (.env|keys)==[\"CRON_SECRET\"]' '$H5/.config/jarvis/server.json' >/dev/null && jq -e '.agents.pdm.jobs | index(\"scripts\")' '$H5/.config/jarvis/server.json' >/dev/null"
+check "PDM's warm-up is configured as a weekly-only script (no after-deploy run) with only its CRON_SECRET" "jq -e '.agents.pdm.scripts[0] | .name==\"warm-ortho\" and .branch==\"master\" and .every_days==7 and (.after_deploy|not) and (.env|keys)==[\"CRON_SECRET\"]' '$H5/.config/jarvis/server.json' >/dev/null && jq -e '.agents.pdm.jobs | index(\"scripts\")' '$H5/.config/jarvis/server.json' >/dev/null"
 check "the scripts timer is installed (hourly at :35)" "grep -q 'OnCalendar=\*-\*-\* \*:35:00 Europe/Lisbon' '$H5/.config/systemd/user/jarvis-scripts.timer' && grep -q 'jarvis-server job scripts' '$H5/.config/systemd/user/jarvis-scripts.service'"
 cp "$H5/.config/jarvis/server.json" "$T/server.json.bak"
 jq --arg run 'sh -c '"'"'echo "secret:${MY_SECRET:+set} gh:${JARVIS_GITHUB_TOKEN:+leak}${GH_TOKEN:+leak}${JARVIS_VERCEL_TOKEN:+leak} dir:$(basename "$PWD")" >> "$FAKE_DIR/script-run.log"; echo all good'"'"'' \
