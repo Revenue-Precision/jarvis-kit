@@ -114,7 +114,7 @@ run)
   n=${2:?name}; task=${3:?task}; title=$(get "$n" title); repo=$(get "$n" repo); repo=${repo/#\~/$HOME}; sess=$(get "$n" session)
   [ -n "$sess" ] || { echo "seed $n first"; exit 1; }
   if [ "${4:-}" != --now ]; then   # detach: run as its own systemd job so it outlives whoever asked
-    exec systemd-run --user --quiet --collect --unit="jarvis-agent-$n-$(date +%H%M%S)" -p TimeoutStartSec=2h -E JARVIS_QUIET="${JARVIS_QUIET:-}" -E JARVIS_ITEM="${JARVIS_ITEM:-}" "$0" run "$n" "$task" --now
+    exec systemd-run --user --quiet --collect --unit="jarvis-agent-$n-$(date +%H%M%S)" -p TimeoutStartSec=2h -E JARVIS_QUIET="${JARVIS_QUIET:-}" -E JARVIS_ITEM="${JARVIS_ITEM:-}" -E JARVIS_AGENT_MODEL="${JARVIS_AGENT_MODEL:-}" "$0" run "$n" "$task" --now
   fi
   A=$AGROOT/$n; STAMP=$(date +%F-%H%M); mkdir -p "$A/runs"
   exec 9>"$A/.lock"
@@ -183,7 +183,15 @@ EOF
       < "$P" 2>>"$A/runs/$STAMP.log")
     rc=$?
   else
-  cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "agent:$n" -p --resume "$sess" --model claude-opus-5-5 --permission-mode acceptEdits \
+  # Model: background runs (autopilot, JARVIS_QUIET=1) use Sonnet; tasks you give directly use Opus. JARVIS_AGENT_MODEL overrides.
+  MODEL=${JARVIS_AGENT_MODEL:-}; [ -z "$MODEL" ] && { [ "${JARVIS_QUIET:-}" = 1 ] && MODEL=claude-sonnet-5-5 || MODEL=claude-opus-5-5; }
+  # Compact a long session before resuming it: live context = bytes since the last compaction boundary.
+  sf=$(ls ~/.claude/projects/*/"$sess".jsonl 2>/dev/null | head -1); live=0
+  [ -n "$sf" ] && live=$(tac "$sf" | awk '/"subtype":"compact_boundary"/{exit} {b+=length($0)+1} END{print b+0}')
+  if [ "$live" -gt $((15*1024*1024)) ]; then
+    (cd "$repo" && timeout 900 ~/.local/bin/jarvis-claude "agent-compact:$n" -p "/compact" --resume "$sess" --model claude-sonnet-5-5 </dev/null >>"$A/compact.log" 2>&1)
+  fi
+  cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "agent:$n" -p --resume "$sess" --model "$MODEL" --permission-mode acceptEdits \
     --add-dir "$A" --add-dir "$WORKDIR" --add-dir ~/.local/share/jarvis/worktrees --add-dir ~/.local/share/jarvis/browser \
     --mcp-config ~/.config/jarvis/mcp-browser.json \
     --allowedTools Read Edit Write Glob Grep ToolSearch Agent "Write(/$A/**)" "Edit(/$A/**)" \
