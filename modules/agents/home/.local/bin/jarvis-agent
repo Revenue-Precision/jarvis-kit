@@ -198,7 +198,7 @@ EOF
       "Bash(git:*)" "Bash(cd:*)" "Bash(ls:*)" "Bash(cat:*)" "Bash(cp:*)" "Bash(grep:*)" "Bash(rg:*)" "Bash(find:*)" "Bash(mkdir:*)" \
       "Bash(npm ci:*)" "Bash(npm install:*)" "Bash(npm run:*)" "Bash(npx tsc:*)" "Bash(npx eslint:*)" "Bash(npx vitest:*)" "Bash(npx tsx:*)" "Bash(npx next build:*)" "Bash(node:*)" \
       "mcp__browser__*" "Bash(npm run dev:*)" "Bash(npx next dev:*)" "Bash(curl:*)" "Bash(kill:*)" "Bash(pkill -f next:*)" "Bash(lsof:*)" "Bash(sleep:*)" \
-      "Bash(gh pr create:*)" "Bash(gh pr list:*)" "Bash(gh pr view:*)" "Bash(vercel logs:*)" "Bash(vercel ls:*)" "Bash(vercel inspect:*)" \
+      "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh pr comment:*)" "Bash(gh pr view:*)" "Bash(gh pr list:*)" "Bash(gh pr view:*)" "Bash(vercel logs:*)" "Bash(vercel ls:*)" "Bash(vercel inspect:*)" \
       mcp__claude_ai_Supabase__execute_sql mcp__claude_ai_Supabase__list_tables mcp__claude_ai_Supabase__query_logs mcp__claude_ai_Supabase__get_advisors mcp__claude_ai_Supabase__apply_migration mcp__claude_ai_Supabase__list_migrations \
     < "$P" 2>>"$A/runs/$STAMP.log")
   rc=$?
