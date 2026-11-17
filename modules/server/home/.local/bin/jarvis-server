@@ -645,6 +645,9 @@ def job_scripts(a):
     in the script": "NAME in secrets.env"}). Due when `every_days` have passed since its last run, or (with
     "after_deploy": true and a Vercel token) when the production deployment changed since then. Output goes to
     DATA/scripts/; state to SST/scripts.json.
+    Hand-off: a script that finds work for its agent (e.g. new data to commit) writes it to the file named by env
+    JARVIS_HANDOFF; after a successful run that text is queued for the agent (kind "script", once per script per day),
+    and the agent's queue job does it — with its worktree, checks and PR for review.
     """
     scripts = a.get("scripts") or []
     if not scripts:
@@ -684,10 +687,35 @@ def job_scripts(a):
         audit("script-run", f"{key} ({why}) rc={rc}")
         done.append((name, rc))
         notes.append(f"{name}: {'ok' if rc == 0 else f'failed (rc={rc})'} ({why}){' · ' + tail if tail else ''}")
+        # Work the script found for its agent (e.g. "data changed: open a data PR"): queued like a planned task, so the
+        # agent does it under its usual rules. The script job itself pushes nothing.
+        hp = handoff_path(a, s)
+        try:
+            task = open(hp, encoding="utf-8").read().strip() if rc == 0 and os.path.exists(hp) else ""
+        except OSError:
+            task = ""
+        if task:
+            for v in env.values():
+                if v:
+                    task = task.replace(v, "[redacted]")
+            tid = f"script-{name}-{TODAY}"
+            with _LOCK:
+                q = load_json(queue_path(a), [])
+                if not any(t.get("id") == tid for t in q):
+                    q.append({"id": tid, "planned": TODAY, "kind": "script", "task": task[:8000], "why": f"script {name} ({why}) found work", "status": "queued"})
+                    save_json(queue_path(a), q)
+            audit("script-handoff", f"{key} → queue {tid}")
+            notes.append(f"{name}: handed a task to the agent ({tid})")
         if rc != 0:
             notify(f"{a['title']}: script {name} failed", f"rc={rc} · {tail}", "error", source=a["name"])
     status = "dry-run" if DRY else ("failed" if any(rc for _, rc in done) else "done" if done else "skipped")
     return {"kind": "scripts", "agent": a["name"], "status": status, "summary": "; ".join(notes)[:600]}
+
+
+def handoff_path(a, s):
+    """Where a script may leave a task for its agent (env JARVIS_HANDOFF); see job_scripts."""
+    name = re.sub(r"[^A-Za-z0-9_.-]", "-", s.get("name") or "script")
+    return f"{DATA}/scripts/{a['name']}-{name}-handoff.md"
 
 
 def run_script(a, s, env):
@@ -702,7 +730,10 @@ def run_script(a, s, env):
         return 2, f"checkout failed: {r.stderr.strip()[:200]}"
     os.makedirs(f"{DATA}/scripts", exist_ok=True)
     log = f"{DATA}/scripts/{a['name']}-{name}-{time.strftime('%F-%H%M')}.log"
-    base_env = clean_env(env)
+    hp = handoff_path(a, s)
+    if os.path.exists(hp):
+        os.remove(hp)
+    base_env = {**clean_env(env), "JARVIS_HANDOFF": hp}
     timeout = int(float(s.get("timeout_min", 180)) * 60)
     try:
         with open(log, "w", encoding="utf-8") as out:

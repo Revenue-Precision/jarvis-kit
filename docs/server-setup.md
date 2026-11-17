@@ -278,6 +278,11 @@ secrets (script name → `secrets.env` name). No Claude, no agent, nothing pushe
 state: `~/jarvis-data/state/server/scripts.json` (delete a key there to force a run); a failure sends a notification.
 Run it by hand: `jarvis-server job scripts pdm` (`--dry-run` shows what's due).
 
+A script that finds work for its agent writes it to the file named by `$JARVIS_HANDOFF` (e.g. PDM's `pdm-docs`: "SNIT
+changed for these towns: open a data PR"). After a successful run, that text is queued for the agent (kind `script`,
+at most once per script per day), and the agent's `queue` job does it with its usual worktree, checks and PR for
+review. The script job itself never pushes.
+
 ## Optional inputs
 
 - **GitHub issues**: set `"github_issues": true` in server.json and enable `jarvis-issues.timer`. Only issues labelled
