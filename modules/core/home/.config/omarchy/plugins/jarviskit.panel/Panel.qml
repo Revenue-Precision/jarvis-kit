@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 import qs.Commons
@@ -25,7 +26,7 @@ Panel {
                                      : s.wake ? "Listening for “Hey Jarvis”"
                                      : "Watching for gestures"
 
-  // view: "controls" or "stats" (graph button); typed questions go through jarvis-ask
+  // view: "controls", "stats" (graph button), "work" or "help" (? button); typed questions go through jarvis-ask
   property string view: "controls"
   property string period: "today"
   property var st: ({})
@@ -99,6 +100,7 @@ Panel {
     target: "jarviskit.jarvis-stats"
     function open(): void { root.view = "stats"; root.loadStats(); root.open() }
     function work(): void { root.view = "work"; root.loadWork(); root.open() }
+    function help(): void { root.view = "help"; root.open() }
   }
   onPeriodChanged: loadStats()
 
@@ -148,7 +150,7 @@ Panel {
     open: root.opened
     focusTarget: panel.loadedContent
     contentWidth: panel.fittedContentWidth(Style.space(400))
-    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(860))
 
     content: PanelKeyCatcher {
       anchors.fill: parent
@@ -156,11 +158,21 @@ Panel {
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
 
+      // Scrolls when the panel is shorter than its content (the card is capped at the screen height).
+      Flickable {
+        id: panelFlick
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: column.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.VerticalFlick
+        interactive: contentHeight > height
+        ScrollBar.vertical: ScrollBar { id: scrollBar; policy: ScrollBar.AsNeeded }
+
       Column {
         id: column
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
+        width: panelFlick.width - (panelFlick.interactive ? scrollBar.width + Style.space(6) : 0)
         spacing: Style.space(12)
 
         // ---------- hero ----------
@@ -177,7 +189,7 @@ Panel {
           Column {
             id: heroLabels
             anchors.left: heroIcon.right; anchors.leftMargin: Style.space(14)
-            anchors.right: stopBtn.visible ? stopBtn.left : workBtn.left; anchors.rightMargin: Style.space(8)
+            anchors.right: stopBtn.visible ? stopBtn.left : helpBtn.left; anchors.rightMargin: Style.space(8)
             anchors.verticalCenter: parent.verticalCenter
             spacing: Style.space(2)
             Plain { text: "Jarvis"; font.pixelSize: Style.font.title; font.bold: true }
@@ -191,10 +203,19 @@ Panel {
           Button {
             id: stopBtn
             visible: root.s.speaking
-            anchors.right: workBtn.left; anchors.rightMargin: Style.space(6); anchors.verticalCenter: parent.verticalCenter
+            anchors.right: helpBtn.left; anchors.rightMargin: Style.space(6); anchors.verticalCenter: parent.verticalCenter
             iconText: "󰓛"; text: "Stop"
             bordered: true; foreground: root.bar.foreground; fontFamily: root.bar.fontFamily; fontSize: Style.font.bodySmall
             onClicked: root.runBin("jarvis-dismiss")
+          }
+          Button {
+            id: helpBtn
+            anchors.right: workBtn.left; anchors.rightMargin: Style.space(6); anchors.verticalCenter: parent.verticalCenter
+            iconText: root.view === "help" ? "󰒓" : "󰋗"
+            tooltipText: root.view === "help" ? "Back to controls" : "How to talk to Jarvis"
+            bordered: true; selected: root.view === "help"
+            foreground: root.bar.foreground; fontFamily: root.bar.fontFamily; fontSize: Style.font.bodySmall
+            onClicked: root.view = root.view === "help" ? "controls" : "help"
           }
           Button {
             id: workBtn
@@ -235,15 +256,9 @@ Panel {
         }
 
         // ---------- stats ----------
-        Flickable {
-          width: parent.width
-          visible: root.view === "stats"
-          height: Math.min(statsCol.implicitHeight, Style.space(600))
-          contentHeight: statsCol.implicitHeight
-          clip: true
-          boundsBehavior: Flickable.StopAtBounds
         Column {
           id: statsCol
+          visible: root.view === "stats"
           width: parent.width
           spacing: Style.space(10)
           PanelSeparator { foreground: root.bar.foreground }
@@ -351,18 +366,35 @@ Panel {
           }
         }
 
-        }
+
+        // ---------- help: how to talk to Jarvis ----------
+          Column {
+            id: helpCol
+            visible: root.view === "help"
+            width: parent.width
+            spacing: Style.space(8)
+            PanelSeparator { foreground: root.bar.foreground }
+            Plain {
+              width: parent.width; wrapMode: Text.Wrap; font.pixelSize: Style.font.caption; opacity: 0.75
+              text: "Hold SUPER+ALT+V and talk, say “Hey Jarvis”, or type above. Talk normally; no exact wording needed. “Mute” / “talk to me” toggle the voice."
+            }
+            Repeater {
+              model: root.helpTips
+              Column {
+                required property var modelData
+                width: parent ? parent.width : 0
+                spacing: Style.space(2)
+                Plain { text: modelData.title; font.pixelSize: Style.font.bodySmall; font.bold: true }
+                Plain { visible: !!modelData.note; width: parent.width; wrapMode: Text.Wrap; text: modelData.note || ""; font.pixelSize: Style.font.caption; opacity: 0.6 }
+                Plain { width: parent.width; wrapMode: Text.Wrap; text: modelData.say.map(function (x) { return "“" + x + "”" }).join("\n"); font.pixelSize: Style.font.bodySmall; opacity: 0.9 }
+              }
+            }
+          }
 
         // ---------- work: PRs + backlog ----------
-        Flickable {
-          width: parent.width
-          visible: root.view === "work"
-          height: Math.min(workCol.implicitHeight, Style.space(620))
-          contentHeight: workCol.implicitHeight
-          clip: true
-          boundsBehavior: Flickable.StopAtBounds
           Column {
             id: workCol
+            visible: root.view === "work"
             width: parent.width
             spacing: Style.space(8)
             PanelSeparator { foreground: root.bar.foreground }
@@ -409,7 +441,6 @@ Panel {
               }
             }
           }
-        }
 
         // ---------- controls ----------
         Column {
@@ -493,8 +524,23 @@ Panel {
         }
         }
       }
+      }
     }
   }
+
+  // Example phrases for the help view (keep in step with voice-command/shortcuts.md and fast.tsv)
+  readonly property var helpTips: [
+    { title: "Desktop", say: ["Open Discord", "Go to workspace 2", "Look at this", "Set me up for work", "Lock the screen"] },
+    { title: "Jobs", note: "Go and · look into · research · find out · can you. Runs in the background and reports back.",
+      say: ["Go and find three CRM tools under £50 a month", "Look into why the build fails in jarvis-kit", "Can you compare Supabase and Neon pricing", "Any jobs running?"] },
+    { title: "Night list", note: "Worked through overnight; results land in the morning brief.",
+      say: ["Add tidy up the README to the night list", "Tonight, work on the pricing page in jarvis-kit"] },
+    { title: "Focus", say: ["Focus for 45 minutes on the proposal", "How long left?", "Stop focus", "Where was I?"] },
+    { title: "Spotify and YouTube", say: ["Play my liked songs", "Play Mr Brightside on Spotify", "Put something chill on YouTube", "Play lofi in the background", "Pause · Next song"] },
+    { title: "Discord", note: "Sends straight away, in your style. Asking is the confirmation.",
+      say: ["Reply to Sam on Discord saying I'm in", "What did Sam say?", "Any Discord messages?"] },
+    { title: "Documents", say: ["Write a one-page brief on our Q1 plan and put it in a doc"] }
+  ]
 
   component Plain: Text {
     textFormat: Text.PlainText
