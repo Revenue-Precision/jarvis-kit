@@ -9,7 +9,7 @@ Config ~/.config/jarvis/autopilot.json: agents it may use, active hours, max run
 Picks the first startable "- [ ]" item in each agent's section (file order = priority). Runs are quiet: results show
 in the panel's Work view and the morning brief; you're only notified when an agent needs a decision.
 """
-import fcntl, json, os, subprocess, sys, time
+import fcntl, json, os, re, subprocess, sys, time
 H = os.path.expanduser("~")
 CFG = f"{H}/.config/jarvis/autopilot.json"
 ST = f"{H}/.local/state/jarvis/autopilot.json"
@@ -60,6 +60,9 @@ for agent in cfg["agents"]:
         continue
     for it in items:
         if not it["startable"] or it["agent"] != agent or it["id"] in cfg.get("skip", []):
+            continue
+        only = cfg.get("only", {}).get(agent)   # optional per-agent filter: only items matching this regex
+        if only and not re.search(only, it.get("text", "") + " " + it["title"], re.I):
             continue
         if now - st["attempted"].get(it["id"], 0) < cfg["retryAfterHours"] * 3600:
             continue
