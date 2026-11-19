@@ -3,11 +3,17 @@
 # Focuses its terminal if it's already open; otherwise resumes it in a new agent terminal.
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 # Session id: ~/.config/jarvis/session-id.  Don't open the same session in two places at once.
-id=$(cat ~/.config/jarvis/session-id 2>/dev/null) || { notify-send -a Jarvis "No Jarvis session set"; exit 1; }
+id=$(cat ~/.config/jarvis/session-id 2>/dev/null)
+NEW=0
+if [ -z "$id" ]; then
+  # First time (or the file was lost): start a fresh main session and remember it, instead of failing.
+  id=$(cat /proc/sys/kernel/random/uuid); mkdir -p ~/.config/jarvis; echo "$id" > ~/.config/jarvis/session-id; NEW=1
+fi
 # already open? (the terminal's title is the session's title: rename it "jarvis" with /rename)
 addr=$(hyprctl clients -j | jq -r --arg re "${JARVIS_SESSION_TITLE:-jarvis}" '[.[] | select(.class=="org.omarchy.agent" and (.title|test($re;"i")))][0].address // empty')
 if [ -n "$addr" ]; then
   exec hyprctl dispatch "hl.dsp.focus({ window = \"address:$addr\" })" >/dev/null
 fi
+[ "$NEW" = 1 ] && open=(--session-id "$id") || open=(--resume "$id")
 cd "${JARVIS_WORK_DIR:-$HOME/Work}" && exec ghostty --gtk-single-instance=true --class=org.omarchy.agent \
-  -e env -u CLAUDE_CONFIG_DIR OMARCHY_AGENT_CLAUDE_HOME= claude --resume "$id" --permission-mode auto
+  -e env -u CLAUDE_CONFIG_DIR OMARCHY_AGENT_CLAUDE_HOME= claude "${open[@]}" --permission-mode auto
