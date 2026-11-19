@@ -3,7 +3,7 @@
 #   jarvis-agent list                 the agents, their repo and session
 #   jarvis-agent open <name>          focus its terminal if open, else resume the session there
 #   jarvis-agent seed <name>          create the session: it orients itself in the repo (background, read-only + its notes)
-#   jarvis-agent run <name> "<task>"  resume its session with a task, in the background (own worktrees, PRs, never merges)
+#   jarvis-agent run <name> "<task>"  resume its session with a task, in the background (one reusable working copy, branches, PRs, never merges)
 # Agents: ~/.config/jarvis/agents.json  {name: {title, short, repo, product, session, base}}. Notes: ~/.local/share/jarvis/agents/<name>/notes.md
 # Headless (JARVIS_HEADLESS=1, the server module): no windows; the agent commits on jarvis/* branches but cannot push or
 # open PRs (it has no GitHub credentials); jarvis-server publishes its branches as PRs into dev afterwards. Claude runs
@@ -131,14 +131,17 @@ $task
 
 How to work:
 - Read your notes first ($A/notes.md) and keep them updated at the end.
-- Don't touch $ME's checkout at $repo (it may have uncommitted work). For each separate fix: git fetch, then
-  git worktree add ~/.local/share/jarvis/worktrees/$n-<short-name> -b jarvis/$n-<short-name> origin/$base
-  and work there. Run npm ci there before any npx/npm run command (and in server/ etc. if those have their own package.json);
-  npx will not download missing tools, so "npx canceled due to missing packages" means you skipped npm ci. There's a .env.local in $repo you can copy in.
+- Don't touch $ME's checkout at $repo (it may have uncommitted work). Use ONE working copy per agent, reused
+  across runs and fixes (saves disk: no folder and node_modules per fix): ~/.local/share/jarvis/worktrees/$n. If it doesn't
+  exist, create it once: git -C $repo worktree add --detach ~/.local/share/jarvis/worktrees/$n origin/$base, then npm ci there.
+  For each fix, in that copy: git fetch, make sure it's clean (commit, or stash work that belongs to an earlier fix), then
+  git switch -c jarvis/$n-<short-name> origin/$base. Run npm ci only if node_modules is missing or package-lock.json changed
+  (and in server/ etc. if those have their own package.json); npx will not download missing tools, so "npx canceled due to
+  missing packages" means you need npm ci. Never create extra worktrees, and sub-agents share this copy (one at a time). There's a .env.local in $repo you can copy in.
 - One focused branch and PR per fix. Run the repo's checks before committing (typecheck, lint, tests; NODE_OPTIONS is set
   for a big heap). Commit, git push -u origin <branch>, then gh pr create --base $base with a clear title and a body that
   says what was wrong (with the evidence), what changed, and how it was checked. Never merge, never deploy.
-  Remove each worktree when its PR is open (git worktree remove).
+  Keep the working copy when you finish (leave it clean, on a pushed branch); don't remove it.
 - Test in a real browser before every PR: start the app in your worktree on a free port (e.g. npm run dev -- -p 32xx, run it in
   the background), then use the browser tools (mcp__browser__*) to click through the flows you changed, on desktop and on a
   phone-sized viewport (browser_resize to 390x844). Take screenshots of the result (they're saved under
