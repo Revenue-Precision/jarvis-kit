@@ -60,7 +60,7 @@ def items():
         if not m:
             continue
         text = m.group(1)
-        owner = (re.findall(r"\*([^*]+)\*\s*$", text) or [""])[-1].strip()
+        owner = (re.findall(r"\*([^*]+)\*\s*(?:\([^)]*\)[.\s]*)?$", text) or [""])[-1].strip()
         title = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
         title = re.sub(r"\s*\*[^*]+\*\s*$", "", title)
         short = re.split(r"(?<=\.)\s", title, maxsplit=1)[0].strip().rstrip(".:")
