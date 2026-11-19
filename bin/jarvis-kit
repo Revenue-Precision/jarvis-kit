@@ -10,6 +10,7 @@
 #   jarvis-kit setup-wake          "Hey Jarvis" wake word: venv with openWakeWord in ~/.local/share/jarvis-wake
 #   jarvis-kit setup-gestures      hand gestures: venv with MediaPipe + model in ~/.local/share/jarvis-gestures
 #   jarvis-kit status              modules, profile and manifest summary
+#   jarvis-kit take <name>         replace your edited copy of a kit file (e.g. jarvis-do) with the kit's own
 #   jarvis-kit update [--check]    pull the latest kit from GitHub and apply it. Files you edited yourself are kept
 #                                  (it tells you which). Runs by itself twice a day (jarvis-kit-update.timer).
 #
@@ -113,6 +114,23 @@ doctor)
       printf '  %-34s %-9s %s\n' "$u" "${st:-?}" "${ac:-?}"
     done; done
   else say_ "  (skipped)"; fi
+  info "Your edits (kit updates skip these files)"
+  if [ -f "$KIT_STATE/installed.sha256" ]; then
+    mine=$(sha256sum -c "$KIT_STATE/installed.sha256" 2>/dev/null | sed -n 's/: FAILED$//p')
+    if [ -z "$mine" ]; then ok "none: every kit file is the kit's version"
+    else
+      echo "$mine" | sed "s|^$HOME|  ~|"
+      # The brains of Jarvis: an old local copy means fixes never arrive (e.g. sending email when asked, 18 Nov).
+      for core in jarvis-do voice-command jarvis-agent; do
+        if echo "$mine" | grep -q "/$core\$"; then
+          warn "$core is your own copy, so kit fixes to it don't arrive — take the kit's: jarvis-kit take $core"; bad=$((bad+1))
+        fi
+      done
+    fi
+  else say_ "  (no install checksums yet)"; fi
+  info "Background jobs"
+  chk "jobs may send Gmail when asked (jarvis-do)" "grep -q mcp__claude_ai_Gmail__send_message '$HOME/.local/bin/jarvis-do'" "old jarvis-do: jarvis-kit take jarvis-do"
+  chk "passwordless sudo for installs" "sudo -n true" "see the README: sudoers line for Jarvis"
   info "Leftovers"
   # any /home/<someone-else> path in an installed file means something wasn't templated
   hits=$(mf file | xargs -r grep -oIE '/home/[a-z_][a-z0-9_-]*' 2>/dev/null | grep -v ":$HOME\$" | cut -d: -f1 | sort -u || true)
@@ -204,6 +222,22 @@ setup-gestures)
   venv_setup "$G" mediapipe==0.10.14 opencv-python-headless
   fetch https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task "$G/gesture_recognizer.task"
   say_ "  enable it: systemctl --user enable --now jarvis-gestures.service" ;;
+
+take)
+  # jarvis-kit take <name> — replace your edited copy of a kit file with the kit's own (yours is backed up first).
+  name=${1:-}; [ -n "$name" ] || die "usage: jarvis-kit take <file name, e.g. jarvis-do>"
+  dst=$(mf file | awk -v n="$name" '{ k=$0; sub(/.*\//,"",k); if (k==n) print $0 }' | head -1)
+  [ -n "$dst" ] || die "no installed kit file called $name"
+  rel=${dst#"$HOME"/}; src=$(ls "$KIT_SRC"/modules/*/home/"$rel" 2>/dev/null | head -1)
+  [ -n "$src" ] || die "the kit has no source for $rel (run: jarvis-kit update)"
+  bk=$KIT_STATE/backups/take-$(date +%Y%m%d-%H%M%S); mkdir -p "$bk"; cp -p "$dst" "$bk/" 2>/dev/null || true
+  cp "$src" "$dst" && chmod --reference="$src" "$dst"
+  # record the kit's checksum so updates manage this file again
+  if [ -f "$KIT_STATE/installed.sha256" ]; then
+    grep -v "  $dst\$" "$KIT_STATE/installed.sha256" > "$KIT_STATE/installed.sha256.tmp"
+    sha256sum "$dst" >> "$KIT_STATE/installed.sha256.tmp" && mv "$KIT_STATE/installed.sha256.tmp" "$KIT_STATE/installed.sha256"
+  fi
+  ok "$name is the kit's version again (yours is in $bk)" ;;
 
 update)
   QUIET=0; CHECK=0; for a in "$@"; do case $a in --quiet|-q) QUIET=1 ;; --check) CHECK=1 ;; esac; done
