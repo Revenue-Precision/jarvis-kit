@@ -1,16 +1,36 @@
 #!/usr/bin/env bash
 # jarvis-session — bring up the main "jarvis" Claude Code session (the one that built all this).
 # Focuses its terminal if it's already open; otherwise resumes it in a new agent terminal.
+#   jarvis-session                bring it up
+#   jarvis-session send "text"    hand a message to it (used when the quick box / voice gets real work): if the
+#                                 terminal is open and wtype is installed, types it in as a new prompt; otherwise opens
+#                                 it and copies the text to the clipboard. Prints one short line to show or say.
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 # Session id: ~/.config/jarvis/session-id.  Don't open the same session in two places at once.
 id=$(cat ~/.config/jarvis/session-id 2>/dev/null)
-NEW=0
+NEW=${JARVIS_SESSION_NEW:-0}   # set by `send` when it starts the terminal for a brand-new session
 if [ -z "$id" ]; then
   # First time (or the file was lost): start a fresh main session and remember it, instead of failing.
   id=$(cat /proc/sys/kernel/random/uuid); mkdir -p ~/.config/jarvis; echo "$id" > ~/.config/jarvis/session-id; NEW=1
 fi
 # already open? (the terminal's title is the session's title: rename it "jarvis" with /rename)
 addr=$(hyprctl clients -j | jq -r --arg re "${JARVIS_SESSION_TITLE:-jarvis}" '[.[] | select(.class=="org.omarchy.agent" and (.title|test($re;"i")))][0].address // empty')
+if [ "${1:-}" = send ]; then
+  shift; text=$(tr '\n\t' '  ' <<<"$*"); text=${text% }
+  [ -n "${text// }" ] || exit 0
+  if [ -n "$addr" ] && command -v wtype >/dev/null; then
+    hyprctl dispatch "hl.dsp.focus({ window = \"address:$addr\" })" >/dev/null; sleep 0.3
+    # Type only if the Jarvis terminal really has focus: never into some other window.
+    if [ "$(hyprctl activewindow -j | jq -r '.address // empty')" = "$addr" ]; then
+      wtype -- "$text"; sleep 0.2; wtype -k Return
+      echo "Sent to the Jarvis terminal. Carry on there."; exit 0
+    fi
+  fi
+  printf '%s' "$text" | wl-copy 2>/dev/null
+  if [ -n "$addr" ]; then hyprctl dispatch "hl.dsp.focus({ window = \"address:$addr\" })" >/dev/null
+  else JARVIS_SESSION_NEW=$NEW setsid -f "$0" >/dev/null 2>&1 </dev/null; fi
+  echo "That's one for the Jarvis terminal: I've opened it and copied your message, paste it in."; exit 0
+fi
 if [ -n "$addr" ]; then
   exec hyprctl dispatch "hl.dsp.focus({ window = \"address:$addr\" })" >/dev/null
 fi

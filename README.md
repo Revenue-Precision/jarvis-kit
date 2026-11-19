@@ -12,7 +12,8 @@ Superwhisper. Text-to-speech is Kokoro, running locally. The thinking is `claude
 
 > **New here, or coming from a Mac?** Read **[docs/start-here-mac.md](docs/start-here-mac.md)** first: what
 > "control at the operating-system level" means, the safety switches, how to customise everything, and how to run
-> agents.
+> agents. Then **[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)**: a one-page tutorial for day one (the quick box vs
+> the Jarvis terminal, agents, `jarvis-kit doctor`, voice, where your edits go, what to do when stuck).
 
 **Two versions:** the **laptop** kit (Omarchy; modules below, `./install.sh`) and the **team server**
 (Ubuntu 24.04, headless, `./install.sh --profile server`, see [docs/server-setup.md](docs/server-setup.md)).
@@ -22,7 +23,7 @@ Superwhisper. Text-to-speech is Kokoro, running locally. The thinking is `claude
 | Module | Default | What you get |
 |---|---|---|
 | **core** | always | **Voice out:** `say` (Kokoro, local), `say-mute`/`say-stop`/`say-toggle`. **Voice in:** `voice-command` (hold SUPER+ALT+V, Superwhisper → Claude Haiku → desktop action), instant no-AI shortcuts (`fast.tsv`), `jarvis-ask` (typed), plus an optional "Hey Jarvis" wake word and webcam gestures. **Jobs:** `jarvis-do` hands a job to a background Claude (own git worktree, never pushes) and reports back by voice; `jarvis-jobs`. **Briefs:** `morning-brief` (first unlock after 07:00 via `brief-watch`), `jarvis-eod` (18:00 day wrap), `jarvis-brief` (the reader, opened from the notification). **HUD:** the `jarviskit.hud` shell plugin (listening/thinking/speaking overlay + type-to-Jarvis prompt; the **live background**, `jarvis-theme on`, puts it behind your windows and is on by default; click the island to read what was said with `jarvis-said`, right-click to stop it) and the `jarviskit.panel` bar widget (switches, stats, sessions). **Control/logs:** `jarvis-ctl`, `jarvis-log`, `jarvis-stats`, `jarvis-insights`, `jarvis-claude` (runs `claude` and logs what each call cost). **Persona:** `persona.md`, `names.md`. Also `mdview` (Markdown reading window), `jtask` tasks + bar menu, focus mode, "where was I?", look-at-this (SUPER+SHIFT+J), YouTube/Spotify by name, the HUD theme and an optional crash fixer. |
-| **agents** | on | `jarvis-agent` (one long-lived Claude Code session per product repo: `list`, `open`, `seed`, `run`), `jarvis-session` (your main "jarvis" session), an **empty** `agents.json`, a Playwright browser MCP config for agents, and a systemd drop-in that closes agent browsers cleanly. |
+| **agents** | on | `jarvis-agent` (one long-lived Claude Code session per product repo: `list`, `open`, `seed`, `run`), `jarvis-session` (your main "jarvis" session; `send "text"` hands it a message), an **empty** `agents.json`, a Playwright browser MCP config for agents, and a systemd drop-in that closes agent browsers cleanly. |
 | **work** | on | *Revenue Precision–specific by origin, configurable.* The Gmail + Google Calendar morning brief, the meeting bodyguard (heads-up, Join button, music paused and Jarvis kept quiet during calls), Discord DM alerts + `jarvis-reply` (writes and sends replies in your style by driving the Discord window), the 02:00 night shift (`jtask --for claude`), backlog → agents (`jarvis-backlog`, `jarvis-autopilot`, the panel's Work view), and the daily-report fixer (`jarvis-report-fixer`). |
 | **desktop** | on | Windows-style desktop. The **switcher** (Alt+Tab with live previews on every screen, C++/Qt) and **swipes** (3/4-finger touchpad gestures, C++/Qt) as sources to build. Super+arrows, Super+Down minimise/restore (`window-down`, `window-restore`), tap Super for the menu, Super+V clipboard, Windows-style maximise on floating workspaces (`winmax.lua`). |
 | **self** | **off** (opt-in) | Self-tracking: `jarvis-self-timeline` records which windows you focus and when you're idle (local only, terminal command lines reduced to the program name, kept 120 days), and `jarvis-self-report` writes a weekly "where did the week go" report to your briefs folder. |
@@ -179,6 +180,7 @@ modules/<m>/hypr/       keybinding fragments combined into ~/.config/hypr/jarvis
 modules/desktop/apps/   switcher and swipes sources (bin/build, bin/test, bin/install)
 profiles/server/        the RP team-server preset (products, PDM and PGOU first)
 docs/start-here-mac.md  start here: new users (from macOS/Windows), OS-level control, customising, running agents
+docs/GETTING-STARTED.md one-page day-one tutorial: quick box vs Jarvis terminal, agents, doctor/take, voice, when stuck
 docs/server-setup.md    the team server: accounts/tokens, Hetzner box, hardening, install, smoke test, guardrails
 docs/hub-format.md      status.json / daily-report formats and the Hub MCP tools the server expects
 tests/                  scrub.sh (secrets/personal data), run.sh (dry run + throwaway-HOME installs), server.sh (server profile)

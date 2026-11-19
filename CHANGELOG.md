@@ -10,8 +10,11 @@
 - **`jarvis-autonomy-report`** (self, Monday 08:30): the weekly "what you ask and what Jarvis should start on its own" report, kept as a history in `<briefs>/jarvis/` with a trend vs last week.
 - **`jarvis-clip-hook`** (core, opt-in Claude Code hook): a new screenshot or text on the clipboard rides along with your next prompt (short single tokens, likely passwords, are never forwarded; headless `claude -p` runs are skipped).
 - Instant "music on" / "put some music on" voice shortcut.
+- **`docs/GETTING-STARTED.md`**: a one-page tutorial for new users (quick box vs the Jarvis terminal, agents, doctor/take, voice, where edits go, what to do when stuck).
+- `jarvis-session send "text"` (agents): hands a message to the main Jarvis terminal (types it in when the terminal is open and `wtype` is installed; otherwise opens it and copies the text).
 
 ### Changed
+- **The quick box no longer dead-ends on real work.** The panel box and the SUPER+ALT+J prompt now say they're for quick commands. When a typed or push-to-talk request isn't a command ("I didn't catch a command"), `voice-command` hands it to the Jarvis terminal session instead (wake-word chatter doesn't). Commands, instant shortcuts and `jarvis-do` jobs work as before.
 - **Morning brief = "where are we".** It now lists agent runs from the last 24 h, open agent PRs, and what Jarvis already said; on Mondays the week ahead; and it opens itself after it's written.
 - Morning brief passes its prompt on stdin (a large backlog went past the 128 KB argument limit and the brief failed silently).
 

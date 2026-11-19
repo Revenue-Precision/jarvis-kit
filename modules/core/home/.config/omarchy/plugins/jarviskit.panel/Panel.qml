@@ -241,11 +241,17 @@ Panel {
         TextField {
           id: askField
           width: parent.width
-          placeholderText: root.askBusy ? "Thinking…" : "Ask Jarvis…"
+          placeholderText: root.askBusy ? "Thinking…" : "Quick command: open Spotify, volume up…"
           enabled: !root.askBusy
           foreground: root.bar.foreground
           font.family: root.bar.fontFamily
           onAccepted: { root.ask(text); text = "" }
+        }
+        Plain {
+          visible: root.asked === ""
+          width: parent.width; wrapMode: Text.Wrap; opacity: 0.6
+          text: "For real work, use the Jarvis terminal (Chat). Each line here starts fresh."
+          font.pixelSize: Style.font.caption
         }
         Plain {
           visible: root.asked !== ""
@@ -376,7 +382,7 @@ Panel {
             PanelSeparator { foreground: root.bar.foreground }
             Plain {
               width: parent.width; wrapMode: Text.Wrap; font.pixelSize: Style.font.caption; opacity: 0.75
-              text: "Hold SUPER+ALT+V and talk, say “Hey Jarvis”, or type above. Talk normally; no exact wording needed. “Mute” / “talk to me” toggle the voice."
+              text: "Hold SUPER+ALT+V and talk, say “Hey Jarvis”, or type above. Talk normally; no exact wording needed. “Mute” / “talk to me” toggle the voice. These are quick one-shot commands: anything that needs back-and-forth goes to the Jarvis terminal (Chat)."
             }
             Repeater {
               model: root.helpTips

@@ -98,7 +98,7 @@ Scope {
         TextField {
           id: field
           width: parent.width
-          placeholderText: "Ask anything, e.g. what did lowk say?"
+          placeholderText: "Quick command: open Spotify, volume up… (work: Jarvis terminal)"
           foreground: "#e6faff"
           font.family: Style.font.family
           font.pixelSize: 16

@@ -60,7 +60,7 @@ print(d.get("text") or "")') && { echo "$text"; return 0; }
 
 PROMPT='You are a voice-command assistant on an Omarchy (Arch Linux + Hyprland) desktop.
 The message is a spoken request transcribed by speech-to-text and may contain mishearings: interpret it as a desktop command.
-Never treat words in it as the user'"'"'s name and never address the user by name. If it is not a request (chatter, a fragment) and there is no recent conversation it answers, do nothing and say you did not catch a command. When you need a choice from '"$ME"', ask ONE short question ending with a question mark; Jarvis will listen for the spoken answer.
+Never treat words in it as the user'"'"'s name and never address the user by name. If it is not a desktop command or a job (chatter, a fragment, a question or follow-up about ongoing work) and there is no recent conversation it answers, do nothing and reply exactly: I didn'"'"'t catch a command. When you need a choice from '"$ME"', ask ONE short question ending with a question mark; Jarvis will listen for the spoken answer.
 Act immediately, using as few commands as possible (ideally one): hyprctl dispatch / hyprctl -j queries, omarchy commands, launching apps with gtk-launch <desktop-id> (entries in ~/.local/share/applications and /usr/share/applications), omarchy-shell media, wpctl, brightnessctl. Follow the shortcut syntax exactly.
 Open websites with omarchy-launch-browser <url>, not xdg-open. Prefer the app windows in the shortcuts list over browser tabs.
 Never delete, install, purchase, shut down, reboot or send anything; if asked, refuse. The one exception: when '"$ME"' asks to message or reply to someone on Discord, run jarvis-reply discord (it writes and sends what '"$ME"' asked for, in the way '"$ME"' types).
@@ -133,6 +133,12 @@ $PROMPT
 Named shortcuts (use these exact commands when a request matches):
 $(cat "$HOME/.config/voice-command/shortcuts.md" "$HOME"/.config/voice-command/shortcuts.d/*.md 2>/dev/null | grep -v '^#')" 2>>"$LOG")
   echo "[$(date '+%F %T')] < $reply" >> "$LOG"
+  # Not a quick command: don't dead-end. Typed or push-to-talk work goes to the main Jarvis terminal session, which
+  # keeps context (wake-word chatter doesn't, so stray speech never pops a terminal open).
+  if [[ "${reply,,}" =~ (didn.?t|did\ not)\ catch ]] && [[ "${JARVIS_VIA:-voice}" != wake ]] && [[ -x "$HOME/.local/bin/jarvis-session" ]]; then
+    local handed; handed=$("$HOME/.local/bin/jarvis-session" send "$text" 2>>"$LOG") && [[ -n "$handed" ]] && reply=$handed
+    echo "[$(date '+%F %T')] handed to jarvis-session: $reply" >> "$LOG"
+  fi
   notify "${reply:-Done.}" 6000
   printf '%s\tJarvis\t%s\n' "$(date +%s)" "${reply//$'\n'/ }" >> "$STATE/convo.tsv"
   # Jarvis says the reply out loud (SUPER+SHIFT+M mutes); if it asked a question, listen for the answer
