@@ -1,0 +1,663 @@
+#include "backend.h"
+
+#include <QClipboard>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QImage>
+#include <QJsonDocument>
+#include <QMimeData>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextDocument>
+#include <QTextList>
+#include <QUrl>
+
+#include "filepicker.h"
+
+namespace {
+// Tool output can be huge (a whole file); the expanded view only needs the start.
+constexpr int kResultLimit = 4000;
+constexpr int kSpeakLimit = 1200;
+}
+
+BackendPaths BackendPaths::defaults() {
+    BackendPaths paths;
+    paths.dataDirectory = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/jarvis-chat";
+    paths.settingsFile = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                         + "/jarvis-chat/settings.json";
+    paths.claude = findProgram("claude");
+    const QString say = QDir::homePath() + "/.local/bin/say";
+    paths.say = QFileInfo(say).isExecutable() ? say : QString();
+    paths.superwhisper = findProgram("superwhisper");
+    paths.defaultFolder = QDir::homePath() + "/Work";
+    if (!QDir(paths.defaultFolder).exists())
+        paths.defaultFolder = QDir::homePath();
+    return paths;
+}
+
+QString BackendPaths::findProgram(const QString &name) {
+    const QString home = QDir::homePath();
+    const QString onPath = QStandardPaths::findExecutable(name);
+    if (!onPath.isEmpty())
+        return onPath;
+    return QStandardPaths::findExecutable(name, {home + "/.local/share/mise/command-wrappers/bin",
+                                                 home + "/.local/share/mise/shims", home + "/.local/bin",
+                                                 home + "/.claude/local", home + "/.npm-global/bin",
+                                                 "/usr/local/bin", "/usr/bin"});
+}
+
+Backend::Backend(const BackendPaths &paths, FilePicker *picker, QObject *parent)
+    : QObject(parent), m_paths(paths), m_store(paths.dataDirectory + "/conversations"), m_picker(picker) {
+    loadSettings();
+    if (m_picker) {
+        connect(m_picker, &FilePicker::folderSelected, this,
+                [this](const QUrl &url) { setWorkingFolder(url.toLocalFile()); });
+        connect(m_picker, &FilePicker::filesSelected, this, [this](const QList<QUrl> &urls) {
+            QVariantList list;
+            for (const auto &url : urls)
+                list.append(url);
+            attachUrls(list);
+        });
+        connect(m_picker, &FilePicker::failed, this, &Backend::problem);
+    }
+    m_dictationPoll.setInterval(700);
+    connect(&m_dictationPoll, &QTimer::timeout, this, &Backend::pollDictation);
+}
+
+Backend::~Backend() {
+    if (m_process) {
+        m_process->disconnect(this);
+        m_process->kill();
+        m_process->waitForFinished(1000);
+    }
+    if (m_sayProcess) {
+        m_sayProcess->kill();
+        m_sayProcess->waitForFinished(500);
+    }
+}
+
+// ---- Conversations ----
+
+QVariantList Backend::conversations() const {
+    QVariantList list;
+    for (const auto &c : m_store.search(m_searchQuery))
+        list.append(QVariantMap{{"id", c.id}, {"title", c.title}, {"updated", c.updated}});
+    return list;
+}
+
+void Backend::setSearchQuery(const QString &query) {
+    if (query == m_searchQuery)
+        return;
+    m_searchQuery = query;
+    emit conversationsChanged();
+}
+
+QString Backend::currentFolder() const {
+    return m_current.id.isEmpty() || m_current.folder.isEmpty() ? m_workingFolder : m_current.folder;
+}
+
+QString Backend::displayFolder() const {
+    const QString folder = currentFolder();
+    const QString home = QDir::homePath();
+    if (folder == home)
+        return "~";
+    return folder.startsWith(home + "/") ? "~" + folder.mid(home.size()) : folder;
+}
+
+void Backend::newChat() {
+    if (busy())
+        return;
+    m_current = {};
+    m_entries.reset({});
+    m_attachments.clear();
+    emit attachmentsChanged();
+    emit currentChanged();
+}
+
+void Backend::openConversation(const QString &id) {
+    if (busy() || id == m_current.id)
+        return;
+    const Conversation c = m_store.load(id);
+    if (c.id.isEmpty()) {
+        emit problem(tr("That conversation couldn't be opened."));
+        return;
+    }
+    m_current = c;
+    m_entries.reset(c.entries);
+    emit currentChanged();
+}
+
+void Backend::deleteConversation(const QString &id) {
+    if (busy() && id == m_current.id)
+        return;
+    m_store.remove(id);
+    if (id == m_current.id)
+        newChat();
+    emit conversationsChanged();
+}
+
+void Backend::save() {
+    if (m_current.id.isEmpty())
+        return;
+    m_current.entries = m_entries.toJson();
+    m_current.updated = QDateTime::currentMSecsSinceEpoch();
+    QString error;
+    if (!m_store.save(m_current, &error))
+        emit problem(tr("Couldn't save this conversation: %1").arg(error));
+    emit conversationsChanged();
+}
+
+// ---- Sending ----
+
+QString Backend::promptFor(const QString &text, const QStringList &attachments) {
+    if (attachments.isEmpty())
+        return text;
+    QString prompt = text.isEmpty() ? QStringLiteral("Please look at the attached files.") : text;
+    prompt += "\n\nAttached files (read them from these paths):";
+    for (const auto &path : attachments)
+        prompt += "\n- " + path;
+    return prompt;
+}
+
+QStringList Backend::claudeArguments(const QString &sessionId) {
+    QStringList args{"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+                     "--permission-mode", "auto"};
+    if (!sessionId.isEmpty())
+        args << "--resume" << sessionId;
+    return args;
+}
+
+// The same environment jarvis-session gives the Jarvis terminal: Claude's own
+// config home, not one an Omarchy agent terminal may have redirected it to.
+QProcessEnvironment Backend::claudeEnvironment(const QProcessEnvironment &base) {
+    QProcessEnvironment env = base;
+    env.remove("CLAUDE_CONFIG_DIR");
+    env.insert("OMARCHY_AGENT_CLAUDE_HOME", "");
+    // Nested inside another Claude Code session (an agent testing this app),
+    // the child must not think it is that session.
+    env.remove("CLAUDECODE");
+    env.remove("CLAUDE_CODE_ENTRYPOINT");
+    return env;
+}
+
+bool Backend::send(const QString &rawText) {
+    const QString text = rawText.trimmed();
+    if (busy() || (text.isEmpty() && m_attachments.isEmpty()))
+        return false;
+
+    if (m_current.id.isEmpty()) {
+        m_current.id = ConversationStore::newId();
+        m_current.title = ConversationStore::titleFrom(text.isEmpty() ? fileName(m_attachments.first()) : text);
+        m_current.folder = m_workingFolder;
+        m_current.created = QDateTime::currentMSecsSinceEpoch();
+        emit currentChanged();
+    }
+
+    QJsonObject entry{{"kind", "user"}, {"text", text}};
+    if (!m_attachments.isEmpty())
+        entry.insert("attachments", QJsonArray::fromStringList(m_attachments));
+    m_entries.append(entry);
+    const QString prompt = promptFor(text, m_attachments);
+    m_attachments.clear();
+    emit attachmentsChanged();
+    save();
+
+    m_retried = false;
+    startRun(prompt);
+    return true;
+}
+
+void Backend::startRun(const QString &prompt) {
+    if (m_paths.claude.isEmpty()) {
+        m_entries.append({{"kind", "error"},
+                          {"text", tr("Claude Code isn't installed, so Jarvis can't answer. "
+                                      "Install it (the `claude` command) and open this app again.")}});
+        save();
+        emit replyFinished(false);
+        return;
+    }
+    if (!QDir(m_current.folder).exists()) {
+        m_entries.append({{"kind", "error"},
+                          {"text", tr("The working folder %1 doesn't exist any more. "
+                                      "Pick another one in Settings and start a new chat.").arg(m_current.folder)}});
+        save();
+        emit replyFinished(false);
+        return;
+    }
+
+    m_runPrompt = prompt;
+    m_parser = StreamParser();
+    m_stderr.clear();
+    m_stopped = false;
+    m_retryFresh = false;
+    m_failed = false;
+    m_resultText.clear();
+
+    auto *process = new QProcess(this);
+    process->setWorkingDirectory(m_current.folder);
+    process->setProcessEnvironment(claudeEnvironment(QProcessEnvironment::systemEnvironment()));
+    connect(process, &QProcess::readyReadStandardOutput, this, [this, process] {
+        for (const auto &event : m_parser.feed(process->readAllStandardOutput()))
+            handleEvent(event);
+    });
+    connect(process, &QProcess::readyReadStandardError, this,
+            [this, process] { m_stderr += process->readAllStandardError(); });
+    connect(process, &QProcess::finished, this, [this] { finishRun(); });
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        m_stderr = tr("Couldn't start Claude Code (%1): %2").arg(m_paths.claude, process->errorString()).toUtf8();
+        finishRun();
+    });
+
+    m_process = process;
+    emit busyChanged();
+    process->start(m_paths.claude, claudeArguments(m_current.sessionId));
+    if (m_process != process)
+        return;  // it failed to start and finishRun() already said so
+    process->write(prompt.toUtf8());
+    process->closeWriteChannel();
+}
+
+void Backend::handleEvent(const ChatEvent &event) {
+    switch (event.kind) {
+    case ChatEvent::Session:
+        if (event.text != m_current.sessionId) {
+            m_current.sessionId = event.text;
+            save();
+        }
+        break;
+    case ChatEvent::TextStart:
+        m_entries.appendText({}, true);
+        break;
+    case ChatEvent::TextDelta:
+        m_entries.appendText(event.text, false);
+        break;
+    case ChatEvent::Text:
+        m_entries.appendText(event.text, true);
+        break;
+    case ChatEvent::ToolStart:
+        m_entries.append({{"kind", "tool"},
+                          {"toolId", event.id},
+                          {"name", event.name},
+                          {"label", describeTool(event.name, event.input, m_current.folder)},
+                          {"detail", describeToolInput(event.name, event.input)},
+                          {"running", true}});
+        break;
+    case ChatEvent::ToolResult: {
+        QString result = event.text;
+        if (result.size() > kResultLimit)
+            result = result.left(kResultLimit) + "\n…";
+        m_entries.update(m_entries.findTool(event.id),
+                         {{"running", false}, {"failed", event.failed}, {"result", result}});
+        break;
+    }
+    case ChatEvent::Result:
+        m_failed = event.failed;
+        m_resultText = event.text;
+        // A session Claude no longer has (its files were cleaned up) would
+        // fail every message; start a fresh one instead, once.
+        if (event.failed && event.text.contains("No conversation found") && !m_retried)
+            m_retryFresh = true;
+        break;
+    }
+}
+
+void Backend::finishRun() {
+    if (!m_process)
+        return;
+    QProcess *process = m_process;
+    m_process = nullptr;
+    for (const auto &event : m_parser.feed(process->readAllStandardOutput()))
+        handleEvent(event);
+    for (const auto &event : m_parser.finish())
+        handleEvent(event);
+    m_stderr += process->readAllStandardError();
+    process->deleteLater();
+
+    m_entries.settleRunning();
+    bool ok = false;
+    if (m_stopped) {
+        m_entries.append({{"kind", "notice"}, {"text", tr("Stopped.")}});
+    } else if (m_retryFresh) {
+        m_retried = true;
+        m_current.sessionId.clear();
+        m_entries.append({{"kind", "notice"},
+                          {"text", tr("The earlier session couldn't be found, so Jarvis is starting fresh.")}});
+        save();
+        emit busyChanged();
+        startRun(m_runPrompt);
+        return;
+    } else if (!m_parser.sawResult()) {
+        QString message = QString::fromUtf8(m_stderr).trimmed();
+        if (message.isEmpty())
+            message = tr("Claude Code stopped unexpectedly (exit code %1).").arg(process->exitCode());
+        m_entries.append({{"kind", "error"}, {"text", message}});
+    } else if (m_failed) {
+        QString message = m_resultText.trimmed();
+        if (message.isEmpty())
+            message = QString::fromUtf8(m_stderr).trimmed();
+        if (message.isEmpty())
+            message = tr("Jarvis ran into a problem and couldn't finish.");
+        m_entries.append({{"kind", "error"}, {"text", message}});
+    } else {
+        ok = true;
+        // Without streamed text (an older CLI), the final result is the reply.
+        if (m_entries.lastReply().isEmpty() && !m_resultText.trimmed().isEmpty())
+            m_entries.appendText(m_resultText, true);
+        if (m_readAloud)
+            speak(m_entries.lastReply());
+    }
+    save();
+    emit busyChanged();
+    emit replyFinished(ok);
+}
+
+void Backend::stop() {
+    if (m_sayProcess && m_sayProcess->state() != QProcess::NotRunning)
+        m_sayProcess->kill();
+    if (!m_process)
+        return;
+    m_stopped = true;
+    m_process->terminate();
+    QPointer<QProcess> process = m_process;
+    QTimer::singleShot(2000, this, [process] {
+        if (process && process->state() != QProcess::NotRunning)
+            process->kill();
+    });
+}
+
+// ---- Settings ----
+
+void Backend::loadSettings() {
+    QFile file(m_paths.settingsFile);
+    QJsonObject settings;
+    if (file.open(QIODevice::ReadOnly))
+        settings = QJsonDocument::fromJson(file.readAll()).object();
+    m_workingFolder = settings.value("workingFolder").toString();
+    if (m_workingFolder.isEmpty() || !QDir(m_workingFolder).exists())
+        m_workingFolder = m_paths.defaultFolder;
+    m_readAloud = settings.value("readAloud").toBool() && canReadAloud();
+}
+
+void Backend::saveSettings() {
+    QDir().mkpath(QFileInfo(m_paths.settingsFile).absolutePath());
+    QSaveFile file(m_paths.settingsFile);
+    const QJsonObject settings{{"workingFolder", m_workingFolder}, {"readAloud", m_readAloud}};
+    if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(settings).toJson()) < 0 || !file.commit())
+        emit problem(tr("Couldn't save settings: %1").arg(file.errorString()));
+}
+
+void Backend::setReadAloud(bool on) {
+    on = on && canReadAloud();
+    if (on == m_readAloud)
+        return;
+    m_readAloud = on;
+    if (!on && m_sayProcess)
+        m_sayProcess->kill();
+    saveSettings();
+    emit settingsChanged();
+}
+
+void Backend::setWorkingFolder(const QString &folder) {
+    if (folder.isEmpty() || !QDir(folder).exists()) {
+        emit problem(tr("%1 isn't a folder.").arg(folder));
+        return;
+    }
+    m_workingFolder = QDir::cleanPath(folder);
+    saveSettings();
+    emit settingsChanged();
+    emit currentChanged();
+}
+
+void Backend::pickFolder() {
+    if (m_picker)
+        m_picker->pickFolder(m_workingFolder);
+}
+
+// ---- Attachments ----
+
+void Backend::pickAttachments() {
+    if (m_picker)
+        m_picker->pickFiles(currentFolder());
+}
+
+void Backend::attachUrls(const QVariantList &urls) {
+    bool changed = false;
+    for (const auto &value : urls) {
+        const QUrl url = value.toUrl().isValid() && !value.toUrl().isRelative() ? value.toUrl()
+                                                                                 : QUrl::fromUserInput(value.toString());
+        const QString path = url.isLocalFile() ? url.toLocalFile() : value.toString();
+        if (!QFileInfo::exists(path)) {
+            emit problem(tr("Only files on this computer can be attached."));
+            continue;
+        }
+        if (!m_attachments.contains(path)) {
+            m_attachments.append(path);
+            changed = true;
+        }
+    }
+    if (changed)
+        emit attachmentsChanged();
+}
+
+void Backend::removeAttachment(int index) {
+    if (index < 0 || index >= m_attachments.size())
+        return;
+    m_attachments.removeAt(index);
+    emit attachmentsChanged();
+}
+
+bool Backend::pasteAttachment() {
+    const QMimeData *mime = QGuiApplication::clipboard()->mimeData();
+    if (!mime)
+        return false;
+    if (mime->hasUrls()) {
+        QVariantList local;
+        for (const auto &url : mime->urls())
+            if (url.isLocalFile())
+                local.append(url);
+        if (!local.isEmpty()) {
+            attachUrls(local);
+            return true;
+        }
+    }
+    if (mime->hasImage()) {
+        const QImage image = qvariant_cast<QImage>(mime->imageData());
+        const QString directory = m_paths.dataDirectory + "/attachments";
+        QDir().mkpath(directory);
+        const QString path = directory + "/pasted-"
+                             + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz") + ".png";
+        if (image.isNull() || !image.save(path, "PNG")) {
+            emit problem(tr("Couldn't save the pasted image."));
+            return true;
+        }
+        attachUrls({QUrl::fromLocalFile(path)});
+        return true;
+    }
+    return false;
+}
+
+QString Backend::fileName(const QString &path) const {
+    return QFileInfo(path).fileName();
+}
+
+// ---- Voice ----
+
+void Backend::dictate() {
+    if (!canDictate())
+        return;
+    // Superwhisper types the words wherever the cursor is; the window has
+    // already put it in the message box.
+    if (!QProcess::startDetached(m_paths.superwhisper, {"record"})) {
+        emit problem(tr("Couldn't start Superwhisper."));
+        return;
+    }
+    m_dictating = !m_dictating;
+    m_sawRecording = false;
+    m_dictationClock.start();
+    m_dictationPoll.start();
+    emit dictatingChanged();
+}
+
+void Backend::pollDictation() {
+    auto *status = new QProcess(this);
+    connect(status, &QProcess::finished, this, [this, status] {
+        const QString phase =
+            QJsonDocument::fromJson(status->readAllStandardOutput()).object().value("phase").toString();
+        status->deleteLater();
+        const bool active = !phase.isEmpty() && phase != "idle";
+        m_sawRecording = m_sawRecording || active;
+        // Give it a moment to start before believing "idle".
+        if (!active && (m_sawRecording || m_dictationClock.elapsed() > 3000)) {
+            m_dictationPoll.stop();
+            if (m_dictating) {
+                m_dictating = false;
+                emit dictatingChanged();
+            }
+        } else if (active != m_dictating) {
+            m_dictating = active;
+            emit dictatingChanged();
+        }
+    });
+    status->start(m_paths.superwhisper, {"status"});
+}
+
+QString Backend::speakable(const QString &markdown) {
+    QString text;
+    for (const auto &segment : splitMarkdown(markdown)) {
+        const QVariantMap piece = segment.toMap();
+        if (piece.value("code").toBool())
+            text += "\n" + tr("(There's some code in the reply.)") + "\n";
+        else
+            text += piece.value("text").toString();
+    }
+    static const QRegularExpression link(R"(\[([^\]]+)\]\([^)]*\))");
+    static const QRegularExpression marks(R"([*_`#>|]+)");
+    static const QRegularExpression rules(R"(^\s*[-=]{3,}\s*$)", QRegularExpression::MultilineOption);
+    static const QRegularExpression bullets(R"(^\s*[-+]\s+)", QRegularExpression::MultilineOption);
+    text.replace(link, "\\1");
+    text.replace(rules, "");
+    text.replace(bullets, "");
+    text.replace(marks, "");
+    text = text.simplified();
+    if (text.size() > kSpeakLimit) {
+        text = text.left(kSpeakLimit);
+        const int stop = text.lastIndexOf(". ");
+        if (stop > kSpeakLimit / 2)
+            text = text.left(stop + 1);
+    }
+    return text;
+}
+
+void Backend::speak(const QString &markdown) {
+    const QString text = speakable(markdown);
+    if (text.isEmpty() || m_paths.say.isEmpty())
+        return;
+    if (m_sayProcess) {
+        m_sayProcess->kill();
+        m_sayProcess->waitForFinished(300);
+        m_sayProcess->deleteLater();
+    }
+    m_sayProcess = new QProcess(this);
+    m_sayProcess->start(m_paths.say, {text});
+}
+
+void Backend::copyText(const QString &text) {
+    QGuiApplication::clipboard()->setText(text);
+}
+
+QVariantList Backend::splitMarkdown(const QString &markdown) {
+    QVariantList pieces;
+    QString prose, code, language;
+    bool inCode = false;
+    QString fence;
+    auto flushProse = [&] {
+        if (!prose.trimmed().isEmpty())
+            pieces.append(QVariantMap{{"code", false}, {"text", prose.trimmed()}, {"language", ""}});
+        prose.clear();
+    };
+    static const QRegularExpression opening(R"(^\s{0,3}(```+|~~~+)\s*([\w+#.-]*).*$)");
+    const QStringList lines = markdown.split('\n');
+    for (const auto &line : lines) {
+        if (!inCode) {
+            const auto match = opening.match(line);
+            if (match.hasMatch()) {
+                flushProse();
+                inCode = true;
+                fence = match.captured(1);
+                language = match.captured(2);
+                code.clear();
+            } else {
+                prose += line + "\n";
+            }
+        } else if (line.trimmed().startsWith(fence) && line.trimmed().remove(fence.at(0)).isEmpty()) {
+            pieces.append(QVariantMap{{"code", true}, {"text", code.endsWith('\n') ? code.chopped(1) : code},
+                                      {"language", language}});
+            inCode = false;
+        } else {
+            code += line + "\n";
+        }
+    }
+    // A code block still streaming in has no closing fence yet.
+    if (inCode)
+        pieces.append(QVariantMap{{"code", true}, {"text", code.endsWith('\n') ? code.chopped(1) : code},
+                                  {"language", language}});
+    flushProse();
+    return pieces;
+}
+
+QString Backend::markdownHtml(const QString &markdown, const QString &linkColor,
+                              const QString &codeBackground) const {
+    QTextDocument document;
+    QFont font = QGuiApplication::font();
+    font.setPixelSize(14);
+    document.setDefaultFont(font);
+    document.setMarkdown(markdown, QTextDocument::MarkdownDialectGitHub);
+
+    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
+        QTextCursor cursor(block);
+        QTextBlockFormat format = block.blockFormat();
+        format.setLineHeight(135, QTextBlockFormat::ProportionalHeight);
+        if (format.headingLevel() > 0) {
+            format.setTopMargin(block == document.begin() ? 0 : 12);
+            format.setBottomMargin(6);
+        } else if (block.textList()) {
+            format.setTopMargin(1);
+            format.setBottomMargin(block.next().isValid() && block.next().textList() ? 1 : 10);
+        } else {
+            format.setTopMargin(0);
+            format.setBottomMargin(10);
+        }
+        if (!block.next().isValid())
+            format.setBottomMargin(0);
+        cursor.setBlockFormat(format);
+
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            QTextCharFormat chars = fragment.charFormat();
+            bool changed = false;
+            if (chars.isAnchor()) {
+                chars.setForeground(QColor(linkColor));
+                chars.setFontUnderline(true);
+                changed = true;
+            } else if (chars.fontFixedPitch() || chars.fontFamilies().toStringList().contains("monospace")) {
+                chars.setBackground(QColor(codeBackground));
+                changed = true;
+            }
+            if (changed) {
+                QTextCursor range(&document);
+                range.setPosition(fragment.position());
+                range.setPosition(fragment.position() + fragment.length(), QTextCursor::KeepAnchor);
+                range.setCharFormat(chars);
+            }
+        }
+    }
+    return document.toHtml();
+}

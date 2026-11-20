@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Jarvis Chat
+Name[pt]=Jarvis Chat
+Comment=Chat with Jarvis (Claude Code) in a window
+Comment[pt]=Converse com o Jarvis (Claude Code) numa janela
+GenericName=AI assistant
+Keywords=jarvis;claude;chat;assistant;ai;
+Exec=jarvis-chat
+Icon=jarvis-chat
+Terminal=false
+Categories=Utility;
+StartupWMClass=jarvis-chat

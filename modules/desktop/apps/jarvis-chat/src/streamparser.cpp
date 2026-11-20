@@ -1,0 +1,207 @@
+#include "streamparser.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QUrl>
+
+namespace {
+QString tr(const char *text) {
+    return QCoreApplication::translate("Tools", text);
+}
+
+// Tool output comes as a string or as a list of content blocks.
+QString contentText(const QJsonValue &content) {
+    if (content.isString())
+        return content.toString();
+    QStringList parts;
+    for (const auto &block : content.toArray()) {
+        const QJsonObject object = block.toObject();
+        if (object.value("type").toString() == "text")
+            parts << object.value("text").toString();
+        else if (object.value("type").toString() == "image")
+            parts << tr("(an image)");
+    }
+    return parts.join("\n");
+}
+
+QString shortPath(const QString &path, const QString &workingFolder) {
+    if (path.isEmpty())
+        return path;
+    const QString folder = QDir::cleanPath(workingFolder);
+    if (!folder.isEmpty() && path.startsWith(folder + "/"))
+        return path.mid(folder.size() + 1);
+    const QString home = QDir::homePath();
+    if (path.startsWith(home + "/"))
+        return "~" + path.mid(home.size());
+    return path;
+}
+
+// "search_threads" -> "search threads", "claude_ai_Google_Calendar" -> "Google Calendar".
+QString words(QString name) {
+    if (name.startsWith("claude_ai_"))
+        name = name.mid(10);
+    name.replace('_', ' ');
+    name.replace('-', ' ');
+    return name.simplified();
+}
+}
+
+QList<ChatEvent> StreamParser::feed(const QByteArray &chunk) {
+    m_buffer += chunk;
+    QList<ChatEvent> events;
+    qsizetype newline;
+    while ((newline = m_buffer.indexOf('\n')) >= 0) {
+        const QByteArray line = m_buffer.left(newline);
+        m_buffer.remove(0, newline + 1);
+        events += parseLine(line);
+    }
+    return events;
+}
+
+QList<ChatEvent> StreamParser::finish() {
+    const QByteArray rest = m_buffer;
+    m_buffer.clear();
+    return parseLine(rest);
+}
+
+QList<ChatEvent> StreamParser::parseLine(const QByteArray &line) {
+    QList<ChatEvent> events;
+    const QByteArray trimmed = line.trimmed();
+    if (trimmed.isEmpty())
+        return events;
+    const QJsonObject event = QJsonDocument::fromJson(trimmed).object();
+    if (event.isEmpty())
+        return events;
+
+    // A helper agent's own steps carry the id of the call that started it.
+    // The window shows that call, not everything inside it.
+    if (!event.value("parent_tool_use_id").toString().isEmpty())
+        return events;
+
+    const QString type = event.value("type").toString();
+    if (type == "system" && event.value("subtype").toString() == "init") {
+        m_sessionId = event.value("session_id").toString();
+        if (!m_sessionId.isEmpty())
+            events.append(ChatEvent::make(ChatEvent::Session, m_sessionId));
+    } else if (type == "stream_event") {
+        const QJsonObject inner = event.value("event").toObject();
+        const QString innerType = inner.value("type").toString();
+        if (innerType == "message_start") {
+            m_streamingMessage = inner.value("message").toObject().value("id").toString();
+        } else if (innerType == "content_block_start"
+                   && inner.value("content_block").toObject().value("type").toString() == "text") {
+            events.append(ChatEvent::make(ChatEvent::TextStart));
+        } else if (innerType == "content_block_delta") {
+            const QJsonObject delta = inner.value("delta").toObject();
+            if (delta.value("type").toString() == "text_delta") {
+                m_streamedMessages.insert(m_streamingMessage);
+                events.append(ChatEvent::make(ChatEvent::TextDelta, delta.value("text").toString()));
+            }
+        }
+    } else if (type == "assistant") {
+        const QJsonObject message = event.value("message").toObject();
+        const bool streamed = m_streamedMessages.contains(message.value("id").toString());
+        for (const auto &value : message.value("content").toArray()) {
+            const QJsonObject block = value.toObject();
+            const QString blockType = block.value("type").toString();
+            if (blockType == "tool_use") {
+                ChatEvent tool = ChatEvent::make(ChatEvent::ToolStart, {}, block.value("id").toString(), block.value("name").toString());
+                tool.input = block.value("input").toObject();
+                events.append(tool);
+            } else if (blockType == "text" && !streamed && !block.value("text").toString().isEmpty()) {
+                events.append(ChatEvent::make(ChatEvent::Text, block.value("text").toString()));
+            }
+        }
+    } else if (type == "user") {
+        for (const auto &value : event.value("message").toObject().value("content").toArray()) {
+            const QJsonObject block = value.toObject();
+            if (block.value("type").toString() != "tool_result")
+                continue;
+            ChatEvent result = ChatEvent::make(ChatEvent::ToolResult, contentText(block.value("content")),
+                                              block.value("tool_use_id").toString());
+            result.failed = block.value("is_error").toBool();
+            events.append(result);
+        }
+    } else if (type == "result") {
+        m_sawResult = true;
+        if (m_sessionId.isEmpty())
+            m_sessionId = event.value("session_id").toString();
+        ChatEvent result = ChatEvent::make(ChatEvent::Result, event.value("result").toString());
+        result.failed = event.value("is_error").toBool() || event.value("subtype").toString() != "success";
+        QStringList errors;
+        for (const auto &error : event.value("errors").toArray())
+            errors << error.toString();
+        if (result.failed && !errors.isEmpty())
+            result.text = errors.join("\n");
+        events.append(result);
+    }
+    return events;
+}
+
+QString describeTool(const QString &name, const QJsonObject &input, const QString &workingFolder) {
+    const auto path = [&](const char *key) { return shortPath(input.value(key).toString(), workingFolder); };
+    if (name == "Read")
+        return tr("Reading %1").arg(path("file_path"));
+    if (name == "Write")
+        return tr("Writing %1").arg(path("file_path"));
+    if (name == "Edit" || name == "MultiEdit")
+        return tr("Editing %1").arg(path("file_path"));
+    if (name == "NotebookEdit")
+        return tr("Editing %1").arg(path("notebook_path"));
+    if (name == "Bash") {
+        const QString description = input.value("description").toString().trimmed();
+        return description.isEmpty() ? tr("Running a command…") : tr("Running a command: %1").arg(description);
+    }
+    if (name == "Glob" || name == "Grep")
+        return tr("Searching files…");
+    if (name == "WebSearch") {
+        const QString query = input.value("query").toString();
+        return query.isEmpty() ? tr("Searching the web…") : tr("Searching the web for “%1”").arg(query);
+    }
+    if (name == "WebFetch") {
+        const QString host = QUrl(input.value("url").toString()).host();
+        return host.isEmpty() ? tr("Reading a web page…") : tr("Reading a web page on %1").arg(host);
+    }
+    if (name == "Task" || name == "Agent") {
+        const QString description = input.value("description").toString().trimmed();
+        return description.isEmpty() ? tr("Asking a helper…") : tr("Asking a helper: %1").arg(description);
+    }
+    if (name == "TodoWrite")
+        return tr("Updating the plan…");
+    if (name == "Skill")
+        return tr("Using the %1 skill").arg(input.value("skill").toString());
+    if (name == "ToolSearch")
+        return tr("Looking for the right tool…");
+    if (name.startsWith("mcp__")) {
+        const QStringList parts = name.mid(5).split("__");
+        const QString service = words(parts.value(0));
+        const QString action = words(parts.mid(1).join(" "));
+        return action.isEmpty() ? tr("Using %1").arg(service) : tr("Using %1 (%2)").arg(service, action);
+    }
+    return tr("Using %1…").arg(words(name));
+}
+
+QString describeToolInput(const QString &name, const QJsonObject &input) {
+    if (name == "Bash")
+        return input.value("command").toString();
+    QStringList lines;
+    for (auto it = input.begin(); it != input.end(); ++it) {
+        QString value;
+        if (it.value().isString())
+            value = it.value().toString();
+        else if (it.value().isBool())
+            value = it.value().toBool() ? "yes" : "no";
+        else if (it.value().isDouble())
+            value = QString::number(it.value().toDouble());
+        else if (it.value().isArray())
+            value = QString::number(it.value().toArray().size()) + " items";
+        else if (it.value().isObject())
+            value = QString::fromUtf8(QJsonDocument(it.value().toObject()).toJson(QJsonDocument::Compact));
+        if (value.size() > 600)
+            value = value.left(600) + "…";
+        lines << QString("%1: %2").arg(words(it.key()), value);
+    }
+    return lines.join("\n");
+}

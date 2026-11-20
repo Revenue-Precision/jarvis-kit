@@ -1,0 +1,22 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="AttachmentChip.qml">AttachmentChip.qml</file>
+        <file alias="ChatHeader.qml">ChatHeader.qml</file>
+        <file alias="CodeBlock.qml">CodeBlock.qml</file>
+        <file alias="Composer.qml">Composer.qml</file>
+        <file alias="ConfirmDelete.qml">ConfirmDelete.qml</file>
+        <file alias="ConversationSidebar.qml">ConversationSidebar.qml</file>
+        <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
+        <file alias="IconGlyph.qml">IconGlyph.qml</file>
+        <file alias="JarvisMark.qml">JarvisMark.qml</file>
+        <file alias="MessageList.qml">MessageList.qml</file>
+        <file alias="MessageRow.qml">MessageRow.qml</file>
+        <file alias="ReplyContent.qml">ReplyContent.qml</file>
+        <file alias="SettingsPanel.qml">SettingsPanel.qml</file>
+        <file alias="ThinkingDots.qml">ThinkingDots.qml</file>
+        <file alias="Toast.qml">Toast.qml</file>
+        <file alias="WelcomePane.qml">WelcomePane.qml</file>
+        <file alias="i18n/pt.json">i18n/pt.json</file>
+    </qresource>
+</RCC>

@@ -24,7 +24,7 @@
 #   --no-live-background keep the HUD as an overlay only (default: the live Jarvis background behind your windows)
 #   --overwrite-config   replace existing config files (persona, shortcuts, agents.json, ...) instead of keeping them (backed up)
 #   --setup-voice        also download the Kokoro voice model into a venv (jarvis-kit setup-voice)
-#   --build-apps         also build and install the switcher and swipes apps (desktop; makepkg asks for sudo)
+#   --build-apps         also build and install the switcher, swipes and jarvis-chat apps (desktop; makepkg asks for sudo)
 #   --notifier MODE      where Jarvis's messages go: desktop (laptop default), file (server default), dryrun, none
 #
 # Everything it replaces is backed up under ~/.local/share/jarvis-kit/backups/<time>/ and listed in
@@ -459,7 +459,7 @@ if [ "$LIVE_BG" = 1 ]; then
 fi
 if [ "$SETUP_VOICE" = 1 ]; then run "$KIT_SRC/bin/jarvis-kit" setup-voice; fi
 if [ "$BUILD_APPS" = 1 ] && has_module desktop; then
-  for a in switcher swipes; do info "Building $a"; run "$KIT_SRC/modules/desktop/apps/$a/bin/install"; done
+  for a in switcher swipes jarvis-chat; do info "Building $a"; run "$KIT_SRC/modules/desktop/apps/$a/bin/install"; done
 fi
 
 # what `jarvis-kit update` needs: where this came from, and each installed file's checksum (so it can tell your edits apart)
@@ -485,6 +485,6 @@ if [ "$DRY" != 1 ] && [ "$SERVER" = 1 ]; then
 elif [ "$DRY" != 1 ]; then
   say_ "  Next: jarvis-kit doctor        check everything is in place"
   if [ ! -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ]; then say_ "        jarvis-kit setup-voice   download the voice (Kokoro, local)"; fi
-  if has_module desktop && ! command -v switcher >/dev/null; then say_ "        ./install.sh --build-apps   build and install switcher + swipes"; fi
+  if has_module desktop && ! { command -v switcher && command -v jarvis-chat; } >/dev/null; then say_ "        ./install.sh --build-apps   build and install switcher, swipes and Jarvis Chat"; fi
   say_ "        Hold SUPER+ALT+V and speak; SUPER+ALT+J to type."
 fi

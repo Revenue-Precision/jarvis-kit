@@ -1,0 +1,13 @@
+QT += core gui quick quickcontrols2 testlib dbus
+CONFIG += c++17 testcase
+TARGET = jarvis-chat_tests
+TEMPLATE = app
+
+INCLUDEPATH += ../src
+DEFINES += FIXTURES=\\\"$$PWD/fixtures\\\"
+
+HEADERS += ../src/backend.h ../src/conversationstore.h ../src/entrymodel.h ../src/filepicker.h \
+           ../src/streamparser.h ../src/theme.h ../src/translator.h
+SOURCES += jarvis-chat_tests.cpp ../src/backend.cpp ../src/conversationstore.cpp ../src/entrymodel.cpp \
+           ../src/streamparser.cpp ../src/theme.cpp ../src/translator.cpp
+RESOURCES += ../src/resources.qrc

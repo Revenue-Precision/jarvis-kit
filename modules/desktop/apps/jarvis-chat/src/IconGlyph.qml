@@ -1,0 +1,54 @@
+import QtQuick
+import QtQuick.Shapes
+
+// A line icon drawn from SVG path data on a 24×24 grid, so it takes any theme
+// color. Shapes in the style of Lucide (ISC).
+Item {
+    id: root
+    property string name
+    property color color: "white"
+    property real size: 18
+    property real lineWidth: 2
+
+    readonly property var paths: ({
+        "plus": "M12 5v14M5 12h14",
+        "send": "M12 19V5M5 12l7-7 7 7",
+        "stop": "M7 7h10v10H7z",
+        "mic": "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM19 11a7 7 0 0 1-14 0M12 18v3",
+        "clip": "M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9",
+        "sliders": "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6",
+        "volume": "M11 5L6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14",
+        "mute": "M11 5L6 9H2v6h4l5 4zM22 9l-6 6M16 9l6 6",
+        "search": "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM21 21l-4.5-4.5",
+        "copy": "M9 9h11v11H9zM5 15H4V4h11v1",
+        "check": "M20 6L9 17l-5-5",
+        "right": "M9 18l6-6-6-6",
+        "down": "M6 9l6 6 6-6",
+        "folder": "M3 6h6l2 2h10v11H3z",
+        "trash": "M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6",
+        "close": "M18 6L6 18M6 6l12 12",
+        "chat": "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
+        "alert": "M12 3l10 18H2zM12 10v5M12 18v.5",
+        "file": "M14 3H6v18h12V7zM14 3v4h4",
+        "keyboard": "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10"
+    })
+
+    width: size
+    height: size
+
+    Shape {
+        anchors.centerIn: parent
+        width: 24
+        height: 24
+        scale: root.size / 24
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeColor: root.color
+            strokeWidth: root.lineWidth
+            fillColor: root.name === "stop" ? root.color : "transparent"
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+            PathSvg { path: root.paths[root.name] || "" }
+        }
+    }
+}

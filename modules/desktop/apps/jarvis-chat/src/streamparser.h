@@ -1,0 +1,65 @@
+#pragma once
+
+#include <QByteArray>
+#include <QJsonObject>
+#include <QList>
+#include <QSet>
+#include <QString>
+
+// One thing the chat window shows, read from Claude Code's stream-json output.
+struct ChatEvent {
+    enum Kind {
+        Session,     // text is the session id (from the init event)
+        TextStart,   // a new block of reply text begins
+        TextDelta,   // text is more reply text, as it streams in
+        Text,        // text is a whole block of reply text that did not stream
+        ToolStart,   // id, name and input of a tool call
+        ToolResult,  // id of the call, text is its output, failed if it errored
+        Result,      // the turn is over: text is the reply (or the error), failed if it errored
+    };
+    Kind kind = Result;
+    QString id;
+    QString name;
+    QString text;
+    QJsonObject input;
+    bool failed = false;
+
+    static ChatEvent make(Kind kind, const QString &text = {}, const QString &id = {}, const QString &name = {}) {
+        ChatEvent event;
+        event.kind = kind;
+        event.text = text;
+        event.id = id;
+        event.name = name;
+        return event;
+    }
+};
+
+// Turns `claude -p --output-format stream-json --verbose
+// --include-partial-messages` output into ChatEvents. Lines can arrive split
+// across reads, so feed() buffers until each newline.
+class StreamParser {
+public:
+    QList<ChatEvent> feed(const QByteArray &chunk);
+    // Parses whatever is left once the process has exited.
+    QList<ChatEvent> finish();
+    QList<ChatEvent> parseLine(const QByteArray &line);
+
+    QString sessionId() const { return m_sessionId; }
+    bool sawResult() const { return m_sawResult; }
+
+private:
+    QByteArray m_buffer;
+    QString m_sessionId;
+    QString m_streamingMessage;
+    // Messages whose text already arrived as deltas, so the full copy that
+    // follows in the "assistant" event isn't shown twice.
+    QSet<QString> m_streamedMessages;
+    bool m_sawResult = false;
+};
+
+// Plain words for a tool call, for people who don't know what "Bash" is:
+// "Reading notes.md", "Running a command: List the files", "Searching the web…".
+// Paths inside the working folder are shown relative to it.
+QString describeTool(const QString &name, const QJsonObject &input, const QString &workingFolder);
+// The call's inputs as "key: value" lines for the expanded view, never JSON.
+QString describeToolInput(const QString &name, const QJsonObject &input);
