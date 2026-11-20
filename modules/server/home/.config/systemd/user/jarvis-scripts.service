@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis server: products' scheduled scripts (weekly / after a production deploy; no Claude)
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-server job scripts
+TimeoutStartSec=6h
+Nice=10
