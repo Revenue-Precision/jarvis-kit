@@ -3,7 +3,7 @@
 #   jarvis-agent list                 the agents, their repo and session
 #   jarvis-agent open <name>          focus its terminal if open, else resume the session there
 #   jarvis-agent seed <name>          create the session: it orients itself in the repo (background, read-only + its notes)
-#   jarvis-agent run <name> "<task>"  resume its session with a task, in the background (own worktrees, PRs, never merges)
+#   jarvis-agent run <name> "<task>"  resume its session with a task, in the background (one reusable working copy, branches, PRs, never merges)
 # Agents: ~/.config/jarvis/agents.json  {name: {title, short, repo, product, session, base}}. Notes: ~/.local/share/jarvis/agents/<name>/notes.md
 # Headless (JARVIS_HEADLESS=1, the server module): no windows; the agent commits on jarvis/* branches but cannot push or
 # open PRs (it has no GitHub credentials); jarvis-server publishes its branches as PRs into dev afterwards. Claude runs
@@ -114,7 +114,7 @@ run)
   n=${2:?name}; task=${3:?task}; title=$(get "$n" title); repo=$(get "$n" repo); repo=${repo/#\~/$HOME}; sess=$(get "$n" session)
   [ -n "$sess" ] || { echo "seed $n first"; exit 1; }
   if [ "${4:-}" != --now ]; then   # detach: run as its own systemd job so it outlives whoever asked
-    exec systemd-run --user --quiet --collect --unit="jarvis-agent-$n-$(date +%H%M%S)" -p TimeoutStartSec=2h -E JARVIS_QUIET="${JARVIS_QUIET:-}" -E JARVIS_ITEM="${JARVIS_ITEM:-}" "$0" run "$n" "$task" --now
+    exec systemd-run --user --quiet --collect --unit="jarvis-agent-$n-$(date +%H%M%S)" -p TimeoutStartSec=2h -E JARVIS_QUIET="${JARVIS_QUIET:-}" -E JARVIS_ITEM="${JARVIS_ITEM:-}" -E JARVIS_AGENT_MODEL="${JARVIS_AGENT_MODEL:-}" "$0" run "$n" "$task" --now
   fi
   A=$AGROOT/$n; STAMP=$(date +%F-%H%M); mkdir -p "$A/runs"
   exec 9>"$A/.lock"
@@ -131,14 +131,17 @@ $task
 
 How to work:
 - Read your notes first ($A/notes.md) and keep them updated at the end.
-- Don't touch $ME's checkout at $repo (it may have uncommitted work). For each separate fix: git fetch, then
-  git worktree add ~/.local/share/jarvis/worktrees/$n-<short-name> -b jarvis/$n-<short-name> origin/$base
-  and work there. Run npm ci there before any npx/npm run command (and in server/ etc. if those have their own package.json);
-  npx will not download missing tools, so "npx canceled due to missing packages" means you skipped npm ci. There's a .env.local in $repo you can copy in.
+- Don't touch $ME's checkout at $repo (it may have uncommitted work). Use ONE working copy per agent, reused
+  across runs and fixes (saves disk: no folder and node_modules per fix): ~/.local/share/jarvis/worktrees/$n. If it doesn't
+  exist, create it once: git -C $repo worktree add --detach ~/.local/share/jarvis/worktrees/$n origin/$base, then npm ci there.
+  For each fix, in that copy: git fetch, make sure it's clean (commit, or stash work that belongs to an earlier fix), then
+  git switch -c jarvis/$n-<short-name> origin/$base. Run npm ci only if node_modules is missing or package-lock.json changed
+  (and in server/ etc. if those have their own package.json); npx will not download missing tools, so "npx canceled due to
+  missing packages" means you need npm ci. Never create extra worktrees, and sub-agents share this copy (one at a time). There's a .env.local in $repo you can copy in.
 - One focused branch and PR per fix. Run the repo's checks before committing (typecheck, lint, tests; NODE_OPTIONS is set
   for a big heap). Commit, git push -u origin <branch>, then gh pr create --base $base with a clear title and a body that
   says what was wrong (with the evidence), what changed, and how it was checked. Never merge, never deploy.
-  Remove each worktree when its PR is open (git worktree remove).
+  Keep the working copy when you finish (leave it clean, on a pushed branch); don't remove it.
 - Test in a real browser before every PR: start the app in your worktree on a free port (e.g. npm run dev -- -p 32xx, run it in
   the background), then use the browser tools (mcp__browser__*) to click through the flows you changed, on desktop and on a
   phone-sized viewport (browser_resize to 390x844). Take screenshots of the result (they're saved under
@@ -183,14 +186,22 @@ EOF
       < "$P" 2>>"$A/runs/$STAMP.log")
     rc=$?
   else
-  cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "agent:$n" -p --resume "$sess" --model claude-opus-5-5 --permission-mode acceptEdits \
+  # Model: background runs (autopilot, JARVIS_QUIET=1) use Sonnet; tasks you give directly use Opus. JARVIS_AGENT_MODEL overrides.
+  MODEL=${JARVIS_AGENT_MODEL:-}; [ -z "$MODEL" ] && { [ "${JARVIS_QUIET:-}" = 1 ] && MODEL=claude-sonnet-5-5 || MODEL=claude-opus-5-5; }
+  # Compact a long session before resuming it: live context = bytes since the last compaction boundary.
+  sf=$(ls ~/.claude/projects/*/"$sess".jsonl 2>/dev/null | head -1); live=0
+  [ -n "$sf" ] && live=$(tac "$sf" | awk '/"subtype":"compact_boundary"/{exit} {b+=length($0)+1} END{print b+0}')
+  if [ "$live" -gt $((15*1024*1024)) ]; then
+    (cd "$repo" && timeout 900 ~/.local/bin/jarvis-claude "agent-compact:$n" -p "/compact" --resume "$sess" --model claude-sonnet-5-5 </dev/null >>"$A/compact.log" 2>&1)
+  fi
+  cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "agent:$n" -p --resume "$sess" --model "$MODEL" --permission-mode acceptEdits \
     --add-dir "$A" --add-dir "$WORKDIR" --add-dir ~/.local/share/jarvis/worktrees --add-dir ~/.local/share/jarvis/browser \
     --mcp-config ~/.config/jarvis/mcp-browser.json \
     --allowedTools Read Edit Write Glob Grep ToolSearch Agent "Write(/$A/**)" "Edit(/$A/**)" \
       "Bash(git:*)" "Bash(cd:*)" "Bash(ls:*)" "Bash(cat:*)" "Bash(cp:*)" "Bash(grep:*)" "Bash(rg:*)" "Bash(find:*)" "Bash(mkdir:*)" \
       "Bash(npm ci:*)" "Bash(npm install:*)" "Bash(npm run:*)" "Bash(npx tsc:*)" "Bash(npx eslint:*)" "Bash(npx vitest:*)" "Bash(npx tsx:*)" "Bash(npx next build:*)" "Bash(node:*)" \
       "mcp__browser__*" "Bash(npm run dev:*)" "Bash(npx next dev:*)" "Bash(curl:*)" "Bash(kill:*)" "Bash(pkill -f next:*)" "Bash(lsof:*)" "Bash(sleep:*)" \
-      "Bash(gh pr create:*)" "Bash(gh pr list:*)" "Bash(gh pr view:*)" "Bash(vercel logs:*)" "Bash(vercel ls:*)" "Bash(vercel inspect:*)" \
+      "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh pr comment:*)" "Bash(gh pr view:*)" "Bash(gh pr list:*)" "Bash(gh pr view:*)" "Bash(vercel logs:*)" "Bash(vercel ls:*)" "Bash(vercel inspect:*)" \
       mcp__claude_ai_Supabase__execute_sql mcp__claude_ai_Supabase__list_tables mcp__claude_ai_Supabase__query_logs mcp__claude_ai_Supabase__get_advisors mcp__claude_ai_Supabase__apply_migration mcp__claude_ai_Supabase__list_migrations \
     < "$P" 2>>"$A/runs/$STAMP.log")
   rc=$?

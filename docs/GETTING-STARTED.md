@@ -1,0 +1,70 @@
+# Getting started with Jarvis
+
+One page, plain English. Read this after `./install.sh` (see [start-here-mac.md](start-here-mac.md) for the
+install and the safety switches).
+
+## 1. Two places to talk to Jarvis
+
+| | **Quick box** | **Jarvis terminal** |
+|---|---|---|
+| Where | The text box in the bar panel, the `SUPER + ALT + J` prompt, and voice (`SUPER + ALT + V`, "Hey Jarvis") | A Claude Code window: the panel's **Chat** button, or run `jarvis-session` |
+| For | One-shot desktop commands: "open Spotify", "volume up", "mute", "focus for 25 minutes", "any jobs running?" | Real work: questions about your code, plans, anything with back-and-forth |
+| Memory | Each line starts fresh (it remembers only the last 3 minutes, for "yes" / "the second one") | A long-lived session that keeps the whole conversation |
+
+If you type real work into the quick box, it doesn't dead-end any more: it hands your message to the Jarvis
+terminal. If that terminal is already open, the message is typed in for you (needs `wtype`). Otherwise the terminal
+opens and your message is on the clipboard: paste it in with `Ctrl + Shift + V`.
+
+Bigger one-off jobs said to the quick box ("research…", "draft an email to…", "look into…") still go to a background
+job (`jarvis-do`), which reports back by voice and notification.
+
+## 2. Agents: one per product repo
+
+1. Add it to `~/.config/jarvis/agents.json`, e.g. `{ "pdm": { "title": "PDM", "short": "pdm", "repo": "~/Work/my-repo", "product": "My product" } }`.
+2. `jarvis-agent seed pdm` once: it reads the repo and starts its notes.
+3. Give it work: `jarvis-agent run pdm "fix the broken price filter"`, or say "tell the PDM agent to…".
+   It runs in the background on a branch in its own working copy, opens a PR into `dev`, and never merges or deploys.
+
+See what's going on:
+
+| Command | Shows |
+|---|---|
+| `jarvis-agent list` | every agent, its repo and session |
+| `jarvis-agent open pdm` | the agent's own terminal, to talk to it directly |
+| `jarvis-jobs` | recent background jobs (⏳ running, ✅ done); `jarvis-jobs open <id>` opens a report |
+| The bar panel | jobs running (top line), **Sessions** (one button per agent), **Jobs**, and the work view (PRs to review, backlog items to start) |
+
+## 3. Checking your install: `jarvis-kit doctor` and `take`
+
+- `jarvis-kit doctor` checks dependencies, settings, keys, plugins, background units and the voice. Its **Your
+  edits** section lists kit files you've changed. Run it first whenever something looks wrong.
+- `jarvis-kit take <name>` (e.g. `jarvis-kit take voice-command`) throws away your edited copy of a kit file and puts
+  the kit's version back, so fixes reach you again. Yours is backed up first.
+- `jarvis-kit update` gets the latest kit now (it also updates itself at 09:00 and 14:00).
+
+## 4. Voice
+
+- Hold `SUPER + ALT + V`, talk, let go. Or say "Hey Jarvis" if you switched the wake word on.
+- "Mute" / "talk to me", or `SUPER + SHIFT + M`, mute and unmute it. `SUPER + .` stops it talking right now.
+- `SUPER + SHIFT + P` turns camera and mic listening off.
+- Words it mishears: add them to `~/.config/jarvis/names.md`. No voice at all: `jarvis-kit setup-voice`.
+
+## 5. Where your edits go
+
+- Your settings: `~/.config/jarvis/kit.env` (then run `jarvis-kit render`), `persona.md`, `names.md`,
+  `agents.json`, and `~/.config/voice-command/shortcuts.md`. Updates never overwrite these.
+- Scripts in `~/.local/bin` and the panel in `~/.config/omarchy/plugins/` are kit files. You can edit them, but then
+  updates skip them (doctor lists them) until you `jarvis-kit take` them back.
+- Don't edit inside `~/Work/jarvis-kit` itself: updates wait until those changes are committed or undone.
+- Want a change everyone gets? Ask in the Jarvis terminal to make it in the kit and push it.
+
+## 6. When something seems stuck
+
+| Symptom | Try |
+|---|---|
+| Jarvis keeps talking | `SUPER + .` (or right-click the island at the top) |
+| "Still working on the last command." | The previous quick command is still running; wait a moment, then `SUPER + .` |
+| The quick box answered something odd | It's one-shot. Open the Jarvis terminal (**Chat**) and ask there |
+| A job or agent seems to hang | `jarvis-jobs`; `systemctl --user list-units 'jarvis-agent-*'`; agent logs are in `~/.local/share/jarvis/agents/<name>/runs/` |
+| Stop every Claude call right now | `jarvis-ctl pause` (add `--stop` to stop running agents too); `jarvis-ctl resume` later |
+| Something else | `jarvis-kit doctor`, then `~/.local/state/voice-command/log.txt` for voice and the quick box |

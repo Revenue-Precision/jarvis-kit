@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# jarvis-seo-daily — every morning, a heavy SEO review per product that sets the day's SEO work.
+#   Products: ~/.config/jarvis/seo-daily.json, a list of {"agent": "<jarvis-agent name>", "product": "<name>",
+#   "site": "<domain>", "section": "<its ## heading in the backlog>", "extra": "<optional extra instruction>"}.
+#   Nothing configured → does nothing. Each agent reviews read-only, then writes its top actions into its backlog
+#   section as *Jarvis* items, so jarvis-autopilot builds them the same day. Timer: daily 07:00. --dry prints the tasks.
+set -u
+CFG=~/.config/jarvis/seo-daily.json; [ -s "$CFG" ] || exit 0
+task() { cat <<T
+Daily SEO review ($(date '+%A %-d %B')), started automatically by Jarvis. The goal is traffic and sales. Read-only analysis; no AI spend.
+Product: $1 ($2). Your backlog section: "$3".
+1. Search Console, last 7 days vs the 7 before (note the ~2-day lag): clicks, impressions, CTR, position. Pages and queries that moved, pages losing clicks, and queries in positions 5–20 with good impressions (the quickest wins).
+2. Content gaps: searches we have no good page for; thin or duplicate pages; missing internal links.
+3. Technical: indexing and coverage errors, sitemaps, canonicals, structured data, Core Web Vitals, broken links, titles and meta descriptions.
+4. Competitors: who ranks above us for our top 10 money queries, and what their page has that ours doesn't.
+5. AI search (GEO): are we cited for our queries; llms.txt and facts pages up to date.
+6. Write your top 3–5 actions, ranked by expected traffic × conversion, as open items at the TOP of your backlog section, each one line ending "*Jarvis*" and "(SEO daily $(date +%-d\ %b))". Skip anything already listed. Prices, paywalls and anything needing money: an owner item for you to decide instead.
+$4
+Finish with SPOKEN (one line: the biggest change and the top action), ---, then a short tables-first report.
+T
+}
+jq -c '.[]' "$CFG" | while read -r p; do
+  a=$(jq -r .agent <<<"$p"); t=$(task "$(jq -r .product <<<"$p")" "$(jq -r .site <<<"$p")" "$(jq -r .section <<<"$p")" "$(jq -r '.extra // ""' <<<"$p")")
+  if [ "${1:-}" = --dry ]; then echo "== $a"; echo "$t" | head -2; else JARVIS_QUIET=1 ~/.local/bin/jarvis-agent run "$a" "$t"; fi
+done

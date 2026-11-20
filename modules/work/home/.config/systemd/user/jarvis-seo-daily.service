@@ -1,0 +1,5 @@
+[Unit]
+Description=Jarvis daily SEO review
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-seo-daily
