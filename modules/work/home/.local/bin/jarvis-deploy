@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# jarvis-deploy — production deploys on Vercel that aren't blocked by the "commit author" rule (docs/DEPLOYS.md).
+#
+# A Vercel Pro team pays per deploying seat, so only the owner deploys. Git pushes by anyone else are "Blocked".
+# A deploy hook (created by the owner) is not tied to a commit author: a tiny GitHub Action on the production branch
+# POSTs to it, and Vercel builds that branch. Nothing runs on our machines.
+#
+#   jarvis-deploy setup PROJECT... [--dry-run] [--webhook] [--hooks FILE] [--team T]
+#        For the team OWNER (needs Vercel owner + GitHub org admin). Per Vercel project: reads its GitHub repo and
+#        production branch from Vercel, creates a deploy hook for that branch ("jarvis-main"; or takes the URL from
+#        FILE, lines "project url"), stores the URL as the repo secret VERCEL_DEPLOY_HOOK_<PROJECT> and opens a PR that
+#        adds .github/workflows/vercel-<project>.yml (POSTs the hook on push to the production branch only).
+#        --webhook: instead of the Action, a GitHub repo webhook on "push". Fires on EVERY branch (GitHub can't filter),
+#        and every one rebuilds production: not recommended when agents push many branches.
+#        Hook URLs are never printed or put on a command line.
+#   jarvis-deploy workflow PROJECT... [--dry-run] [--team T]
+#        Only the workflow PRs (push rights are enough; harmless before the secret exists: the job just says so).
+#   jarvis-deploy info PROJECT... [--team T]     repo, production branch, root directory, hooks (read-only)
+#   jarvis-deploy deploy PROJECT [--dry-run] [--team T]
+#        Fallback if hook builds are blocked too: `vercel deploy --prod` from a fresh checkout of the production branch,
+#        as the owner's token (JARVIS_VERCEL_TOKEN in the environment or ~/.config/jarvis/secrets.env, mode 600). The
+#        token goes to vercel through VERCEL_TOKEN, never argv. The checkout's .git is removed first, so Vercel sees no
+#        commit author (the commit is kept as meta jarvisCommit). Prints the deployment URL. Run it after a merge.
+#
+# Team: --team, else JARVIS_VERCEL_TEAM from ~/.config/jarvis/kit.env. Needs: vercel, gh, jq, git, curl.
+set -uo pipefail
+CONF=$HOME/.config/jarvis
+kv() { sed -n "s/^$1=[\"']\{0,1\}\([^\"']*\)[\"']\{0,1\}$/\1/p" "$CONF/kit.env" 2>/dev/null | tail -1; }
+TEAM=$(kv JARVIS_VERCEL_TEAM); DRY=0; WEBHOOK=0; HOOKS=""; ARGS=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --dry-run) DRY=1 ;; --webhook) WEBHOOK=1 ;;
+    --team) TEAM=${2:-}; shift ;; --team=*) TEAM=${1#*=} ;;
+    --hooks) HOOKS=${2:-}; shift ;; --hooks=*) HOOKS=${1#*=} ;;
+    -h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
+    *) ARGS+=("$1") ;;
+  esac; shift
+done
+set -- "${ARGS[@]+"${ARGS[@]}"}"
+CMD=${1:-help}; shift || true
+die() { echo "jarvis-deploy: $*" >&2; exit 1; }
+say() { echo "$*"; }
+log() { command -v jarvis-log >/dev/null && jarvis-log "$1" "$2" >/dev/null 2>&1; return 0; }
+SCOPE=(); [ -n "$TEAM" ] && SCOPE=(--scope "$TEAM")
+secret_name() { local s; s=$(tr 'a-z-' 'A-Z_' <<<"$1" | tr -cd 'A-Z0-9_'); echo "VERCEL_DEPLOY_HOOK_$s"; }
+
+token() {   # the owner's token for the fallback; never echoed
+  local t=${JARVIS_VERCEL_TOKEN:-${VERCEL_TOKEN:-}} f=${JARVIS_SECRETS_FILE:-$CONF/secrets.env}
+  if [ -z "$t" ] && [ -f "$f" ]; then
+    [ "$(stat -c '%a %u' "$f")" = "600 $(id -u)" ] || die "$f must be yours and mode 600 (chmod 600 $f)"
+    t=$(sed -n 's/^\(export \)\{0,1\}JARVIS_VERCEL_TOKEN=["'"'"']\{0,1\}\([^"'"'"']*\).*/\2/p' "$f" | tail -1)
+  fi
+  printf '%s' "$t"
+}
+
+project() {   # PROJECT → "org/repo<TAB>branch<TAB>rootDirectory<TAB>hooks" from Vercel (your login, or the token)
+  local out
+  out=$(vercel api "/v9/projects/$1" "${SCOPE[@]}" 2>/dev/null | sed -n '/^{/,$p') || true
+  jq -er '[(.link.org // "") + "/" + (.link.repo // ""), (.link.productionBranch // ""), (.rootDirectory // "."),
+           ((.link.deployHooks // []) | map(.name + "→" + .ref) | join(","))] | @tsv' <<<"$out" 2>/dev/null \
+    | grep -vE '^/' || die "$1: not found on Vercel${TEAM:+ in $TEAM}, or not linked to a GitHub repo (are you logged in? vercel whoami)"
+}
+
+workflow_yaml() {   # $1 project, $2 branch
+  local s; s=$(secret_name "$1")
+  cat <<YML
+# Added by jarvis-deploy (jarvis-kit docs/DEPLOYS.md). Vercel blocks Git deployments whose commit author has no
+# deploying seat, so a push to $2 calls the project's deploy hook instead, and Vercel builds $2 itself.
+# Runs on $2 only. Until the $s secret exists it does nothing.
+name: Vercel deploy ($1)
+on:
+  push:
+    branches: [$2]
+concurrency:
+  group: vercel-$1
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Trigger the Vercel deploy hook
+        env:
+          HOOK: \${{ secrets.$s }}
+        run: |
+          if [ -z "\$HOOK" ]; then echo "No $s secret yet: nothing to do (jarvis-kit docs/DEPLOYS.md)."; exit 0; fi
+          curl -fsS -X POST "\$HOOK" > /dev/null && echo "Vercel production deploy of $1 started."
+YML
+}
+
+open_workflow_pr() {   # $1 project, $2 org/repo, $3 branch
+  local p=$1 repo=$2 br=$3 path=".github/workflows/vercel-$1.yml" head="jarvis/vercel-deploy-$1" sha content
+  if gh api "repos/$repo/contents/$path?ref=$br" >/dev/null 2>&1; then say "   workflow: already on $br"; return 0; fi
+  if [ $DRY = 1 ]; then say "   workflow: would open a PR into $br adding $path"; return 0; fi
+  existing=$(gh pr list -R "$repo" --head "$head" --state open --json url -q '.[0].url' 2>/dev/null)
+  [ -n "$existing" ] && { say "   workflow: PR already open: $existing"; return 0; }
+  sha=$(gh api "repos/$repo/git/ref/heads/$br" -q .object.sha) || { say "   workflow: can't read $br"; return 1; }
+  gh api -X POST "repos/$repo/git/refs" -f ref="refs/heads/$head" -f sha="$sha" >/dev/null 2>&1 \
+    || gh api -X PATCH "repos/$repo/git/refs/heads/$head" -f sha="$sha" -F force=true >/dev/null || { say "   workflow: can't create $head"; return 1; }
+  content=$(workflow_yaml "$p" "$br" | base64 -w0)
+  gh api -X PUT "repos/$repo/contents/$path" -f message="Deploy $p to Vercel through its deploy hook on push to $br" \
+     -f content="$content" -f branch="$head" >/dev/null || { say "   workflow: commit failed"; return 1; }
+  url=$(gh pr create -R "$repo" --base "$br" --head "$head" --title "Vercel: deploy $p through its deploy hook" --body \
+"Vercel blocks Git deployments whose commit author has no deploying seat. This workflow POSTs the project's deploy hook
+(secret \`$(secret_name "$p")\`) on every push to \`$br\`, so Vercel builds \`$br\` itself. It does nothing until that secret
+exists. See jarvis-kit docs/DEPLOYS.md." 2>&1 | tail -1)
+  log deploy-workflow-pr "$repo $p: $url"; say "   workflow: PR $url"
+}
+
+hook_url() {   # $1 project, $2 branch → a deploy hook URL on stdout (from --hooks FILE, else created now)
+  if [ -n "$HOOKS" ]; then awk -v p="$1" '$1 == p {print $2; exit}' "$HOOKS"; return; fi
+  vercel deploy-hooks create jarvis-main --git-branch "$2" -p "$1" "${SCOPE[@]}" 2>/dev/null \
+    | grep -oE 'https://api\.vercel\.com/v1/integrations/deploy/[A-Za-z0-9_/-]+' | head -1
+}
+
+cmd_setup() {
+  [ $# -gt 0 ] || die "which projects? e.g. jarvis-deploy setup emily-assistant"
+  [ -z "$HOOKS" ] || [ -f "$HOOKS" ] || die "no hooks file $HOOKS"
+  local rc=0
+  for p in "$@"; do
+    IFS=$'\t' read -r repo br root hooks < <(project "$p") || { rc=1; continue; }
+    say "$p → $repo ($br, root $root)${hooks:+, existing hooks: $hooks}"
+    if [ $DRY = 1 ]; then
+      if [ $WEBHOOK = 1 ]; then say "   would add a GitHub push webhook on $repo → $p's deploy hook (fires on every branch)"
+      else say "   would ${HOOKS:+take the hook URL from $HOOKS}${HOOKS:-create deploy hook jarvis-main for $br} and set secret $(secret_name "$p") on $repo"
+           open_workflow_pr "$p" "$repo" "$br"; fi
+      continue
+    fi
+    url=$(hook_url "$p" "$br")
+    [ -n "$url" ] || { say "   ! no deploy hook URL (Vercel owner needed to create one, or add it to the hooks file)"; rc=1; continue; }
+    if [ $WEBHOOK = 1 ]; then
+      jq -n --arg u "$url" '{name:"web", active:true, events:["push"], config:{url:$u, content_type:"json"}}' \
+        | gh api -X POST "repos/$repo/hooks" --input - >/dev/null && say "   webhook added" || { say "   ! webhook failed (needs repo admin)"; rc=1; }
+      log deploy-setup "$p $repo webhook"
+    else
+      printf '%s' "$url" | gh secret set "$(secret_name "$p")" -R "$repo" >/dev/null \
+        && say "   secret $(secret_name "$p") set" || { say "   ! secret failed (needs repo admin)"; rc=1; }
+      open_workflow_pr "$p" "$repo" "$br" || rc=1
+      log deploy-setup "$p $repo action"
+    fi
+    unset url
+  done
+  return $rc
+}
+
+cmd_deploy() {
+  local p=${1:-} tok repo br root hooks tmp out url sha r
+  [ -n "$p" ] || die "which project? e.g. jarvis-deploy deploy emily-assistant"
+  tok=$(token)
+  [ -n "$tok" ] || [ $DRY = 1 ] || die "no JARVIS_VERCEL_TOKEN (environment or $CONF/secrets.env, mode 600); see docs/DEPLOYS.md"
+  IFS=$'\t' read -r repo br root hooks < <(VERCEL_TOKEN=$tok project "$p") || exit 1
+  if [ $DRY = 1 ]; then say "would deploy $p to production: fresh checkout of $repo@$br, vercel link + vercel deploy --prod${TEAM:+ --scope $TEAM} (token: $([ -n "$tok" ] && echo set || echo "not set"))"; return 0; fi
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  gh repo clone "$repo" "$tmp/src" -- -q --depth 1 --branch "$br" >/dev/null 2>&1 || die "can't clone $repo@$br"
+  cd "$tmp/src" || exit 1
+  sha=$(git rev-parse --short HEAD); rm -rf .git   # no Git metadata: the deploy is the token owner's, not the commit author's
+  VERCEL_TOKEN=$tok vercel link --yes --project "$p" "${SCOPE[@]}" >/dev/null 2>&1 || die "vercel link $p failed"
+  out=$(JARVIS_VERCEL_TIMEOUT=1800 VERCEL_TOKEN=$tok vercel deploy --prod --yes -m "jarvisCommit=$sha" "${SCOPE[@]}" 2>&1); r=$?
+  url=$(grep -oE 'https://[A-Za-z0-9.-]+\.vercel\.app' <<<"$out" | tail -1)
+  log deploy "$p $repo@$br $sha rc=$r ${url:-}"
+  [ $r = 0 ] || { tail -5 <<<"$out" >&2; die "deploy of $p failed (rc=$r)"; }
+  say "$p deployed to production: ${url:-(see vercel ls $p)}"
+}
+
+case $CMD in
+  setup) cmd_setup "$@" ;;
+  workflow) rc=0; for p in "$@"; do IFS=$'\t' read -r repo br root hooks < <(project "$p") || { rc=1; continue; }
+              say "$p → $repo ($br)"; open_workflow_pr "$p" "$repo" "$br" || rc=1; done; exit $rc ;;
+  info) for p in "$@"; do IFS=$'\t' read -r repo br root hooks < <(project "$p") || continue
+          printf '%-36s %-50s %-8s %-24s %s\n' "$p" "$repo" "$br" "$root" "${hooks:-no hooks}"; done ;;
+  deploy) cmd_deploy "$@" ;;
+  *) sed -n '2,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//'; [ "$CMD" = help ] ;;
+esac
