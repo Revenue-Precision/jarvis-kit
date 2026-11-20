@@ -3,6 +3,7 @@
 ## [Unreleased] - 2026-11-16
 
 ### Added
+- **Jarvis Chat** (desktop, built with `--build-apps`): a friendly chat window over Claude Code for teammates who'd rather not use a terminal. Past chats in a sidebar (each resumes its own session), Markdown replies streamed live, tool calls as plain-words status lines you can expand, Stop/Esc, paste or drop files, Superwhisper dictation, read aloud with `say`, the working folder in the header, and the live Omarchy theme and language. Sources in `modules/desktop/apps/jarvis-chat` (also github.com/Revenue-Precision/jarvis-chat).
 - **Jarvis speaks first.** `jarvis-tell` (core): one deduped line (notification, island, optional voice) so Jarvis tells you before you ask; history in `~/.local/state/jarvis/told.tsv`. Autopilot/watcher agent runs now end with one quiet line instead of silence.
 - **`jarvis-watch`** (work, optional timer, every 10 min): PR conflicts on agent branches go back to the owning agent; merges are announced, the backlog synced, after-merge steps handed to the agent, and pricing/funnel merges get metric re-checks 2 and 7 days later; a 2-hourly roll-up while agents run; a disk guardian (85%: safe cache cleanup + a spoken line); leftover pushed worktrees removed. Repos come from `backlog.json` (`repos`, optional `watchRepos`).
 - **`jarvis-pr-review`** (work): a comment-only pre-review of each new agent PR (never approves, merges or pushes).

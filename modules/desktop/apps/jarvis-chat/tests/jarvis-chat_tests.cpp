@@ -1,0 +1,463 @@
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "backend.h"
+#include "conversationstore.h"
+#include "streamparser.h"
+#include "theme.h"
+#include "translator.h"
+
+// The fixtures are real `claude -p --output-format stream-json --verbose
+// --include-partial-messages` runs, with personal details scrubbed.
+static const QString kHiSession = "fc9084c7-5961-44d3-be91-f1b6dcb9c393";
+
+class JarvisChatTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    // ---- Stream parser ----
+
+    void parserStreamsTextAndSession()
+    {
+        StreamParser parser;
+        // Odd chunk sizes split lines mid-way, as pipes do.
+        const QByteArray data = fixture("say-hi.ndjson");
+        QList<ChatEvent> events;
+        for (int i = 0; i < data.size(); i += 37)
+            events += parser.feed(data.mid(i, 37));
+        events += parser.finish();
+
+        QString text, session;
+        int results = 0, wholeTexts = 0;
+        for (const auto &e : events) {
+            if (e.kind == ChatEvent::Session) session = e.text;
+            if (e.kind == ChatEvent::TextDelta) text += e.text;
+            if (e.kind == ChatEvent::Text) ++wholeTexts;
+            if (e.kind == ChatEvent::Result) {
+                ++results;
+                QVERIFY(!e.failed);
+                QCOMPARE(e.text, QString("Hi! What can I help you with today?"));
+            }
+        }
+        QCOMPARE(session, kHiSession);
+        QCOMPARE(parser.sessionId(), kHiSession);
+        QCOMPARE(text, QString("Hi! What can I help you with today?"));
+        // The full "assistant" copy of streamed text must not show twice.
+        QCOMPARE(wholeTexts, 0);
+        QCOMPARE(results, 1);
+        QVERIFY(parser.sawResult());
+    }
+
+    void parserReportsToolCallsAndResults()
+    {
+        StreamParser parser;
+        const auto events = parser.feed(fixture("tool-use.ndjson"));
+        QStringList started, finished;
+        QString text;
+        for (const auto &e : events) {
+            if (e.kind == ChatEvent::ToolStart) started << e.name + ":" + e.id;
+            if (e.kind == ChatEvent::ToolResult) {
+                QVERIFY(!e.failed);
+                finished << e.id;
+            }
+            if (e.kind == ChatEvent::TextDelta) text += e.text;
+        }
+        QCOMPARE(started, QStringList({"Read:toolu_01BFNAR8XP8fQ8HwnU8BcrV6", "Bash:toolu_01KnxstdpPgJhWid4B3KEcCE"}));
+        QCOMPARE(finished, QStringList({"toolu_01BFNAR8XP8fQ8HwnU8BcrV6", "toolu_01KnxstdpPgJhWid4B3KEcCE"}));
+        QVERIFY(text.startsWith("The file `a.txt` says \"hello\""));
+
+        const ChatEvent read = events.at(indexOf(events, ChatEvent::ToolStart));
+        QCOMPARE(describeTool(read.name, read.input, "/srv/demo/Work/demo"), QString("Reading a.txt"));
+    }
+
+    void parserReportsAResumeError()
+    {
+        StreamParser parser;
+        const auto events = parser.feed(fixture("resume-error.ndjson"));
+        QCOMPARE(events.size(), 1);
+        QCOMPARE(events.first().kind, ChatEvent::Result);
+        QVERIFY(events.first().failed);
+        QCOMPARE(events.first().text,
+                 QString("No conversation found with session ID: 00000000-0000-0000-0000-000000000000"));
+    }
+
+    void parserHandlesUnstreamedTextErrorsAndHelpers()
+    {
+        StreamParser parser;
+        const QByteArray lines =
+            R"({"type":"system","subtype":"init","session_id":"abc"})" "\n"
+            R"({"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"Plain reply"}]}})" "\n"
+            R"({"type":"assistant","parent_tool_use_id":"toolu_x","message":{"id":"m2","content":[{"type":"text","text":"helper chatter"}]}})" "\n"
+            R"({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":[{"type":"text","text":"denied"}]}]}})" "\n"
+            "not json at all\n"
+            R"({"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Credit balance is too low"]})";
+        auto events = parser.feed(lines);
+        events += parser.finish();  // the last line has no newline
+        QCOMPARE(events.size(), 4);
+        QCOMPARE(events[0].kind, ChatEvent::Session);
+        QCOMPARE(events[1].kind, ChatEvent::Text);
+        QCOMPARE(events[1].text, QString("Plain reply"));
+        QCOMPARE(events[2].kind, ChatEvent::ToolResult);
+        QVERIFY(events[2].failed);
+        QCOMPARE(events[2].text, QString("denied"));
+        QCOMPARE(events[3].kind, ChatEvent::Result);
+        QVERIFY(events[3].failed);
+        QCOMPARE(events[3].text, QString("Credit balance is too low"));
+    }
+
+    void toolsAreDescribedInPlainWords()
+    {
+        const QString folder = "/srv/demo/Work";
+        QCOMPARE(describeTool("Edit", {{"file_path", "/srv/demo/Work/ProjectX/notes.md"}}, folder),
+                 QString("Editing ProjectX/notes.md"));
+        QCOMPARE(describeTool("Bash", {{"command", "ls -la"}}, folder), QString("Running a command…"));
+        QCOMPARE(describeTool("Bash", {{"command", "ls"}, {"description", "List files"}}, folder),
+                 QString("Running a command: List files"));
+        QCOMPARE(describeTool("WebSearch", {}, folder), QString("Searching the web…"));
+        QCOMPARE(describeTool("mcp__claude_ai_Gmail__search_threads", {}, folder),
+                 QString("Using Gmail (search threads)"));
+        QCOMPARE(describeTool("Grep", {{"pattern", "x"}}, folder), QString("Searching files…"));
+        QCOMPARE(describeToolInput("Bash", {{"command", "ls -la"}}), QString("ls -la"));
+        QVERIFY(!describeToolInput("Read", {{"file_path", "/x"}}).contains('{'));
+    }
+
+    // ---- Conversation storage ----
+
+    void storeSavesListsAndLoads()
+    {
+        QTemporaryDir dir;
+        ConversationStore store(dir.path() + "/conversations");
+        Conversation older{"20260101-000000-aaaaaaaa", "Older", "s1", "/w", 1, 100, {}};
+        Conversation newer{"20260102-000000-bbbbbbbb", "Newer", "s2", "/w", 2, 200,
+                           QJsonArray{QJsonObject{{"kind", "user"}, {"text", "about invoices"}}}};
+        QVERIFY(store.save(older));
+        QVERIFY(store.save(newer));
+
+        const auto list = store.list();
+        QCOMPARE(list.size(), 2);
+        QCOMPARE(list.first().id, newer.id);
+
+        const Conversation loaded = store.load(newer.id);
+        QCOMPARE(loaded.title, QString("Newer"));
+        QCOMPARE(loaded.sessionId, QString("s2"));
+        QCOMPARE(loaded.entries.size(), 1);
+
+        // Saved atomically: only the finished files are left behind.
+        QCOMPARE(QDir(dir.path() + "/conversations").entryList(QDir::Files).size(), 2);
+
+        QCOMPARE(store.search("INVOICES").size(), 1);
+        QCOMPARE(store.search("older").size(), 1);
+        QCOMPARE(store.search("").size(), 2);
+        QCOMPARE(store.search("nothing here").size(), 0);
+
+        QVERIFY(store.remove(older.id));
+        QCOMPARE(store.list().size(), 1);
+    }
+
+    void storeRejectsUnsafeIds()
+    {
+        QTemporaryDir dir;
+        ConversationStore store(dir.path());
+        Conversation bad{"../escape", "x", {}, {}, 0, 0, {}};
+        QVERIFY(!store.save(bad));
+        QVERIFY(store.load("../escape").id.isEmpty());
+        QVERIFY(!QFile::exists(dir.path() + "/../escape.json"));
+    }
+
+    void titlesComeFromTheFirstMessage()
+    {
+        QCOMPARE(ConversationStore::titleFrom("\n  What's on my   calendar today?\nmore"),
+                 QString("What's on my calendar today?"));
+        const QString longTitle = ConversationStore::titleFrom(QString("word ").repeated(30));
+        QVERIFY(longTitle.size() <= 61);
+        QVERIFY(longTitle.endsWith("…"));
+    }
+
+    // ---- Session ids ----
+
+    void argumentsResumeTheSession()
+    {
+        const QStringList fresh = Backend::claudeArguments({});
+        QVERIFY(fresh.contains("-p"));
+        QVERIFY(fresh.contains("stream-json"));
+        QVERIFY(fresh.contains("--verbose"));
+        QCOMPARE(fresh.at(fresh.indexOf("--permission-mode") + 1), QString("auto"));
+        QVERIFY(!fresh.contains("--resume"));
+
+        const QStringList resumed = Backend::claudeArguments("abc-123");
+        QCOMPARE(resumed.at(resumed.indexOf("--resume") + 1), QString("abc-123"));
+
+        QProcessEnvironment base;
+        base.insert("CLAUDE_CONFIG_DIR", "/elsewhere");
+        base.insert("PATH", "/usr/bin");
+        const auto env = Backend::claudeEnvironment(base);
+        QVERIFY(!env.contains("CLAUDE_CONFIG_DIR"));
+        QVERIFY(env.contains("OMARCHY_AGENT_CLAUDE_HOME"));
+        QCOMPARE(env.value("OMARCHY_AGENT_CLAUDE_HOME"), QString());
+        QCOMPARE(env.value("PATH"), QString("/usr/bin"));
+    }
+
+    void backendStoresAndResumesTheSession()
+    {
+        QTemporaryDir dir;
+        const QString argsLog = dir.filePath("args.log");
+        const BackendPaths paths = fakePaths(dir, QString(
+            "#!/bin/sh\necho \"$*\" >> '%1'\ncat > '%2'\ncat '%3'\n")
+            .arg(argsLog, dir.filePath("stdin.txt"), QString(FIXTURES "/say-hi.ndjson")));
+
+        Backend backend(paths);
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QVERIFY(backend.send("say hi"));
+        QVERIFY(backend.busy());
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.first().first().toBool(), true);
+        QVERIFY(!backend.busy());
+
+        QCOMPARE(backend.current().sessionId, kHiSession);
+        QCOMPARE(backend.currentTitle(), QString("say hi"));
+        QCOMPARE(backend.entries()->count(), 2);
+        QCOMPARE(backend.entries()->at(0).value("kind").toString(), QString("user"));
+        QCOMPARE(backend.entries()->at(1).value("text").toString(), QString("Hi! What can I help you with today?"));
+        QCOMPARE(readFile(dir.filePath("stdin.txt")), QByteArray("say hi"));
+
+        QVERIFY(backend.send("again"));
+        QVERIFY(finished.wait(5000));
+        const QStringList calls = QString::fromUtf8(readFile(argsLog)).trimmed().split('\n');
+        QCOMPARE(calls.size(), 2);
+        QVERIFY(!calls[0].contains("--resume"));
+        QVERIFY(calls[1].contains("--resume " + kHiSession));
+
+        // A fresh window finds the chat and its session on disk.
+        Backend reopened(paths);
+        QCOMPARE(reopened.conversations().size(), 1);
+        reopened.openConversation(reopened.conversations().first().toMap().value("id").toString());
+        QCOMPARE(reopened.current().sessionId, kHiSession);
+        QCOMPARE(reopened.entries()->count(), 4);
+    }
+
+    void backendStartsFreshWhenTheSessionIsGone()
+    {
+        QTemporaryDir dir;
+        const BackendPaths paths = fakePaths(dir, QString(
+            "#!/bin/sh\ncat > /dev/null\ncase \"$*\" in *--resume*) cat '%1'; exit 1;; esac\ncat '%2'\n")
+            .arg(QString(FIXTURES "/resume-error.ndjson"), QString(FIXTURES "/say-hi.ndjson")));
+
+        ConversationStore store(paths.dataDirectory + "/conversations");
+        QVERIFY(store.save({"20260101-000000-cccccccc", "Old chat", "gone-session", dir.path(), 1, 1, {}}));
+
+        Backend backend(paths);
+        backend.openConversation("20260101-000000-cccccccc");
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QVERIFY(backend.send("hello"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.first().first().toBool(), true);
+        QCOMPARE(backend.current().sessionId, kHiSession);
+        QCOMPARE(store.load("20260101-000000-cccccccc").sessionId, kHiSession);
+    }
+
+    void backendShowsErrorsPlainly()
+    {
+        QTemporaryDir dir;
+        const BackendPaths paths = fakePaths(dir, "#!/bin/sh\necho 'Not logged in. Run claude to sign in.' >&2\nexit 1\n");
+        Backend backend(paths);
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QVERIFY(backend.send("hi"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.first().first().toBool(), false);
+        const QJsonObject last = backend.entries()->at(backend.entries()->count() - 1);
+        QCOMPARE(last.value("kind").toString(), QString("error"));
+        QCOMPARE(last.value("text").toString(), QString("Not logged in. Run claude to sign in."));
+    }
+
+    void backendStops()
+    {
+        QTemporaryDir dir;
+        const BackendPaths paths = fakePaths(dir, "#!/bin/sh\nexec sleep 30\n");
+        Backend backend(paths);
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QVERIFY(backend.send("hi"));
+        backend.stop();
+        QVERIFY(finished.wait(5000));
+        QVERIFY(!backend.busy());
+        QCOMPARE(backend.entries()->at(backend.entries()->count() - 1).value("kind").toString(), QString("notice"));
+    }
+
+    void promptsListAttachedFiles()
+    {
+        const QString prompt = Backend::promptFor("What's this?", {"/tmp/a.png", "/tmp/b.pdf"});
+        QVERIFY(prompt.startsWith("What's this?"));
+        QVERIFY(prompt.contains("\n- /tmp/a.png"));
+        QVERIFY(prompt.contains("\n- /tmp/b.pdf"));
+        QCOMPARE(Backend::promptFor("plain", {}), QString("plain"));
+    }
+
+    // ---- Markdown ----
+
+    void markdownSplitsOutCodeBlocks()
+    {
+        const auto pieces = Backend::splitMarkdown("Intro **bold**\n\n```bash\nls -la\npwd\n```\nAfter\n```\nopen");
+        QCOMPARE(pieces.size(), 4);
+        QCOMPARE(pieces[0].toMap().value("code").toBool(), false);
+        QCOMPARE(pieces[1].toMap().value("text").toString(), QString("ls -la\npwd"));
+        QCOMPARE(pieces[1].toMap().value("language").toString(), QString("bash"));
+        QCOMPARE(pieces[2].toMap().value("text").toString(), QString("After"));
+        // Still streaming: no closing fence yet.
+        QCOMPARE(pieces[3].toMap().value("text").toString(), QString("open"));
+        QCOMPARE(pieces[3].toMap().value("code").toBool(), true);
+    }
+
+    void markdownGetsThemeColorsAndSpacing()
+    {
+        Backend backend(BackendPaths{});
+        const QString html = backend.markdownHtml("Hello **there**, see [docs](https://example.com) and `ls`.\n\nNext",
+                                                  "#7aa2f7", "#24283b");
+        QVERIFY(html.contains("#7aa2f7"));
+        QVERIFY(html.contains("#24283b"));
+        QVERIFY(html.contains("margin-bottom:10px"));
+        QVERIFY(html.contains("https://example.com"));
+    }
+
+    void portugueseCoversEveryString()
+    {
+        QFile catalog(":/i18n/pt.json");
+        QVERIFY(catalog.open(QIODevice::ReadOnly));
+        const QJsonObject pt = QJsonDocument::fromJson(catalog.readAll()).object();
+        static const QRegularExpression pattern(QStringLiteral("qsTr\\(\"((?:[^\"\\\\]|\\\\.)*)\""));
+        for (const auto &name : QDir(":/").entryList({"*.qml"})) {
+            QFile file(":/" + name);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            auto it = pattern.globalMatch(QString::fromUtf8(file.readAll()));
+            while (it.hasNext()) {
+                const QString text = it.next().captured(1);
+                QVERIFY2(pt.contains(text), qPrintable(name + ": " + text));
+            }
+        }
+    }
+
+    void repliesAreSpokenWithoutMarkup()
+    {
+        const QString spoken = Backend::speakable("# Today\n- **Standup** at [10:00](https://x)\n```\ncode\n```");
+        QVERIFY(!spoken.contains('*'));
+        QVERIFY(!spoken.contains('#'));
+        QVERIFY(!spoken.contains("https"));
+        QVERIFY(spoken.contains("Standup at 10:00"));
+        QVERIFY(!spoken.contains("code\n"));
+    }
+
+    // ---- Theme and language ----
+
+    void themeFallsBack()
+    {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QString("#FFD60A"));
+        QCOMPARE(theme.accentForeground(), QString("black"));
+        QVERIFY(theme.dark());
+    }
+
+    void themeReadsColors()
+    {
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("theme");
+        write(dir.path() + "/theme/colors.toml", "accent = \"#112233\"\nbackground = \"#fafafa\"\nforeground = '#222222'\n");
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QString("#112233"));
+        QCOMPARE(theme.accentForeground(), QString("white"));
+        QCOMPARE(theme.background(), QString("#fafafa"));
+        QCOMPARE(theme.foreground(), QString("#222222"));
+        QVERIFY(!theme.dark());
+    }
+
+    void themeFollowsHyprlandRounding()
+    {
+        QTemporaryDir dir;
+        const QString response = dir.filePath("response.json"), command = dir.filePath("hyprctl");
+        write(command, "#!/bin/sh\ncat '" + response.toUtf8() + "'\n");
+        QVERIFY(QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        write(response, "{\"int\":0}");
+        Theme theme(dir.path(), nullptr, command);
+        QCOMPARE(theme.radius(), 0);
+        write(response, "{\"int\":6}");
+        QTRY_COMPARE(theme.radius(), 6);
+    }
+
+    void translatorFallsBackToEnglish()
+    {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("en"));
+        QVERIFY(translator.translate("Main", "Settings").isNull());
+    }
+
+    void translatorFollowsTheLanguageFile()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/language", "pt-BR\n");
+        write(dir.path() + "/pt.json", R"({"Settings": "Definições", "New chat": "Nova conversa"})");
+        write(dir.path() + "/pt-BR.json", R"({"Settings": "Configurações"})");
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("pt-BR"));
+        QCOMPARE(translator.translate("Main", "Settings"), QString("Configurações"));
+        QCOMPARE(translator.translate("Main", "New chat"), QString("Nova conversa"));
+        QVERIFY(translator.translate("Main", "Quit").isNull());
+    }
+
+    void shippedCatalogsAreValid()
+    {
+        for (const auto &name : QDir(":/i18n").entryList({"*.json"})) {
+            QFile file(":/i18n/" + name);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QJsonParseError error;
+            QJsonDocument::fromJson(file.readAll(), &error);
+            QVERIFY2(error.error == QJsonParseError::NoError, qPrintable(name));
+        }
+    }
+
+private:
+    static QByteArray fixture(const QString &name)
+    {
+        return readFile(QString(FIXTURES) + "/" + name);
+    }
+
+    static QByteArray readFile(const QString &path)
+    {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    }
+
+    static void write(const QString &path, const QByteArray &contents)
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(contents);
+    }
+
+    static int indexOf(const QList<ChatEvent> &events, ChatEvent::Kind kind)
+    {
+        for (int i = 0; i < events.size(); ++i)
+            if (events[i].kind == kind)
+                return i;
+        return -1;
+    }
+
+    // Everything in a temp directory, with `claude` replaced by a script.
+    static BackendPaths fakePaths(const QTemporaryDir &dir, const QString &script)
+    {
+        BackendPaths paths;
+        paths.dataDirectory = dir.filePath("data");
+        paths.settingsFile = dir.filePath("settings.json");
+        paths.claude = dir.filePath("claude");
+        paths.defaultFolder = dir.path();
+        write(paths.claude, script.toUtf8());
+        QFile::setPermissions(paths.claude, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        return paths;
+    }
+};
+
+QTEST_MAIN(JarvisChatTests)
+#include "jarvis-chat_tests.moc"

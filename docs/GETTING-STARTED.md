@@ -15,6 +15,12 @@ If you type real work into the quick box, it doesn't dead-end any more: it hands
 terminal. If that terminal is already open, the message is typed in for you (needs `wtype`). Otherwise the terminal
 opens and your message is on the clipboard: paste it in with `Ctrl + Shift + V`.
 
+**Rather not use a terminal?** **Jarvis Chat** is the Jarvis terminal as a normal chat window: a list of past chats,
+replies formatted as they arrive, Jarvis's steps as small grey lines ("Reading notes.md"), paste or drop files to
+attach them, a microphone (Superwhisper) and read-aloud button. Install it once with `./install.sh --build-apps`
+(or `modules/desktop/apps/jarvis-chat/bin/install`; it asks for your password), then open **Jarvis Chat** from the
+launcher (`SUPER + SPACE`). Each chat is its own Claude Code session, run in `~/Work` (change it in Settings).
+
 Bigger one-off jobs said to the quick box ("research…", "draft an email to…", "look into…") still go to a background
 job (`jarvis-do`), which reports back by voice and notification.
 
