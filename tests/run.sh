@@ -91,6 +91,9 @@ echo "== 5. --profile server into a throwaway HOME (headless; notifier dry-run; 
 echo "== 5b. jarvis-deploy (Vercel deploy hooks + fallback; fake vercel/gh)"
 . "$KIT/tests/deploy.sh"
 
+echo "== 5c. jarvis-release (merges release PRs as the Vercel owner; fake gh/vercel/systemctl)"
+. "$KIT/tests/release.sh"
+
 echo "== 6. jarvis-kit update: pulls from GitHub (a local remote here), applies, keeps files you edited"
 U=$T/upd; HU=$U/home; mkdir -p "$U/src" "$HU"
 (cd "$KIT" && tar --exclude=.git -cf - .) | tar -C "$U/src" -xf -

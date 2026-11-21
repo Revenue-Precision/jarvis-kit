@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis release: merge team release PRs as the Vercel owner, watch the deploy (off until jarvis-release enable)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-release run
+TimeoutStartSec=90min

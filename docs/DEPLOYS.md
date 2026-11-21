@@ -8,34 +8,87 @@ every Git push by anyone but Fil, including the Jarvis agents' pushes made as Al
 
 > Blocked: the commit author doesn't have permission to create deployments for this project
 
-Merging on GitHub still works. Production just doesn't update.
+Merging on GitHub still works. Production just doesn't update, because the commit Vercel builds is authored by
+whoever merged.
 
-**The fix:** a **deploy hook** for each project. A deploy hook is a secret URL that Fil, as the owner, creates on
-the project. A POST to it makes Vercel build and deploy that project's production branch. No commit author is
-involved, so nothing is blocked. A small GitHub Action in each repo POSTs to the hook whenever something is merged
-into the production branch. Vercel still does the build, as before. Nothing runs on our own machines.
+## The primary path: Fil's Jarvis merges releases (`jarvis-release`)
+
+Vercel checks the author of the commit it builds. For production, that commit is the one at the tip of `main`
+(or `master`) after the merge. With GitHub's **"Create a merge commit"** method, that merge commit is authored by
+**the person who merged**. So when Fil's Jarvis merges a release PR as Fil, the production commit is Fil's and
+Vercel builds it. Nobody else needs a seat, and no GitHub Action is involved.
 
 ```
-merge into main ──► GitHub Action (main only) ──POST──► Vercel deploy hook ──► build + production deploy
+dev ──PR "Dev → main" (anyone)──► Fil's Jarvis: gh pr merge --merge (as Fil) ──► main ──► Vercel builds (author = Fil) ──► Ready
 ```
 
-## Why an Action and not a plain GitHub webhook
+**Why `--merge` and never squash or rebase.** A squash merge creates a new commit whose author GitHub may set to the
+PR's author rather than the person who merged (GitHub's docs don't say which; treat it as unsafe). A rebase merge rewrites the PR's own commits and keeps their original
+authors (GitHub's docs: it "creates a modified commit, using the data and content of the original commit", and only the
+committer changes). In both cases the commit Vercel builds would be ours, and it would be Blocked. Only a merge commit
+carries the merger as author.
 
-A GitHub repo webhook can't filter by branch. It fires on a push to **any** branch. The deploy hook ignores what it's
-sent and always builds its own branch, so each agent push to a `jarvis/*` branch would rebuild production for nothing.
-Agents push many branches, and each rebuild costs build minutes. The Action runs **only on pushes to the production
-branch**. It's one `curl` and takes seconds, on `main`/`master` only, in line with the "Actions only on main" rule.
-`jarvis-deploy setup --webhook` still exists for anyone who prefers the plain webhook despite this.
+**Source.** GitHub docs, [About pull request merges](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/about-pull-request-merges)
+and [About merge methods on GitHub](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/about-merge-methods-on-github):
+the default "Merge pull request" adds the branch's commits to the base "in a merge commit" (`--no-ff`); rebase merges
+reuse "the data and content of the original commit". These pages don't spell out the merge commit's author field, so
+we checked our own history on 21 Nov 2026. Every "Merge pull request" commit is authored by the GitHub user who
+clicked merge, with GitHub as the committer. For example, rp-builder #474 and consultaelpgou #71 were opened by Fil
+and merged by Alex, and both merge commits are authored by Alex. Vercel's side is in its docs,
+[Troubleshoot a build](https://vercel.com/docs/deployments/troubleshoot-a-build): a build doesn't start when
+"commits were made from a contributor that is not a team member".
 
-## Vercel's own Git builds: leave them on
+**What the job does.** `jarvis-release` (work module) runs every 3 minutes on Fil's laptop, as Fil's `gh` login. It
+is **off** until Fil runs `jarvis-release enable`. For every repo in `~/.config/jarvis/release.json` (pre-filled with
+the project table below), it looks at open PRs into the production branch and merges one only if **all** of these hold:
 
-A **Blocked** deployment never starts a build, so it costs nothing. Leave the Git integration as it is:
+- it isn't a draft, and its head is the repo's `dev` branch (the normal "Dev → main" release PR), or it has the
+  `release` label (for a hotfix branch);
+- its author is a collaborator on the repo, so it's someone on the team;
+- GitHub says it's `MERGEABLE`, with no conflicts;
+- it isn't labelled `hold`, `do-not-merge` or `wip`;
+- the repo's `check` command passes, if one is set in release.json (optional; it runs in a throwaway worktree of
+  `path`). No GitHub checks gate it, because Actions is broken on billing.
 
-- Fil's own pushes keep deploying the normal way.
-- Don't set Ignored Build Step to "Don't build anything". It can also cancel the builds the deploy hook starts.
-- The "Blocked" lines are only noise. If we want them gone later, a repo can add `"git": {"deploymentEnabled": false}`
-  to its `vercel.json` (Vercel then makes no deployment from Git pushes). Do that only after the emily-assistant
-  test below shows that deploy hooks still build with it.
+It merges with `gh pr merge --merge --match-head-commit <sha>`, so nothing pushed after it checked gets in. It never
+squashes or rebases, never pushes to `main`, and never deletes the `dev` branch. It then watches Vercel for the
+production deployment of the merge commit (`vercel ls <project> --meta githubCommitSha=<sha> --scope revenue-precision`,
+with Fil's logged-in CLI), and reports:
+
+- **Ready**: a notification ("Released emily-assistant").
+- **Error**, **Blocked**, or no deployment after 45 minutes: an error notification and a comment on the PR. It never
+  reverts.
+
+Every merge, deploy result and comment goes to `~/.local/state/jarvis/release.log` and to the Jarvis audit log
+(`~/.local/state/jarvis/audit.jsonl`). jarvis-kit has no Hub notifier on laptops yet, so nothing is posted to the Hub.
+It also refuses to merge if `gh` is logged in as anyone other than the account that ran `enable`, and while
+`jarvis-ctl pause` is on.
+
+| Command | What it does |
+|---|---|
+| `jarvis-release enable` | turns it on (records your gh login as `merge_as`) and starts the 3-minute timer |
+| `jarvis-release status` | on/off, gh login, repos, deploys being watched, PRs waiting and why, recent log |
+| `jarvis-release run --dry-run` | what it would merge right now, and why each other PR waits; changes nothing |
+| `jarvis-release log` | the last 30 log lines |
+| `jarvis-release pause` | turns it off (same as `disable`) |
+
+**Fil, to switch it on** (once, on your laptop, with `gh auth login` and `vercel login` done):
+
+```sh
+jarvis-kit update                 # gets jarvis-release and ~/.config/jarvis/release.json
+jarvis-release run --dry-run      # see what it would merge; nothing happens yet
+jarvis-release enable
+jarvis-release status
+```
+
+If `jarvis-release` isn't found, the work module isn't installed: run `~/Work/jarvis-kit/install.sh --modules
+core,agents,work` (add your other modules).
+
+**First real test:** emily. Someone opens a "Dev → main" PR on Revenue-Precision/emily. Within 3 minutes it's merged
+as Fil, and Vercel → emily-assistant → Deployments shows a production deployment that goes **Ready**, not
+**Blocked**. If it shows Blocked, `jarvis-release` says so and comments on the PR. In that case, use the fallbacks
+below.
+
 
 ## The projects
 
@@ -65,10 +118,54 @@ project's Git link. Check any project with `jarvis-deploy info <project> --team 
 | leite-do-campo-driver-app | Revenue-Precision/leite-do-campo-milk-tracking-app | `main` | `driver/` |
 | argus-marketing | Revenue-Precision/Argus-marketing | `main` | (repo root) |
 
-A deploy hook builds with the project's own settings, so the root directory needs nothing extra. The two Leite do
-Campo projects share one repo: each gets its own hook, secret and workflow file.
+`~/.config/jarvis/release.json` lists the same projects. The two Leite do Campo projects share one repo, so one merge
+there is watched on both Vercel projects. For fallback 1, a deploy hook builds with the project's own settings, so the
+root directory needs nothing extra, and each Leite do Campo project gets its own hook, secret and workflow file. Add a
+new project to release.json and to this table.
 
-## What Fil does, once
+## Rules for everyone
+
+- **Always go through a PR into `main`** (or `master`). Dev work goes into `dev` first. To release, open a PR from
+  `dev` into `main` titled "Dev → main". For a hotfix from another branch, add the `release` label.
+- **Never push straight to `main`.** Those commits are authored by you, and Vercel blocks them. They also skip the release job.
+- **Don't merge release PRs yourself.** Leave them open and Fil's Jarvis merges them within a few minutes. If you
+  merge one, the merge commit is yours and production is Blocked.
+- **Jarvis agents open "Dev → main" PRs instead of merging to main themselves.** (The agent prompt says so.)
+- To stop a release PR from going out, label it `hold`, `do-not-merge` or `wip`, or keep it a draft.
+
+## Fallback 1: deploy hooks + a main-only GitHub Action
+
+Use this only if merges by Fil turn out to be blocked too, or Fil's laptop can't run the job. **GitHub Actions is
+currently broken on billing**, so this path doesn't work until that's fixed.
+
+A **deploy hook** is a secret URL that Fil, as the owner, creates on the project. A POST to it makes Vercel build and
+deploy that project's production branch. No commit author is involved, so nothing is blocked. A small GitHub Action in
+each repo POSTs to the hook whenever something is merged into the production branch. Vercel still does the build, as
+before.
+
+```
+merge into main ──► GitHub Action (main only) ──POST──► Vercel deploy hook ──► build + production deploy
+```
+
+### Why an Action and not a plain GitHub webhook
+
+A GitHub repo webhook can't filter by branch. It fires on a push to **any** branch. The deploy hook ignores what it's
+sent and always builds its own branch, so each agent push to a `jarvis/*` branch would rebuild production for nothing.
+Agents push many branches, and each rebuild costs build minutes. The Action runs **only on pushes to the production
+branch**. It's one `curl` and takes seconds, on `main`/`master` only, in line with the "Actions only on main" rule.
+`jarvis-deploy setup --webhook` still exists for anyone who prefers the plain webhook despite this.
+
+### Vercel's own Git builds: leave them on
+
+A **Blocked** deployment never starts a build, so it costs nothing. Leave the Git integration as it is:
+
+- Fil's own pushes keep deploying the normal way.
+- Don't set Ignored Build Step to "Don't build anything". It can also cancel the builds the deploy hook starts.
+- The "Blocked" lines are only noise. If we want them gone later, a repo can add `"git": {"deploymentEnabled": false}`
+  to its `vercel.json` (Vercel then makes no deployment from Git pushes). Do that only after the emily-assistant
+  test below shows that deploy hooks still build with it.
+
+### What Fil does, once (fallback 1 only)
 
 Creating the hooks needs the Vercel owner. Storing them as repo secrets needs a GitHub org admin. Fil is both, and
 the rest of us aren't on most repos (we're admin on 8 of the 19 repos). One command does both steps for every project.
@@ -113,12 +210,7 @@ $J setup consultaelpgou real-estate-explorer rp-builder call-emily amparo rp-doc
 The workflow PRs are harmless before the secret exists: the job prints "no secret yet" and stops. They can be merged
 in any order.
 
-## What everyone else does
-
-Nothing. Merge into `main` (or `master`) as usual, and production deploys a minute later. Watch it in Vercel →
-Deployments, or with `vercel ls <project> --scope revenue-precision`. A deploy made by a hook shows as "Deploy Hook".
-
-## Testing on one project first: emily-assistant
+### Testing fallback 1 on one project first: emily-assistant
 
 1. Fil runs `$J setup emily-assistant --team revenue-precision`.
 2. Someone merges the workflow PR in Revenue-Precision/emily into `main`. That merge is itself a push to `main`, so
@@ -130,11 +222,11 @@ Deployments, or with `vercel ls <project> --scope revenue-precision`. A deploy m
 5. Push a `jarvis/*` branch. No workflow should run and production shouldn't rebuild.
 
 If step 4 shows **Ready**, roll it out to the other projects. If it shows **Blocked**, Vercel applies the
-commit-author check to hook deploys as well. Use the fallback below.
+commit-author check to hook deploys as well. Use fallback 2 below.
 
-## Fallback: one token, deployed by whoever merges
+## Fallback 2: one token, deployed by whoever merges
 
-Use this only if hook deploys are blocked too.
+Use this only if both of the paths above are blocked.
 
 1. Fil creates one Vercel token for the team (Vercel → Account Settings → Tokens, scope `revenue-precision`). It lands
    as `JARVIS_VERCEL_TOKEN=` in `~/.config/jarvis/secrets.env` (mode 600) on the laptop that merges. Today that's
@@ -153,7 +245,7 @@ Use this only if hook deploys are blocked too.
 
 ## Cost
 
-Builds run on Vercel, the same as before the downgrade: one production build per merge into the production branch.
+Builds run on Vercel, the same as before the downgrade: one production build per merge into the production branch. `jarvis-release` runs on Fil's laptop and costs nothing.
 Blocked pushes and previews cost nothing. Expect the $20 base with its $20 usage credit plus whatever the production
 builds use (Vercel charges $0.0035 per build CPU-minute). Viewer seats are free.
 
@@ -162,21 +254,18 @@ builds use (Vercel charges $0.0035 per build CPU-minute). Viewer seats are free.
 - `vercel rollback <project> --scope revenue-precision` (or Vercel → Deployments → an older one → **Instant
   Rollback**) puts the previous production deployment back. This needs a seat that can deploy, so Fil does it, or
   the fallback token does: `VERCEL_TOKEN=… vercel rollback …`.
-- Or revert the bad commit on `main`. The merge triggers the hook and production rebuilds without it.
+- Or revert the bad commit through a PR into `main`. When Fil's Jarvis merges it, production rebuilds without the bad commit. `jarvis-release` never reverts on its own.
 
 ## Message to Fil (paste-ready)
 
-> Hi Fil, since the seat change every deploy by the rest of us is "Blocked" on Vercel. The fix keeps you as the only
-> paid seat and needs three things from you, once:
+> Hi Fil, since the seat change every deploy by the rest of us is "Blocked" on Vercel, because Vercel checks who
+> authored the commit it builds. The simplest fix needs nothing from GitHub Actions (which is broken on billing):
+> your Jarvis merges our release PRs as you, with a normal merge commit, so the production commit is yours.
 >
-> 1. **Deploy hooks + secrets.** In a jarvis-kit clone, with `vercel login` and `gh auth login` done, run
->    `modules/work/home/.local/bin/jarvis-deploy setup emily-assistant --team revenue-precision`. It creates a deploy
->    hook on the Vercel project and saves it as a GitHub secret. It never prints it. Clicks instead: docs/DEPLOYS.md,
->    "What Fil does, once".
-> 2. **Let us test on emily-assistant.** We merge one PR into emily main and check it deploys. If it does, run the
->    same command for the other projects. The full list is in docs/DEPLOYS.md.
-> 3. **Seats.** Keep only your seat. Leave Vercel's Git integration on. Blocked pushes don't build, so they cost
->    nothing.
+> 1. On your laptop: `jarvis-kit update`, then `jarvis-release run --dry-run` to see what it would merge.
+> 2. `jarvis-release enable`. From then on, every 3 minutes it merges open "Dev → main" PRs from the team (not drafts,
+>    no conflicts, not labelled hold / do-not-merge / wip) and watches the Vercel deploy. If a deploy errors, you get a
+>    notification and the PR gets a comment. It never reverts and never pushes.
+> 3. See what it did: `jarvis-release status` or `jarvis-release log`. Pause it any time: `jarvis-release pause`.
 >
-> If hook deploys turn out to be blocked too: create one Vercel token for the team and send it to me privately.
-> Thanks!
+> Keep only your seat. Leave Vercel's Git integration on. Blocked pushes don't build, so they cost nothing.
