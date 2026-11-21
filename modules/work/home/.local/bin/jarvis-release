@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+"""jarvis-release — release PRs into production, merged as the Vercel owner (docs/DEPLOYS.md). Opt-in; runs only on
+the owner's machine, as the owner's gh login. A GitHub "Create a merge commit" merge is authored by whoever merges, so
+the commit Vercel builds for production is the owner's and isn't Blocked by the deploying-seat rule.
+
+  jarvis-release status              on/off, gh login, timer, repos, deploys being watched, recent log
+  jarvis-release run [--dry-run]     one pass (the timer runs this every 3 minutes); --dry-run changes nothing
+  jarvis-release enable              turn it on (records merge_as = your gh login) and start the timer
+  jarvis-release disable | pause     turn it off (the timer keeps ticking but does nothing)
+  jarvis-release log [N]             the last N log lines (default 30)
+
+Config: ~/.config/jarvis/release.json (repos, production branch, Vercel projects; see its _doc).
+A PR into a repo's production branch merges only if ALL hold: open and not a draft; head is the dev branch of the
+same repo (the "Dev -> main" release PR) or it has the `release` label; the author is a repo collaborator; GitHub
+says MERGEABLE; no `hold` / `do-not-merge` / `wip` label; the repo's optional `check` command passes. Merge is always
+`gh pr merge --merge --match-head-commit <sha>`: never squash or rebase, never a push, never deletes the branch.
+After a merge it watches the Vercel production deployment of the merge commit (`vercel ls --meta githubCommitSha=`,
+your logged-in CLI) and reports Ready / Error / Blocked. On Error or Blocked: a notification and a PR comment.
+Never reverts. While `jarvis-ctl pause` is on, nothing merges (deploys are still watched).
+Log: ~/.local/state/jarvis/release.log, and every action in the audit log (jarvis-log).
+"""
+import fcntl, json, os, subprocess, sys, tempfile, time
+
+H = os.path.expanduser("~")
+BIN = f"{H}/.local/bin"
+CONF = f"{H}/.config/jarvis/release.json"
+STD = f"{H}/.local/state/jarvis"
+ST = f"{STD}/release-state.json"
+LOG = f"{STD}/release.log"
+UNIT_DIR = f"{H}/.config/systemd/user"
+args = sys.argv[1:]
+DRY = "--dry-run" in args or "--dry" in args
+args = [a for a in args if a not in ("--dry-run", "--dry")]
+CMD = args[0] if args else "status"
+os.makedirs(STD, exist_ok=True)
+
+
+def now():
+    return time.strftime("%F %T")
+
+
+def log(line, audit=None):
+    """release.log always (dry runs say so); the audit log for real actions."""
+    line = ("[dry-run] " if DRY else "") + line
+    print(line)
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(f"{now()} {line}\n")
+    if audit and not DRY:
+        run(f"{BIN}/jarvis-log", audit, line, timeout=30)
+
+
+def notify(title, msg, level="info"):
+    if DRY:
+        print(f"NOTIFY {level} {title}: {msg}"); return
+    run(f"{BIN}/jarvis-notify", "--title", title, "--level", level, "--source", "release", msg, timeout=60)
+
+
+def run(*a, timeout=120, cwd=None, input_=None):
+    try:
+        return subprocess.run(a, capture_output=True, text=True, timeout=timeout, cwd=cwd or STD, input=input_)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(a, 124, "", str(e))
+
+
+def gh_json(*a):
+    r = run("gh", *a)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip()[:300])
+    return json.loads(r.stdout or "null")
+
+
+def load(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def save(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=1)
+    os.replace(tmp, path)
+
+
+def kit_env(key):
+    try:
+        for l in open(f"{H}/.config/jarvis/kit.env", encoding="utf-8"):
+            if l.startswith(key + "="):
+                return l.split("=", 1)[1].strip().strip("'\"")
+    except OSError:
+        pass
+    return ""
+
+
+def cfg():
+    c = load(CONF, None)
+    if c is None:
+        sys.exit(f"jarvis-release: no {CONF}. It comes with the work module: run `jarvis-kit update` (or install the work module).")
+    c.setdefault("enabled", False)
+    c["org"] = c.get("org") or kit_env("JARVIS_GITHUB_ORG")
+    c["team"] = c.get("team") or kit_env("JARVIS_VERCEL_TEAM")
+    return c
+
+
+def slug(c, r):
+    name = r["repo"]
+    return name if "/" in name else (f"{c['org']}/{name}" if c.get("org") else "")
+
+
+def gh_login():
+    r = run("gh", "api", "user", "--jq", ".login", timeout=30)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def timer_state():
+    r = run("systemctl", "--user", "is-active", "jarvis-release.timer", timeout=10)
+    return r.stdout.strip() or "unknown"
+
+
+# ----------------------------------------------------------------------------------------------------- eligibility
+_collab = {}
+
+
+def is_collaborator(repo, login):
+    k = (repo, login)
+    if k not in _collab:
+        _collab[k] = bool(login) and run("gh", "api", f"repos/{repo}/collaborators/{login}", "--silent", timeout=30).returncode == 0
+    return _collab[k]
+
+
+def why_not(c, r, repo, p):
+    """None if the PR may merge, else the reason it waits."""
+    labels = {(l.get("name") or "").lower() for l in p.get("labels") or []}
+    dev = r.get("dev") or c.get("dev_branch") or "dev"
+    if p.get("isDraft"):
+        return "draft"
+    held = labels & {h.lower() for h in c.get("hold_labels", ["hold", "do-not-merge", "wip"])}
+    if held:
+        return "labelled " + ", ".join(sorted(held))
+    if p.get("baseRefName") and p["baseRefName"] != r["base"]:
+        return f"base is {p['baseRefName']}, not {r['base']}"
+    if p.get("isCrossRepository"):
+        return "head is in a fork"
+    if p.get("headRefName") != dev and (c.get("release_label") or "release").lower() not in labels:
+        return f"head {p.get('headRefName')} is not {dev} and there is no release label"
+    login = (p.get("author") or {}).get("login", "")
+    if not is_collaborator(repo, login):
+        return f"author {login or '?'} is not a collaborator"
+    if p.get("mergeable") != "MERGEABLE":
+        return f"GitHub says {p.get('mergeable') or 'UNKNOWN'} (not MERGEABLE)"
+    return None
+
+
+def local_check(r, p):
+    """The repo's own check command, in a throwaway worktree of the PR head. (ok, note)"""
+    cmd, path = r.get("check"), os.path.expanduser(r.get("path") or "")
+    if not cmd:
+        return True, ""
+    if not os.path.isdir(f"{path}/.git") and not os.path.isfile(f"{path}/.git"):
+        return False, f"check configured but path {path or '(empty)'} is not a git clone"
+    if DRY:
+        return True, f"would run `{cmd}`"
+    f = run("git", "-C", path, "fetch", "-q", "origin", p["headRefName"], timeout=300)
+    if f.returncode != 0:
+        return False, "git fetch failed: " + f.stderr.strip()[:200]
+    wt = tempfile.mkdtemp(prefix="jarvis-release-")
+    os.rmdir(wt)
+    a = run("git", "-C", path, "worktree", "add", "-q", "--detach", wt, p["headRefOid"], timeout=120)
+    if a.returncode != 0:
+        return False, "worktree failed: " + a.stderr.strip()[:200]
+    try:
+        x = run("bash", "-c", cmd, cwd=wt, timeout=3600)
+        return x.returncode == 0, f"`{cmd}` " + ("passed" if x.returncode == 0 else "failed: " + (x.stdout + x.stderr).strip()[-300:])
+    finally:
+        run("git", "-C", path, "worktree", "remove", "--force", wt, timeout=120)
+
+
+# ----------------------------------------------------------------------------------------------------- Vercel watch
+def vercel_state(c, project, sha):
+    """Newest deployment of this commit on that project: READY, ERROR, BLOCKED, CANCELED, BUILDING, ... or '' (none yet).
+    Blocked deployments have no target, so this filters by commit only (production commits are on the base branch)."""
+    a = ["vercel", "ls", project, "--meta", f"githubCommitSha={sha}", "--json", "-n", "5"]
+    if c.get("team"):
+        a += ["--scope", c["team"]]
+    r = run(*a, timeout=90)
+    out = r.stdout[r.stdout.find("{"):] if "{" in r.stdout else ""
+    try:
+        ds = json.loads(out).get("deployments") or []
+    except ValueError:
+        return "?", ""
+    if not ds:
+        return "", ""
+    d = max(ds, key=lambda x: x.get("createdAt") or 0)
+    return (d.get("state") or d.get("readyState") or "?").upper(), d.get("url") or ""
+
+
+def watch(c, st):
+    keep = []
+    for w in st.get("watch", []):
+        pending = []
+        for proj in w["projects"]:
+            state, url = vercel_state(c, proj, w["sha"])
+            age = (time.time() - w["merged"]) / 60
+            if state == "READY":
+                log(f"{w['repo']}#{w['pr']} {proj}: Ready ({url})", "release-deploy")
+                notify(f"Released {proj}", f"{w['repo']}#{w['pr']} is live: {w['title']}", "ok")
+            elif state in ("ERROR", "BLOCKED", "CANCELED") or (not state and age > c.get("watch_minutes", 45)) \
+                    or age > 2 * c.get("watch_minutes", 45):
+                word = {"ERROR": "Error", "BLOCKED": "Blocked", "CANCELED": "Canceled"}.get(state, f"not Ready after {int(age)} min" if state else "no deployment")
+                msg = (f"Vercel production deploy of {proj} for {w['sha'][:8]} ({w['repo']}#{w['pr']}): **{word}**"
+                       f"{' (' + url + ')' if url else ''}. Merged by jarvis-release; nothing was reverted. "
+                       f"Check `vercel inspect {url or proj} --scope {c.get('team')}` or Vercel → {proj} → Deployments.")
+                log(f"{w['repo']}#{w['pr']} {proj}: {word} {url}", "release-deploy-failed")
+                notify(f"Deploy {word}: {proj}", msg, "error")
+                if not DRY:
+                    run("gh", "pr", "comment", str(w["pr"]), "-R", w["repo"], "--body", msg + "\n\n_jarvis-release_", timeout=60)
+                log(f"{w['repo']}#{w['pr']}: commented on the PR", "release-comment")
+            else:
+                pending.append(proj)
+        if pending:
+            keep.append({**w, "projects": pending})
+    st["watch"] = keep
+
+
+# ----------------------------------------------------------------------------------------------------- one pass
+def do_run():
+    c = cfg()
+    if not c["enabled"]:
+        print("jarvis-release is off (enable with: jarvis-release enable)"); return 0
+    lock = open(ST + ".lock", "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return 0
+    st = load(ST, {})
+    st.setdefault("watch", []); st.setdefault("skips", {})
+    login = gh_login()
+    paused = os.path.exists(f"{STD}/paused")
+    blocker = ("gh is not logged in" if not login else
+               f"gh is logged in as {login}, not {c.get('merge_as')} (merge_as in release.json)" if c.get("merge_as") and login != c["merge_as"] else
+               "Jarvis is paused (jarvis-ctl resume)" if paused else "")
+    if blocker and st.get("blocker") != blocker:
+        log(f"not merging: {blocker}", "release-blocked")
+    st["blocker"] = blocker
+    seen = {}
+    for r in c.get("repos", []) if not blocker else []:
+        if r.get("enabled") is False:
+            continue
+        repo = slug(c, r)
+        if not repo:
+            log(f"{r['repo']}: no GitHub org (set org in release.json or JARVIS_GITHUB_ORG in kit.env)"); continue
+        try:
+            prs = gh_json("pr", "list", "-R", repo, "--base", r["base"], "--state", "open", "-L", "50", "--json",
+                          "number,title,url,isDraft,author,headRefName,headRefOid,baseRefName,labels,mergeable,isCrossRepository")
+        except (RuntimeError, ValueError) as e:
+            log(f"{repo}: can't list PRs: {e}"); continue
+        for p in prs or []:
+            key = f"{repo}#{p['number']}"
+            if p.get("mergeable") == "UNKNOWN":   # GitHub computes it lazily; ask once more
+                try:
+                    p["mergeable"] = gh_json("pr", "view", str(p["number"]), "-R", repo, "--json", "mergeable")["mergeable"]
+                except (RuntimeError, ValueError, KeyError, TypeError):
+                    pass
+            why = why_not(c, r, repo, p)
+            if not why:
+                ok, note = local_check(r, p)
+                why = None if ok else f"check: {note}"
+            if why:
+                seen[key] = f"{p['headRefOid']}:{why}"
+                if st["skips"].get(key) != seen[key]:
+                    log(f"{key} waits: {why} ({p['title']})")
+                continue
+            if DRY:
+                log(f"{key} would merge into {r['base']} with --merge ({p['headRefName']}: {p['title']})"); continue
+            m = run("gh", "pr", "merge", str(p["number"]), "-R", repo, "--merge", "--match-head-commit", p["headRefOid"], timeout=180)
+            if m.returncode != 0:
+                why = "GitHub refused the merge: " + (m.stderr or m.stdout).strip()[:200]
+                seen[key] = f"{p['headRefOid']}:{why}"
+                if st["skips"].get(key) != seen[key]:
+                    log(f"{key}: {why}", "release-merge-failed")
+                    notify(f"Release not merged: {repo.split('/')[-1]} #{p['number']}", why, "warn")
+                continue
+            sha = ""
+            try:
+                sha = gh_json("pr", "view", str(p["number"]), "-R", repo, "--json", "mergeCommit")["mergeCommit"]["oid"]
+            except (RuntimeError, ValueError, KeyError, TypeError):
+                pass
+            log(f"{key} merged into {r['base']} as a merge commit {sha[:10]} by {login} ({p['headRefName']}: {p['title']})", "release-merge")
+            notify(f"Merged {repo.split('/')[-1]} #{p['number']} into {r['base']}", f"{p['title']}. Watching the Vercel deploy.", "info")
+            if sha and r.get("vercel"):
+                st["watch"].append({"repo": repo, "pr": p["number"], "title": p["title"], "sha": sha, "merged": time.time(),
+                                    "projects": list(r["vercel"])})
+    if not blocker:
+        st["skips"] = seen   # (head, reason) per waiting PR, so the log says each reason once
+    watch(c, st)
+    st["last_run"] = now()
+    if not DRY:
+        save(ST, st)
+    return 0
+
+
+
+def status():
+    c = cfg()
+    st = load(ST, {})
+    login = gh_login()
+    print(f"jarvis-release: {'ON' if c['enabled'] else 'off'} · timer {timer_state()} · gh login {login or '(not logged in)'}"
+          f"{'' if not c.get('merge_as') or c['merge_as'] == login else ' · WARNING merge_as is ' + c['merge_as']}")
+    print(f"org {c.get('org') or '(unset)'} · Vercel team {c.get('team') or '(unset)'} · last run {st.get('last_run', 'never')}")
+    if st.get("blocker"):
+        print(f"not merging: {st['blocker']}")
+    reps = [f"{slug(c, r) or r['repo']}→{r['base']}" for r in c.get("repos", []) if r.get("enabled") is not False]
+    print(f"{len(reps)} repo(s): " + ", ".join(reps))
+    for w in st.get("watch", []):
+        print(f"watching: {w['repo']}#{w['pr']} {w['sha'][:8]} → {', '.join(w['projects'])}")
+    for k, v in (st.get("skips") or {}).items():
+        print(f"waiting: {k}: {v.split(':', 1)[-1]}")
+    try:
+        tail = open(LOG, encoding="utf-8").read().splitlines()[-10:]
+    except OSError:
+        tail = []
+    if tail:
+        print("recent:\n  " + "\n  ".join(tail))
+
+
+def write_units():
+    os.makedirs(UNIT_DIR, exist_ok=True)
+    me = os.path.realpath(sys.argv[0])
+    svc, tmr = f"{UNIT_DIR}/jarvis-release.service", f"{UNIT_DIR}/jarvis-release.timer"
+    if not os.path.exists(svc):
+        open(svc, "w").write(f"[Unit]\nDescription=Jarvis release: merge team release PRs as the Vercel owner, watch the deploy\n"
+                             f"[Service]\nType=oneshot\nExecStart={me} run\nTimeoutStartSec=90min\n")
+    if not os.path.exists(tmr):
+        open(tmr, "w").write("[Unit]\nDescription=Jarvis release tick (every 3 minutes)\n[Timer]\nOnBootSec=3min\n"
+                             "OnUnitActiveSec=3min\n[Install]\nWantedBy=timers.target\n")
+
+
+def set_enabled(on):
+    c = load(CONF, None)
+    if c is None:
+        cfg()
+    if on:
+        login = gh_login()
+        if not login:
+            sys.exit("jarvis-release: gh isn't logged in (gh auth login), so it can't merge as you.")
+        c["merge_as"] = login
+    c["enabled"] = on
+    save(CONF, c)
+    if on:
+        write_units()
+        run("systemctl", "--user", "daemon-reload", timeout=30)
+        run("systemctl", "--user", "enable", "--now", "jarvis-release.timer", timeout=30)
+        log(f"enabled: merging release PRs as {c['merge_as']} every 3 minutes", "release-enable")
+        print("Check it with: jarvis-release status   (see what it would do: jarvis-release run --dry-run)")
+    else:
+        run("systemctl", "--user", "disable", "--now", "jarvis-release.timer", timeout=30)
+        log("disabled: no more merges until `jarvis-release enable`", "release-disable")
+
+
+if CMD in ("-h", "--help", "help"):
+    print(__doc__.strip())
+elif CMD == "run":
+    sys.exit(do_run())
+elif CMD == "status":
+    status()
+elif CMD == "enable":
+    set_enabled(True)
+elif CMD in ("disable", "pause", "off"):
+    set_enabled(False)
+elif CMD == "log":
+    n = int(args[1]) if len(args) > 1 and args[1].isdigit() else 30
+    try:
+        print("\n".join(open(LOG, encoding="utf-8").read().splitlines()[-n:]))
+    except OSError:
+        print("no log yet")
+else:
+    sys.exit(f"jarvis-release: unknown command {CMD} (status, run [--dry-run], enable, disable, log)")
