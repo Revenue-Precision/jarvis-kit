@@ -1,5 +1,5 @@
 Code-check pass for {{TITLE}}, {{DATE}}.
-In a fresh worktree of origin/{{BASE}}: install dependencies, then run what the repo has: typecheck, lint, unit tests,
+In the repo's checkout on a fresh branch from origin/{{BASE}} (never a worktree or clone): install dependencies, then run what the repo has: typecheck, lint, unit tests,
 build (in that order; note how long each took and whether it passed). Then:
 - dependencies: npm audit / pnpm audit (production deps first) and {{INPUT_DIR}}/dependabot.json (open Dependabot
   alerts Jarvis fetched); outdated majors only as information.

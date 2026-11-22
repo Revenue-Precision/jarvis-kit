@@ -1,5 +1,5 @@
 [Unit]
-Description=Jarvis watch: PR conflicts/merges/reviews, agent roll-up, disk guardian, leftover worktrees
+Description=Jarvis watch: PR conflicts/merges/reviews, agent roll-up, disk guardian, leftover worktrees removed/warned
 [Service]
 Type=oneshot
 ExecStart=%h/.local/bin/jarvis-watch

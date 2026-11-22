@@ -14,6 +14,41 @@ ME=${JARVIS_USER_NAME:-the user}; OPS=${JARVIS_OPS_CONTACT:-$ME}; WORKDIR=${JARV
 WORKCTX=${JARVIS_WORK_CONTEXT:-$WORKDIR/JARVIS-WORK.md}; BACKLOG=${JARVIS_BACKLOG:-$WORKDIR/BACKLOG.md}
 VERCEL_RULE=""; [ -n "${JARVIS_VERCEL_TEAM:-}" ] && VERCEL_RULE="- Vercel: the CLI is logged in (team $JARVIS_VERCEL_TEAM); read-only commands only (vercel logs / ls / inspect). Production deploys only from merges into main/master done on the Vercel owner's machine: never push or merge to main/master yourself; when asked to release, open a \"Dev → main\" PR (head dev, base main/master) and leave it open (jarvis-release merges it)."
 HEADLESS=${JARVIS_HEADLESS:-0}
+# --- shared checkout (rule since 22 Nov 2026: never git worktrees, clones or extra repo copies; they fill the disk) ---
+# Work in the repo's own checkout: co_lock it (one job at a time, fd 8), co_save its branch and uncommitted work,
+# then co_restore: anything left uncommitted is stashed as "<tag>-leftover", the old branch and work come back, .next goes.
+co_git() { local r=$1; shift; git -C "$r" -c user.name=Jarvis -c user.email=jarvis@localhost "$@"; }   # stashes work without a git identity
+co_gitdir() { git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$1/.git"; }
+co_lock() {   # co_lock REPO WAIT_SECONDS (0 = don't wait)
+  exec 8>"$(co_gitdir "$1")/jarvis-checkout.lock" || return 1
+  if [ "${2:-0}" -gt 0 ]; then flock -w "$2" 8; else flock -n 8; fi
+}
+co_save() {   # co_save REPO TAG → CO_REPO, CO_PREV (branch, or a commit when detached), CO_STASH (empty: nothing set aside)
+  CO_REPO=$1; CO_TAG=$2; CO_STASH=""; CO_LEFT=""
+  CO_PREV=$(git -C "$1" branch --show-current); [ -n "$CO_PREV" ] || CO_PREV=$(git -C "$1" rev-parse HEAD) || return 1
+  if [ -n "$(git -C "$1" status --porcelain)" ]; then co_git "$1" stash push -q -u -m "$2" || return 1; CO_STASH=$2; fi
+  trap 'co_restore; exit 143' TERM INT HUP
+}
+co_stash_ref() {   # exact message match ("On <branch>: <msg>"; branch names can't contain ':')
+  git -C "$2" stash list --format='%gd%x09%gs' | awk -F'\t' -v t="$1" '{s=$2; sub(/^[^:]*: /, "", s); if (s == t) {print $1; exit}}'
+}
+co_restore() {   # idempotent; returns 1 (and says why on stderr) if the checkout couldn't be put back
+  [ -n "${CO_REPO:-}" ] || return 0
+  local r=$CO_REPO ref; CO_REPO=""
+  rm -rf "$r/.next"
+  if [ -n "$(git -C "$r" status --porcelain)" ]; then
+    co_git "$r" stash push -q -u -m "$CO_TAG-leftover" && CO_LEFT="$CO_TAG-leftover"
+  fi
+  git -C "$r" switch -q "$CO_PREV" 2>/dev/null || git -C "$r" switch -q --detach "$CO_PREV" ||
+    { echo "co_restore: couldn't switch $r back to $CO_PREV${CO_STASH:+ (its work is in the stash \"$CO_STASH\")}" >&2; return 1; }
+  if [ -n "$CO_STASH" ]; then
+    ref=$(co_stash_ref "$CO_STASH" "$r")
+    [ -n "$ref" ] && git -C "$r" stash pop -q "$ref" ||
+      { echo "co_restore: couldn't restore the stash \"$CO_STASH\" in $r; it is still in git stash list" >&2; return 1; }
+  fi
+  return 0
+}
+# --- end shared checkout ---
 CFG=~/.config/jarvis/agents.json
 AGROOT=~/.local/share/jarvis/agents
 get() { jq -r --arg n "$1" --arg k "$2" '.[$n][$k] // empty' "$CFG"; }
@@ -31,19 +66,22 @@ How to work (the server enforces these; they are not only requests):
 EOF
   if [ -s "$A/feedback.md" ]; then echo "- Feedback on your earlier work, from the daily reports (take it into account):"; tail -n 40 "$A/feedback.md" | sed 's/^/    /'; fi
   cat <<EOF
-- Never touch the checkout at $repo itself. Jarvis fetched origin just before this run (you can't fetch: no credentials). For each separate change:
-    git worktree add ~/.local/share/jarvis/worktrees/$n-<short-name> -b jarvis/$n-<short-name> origin/$base
-  and work there. Branch names MUST start with jarvis/$n- . Install deps there first (pnpm install --frozen-lockfile if
-  there is a pnpm-lock.yaml, else npm ci); npx cannot download tools.
+- NEVER create git worktrees, clones or extra copies of the repo (they fill the disk). Work in the repo's own checkout at
+  $repo: Jarvis fetched origin just before this run (you can't fetch: no credentials) and holds the checkout for you
+  alone. For each separate change:
+    git -C $repo switch -c jarvis/$n-<short-name> origin/$base
+  and work there. Branch names MUST start with jarvis/$n- . Install deps first if node_modules is missing or the lockfile
+  changed (pnpm install --frozen-lockfile if there is a pnpm-lock.yaml, else npm ci); npx cannot download tools.
 - One focused branch per change. Run the repo's checks before committing (typecheck, lint, tests, build where it is
   reasonable), then COMMIT on the branch. You cannot push or open PRs (there are no GitHub credentials in your
   environment): when you finish, Jarvis pushes every jarvis/$n-* branch that has commits and opens a PR into $base.
-  Never merge, never deploy, never commit to main or $base. Leave the worktree in place; Jarvis removes it after publishing.
-- For each branch, write the PR description to ~/.local/share/jarvis/worktrees/<worktree name>.pr.md : the first line is
+  Never merge, never deploy, never commit to main or $base. Commit everything before you switch to the next branch;
+  when you finish, Jarvis puts the checkout back on its own branch and deletes .next.
+- For each branch, write the PR description to $A/pr/$n-<short-name>.pr.md : the first line is
   the PR title, then what was wrong (with evidence), what changed, how it was checked, and a "Tested in the browser"
   section if you used the browser.
 - Browser: a real Chromium is available through the browser tools (mcp__browser__*). Use it to check pages you change
-  (start the app in your worktree on a free port, e.g. npm run dev -- -p 32xx, in the background, and stop it afterwards)
+  (start the app in the checkout on a free port, e.g. npm run dev -- -p 32xx, in the background, and stop it afterwards)
   and to look at the live site. Screenshots go under ~/.local/share/jarvis/browser/.
 - Database: production is READ-ONLY for you. psql "\$JARVIS_DB_RO_URL" connects as a read-only role when this product has
   one. If data really must change (backfill, delete, migration on production), do NOT try: put the exact SQL in your
@@ -120,6 +158,13 @@ run)
   exec 9>"$A/.lock"
   if [ -n "${JARVIS_AGENT_WAIT:-}" ]; then flock -w "$JARVIS_AGENT_WAIT" 9 || { echo "$title agent stayed busy" >&2; exit 75; }
   else flock -n 9 || { ~/.local/bin/jarvis-notify --source "$n" "$title agent is busy: this task is queued and starts when it finishes"; flock -w 14400 9 || { ~/.local/bin/jarvis-notify --source "$n" "$title agent: queued task gave up after 4 h"; exit 1; }; }; fi
+  # one job per checkout at a time (other agents, fixers, jarvis-do share it); its branch and uncommitted work come back after
+  if ! co_lock "$repo" "${JARVIS_AGENT_WAIT:-14400}"; then
+    [ -n "${JARVIS_AGENT_WAIT:-}" ] && { echo "$repo stayed busy with another Jarvis job" >&2; exit 75; }
+    ~/.local/bin/jarvis-notify --source "$n" "$title agent: $repo stayed busy with another Jarvis job for 4 h; task dropped"; exit 1
+  fi
+  co_save "$repo" "jarvis-$n-$STAMP-$$" || { echo "couldn't set aside the uncommitted work in $repo" >&2; exit 1; }
+  mkdir -p "$A/pr"
   JOBID=$(date +%m%d-%H%M%S)-$n; JD=~/.local/share/jarvis/jobs/$JOBID; mkdir -p "$JD"
   jq -n --arg id "$JOBID" --arg t "$title: $task" --arg c "$repo" '{id:$id, task:$t, cwd:$c, source:"agent", status:"running", started:(now|todate)}' > "$JD/job.json"
   base=$(git -C "$repo" ls-remote --heads origin dev 2>/dev/null | grep -q dev && echo dev || echo main)
@@ -131,18 +176,18 @@ $task
 
 How to work:
 - Read your notes first ($A/notes.md) and keep them updated at the end.
-- Don't touch $ME's checkout at $repo (it may have uncommitted work). Use ONE working copy per agent, reused
-  across runs and fixes (saves disk: no folder and node_modules per fix): ~/.local/share/jarvis/worktrees/$n. If it doesn't
-  exist, create it once: git -C $repo worktree add --detach ~/.local/share/jarvis/worktrees/$n origin/$base, then npm ci there.
-  For each fix, in that copy: git fetch, make sure it's clean (commit, or stash work that belongs to an earlier fix), then
-  git switch -c jarvis/$n-<short-name> origin/$base. Run npm ci only if node_modules is missing or package-lock.json changed
-  (and in server/ etc. if those have their own package.json); npx will not download missing tools, so "npx canceled due to
-  missing packages" means you need npm ci. Never create extra worktrees, and sub-agents share this copy (one at a time). There's a .env.local in $repo you can copy in.
+- NEVER create git worktrees, clones or extra copies of the repo (house rule: they fill the disk). Work in the repo's own
+  checkout at $repo. At the start, note its current branch (git -C $repo branch --show-current). If it has uncommitted
+  changes, set them aside with git stash push -u -m "jarvis-$n-$(date +%s)" and restore them at the end (git stash apply
+  of that exact entry, then drop it). For each fix: git fetch, then git switch -c jarvis/$n-<short-name> origin/$base.
+  Run npm ci only if node_modules is missing or package-lock.json changed. When you finish, switch the checkout back to the
+  branch it was on and restore any stashed work. Delete any .next build folder you created (the disk is small).
+  Sub-agents share this checkout, one at a time; never give them their own copy or worktree isolation.
 - One focused branch and PR per fix. Run the repo's checks before committing (typecheck, lint, tests; NODE_OPTIONS is set
   for a big heap). Commit, git push -u origin <branch>, then gh pr create --base $base with a clear title and a body that
   says what was wrong (with the evidence), what changed, and how it was checked. Never merge, never deploy.
-  Keep the working copy when you finish (leave it clean, on a pushed branch); don't remove it.
-- Test in a real browser before every PR: start the app in your worktree on a free port (e.g. npm run dev -- -p 32xx, run it in
+  When done, leave the checkout on the branch it started on, clean, with your branch pushed.
+- Test in a real browser before every PR: start the app in the checkout on a free port (e.g. npm run dev -- -p 32xx, run it in
   the background), then use the browser tools (mcp__browser__*) to click through the flows you changed, on desktop and on a
   phone-sized viewport (browser_resize to 390x844). Take screenshots of the result (they're saved under
   ~/.local/share/jarvis/browser/). In the PR body add a "Tested in the browser" section: what you clicked, what happened, and
@@ -162,9 +207,9 @@ $VERCEL_RULE
 EOF
   fi
   export NODE_OPTIONS=--max-old-space-size=8192
-  # Crash fix 11 Nov (SIGBUS in next-server): in a worktree without node_modules, a bare `npx next ...` downloads Next
+  # Crash fix 11 Nov (SIGBUS in next-server): in a checkout without node_modules, a bare `npx next ...` downloads Next
   # into the shared ~/.npm/_npx cache, and parallel agents re-install over the copy a running dev server has mapped.
-  # Refuse npx downloads in agent runs so `npx <tool>` only uses the worktree's own install (npm ci first).
+  # Refuse npx downloads in agent runs so `npx <tool>` only uses the checkout's own install (npm ci first).
   export npm_config_yes=false
   if [ "$HEADLESS" = 1 ]; then
     # agents can't push: a pre-push hook refuses every push made from an agent run (and they have no GitHub credentials)
@@ -173,17 +218,17 @@ EOF
     export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$HOME/.config/jarvis/git-hooks" JARVIS_AGENT_RUN=1
     cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "${JARVIS_FEATURE:-agent:$n}" -p --resume "$sess" --model "${JARVIS_AGENT_MODEL:-claude-opus-5-5}" \
       --permission-mode acceptEdits --settings ~/.config/jarvis/server/claude-settings.json \
-      --add-dir "$A" --add-dir ~/.local/share/jarvis/worktrees --add-dir ~/.local/share/jarvis/browser ${JARVIS_INPUT_DIR:+--add-dir "$JARVIS_INPUT_DIR"} \
+      --add-dir "$A" --add-dir ~/.local/share/jarvis/browser ${JARVIS_INPUT_DIR:+--add-dir "$JARVIS_INPUT_DIR"} \
       --mcp-config "$mcp" --strict-mcp-config \
       --allowedTools Read Edit Write Glob Grep ToolSearch Agent TodoWrite "Write(/$A/**)" "Edit(/$A/**)" "mcp__browser__*" \
-        "Bash(git status:*)" "Bash(git diff:*)" "Bash(git log:*)" "Bash(git show:*)" "Bash(git worktree:*)" "Bash(git checkout:*)" \
+        "Bash(git status:*)" "Bash(git diff:*)" "Bash(git log:*)" "Bash(git show:*)" "Bash(git checkout:*)" \
         "Bash(git switch:*)" "Bash(git add:*)" "Bash(git commit:*)" "Bash(git branch:*)" "Bash(git rev-parse:*)" "Bash(git stash:*)" "Bash(git restore:*)" \
         "Bash(cd:*)" "Bash(ls:*)" "Bash(cat:*)" "Bash(cp:*)" "Bash(grep:*)" "Bash(rg:*)" "Bash(find:*)" "Bash(mkdir:*)" "Bash(head:*)" "Bash(tail:*)" "Bash(wc:*)" "Bash(jq:*)" \
         "Bash(npm ci:*)" "Bash(npm install:*)" "Bash(npm run:*)" "Bash(npm audit:*)" "Bash(npm outdated:*)" "Bash(npm ls:*)" \
         "Bash(pnpm install:*)" "Bash(pnpm run:*)" "Bash(pnpm audit:*)" "Bash(pnpm outdated:*)" "Bash(pnpm exec:*)" "Bash(pnpm build:*)" "Bash(pnpm test:*)" "Bash(pnpm lint:*)" \
         "Bash(npx tsc:*)" "Bash(npx eslint:*)" "Bash(npx vitest:*)" "Bash(npx tsx:*)" "Bash(npx next build:*)" "Bash(npx next dev:*)" "Bash(node:*)" \
         "Bash(psql:*)" "Bash(lsof:*)" "Bash(sleep:*)" "Bash(kill:*)" "Bash(pkill -f next:*)" \
-      < "$P" 2>>"$A/runs/$STAMP.log")
+      < "$P" 8>&- 2>>"$A/runs/$STAMP.log")
     rc=$?
   else
   # Model: background runs (autopilot, JARVIS_QUIET=1) use Sonnet; tasks you give directly use Opus. JARVIS_AGENT_MODEL overrides.
@@ -195,7 +240,7 @@ EOF
     (cd "$repo" && timeout 900 ~/.local/bin/jarvis-claude "agent-compact:$n" -p "/compact" --resume "$sess" --model claude-sonnet-5-5 </dev/null >>"$A/compact.log" 2>&1)
   fi
   cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "agent:$n" -p --resume "$sess" --model "$MODEL" --permission-mode acceptEdits \
-    --add-dir "$A" --add-dir "$WORKDIR" --add-dir ~/.local/share/jarvis/worktrees --add-dir ~/.local/share/jarvis/browser \
+    --add-dir "$A" --add-dir "$WORKDIR" --add-dir ~/.local/share/jarvis/browser \
     --mcp-config ~/.config/jarvis/mcp-browser.json \
     --allowedTools Read Edit Write Glob Grep ToolSearch Agent "Write(/$A/**)" "Edit(/$A/**)" \
       "Bash(git:*)" "Bash(cd:*)" "Bash(ls:*)" "Bash(cat:*)" "Bash(cp:*)" "Bash(grep:*)" "Bash(rg:*)" "Bash(find:*)" "Bash(mkdir:*)" \
@@ -203,9 +248,11 @@ EOF
       "mcp__browser__*" "Bash(npm run dev:*)" "Bash(npx next dev:*)" "Bash(curl:*)" "Bash(kill:*)" "Bash(pkill -f next:*)" "Bash(lsof:*)" "Bash(sleep:*)" \
       "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh pr comment:*)" "Bash(gh pr view:*)" "Bash(gh pr list:*)" "Bash(gh pr view:*)" "Bash(vercel logs:*)" "Bash(vercel ls:*)" "Bash(vercel inspect:*)" \
       mcp__claude_ai_Supabase__execute_sql mcp__claude_ai_Supabase__list_tables mcp__claude_ai_Supabase__query_logs mcp__claude_ai_Supabase__get_advisors mcp__claude_ai_Supabase__apply_migration mcp__claude_ai_Supabase__list_migrations \
-    < "$P" 2>>"$A/runs/$STAMP.log")
+    < "$P" 8>&- 2>>"$A/runs/$STAMP.log")
   rc=$?
   fi
+  co_restore 2>>"$A/runs/$STAMP.log" || OUT+=$'\n\n'"WARNING: $(tail -1 "$A/runs/$STAMP.log")"
+  [ -n "${CO_LEFT:-}" ] && OUT+=$'\n\n'"Uncommitted changes this run left in $repo are in its git stash as \"$CO_LEFT\"."
   printf '%s\n' "$OUT" > "$A/runs/$STAMP.md"; ln -sf "$A/runs/$STAMP.md" "$JD/result.md"
   [ -n "${JARVIS_RESULT_FILE:-}" ] && { cp "$A/runs/$STAMP.md" "$JARVIS_RESULT_FILE"; echo "$rc" > "$JARVIS_RESULT_FILE.rc"; }
   spoken=$(grep -m1 '^SPOKEN:' <<<"$OUT" | sed 's/^SPOKEN: *//'); [ -n "$spoken" ] || spoken="The $title agent has finished; the report is ready."

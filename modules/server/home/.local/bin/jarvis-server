@@ -29,7 +29,7 @@ Config: ~/.config/jarvis/server.json (repos/agents), ~/.config/jarvis/kit.env (s
 ~/.local/state/jarvis/server/runs.jsonl; reports to $JARVIS_REPORTS_DIR. --dry-run (or JARVIS_SERVER_DRYRUN=1) builds
 inputs and prompts but calls no Claude, pushes nothing and opens nothing.
 """
-import base64, concurrent.futures as cf, datetime as dt, fcntl, hashlib, json, os, re, shutil, stat, subprocess, sys, time
+import base64, concurrent.futures as cf, contextlib, datetime as dt, fcntl, hashlib, json, os, re, shutil, stat, subprocess, sys, time
 import threading, urllib.error, urllib.parse, urllib.request
 
 H = os.path.expanduser("~")
@@ -39,10 +39,9 @@ STATE = f"{H}/.local/state/jarvis"
 SST = f"{STATE}/server"
 DATA = f"{H}/.local/share/jarvis/server"
 AGROOT = f"{H}/.local/share/jarvis/agents"
-WTROOT = f"{H}/.local/share/jarvis/worktrees"
 HOOKS = f"{CONF}/git-hooks"
 ASKPASS = f"{H}/.local/libexec/jarvis/git-askpass"
-for d in (SST, DATA, WTROOT):
+for d in (SST, DATA):
     os.makedirs(d, exist_ok=True)
 
 
@@ -232,6 +231,46 @@ def sync_repo(a):
     return "fetched" if r.returncode == 0 else f"fetch failed: {r.stderr.strip()[:200]}"
 
 
+@contextlib.contextmanager
+def checkout(a, ref, wait=5400):
+    """Use the repo's own checkout at `ref` (detached). Rule since 22 Nov 2026: never git worktrees, clones or extra
+    copies (they fill the disk). Holds the checkout lock jarvis-agent and the other jobs use (one job at a time), sets
+    aside its branch and any uncommitted work, and afterwards puts both back and deletes .next. Raises RuntimeError
+    if the checkout stays busy for `wait` seconds or git refuses."""
+    path = a["path"]
+    lock = open(f"{path}/.git/jarvis-checkout.lock", "a")
+    end = time.time() + wait
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB); break
+        except BlockingIOError:
+            if time.time() > end:
+                lock.close(); raise RuntimeError(f"{path} stayed busy with another Jarvis job")
+            time.sleep(15)
+    prev = git(path, "branch", "--show-current").stdout.strip() or git(path, "rev-parse", "HEAD").stdout.strip()
+    tag = ""
+    if git(path, "status", "--porcelain").stdout.strip():
+        tag = f"jarvis-server-{os.getpid()}-{int(time.time())}"
+        if git(path, "-c", "user.name=Jarvis", "-c", "user.email=jarvis@localhost", "stash", "push", "-q", "-u", "-m", tag).returncode != 0:
+            lock.close(); raise RuntimeError(f"{path} has uncommitted changes that couldn't be set aside")
+    try:
+        r = git(path, "switch", "-q", "--detach", ref)
+        if r.returncode != 0:
+            raise RuntimeError(f"checkout of {ref} failed: {r.stderr.strip()[:200]}")
+        yield path
+    finally:
+        git(path, "reset", "-q", "--hard"); git(path, "clean", "-qfd")   # only what this job made: the rest was stashed
+        shutil.rmtree(f"{path}/.next", ignore_errors=True)
+        if git(path, "switch", "-q", prev).returncode != 0:
+            git(path, "switch", "-q", "--detach", prev)
+        if tag:
+            for line in git(path, "stash", "list", "--format=%gd\t%gs").stdout.splitlines():
+                ref_, _, subj = line.partition("\t")
+                if subj.split(": ", 1)[-1] == tag:
+                    git(path, "stash", "pop", "-q", ref_); break
+        lock.close()
+
+
 def register_agents(cfg):
     """agents.json (what jarvis-agent reads) follows server.json; existing session ids are kept."""
     path = f"{CONF}/agents.json"
@@ -259,30 +298,29 @@ def _publish(a, kind):
         return out
     pub = load_json(f"{SST}/published.json", {})
     refs = git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/jarvis/").stdout.split()   # (patterns match whole path parts)
-    wts = {}
-    for blk in git(repo, "worktree", "list", "--porcelain").stdout.split("\n\n"):
-        m = re.search(r"^worktree (.+)$", blk, re.M); b = re.search(r"^branch refs/heads/(.+)$", blk, re.M)
-        if m and b:
-            wts[b.group(1)] = m.group(1)
+    # agents work in the repo's own checkout (no worktrees); jarvis-agent stashes what a run left uncommitted as
+    # "On <branch>: jarvis-...-leftover", and the checkout is back on its own branch by now
+    leftovers = {l.split(": ", 1)[0][3:] for l in git(repo, "stash", "list", "--format=%gs").stdout.splitlines()
+                 if l.startswith("On ") and l.endswith("-leftover")}
+    current = git(repo, "branch", "--show-current").stdout.strip()
     for br in refs:
         if not re.fullmatch(rf"jarvis/{re.escape(a['name'])}-[A-Za-z0-9._/-]+", br):
             continue
-        wt = wts.get(br)
-        if wt and git(wt, "status", "--porcelain").stdout.strip():
+        if br in leftovers or (br == current and git(repo, "status", "--porcelain").stdout.strip()):
             out.append({"branch": br, "state": "uncommitted changes left (not published)"}); continue
+        if br == current:
+            out.append({"branch": br, "state": "still checked out (not published)"}); continue
         ahead = int((git(repo, "rev-list", "--count", f"origin/{base}..{br}").stdout or "0").strip() or 0)
         sha = git(repo, "rev-parse", br).stdout.strip()
         if ahead == 0:
             if not DRY:
-                if wt:
-                    git(repo, "worktree", "remove", "--force", wt)
                 git(repo, "branch", "-D", br)
             out.append({"branch": br, "state": "no commits (removed)"}); continue
         if pub.get(br, {}).get("sha") == sha:
             out.append({"branch": br, "state": "already published", "pr": pub[br].get("pr")}); continue
-        prfile = f"{wt}.pr.md" if wt else ""
+        prfile = f"{AGROOT}/{a['name']}/pr/{br[len('jarvis/'):].replace('/', '-')}.pr.md"
         title, body = "", ""
-        if prfile and os.path.exists(prfile):
+        if os.path.exists(prfile):
             lines = open(prfile, encoding="utf-8").read().strip().splitlines()
             title, body = (lines[0].lstrip("# ").strip() if lines else ""), "\n".join(lines[1:]).strip()
         if not title:
@@ -304,10 +342,8 @@ def _publish(a, kind):
             audit("pr-create", f"{a['slug']} {br} → {base}: {pr or 'failed ' + r.stderr.strip()[:200]}")
         if pr:
             pub[br] = {"sha": sha, "pr": pr, "at": TODAY, "agent": a["name"], "kind": kind, "base": base}
-            if wt:
-                git(repo, "worktree", "remove", "--force", wt)
-                if os.path.exists(prfile):
-                    os.replace(prfile, f"{AGROOT}/{a['name']}/runs/{os.path.basename(prfile)}") if os.path.isdir(f"{AGROOT}/{a['name']}/runs") else os.remove(prfile)
+            if os.path.exists(prfile):
+                os.replace(prfile, f"{AGROOT}/{a['name']}/runs/{os.path.basename(prfile)}") if os.path.isdir(f"{AGROOT}/{a['name']}/runs") else os.remove(prfile)
             git(repo, "branch", "-D", br)
             out.append({"branch": br, "state": "PR opened" if not existing else "PR updated", "pr": pr, "title": title})
         else:
@@ -647,7 +683,7 @@ def job_scripts(a):
     DATA/scripts/; state to SST/scripts.json.
     Hand-off: a script that finds work for its agent (e.g. new data to commit) writes it to the file named by env
     JARVIS_HANDOFF; after a successful run that text is queued for the agent (kind "script", once per script per day),
-    and the agent's queue job does it — with its worktree, checks and PR for review.
+    and the agent's queue job does it — on its own branch, with checks and a PR for review.
     """
     scripts = a.get("scripts") or []
     if not scripts:
@@ -721,13 +757,15 @@ def handoff_path(a, s):
 def run_script(a, s, env):
     """Check out s['branch'] fresh, install, run s['run'] with `env` added to a clean environment. Returns (rc, last line)."""
     name = re.sub(r"[^A-Za-z0-9_.-]", "-", s.get("name") or "script")
-    wt = f"{WTROOT}/{a['name']}-script-{name}"
     sync_repo(a)
-    git(a["path"], "worktree", "remove", "--force", wt)
-    shutil.rmtree(wt, ignore_errors=True)
-    r = git(a["path"], "worktree", "add", "-q", "--detach", "--force", wt, f"origin/{s.get('branch', 'main')}")
-    if r.returncode != 0:
-        return 2, f"checkout failed: {r.stderr.strip()[:200]}"
+    try:
+        with checkout(a, f"origin/{s.get('branch', 'main')}") as wt:
+            return _run_script(a, s, env, name, wt)
+    except RuntimeError as e:
+        return 2, str(e)[:200]
+
+
+def _run_script(a, s, env, name, wt):
     os.makedirs(f"{DATA}/scripts", exist_ok=True)
     log = f"{DATA}/scripts/{a['name']}-{name}-{time.strftime('%F-%H%M')}.log"
     hp = handoff_path(a, s)
@@ -751,9 +789,6 @@ def run_script(a, s, env):
             rc = rr.returncode
     except subprocess.TimeoutExpired:
         rc = 124
-    finally:
-        git(a["path"], "worktree", "remove", "--force", wt)
-        shutil.rmtree(wt, ignore_errors=True)
     try:
         lines = [x.strip() for x in open(log, encoding="utf-8", errors="replace") if x.strip()]
     except OSError:
@@ -992,21 +1027,20 @@ def automerge_eval(a, br, info, cfg):
 
 
 def verify_checks(a, br):
-    """Run the repo's own checks (server.json "checks") on the PR branch in a throwaway worktree. All must pass."""
+    """Run the repo's own checks (server.json "checks") on the PR branch, in the repo's checkout. All must pass."""
     checks = a.get("checks", [])
     if not checks:
         return False, "no checks configured for this repo (server.json \"checks\"), so nothing can merge itself"
-    wt = f"{WTROOT}/verify-{a['name']}-{int(time.time())}"
-    git(a["path"], "worktree", "add", "-q", "--detach", wt, br)
     try:
-        env = clean_env({"CI": "1"})
-        for c in checks:
-            r = subprocess.run(c, shell=True, cwd=wt, env=env, capture_output=True, text=True, timeout=3600)
-            if r.returncode != 0:
-                return False, f"`{c}` failed: {(r.stdout + r.stderr).strip()[-300:]}"
-        return True, f"{len(checks)} check(s) passed"
-    finally:
-        git(a["path"], "worktree", "remove", "--force", wt)
+        with checkout(a, br) as wt:
+            env = clean_env({"CI": "1"})
+            for c in checks:
+                r = subprocess.run(c, shell=True, cwd=wt, env=env, capture_output=True, text=True, timeout=3600)
+                if r.returncode != 0:
+                    return False, f"`{c}` failed: {(r.stdout + r.stderr).strip()[-300:]}"
+            return True, f"{len(checks)} check(s) passed"
+    except RuntimeError as e:
+        return False, str(e)[:300]
 
 
 def job_automerge(a):

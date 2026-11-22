@@ -25,7 +25,7 @@ The safety switches:
 | Turn camera and mic listening off | `SUPER + SHIFT + P` |
 | Remove the whole kit | `jarvis-kit uninstall` (restores every file it replaced) |
 
-Agents work in their own copies of a repo (git worktrees) and open pull requests into `dev`. They never merge or deploy. A person always does that.
+Agents work in the repo's own checkout on a fresh branch (never extra copies or git worktrees: they fill the disk), put the checkout back as they found it, and open pull requests into `dev`. They never merge or deploy. A person always does that.
 
 ## 2. Mac → Omarchy cheat sheet
 
@@ -99,7 +99,7 @@ This is the main reason to have Jarvis. The idea is one long-lived Claude agent 
    ```sh
    jarvis-agent run pdm "Fix the broken price filter on /search; open a PR into dev"
    ```
-   It runs in the background, in its own worktree. When it's done, Jarvis speaks a one-line summary and posts a notification that opens the full report.
+   It runs in the background, on its own branch in the repo's checkout. When it's done, Jarvis speaks a one-line summary and posts a notification that opens the full report.
 3. **Watch and steer.**
 
    | Command | What it does |
@@ -107,7 +107,7 @@ This is the main reason to have Jarvis. The idea is one long-lived Claude agent 
    | `jarvis-jobs` | lists jobs |
    | `jarvis-agent open pdm` | opens the agent's session so you can talk to it directly |
    | `jarvis-agent list` | shows every agent |
-4. **Small one-off jobs.** `jarvis-do "<task>"` gives a background Claude its own worktree for a single task. It never pushes.
+4. **Small one-off jobs.** `jarvis-do "<task>"` gives a background Claude its own branch in the repo's checkout for a single task. It never pushes.
 5. **A backlog.** Write tasks under `## <product>` headings in a markdown file, map the headings to agents in `backlog.json`, and `jarvis-backlog` hands them out. `jarvis-autopilot` does that every 10 minutes if you switch it on. It's off by default.
 6. **Daily-report fixer.** This reads a product's daily error report and fixes what it can. Leave it **off** on your laptop: Alex runs it, and it moves to the team server next.
 
