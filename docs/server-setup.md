@@ -234,7 +234,7 @@ The next hardening step is a second Unix user for agent runs (agents can't read 
 `~/.config/jarvis/server/automerge.json`. With `"enabled": true` and a category enabled, a Jarvis PR merges itself into
 `dev` only if: it came from a job of that category's kinds; every file matches the category's `paths` and none matches
 `never_paths` (env files, SQL, migrations, lockfiles, CI, auth, API routes, payments); it's within `max_files`/`max_lines`;
-every GitHub check is green; the repo's own `checks` pass again on the server in a fresh worktree; and the reviewer hook
+every GitHub check is green; the repo's own `checks` pass again on the server in the repo's checkout (locked, put back afterwards); and the reviewer hook
 (if on) approves. `main` (and `master`, `production`) are refused in code whatever the file says.
 
 Suggested safe categories once you trust it (all shipped disabled): **seo-meta** (titles, descriptions,
@@ -280,7 +280,7 @@ Run it by hand: `jarvis-server job scripts pdm` (`--dry-run` shows what's due).
 
 A script that finds work for its agent writes it to the file named by `$JARVIS_HANDOFF` (e.g. PDM's `pdm-docs`: "SNIT
 changed for these towns: open a data PR"). After a successful run, that text is queued for the agent (kind `script`,
-at most once per script per day), and the agent's `queue` job does it with its usual worktree, checks and PR for
+at most once per script per day), and the agent's `queue` job does it on its own branch, with checks and a PR for
 review. The script job itself never pushes.
 
 ## Optional inputs

@@ -19,7 +19,7 @@ your logged-in CLI) and reports Ready / Error / Blocked. On Error or Blocked: a 
 Never reverts. While `jarvis-ctl pause` is on, nothing merges (deploys are still watched).
 Log: ~/.local/state/jarvis/release.log, and every action in the audit log (jarvis-log).
 """
-import fcntl, json, os, subprocess, sys, tempfile, time
+import fcntl, json, os, shutil, subprocess, sys, time
 
 H = os.path.expanduser("~")
 BIN = f"{H}/.local/bin"
@@ -154,7 +154,9 @@ def why_not(c, r, repo, p):
 
 
 def local_check(r, p):
-    """The repo's own check command, in a throwaway worktree of the PR head. (ok, note)"""
+    """The repo's own check command, run in the clone at `path` itself on the PR head (no worktrees: they fill the disk).
+    Takes the checkout lock other Jarvis jobs use (busy → the PR waits for the next round), sets aside the clone's branch
+    and uncommitted work, and puts both back afterwards (and deletes .next). (ok, note)"""
     cmd, path = r.get("check"), os.path.expanduser(r.get("path") or "")
     if not cmd:
         return True, ""
@@ -165,16 +167,35 @@ def local_check(r, p):
     f = run("git", "-C", path, "fetch", "-q", "origin", p["headRefName"], timeout=300)
     if f.returncode != 0:
         return False, "git fetch failed: " + f.stderr.strip()[:200]
-    wt = tempfile.mkdtemp(prefix="jarvis-release-")
-    os.rmdir(wt)
-    a = run("git", "-C", path, "worktree", "add", "-q", "--detach", wt, p["headRefOid"], timeout=120)
-    if a.returncode != 0:
-        return False, "worktree failed: " + a.stderr.strip()[:200]
+    gd = run("git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip() or f"{path}/.git"
+    lock = open(f"{gd}/jarvis-checkout.lock", "a")
     try:
-        x = run("bash", "-c", cmd, cwd=wt, timeout=3600)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (BlockingIOError, OSError):
+        lock.close(); return False, f"{path} is busy with another Jarvis job (next round)"
+    prev = run("git", "-C", path, "branch", "--show-current").stdout.strip() or run("git", "-C", path, "rev-parse", "HEAD").stdout.strip()
+    tag = ""
+    if run("git", "-C", path, "status", "--porcelain").stdout.strip():
+        tag = f"jarvis-release-{os.getpid()}-{int(time.time())}"
+        if run("git", "-C", path, "-c", "user.name=Jarvis", "-c", "user.email=jarvis@localhost", "stash", "push", "-q", "-u", "-m", tag).returncode != 0:
+            lock.close(); return False, f"couldn't set aside the uncommitted work in {path} (next round)"
+    try:
+        a = run("git", "-C", path, "switch", "-q", "--detach", p["headRefOid"], timeout=120)
+        if a.returncode != 0:
+            return False, "checkout failed: " + a.stderr.strip()[:200]
+        x = run("bash", "-c", cmd, cwd=path, timeout=3600)
         return x.returncode == 0, f"`{cmd}` " + ("passed" if x.returncode == 0 else "failed: " + (x.stdout + x.stderr).strip()[-300:])
     finally:
-        run("git", "-C", path, "worktree", "remove", "--force", wt, timeout=120)
+        run("git", "-C", path, "reset", "-q", "--hard"); run("git", "-C", path, "clean", "-qfd")   # only what the check made
+        shutil.rmtree(f"{path}/.next", ignore_errors=True)
+        if run("git", "-C", path, "switch", "-q", prev).returncode != 0:
+            run("git", "-C", path, "switch", "-q", "--detach", prev)
+        if tag:
+            for line in run("git", "-C", path, "stash", "list", "--format=%gd\t%gs").stdout.splitlines():
+                ref, _, subj = line.partition("\t")
+                if subj.split(": ", 1)[-1] == tag:
+                    run("git", "-C", path, "stash", "pop", "-q", ref); break
+        lock.close()
 
 
 # ----------------------------------------------------------------------------------------------------- Vercel watch

@@ -13,6 +13,8 @@
       "Edit(~/.local/libexec/**)",
       "Edit(~/.ssh/**)",
       "Bash(git push:*)",
+      "Bash(git worktree add:*)",
+      "Bash(git clone:*)",
       "Bash(git remote:*)",
       "Bash(git config:*)",
       "Bash(git -c:*)",

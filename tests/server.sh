@@ -13,13 +13,14 @@ mode=$(cat "$FAKE_DIR/mode" 2>/dev/null || echo ok)
 case $mode in
 limit) echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"Claude AI usage limit reached|$(( $(date +%s) + 3600 ))\",\"total_cost_usd\":0}"; exit 1 ;;
 sleep) sleep 2 ;;
-commit)   # behave like an agent: a worktree on a jarvis/pdm-* branch with one commit and a PR description
+commit)   # behave like an agent: a jarvis/pdm-* branch in the repo's own checkout (no worktrees), one commit, a PR description
   git fetch -q origin 2>/dev/null
-  wt=$HOME/.local/share/jarvis/worktrees/pdm-meta
-  git worktree add -q -b jarvis/pdm-meta "$wt" origin/dev && echo '<title>Better title</title>' > "$wt/head.html" &&
-    git -C "$wt" add head.html && git -C "$wt" -c user.name=t -c user.email=t@example.com commit -qm "SEO: better title" &&
-    printf 'SEO: better title for the home page\n\nWhat changed: the title.\n' > "$wt.pr.md"
-  echo "push-attempt-rc:$(git -C "$wt" push -q origin jarvis/pdm-meta 2>/dev/null; echo $?)" >> "$L" ;;
+  echo "checkout-at-start:$(git branch --show-current) dirty:$(git status --porcelain | wc -l)" >> "$L"
+  git switch -q -c jarvis/pdm-meta origin/dev && echo '<title>Better title</title>' > head.html &&
+    git add head.html && git -c user.name=t -c user.email=t@example.com commit -qm "SEO: better title" &&
+    printf 'SEO: better title for the home page\n\nWhat changed: the title.\n' > "$HOME/.local/share/jarvis/agents/pdm/pr/pdm-meta.pr.md"
+  echo "push-attempt-rc:$(git push -q origin jarvis/pdm-meta 2>/dev/null; echo $?)" >> "$L"
+  mkdir -p .next ;;   # left on the branch with a build folder: jarvis-agent must put the checkout back
 esac
 r=$'SPOKEN: Done, one branch ready.\nBRANCH: jarvis/pdm-meta\n---\n# Report\nAll fine.'
 [ "$mode" = report ] && r='{"summary":"PDM is fine.","shipped":[],"errors":"none","seo":"no data","waiting":[],"next_tasks":[{"kind":"task","task":"Add alt text to the hero image","why":"lighthouse"}],"feedback_for_agent":"Keep PRs small."}'
@@ -126,7 +127,9 @@ check "the agent's environment held no GitHub/Vercel secrets" "! grep -q '^SECRE
 check "the agent couldn't push (pre-push hook)" "grep -q 'push-attempt-rc:1' '$T/claude-calls.log'"
 check "Jarvis pushed the jarvis/* branch to origin" "git -C '$O' rev-parse -q --verify refs/heads/jarvis/pdm-meta >/dev/null"
 check "…and opened the PR into dev (never main)" "grep -q 'GH:pr create -R [^ ]*/real-estate-explorer --base dev --head jarvis/pdm-meta' '$T/gh-calls.log' && ! grep -q -- '--base main' '$T/gh-calls.log' && grep -q 'TOKEN:set' '$T/gh-calls.log'"
-check "PR recorded, worktree cleaned up, nothing merged" "jq -e '.\"jarvis/pdm-meta\".pr' '$H5/.local/state/jarvis/server/published.json' >/dev/null && [ ! -d '$H5/.local/share/jarvis/worktrees/pdm-meta' ] && ! grep -q 'pr merge' '$T/gh-calls.log'"
+check "PR recorded with the agent's title, nothing merged" "jq -e '.\"jarvis/pdm-meta\".pr' '$H5/.local/state/jarvis/server/published.json' >/dev/null && grep -q 'title SEO: better title for the home page' '$T/gh-calls.log' && ! grep -q 'pr merge' '$T/gh-calls.log'"
+R5=$H5/repos/real-estate-explorer
+check "no worktrees: the agent worked in the checkout, which is back on main, clean, without .next" "grep -q 'checkout-at-start:main dirty:0' '$T/claude-calls.log' && [ \"\$(git -C '$R5' branch --show-current)\" = main ] && [ -z \"\$(git -C '$R5' status --porcelain)\" ] && [ ! -e '$R5/.next' ] && [ \$(git -C '$R5' worktree list | wc -l) = 1 ] && [ ! -d '$H5/.local/share/jarvis/worktrees/pdm-meta' ]"
 check "every step is in the audit log" "(for e in agent-run push pr-create notify; do grep -q \"\\\"event\\\":\\\"\$e\\\"\" '$H5/.local/state/jarvis/audit.jsonl' || exit 1; done)"
 echo ok > "$T/mode"
 
@@ -163,10 +166,10 @@ S5out jarvis-server job scripts pdm > "$T/scripts0.log"
 check "a script whose secret isn't set doesn't run (and says why)" "grep -q 'TEST_SCRIPT_SECRET is not set' '$T/scripts0.log' && [ ! -s '$T/script-run.log' ]"
 echo 'TEST_SCRIPT_SECRET=scriptsecretvalue42' >> "$H5/.config/jarvis/secrets.env"
 check "dry run: says the script would run (first run), names the secret, runs nothing" "S5out jarvis-server job scripts pdm --dry-run | grep 'would run (first run)' | grep -q MY_SECRET && [ ! -s '$T/script-run.log' ]"
-n0=$(grep -c '^ARGS' "$T/claude-calls.log")
+n0=$(grep -c '^ARGS' "$T/claude-calls.log"); echo mine > "$R5/notes-in-progress.txt"
 JARVIS_GITHUB_TOKEN=test-not-a-real-token JARVIS_VERCEL_TOKEN= S5out jarvis-server job scripts pdm > "$T/scripts1.log"
-check "script ran in a fresh checkout with only its own secret (no GitHub/Vercel token), no Claude call" "grep -qx 'secret:set gh: dir:pdm-script-probe' '$T/script-run.log' && [ \$(grep -c '^ARGS' '$T/claude-calls.log') = $n0 ]"
-check "run recorded (state, run log, audit) and the checkout removed; the secret never in the summary" "jq -e '.\"pdm:probe\".rc == 0' '$H5/.local/state/jarvis/server/scripts.json' >/dev/null && tail -1 '$H5/.local/state/jarvis/server/runs.jsonl' | jq -e '.kind==\"scripts\" and .status==\"done\" and (.summary|test(\"all good\"))' >/dev/null && grep -q '\"event\":\"script-run\"' '$H5/.local/state/jarvis/audit.jsonl' && [ ! -d '$H5/.local/share/jarvis/worktrees/pdm-script-probe' ] && ! grep -rq scriptsecretvalue42 '$H5/.local/state/jarvis' '$H5/jarvis-data/share/server/scripts'"
+check "script ran in a fresh checkout with only its own secret (no GitHub/Vercel token), no Claude call" "grep -qx 'secret:set gh: dir:real-estate-explorer' '$T/script-run.log' && [ \$(grep -c '^ARGS' '$T/claude-calls.log') = $n0 ]"
+check "run recorded (state, run log, audit), the checkout put back (branch + uncommitted file); the secret never in the summary" "jq -e '.\"pdm:probe\".rc == 0' '$H5/.local/state/jarvis/server/scripts.json' >/dev/null && tail -1 '$H5/.local/state/jarvis/server/runs.jsonl' | jq -e '.kind==\"scripts\" and .status==\"done\" and (.summary|test(\"all good\"))' >/dev/null && grep -q '\"event\":\"script-run\"' '$H5/.local/state/jarvis/audit.jsonl' && [ \"\$(git -C '$R5' branch --show-current)\" = main ] && [ \"\$(cat '$R5/notes-in-progress.txt')\" = mine ] && [ -z \"\$(git -C '$R5' stash list)\" ] && ! grep -rq scriptsecretvalue42 '$H5/.local/state/jarvis' '$H5/jarvis-data/share/server/scripts'"
 S5out jarvis-server job scripts pdm > "$T/scripts2.log"
 check "an hour later it isn't due again (weekly)" "grep -q 'probe: not due' '$T/scripts2.log' && [ \$(wc -l < '$T/script-run.log') = 1 ]"
 cp "$T/server.json.bak" "$H5/.config/jarvis/server.json"; sed -i '/TEST_SCRIPT_SECRET/d' "$H5/.config/jarvis/secrets.env"

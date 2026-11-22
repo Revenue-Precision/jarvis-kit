@@ -12,7 +12,8 @@ Checks (proactive: Jarvis writes to you before you message it):
                       pricing / paywall / checkout / funnel merges get metric re-checks 2 and 7 days later
   Agents: while any run, a roll-up line every 2 h ("shop 40m, site 1h10").
   Laptop: disk >= 85% → safe cleanup (npm cache, crash dumps, unused tool versions, old journals, pacman cache) + a spoken line.
-  Worktrees: clean jarvis worktrees whose commits are all pushed and whose agent isn't running → removed.
+  Worktrees: none should exist (since 22 Nov 2026 every job works in the repo's own checkout). Leftover jarvis worktrees
+             that are clean, fully pushed and not in use → removed; any other → a warning line. Never creates one.
 Lines go through jarvis-tell (deduped, notification + island; spoken only for disk and decisions).
 """
 import json, os, re, shutil, subprocess, sys, time, fcntl
@@ -104,8 +105,9 @@ for repo, agent in REPOS.items():
         short = f"{repo.split('/')[1]} #{p['number']}"
         if p.get("mergeable") == "CONFLICTING" and st["conflictTold"].get(k) != p["headRefOid"]:
             ok = dispatch(agent, f"Your PR {p['url']} ({p['title']}) has merge conflicts with its base. Fix them: fetch, "
-                          f"check out {p['headRefName']} in a worktree, merge the base in (don't rebase or force-push), resolve keeping both "
-                          f"sides' intent, run the checks, push to the same branch, remove the worktree. Report what conflicted.")
+                          f"switch the repo's own checkout to {p['headRefName']} (never a git worktree or clone), merge the base in (don't rebase "
+                          f"or force-push), resolve keeping both sides' intent, run the checks, push to the same branch, then switch the "
+                          f"checkout back to the branch it was on. Report what conflicted.")
             if ok:
                 st["conflictTold"][k] = p["headRefOid"]
                 tell(f"conflict:{k}:{p['headRefOid'][:8]}", f"{short} has conflicts; the {agent} agent is fixing them.")
@@ -204,21 +206,37 @@ if pct >= DISK_PCT:
     tell("disk:high", f"Disk was {pct}% full. I cleared caches and crash dumps ({freed:.1f} GB); {free:.0f} GB free now."
          + (" Still tight: big folders need your call." if free < 12 else ""), "--speak", "--ttl", "6")
 
-# ---------- leftover worktrees ----------
+# ---------- leftover worktrees (jobs never create them any more: they fill the disk) ----------
+def in_use(p):
+    for pid in os.listdir("/proc"):
+        if pid.isdigit():
+            try:
+                c = os.readlink(f"/proc/{pid}/cwd")
+            except OSError:
+                continue
+            if c == p or c.startswith(p + "/"):
+                return True
+    return False
+
+
 for name in os.listdir(WT) if os.path.isdir(WT) else []:
     p = f"{WT}/{name}"
     if not os.path.exists(f"{p}/.git") or now - os.path.getmtime(p) < 2 * 3600:
         continue
     agent = name.split("-")[0]
-    if os.path.isdir(f"{H}/.local/share/jarvis/agents/{agent}") and busy(agent):
+    if (os.path.isdir(f"{H}/.local/share/jarvis/agents/{agent}") and busy(agent)) or in_use(p):
         continue
-    if sh("git", "-C", p, "status", "--porcelain").strip():
-        continue
-    if sh("git", "-C", p, "rev-list", "HEAD", "--not", "--remotes").strip():
+    why = ("has uncommitted changes" if sh("git", "-C", p, "status", "--porcelain").strip()
+           else "has commits that aren't pushed" if sh("git", "-C", p, "rev-list", "HEAD", "--not", "--remotes").strip() else "")
+    if why:
+        tell(f"worktree:{p}", f"Leftover git worktree {p} {why}, so I left it. Worktrees aren't used any more: "
+             "save what matters, then git worktree remove it.")
         continue
     if DRY:
         print("REMOVE worktree", p); continue
     sh("git", "-C", p, "worktree", "remove", p)
+    if os.path.exists(p):
+        tell(f"worktree:{p}", f"Couldn't remove the leftover git worktree {p}; please remove it (git worktree remove).")
 
 if not DRY:
     json.dump(st, open(ST, "w"), indent=1)

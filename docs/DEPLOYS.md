@@ -47,8 +47,8 @@ the project table below), it looks at open PRs into the production branch and me
 - its author is a collaborator on the repo, so it's someone on the team;
 - GitHub says it's `MERGEABLE`, with no conflicts;
 - it isn't labelled `hold`, `do-not-merge` or `wip`;
-- the repo's `check` command passes, if one is set in release.json (optional; it runs in a throwaway worktree of
-  `path`). No GitHub checks gate it, because Actions is broken on billing.
+- the repo's `check` command passes, if one is set in release.json (optional; it runs in the clone at `path` itself, on
+  the PR head, and the clone's branch and uncommitted work are put back afterwards; busy or dirty-and-unstashable → next round). No GitHub checks gate it, because Actions is broken on billing.
 
 It merges with `gh pr merge --merge --match-head-commit <sha>`, so nothing pushed after it checked gets in. It never
 squashes or rebases, never pushes to `main`, and never deletes the `dev` branch. It then watches Vercel for the
