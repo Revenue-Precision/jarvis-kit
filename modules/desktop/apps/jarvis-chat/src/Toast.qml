@@ -1,10 +1,13 @@
 import QtQuick
 import QtQuick.Layouts
 
-// Says what went wrong, at the bottom of the window, for a few seconds.
+// Says what went wrong (or, with good, that something worked), at the bottom
+// of the window, for a few seconds.
 Rectangle {
     id: root
-    function show(message) {
+    property bool good: false
+    function show(message, ok) {
+        good = !!ok
         label.text = message
         opacity = 1
         timer.restart()
@@ -17,7 +20,7 @@ Rectangle {
     height: row.implicitHeight + 20
     radius: theme.radius
     color: theme.surface
-    border.color: Qt.alpha(theme.danger, 0.6)
+    border.color: Qt.alpha(good ? theme.accent : theme.danger, 0.6)
     opacity: 0
     visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: 180 } }
@@ -27,7 +30,7 @@ Rectangle {
         anchors.centerIn: parent
         width: parent.width - 32
         spacing: 10
-        IconGlyph { name: "alert"; color: theme.danger; size: 16 }
+        IconGlyph { name: root.good ? "check" : "alert"; color: root.good ? theme.accent : theme.danger; size: 16 }
         Text {
             id: label
             Layout.fillWidth: true

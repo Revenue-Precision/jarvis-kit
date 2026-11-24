@@ -11,6 +11,7 @@
 #include <cstdio>
 
 #include "backend.h"
+#include "connections.h"
 #include "kit.h"
 #include "theme.h"
 #include "translator.h"
@@ -30,7 +31,7 @@ int main(int argc, char *argv[]) {
     for (int i = 1; i < argc; ++i) {
         const QByteArray arg(argv[i]);
         if (arg == "--version") {
-            std::puts("jarvis-chat 0.3.0");
+            std::puts("jarvis-chat 0.4.0");
             return 0;
         }
         if (arg == "--help" || arg == "-h") {
@@ -47,7 +48,7 @@ int main(int argc, char *argv[]) {
     Application app(argc, argv);
     app.setApplicationName("jarvis-chat");
     app.setApplicationDisplayName("Jarvis");
-    app.setApplicationVersion("0.3.0");
+    app.setApplicationVersion("0.4.0");
 
     // Matches the window to jarvis-chat.desktop, so the compositor (Wayland
     // app_id) and the launcher pick up the installed icon.
@@ -65,6 +66,7 @@ int main(int argc, char *argv[]) {
     Picker picker;
     Backend backend(BackendPaths::defaults(), &picker);
     Kit kit;
+    Connections connections;
     backend.setSpeechLanguage(translator.language());
     QObject::connect(&translator, &Translator::changed, &backend,
                      [&] { backend.setSpeechLanguage(translator.language()); });
@@ -75,6 +77,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("kit", &kit);
+    engine.rootContext()->setContextProperty("connections", &connections);
     // Shortcut labels: Qt maps Ctrl to Command on a Mac, so say so.
 #ifdef Q_OS_MACOS
     engine.rootContext()->setContextProperty("mod", QStringLiteral("⌘"));

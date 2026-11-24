@@ -22,6 +22,8 @@
         <file alias="Card.qml">Card.qml</file>
         <file alias="CommandsView.qml">CommandsView.qml</file>
         <file alias="ControlsView.qml">ControlsView.qml</file>
+        <file alias="ConnectionsView.qml">ConnectionsView.qml</file>
+        <file alias="GuideView.qml">GuideView.qml</file>
         <file alias="KitPage.qml">KitPage.qml</file>
         <file alias="KitRail.qml">KitRail.qml</file>
         <file alias="NightView.qml">NightView.qml</file>

@@ -34,8 +34,18 @@ the panel always agree:
 | Usage | Asks, tokens, API-equivalent cost, Jarvis did, Used for, Tips (New tips), By feature; today / 7 days / all time | `jarvis-stats --json`, `jarvis-insights --json` |
 | Commands | Your slash commands and skills, and things to ask, as one-click prompts | `~/.claude/commands`, `~/.claude/skills`, the working folder's `.claude` |
 | Controls | Voice replies, wake word, hand gestures, battery saver, theme mode, animation, task nudges | `jarvis-ctl set <key> on\|off`, `jarvis-ctl motion` |
+| Connections | Whether Claude, Gmail, Google Calendar, GitHub, Vercel (CLI and connector), Supabase, the Hub and Discord alerts work, with a one-click fix each; your own MCP servers, added and removed | `claude mcp list/add/remove`, `gh auth status/login --web`, `vercel whoami/login`, `systemctl --user` (Discord), claude.ai connectors page |
+| Guide | How to use Jarvis (EN/PT): the views, things to ask (one click into the message box), agents and the terminal, connections, voice, privacy, shortcuts | the kit's START-HERE and FIRST-10-MINUTES |
 
-Without the kit (a Mac, or Omarchy without it) the rail has only Chat and Commands.
+Without the kit (a Mac, or Omarchy without it) the rail has only Chat, Commands, Connections and Guide.
+
+Connections signs in with each tool's own browser flow: GitHub shows its one-time code in the window and opens
+github.com/login/device; Vercel's sign-in opens on its own; Gmail, Calendar, Vercel and Supabase connectors open
+claude.ai's Connectors page. Checks run in the background and again when you come back to the window. The Hub asks for
+its MCP address, a token and your work email: the token goes to `~/.config/jarvis/secrets.env` (mode 600, as
+`JARVIS_HUB_TOKEN`) and to Claude Code (`claude mcp add --scope user --transport http hub …`), and is never shown again.
+Your own servers take a URL (http) or a command (stdio, split into arguments, no shell), for every chat (user scope) or
+only the chat's folder (local scope).
 
 Some things only a terminal does: Claude Code asking before a step, its built-in commands (`/model`, `/compact`),
 and long sessions you keep an eye on. The terminal button in the chat's header resumes the chat's Claude session in

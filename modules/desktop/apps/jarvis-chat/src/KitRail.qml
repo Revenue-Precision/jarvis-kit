@@ -19,8 +19,13 @@ Rectangle {
         { id: "night", icon: "moon", label: qsTr("Night"), tip: qsTr("The night list: work for Jarvis overnight"), show: kit.hasNight },
         { id: "usage", icon: "chart", label: qsTr("Usage"), tip: qsTr("What Jarvis was used for, and tips"), show: kit.available },
         { id: "commands", icon: "slash", label: qsTr("Commands"), tip: qsTr("Slash commands, skills and things to ask"), show: true },
-        { id: "controls", icon: "toggle", label: qsTr("Controls"), tip: qsTr("Voice, wake word, gestures, HUD, nudges"), show: kit.available }
+        { id: "controls", icon: "toggle", label: qsTr("Controls"), tip: qsTr("Voice, wake word, gestures, HUD, nudges"), show: kit.available },
+        { id: "connections", icon: "plug", label: qsTr("Connect"), tip: qsTr("Connections: Gmail, Calendar, GitHub, Vercel, the Hub"), show: true },
+        { id: "guide", icon: "help", label: qsTr("Guide"), tip: qsTr("How to use Jarvis"), show: true }
     ]
+    readonly property var shown: items.filter(item => item.show)
+    // Shorter entries (icons only) when the window is too short for all of them.
+    readonly property real entryHeight: Math.max(36, Math.min(54, (height - 24 - 4 * (shown.length - 1)) / shown.length))
 
     implicitWidth: 68
     color: theme.sidebar
@@ -32,14 +37,14 @@ Rectangle {
         spacing: 4
 
         Repeater {
-            model: root.items.filter(item => item.show)
+            model: root.shown
             delegate: Item {
                 id: entry
                 required property var modelData
                 readonly property bool selected: root.current === modelData.id
                 Layout.alignment: Qt.AlignHCenter
                 Layout.preferredWidth: 60
-                Layout.preferredHeight: 54
+                Layout.preferredHeight: root.entryHeight
 
                 Rectangle {
                     anchors.fill: parent
@@ -57,6 +62,7 @@ Rectangle {
                         color: entry.selected ? theme.accent : theme.foreground
                     }
                     Text {
+                        visible: root.entryHeight >= 48
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: 56
                         horizontalAlignment: Text.AlignHCenter

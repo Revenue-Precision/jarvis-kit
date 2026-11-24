@@ -89,6 +89,11 @@ ApplicationWindow {
         target: kit
         function onProblem(message) { toast.show(message) }
     }
+    Connections {
+        target: connections
+        function onProblem(message) { toast.show(message) }
+        function onDone(message) { toast.show(message, true) }
+    }
 
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
@@ -143,6 +148,8 @@ ApplicationWindow {
                                : win.view === "usage" ? usageView
                                : win.view === "commands" ? commandsView
                                : win.view === "controls" ? controlsView
+                               : win.view === "connections" ? connectionsView
+                               : win.view === "guide" ? guideView
                                : null
             }
 
@@ -232,6 +239,15 @@ ApplicationWindow {
     Component { id: usageView; UsageView {} }
     Component { id: commandsView; CommandsView { onPromptChosen: (text) => win.usePrompt(text) } }
     Component { id: controlsView; ControlsView {} }
+    Component { id: connectionsView; ConnectionsView {} }
+    Component {
+        id: guideView
+        GuideView {
+            onPromptChosen: (text) => win.usePrompt(text)
+            onViewRequested: (view) => win.showView(view)
+            onShortcutsRequested: win.helpVisible = true
+        }
+    }
 
     HelpOverlay {
         anchors.fill: parent

@@ -3,10 +3,11 @@ QT += core gui qml quick quickcontrols2
 CONFIG += c++17 release
 TARGET = jarvis-chat
 TEMPLATE = app
-VERSION = 0.3.0
+VERSION = 0.4.0
 
 HEADERS += \
     src/backend.h \
+    src/connections.h \
     src/conversationstore.h \
     src/entrymodel.h \
     src/filepicker.h \
@@ -18,6 +19,7 @@ HEADERS += \
 SOURCES += \
     src/main.cpp \
     src/backend.cpp \
+    src/connections.cpp \
     src/conversationstore.cpp \
     src/entrymodel.cpp \
     src/kit.cpp \

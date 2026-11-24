@@ -12,6 +12,7 @@
 #include "streamparser.h"
 #include "theme.h"
 #include "translator.h"
+#include "connections.h"
 
 // The fixtures are real `claude -p --output-format stream-json --verbose
 // --include-partial-messages` runs, with personal details scrubbed.
@@ -633,6 +634,137 @@ private slots:
         QVERIFY(translator.translate("Main", "Quit").isNull());
     }
 
+    // ---- Connections ----
+
+    void mcpListIsRead()
+    {
+        const QVariantList list = Connections::parseMcpList(QString::fromUtf8(
+            "Checking MCP server health…\n\n"
+            "claude.ai Gmail: https://gmailmcp.googleapis.com/mcp/v1 - ✔ Connected\n"
+            "claude.ai Notion: https://mcp.notion.com/mcp - ! Needs authentication\n"
+            "hub: https://hub.example.com/api/mcp (HTTP) - ✔ Connected\n"
+            "files: npx -y @scope/files-server - with - dashes - ✗ Failed to connect\n"));
+        QCOMPARE(list.size(), 4);
+        QCOMPARE(list[0].toMap().value("name").toString(), QString("claude.ai Gmail"));
+        QCOMPARE(list[0].toMap().value("status").toString(), QString("ok"));
+        QCOMPARE(list[1].toMap().value("status").toString(), QString("auth"));
+        QCOMPARE(list[2].toMap().value("target").toString(), QString("https://hub.example.com/api/mcp"));
+        QCOMPARE(list[3].toMap().value("status").toString(), QString("failed"));
+        QCOMPARE(list[3].toMap().value("target").toString(), QString("npx -y @scope/files-server - with - dashes"));
+    }
+
+    void signInsAreReadFromTheTools()
+    {
+        QCOMPARE(Connections::parseGhAccount("github.com\n  ✓ Logged in to github.com account octo-cat (keyring)\n"),
+                 QString("octo-cat"));
+        QCOMPARE(Connections::findCode("! One-time code (F91F-CC28) copied to clipboard\n"), QString("F91F-CC28"));
+        const QString vercel = "\x1b[90m>\x1b[39m \r\n  Visit \x1b[1mhttps://vercel.com/oauth/device?user_code=GZXG-FRFZ\x1b[22m\r\n";
+        QCOMPARE(Connections::findUrl(vercel), QString("https://vercel.com/oauth/device?user_code=GZXG-FRFZ"));
+        QCOMPARE(Connections::findCode(vercel), QString("GZXG-FRFZ"));
+    }
+
+    void mcpServersAreAddedWithFixedArguments()
+    {
+        QCOMPARE(Connections::addArguments("docs", "https://example.com/mcp", "user"),
+                 QStringList({"mcp", "add", "--scope", "user", "--transport", "http", "docs", "https://example.com/mcp"}));
+        QCOMPARE(Connections::addArguments("old", "https://example.com/sse", "local").at(5), QString("sse"));
+        QCOMPARE(Connections::addArguments("files", "npx -y \"@scope/files server\" ~/Docs; rm -rf ~", "user"),
+                 QStringList({"mcp", "add", "--scope", "user", "files", "--", "npx", "-y", "@scope/files server",
+                              "~/Docs;", "rm", "-rf", "~"}));  // one argument each, no shell
+        QVERIFY(Connections::addArguments("bad name", "https://example.com", "user").isEmpty());
+        QVERIFY(Connections::addArguments("-x", "https://example.com", "user").isEmpty());
+        QVERIFY(Connections::addArguments("hub", "https://example.com", "user").isEmpty());
+        QVERIFY(Connections::addArguments("docs", "   ", "user").isEmpty());
+        QVERIFY(Connections::addArguments("docs", "https://example.com", "project").isEmpty());
+    }
+
+    void secretsAreKeptTheKitsWay()
+    {
+        const QString before = "# comment\nJARVIS_VERCEL_TOKEN=abc\nexport JARVIS_HUB_TOKEN=old\nJARVIS_HUB_TOKEN=older\n";
+        const QString after = Connections::upsertSecrets(before, {{"JARVIS_HUB_TOKEN", "new"}, {"JARVIS_HUB_MCP_URL", "https://h/mcp"}});
+        QCOMPARE(after, QString("# comment\nJARVIS_VERCEL_TOKEN=abc\nJARVIS_HUB_TOKEN=new\n#JARVIS_HUB_TOKEN=older\n"
+                                "JARVIS_HUB_MCP_URL=https://h/mcp\n"));
+        QCOMPARE(Connections::upsertSecrets("", {{"A", "1"}}), QString("A=1\n"));
+    }
+
+    void mcpScopesComeFromClaudesConfig()
+    {
+        const QByteArray json = R"({"mcpServers":{"hub":{},"docs":{}},"projects":{"/w/app":{"mcpServers":{"docs":{},"db":{}}}}})";
+        const auto where = Connections::scopes(json, "/w/app/", R"({"mcpServers":{"shared":{}}})");
+        QCOMPARE(where.value("hub"), QString("user"));
+        QCOMPARE(where.value("docs"), QString("local"));
+        QCOMPARE(where.value("db"), QString("local"));
+        QCOMPARE(where.value("shared"), QString("project"));
+        QVERIFY(Connections::scopes(json, "/elsewhere", {}).value("db").isEmpty());
+    }
+
+    void connectionsShowWhatWorks()
+    {
+        QTemporaryDir dir;
+        ConnectionPaths paths = connectionPaths(dir);
+        script(paths.claude, QString::fromUtf8(
+            "#!/bin/sh\necho \"$*\" >> '%1'\n"
+            "[ \"$2\" = list ] && printf 'Checking MCP server health…\\n\\n"
+            "claude.ai Gmail: https://g/mcp - ✔ Connected\\n"
+            "claude.ai Google Calendar: https://c/mcp - ! Needs authentication\\n"
+            "files: npx files - ✔ Connected\\n'\nexit 0\n").arg(dir.filePath("claude.log")));
+        script(paths.gh, "#!/bin/sh\necho '  ✓ Logged in to github.com account octo (keyring)'\n");
+        script(paths.vercel, "#!/bin/sh\necho 'Error: not logged in' >&2\nexit 1\n");
+        write(paths.claudeJson, R"({"mcpServers":{"files":{"command":"npx"}}})");
+        Connections c(paths);
+        c.refresh();
+        QTRY_VERIFY(!c.checking());
+        QHash<QString, QVariantMap> byId;
+        for (const auto &s : c.services())
+            byId.insert(s.toMap().value("id").toString(), s.toMap());
+        QCOMPARE(byId.value("gmail").value("state").toString(), QString("ok"));
+        QCOMPARE(byId.value("calendar").value("state").toString(), QString("attention"));
+        QCOMPARE(byId.value("github").value("detail").toString(), QString("Signed in as octo"));
+        QCOMPARE(byId.value("vercel").value("state").toString(), QString("off"));
+        QCOMPARE(byId.value("hub").value("state").toString(), QString("off"));
+        QVERIFY(!byId.contains("discord"));  // no unit installed
+        QVERIFY(!byId.contains("supabase"));
+        QCOMPARE(c.servers().size(), 1);
+        QCOMPARE(c.servers().first().toMap().value("scope").toString(), QString("user"));
+
+        c.removeServer("files", "user");
+        QTRY_VERIFY(readFile(dir.filePath("claude.log")).contains("mcp remove files --scope user"));
+        QTRY_VERIFY(!c.working());
+        QVERIFY(c.addServer("docs", "https://example.com/mcp", false));
+        QTRY_VERIFY(readFile(dir.filePath("claude.log")).contains("mcp add --scope user --transport http docs https://example.com/mcp"));
+        QTRY_VERIFY(!c.working());
+        QVERIFY(!c.addServer("no good", "x", false));
+    }
+
+    void theHubTokenIsKeptPrivately()
+    {
+        QTemporaryDir dir;
+        ConnectionPaths paths = connectionPaths(dir);
+        script(paths.claude, QString("#!/bin/sh\nfor a in \"$@\"; do echo \"[$a]\" >> '%1'; done\n").arg(dir.filePath("claude.log")));
+        write(paths.claudeJson, "{}");
+        Connections c(paths);
+        c.refresh();
+        QVERIFY(!c.hasHubToken());
+        QVERIFY(!c.connectHub("ftp://nope", "t", ""));
+        QVERIFY(!c.connectHub("https://hub.example.com/api/mcp", "has space", ""));
+        QVERIFY(c.connectHub("https://hub.example.com/api/mcp", "s3cret-token", "sam@example.com"));
+        QTRY_VERIFY(readFile(dir.filePath("claude.log")).contains("[--header]\n[Authorization: Bearer s3cret-token]"));
+        QVERIFY(readFile(dir.filePath("claude.log")).contains("[hub]\n[https://hub.example.com/api/mcp]"));
+        QVERIFY(readFile(dir.filePath("claude.log")).contains("[x-emily-user-email: sam@example.com]"));
+        QVERIFY(readFile(paths.secretsFile).contains("JARVIS_HUB_TOKEN=s3cret-token\n"));
+        QCOMPARE(QFileInfo(paths.secretsFile).permissions() & (QFile::ReadGroup | QFile::ReadOther | QFile::WriteGroup
+                                                               | QFile::WriteOther), QFileDevice::Permissions());
+        QTRY_VERIFY(!c.working());
+        QVERIFY(c.hasHubToken());
+        // Nothing the window reads carries the token.
+        const QString shown = QJsonDocument::fromVariant(QVariantList{c.services(), c.servers(), c.hubUrl(), c.hubEmail()}).toJson();
+        QVERIFY(!shown.contains("s3cret"));
+        // Empty keeps the kept token.
+        QFile::remove(dir.filePath("claude.log"));
+        QVERIFY(c.connectHub("https://hub.example.com/api/mcp", "", ""));
+        QTRY_VERIFY(readFile(dir.filePath("claude.log")).contains("[Authorization: Bearer s3cret-token]"));
+    }
+
     void shippedCatalogsAreValid()
     {
         for (const auto &name : QDir(":/i18n").entryList({"*.json"})) {
@@ -676,6 +808,19 @@ private:
         QDir().mkpath(QFileInfo(path).absolutePath());
         write(path, body.toUtf8());
         QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    }
+
+    static ConnectionPaths connectionPaths(const QTemporaryDir &dir)
+    {
+        ConnectionPaths paths;
+        paths.claude = dir.filePath("bin/claude");
+        paths.gh = dir.filePath("bin/gh");
+        paths.vercel = dir.filePath("bin/vercel");
+        paths.secretsFile = dir.filePath("config/jarvis/secrets.env");
+        paths.claudeJson = dir.filePath("claude.json");
+        paths.discordUnit = dir.filePath("units/jarvis-discord.service");
+        paths.agentsProgram = dir.filePath("bin/jarvis-agent");
+        return paths;
     }
 
     static KitPaths kitPaths(const QTemporaryDir &dir)
