@@ -1,7 +1,7 @@
 # jarvis-kit
 
-> **Setting up Jarvis for the first time? Go to [docs/START-HERE.md](docs/START-HERE.md).** Seven steps, each with
-> what you should see. Then [docs/FIRST-10-MINUTES.md](docs/FIRST-10-MINUTES.md) for what to say on day one. The rest
+> **Setting up Jarvis for the first time? Go to [docs/START-HERE.md](docs/START-HERE.md).** Install Omarchy, then
+> jarvis-kit: each step says what you should see. Then [docs/FIRST-10-MINUTES.md](docs/FIRST-10-MINUTES.md) for what to say on day one. The rest
 > of this page is reference.
 
 Jarvis is a voice and keyboard assistant for an [Omarchy](https://omarchy.org) laptop (Arch + Hyprland), built
@@ -14,8 +14,8 @@ Everything runs as your user: shell and Python scripts in `~/.local/bin`, system
 plugin for the HUD and bar panel, and one included Hyprland file for the keys. Speech-to-text goes through
 Superwhisper. Text-to-speech is Kokoro, running locally. The thinking is `claude -p` on your own Claude account.
 
-More reading after setup: **[docs/start-here-mac.md](docs/start-here-mac.md)** (coming from a Mac: shortcuts, safety
-switches, where settings live, how to run agents) and **[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)** (the quick
+More reading after setup: **[docs/start-here-mac.md](docs/start-here-mac.md)** (side note for anyone coming from a Mac:
+shortcuts, safety switches, where settings live, how to run agents) and **[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)** (the quick
 box vs the Jarvis chat, agents, `jarvis doctor`, voice, when stuck).
 
 **Two versions:** the **laptop** kit (Omarchy; modules below, `./install.sh`) and the **team server**
@@ -29,7 +29,7 @@ box vs the Jarvis chat, agents, `jarvis doctor`, voice, when stuck).
 | **agents** | on | `jarvis-agent` (one long-lived Claude Code session per product repo: `list`, `open`, `seed`, `run`), `jarvis-session` (your main "jarvis" session; `send "text"` hands it a message), an **empty** `agents.json`, a Playwright browser MCP config for agents, and a systemd drop-in that closes agent browsers cleanly. |
 | **work** | on | *Revenue Precision–specific by origin, configurable.* The Gmail + Google Calendar morning brief, the meeting bodyguard (heads-up, Join button, music paused and Jarvis kept quiet during calls), Discord DM alerts + `jarvis-reply` (writes and sends replies in your style by driving the Discord window), the 02:00 night shift (`jtask --for claude`), backlog → agents (`jarvis-backlog`, `jarvis-autopilot`, the panel's Work view), the daily-report fixer (`jarvis-report-fixer`), `jarvis-release` (opt-in, for the Vercel owner: merges the team's "Dev → main" PRs as a merge commit so production isn't "Blocked") and `jarvis-deploy` (the deploy-hook fallback; see [docs/DEPLOYS.md](docs/DEPLOYS.md)). |
 | **desktop** | on | Windows-style desktop. The **switcher** (Alt+Tab with live previews on every screen, C++/Qt) **swipes** (3/4-finger touchpad gestures, C++/Qt) and **Jarvis Chat** (a normal chat window over Claude Code for people who'd rather not use a terminal, C++/Qt) as sources to build. Super+arrows, Super+Down minimise/restore (`window-down`, `window-restore`), tap Super for the menu, Super+V clipboard, Windows-style maximise on floating workspaces (`winmax.lua`). |
-| **self** | **off** (opt-in) | Self-tracking: `jarvis-self-timeline` records which windows you focus and when you're idle (local only, terminal command lines reduced to the program name, kept 120 days), and `jarvis-self-report` writes a weekly "where did the week go" report to your briefs folder. |
+| **self** | **off** (opt-in) | Self-tracking: `jarvis-self-timeline` records which windows you focus and when you're idle (local only, terminal command lines reduced to the program name, kept 120 days), and `jarvis-self-report` writes a weekly "where did the week go" report to your briefs folder. **Personal features** (`jarvis-personal`, every one off until you switch it on in `~/.config/jarvis/personal/settings.env`; see [docs/PERSONAL.md](docs/PERSONAL.md)): birthday/date/admin reminders in the brief 7 days and 1 day before, a short Sunday personal review, a child's learning minutes vs a daily target, an evening wind-down line, a daily 1–3 question interview that adds to your profile, and a personal context for voice Jarvis. |
 | **server** | `--profile server` | *Headless team server (Ubuntu 24.04), not a laptop.* Installs on its own: no voice, desktop or keys. Reuses the headless scripts (`jarvis-agent run`, `jarvis-claude`, `jarvis-do`, night shift, backlog/autopilot, report fixer) and adds `jarvis-server` (scheduled error-fix, SEO, code-check and daily-report passes per product repo, the report's planned tasks as a feedback loop, optional Hub offers and GitHub-issue input, auto-merge rules that ship off), `jarvis-status` (+ `status.json` and a read-only page) and `jarvis-display` (optional virtual screen to watch the agents' browser). PR-only into `dev`, pause switch, 3 agents at once, usage-limit pause, audit log. See **[docs/server-setup.md](docs/server-setup.md)** and [docs/hub-format.md](docs/hub-format.md). |
 | **your own profile** | `--profile <folder>` | Optional private preset kept **outside** this repo: `profile.env` (kit.env values), `home/` (your config files) and `hypr/*.lua` (exact keybindings). Alex's lives in `~/Work/jarvis-profile-alex`. Everyone else starts from the empty templates. |
 

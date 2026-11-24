@@ -1,0 +1,708 @@
+#!/usr/bin/env python3
+"""jarvis-personal: the personal side of Jarvis. Everything is off until you switch it on, and nothing leaves the machine.
+
+Switches and data live in ~/.config/jarvis/personal/ (yours, never in the kit):
+  settings.env   which features are on, plus their settings (see docs/PERSONAL.md for every key)
+  dates.tsv      birthdays, anniversaries, school terms and dated admin: WHEN<TAB>WHAT[<TAB>OPTIONS]
+                 WHEN = MM-DD (every year) | YYYY-MM-DD (once) | YYYY-MM-DD..YYYY-MM-DD (a range, e.g. a holiday)
+                 OPTIONS = born=YYYY (say the age) · unsure (date not certain) · remind=7,1 (days before; default 7,1)
+  context.md     a short personal context (people, likes, routine) that voice Jarvis gets with every request
+  goals.md       goals the Sunday review checks in on
+
+Features (JARVIS_PERSONAL="dates review learner winddown interview" in settings.env):
+  dates      reminders in the morning brief 7 days and 1 day before (and on the day)
+  review     a short personal "your week" section in Sunday's brief
+  learner    a child's learning minutes vs a daily target, in the brief (JARVIS_LEARNER_CMD gives minutes per day)
+  winddown   one quiet evening line at each JARVIS_WINDDOWN_TIMES
+  interview  once a day (after JARVIS_INTERVIEW_AFTER, at the first unlocked moment) 1-3 short questions; answers
+             are appended to your profile. Say "skip" to pass one, "not now" to stop for the day.
+
+Commands:
+  jarvis-personal brief [--dry]     the block the morning brief adds (empty when nothing is on)
+  jarvis-personal dates [DAYS]      what's coming up (default 60 days)
+  jarvis-personal learner           minutes vs target, this week
+  jarvis-personal review            the Sunday review's data (any day, for checking)
+  jarvis-personal context           what voice Jarvis is told about you
+  jarvis-personal tick              run by jarvis-personal.timer every 5 minutes (wind-down + interview)
+  jarvis-personal winddown          say the wind-down line now
+  jarvis-personal interview [--typed]   ask today's questions now (--typed: in this terminal)
+  jarvis-personal answer TEXT       answer the question Jarvis just asked (voice-command calls this)
+  jarvis-personal pending           exit 0 if a question is waiting for an answer right now
+  jarvis-personal status            what's on and where things live
+No paid API: the interview's questions come from `claude -p` on your subscription (through jarvis-claude).
+"""
+import json, os, re, shlex, subprocess, sys, time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+HOME = Path.home()
+CONF = HOME / ".config/jarvis/personal"
+STATE = HOME / ".local/state/jarvis/personal"
+BIN = HOME / ".local/bin"
+SAY_LOCK = HOME / ".config/say/.lock"
+ANSWER_WINDOW = 600       # seconds after a question during which the next thing said counts as its answer
+MAX_ASKS = 2              # times a day the interview tries (the second try only if nothing was answered)
+SKIP_ONE = re.compile(r"^\W*(skip|pass|next|don.?t know|no idea)\b", re.I)
+STOP = re.compile(r"^\W*(not now|stop|later|enough|no thanks|no more|leave it|cancel)\b", re.I)
+
+
+# ---------------------------------------------------------------- settings
+def settings():
+    s = {}
+    for f in (HOME / ".config/jarvis/kit.env", CONF / "settings.env"):
+        try:
+            text = f.read_text()
+        except OSError:
+            continue
+        for line in text.splitlines():
+            m = re.match(r"\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)=(.*)$", line)
+            if not m:
+                continue
+            try:
+                v = " ".join(shlex.split(m.group(2), comments=True))
+            except ValueError:
+                v = m.group(2).strip().strip("'\"")
+            s[m.group(1)] = os.path.expandvars(v.replace("~/", str(HOME) + "/"))
+    return s
+
+
+S = settings()
+ON = set(S.get("JARVIS_PERSONAL", "").replace(",", " ").split())
+NAME = S.get("JARVIS_USER_NAME", "you")
+PROFILE = Path(S.get("JARVIS_PROFILE_MD", str(HOME / ".local/share/jarvis/self/profile.md")))
+ILOG = Path(S.get("JARVIS_INTERVIEW_LOG", str(HOME / ".local/share/jarvis/self/interview.jsonl")))
+
+
+def on(feature):
+    return feature in ON
+
+
+def today():
+    return date.today()
+
+
+def fmt(d):
+    return f"{d.strftime('%a')} {d.day} {d.strftime('%b')}"
+
+
+def plural(n, w):
+    return f"{n} {w}{'' if n == 1 else 's'}"
+
+
+# ---------------------------------------------------------------- dates
+def read_dates():
+    out = []
+    try:
+        lines = (CONF / "dates.tsv").read_text().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts = [p.strip() for p in line.split("\t")]
+        if len(parts) < 2:
+            parts = [p.strip() for p in re.split(r"\s{2,}", line.strip(), maxsplit=2)]
+        if len(parts) < 2:
+            continue
+        when, what = parts[0], parts[1]
+        opts = {}
+        for o in (parts[2] if len(parts) > 2 else "").replace(",", " ").split():
+            k, _, v = o.partition("=")
+            opts[k] = v or True
+        out.append({"when": when, "what": what, "opts": opts, "raw": line})
+    return out
+
+
+def remind_days(e):
+    r = e["opts"].get("remind")
+    if isinstance(r, str) and r:
+        return sorted({int(x) for x in re.split(r"[;:/]", r) if x.isdigit()} | {0}, reverse=True)
+    return sorted({int(x) for x in S.get("JARVIS_REMIND_DAYS", "7 1").split() if x.isdigit()} | {0}, reverse=True)
+
+
+def occurrences(e, start, end):
+    """(start_date, end_date) of this entry falling in [start, end]."""
+    w = e["when"]
+    m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})", w)
+    if m:
+        a, b = date.fromisoformat(m.group(1)), date.fromisoformat(m.group(2))
+        return [(a, b)] if start <= a <= end else []
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", w):
+        d = date.fromisoformat(w)
+        return [(d, d)] if start <= d <= end else []
+    m = re.fullmatch(r"(\d{2})-(\d{2})", w)
+    if m:
+        res = []
+        for y in range(start.year, end.year + 1):
+            try:
+                d = date(y, int(m.group(1)), int(m.group(2)))
+            except ValueError:   # 29 Feb in a normal year
+                d = date(y, 3, 1)
+            if start <= d <= end:
+                res.append((d, d))
+        return res
+    return []
+
+
+def label(e, d, d2):
+    what = e["what"]
+    born = e["opts"].get("born")
+    if isinstance(born, str) and born.isdigit():
+        what += f" (turns {d.year - int(born)})"
+    since = e["opts"].get("since")
+    if isinstance(since, str) and since.isdigit():
+        what += f" ({d.year - int(since)} years)"
+    if e["opts"].get("unsure"):
+        what += " (date not certain)"
+    if d2 != d:
+        what += f", {fmt(d)} to {fmt(d2)}"
+    return what
+
+
+def upcoming(days):
+    t = today()
+    rows = []
+    for e in read_dates():
+        for d, d2 in occurrences(e, t, t + timedelta(days=days)):
+            rows.append(((d - t).days, d, d2, e))
+    return sorted(rows, key=lambda r: (r[0], r[3]["what"]))
+
+
+def when_words(n, d):
+    return "today" if n == 0 else "tomorrow" if n == 1 else f"in {n} days ({fmt(d)})"
+
+
+def due_reminders(record):
+    """Reminders due today: each entry once inside its 7-day window and once inside its 1-day window, plus on the
+    day. A missed brief (laptop shut) doesn't lose a reminder: the window catches it the next morning."""
+    STATE.mkdir(parents=True, exist_ok=True)
+    told_f = STATE / "dates-told.tsv"
+    try:
+        told = set(told_f.read_text().split("\n"))
+    except OSError:
+        told = set()
+    out, new = [], []
+    entries = read_dates()
+    horizon = max((remind_days(e)[0] for e in entries), default=0)
+    for n, d, d2, e in upcoming(horizon):
+        days = remind_days(e)
+        # the smallest reminder window this date sits in (0 = on the day)
+        window = min([k for k in days if n <= k], default=None)
+        if window is None:
+            continue
+        key = f"{d.isoformat()}|{e['what']}|{window}"
+        if key in told:
+            continue
+        out.append(f"{label(e, d, d2)}: {when_words(n, d)}")
+        new.append(key)
+    if record and new:
+        with told_f.open("a") as f:
+            f.write("".join(k + "\n" for k in new))
+    return out
+
+
+# ---------------------------------------------------------------- learner
+def learner_age():
+    dob = S.get("JARVIS_LEARNER_DOB")
+    if not dob:
+        return None, None
+    b, t = date.fromisoformat(dob), today()
+    age = t.year - b.year - ((t.month, t.day) < (b.month, b.day))
+    # UK/Wales school year: Year N = age on 31 August at the start of the school year, minus 4
+    sy = t.year if t.month >= 9 else t.year - 1
+    year = sy - b.year - (1 if b.month >= 9 else 0) - 4
+    return age, year
+
+
+def learner_minutes():
+    cmd = S.get("JARVIS_LEARNER_CMD")
+    if not cmd:
+        return None
+    try:
+        r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=90)
+    except subprocess.TimeoutExpired:
+        return None
+    if r.returncode:
+        return None
+    mins = {}
+    for line in r.stdout.splitlines():
+        m = re.match(r"(\d{4}-\d{2}-\d{2})\s+(\d+)", line)
+        if m:
+            mins[m.group(1)] = int(m.group(2))
+    return mins
+
+
+def target():
+    m = re.match(r"(\d+)\s*(?:-\s*(\d+))?", S.get("JARVIS_LEARNER_TARGET", "15"))
+    lo = int(m.group(1)) if m else 15
+    hi = int(m.group(2)) if m and m.group(2) else lo
+    return lo, hi
+
+
+def learner_line(mins=None):
+    who = S.get("JARVIS_LEARNER_NAME", "Learner")
+    mins = learner_minutes() if mins is None else mins
+    if mins is None:
+        return f"{who}: learning minutes unavailable today."
+    lo, hi = target()
+    t = today()
+    start = S.get("JARVIS_LEARNER_START")
+    start = date.fromisoformat(start) if start else t - timedelta(days=7)
+    y = t - timedelta(days=1)
+    goal = f"{lo}-{hi}" if hi != lo else f"{lo}"
+    if y < start:
+        return f"{who}: the daily target ({goal} min) starts {fmt(start)}; tracking begins in the next brief."
+    ym = mins.get(y.isoformat(), 0)
+    verdict = "on target" if ym >= lo else "under target" if ym else "didn't play"
+    # last 7 days that count (from the plan's start)
+    days = [t - timedelta(days=i) for i in range(1, 8) if t - timedelta(days=i) >= start]
+    met = sum(1 for d in days if mins.get(d.isoformat(), 0) >= lo)
+    streak = 0
+    for i in range(1, 60):
+        d = t - timedelta(days=i)
+        if d < start or mins.get(d.isoformat(), 0) < lo:
+            break
+        streak += 1
+    line = f"{who}: {ym} min yesterday vs {goal} min target ({verdict})"
+    if days:
+        line += f"; target met {met} of the last {plural(len(days), 'day')}"
+    if streak >= 2:
+        line += f"; {streak}-day streak"
+    return line + "."
+
+
+def week_minutes(mins):
+    t = today()
+    lo, _ = target()
+    return [(t - timedelta(days=i), mins.get((t - timedelta(days=i)).isoformat(), 0)) for i in range(7, 0, -1)], lo
+
+
+# ---------------------------------------------------------------- review (Sunday)
+def timeline_days():
+    """First and last activity per day for the last 7 days, from the self module's window timeline (if any)."""
+    tl = HOME / ".local/share/jarvis/self/timeline"
+    out = []
+    for i in range(7, 0, -1):
+        d = today() - timedelta(days=i)
+        f = tl / f"{d.isoformat()}.jsonl"
+        try:
+            first = last = None
+            with f.open() as fh:
+                for line in fh:
+                    try:
+                        ts = json.loads(line).get("ts")
+                    except ValueError:
+                        continue
+                    if ts:
+                        if first is None and datetime.fromtimestamp(ts).hour >= 5:   # skip the tail of the night before
+                            first = ts
+                        last = ts
+            if first:
+                out.append(f"{fmt(d)}: {datetime.fromtimestamp(first):%H:%M} to {datetime.fromtimestamp(last):%H:%M}")
+        except OSError:
+            continue
+    return out
+
+
+def repo_commits(repos):
+    out = []
+    for r in repos:
+        p = Path(r if r.startswith("/") else HOME / "Work" / r)
+        if not (p / ".git").exists():
+            continue
+        try:
+            n = subprocess.run(["git", "-C", str(p), "log", "--all", "--since=7 days ago", "--oneline"],
+                               capture_output=True, text=True, timeout=20).stdout.strip().splitlines()
+        except subprocess.TimeoutExpired:
+            continue
+        out.append(f"{p.name}: {plural(len(n), 'commit')} this week" + (f" (latest: {n[0][8:90]})" if n else ""))
+    return out
+
+
+def review_block():
+    parts = []
+    try:
+        parts.append("Goals:\n" + (CONF / "goals.md").read_text().strip())
+    except OSError:
+        pass
+    if on("learner"):
+        mins = learner_minutes()
+        if mins is not None:
+            rows, lo = week_minutes(mins)
+            who = S.get("JARVIS_LEARNER_NAME", "Learner")
+            parts.append(f"{who}'s learning minutes this week (target {S.get('JARVIS_LEARNER_TARGET', '15')} a day): "
+                         + ", ".join(f"{d.strftime('%a')} {m}" for d, m in rows)
+                         + f". Days on target: {sum(1 for _, m in rows if m >= lo)} of 7.")
+    tl = timeline_days()
+    if tl:
+        parts.append("Computer active (first to last activity), last 7 days:\n" + "\n".join(tl))
+    rc = repo_commits(S.get("JARVIS_REVIEW_REPOS", "").split())
+    if rc:
+        parts.append("Personal projects:\n" + "\n".join(rc))
+    answers = [a for a in read_ilog() if a.get("answer") and a.get("date", "") >= (today() - timedelta(days=7)).isoformat()]
+    if answers:
+        parts.append("What you told Jarvis this week:\n" + "\n".join(f"- {a['q']} {a['answer']}" for a in answers))
+    up = upcoming(14)
+    if up:
+        parts.append("Next 14 days:\n" + "\n".join(f"- {label(e, d, d2)}: {when_words(n, d)}" for n, d, d2, e in up))
+    return "\n\n".join(parts)
+
+
+# ---------------------------------------------------------------- brief
+def brief(dry):
+    out = []
+    age, year = learner_age()
+    if on("dates"):
+        rem = due_reminders(record=not dry)
+        if rem:
+            out.append("DATES AND ADMIN (reminders due today; add a '## Dates' section with these lines as they are, "
+                       "and say the nearest one in one short spoken line):\n" + "\n".join(f"- {r}" for r in rem))
+    if on("learner"):
+        who = S.get("JARVIS_LEARNER_NAME", "Learner")
+        about = f"{who} is {age}" + (f", Year {year}" if year and year > 0 else "") if age is not None else who
+        plan = S.get("JARVIS_LEARNER_PLAN")
+        out.append(f"LEARNING TARGET ({about}; plan: {plan or 'none written'}). Put this line first in the learner "
+                   "section, as it is, and fold it into that section's spoken line:\n" + learner_line())
+    if on("review") and today().isoweekday() == 7:
+        out.append("IT IS SUNDAY: add a '## Your week' section (personal, not work) of at most 6 short lines: family "
+                   f"and {S.get('JARVIS_LEARNER_NAME', 'learning')}, then one line per goal below that the data says "
+                   "something about (say plainly when there's nothing to go on; never lecture, never tease about "
+                   "money or health), then the dates coming up. Add one warm spoken line about the week.\n"
+                   + review_block())
+    print("\n\n".join(out))
+
+
+# ---------------------------------------------------------------- context (voice)
+def context():
+    parts = []
+    try:
+        parts.append((CONF / "context.md").read_text().strip())
+    except OSError:
+        pass
+    age, year = learner_age()
+    if age is not None:
+        parts.append(f"{S.get('JARVIS_LEARNER_NAME', 'The learner')} is {age} now"
+                     + (f" and in Year {year}" if year and year > 0 else "") + f" (today is {fmt(today())} {today().year}).")
+    up = upcoming(45)
+    if up:
+        parts.append("Coming up: " + "; ".join(f"{label(e, d, d2)} {when_words(n, d)}" for n, d, d2, e in up[:8]) + ".")
+    print("\n".join(parts))
+
+
+# ---------------------------------------------------------------- desktop helpers
+def locked():
+    return subprocess.run(["pgrep", "-x", "hyprlock"], capture_output=True).returncode == 0
+
+
+def quiet():
+    st = HOME / ".local/state/jarvis"
+    return (HOME / ".config/say/muted").exists() or (st / "in-meeting").exists() or (st / "focus").exists()
+
+
+def speak(line, wait=True):
+    subprocess.run(["notify-send", "-a", "Jarvis", "Jarvis", line], capture_output=True)
+    try:
+        with (HOME / ".local/state/jarvis/said.tsv").open("a") as f:
+            f.write(f"{datetime.now():%H:%M}\t{line}\n")
+    except OSError:
+        pass
+    if (HOME / ".config/say/muted").exists():
+        return
+    cmd = ["flock", str(SAY_LOCK), str(BIN / "say"), line]
+    subprocess.run(cmd) if wait else subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def slot_done(key):
+    f = STATE / "slots.tsv"
+    try:
+        return f"{today().isoformat()}\t{key}" in f.read_text().splitlines()
+    except OSError:
+        return False
+
+
+def mark_slot(key):
+    STATE.mkdir(parents=True, exist_ok=True)
+    with (STATE / "slots.tsv").open("a") as f:
+        f.write(f"{today().isoformat()}\t{key}\n")
+
+
+def hm(s):
+    h, m = s.split(":")
+    return int(h) * 60 + int(m)
+
+
+# ---------------------------------------------------------------- wind-down
+def winddown_line(late):
+    try:
+        tasks = json.loads(subprocess.run([str(BIN / "jtask"), "json"], capture_output=True, text=True, timeout=10).stdout)["tasks"]
+        night = sum(1 for t in tasks if not t.get("done") and t.get("owner") == "claude")
+    except Exception:
+        night = 0
+    running = 0
+    for j in (HOME / ".local/share/jarvis/jobs").glob("*/job.json"):
+        try:
+            job = json.loads(j.read_text())
+            started = datetime.fromisoformat(job.get("started", "").replace("Z", "+00:00")).timestamp()
+            running += job.get("status") == "running" and time.time() - started < 12 * 3600   # older = a stale record
+        except Exception:
+            pass
+    bits = []
+    if running:
+        bits.append(f"{plural(running, 'job')} still running")
+    if night:
+        bits.append(f"{plural(night, 'task')} queued for the night shift")
+    queue = (" " + " and ".join(bits) + ", and I'll keep an eye on them.") if bits else " Nothing is running; I'll keep watch."
+    if late:
+        return "Nearly midnight." + queue + " The brief will be ready in the morning."
+    return "Evening wind-down." + queue
+
+
+def winddown(force=False):
+    times = S.get("JARVIS_WINDDOWN_TIMES", "").split()
+    now = datetime.now().hour * 60 + datetime.now().minute
+    for t in times:
+        try:
+            start = hm(t)
+        except ValueError:
+            continue
+        if force or (start <= now < start + 90 and not slot_done(f"winddown-{t}") and not locked()):
+            if not force:
+                mark_slot(f"winddown-{t}")
+            speak(winddown_line(late=start >= 22 * 60), wait=False)
+            return
+
+
+# ---------------------------------------------------------------- interview
+def read_ilog():
+    out = []
+    try:
+        for line in ILOG.read_text().splitlines():
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+    except OSError:
+        pass
+    return out
+
+
+def add_ilog(row):
+    ILOG.parent.mkdir(parents=True, exist_ok=True)
+    with ILOG.open("a") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def norm(q):
+    return re.sub(r"[^a-z0-9 ]", "", q.lower()).strip()
+
+
+def topics():
+    t = [x.strip() for x in S.get("JARVIS_INTERVIEW_TOPICS", "").split("|") if x.strip()]
+    return t or ["health and sleep", "learning", "family", "goals", "hobbies", "old side projects", "money and admin",
+                 "food", "work-life balance", "places and travel"]
+
+
+def pending_load():
+    try:
+        p = json.loads((STATE / "interview.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return p if p.get("date") == today().isoformat() else None
+
+
+def pending_save(p):
+    STATE.mkdir(parents=True, exist_ok=True)
+    (STATE / "interview.json").write_text(json.dumps(p, ensure_ascii=False))
+
+
+def make_questions():
+    log = read_ilog()
+    answered = [r["q"] for r in log if r.get("answer")]
+    tp = topics()
+    topic = tp[(len({r.get('date') for r in log if r.get('answer')})) % len(tp)]
+    try:
+        profile = PROFILE.read_text()[-12000:]
+    except OSError:
+        profile = "(no profile yet)"
+    n = max(1, min(3, int(S.get("JARVIS_INTERVIEW_COUNT", "2") or 2)))
+    prompt = f"""You are Jarvis, getting to know {NAME} a little better each day with a tiny interview.
+Today's topic: {topic}.
+What Jarvis already knows (the profile):
+{profile}
+
+Questions already answered (never ask these again or anything they already answer):
+{chr(10).join('- ' + q for q in answered[-200:]) or '- none yet'}
+
+Write {n} short, friendly questions about today's topic that the profile does NOT already answer. Each under 18 words,
+answerable out loud in a sentence, concrete (not "tell me about yourself"), never about anything painful from the past,
+never preachy about health or money. Output only the questions, one per line, no numbering."""
+    try:
+        r = subprocess.run([str(BIN / "jarvis-claude"), "interview", "-p", "--model", "sonnet", "--tools", "",
+                            "--no-session-persistence"], input=prompt, capture_output=True, text=True, timeout=180, cwd=HOME)
+        lines = [re.sub(r"^\s*[-*\d.)]+\s*", "", l).strip() for l in r.stdout.splitlines()]
+    except subprocess.TimeoutExpired:
+        lines = []
+    seen = {norm(q) for q in answered}
+    qs = [l for l in lines if l.endswith("?") and 8 < len(l) < 200 and norm(l) not in seen][:n]
+    return topic, qs
+
+
+def ask_current(p, voice=True):
+    q = p["questions"][p["i"]]
+    first = p["i"] == 0
+    line = (f"Quick question for today, on {p['topic']}: {q}" if first else q)
+    p["asked_at"] = time.time()
+    pending_save(p)
+    speak(line, wait=True)
+    if first and voice:
+        subprocess.run(["notify-send", "-a", "Jarvis", "-t", "15000", "Jarvis is asking",
+                        "Answer out loud, or say skip / not now. Typed: jarvis-personal answer \"...\""], capture_output=True)
+    if voice and not quiet():
+        trig = HOME / ".local/state/jarvis/wake-trigger"
+        trig.parent.mkdir(parents=True, exist_ok=True)
+        trig.touch()   # the wake-word listener hears the answer without "Hey Jarvis"
+    return line
+
+
+def interview(force=False, typed=False):
+    p = pending_load()
+    if p and p.get("closed") and not force:
+        return
+    if not p or (force and p.get("closed")):
+        topic, qs = make_questions()
+        if not qs:
+            print("jarvis-personal: couldn't think of questions today", file=sys.stderr)
+            return
+        p = {"date": today().isoformat(), "topic": topic, "questions": qs, "i": 0, "tries": 0, "asked_at": 0}
+    if typed:
+        while p["i"] < len(p["questions"]):
+            q = p["questions"][p["i"]]
+            try:
+                a = input(f"{q}\n(Enter = skip, 'not now' = stop) > ").strip()
+            except EOFError:
+                break
+            if STOP.match(a):
+                break
+            record(p, a if a and not SKIP_ONE.match(a) else None)
+        p["closed"] = True
+        pending_save(p)
+        print("Thanks. Noted in your profile.")
+        return
+    p["tries"] = p.get("tries", 0) + 1
+    ask_current(p)
+
+
+def record(p, answer):
+    q = p["questions"][p["i"]]
+    add_ilog({"date": today().isoformat(), "topic": p["topic"], "q": q, "answer": answer, "at": datetime.now().isoformat(timespec="seconds")})
+    if answer:
+        append_profile(p["topic"], q, answer)
+    p["i"] += 1
+    if p["i"] >= len(p["questions"]):
+        p["closed"] = True
+    pending_save(p)
+
+
+def append_profile(topic, q, a):
+    head = "## Daily questions (Jarvis asks once a day; answers are often spoken, so check for mishearings)"
+    try:
+        text = PROFILE.read_text()
+    except OSError:
+        text = ""
+    PROFILE.parent.mkdir(parents=True, exist_ok=True)
+    if text and not (STATE / f"profile-backup-{today().isoformat()}").exists():
+        bk = HOME / ".local/share/jarvis/backups" / f"{PROFILE.name}.{int(time.time())}"
+        bk.parent.mkdir(parents=True, exist_ok=True)
+        bk.write_text(text)
+        STATE.mkdir(parents=True, exist_ok=True)
+        (STATE / f"profile-backup-{today().isoformat()}").touch()
+    add = ("" if head in text else f"\n\n{head}\n") + f"- {today().day} {today():%b %Y} · {topic} · {q} {a.strip()}\n"
+    with PROFILE.open("a") as f:
+        f.write(add if text.endswith("\n") or not text else "\n" + add)
+
+
+def answer(text):
+    p = pending_load()
+    if not p or p.get("closed"):
+        print("There's no question waiting.")
+        return
+    if STOP.match(text):
+        p["closed"] = True
+        pending_save(p)
+        print("No problem. Another time.")
+        return
+    record(p, None if SKIP_ONE.match(text) else text)
+    if p.get("closed"):
+        print("Thanks, noted." if not SKIP_ONE.match(text) else "Fine. That's all for today.")
+        return
+    q = p["questions"][p["i"]]
+    p["asked_at"] = time.time()
+    pending_save(p)
+    print(("Noted. " if not SKIP_ONE.match(text) else "") + q)   # voice-command says it; the '?' makes it listen again
+
+
+def pending():
+    p = pending_load()
+    return bool(p and not p.get("closed") and time.time() - p.get("asked_at", 0) < ANSWER_WINDOW)
+
+
+def tick():
+    if on("winddown"):
+        winddown()
+    if on("interview"):
+        after = S.get("JARVIS_INTERVIEW_AFTER", "18:30")
+        now = datetime.now()
+        if now.hour * 60 + now.minute < hm(after) or locked() or quiet():
+            return
+        p = pending_load()
+        if p and (p.get("closed") or p.get("tries", 0) >= MAX_ASKS):
+            return
+        if p and time.time() - p.get("asked_at", 0) < 45 * 60:
+            return            # asked recently and not answered: try once more later
+        interview()
+
+
+def status():
+    print(f"switched on: {', '.join(sorted(ON)) or 'nothing'}   (JARVIS_PERSONAL in {CONF / 'settings.env'})")
+    for f in ("settings.env", "dates.tsv", "context.md", "goals.md"):
+        print(f"  {CONF / f}: {'yes' if (CONF / f).exists() else 'missing'}")
+    print(f"  profile (interview answers go here): {PROFILE}")
+    print(f"  interview log: {ILOG}")
+    if S.get("JARVIS_WINDDOWN_TIMES"):
+        print(f"  wind-down at: {S['JARVIS_WINDDOWN_TIMES']}")
+    if on("interview"):
+        print(f"  interview after: {S.get('JARVIS_INTERVIEW_AFTER', '18:30')}")
+
+
+def main(a):
+    cmd = a[0] if a else "status"
+    if cmd == "brief":
+        brief("--dry" in a)
+    elif cmd == "dates":
+        for n, d, d2, e in upcoming(int(a[1]) if len(a) > 1 else 60):
+            print(f"{label(e, d, d2)}: {when_words(n, d)}")
+    elif cmd == "learner":
+        print(learner_line())
+    elif cmd == "review":
+        print(review_block())
+    elif cmd == "context":
+        context()
+    elif cmd == "tick":
+        tick()
+    elif cmd == "winddown":
+        winddown(force=True)
+    elif cmd == "interview":
+        interview(force=True, typed="--typed" in a)
+    elif cmd == "answer":
+        answer(" ".join(a[1:]))
+    elif cmd == "pending":
+        sys.exit(0 if pending() else 1)
+    elif cmd == "status":
+        status()
+    else:
+        print(__doc__)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

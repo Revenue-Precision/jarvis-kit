@@ -67,6 +67,31 @@ if command -v script >/dev/null; then
   check "no voice download or app build outside your own HOME" "[ ! -e '$HS/.local/share/kokoro/kokoro-v1.0.onnx' ] && ! grep -q 'Building jarvis-chat' '$T/simple.log'"
 else echo "   skipped: no script(1) for a fake terminal"; fi
 
+echo "== 2c. personal features (self module): off by default, then each one switched on"
+HP=$T/home-personal; mkdir -p "$HP"; JP="$KIT/modules/self/home/.local/bin/jarvis-personal"
+check "off by default: the brief gets nothing" "[ -z \"\$(HOME='$HP' python3 '$JP' brief)\" ] && [ -z \"\$(HOME='$HP' python3 '$JP' context)\" ]"
+check "off by default: tick does nothing, no question pending" "HOME='$HP' python3 '$JP' tick && ! HOME='$HP' python3 '$JP' pending"
+mkdir -p "$HP/.config/jarvis/personal" "$HP/bin"
+printf '#!/bin/sh\necho "%s 20"\n' "$(date -d yesterday +%F)" > "$HP/bin/mins"; chmod +x "$HP/bin/mins"
+cat > "$HP/.config/jarvis/personal/settings.env" <<EOS
+JARVIS_PERSONAL="dates learner"
+JARVIS_LEARNER_NAME="Robin"
+JARVIS_LEARNER_DOB=2018-10-02
+JARVIS_LEARNER_TARGET="15-30"
+JARVIS_LEARNER_START=$(date -d '10 days ago' +%F)
+JARVIS_LEARNER_CMD="$HP/bin/mins"
+EOS
+printf '%s\tRobin'"'"'s birthday\tborn=2018\n%s\tCar MOT due\n' "$(date -d '+5 days' +%m-%d)" "$(date -d '+30 days' +%F)" > "$HP/.config/jarvis/personal/dates.tsv"
+out=$(HOME=$HP python3 "$JP" brief)
+check "dates: the 7-day reminder, with the age" "grep -q \"Robin's birthday (turns\" <<<\"\$out\" && grep -q 'in 5 days' <<<\"\$out\" && ! grep -q MOT <<<\"\$out\""
+check "dates: told once, not again the same window" "! HOME='$HP' python3 '$JP' brief | grep -q 'birthday'"
+check "learner: minutes vs target" "grep -q 'Robin: 20 min yesterday vs 15-30 min target (on target)' <<<\"\$out\""
+mkdir -p "$HP/.local/state/jarvis/personal"
+echo "{\"date\":\"$(date +%F)\",\"topic\":\"hobbies\",\"questions\":[\"What do you do on Saturdays?\",\"Any old project to revive?\"],\"i\":0,\"tries\":1,\"asked_at\":$(date +%s)}" > "$HP/.local/state/jarvis/personal/interview.json"
+check "interview: a question is waiting" "HOME='$HP' python3 '$JP' pending"
+check "interview: an answer is noted and the next question follows" "HOME='$HP' python3 '$JP' answer 'football and the park' | grep -q 'Any old project'"
+check "interview: skip ends it, answer in the profile, skip not" "HOME='$HP' python3 '$JP' answer skip >/dev/null && ! HOME='$HP' python3 '$JP' pending && grep -q 'football and the park' '$HP/.local/share/jarvis/self/profile.md' && ! grep -q 'Any old project' '$HP/.local/share/jarvis/self/profile.md'"
+
 echo "== 3. uninstall from that HOME restores it"
 mkdir -p "$T/home-pre/.config/jarvis"; H2=$T/home-pre; echo "my own persona" > "$H2/.config/jarvis/persona.md"
 mkdir -p "$H2/.config/hypr"; printf 'require("hypr.bindings")\n' > "$H2/.config/hypr/hyprland.lua"; cp "$H2/.config/hypr/hyprland.lua" "$T/hyprland.orig"
@@ -93,9 +118,9 @@ check "profile keybindings (exact)" "grep -q 'Screenshot' '$H3/.config/hypr/jarv
 check "agents.json has no session ids" "! grep -q session\\\" '$H3/.config/jarvis/agents.json'"
 check "report fixer configured via kit.env" "grep -q '^JARVIS_FIXER_ID=\"emily-fixer\"' '$H3/.config/jarvis/kit.env'"
 check "mcp config rendered with this HOME" "grep -q '$H3/.local/share/jarvis/browser' '$H3/.config/jarvis/mcp-browser.json'"
-check "self module files present" "[ -x '$H3/.local/bin/jarvis-self-timeline' ] && [ -f '$H3/.config/jarvis/self-idle/shell.qml' ]"
+check "self module files present" "[ -x '$H3/.local/bin/jarvis-self-timeline' ] && [ -f '$H3/.config/jarvis/self-idle/shell.qml' ] && [ -x '$H3/.local/bin/jarvis-personal' ] && [ -f '$H3/.config/systemd/user/jarvis-personal.timer' ]"
 l=$(leftovers "$H3"); check "no author paths / placeholders / secrets left" "[ -z \"\$l\" ]" || echo "$l" | sed 's/^/      /'
-check "python scripts compile" "for f in jtask jarvis-backlog jarvis-autopilot jarvis-self-report jarvis-self-timeline jarvis-whereami jarvis-insights jarvis-stats jarvis-nudge; do python3 -c 'import ast,sys;ast.parse(open(sys.argv[1]).read())' '$H3/.local/bin/'\$f || exit 1; done"
+check "python scripts compile" "for f in jtask jarvis-backlog jarvis-autopilot jarvis-self-report jarvis-self-timeline jarvis-personal jarvis-whereami jarvis-insights jarvis-stats jarvis-nudge; do python3 -c 'import ast,sys;ast.parse(open(sys.argv[1]).read())' '$H3/.local/bin/'\$f || exit 1; done"
 check "bash scripts parse" "for f in \$(grep -lE '^#!.*bash' '$H3'/.local/bin/*); do bash -n \"\$f\" || exit 1; done"
 check "jarvis-backlog reads backlog.json" "HOME='$H3' python3 '$H3/.local/bin/jarvis-backlog' list --json | grep -qx '\\[\\]'"
 check "report fixer exits quietly when its repo is missing" "HOME='$H3' '$H3/.local/bin/jarvis-report-fixer' 2>&1 | grep -q \"isn't configured\""

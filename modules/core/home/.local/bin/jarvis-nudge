@@ -2,7 +2,7 @@
 """Watch window titles (Hyprland IPC, local only — nothing leaves the laptop).
 When the focused window's title mentions an open task's keyword, ask
 "<task> — doing this now?" with Done / Not yet buttons. Each task is asked at
-most once every 2 hours. Mute the voice with SUPER+SHIFT+M; pause nudges with
+most once every 2 hours. Stop the voice with SUPER+. (mute: SUPER+SHIFT+H); pause nudges with
   touch ~/.config/jarvis/nudge-paused
 """
 import json, os, socket, subprocess, threading, time, re

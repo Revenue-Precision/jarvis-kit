@@ -264,6 +264,8 @@ for m in $MODULES; do
         jarvis-issues.timer) q='GitHub issues labelled jarvis → tasks (github_issues in server.json)' ;;
         jarvis-display.service|jarvis-novnc.service) q="$u: virtual display + noVNC to watch the agents' browser (apt: xvfb x11vnc novnc websockify)" ;;
         jarvis-night.timer) q='Night shift (jtask --for claude) at 02:00' ;;
+        jarvis-discord.service) q='Discord DM alerts (reads new Discord DMs aloud; off unless you use Discord)' ;;
+        jarvis-personal.timer) q='Personal features timer (wind-down line, daily question; nothing happens until you switch them on in ~/.config/jarvis/personal/settings.env)' ;;
         *) q=$u ;;
       esac
       yesno "Enable: $q?" n && OPT_UNITS+=("$u")

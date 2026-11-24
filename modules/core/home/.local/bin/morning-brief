@@ -51,6 +51,10 @@ DEPLOYS=$([ -x ~/.local/bin/jarvis-deploy-status ] && timeout 90 ~/.local/bin/ja
 PROMPT=${PROMPT//__DEPLOYS__/${DEPLOYS:-no servers configured}}
 PROMPT=${PROMPT//__WEEKNOTE__/$WEEKNOTE}
 PROMPT=${PROMPT//__DISCORD_CONTACT__/${JARVIS_DISCORD_CONTACT:-nobody in particular}}
+# Personal (self module, off until switched on in ~/.config/jarvis/personal/settings.env): date reminders 7 days and
+# 1 day before, a learner's minutes vs a daily target, and a short personal review on Sundays. See docs/PERSONAL.md.
+PERSONAL=$([ -x ~/.local/bin/jarvis-personal ] && timeout 120 ~/.local/bin/jarvis-personal brief $([ $DRY = 1 ] && echo --dry) 2>>"$LOG")
+PROMPT=${PROMPT//__PERSONAL__/${PERSONAL:-nothing}}
 # Email gets its own focused pass (work module): it opens every real unread email and reads the body; inside the big
 # brief prompt, small details (one person's expired login in a long report) got lost. Opus: Sonnet still dropped them.
 if [ "$PF" = ~/.local/share/brief/prompt-work.txt ]; then

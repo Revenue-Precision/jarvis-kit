@@ -14,6 +14,9 @@ __NIGHT__
 7. Discord DMs (__NAME__ mostly DMs __DISCORD_CONTACT__; one spoken line only if there's something; add a '## Discord' section):
 __DISCORD__
 
+7p. Personal (__NAME__'s own life, not work; only if there's something below; follow each block's instruction, short and warm, never preachy):
+__PERSONAL__
+
 7b. WHERE WE ARE (so __NAME__ never has to ask "where are we"): add a '## Where we are' section right after '## Today': agent runs since yesterday (what each finished, PR links, any DECISION waiting), PRs waiting for __NAME__ (check status; conflicts called out), and what's already merged. Use EXACTLY these two labels so they can't be confused:
    - "**Open PRs waiting for you:**" only PRs still open that need __NAME__'s review/merge (from "Open agent PRs" below), with check status and conflicts called out; "none" if there are none.
    - "**Merged since yesterday (already done):**" PRs merged in the last 24 h (from what Jarvis already said and the agent runs). Nothing to do; keep it to one line.

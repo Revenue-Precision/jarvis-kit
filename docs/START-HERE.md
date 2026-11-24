@@ -1,9 +1,28 @@
 # Start here
 
-Seven steps from a fresh Omarchy laptop to talking to Jarvis. Do them in order. Each step says what you should see.
-If you don't see it, stop there and run `jarvis doctor` (after step 5), or send a screenshot to whoever set you up.
+**The path: install Omarchy, then install jarvis-kit.** Jarvis runs on Omarchy (Arch Linux + Hyprland); that's what the
+team uses day to day. Step 0 gets Omarchy onto the laptop, then seven steps take you to talking to Jarvis. Do them in
+order. Each step says what you should see. If you don't see it, stop there and run `jarvis doctor` (after step 5), or
+send a screenshot to whoever set you up.
 
-**You need:** an Omarchy laptop, a paid Claude account, and a GitHub account that's in the company's GitHub org.
+**You need:** a laptop for Omarchy, a USB stick (8 GB or more), a paid Claude account, and a GitHub account that's in
+the company's GitHub org.
+
+## 0. Install Omarchy
+
+Already on Omarchy? Run `omarchy update`, then go to step 1.
+
+1. Download the Omarchy ISO from [omarchy.org](https://omarchy.org) and write it to the USB stick (the site links a
+   writer tool; on a Mac, balenaEtcher works). This wipes the stick.
+2. Boot the laptop from the stick (hold the boot-menu key at power-on: often F12, F2 or Esc) and follow the installer.
+   It wipes the laptop's disk: back up first. Pick a disk password you'll remember; you type it at every boot.
+3. After the first login, connect to Wi-Fi from the Omarchy menu (`SUPER + SPACE`), open a terminal (`SUPER + RETURN`)
+   and run `omarchy update`.
+
+**You should see:** the Omarchy desktop with the bar at the top. `SUPER + SPACE` opens the Omarchy menu.
+
+*Coming from a Mac?* Read [start-here-mac.md](start-here-mac.md) alongside this: it maps the Mac habits (shortcuts,
+where settings live) onto Omarchy. Jarvis itself doesn't run on macOS.
 
 **Typing commands:** a line in a grey box is a command. Copy it, paste it into the terminal with `Ctrl + Shift + V`
 (not `Ctrl + V`), and press Enter.
@@ -87,7 +106,7 @@ Next, read **[What to say on day one](FIRST-10-MINUTES.md)** (or run `jarvis tip
 |---|---|
 | Talk instead of type | Hold `SUPER + ALT + V`, speak, let go. Nothing happens? Run `superwhisper` once to finish its setup. |
 | Quick one-liners ("open Spotify", "volume up") | `SUPER + ALT + J` |
-| Stop it talking | `SUPER + .` |
+| Stop it talking (the mute key) | `SUPER + .` (to keep it quiet: say "mute", or `SUPER + SHIFT + H`) |
 | Stop everything it's doing | `jarvis pause` (and `jarvis resume`) |
 | Check something is broken | `jarvis doctor` |
 | Change anything | Ask Jarvis: "make the voice British", "call me Fil", "turn off the afternoon nudge" |

@@ -457,7 +457,7 @@ Panel {
         // ---------- listening ----------
         PanelSeparator { foreground: root.bar.foreground }
         PanelSectionHeader { text: "Listening"; foreground: root.bar.foreground; fontFamily: root.bar.fontFamily }
-        Sw { label: "Voice replies"; description: "Jarvis talks back (SUPER+SHIFT+M)"; checked: root.s.voice; onClicked: root.flip("voice") }
+        Sw { label: "Voice replies"; description: "Jarvis talks back (SUPER+. stops it; SUPER+SHIFT+H mutes)"; checked: root.s.voice; onClicked: root.flip("voice") }
         Sw { label: "Wake word"; description: "Listen for “Hey Jarvis” on the mic"; checked: root.s.wake; onClicked: root.flip("wake") }
         Sw {
           label: "Hand gestures"

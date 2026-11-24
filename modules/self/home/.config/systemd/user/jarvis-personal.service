@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis personal: evening wind-down line and the daily question (only what's switched on in ~/.config/jarvis/personal/settings.env)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-personal tick
+TimeoutStartSec=600

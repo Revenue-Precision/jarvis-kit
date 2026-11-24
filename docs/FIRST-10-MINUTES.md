@@ -62,5 +62,5 @@ Turn any of these off by asking: "turn off the day wrap".
 
 - **It acts, not just answers.** It can open apps, edit files and run commands. Ask for what you want done.
 - **It sends emails or messages only when you say "send".**
-- **Stop it:** `SUPER + .` stops it talking. `jarvis pause` stops every Claude call until `jarvis resume`.
+- **Stop it:** `SUPER + .` (the mute key) stops it talking; say "mute" or press `SUPER + SHIFT + H` to keep it quiet. `jarvis pause` stops every Claude call until `jarvis resume`.
 - **Something off?** Run `jarvis doctor`. It ends with a numbered list of fixes.

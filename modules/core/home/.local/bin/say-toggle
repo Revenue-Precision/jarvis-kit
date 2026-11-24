@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stop the voice mid-sentence and toggle mute. Bound to SUPER+SHIFT+M.
+# Stop the voice mid-sentence and toggle mute. Bound to SUPER+SHIFT+H (SUPER+. just stops it talking).
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 VN=${JARVIS_VOICE_NAME:-Jarvis}
 pkill -f "^$HOME/.local/share/kokoro/venv/bin/python $HOME/.local/share/kokoro/speak.py" ; pkill -f '^pw-play -a --rate 24000'

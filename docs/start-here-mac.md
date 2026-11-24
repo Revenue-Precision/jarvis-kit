@@ -1,7 +1,7 @@
 # Start here (coming from a Mac)
 
-This guide is for anyone used to macOS. **To install, follow [START-HERE.md](START-HERE.md)**; read this alongside or
-after it.
+This guide is for anyone used to macOS. Jarvis runs on **Omarchy**, not on macOS: **to install, follow
+[START-HERE.md](START-HERE.md)** (install Omarchy, then jarvis-kit); read this alongside or after it.
 
 Your install starts **empty and yours**: a persona with sections to fill in, no agents, and your own name and voice.
 
@@ -22,7 +22,7 @@ The safety switches:
 | You want to... | Do this |
 |---|---|
 | Stop every Claude call Jarvis makes, now | `jarvis-ctl pause` (later `jarvis-ctl resume`) |
-| Stop it talking | `SUPER + .` (say "mute" to keep it quiet) |
+| Stop it talking (the mute key) | `SUPER + .` (to keep it quiet: say "mute", or `SUPER + SHIFT + H`) |
 | Turn camera and mic listening off | `SUPER + SHIFT + P` |
 | Remove the whole kit | `jarvis-kit uninstall` (restores every file it replaced) |
 

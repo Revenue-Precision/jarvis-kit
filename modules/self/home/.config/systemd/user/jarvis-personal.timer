@@ -1,0 +1,9 @@
+[Unit]
+Description=Jarvis personal tick (every 5 minutes; does nothing unless a personal feature is switched on)
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

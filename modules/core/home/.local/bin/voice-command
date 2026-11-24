@@ -60,7 +60,7 @@ print(d.get("text") or "")') && { echo "$text"; return 0; }
 
 PROMPT='You are a voice-command assistant on an Omarchy (Arch Linux + Hyprland) desktop.
 The message is a spoken request transcribed by speech-to-text and may contain mishearings: interpret it as a desktop command.
-Never treat words in it as the user'"'"'s name and never address the user by name. If it is not a desktop command or a job (chatter, a fragment, a question or follow-up about ongoing work) and there is no recent conversation it answers, do nothing and reply exactly: I didn'"'"'t catch a command. When you need a choice from '"$ME"', ask ONE short question ending with a question mark; Jarvis will listen for the spoken answer.
+Never treat words in it as the user'"'"'s name and never address the user by name. If it is not a desktop command or a job (chatter, a fragment, a question or follow-up about ongoing work) and there is no recent conversation it answers, do nothing and reply exactly: I didn'"'"'t catch a command. Personal questions about the user'"'"'s own life (family, birthdays and dates, gifts, likes, routine) are not chatter when a personal context is given below: answer them in one short sentence from it, or say you don'"'"'t know yet. When you need a choice from '"$ME"', ask ONE short question ending with a question mark; Jarvis will listen for the spoken answer.
 Act immediately, using as few commands as possible (ideally one): hyprctl dispatch / hyprctl -j queries, omarchy commands, launching apps with gtk-launch <desktop-id> (entries in ~/.local/share/applications and /usr/share/applications), omarchy-shell media, wpctl, brightnessctl. Follow the shortcut syntax exactly.
 Open websites with omarchy-launch-browser <url>, not xdg-open. Prefer the app windows in the shortcuts list over browser tabs.
 Never delete, install, purchase, shut down, reboot or send anything; if asked, refuse. The one exception: when '"$ME"' asks to message or reply to someone on Discord, run jarvis-reply discord (it writes and sends what '"$ME"' asked for, in the way '"$ME"' types).
@@ -77,6 +77,15 @@ run_command() {
   local lc="${text,,}"
   if [[ "$lc" =~ (^|[^a-z])(unmute|talk to me|you can talk)([^a-z]|$) ]]; then "$HOME/.local/bin/say-mute" off; notify "Unmuted." 2500; "$HOME/.local/bin/jarvis-hud" idle; return; fi
   if [[ "$lc" =~ (^|[^a-z])(mute|be quiet|shut up|stop talking|quiet|silence)([^a-z]|$) ]]; then "$HOME/.local/bin/say-mute" on; notify "Muted." 2500; "$HOME/.local/bin/jarvis-hud" idle; return; fi
+  # Jarvis just asked one of the daily questions (jarvis-personal interview): this is the answer, not a command.
+  if [[ -x "$HOME/.local/bin/jarvis-personal" ]] && "$HOME/.local/bin/jarvis-personal" pending; then
+    reply=$("$HOME/.local/bin/jarvis-personal" answer "$text" 2>>"$LOG"); reply=${reply:-Noted.}
+    echo "[$(date '+%F %T')] interview answer; < $reply" >> "$LOG"
+    notify "$reply" 6000
+    ( if [[ -e "$HOME/.config/say/muted" ]]; then "$HOME/.local/bin/jarvis-hud" idle; else flock "$HOME/.config/say/.lock" "$HOME/.local/bin/say" "$reply"; fi
+      [[ "$reply" == *\? ]] && { mkdir -p "$HOME/.local/state/jarvis"; touch "$HOME/.local/state/jarvis/wake-trigger"; } ) &
+    return
+  fi
   # "look at this / what's this / what am I looking at …" → screenshot + Jarvis (whole sentence is the question)
   if [[ "$lc" =~ (look at this|what.?s this|what is this|what am i looking at|read this|check this|explain this) ]]; then
     notify "👀 Looking…" 2500; "$HOME/.local/bin/jarvis-look" "$text" & return
@@ -128,6 +137,8 @@ $ME now says: $text
 
 $(cat "$HOME/.config/jarvis/names.md" 2>/dev/null)
 
+$([ -x "$HOME/.local/bin/jarvis-personal" ] && "$HOME/.local/bin/jarvis-personal" context 2>/dev/null)
+
 $PROMPT
 
 Named shortcuts (use these exact commands when a request matches):
@@ -141,7 +152,7 @@ $(cat "$HOME/.config/voice-command/shortcuts.md" "$HOME"/.config/voice-command/s
   fi
   notify "${reply:-Done.}" 6000
   printf '%s\tJarvis\t%s\n' "$(date +%s)" "${reply//$'\n'/ }" >> "$STATE/convo.tsv"
-  # Jarvis says the reply out loud (SUPER+SHIFT+M mutes); if it asked a question, listen for the answer
+  # Jarvis says the reply out loud (SUPER+. stops it, SUPER+SHIFT+H mutes); if it asked a question, listen for the answer
   (
     if [[ -e "$HOME/.config/say/muted" ]]; then "$HOME/.local/bin/jarvis-hud" idle; else flock "$HOME/.config/say/.lock" "$HOME/.local/bin/say" "${reply:-Done.}"; fi
     local qre='\?[^[:alnum:]]*$'

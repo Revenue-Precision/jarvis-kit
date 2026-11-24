@@ -52,7 +52,7 @@ See what's going on:
 ## 4. Voice
 
 - Hold `SUPER + ALT + V`, talk, let go. Or say "Hey Jarvis" if you switched the wake word on.
-- Say or type "mute" / "talk to me" to mute and unmute it (`SUPER + SHIFT + M` too, unless Omarchy's Music key already has it: then the installer leaves it as Music). `SUPER + .` stops it talking right now.
+- **The mute key is `SUPER + .`**: it stops Jarvis talking at once. To keep it quiet, say or type "mute" ("talk to me" undoes it) or press `SUPER + SHIFT + H` (H for hush).
 - `SUPER + SHIFT + P` turns camera and mic listening off.
 - Words it mishears: add them to `~/.config/jarvis/names.md`. No voice at all: `jarvis-kit setup-voice`.
 

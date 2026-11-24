@@ -98,13 +98,14 @@ doctor)
   info "Voice"
   chk "Jarvis's voice is downloaded" "[ -s '$HOME/.local/share/kokoro/kokoro-v1.0.onnx' ] && [ -x '$HOME/.local/share/kokoro/venv/bin/python' ]" "run jarvis-kit setup-voice (about 340 MB, once)"
   chk "voice: $(cat "$HOME/.config/say/voice" 2>/dev/null)" "[ -s '$HOME/.config/say/voice' ]" "run jarvis-kit render"
-  [ -e "$HOME/.config/say/muted" ] && note "Jarvis is muted: run say-toggle (or say \"talk to me\") to unmute it"
+  [ -e "$HOME/.config/say/muted" ] && note "Jarvis is muted: say \"talk to me\" or press SUPER+SHIFT+H to unmute it (SUPER + . only stops it talking)"
   chk "Superwhisper (turns your speech into text)" "command -v superwhisper" "$(fix_of superwhisper), then open it once: superwhisper"
   info "Keybindings"
   if [ -f "$HOME/.config/hypr/jarvis-kit.lua" ]; then
     chk "jarvis-kit.lua included from hyprland.lua" "grep -qF 'hypr.jarvis-kit' '$HOME/.config/hypr/hyprland.lua'" "re-run ./install.sh"
     if command -v hyprctl >/dev/null && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ "$NOSYS" = 0 ]; then
       chk "the Jarvis keys are loaded (SUPER+ALT+V)" "hyprctl binds -j | grep -q 'Voice command (hold to talk)'" "log out and back in; if that doesn't help, ask Jarvis: \"why aren't my Jarvis keys working?\""
+      chk "the mute key SUPER + . stops Jarvis talking (say \"mute\" or SUPER+SHIFT+H to keep it quiet)" "hyprctl binds -j | jq -e '.[] | select(.modmask==64 and .key==\"PERIOD\" and (.description|test(\"Jarvis: stop\")))' >/dev/null" "SUPER + . is bound to something else: see the 'skipped' lines in ~/.config/hypr/jarvis-kit.lua, or re-run ./install.sh --bind-clash replace"
       dup=$(hyprctl binds -j 2>/dev/null | jq -r '[.[] | select(.release|not) | "\(.modmask) \(.key)"] | group_by(.) | map(select(length>1) | .[0]) | .[]' 2>/dev/null)
       jk=$(grep -oE 'o\.(bind|rebind|bind_hold)\("[^"]+"' "$HOME/.config/hypr/jarvis-kit.lua" | sed 's/.*("//; s/"$//')
       clash=""
