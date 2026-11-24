@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Morning brief: today's tasks + yesterday's work (+ unread email and today's calendar with the work module)
 # → spoken + saved to $JARVIS_BRIEFS_DIR/DATE.md. Run once a day by brief-watch (first unlock after 07:00).
+# morning-brief --dry-run [FILE]: build the brief into FILE (default /tmp/brief-dry.md) and print it; no notifications,
+# no voice, no new tasks, today's brief untouched.
 set -u
+DRY=0; [ "${1:-}" = --dry-run ] && { DRY=1; DRYOUT=${2:-/tmp/brief-dry.md}; }
+notify-send() { [ $DRY = 1 ] || command notify-send "$@"; }
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 ME=${JARVIS_USER_NAME:-the user}; BRIEFS=${JARVIS_BRIEFS_DIR:-$HOME/Work/briefs}; WORKDIR=${JARVIS_WORK_DIR:-$HOME/Work}
 WORKCTX=${JARVIS_WORK_CONTEXT:-$HOME/Work/JARVIS-WORK.md}; BACKLOG=${JARVIS_BACKLOG:-$HOME/Work/BACKLOG.md}
 has_work() { [[ " ${JARVIS_MODULES:-} " == *" work "* ]]; }
-[ -x ~/.local/bin/jarvis-backlog ] && { ~/.local/bin/jarvis-backlog sync >/dev/null 2>&1 || true; }   # tick backlog items whose PRs merged
+[ $DRY = 0 ] && [ -x ~/.local/bin/jarvis-backlog ] && { ~/.local/bin/jarvis-backlog sync >/dev/null 2>&1 || true; }   # tick backlog items whose PRs merged
 mkdir -p "$BRIEFS" ~/.local/state/brief ~/.local/state/jarvis
-DAY=$(date +%F); OUT=$BRIEFS/$DAY.md; LOG=~/.local/state/brief/last.log
+DAY=$(date +%F); OUT=$BRIEFS/$DAY.md; LOG=~/.local/state/brief/last.log; [ $DRY = 1 ] && OUT=$DRYOUT
 notify-send -a "Jarvis" "Morning brief" "Putting your brief together…"
 # Yesterday's work: files changed in the work folder in the last 24h (skip junk), grouped by project folder
 WORK=$(find "$WORKDIR" -mindepth 2 -type f -mtime -1 \
@@ -42,12 +46,16 @@ WEEKNOTE=""; [ "$(date +%u)" = 1 ] && WEEKNOTE="It's Monday: ALSO list the whole
 PROMPT=${PROMPT//__AGENTS__/${AGENTS:-none}}
 PROMPT=${PROMPT//__PRS__/${PRS:-none}}
 PROMPT=${PROMPT//__TOLD__/${TOLD:-nothing}}
+# Self-hosted servers (work module, ~/.config/jarvis/deploy-targets): deployed commit vs origin/main, checked now
+DEPLOYS=$([ -x ~/.local/bin/jarvis-deploy-status ] && timeout 90 ~/.local/bin/jarvis-deploy-status 2>/dev/null)
+PROMPT=${PROMPT//__DEPLOYS__/${DEPLOYS:-no servers configured}}
 PROMPT=${PROMPT//__WEEKNOTE__/$WEEKNOTE}
 PROMPT=${PROMPT//__DISCORD_CONTACT__/${JARVIS_DISCORD_CONTACT:-nobody in particular}}
-cd ~ && RES=$(timeout 300 ~/.local/bin/jarvis-claude brief -p --model sonnet "${TOOLS[@]}" <<<"$PROMPT" 2>>"$LOG")
+cd ~ && RES=$(timeout 480 ~/.local/bin/jarvis-claude brief -p --model sonnet "${TOOLS[@]}" <<<"$PROMPT" 2>>"$LOG")
 [ -z "$RES" ] && { notify-send -a Jarvis "Morning brief failed" "See $LOG"; exit 1; }
 SPOKEN=$(printf '%s' "$RES" | sed '/^===MD===$/,$d')
 printf '%s\n' "$RES" | sed '1,/^===MD===$/d' | sed '/^===TASKS===$/,$d' > "$OUT"
+[ $DRY = 1 ] && { printf '%s\n\n--- spoken ---\n' "$(cat "$OUT")"; printf '%s\n' "$SPOKEN"; printf -- '--- tasks ---\n%s\n' "$(sed '1,/^===TASKS===$/d' <<<"$RES")"; exit 0; }
 printf '%s\n' "$RES" | sed '1,/^===TASKS===$/d' | while IFS='|' read -r task keys; do
   task=$(echo "$task" | xargs); keys=$(echo "$keys" | tr -d ' ')
   [ "$(wc -w <<<"$task")" -ge 3 ] && ~/.local/bin/jtask add "$task" --keys "${keys:-x}" --source brief >> "$LOG"

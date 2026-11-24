@@ -88,6 +88,10 @@ else id=$(cat /proc/sys/kernel/random/uuid); echo "$id" > "$AG/session-id"; SESS
 SB_RULE="- Production data: Supabase${SB_NAME:+ project \"$SB_NAME\"}${SB_ID:+ (id $SB_ID)}. Use execute_sql with SELECT queries ONLY: never INSERT/UPDATE/DELETE/ALTER, never apply migrations. query_logs and get_advisors are fine."
 [ -n "$SB_NAME$SB_ID" ] || SB_RULE="- Production data: read-only only, if you have a way to read it; never change it."
 V_RULE="- Vercel: runtime errors and logs${VPROJ:+ for the $VPROJ project} (find its id with list_projects; read-only)."
+# Self-hosted servers (~/.config/jarvis/deploy-targets): their deployed commit vs origin/main, so "is my fix live" is checked
+# against what really runs, not against CI runs (CI can be down while servers are deployed by hand).
+DEPLOYS=$([ -x ~/.local/bin/jarvis-deploy-status ] && timeout 90 ~/.local/bin/jarvis-deploy-status 2>/dev/null)
+D_RULE=""; [ -n "$DEPLOYS" ] && D_RULE="- Self-hosted servers, checked by $VN just now (deployed commit vs origin/main): $(tr '\n' ' ' <<<"$DEPLOYS"). Judge whether a fix is live on a server ONLY from that (git merge-base --is-ancestor <fix> <server commit>), never from CI runs. If a server is behind, say so plainly at the top of the report."
 
 P=$AG/prompt.txt
 {
@@ -107,6 +111,7 @@ New run, $(date '+%A %-d %B %Y %H:%M').
 3. For every ERROR and every UNHAPPY user in it: work out what actually happened and why.
    $SB_RULE
    $V_RULE
+   ${D_RULE}
    ${EXTRA:+- $EXTRA}
    - Save any query worth reusing in $AG/scratch/ (one .sql file per topic, commented).
 4. Fix what can be fixed in code, in $REPO: Jarvis has switched that checkout to a fresh branch $BR (from origin/$BASE) for you. Small, focused commits with clear messages.

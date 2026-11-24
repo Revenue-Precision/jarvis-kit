@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# jarvis-deploy-status — is each self-hosted server running the latest commit of its branch?
+# Compares the commit checked out on the server (over SSH, read-only) with origin/<branch>, and prints one plain line
+# per server, e.g. "API server: up to date with main (1a2b3c4d), last deployed Tue 24 Nov 07:54 UTC."
+# Used by the morning brief and the report fixer, so "stale deploy" claims come from the real commit, not CI runs.
+#
+# Servers: ~/.config/jarvis/deploy-targets, one per line (# comments ok):
+#   Name|user@host|/remote/checkout|/local/checkout|branch|ssh-key (optional)
+# Nothing configured → prints nothing.
+set -uo pipefail
+CONF=${JARVIS_DEPLOY_TARGETS:-$HOME/.config/jarvis/deploy-targets}
+[ -f "$CONF" ] || exit 0
+when() { TZ=UTC date -d "@$1" '+%a %-d %b %H:%M UTC'; }
+grep -vE '^\s*(#|$)' "$CONF" | while IFS='|' read -r name host rpath lpath branch key; do
+  branch=${branch:-main}; opts=(-o BatchMode=yes -o ConnectTimeout=8); [ -n "${key:-}" ] && opts+=(-i "${key/#\~/$HOME}")
+  info=$(timeout 25 ssh "${opts[@]}" "$host" "cd '$rpath' && git rev-parse HEAD && git log -g -1 --date=unix --format=%gd" </dev/null 2>/dev/null)
+  sha=$(sed -n 1p <<<"$info"); at=$(sed -n 2p <<<"$info" | grep -oE '[0-9]{9,}')
+  if [ -z "$sha" ]; then echo "$name: couldn't check (SSH to the server failed)."; continue; fi
+  lpath=${lpath/#\~/$HOME}
+  timeout 30 git -C "$lpath" fetch -q origin "$branch" </dev/null 2>/dev/null
+  main=$(git -C "$lpath" rev-parse -q --verify "origin/$branch" 2>/dev/null) \
+    || main=$(timeout 20 git -C "$lpath" ls-remote origin "refs/heads/$branch" 2>/dev/null | cut -f1)
+  dep=${at:+, last deployed $(when "$at")}
+  if [ -z "$main" ]; then echo "$name: running ${sha:0:8}$dep (couldn't read origin/$branch to compare)."
+  elif [ "$sha" = "$main" ]; then echo "$name: up to date with $branch (${sha:0:8})$dep."
+  elif git -C "$lpath" merge-base --is-ancestor "$sha" "$main" 2>/dev/null; then
+    n=$(git -C "$lpath" rev-list --first-parent --count "$sha..$main")   # merges/PRs, not every commit inside them
+    echo "$name: behind $branch by $n change(s) (running ${sha:0:8}, $branch is ${main:0:8})$dep. Needs a deploy."
+  else echo "$name: running ${sha:0:8}, which is not on $branch (${main:0:8})$dep. Check it by hand."
+  fi
+done
