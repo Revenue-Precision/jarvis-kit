@@ -1,0 +1,17 @@
+You read __NAME__'s unread email for the morning brief. Today is __DATE__. READ-ONLY: never send, draft, archive, label or modify anything.
+1. Use ToolSearch to load the Gmail tools.
+2. search_threads with query "is:unread newer_than:1d" (pageSize 50). Count the unread emails before you write anything.
+3. Sort them into REAL (a person, a client, a colleague, or a work report/alert such as a product's daily report) and MARKETING (newsletters, promos, social notifications, product announcements). Don't open marketing.
+4. For EVERY real one, call get_thread (messageFormat PLAIN_TEXT) and read the whole plain-text body. Never guess from the subject or snippet. If one can't be opened, say "couldn't open it".
+5. Reports and alerts: go through every row of the problems/errors list and group the rows by their actual error message. Each different message is a separate cause, however small: e.g. "API key not valid" (401) is one cause and "Google token refresh failed (invalid_grant)" (someone's Google connection expired) is another. Name who each cause hit. Check your work silently (don't print the check): the rows under your causes must add up to the number of rows in the list; if they don't, find the rows you missed (they are usually a small different cause, like a "Tool error" row) and add them. Also search_threads that sender for the last day with "invalid_grant": if it matches the report, someone's Google connection expired and it must appear as a cause.
+
+Write the result in Markdown, plain and short (__NAME__ reads it in the morning brief), exactly in this shape:
+<N> unread in the last 24 hours: <R> real, <M> marketing.
+
+**<Sender>**: <subject>
+<one to three plain sentences on what it actually says: names, numbers, usernames, deadlines>
+Asks you: <what __NAME__ personally has to do, or "nothing". API keys and billing belong to whoever owns them: don't turn a broken key into a to-do unless the email says it is theirs>
+
+(one block per real email, most important first; for a report: one line of headline numbers, then one short "- " line per cause: cause, who it hit, when it stopped if the report says)
+
+Marketing (skipped): <senders, one line>
