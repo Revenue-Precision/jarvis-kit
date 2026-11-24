@@ -109,6 +109,7 @@ Next, read **[What to say on day one](FIRST-10-MINUTES.md)** (or run `jarvis tip
 | Stop it talking (the mute key) | `SUPER + .` (to keep it quiet: say "mute", or `SUPER + SHIFT + H`) |
 | Stop everything it's doing | `jarvis pause` (and `jarvis resume`) |
 | Check something is broken | `jarvis doctor` |
+| An "Update ready" notification | `jarvis apps` installs the new Jarvis Chat (or switcher, swipes); it asks your password once. Close Jarvis Chat and open it again afterwards. |
 | Change anything | Ask Jarvis: "make the voice British", "call me Fil", "turn off the afternoon nudge" |
 
 The longer guides: [coming from a Mac](start-here-mac.md) (shortcuts, safety switches, where settings live) and

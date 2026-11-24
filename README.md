@@ -130,9 +130,16 @@ pulls into your clone, reinstalls, and sends a notification that opens what chan
 kept as yours**: the update skips it and lists it in the report. Your config files (persona, agents, kit.env) are
 always kept.
 
+The desktop apps update too. If you have Jarvis Chat, the switcher or swipes installed and the update brings a newer
+version (or changed sources), it rebuilds them. Installing a package needs sudo: if yours needs no password it's
+installed straight away; otherwise you get an **Update ready** notification ("Jarvis Chat 0.4.0 is ready — run
+jarvis-kit apps to install") and `jarvis-kit doctor` lists it. An app that's open keeps running the old version until
+you close and reopen it (the switcher and swipes switch over at your next login); nothing is stopped for you.
+
 ```sh
 jarvis-kit update --check   # what's new, without applying it
 jarvis-kit update           # apply now
+jarvis-kit apps             # install the desktop apps an update built (asks your password once)
 systemctl --user disable --now jarvis-kit-update.timer   # stop automatic updates
 ```
 

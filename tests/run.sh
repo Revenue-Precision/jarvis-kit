@@ -167,6 +167,65 @@ echo '# fil tweak' >> "$HB/.local/bin/jarvis-brief"
 HOME=$HB "$U/clone/bin/jarvis-kit" update > "$T/upd-boot.log" 2>&1; rc=$?
 check "first update on an older install: runs from the clone, keeps edits, records checksums" "[ $rc = 0 ] && grep -q '# fil tweak' '$HB/.local/bin/jarvis-brief' && grep -q jarvis-brief '$HB/.local/share/jarvis-kit/last-update.md' && [ -s '$HB/.local/share/jarvis-kit/installed.sha256' ] && grep -q KIT_REPO '$HB/.local/share/jarvis-kit/source'"
 
+echo "== 6b. jarvis-kit update rebuilds the desktop apps you have (fake pacman/makepkg/sudo/pgrep)"
+FB=$U/fakebin; HD=$U/home-desk; mkdir -p "$FB" "$HD"; FDB=$U/pkgdb; FLOG=$U/fake.log; : > "$FLOG"
+cat > "$FB/pacman" <<'EOF'
+#!/bin/bash
+case $1 in
+  -Q) grep "^$2 " "$FAKE_PKGDB" || exit 1 ;;
+  -U) shift; echo "pacman -U $*" >> "$FAKE_LOG"
+      for f in "$@"; do [ -f "$f" ] || continue; read -r n v < "$f"; grep -v "^$n " "$FAKE_PKGDB" > "$FAKE_PKGDB.t"; echo "$n $v" >> "$FAKE_PKGDB.t"; mv "$FAKE_PKGDB.t" "$FAKE_PKGDB"; done ;;
+  *) exit 1 ;;
+esac
+EOF
+cat > "$FB/makepkg" <<'EOF'
+#!/bin/bash
+. ./PKGBUILD
+f=$PWD/$pkgname-$pkgver-$pkgrel-x86_64.pkg.tar.zst
+if [ "${1:-}" = --packagelist ]; then echo "$PWD/$pkgname-debug-$pkgver-$pkgrel-x86_64.pkg.tar.zst"; echo "$f"; exit 0; fi
+echo "makepkg $pkgname $*" >> "$FAKE_LOG"
+echo "$pkgname $pkgver-$pkgrel" > "$f"
+EOF
+cat > "$FB/sudo" <<'EOF'
+#!/bin/bash
+if [ "$1" = -n ]; then shift; [ "${FAKE_SUDO_NOPASS:-0}" = 1 ] || { echo "sudo: a password is required" >&2; exit 1; }; fi
+echo "sudo $*" >> "$FAKE_LOG"; exec "$@"
+EOF
+printf '#!/bin/bash\n[ -n "${FAKE_RUNNING:-}" ] && [ "${@: -1}" = "$FAKE_RUNNING" ] && echo 4242\n' > "$FB/pgrep"
+printf '#!/bin/bash\necho "pkill $*" >> "$FAKE_LOG"\n' > "$FB/pkill"
+chmod +x "$FB"/*
+export FAKE_PKGDB=$FDB FAKE_LOG=$FLOG
+pv() { sed -n "s/^$2=//p" "$U/clone/modules/desktop/apps/$1/pkgbuild/PKGBUILD"; }
+CHAT=$(pv jarvis-chat pkgver); SW="$(pv switcher pkgver)-$(pv switcher pkgrel)"
+printf 'jarvis-chat 0.0.1-1\nswitcher %s\n' "$SW" > "$FDB"   # an old Jarvis Chat, a current switcher, no swipes
+(cd "$U/clone" && HOME=$HD ./install.sh --modules core,desktop --yes --no-systemd --no-plugins --name Sam > "$T/desk-install.log" 2>&1)
+echo '# chat change' >> "$U/src/modules/desktop/apps/jarvis-chat/README.md"
+git -C "$U/src" -c user.name=t -c user.email=t@t commit -qam "chat sync" && git -C "$U/src" push -q "$U/origin.git" main
+dk() { HOME=$HD PATH="$FB:$PATH" JARVIS_KIT_APPS_TEST=1 JARVIS_NOTIFY_DRYRUN=1 "$@"; }
+dk env FAKE_RUNNING=jarvis-chat "$HD/.local/bin/jarvis-kit" update > "$T/desk-upd.log" 2>&1; rc=$?
+AS=$HD/.local/share/jarvis-kit/apps; INBOX=$HD/.local/state/jarvis/inbox.jsonl
+check "update exits 0 (no passwordless sudo)" "[ $rc = 0 ]"
+check "it built the old app only, without asking for a password" "[ \"\$(grep -c '^makepkg' '$FLOG')\" = 1 ] && grep -q '^makepkg jarvis-chat' '$FLOG' && ! grep -q '^sudo' '$FLOG'"
+check "not installed: the package waits, the notification says how" "grep -q '^jarvis-chat 0.0.1-1' '$FDB' && [ -s '$AS/jarvis-chat.pending' ] && grep -q \"Jarvis Chat $CHAT is ready — run jarvis-kit apps\" '$INBOX'"
+check "a current app is only remembered, a missing one ignored" "[ -s '$AS/switcher.built' ] && [ ! -e '$AS/swipes.built' ]"
+check "the update report lists it" "grep -q 'Desktop apps' '$HD/.local/share/jarvis-kit/last-update.md' && grep -q 'is ready' '$HD/.local/share/jarvis-kit/last-update.md'"
+dk env FAKE_RUNNING=jarvis-chat "$HD/.local/bin/jarvis-kit" doctor > "$T/desk-doctor.log" 2>&1
+check "doctor: Update ready line with the fix" "grep -q \"Update ready: Jarvis Chat $CHAT (you have 0.0.1)\" '$T/desk-doctor.log' && grep -q 'run jarvis-kit apps' '$T/desk-doctor.log'"
+dk env FAKE_RUNNING=jarvis-chat "$HD/.local/bin/jarvis-kit" apps > "$T/desk-apps.log" 2>&1; rc=$?
+check "jarvis-kit apps installs the waiting package (sudo, no rebuild)" "[ $rc = 0 ] && grep -q \"^jarvis-chat $CHAT-\" '$FDB' && grep -q '^sudo pacman -U' '$FLOG' && [ \"\$(grep -c '^makepkg' '$FLOG')\" = 1 ] && [ ! -e '$AS/jarvis-chat.pending' ]"
+check "an open app isn't stopped; you're told to reopen it" "! grep -q pkill '$FLOG' && grep -q 'close it and open it again' '$T/desk-apps.log'"
+dk "$HD/.local/bin/jarvis-kit" doctor > "$T/desk-doctor2.log" 2>&1
+check "doctor: no update waiting now" "! grep -q 'Update ready' '$T/desk-doctor2.log' && grep -q \"Jarvis Chat $CHAT\" '$T/desk-doctor2.log'"
+echo '# switcher fix, same version' >> "$U/src/modules/desktop/apps/switcher/README.md"
+git -C "$U/src" -c user.name=t -c user.email=t@t commit -qam "switcher fix" && git -C "$U/src" push -q "$U/origin.git" main
+: > "$FLOG"; dk env FAKE_SUDO_NOPASS=1 FAKE_RUNNING=switcher "$HD/.local/bin/jarvis-kit" update > "$T/desk-upd2.log" 2>&1; rc=$?
+check "passwordless sudo: a changed source (same version) is rebuilt and installed during the update" "[ $rc = 0 ] && grep -q '^makepkg switcher' '$FLOG' && grep -q '^sudo pacman -U --noconfirm .*switcher-' '$FLOG' && ! grep -q '^makepkg jarvis-chat' '$FLOG' && [ ! -e '$AS/switcher.pending' ]"
+check "running switcher left alone, told it switches over at next login" "! grep -q pkill '$FLOG' && grep -q 'Alt+Tab switcher .* is installed. It.s open now, so it switches over when you next log in' '$INBOX'"
+sed -i 's/^jarvis-chat .*/jarvis-chat 99.0-1/' "$FDB"; : > "$FLOG"
+dk "$HD/.local/bin/jarvis-kit" apps > "$T/desk-apps2.log" 2>&1
+check "a newer app than the kit's is never downgraded" "! grep -q makepkg '$FLOG' && grep -q 'Jarvis Chat 99.0 is up to date' '$T/desk-apps2.log'"
+unset FAKE_PKGDB FAKE_LOG
+
 echo
 echo "logs: $T"
 echo "RESULT: $pass passed, $failn failed"

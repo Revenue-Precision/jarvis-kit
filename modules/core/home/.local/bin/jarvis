@@ -6,6 +6,7 @@
 #   jarvis start        the install steps and what you should see after each (docs/START-HERE.md)
 #   jarvis doctor       check everything and print plain fixes (same as jarvis-kit doctor)
 #   jarvis update       get the latest kit now
+#   jarvis apps         install new versions of Jarvis Chat, the switcher and swipes (after an "Update ready")
 #   jarvis pause|resume stop / allow every Claude call Jarvis makes
 #   jarvis help         this list
 DOCS=$HOME/.local/share/jarvis-kit/kit/docs
@@ -24,7 +25,7 @@ case ${1:-} in
     else echo "Claude Code isn't installed yet. Run: jarvis doctor"; exit 1; fi ;;
   tips|first|day-one) open_doc FIRST-10-MINUTES.md ;;
   start|steps) open_doc START-HERE.md ;;
-  doctor|update|uninstall|status|render|take|version|setup-voice|setup-wake|setup-gestures) exec jarvis-kit "$@" ;;
+  doctor|update|apps|uninstall|status|render|take|version|setup-voice|setup-wake|setup-gestures) exec jarvis-kit "$@" ;;
   pause|resume) exec jarvis-ctl "$@" ;;
   help|-h|--help) sed -n '2,/^DOCS=/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
   *) exec jarvis-ask "$@" ;;

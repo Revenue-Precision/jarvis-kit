@@ -13,7 +13,11 @@
 #   jarvis-kit status              modules, profile and manifest summary
 #   jarvis-kit take <name>         replace your edited copy of a kit file (e.g. jarvis-do) with the kit's own
 #   jarvis-kit update [--check]    pull the latest kit from GitHub and apply it. Files you edited yourself are kept
-#                                  (it tells you which). Runs by itself twice a day (jarvis-kit-update.timer).
+#                                  (it tells you which). Runs by itself twice a day (jarvis-kit-update.timer). New versions
+#                                  of the desktop apps you have are rebuilt too: installed straight away if sudo needs no
+#                                  password, otherwise you get an "Update ready" notification
+#   jarvis-kit apps [--all]        build and install the desktop apps (Jarvis Chat, switcher, swipes) that have a newer
+#                                  version in the kit (asks your password once). An open app keeps running: reopen it
 #
 # Your data (tasks, briefs, jobs, agent notes in ~/.local/share/jarvis) is never touched by uninstall.
 set -uo pipefail
@@ -41,6 +45,40 @@ fetch() {   # fetch <url> <dest>
   [ -s "$2" ] && { ok "have $(basename "$2")"; return 0; }
   run curl -fL --progress-bar -o "$2.part" "$1" && run mv "$2.part" "$2"
 }
+
+# ---- the desktop apps (Jarvis Chat, Alt+Tab switcher, swipes): built from the kit's sources, installed as pacman packages
+APPS="jarvis-chat switcher swipes"
+APPST=$KIT_STATE/apps     # <app>.built = source tree last installed, <app>.pending = "version tree package" built but not installed
+app_label() { case $1 in jarvis-chat) echo "Jarvis Chat" ;; switcher) echo "Alt+Tab switcher" ;; swipes) echo "Touchpad swipes" ;; *) echo "$1" ;; esac; }
+app_repo() {   # where to build from: the clone (updates pull there), else this kit copy
+  local r=""; [ -f "$KIT_STATE/source" ] && r=$(. "$KIT_STATE/source" 2>/dev/null; echo "${KIT_REPO:-}")
+  if [ -n "$r" ] && [ -d "$r/modules/desktop/apps" ]; then echo "$r"; else echo "$KIT_SRC"; fi
+}
+app_installed() { pacman -Q "$1" 2>/dev/null | awk '{print $2}'; }
+app_want() {   # pkgver-pkgrel of the kit's PKGBUILD
+  local p=$1/modules/desktop/apps/$2/pkgbuild/PKGBUILD
+  [ -f "$p" ] && echo "$(sed -n 's/^pkgver=//p' "$p" | head -1)-$(sed -n 's/^pkgrel=//p' "$p" | head -1)"
+}
+app_tree() { git -C "$1" rev-parse -q --verify "HEAD:modules/desktop/apps/$2" 2>/dev/null; }
+ver_gt() {   # is $1 a newer package version than $2?
+  if command -v vercmp >/dev/null; then [ "$(vercmp "$1" "$2")" -gt 0 ]
+  else [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; fi
+}
+app_needs() {   # app_needs <repo> <app>: installed, and the kit has a newer version or changed sources since the last build
+  local have want tree rec
+  have=$(app_installed "$2"); want=$(app_want "$1" "$2"); [ -n "$have" ] && [ -n "$want" ] || return 1
+  ver_gt "$want" "$have" && return 0
+  [ "$want" = "$have" ] || return 1   # yours is newer (built from the app's own repo): leave it alone
+  tree=$(app_tree "$1" "$2"); rec=$(cat "$APPST/$2.built" 2>/dev/null)
+  [ -n "$tree" ] && [ -n "$rec" ] && [ "$tree" != "$rec" ]
+}
+app_stale() {   # running an old copy (the binary was replaced under it)
+  local p; for p in $(pgrep -x "$1" 2>/dev/null); do readlink "/proc/$p/exe" 2>/dev/null | grep -q '(deleted)' && return 0; done; return 1
+}
+app_restart_hint() {   # what to do so the new version runs
+  case $1 in jarvis-chat) echo "close it and open it again" ;; *) echo "it switches over when you next log in" ;; esac
+}
+join_and() { local n=$#; case $n in 0) ;; 1) echo "$1" ;; *) local s="" i=0; for x in "$@"; do i=$((i+1)); if [ $i = 1 ]; then s=$x; elif [ $i = "$n" ]; then s="$s and $x"; else s="$s, $x"; fi; done; echo "$s" ;; esac; }
 
 case $cmd in
 # ------------------------------------------------------------------------------------------------ doctor
@@ -125,6 +163,17 @@ doctor)
     chk "$p enabled" "grep -q '\"$p\"' '$HOME/.config/omarchy/shell.json'" "omarchy plugin enable $p"
   done
   [[ " $MODULES " == *" desktop "* ]] && ! command -v jarvis-chat >/dev/null && note "the Jarvis Chat window isn't built yet (optional): cd ~/Work/jarvis-kit && ./install.sh --build-apps"
+  if [[ " $MODULES " == *" desktop "* ]] && command -v pacman >/dev/null; then
+    info "Desktop apps"
+    REPO=$(app_repo)
+    for a in $APPS; do
+      have=$(app_installed "$a"); [ -n "$have" ] || continue
+      want=$(app_want "$REPO" "$a"); name=$(app_label "$a")
+      if app_needs "$REPO" "$a"; then fail "Update ready: $name ${want%-*} (you have ${have%-*})" "run jarvis-kit apps (asks your password once)"
+      elif app_stale "$a"; then ok "$name ${have%-*}"; note "$name was updated while it was open: $(app_restart_hint "$a")"
+      else ok "$name ${have%-*}"; fi
+    done
+  fi
   fi
   info "Units"
   if [ "$NOSYS" = 0 ] && command -v systemctl >/dev/null; then
@@ -296,7 +345,7 @@ update)
       [ -n "$orig" ] && ! cmp -s "$f" "$orig" && echo "$f"
     done > "$KEEP"; fi
   UNITDIR=$HOME/.config/systemd/user; BEFORE=$(ls "$UNITDIR" 2>/dev/null)
-  LOG=$KIT_STATE/last-update.log
+  LOG=$KIT_STATE/last-update.log; rm -f "$KIT_STATE/apps/last-run.md"
   if ! JARVIS_KIT_KEEP=$KEEP "$KIT_REPO/install.sh" --yes --no-systemd --no-plugins --no-live-background \
         ${KIT_PROFILE_DIR:+--profile "$KIT_PROFILE_DIR"} > "$LOG" 2>&1; then
     g reset --quiet --hard "$OLD"; rm -f "$KEEP"
@@ -314,10 +363,80 @@ update)
   REPORT=$KIT_STATE/last-update.md
   { echo "# Jarvis kit updated ($(date '+%-d %b %H:%M'))"; echo; echo "## What changed"; [ "$BEHIND" = 0 ] && echo "- Nothing new on GitHub; this run switched on automatic updates." || g log --format='- %s' "$OLD..HEAD"
     if [ -s "$KEEP" ]; then echo; echo "## Kept your version of these (you'd edited them)"; sed 's|^'"$HOME"'|- ~|' "$KEEP"
-      echo; echo "The kit's new version of each is under $KIT_REPO/modules/<module>/home/ if you want to compare or copy it over."; fi; } > "$REPORT"
+      echo; echo "The kit's new version of each is under $KIT_REPO/modules/<module>/home/ if you want to compare or copy it over."; fi
+    if [ -s "$KIT_STATE/apps/last-run.md" ]; then echo; echo "## Desktop apps"; cat "$KIT_STATE/apps/last-run.md"; fi; } > "$REPORT"
   N=$(wc -l < "$KEEP"); rm -f "$KEEP"
   tell --title "Jarvis updated" --level ok --file "$REPORT" "$BEHIND new kit change(s) applied$([ "$N" -gt 0 ] && echo ", $N file(s) you edited kept as yours")."
   [ "$QUIET" = 1 ] || cat "$REPORT" ;;
+
+apps)
+  # jarvis-kit apps [--all]   build and install the desktop apps you have whose kit version is newer (asks your password)
+  # jarvis-kit apps --auto    what `jarvis-kit update` runs: never asks. Installs with `sudo -n` when sudo needs no
+  #                           password; otherwise leaves the built package and a notification to run `jarvis-kit apps`.
+  AUTO=0; ALL=0; for a in "$@"; do case $a in --auto) AUTO=1 ;; --all) ALL=1 ;; esac; done
+  quit() { [ "$AUTO" = 1 ] && exit 0; die "$1"; }
+  command -v pacman >/dev/null || quit "the desktop apps are Arch packages: this needs pacman (Omarchy)"
+  # shellcheck disable=SC1090
+  [ -f "$KIT_ENV" ] && . "$KIT_ENV"
+  [[ " ${JARVIS_MODULES:-} " == *" desktop "* ]] || quit "the desktop module isn't installed"
+  # a throwaway HOME (tests) must never build or install real packages unless it brought fakes
+  [ "$HOME" != "$(getent passwd "$(id -un)" | cut -d: -f6)" ] && [ -z "${JARVIS_KIT_APPS_TEST:-}" ] && quit "not your login HOME: skipping the apps"
+  REPO=$(app_repo); mkdir -p "$APPST"; LOG=$APPST/build.log; RESULT=$APPST/last-run.md
+  : > "$RESULT"
+  { echo; echo "== $(date '+%F %H:%M') jarvis-kit apps $*"; } >> "$LOG"
+  INSTALLED=(); RESTART=(); READY=(); FAILED=(); seen=0
+  for a in $APPS; do
+    have=$(app_installed "$a"); [ -n "$have" ] || continue; seen=1
+    want=$(app_want "$REPO" "$a"); tree=$(app_tree "$REPO" "$a"); name=$(app_label "$a"); ver=${want%-*}
+    if [ "$ALL" = 0 ] && ! app_needs "$REPO" "$a"; then
+      rm -f "$APPST/$a.pending"
+      # first look at an install that's already current: remember its sources, so a later change without a version bump counts
+      [ "$want" = "$have" ] && [ -n "$tree" ] && [ ! -s "$APPST/$a.built" ] && echo "$tree" > "$APPST/$a.built"
+      [ "$AUTO" = 1 ] || ok "$name ${have%-*} is up to date"
+      continue
+    fi
+    pkg=""
+    if [ -f "$APPST/$a.pending" ]; then   # built by an earlier update and waiting for your password: reuse it if still current
+      read -r pv pt pp < "$APPST/$a.pending"
+      [ "$pv" = "$want" ] && [ "$pt" = "${tree:--}" ] && [ -f "$pp" ] && pkg=$pp
+    fi
+    if [ -z "$pkg" ]; then
+      [ "$AUTO" = 1 ] || info "Building $name $ver"
+      d=$REPO/modules/desktop/apps/$a/pkgbuild
+      if (cd "$d" && makepkg -f --noconfirm) >> "$LOG" 2>&1; then
+        pkg=$(cd "$d" && makepkg --packagelist 2>/dev/null | grep -v -- "/$a-debug-" | head -1)
+      fi
+      if [ -z "$pkg" ] || [ ! -f "$pkg" ]; then FAILED+=("$name $ver"); warn "$name $ver didn't build (log: $LOG)"; continue; fi
+    fi
+    if [ "$AUTO" = 1 ]; then sudo -n pacman -U --noconfirm "$pkg" >> "$LOG" 2>&1; rc=$?
+    else info "Installing $name $ver (pacman asks for your password)"; sudo pacman -U --noconfirm "$pkg"; rc=$?; fi
+    if [ $rc = 0 ] && [ "$(app_installed "$a")" = "$want" ]; then
+      rm -f "$APPST/$a.pending"; [ -n "$tree" ] && echo "$tree" > "$APPST/$a.built"
+      if pgrep -x "$a" >/dev/null 2>&1; then RESTART+=("$a|$name $ver"); else INSTALLED+=("$name $ver"); fi
+      ok "$name $ver installed"
+    else
+      echo "$want ${tree:--} $pkg" > "$APPST/$a.pending"; READY+=("$name $ver")
+      [ "$AUTO" = 1 ] || warn "$name $ver didn't install"
+    fi
+  done
+  [ "$seen" = 1 ] || { [ "$AUTO" = 1 ] || say_ "  None of the desktop apps are installed. Build them with: cd $REPO && ./install.sh --build-apps"; exit 0; }
+  # Tell once, in plain words. A running app is never stopped: it keeps the old version until you reopen it.
+  tellapp() {   # level title message
+    echo "- $3" >> "$RESULT"
+    if [ "$AUTO" = 1 ]; then
+      if [ -x "$HOME/.local/bin/jarvis-notify" ]; then "$HOME/.local/bin/jarvis-notify" --source jarvis-kit --level "$1" --title "$2" "$3" >/dev/null 2>&1
+      elif command -v notify-send >/dev/null; then notify-send "$2" "$3" 2>/dev/null; fi
+    fi
+    say_ "  $3"
+  }
+  [ ${#INSTALLED[@]} -gt 0 ] && tellapp ok "Jarvis apps updated" "$(join_and "${INSTALLED[@]}") installed."
+  for r in "${RESTART[@]}"; do tellapp ok "Jarvis apps updated" "${r#*|} is installed. It's open now, so $(app_restart_hint "${r%%|*}")."; done
+  if [ ${#READY[@]} -gt 0 ]; then
+    if [ "$AUTO" = 1 ]; then tellapp info "Update ready" "$(join_and "${READY[@]}") $([ ${#READY[@]} = 1 ] && echo is || echo are) ready — run jarvis-kit apps to install (asks your password once)."
+    else tellapp warn "Update not installed" "$(join_and "${READY[@]}") didn't install. Try again: jarvis-kit apps"; fi
+  fi
+  [ ${#FAILED[@]} -gt 0 ] && tellapp warn "Jarvis app didn't build" "$(join_and "${FAILED[@]}") didn't build; the log is $LOG. Paste it into the Jarvis chat to get it fixed."
+  [ "$AUTO" = 1 ] || { [ ${#READY[@]} = 0 ] && [ ${#FAILED[@]} = 0 ]; } ;;
 
 status)
   [ -f "$KIT_ENV" ] && grep -E '^JARVIS_(USER_NAME|VOICE|MODULES|PROFILE)=' "$KIT_ENV"

@@ -504,7 +504,10 @@ if [ "$BUILD_APPS" = 1 ] && has_module desktop; then
   fi
   for a in jarvis-chat switcher swipes; do
     info "Building $a"
-    run "$KIT_SRC/modules/desktop/apps/$a/bin/install" || warn "$a didn't build. Try again later with: cd $KIT_SRC && ./install.sh --build-apps"
+    if run "$KIT_SRC/modules/desktop/apps/$a/bin/install"; then   # remember the sources it was built from (jarvis-kit apps)
+      [ "$DRY" = 1 ] || { mkdir -p "$KIT_STATE/apps"; rm -f "$KIT_STATE/apps/$a.pending"
+        git -C "$KIT_SRC" rev-parse -q --verify "HEAD:modules/desktop/apps/$a" > "$KIT_STATE/apps/$a.built" 2>/dev/null || rm -f "$KIT_STATE/apps/$a.built"; }
+    else warn "$a didn't build. Try again later with: cd $KIT_SRC && ./install.sh --build-apps"; fi
   done
 fi
 
@@ -518,6 +521,12 @@ if [ "$DRY" != 1 ]; then
     if [ -n "${JARVIS_KIT_KEEP:-}" ] && grep -qxF "$f" "$JARVIS_KIT_KEEP"; then grep -F "  $f" <<<"$old_sums" | head -1   # still yours next time
     else sha256sum "$f"; fi
   done <<<"$mf_files" > "$KIT_STATE/installed.sha256.new" && mv "$KIT_STATE/installed.sha256.new" "$KIT_STATE/installed.sha256"
+fi
+# An update can bring new versions of the desktop apps: rebuild the ones you have, never asking (jarvis-kit apps --auto).
+# Installed at once if sudo needs no password; otherwise an "Update ready" notification says to run jarvis-kit apps.
+if [ "$UPDATING" = 1 ] && [ "$DRY" != 1 ] && has_module desktop && { [ "$LIVE" = 1 ] || [ -n "${JARVIS_KIT_APPS_TEST:-}" ]; }; then
+  info "Desktop apps"
+  "$KIT_SRC/bin/jarvis-kit" apps --auto || warn "the desktop apps check didn't finish: run jarvis-kit apps"
 fi
 
 say_ ""
