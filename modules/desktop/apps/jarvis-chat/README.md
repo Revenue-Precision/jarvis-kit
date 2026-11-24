@@ -19,6 +19,29 @@ the kit it is Claude with your files and the web.
   signs in to Claude (`claude auth login`, in the browser) with a button each, then suggests things to ask. Errors
   people hit on day one (not signed in, no internet) are said plainly, with the fix next to them.
 
+## Jarvis views
+
+The rail on the left has the chat and, when the Jarvis kit is installed, the views from the Omarchy bar panel. They
+read the same files and run the same kit commands the panel does (fixed argument lists, no shell), so the window and
+the panel always agree:
+
+| View | Shows / does | From |
+|---|---|---|
+| Today | Status (listening, focus, speaking, jobs running), Focus 25/60 min, End focus, Where was I?, Look at the screen, the morning brief or day wrap (read aloud) | `jarvis-ctl status`, `jarvis-focus`, `jarvis-whereami`, `jarvis-look`, the briefs folder, `jarvis-brief say` |
+| Work | PRs to review (click opens them), backlog items with **Start** | `jarvis-backlog prs --json`, `list --json [--sync]`, `start <id>` |
+| Agents | Every agent session with **Open** (its terminal), the main Jarvis terminal, background jobs with their reports | `~/.config/jarvis/agents.json`, `jarvis-agent open`, `jarvis-session`, `~/.local/share/jarvis/jobs/` |
+| Night | The night list, add to it, the latest night report | `jtask json`, `jtask add … --for claude`, `~/.local/share/jarvis/night/` |
+| Usage | Asks, tokens, API-equivalent cost, Jarvis did, Used for, Tips (New tips), By feature; today / 7 days / all time | `jarvis-stats --json`, `jarvis-insights --json` |
+| Commands | Your slash commands and skills, and things to ask, as one-click prompts | `~/.claude/commands`, `~/.claude/skills`, the working folder's `.claude` |
+| Controls | Voice replies, wake word, hand gestures, battery saver, theme mode, animation, task nudges | `jarvis-ctl set <key> on\|off`, `jarvis-ctl motion` |
+
+Without the kit (a Mac, or Omarchy without it) the rail has only Chat and Commands.
+
+Some things only a terminal does: Claude Code asking before a step, its built-in commands (`/model`, `/compact`),
+and long sessions you keep an eye on. The terminal button in the chat's header resumes the chat's Claude session in
+a terminal (`xdg-terminal-exec`; Terminal on a Mac), and when Claude was refused a step it needed your OK for, the
+chat says so with a **Continue in the terminal** button. Agent sessions open in their own terminals from Agents.
+
 ## Install on Omarchy
 
 ```sh
@@ -111,11 +134,11 @@ Plain Q doesn't quit, since it would quit while you type.
 
 ```sh
 bin/build       # build/jarvis-chat
-bin/test        # the stream-json parser, chat storage, session ids, theme and language, offscreen
+bin/test        # the stream-json parser, chat storage, session ids, the kit views, theme and language, offscreen
 ```
 
 C++ and Qt Quick, built with qmake6, in the style of Omarchy's own apps. Platform code sits behind `Q_OS_MACOS`:
 the file dialogs (the xdg-desktop-portal over D-Bus on Linux, `src/dialogfilepicker.cpp` with the native panel on a
 Mac), the theme, the language, `say` and the login-shell `PATH`. `macos/` holds the app's Info.plist and icon. `src/streamparser.cpp` turns Claude's
-stream-json into chat events and plain-words tool lines, `src/backend.cpp` runs Claude and keeps the chat, and the
+stream-json into chat events and plain-words tool lines, `src/backend.cpp` runs Claude and keeps the chat, `src/kit.cpp` runs the Jarvis kit's commands for the views, and the
 QML files are the window. `tests/fixtures/` holds recorded (scrubbed) Claude output.

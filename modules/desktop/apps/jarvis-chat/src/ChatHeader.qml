@@ -62,6 +62,15 @@ Rectangle {
         }
 
         HeaderButton {
+            visible: backend.canOpenTerminal && backend.currentId.length > 0
+            enabled: !backend.busy
+            opacity: enabled ? 1 : 0.5
+            icon: "terminal"
+            tip: qsTr("Continue this chat in the terminal (to approve a step, use /commands, or keep a long job going)")
+            onClicked: backend.openInTerminal()
+        }
+
+        HeaderButton {
             visible: backend.canReadAloud
             icon: backend.readAloud ? "volume" : "mute"
             active: backend.readAloud

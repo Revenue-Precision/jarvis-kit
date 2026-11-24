@@ -44,6 +44,10 @@ BackendPaths BackendPaths::defaults() {
     paths.superwhisper = findProgram("superwhisper");
 #endif
     paths.kitConfig = QDir::homePath() + "/.config/jarvis/kit.env";
+    // A kit installed before kit.env existed still has its control script.
+    const QString ctl = QDir::homePath() + "/.local/bin/jarvis-ctl";
+    if (!QFileInfo::exists(paths.kitConfig) && QFileInfo(ctl).isExecutable())
+        paths.kitConfig = ctl;
     paths.defaultFolder = QDir::homePath() + "/Work";
     if (!QDir(paths.defaultFolder).exists())
         paths.defaultFolder = QDir::homePath();
@@ -280,6 +284,7 @@ void Backend::startRun(const QString &prompt) {
     m_stopped = false;
     m_retryFresh = false;
     m_failed = false;
+    m_needsPermission = false;
     m_resultText.clear();
 
     auto *process = new QProcess(this);
@@ -339,6 +344,8 @@ void Backend::handleEvent(const ChatEvent &event) {
             result = result.left(kResultLimit) + "\n…";
         m_entries.update(m_entries.findTool(event.id),
                          {{"running", false}, {"failed", event.failed}, {"result", result}});
+        if (event.failed && needsPermission(event.text))
+            m_needsPermission = true;
         break;
     }
     case ChatEvent::Result:
@@ -400,6 +407,10 @@ void Backend::finishRun() {
         if (m_readAloud)
             speak(m_entries.lastReply());
     }
+    if (m_needsPermission && !m_stopped && !m_current.sessionId.isEmpty())
+        m_entries.append({{"kind", "permission"},
+                          {"text", tr("Jarvis needed your OK for a step and can't ask in a chat. "
+                                      "Continue this chat in the terminal to approve it there.")}});
     save();
     emit busyChanged();
     emit replyFinished(ok);
@@ -787,6 +798,52 @@ void Backend::installClaude() {
 
 void Backend::openUrl(const QString &url) {
     QDesktopServices::openUrl(QUrl(url));
+}
+
+bool Backend::canOpenTerminal() const {
+#ifdef Q_OS_MACOS
+    return claudeFound();
+#else
+    return claudeFound() && !QStandardPaths::findExecutable("xdg-terminal-exec").isEmpty();
+#endif
+}
+
+bool Backend::needsPermission(const QString &toolResult) {
+    static const QRegularExpression asked(
+        "(requires? (your )?approval|permission to use|haven't granted|not granted|"
+        "permission (was |has been )?denied|denied (by|in) (the )?(auto|permission)|needs your permission)",
+        QRegularExpression::CaseInsensitiveOption);
+    return asked.match(toolResult).hasMatch();
+}
+
+QStringList Backend::terminalCommand(const QString &claude, const QString &sessionId, const QString &folder,
+                                     bool mac) {
+    // The same environment and permission mode as the chat and jarvis-session.
+    if (mac) {
+        auto quote = [](QString s) { return "'" + s.replace("'", "'\\''") + "'"; };
+        const QString shell = QString("cd %1 && env -u CLAUDE_CONFIG_DIR %2 --resume %3 --permission-mode auto")
+                                  .arg(quote(folder), quote(claude), quote(sessionId));
+        QString script = shell;
+        script.replace("\\", "\\\\").replace("\"", "\\\"");
+        return {"/usr/bin/osascript", "-e", "tell application \"Terminal\" to activate", "-e",
+                "tell application \"Terminal\" to do script \"" + script + "\""};
+    }
+    return {"xdg-terminal-exec", "--dir=" + folder, "--", "env", "-u", "CLAUDE_CONFIG_DIR",
+            "OMARCHY_AGENT_CLAUDE_HOME=", claude, "--resume", sessionId, "--permission-mode", "auto"};
+}
+
+void Backend::openInTerminal() {
+    if (m_current.sessionId.isEmpty() || busy() || !canOpenTerminal())
+        return;
+#ifdef Q_OS_MACOS
+    const bool mac = true;
+#else
+    const bool mac = false;
+#endif
+    QStringList command = terminalCommand(m_paths.claude, m_current.sessionId, currentFolder(), mac);
+    const QString program = command.takeFirst();
+    if (!QProcess::startDetached(program, command, currentFolder()))
+        emit problem(tr("Couldn't open a terminal."));
 }
 
 QString Backend::friendlyError(const QString &raw, bool *signedOut) {

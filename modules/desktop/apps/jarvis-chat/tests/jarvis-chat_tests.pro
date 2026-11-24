@@ -7,8 +7,8 @@ TEMPLATE = app
 INCLUDEPATH += ../src
 DEFINES += FIXTURES=\\\"$$PWD/fixtures\\\"
 
-HEADERS += ../src/backend.h ../src/conversationstore.h ../src/entrymodel.h ../src/filepicker.h \
+HEADERS += ../src/backend.h ../src/conversationstore.h ../src/entrymodel.h ../src/filepicker.h ../src/kit.h \
            ../src/streamparser.h ../src/theme.h ../src/translator.h
-SOURCES += jarvis-chat_tests.cpp ../src/backend.cpp ../src/conversationstore.cpp ../src/entrymodel.cpp \
+SOURCES += jarvis-chat_tests.cpp ../src/backend.cpp ../src/conversationstore.cpp ../src/entrymodel.cpp ../src/kit.cpp \
            ../src/streamparser.cpp ../src/theme.cpp ../src/translator.cpp
 RESOURCES += ../src/resources.qrc

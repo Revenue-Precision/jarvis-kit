@@ -64,6 +64,8 @@ class Backend : public QObject {
     // Everything needed to chat: Claude Code there and signed in.
     Q_PROPERTY(bool ready READ ready NOTIFY setupChanged)
     Q_PROPERTY(bool kitInstalled READ kitInstalled CONSTANT)
+    // A terminal to carry a chat on in (approving a step, a long job, /commands).
+    Q_PROPERTY(bool canOpenTerminal READ canOpenTerminal CONSTANT)
     Q_PROPERTY(QString displayDataDirectory READ displayDataDirectory CONSTANT)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QStringList attachments READ attachments NOTIFY attachmentsChanged)
@@ -96,6 +98,7 @@ public:
     QString installLog() const { return m_installLog; }
     bool ready() const { return claudeFound() && m_authState != "signedOut"; }
     bool kitInstalled() const { return !m_paths.kitConfig.isEmpty() && QFileInfo::exists(m_paths.kitConfig); }
+    bool canOpenTerminal() const;
     QString displayDataDirectory() const { return tildePath(m_paths.dataDirectory); }
     bool busy() const { return m_process != nullptr; }
     QStringList attachments() const { return m_attachments; }
@@ -125,6 +128,9 @@ public:
     // Runs Claude Code's official installer (claude.ai/install.sh).
     Q_INVOKABLE void installClaude();
     Q_INVOKABLE void openUrl(const QString &url);
+    // Resumes this chat's Claude session in a terminal, where Claude Code can
+    // ask before a step and slash commands and long jobs work as usual.
+    Q_INVOKABLE void openInTerminal();
     // The language replies are read aloud in (macOS's say picks a voice).
     void setSpeechLanguage(const QString &language) { m_speechLanguage = language; }
     Q_INVOKABLE void copyText(const QString &text);
@@ -156,6 +162,12 @@ public:
     // when the app is in Portuguese.
     static QStringList sayArguments(const QString &say, const QString &text, const QString &language);
     static QString tildePath(const QString &path);
+    // A step Claude wasn't allowed to take on its own (the chat can't ask).
+    static bool needsPermission(const QString &toolResult);
+    // The program and arguments that resume a session in a terminal:
+    // xdg-terminal-exec on Linux, Terminal.app (osascript) on a Mac.
+    static QStringList terminalCommand(const QString &claude, const QString &sessionId, const QString &folder,
+                                       bool mac);
 
 signals:
     void conversationsChanged();
@@ -197,6 +209,7 @@ private:
     bool m_retried = false;
     bool m_retryFresh = false;
     bool m_failed = false;
+    bool m_needsPermission = false;
     QString m_resultText;
 
     void setAuthState(const QString &state, const QString &account = {});

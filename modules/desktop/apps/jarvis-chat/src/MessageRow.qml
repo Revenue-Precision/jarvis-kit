@@ -50,6 +50,7 @@ Item {
                            : row.kind === "text" ? replyText
                            : row.kind === "tool" ? toolStep
                            : row.kind === "error" ? errorBox
+                           : row.kind === "permission" ? permissionBox
                            : noticeLine
         }
     }
@@ -250,6 +251,43 @@ Item {
                         text: backend.signingIn ? qsTr("Waiting for the browser…") : qsTr("Sign in")
                         enabled: !backend.signingIn
                         onClicked: backend.signIn()
+                    }
+                }
+            }
+        }
+    }
+
+    // A step Claude wanted to take but needed the person's OK for: the chat
+    // can't ask, the terminal can.
+    Component {
+        id: permissionBox
+        Rectangle {
+            implicitHeight: permissionRow.implicitHeight + 24
+            radius: theme.radius
+            color: Qt.alpha(theme.accent, 0.08)
+            border.color: Qt.alpha(theme.accent, 0.45)
+            RowLayout {
+                id: permissionRow
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 10
+                IconGlyph { Layout.alignment: Qt.AlignTop; name: "terminal"; color: theme.accent; size: 16 }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Text {
+                        Layout.fillWidth: true
+                        text: row.text
+                        wrapMode: Text.Wrap
+                        color: theme.strong
+                        font.pixelSize: 13
+                    }
+                    ActionButton {
+                        visible: backend.canOpenTerminal
+                        enabled: !backend.busy
+                        icon: "terminal"
+                        text: qsTr("Continue in the terminal")
+                        onClicked: backend.openInTerminal()
                     }
                 }
             }

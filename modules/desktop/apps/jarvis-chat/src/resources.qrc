@@ -18,6 +18,19 @@
         <file alias="ThinkingDots.qml">ThinkingDots.qml</file>
         <file alias="Toast.qml">Toast.qml</file>
         <file alias="WelcomePane.qml">WelcomePane.qml</file>
+        <file alias="AgentsView.qml">AgentsView.qml</file>
+        <file alias="Card.qml">Card.qml</file>
+        <file alias="CommandsView.qml">CommandsView.qml</file>
+        <file alias="ControlsView.qml">ControlsView.qml</file>
+        <file alias="KitPage.qml">KitPage.qml</file>
+        <file alias="KitRail.qml">KitRail.qml</file>
+        <file alias="NightView.qml">NightView.qml</file>
+        <file alias="ReaderPopup.qml">ReaderPopup.qml</file>
+        <file alias="SectionTitle.qml">SectionTitle.qml</file>
+        <file alias="SwitchRow.qml">SwitchRow.qml</file>
+        <file alias="TodayView.qml">TodayView.qml</file>
+        <file alias="UsageView.qml">UsageView.qml</file>
+        <file alias="WorkView.qml">WorkView.qml</file>
         <file alias="i18n/pt.json">i18n/pt.json</file>
     </qresource>
 </RCC>

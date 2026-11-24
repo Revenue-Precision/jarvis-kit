@@ -8,6 +8,7 @@
 
 #include "backend.h"
 #include "conversationstore.h"
+#include "kit.h"
 #include "streamparser.h"
 #include "theme.h"
 #include "translator.h"
@@ -400,6 +401,164 @@ private slots:
         QVERIFY(!spoken.contains("code\n"));
     }
 
+    // ---- Jarvis kit views ----
+
+    void kitIsHiddenWithoutTheKit()
+    {
+        QTemporaryDir dir;
+        Kit kit(kitPaths(dir));
+        QVERIFY(!kit.available());
+        QVERIFY(!kit.hasWork());
+        QVERIFY(!kit.hasNight());
+        kit.refresh();  // nothing to run: no crash, no status
+        QVERIFY(kit.status().isEmpty());
+    }
+
+    void kitReadsAndFlipsTheSameSwitchesAsThePanel()
+    {
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        const QString log = dir.filePath("ctl.log");
+        script(paths.bin + "/jarvis-ctl", QString(
+            "#!/bin/sh\necho \"$*\" >> '%1'\n"
+            "[ \"$1\" = status ] && echo '{\"voice\": true, \"wake\": false, \"motion\": \"auto\", \"agents\": 2}'\nexit 0\n").arg(log));
+        Kit kit(paths);
+        QVERIFY(kit.available());
+        QSignalSpy changed(&kit, &Kit::statusChanged);
+        kit.refresh();
+        QTRY_COMPARE(kit.status().value("agents").toInt(), 2);
+        QCOMPARE(kit.status().value("voice").toBool(), true);
+
+        kit.setSwitch("voice", false);
+        QCOMPARE(kit.status().value("voice").toBool(), false);  // shown at once
+        kit.setMotion("off");
+        kit.setSwitch("rm -rf", true);  // not a switch: ignored
+        kit.setMotion("fast");
+        QTRY_VERIFY(readFile(log).contains("set voice off"));
+        QTRY_VERIFY(readFile(log).contains("motion off"));
+        QVERIFY(!readFile(log).contains("rm -rf"));
+        QVERIFY(!readFile(log).contains("fast"));
+    }
+
+    void kitListsWorkLikeThePanel()
+    {
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        const QString log = dir.filePath("backlog.log");
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        script(paths.bin + "/jarvis-backlog", QString(
+            "#!/bin/sh\necho \"$*\" >> '%1'\ncase \"$1\" in\n"
+            "prs) echo '[{\"repo\":\"app\",\"agent\":\"app\",\"number\":7,\"title\":\"Fix\",\"url\":\"https://example.com/7\",\"checks\":\"passing\"}]';;\n"
+            "list) echo '[{\"id\":\"a1\",\"title\":\"Do it\",\"startable\":true},{\"id\":\"b2\",\"title\":\"Yours\",\"startable\":false}]';;\n"
+            "esac\n").arg(log));
+        Kit kit(paths);
+        QVERIFY(kit.hasWork());
+        kit.loadWork();
+        QTRY_COMPARE(kit.prs().size(), 1);
+        QTRY_COMPARE(kit.backlog().size(), 1);
+        QCOMPARE(kit.backlog().first().toMap().value("id").toString(), QString("a1"));
+        QTRY_VERIFY(!kit.workLoading());
+        QVERIFY(readFile(log).contains("list --json --sync"));
+        kit.startBacklogItem("a1");
+        kit.startBacklogItem("../x");
+        QCOMPARE(kit.started(), QStringList({"a1"}));
+        QTRY_VERIFY(readFile(log).contains("start a1"));
+    }
+
+    void kitReadsAgentsJobsNightAndBriefs()
+    {
+        QCOMPARE(Kit::parseAgents(R"({"jarvis":{"title":"Jarvis"},"shop":{"title":"Shop","short":"S","repo":"~/Work/shop","session":"x"}})"),
+                 QVariantList({QVariantMap{{"name", "shop"}, {"title", "Shop"}, {"label", "S"}, {"repo", "~/Work/shop"}, {"seeded", true}}}));
+        const QVariantList night = Kit::parseNight(
+            R"({"tasks":[{"id":1,"text":"mine","owner":"me"},{"id":2,"text":"tidy","owner":"claude"},{"id":3,"text":"old","owner":"claude","done":"2026-01-01"}]})");
+        QCOMPARE(night.size(), 1);
+        QCOMPARE(night.first().toMap().value("text").toString(), QString("tidy"));
+
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        for (const QString &id : {"1101-090000-a", "1102-090000-b"}) {
+            QDir(paths.share).mkpath("jobs/" + id);
+            write(paths.share + "/jobs/" + id + "/job.json",
+                  QString(R"({"id":"%1","task":"Task %1","status":"done","spoken":"ok"})").arg(id).toUtf8());
+        }
+        write(paths.share + "/jobs/1102-090000-b/result.md", "# Report");
+        Kit kit(paths);
+        kit.loadAgents();
+        QCOMPARE(kit.jobs().size(), 2);
+        QCOMPARE(kit.jobs().first().toMap().value("id").toString(), QString("1102-090000-b"));  // newest first
+        QVERIFY(kit.jobs().first().toMap().value("hasReport").toBool());
+        QCOMPARE(kit.jobReport("1102-090000-b"), QString("# Report"));
+        QVERIFY(kit.jobReport("../../etc").isEmpty());
+
+        QDir().mkpath(paths.briefs);
+        write(paths.briefs + "/2026-11-23.md", "# Monday");
+        write(paths.briefs + "/2026-11-24.md", "# Tuesday");
+        write(paths.briefs + "/2026-11-24-eod.md", "# Wrap");
+        write(paths.briefs + "/notes.md", "not a brief");
+        kit.loadBriefs();
+        QCOMPARE(kit.briefs().size(), 3);
+        QCOMPARE(kit.briefs().first().toMap().value("eod").toBool(), true);
+        QCOMPARE(kit.readFile(paths.briefs + "/2026-11-24.md"), QString("# Tuesday"));
+        // Only the kit's folders are read.
+        write(dir.filePath("secret.md"), "no");
+        QVERIFY(kit.readFile(dir.filePath("secret.md")).isEmpty());
+    }
+
+    void kitAddsToTheNightList()
+    {
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        const QString log = dir.filePath("jtask.log");
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        script(paths.bin + "/jtask", QString("#!/bin/sh\nfor a in \"$@\"; do echo \"[$a]\" >> '%1'; done\n"
+                                             "echo '{\"tasks\":[{\"id\":1,\"text\":\"tidy\",\"owner\":\"claude\"}]}'\n").arg(log));
+        Kit kit(paths);
+        QVERIFY(!kit.addToNight("   "));
+        QVERIFY(kit.addToNight("Tidy the README; rm -rf ~"));
+        QTRY_COMPARE(kit.night().size(), 1);
+        // One argument, as typed: no shell in between.
+        QTRY_VERIFY(readFile(log).contains("[Tidy the README; rm -rf ~]\n[--for]\n[claude]"));
+    }
+
+    void slashCommandsAndSkillsAreListed()
+    {
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        QDir(paths.claudeHome).mkpath("commands/git");
+        QDir(paths.claudeHome).mkpath("skills/deploy");
+        write(paths.claudeHome + "/commands/standup.md", "---\ndescription: \"Write my standup\"\n---\nDo it");
+        write(paths.claudeHome + "/commands/git/tidy.md", "# Tidy branches\nmore");
+        write(paths.claudeHome + "/skills/deploy/SKILL.md", "---\nname: ship-it\ndescription: >\n  Deploy the app\n  safely.\n---\n");
+        QDir(dir.path()).mkpath("project/.claude/commands");
+        write(dir.filePath("project/.claude/commands/standup.md"), "Project standup");
+
+        const QVariantList list = Kit(paths).slashCommands(dir.filePath("project"));
+        QStringList names;
+        for (const auto &c : list)
+            names << c.toMap().value("name").toString() + "=" + c.toMap().value("description").toString();
+        // The working folder's own command wins over the personal one with the same name.
+        QCOMPARE(names, QStringList({"standup=Project standup", "git:tidy=Tidy branches", "ship-it=Deploy the app safely."}));
+    }
+
+    void chatsCarryOnInTheTerminal()
+    {
+        QVERIFY(Backend::needsPermission("This command requires approval"));
+        QVERIFY(Backend::needsPermission("Permission to use Bash has been denied."));
+        QVERIFY(!Backend::needsPermission("File not found"));
+
+        const QStringList onLinux = Backend::terminalCommand("/usr/bin/claude", "abc", "/srv/demo/Work", false);
+        QCOMPARE(onLinux.first(), QString("xdg-terminal-exec"));
+        QVERIFY(onLinux.contains("--dir=/srv/demo/Work"));
+        QCOMPARE(onLinux.mid(onLinux.indexOf("--resume"), 4), QStringList({"--resume", "abc", "--permission-mode", "auto"}));
+        QCOMPARE(onLinux.at(onLinux.indexOf("-u") + 1), QString("CLAUDE_CONFIG_DIR"));
+
+        const QStringList mac = Backend::terminalCommand("/opt/claude", "abc", "/Users/x/it's", true);
+        QCOMPARE(mac.first(), QString("/usr/bin/osascript"));
+        QVERIFY(mac.last().contains("--resume 'abc'"));
+        QVERIFY(mac.last().contains("it'\\\\''s"));  // the folder stays one quoted word
+    }
+
     // ---- Theme and language ----
 
     void themeFallsBack()
@@ -510,6 +669,25 @@ private:
             if (events[i].kind == kind)
                 return i;
         return -1;
+    }
+
+    static void script(const QString &path, const QString &body)
+    {
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        write(path, body.toUtf8());
+        QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    }
+
+    static KitPaths kitPaths(const QTemporaryDir &dir)
+    {
+        KitPaths paths;
+        paths.bin = dir.filePath("bin");
+        paths.config = dir.filePath("config");
+        paths.share = dir.filePath("share");
+        paths.briefs = dir.filePath("briefs");
+        paths.claudeHome = dir.filePath("claude-home");
+        QDir().mkpath(paths.share);
+        return paths;
     }
 
     // Everything in a temp directory, with `claude` replaced by a script.

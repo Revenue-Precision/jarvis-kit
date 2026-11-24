@@ -21,16 +21,28 @@ ApplicationWindow {
     Material.roundedScale: theme.radius
 
     property bool helpVisible: false
+    // "chat", or one of the Jarvis views in the rail (KitRail).
+    property string view: "chat"
     // The chat list folds away in a narrow window; Ctrl+B and Ctrl+K bring it back.
     property bool sidebarOpen: true
     property bool sidebarPeek: false
     readonly property bool sidebarVisible: sidebarOpen && (width >= 760 || sidebarPeek)
-    readonly property bool overlayOpen: helpVisible || settings.opened
+    readonly property bool overlayOpen: helpVisible || settings.opened || reader.opened
 
     function focusComposer() { composer.focusInput() }
     function toggleSidebar() {
         if (sidebarVisible) { sidebarOpen = false; sidebarPeek = false }
         else { sidebarOpen = true; sidebarPeek = width < 760 }
+    }
+    function showView(name) {
+        view = name
+        if (name === "chat") focusComposer()
+    }
+    // A command or example from the rail's views, into the message box.
+    function usePrompt(text) {
+        view = "chat"
+        composer.setText(text)
+        focusComposer()
     }
     function startNewChat() {
         backend.newChat()
@@ -59,7 +71,9 @@ ApplicationWindow {
         sequence: "Esc"; context: Qt.ApplicationShortcut
         onActivated: {
             if (win.helpVisible) win.helpVisible = false
+            else if (reader.opened) reader.close()
             else if (settings.opened) settings.close()
+            else if (win.view !== "chat") win.showView("chat")
             else if (backend.busy) backend.stop()
             else if (sidebar.searching || win.sidebarPeek) { sidebar.clearSearch(); win.sidebarPeek = false; win.focusComposer() }
             else win.focusComposer()
@@ -70,6 +84,10 @@ ApplicationWindow {
         target: backend
         function onProblem(message) { toast.show(message) }
         function onCurrentChanged() { messages.followEnd = true }
+    }
+    Connections {
+        target: kit
+        function onProblem(message) { toast.show(message) }
     }
 
     // Right-to-left languages mirror the window; the Translator sets the
@@ -83,11 +101,24 @@ ApplicationWindow {
             anchors.fill: parent
             spacing: 0
 
+            KitRail {
+                Layout.fillHeight: true
+                Layout.preferredWidth: implicitWidth
+                current: win.view
+                onChosen: (view) => win.showView(view)
+            }
+
+            Rectangle {
+                Layout.fillHeight: true
+                Layout.preferredWidth: 1
+                color: theme.selection
+            }
+
             ConversationSidebar {
                 id: sidebar
                 Layout.fillHeight: true
                 Layout.preferredWidth: 272
-                visible: win.sidebarVisible
+                visible: win.sidebarVisible && win.view === "chat"
                 onChosen: { win.sidebarPeek = false; win.focusComposer() }
                 onNewChatRequested: win.startNewChat()
                 onSettingsRequested: settings.open()
@@ -100,8 +131,24 @@ ApplicationWindow {
                 visible: sidebar.visible
             }
 
+            Loader {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: win.view !== "chat"
+                active: visible
+                sourceComponent: win.view === "today" ? todayView
+                               : win.view === "work" ? workView
+                               : win.view === "agents" ? agentsView
+                               : win.view === "night" ? nightView
+                               : win.view === "usage" ? usageView
+                               : win.view === "commands" ? commandsView
+                               : win.view === "controls" ? controlsView
+                               : null
+            }
+
             Item {
                 id: chatArea
+                visible: win.view === "chat"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
@@ -176,6 +223,15 @@ ApplicationWindow {
     }
 
     SettingsPanel { id: settings; objectName: "settings"; onClosed: win.focusComposer() }
+    ReaderPopup { id: reader; objectName: "reader" }
+
+    Component { id: todayView; TodayView {} }
+    Component { id: workView; WorkView {} }
+    Component { id: agentsView; AgentsView { onReadRequested: (title, markdown) => reader.show(title, markdown) } }
+    Component { id: nightView; NightView { onReadRequested: (title, markdown) => reader.show(title, markdown) } }
+    Component { id: usageView; UsageView {} }
+    Component { id: commandsView; CommandsView { onPromptChosen: (text) => win.usePrompt(text) } }
+    Component { id: controlsView; ControlsView {} }
 
     HelpOverlay {
         anchors.fill: parent

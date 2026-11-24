@@ -2,15 +2,17 @@ import QtQuick
 import QtQuick.Layouts
 
 // A plain button in the theme's colors: filled with the accent for the one
-// thing to do next, or quiet for the rest.
+// thing to do next, or quiet for the rest. An icon is optional.
 Rectangle {
     id: root
     property string text
+    property string icon
     property bool primary: true
+    property bool small: false
     signal clicked()
 
-    implicitWidth: label.implicitWidth + 28
-    implicitHeight: 34
+    implicitWidth: content.implicitWidth + (small ? 20 : 28)
+    implicitHeight: small ? 28 : 34
     Layout.preferredWidth: implicitWidth
     Layout.preferredHeight: implicitHeight
     radius: Math.min(8, Math.max(theme.radius, 4))
@@ -19,13 +21,25 @@ Rectangle {
                    : (hover.hovered && enabled ? theme.selection : "transparent")
     border.color: primary ? "transparent" : theme.selection
 
-    Text {
-        id: label
+    Row {
+        id: content
         anchors.centerIn: parent
-        text: root.text
-        color: root.primary ? theme.accentForeground : theme.strong
-        font.pixelSize: 13
-        font.weight: Font.DemiBold
+        spacing: 6
+        IconGlyph {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: root.icon.length > 0
+            name: root.icon
+            size: root.small ? 13 : 15
+            color: label.color
+        }
+        Text {
+            id: label
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.text
+            color: root.primary ? theme.accentForeground : theme.strong
+            font.pixelSize: root.small ? 12 : 13
+            font.weight: Font.DemiBold
+        }
     }
     HoverHandler { id: hover; cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
     TapHandler { enabled: root.enabled; onTapped: root.clicked() }
