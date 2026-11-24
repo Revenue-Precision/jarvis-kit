@@ -1,6 +1,7 @@
 # Start here (coming from a Mac)
 
-This guide is for anyone setting up Jarvis who is used to macOS. Read it once before you run the installer.
+This guide is for anyone used to macOS. **To install, follow [START-HERE.md](START-HERE.md)**; read this alongside or
+after it.
 
 Your install starts **empty and yours**: a persona with sections to fill in, no agents, and your own name and voice.
 
@@ -21,7 +22,7 @@ The safety switches:
 | You want to... | Do this |
 |---|---|
 | Stop every Claude call Jarvis makes, now | `jarvis-ctl pause` (later `jarvis-ctl resume`) |
-| Stop it talking | `SUPER + .` or `SUPER + SHIFT + M` (mutes it) |
+| Stop it talking | `SUPER + .` (say "mute" to keep it quiet) |
 | Turn camera and mic listening off | `SUPER + SHIFT + P` |
 | Remove the whole kit | `jarvis-kit uninstall` (restores every file it replaced) |
 
@@ -122,17 +123,6 @@ Give agents the same standing rules we do. Put them in each agent's notes (`~/.l
 
 ## 6. Install
 
-```sh
-git clone git@github.com:Revenue-Precision/jarvis-kit.git ~/Work/jarvis-kit && cd ~/Work/jarvis-kit
-./install.sh --dry-run      # shows everything it would do; changes nothing
-./install.sh                # asks your name, voice, modules and which extras to switch on
-jarvis-kit setup-voice      # downloads the local voice once
-jarvis-kit doctor           # checks everything is wired up
-```
-
-Pick the modules **core, agents, work, desktop**. Leave **self** off unless you want time-tracking. Before you start:
-- Log in to Claude Code (`claude`).
-- Connect Gmail and Calendar in Claude if you want the work brief.
-- Install Superwhisper for speech-to-text.
-
-Then just ask Jarvis for the rest.
+Follow **[START-HERE.md](START-HERE.md)**: seven steps (terminal, Claude login, GitHub login, download, install,
+Gmail/Calendar, say hello), each with what you should see. The installer asks two questions and picks the recommended
+setup for you. Then read [FIRST-10-MINUTES.md](FIRST-10-MINUTES.md) and just ask Jarvis for the rest.

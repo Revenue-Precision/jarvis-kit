@@ -50,6 +50,23 @@ sed -i 's/^JARVIS_USER_NAME=.*/JARVIS_USER_NAME="Robin"/' "$H1/.config/jarvis/ki
 HOME=$H1 "$H1/.local/bin/jarvis-kit" render > "$T/render2.log" 2>&1
 check "render picks up a kit.env change (and backs up)" "grep -q \"Robin's personal assistant\" '$H1/.config/jarvis/persona.md' && ls '$H1/.local/share/jarvis-kit/backups/' | grep -q render-"
 
+check "doctor ends with a numbered list of plain fixes" "grep -qE '^  1\. .+: .+' '$T/core-doctor.log'"
+HOME=$H1 "$H1/.local/bin/jarvis-kit" doctor --summary > "$T/core-doctor-sum.log" 2>&1
+check "doctor --summary prints only the fix list" "! grep -q 'Settings' '$T/core-doctor-sum.log' && grep -q 'to fix, in this order' '$T/core-doctor-sum.log'"
+check "the jarvis command is installed and helps" "[ -x '$H1/.local/bin/jarvis' ] && HOME='$H1' '$H1/.local/bin/jarvis' help | grep -q 'jarvis doctor'"
+check "setup and day-one guides ship with the installed kit" "[ -f '$H1/.local/share/jarvis-kit/kit/docs/START-HERE.md' ] && [ -f '$H1/.local/share/jarvis-kit/kit/docs/FIRST-10-MINUTES.md' ]"
+
+echo "== 2b. interactive first install: two questions, then the recommended setup"
+if command -v script >/dev/null; then
+  HS=$T/home-simple; mkdir -p "$HS"
+  printf 'Robin\nPartner: sales and client calls\n' | HOME=$HS script -qec "./install.sh --no-systemd --no-plugins" /dev/null > "$T/simple.log" 2>&1; rc=$?
+  check "interactive install exits 0" "[ $rc = 0 ]"
+  check "asks only name and one line about you" "[ \"\$(grep -oE '\\]: |\\[[yY]/[nN]\\]|\\(Enter to skip\\): ' '$T/simple.log' | wc -l)\" -le 2 ]"
+  check "kit.env has the answers and the recommended modules" "grep -q '^JARVIS_USER_NAME=\"Robin\"' '$HS/.config/jarvis/kit.env' && grep -q '^JARVIS_USER_CONTEXT=\"Partner: sales and client calls\"' '$HS/.config/jarvis/kit.env' && grep -q '^JARVIS_MODULES=\"core agents work desktop\"' '$HS/.config/jarvis/kit.env'"
+  check "ends with plain next steps" "grep -q 'jarvis tips' '$T/simple.log'"
+  check "no voice download or app build outside your own HOME" "[ ! -e '$HS/.local/share/kokoro/kokoro-v1.0.onnx' ] && ! grep -q 'Building jarvis-chat' '$T/simple.log'"
+else echo "   skipped: no script(1) for a fake terminal"; fi
+
 echo "== 3. uninstall from that HOME restores it"
 mkdir -p "$T/home-pre/.config/jarvis"; H2=$T/home-pre; echo "my own persona" > "$H2/.config/jarvis/persona.md"
 mkdir -p "$H2/.config/hypr"; printf 'require("hypr.bindings")\n' > "$H2/.config/hypr/hyprland.lua"; cp "$H2/.config/hypr/hyprland.lua" "$T/hyprland.orig"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # jarvis-kit installer: Jarvis (voice assistant + agents + Windows-style desktop) for an Omarchy laptop.
 #
-#   ./install.sh                       interactive: asks your name, voice and modules
+#   ./install.sh                       interactive: asks your name and one line about you, then installs the recommended setup
+#   ./install.sh --custom              interactive, but asks about every module and option
 #   ./install.sh --dry-run             show everything it would do, change nothing
 #   ./install.sh --yes --modules core,desktop --name Sam --voice af_heart
 #   ./install.sh --profile ~/Work/jarvis-profile-NAME   your own private preset folder (profile.env, home/, hypr/), kept outside this repo
@@ -23,7 +24,10 @@
 #   --no-plugins         don't enable the HUD / panel shell plugins
 #   --no-live-background keep the HUD as an overlay only (default: the live Jarvis background behind your windows)
 #   --overwrite-config   replace existing config files (persona, shortcuts, agents.json, ...) instead of keeping them (backed up)
-#   --setup-voice        also download the Kokoro voice model into a venv (jarvis-kit setup-voice)
+#   --custom             ask about every module, voice, work setting and optional unit (default: recommended setup)
+#   --setup-voice        also download the Kokoro voice model into a venv (jarvis-kit setup-voice; automatic on a
+#                        first interactive install)
+#   --no-setup-voice     don't download the voice model
 #   --build-apps         also build and install the switcher, swipes and jarvis-chat apps (desktop; makepkg asks for sudo)
 #   --notifier MODE      where Jarvis's messages go: desktop (laptop default), file (server default), dryrun, none
 #
@@ -36,7 +40,7 @@ KIT_SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 kitlib() { python3 "$KIT_SRC/lib/kitlib.py" "$@"; }
 VERSION=$(sed -n 's/^## \[\([0-9.]*\)\].*/\1/p' "$KIT_SRC/CHANGELOG.md" 2>/dev/null | head -1)
 
-YES=0; DRY=0; DO_SYSTEMD=1; DO_HYPR=1; DO_PLUGINS=1; OVERWRITE_CONFIG=0; SETUP_VOICE=0; BUILD_APPS=0; LIVE_BG=
+YES=0; DRY=0; DO_SYSTEMD=1; DO_HYPR=1; DO_PLUGINS=1; OVERWRITE_CONFIG=0; SETUP_VOICE=0; BUILD_APPS=0; LIVE_BG=; CUSTOM=0
 PROFILE=""; ARG_MODULES=""; ARG_NAME=""; ARG_VOICE=""; ARG_VOICE_NAME=""; ARG_WITH=""; BIND_CLASH=""; ARG_NOTIFIER=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -56,6 +60,8 @@ while [ $# -gt 0 ]; do
     --no-live-background) LIVE_BG=0; shift ;;
     --overwrite-config) OVERWRITE_CONFIG=1; shift ;;
     --setup-voice) SETUP_VOICE=1; shift ;;
+    --no-setup-voice) SETUP_VOICE=-1; shift ;;
+    --custom) CUSTOM=1; shift ;;
     --build-apps) BUILD_APPS=1; shift ;;
     -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
@@ -64,7 +70,7 @@ done
 export DRY
 # a profile is an exact preset: its binds stay as they are unless you say otherwise
 [ -z "$BIND_CLASH" ] && [ -n "$PROFILE" ] && BIND_CLASH=keep
-[ -z "$BIND_CLASH" ] && { [ "$YES" = 1 ] && BIND_CLASH=skip || BIND_CLASH=ask; }
+[ -z "$BIND_CLASH" ] && { [ "$YES" = 1 ] && BIND_CLASH=skip || BIND_CLASH=ask; }   # (the recommended setup turns ask into skip, below)
 [[ $BIND_CLASH =~ ^(ask|skip|replace|keep)$ ]] || die "--bind-clash must be ask, skip, replace or keep"
 PROFILE_DIR=""
 if [ -n "$PROFILE" ]; then   # a name under profiles/ (e.g. server) or a path to your own private profile folder
@@ -87,6 +93,11 @@ if [ "$HOME" != "$REAL_HOME" ]; then
   warn "HOME ($HOME) isn't your login home: files only (no systemd, no shell plugins, no Hyprland reload)."
 fi
 [ "$DRY" = 1 ] && info "Dry run: nothing will be written."
+# Interactive installs ask two questions and use the recommended setup; --custom asks about everything.
+INTERACTIVE=0; [ "$YES" != 1 ] && [ -t 0 ] && INTERACTIVE=1
+SIMPLE=0; [ "$INTERACTIVE" = 1 ] && [ "$CUSTOM" = 0 ] && [ -z "$PROFILE" ] && [ "$SERVER" = 0 ] && [ -z "$ARG_MODULES" ] && SIMPLE=1
+UPDATING=0; [ -n "${JARVIS_KIT_KEEP:-}" ] && UPDATING=1   # run by `jarvis-kit update`
+[ "$SIMPLE" = 1 ] && [ "$BIND_CLASH" = ask ] && BIND_CLASH=skip   # a key you already use stays yours; doctor lists what was skipped
 
 ask() {   # ask VAR "Question" default
   local __v=$1 q=$2 d=${3:-} a
@@ -156,13 +167,20 @@ fi
 [ -n "$ARG_NOTIFIER" ] && CFG[JARVIS_NOTIFIER]=$ARG_NOTIFIER
 
 info "jarvis-kit ${VERSION:-} installer"
+[ "$SIMPLE" = 1 ] && say_ "  Two questions, then it installs the recommended setup. Press Enter to take the answer in [brackets]."
 ask v "Your first name (what Jarvis calls you)" "${CFG[JARVIS_USER_NAME]}"; CFG[JARVIS_USER_NAME]=$v
+if [ "$SIMPLE" = 1 ]; then
+  ctx_default=${CFG[JARVIS_USER_CONTEXT]}; [[ $ctx_default == "not told yet"* ]] && ctx_default=""
+  say_ "  In one line, what do you do? e.g. \"Partner: sales, proposals and client calls\" or \"Developer on the PDM app\""
+  ask v "About you (Enter to skip)" "$ctx_default"; [ -n "$v" ] && CFG[JARVIS_USER_CONTEXT]=$v
+fi
 old_voice=${CFG[JARVIS_VOICE]}
-if [ "$SERVER" = 1 ]; then :   # no voice on a server
+if [ "$SERVER" = 1 ] || [ "$SIMPLE" = 1 ]; then :   # no voice on a server; the recommended setup keeps the default voice
 elif [ "$YES" != 1 ] && [ -t 0 ]; then
   say_ "  Voices (Kokoro): af_heart af_nicole af_bella af_sarah am_michael am_adam bf_emma bf_isabella bm_george bm_lewis"
 fi
-if [ "$SERVER" != 1 ]; then
+if [ "$SIMPLE" = 1 ]; then CFG[JARVIS_VOICE_NAME]=${CFG[JARVIS_VOICE_NAME]:-$(cap "${CFG[JARVIS_VOICE]#*_}")}
+elif [ "$SERVER" != 1 ]; then
   ask v "Voice" "${CFG[JARVIS_VOICE]}"; CFG[JARVIS_VOICE]=$v
   vdefault=${CFG[JARVIS_VOICE]#*_}; vdefault=$(cap "$vdefault")
   # a new voice gets a new name unless one was given
@@ -174,7 +192,7 @@ else CFG[JARVIS_VOICE_NAME]=Jarvis; fi
 default_modules="core agents work desktop"
 [ -n "${CFG[JARVIS_MODULES]:-}" ] && [ -z "$PROFILE" ] && default_modules=${CFG[JARVIS_MODULES]}
 [ -n "$PROFILE_MODULES" ] && default_modules=$PROFILE_MODULES
-if [ -z "$ARG_MODULES" ] && [ "$YES" != 1 ] && [ -t 0 ]; then
+if [ -z "$ARG_MODULES" ] && [ "$YES" != 1 ] && [ -t 0 ] && [ "$SIMPLE" != 1 ]; then
   say_ ""; say_ "  Modules (core is always installed):"
   for m in $ALL_MODULES; do printf '    %-8s %s\n' "$m" "$(module_conf "$m" DESC)"; done
   say_ "    (work is Revenue Precision–specific by origin; self is opt-in self-tracking; server is headless and installs alone)"
@@ -194,7 +212,7 @@ MODULES=$(xargs <<<"$MODULES"); CFG[JARVIS_MODULES]=$MODULES
 [ -n "$PROFILE" ] && CFG[JARVIS_PROFILE]=$PROFILE
 info "Modules: $MODULES${PROFILE:+ (profile: $PROFILE)}"
 
-if has_module work && [ "$YES" != 1 ] && [ -t 0 ] && [ -z "$PROFILE" ]; then
+if has_module work && [ "$YES" != 1 ] && [ -t 0 ] && [ -z "$PROFILE" ] && [ "$SIMPLE" != 1 ]; then
   say_ "  Work module settings (leave blank to skip; all editable later in ~/.config/jarvis/kit.env):"
   for q in "JARVIS_COMPANY|Company" "JARVIS_USER_CONTEXT|One line about your role and products, for the persona" \
            "JARVIS_GITHUB_ORG|GitHub org of your product repos" "JARVIS_VERCEL_TEAM|Vercel team slug" \
@@ -211,19 +229,27 @@ for m in $MODULES; do
   for d in $(module_conf "$m" DEPS); do command -v "$d" >/dev/null 2>&1 || missing+=("$d ($m)"); done
   for d in $(module_conf "$m" OPTDEPS); do command -v "$d" >/dev/null 2>&1 || optmissing+=("$d ($m)"); done
 done
-if [ ${#missing[@]} -gt 0 ]; then warn "missing: ${missing[*]}"; else ok "all required commands found"; fi
-[ ${#optmissing[@]} -gt 0 ] && warn "optional, missing: ${optmissing[*]}"
-[ "$SERVER" = 1 ] || [ -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] || warn "no Kokoro voice model yet: run 'jarvis-kit setup-voice' (or install with --setup-voice)"
-if [ ${#missing[@]} -gt 0 ] && [ "$DRY" != 1 ]; then
-  yesno "Some required commands are missing (Jarvis features using them won't work). Continue anyway?" y || exit 1
-fi
+if [ ${#missing[@]} -gt 0 ]; then
+  warn "missing: ${missing[*]}"
+  pkgs=(); others=()
+  for d in "${missing[@]}"; do d=${d%% *}; p=$(pkg_of "$d"); if [ -n "$p" ]; then [[ " ${pkgs[*]} " == *" $p "* ]] || pkgs+=("$p"); else others+=("$d"); fi; done
+  if [ ${#pkgs[@]} -gt 0 ]; then
+    if [ "$INTERACTIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$LIVE" = 1 ] && command -v omarchy-pkg-add >/dev/null \
+       && yesno "Install them now with: omarchy pkg add ${pkgs[*]} (asks your password)?" y; then
+      omarchy-pkg-add "${pkgs[@]}" && ok "installed ${pkgs[*]}" || warn "couldn't install them all: run omarchy pkg add ${pkgs[*]}"
+    else say_ "    fix: $(pkg_cmd) ${pkgs[*]}"; fi
+  fi
+  for d in "${others[@]}"; do command -v "$d" >/dev/null 2>&1 || say_ "    fix for $d: $(fix_of "$d")"; done
+  say_ "    (the install carries on; Jarvis features that need these won't work until they're there)"
+else ok "all required commands found"; fi
+[ ${#optmissing[@]} -gt 0 ] && say_ "  ${c_dim}-${c_off} optional, not installed (fine to ignore): ${optmissing[*]}"
 
 # ---------------------------------------------------------------- optional units
 declare -a OPT_UNITS=()
 for m in $MODULES; do
   for u in $(module_conf "$m" UNITS_OPTIONAL); do
     if [[ ",$ARG_WITH," == *",$u,"* ]]; then OPT_UNITS+=("$u")
-    elif [ -z "$ARG_WITH" ] && [ "$YES" != 1 ] && [ -t 0 ]; then
+    elif [ -z "$ARG_WITH" ] && [ "$YES" != 1 ] && [ -t 0 ] && [ "$SIMPLE" != 1 ]; then
       case $u in
         jarvis-wake.service) q='"Hey Jarvis" wake word (always-on mic, local; needs jarvis-kit setup-wake)' ;;
         jarvis-gestures.service) q='Hand gestures (webcam, local; needs jarvis-kit setup-gestures)' ;;
@@ -247,6 +273,7 @@ done
 
 # live background: the Jarvis HUD lives behind your windows (jarvis-theme on); laptops only
 if [ "$SERVER" = 1 ] || ! has_module core; then LIVE_BG=0
+elif [ -z "$LIVE_BG" ] && [ "$SIMPLE" = 1 ]; then LIVE_BG=1
 elif [ -z "$LIVE_BG" ]; then yesno "Live Jarvis background (HUD behind your windows, windows slightly see-through; jarvis-theme off undoes it)?" y && LIVE_BG=1 || LIVE_BG=0; fi
 
 # ---------------------------------------------------------------- kit.env
@@ -457,9 +484,26 @@ if [ "$LIVE_BG" = 1 ]; then
   elif [ "$LIVE" = 1 ] && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then "$HOME/.local/bin/jarvis-theme" on >/dev/null 2>&1 && ok "on (turn off: jarvis-theme off)" || warn "couldn't turn it on: run jarvis-theme on"
   else mkdir -p "$HOME/.config/jarvis"; echo theme > "$HOME/.config/jarvis/hud-mode"; ok "set; run jarvis-theme on after logging in"; fi
 fi
-if [ "$SETUP_VOICE" = 1 ]; then run "$KIT_SRC/bin/jarvis-kit" setup-voice; fi
+# The voice: downloaded on a first interactive install of a laptop (not in tests, updates or dry runs)
+if [ "$SETUP_VOICE" = 0 ] && [ "$INTERACTIVE" = 1 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$UPDATING" = 0 ] \
+   && [ "$SERVER" = 0 ] && has_module core && [ ! -s "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ]; then
+  info "Downloading Jarvis's voice (about 340 MB, once)"; SETUP_VOICE=1
+fi
+if [ "$SETUP_VOICE" = 1 ]; then run "$KIT_SRC/bin/jarvis-kit" setup-voice || warn "the voice didn't download: run jarvis-kit setup-voice later"; fi
+# The desktop apps (Jarvis Chat, the Alt+Tab switcher, swipes) are built from source: offered once, on a first interactive install
+if [ "$BUILD_APPS" = 0 ] && [ "$INTERACTIVE" = 1 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$UPDATING" = 0 ] && has_module desktop \
+   && ! command -v jarvis-chat >/dev/null 2>&1; then
+  say_ ""
+  yesno "Build the desktop apps now: Jarvis Chat (a normal chat window, no terminal), Alt+Tab with previews, touchpad swipes? Asks your password" y && BUILD_APPS=1
+fi
 if [ "$BUILD_APPS" = 1 ] && has_module desktop; then
-  for a in switcher swipes jarvis-chat; do info "Building $a"; run "$KIT_SRC/modules/desktop/apps/$a/bin/install"; done
+  if [ "$DRY" != 1 ] && command -v omarchy-pkg-add >/dev/null; then   # what they're built with
+    omarchy-pkg-add base-devel qt6-base qt6-declarative qt6-wayland layer-shell-qt || warn "couldn't install the build tools (qt6, base-devel)"
+  fi
+  for a in jarvis-chat switcher swipes; do
+    info "Building $a"
+    run "$KIT_SRC/modules/desktop/apps/$a/bin/install" || warn "$a didn't build. Try again later with: cd $KIT_SRC && ./install.sh --build-apps"
+  done
 fi
 
 # what `jarvis-kit update` needs: where this came from, and each installed file's checksum (so it can tell your edits apart)
@@ -483,8 +527,16 @@ if [ "$DRY" != 1 ] && [ "$SERVER" = 1 ]; then
   say_ "        jarvis-server repos sync && jarvis-server seed"
   say_ "        jarvis-status                what it's doing (docs/server-setup.md has the first-run smoke test)"
 elif [ "$DRY" != 1 ]; then
-  say_ "  Next: jarvis-kit doctor        check everything is in place"
-  if [ ! -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ]; then say_ "        jarvis-kit setup-voice   download the voice (Kokoro, local)"; fi
-  if has_module desktop && ! { command -v switcher && command -v jarvis-chat; } >/dev/null; then say_ "        ./install.sh --build-apps   build and install switcher, swipes and Jarvis Chat"; fi
-  say_ "        Hold SUPER+ALT+V and speak; SUPER+ALT+J to type."
+  if [ "$UPDATING" = 0 ] && [ "$LIVE" = 1 ]; then
+    info "Checking your install"
+    "$HOME/.local/bin/jarvis-kit" doctor --summary || true
+  fi
+  say_ ""
+  say_ "  ${c_bold}Next${c_off}"
+  if [ ! -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] && has_module core; then say_ "    - Give Jarvis a voice: jarvis-kit setup-voice"; fi
+  if command -v jarvis-chat >/dev/null 2>&1; then say_ "    - Open Jarvis: tap SUPER, type Jarvis Chat, press Enter (or run: jarvis)"
+  else say_ "    - Open Jarvis: run jarvis   (a chat in this terminal; the Jarvis Chat window comes with ./install.sh --build-apps)"; fi
+  has_module core && say_ "    - Quick commands: hold SUPER+ALT+V and speak, or SUPER+ALT+J to type"
+  say_ "    - What to say on day one: jarvis tips   (opens docs/FIRST-10-MINUTES.md)"
+  say_ "    - Anything wrong later: jarvis doctor"
 fi

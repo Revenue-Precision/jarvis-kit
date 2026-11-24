@@ -38,6 +38,34 @@ backup_file() {
 
 has_module() { [[ " $MODULES " == *" $1 "* ]]; }
 
+# pkg_of <command> — the Arch package that provides a command, or empty when a package install isn't the fix
+pkg_of() {
+  case $1 in
+    pw-play|pw-record|pw-dump) echo pipewire ;;  notify-send) echo libnotify ;;  wl-copy) echo wl-clipboard ;;
+    gh) echo github-cli ;;  qs) echo quickshell ;;  qmake6) echo qt6-base ;;  g++) echo gcc ;;  makepkg) echo base-devel ;;
+    flock|setsid) echo util-linux ;;  busctl|systemd-run) echo systemd ;;  dbus-send) echo dbus ;;  python3) echo python ;;
+    superwhisper) echo superwhisper-bin ;;  Xvfb) echo xorg-server-xvfb ;;
+    claude|playwright-mcp|vercel|switcher|swipes|jarvis-chat|hyprctl|omarchy*|uwsm-app|xdg-terminal-exec|pnpm|docker|tailscale) ;;
+    *) echo "$1" ;;
+  esac
+}
+# fix_of <command> — one plain line saying how to get a command that isn't a plain package install
+fix_of() {
+  case $1 in
+    claude) echo "install Claude Code: curl -fsSL https://claude.ai/install.sh | bash   (then run: claude, and log in)" ;;
+    playwright-mcp) echo "npm install -g @playwright/mcp   (only agents that test in a browser need it)" ;;
+    vercel) echo "npm install -g vercel   (only needed for deploy fallbacks)" ;;
+    switcher|swipes|jarvis-chat) echo "build the desktop apps: cd ~/Work/jarvis-kit && ./install.sh --build-apps" ;;
+    hyprctl|omarchy*|uwsm-app|xdg-terminal-exec) echo "Jarvis needs an up-to-date Omarchy laptop: run omarchy update, then try again" ;;
+    *) p=$(pkg_of "$1"); [ -n "$p" ] && echo "$(pkg_cmd) $p" || echo "install $1" ;;
+  esac
+}
+pkg_cmd() {   # how to install a package on this machine
+  if command -v omarchy-pkg-add >/dev/null 2>&1; then echo "omarchy pkg add"
+  elif command -v pacman >/dev/null 2>&1; then echo "sudo pacman -S --needed"
+  else echo "sudo apt install"; fi
+}
+
 module_conf() {   # module_conf <module> <VAR>
   ( DESC=""; DEPS=""; OPTDEPS=""; UNITS_ENABLE=""; UNITS_OPTIONAL=""; PLUGINS=""; BORROW=""
     # shellcheck disable=SC1090

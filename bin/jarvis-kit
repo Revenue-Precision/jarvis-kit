@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # jarvis-kit — manage an installed Jarvis.
 #
-#   jarvis-kit doctor              check dependencies, settings, files, units, keybindings, plugins, voice
+#   jarvis-kit doctor [--summary]  check prerequisites, accounts, voice, keys, plugins, units; ends with a numbered list
+#                                  of plain fixes (--summary prints only that list)
 #   jarvis-kit render [--dry-run]  refill the config templates from ~/.config/jarvis/kit.env (changed files are backed up)
 #   jarvis-kit uninstall [--dry-run] [--yes] [--no-systemd]
 #                                  stop/disable the units it enabled, disable its shell plugins, remove its include from
@@ -44,51 +45,66 @@ fetch() {   # fetch <url> <dest>
 case $cmd in
 # ------------------------------------------------------------------------------------------------ doctor
 doctor)
-  bad=0
-  chk() { if eval "$2" >/dev/null 2>&1; then ok "$1"; else warn "$1${3:+ — $3}"; bad=$((bad+1)); fi; }
+  # Every failed check carries a plain fix; they're listed, numbered, at the end. --summary prints only that list.
+  SUMMARY=0; for a in "$@"; do [ "$a" = --summary ] && SUMMARY=1; done
+  bad=0; FIXES=(); NOTES=()
+  if [ "$SUMMARY" = 1 ]; then exec 3>&1 4>&2 1>/dev/null 2>/dev/null; fi
+  fail() { warn "$1"; bad=$((bad+1)); FIXES+=("$1${2:+: $2}"); }
+  chk() { if eval "$2" >/dev/null 2>&1; then ok "$1"; else fail "$1" "${3:-}"; fi; }
+  note() { say_ "  ${c_dim}-${c_off} $1"; NOTES+=("$1"); }
   info "Settings"
-  chk "kit.env at $KIT_ENV" "[ -f '$KIT_ENV' ]" "run install.sh"
+  chk "kit.env at $KIT_ENV" "[ -f '$KIT_ENV' ]" "Jarvis isn't installed yet: cd ~/Work/jarvis-kit && ./install.sh"
   # shellcheck disable=SC1090
   [ -f "$KIT_ENV" ] && . "$KIT_ENV"
   MODULES=${JARVIS_MODULES:-core}
   say_ "  name: ${JARVIS_USER_NAME:-?}   voice: ${JARVIS_VOICE:-?} (${JARVIS_VOICE_NAME:-?})   modules: $MODULES${JARVIS_PROFILE:+   profile: $JARVIS_PROFILE}"
+  [[ ${JARVIS_USER_CONTEXT:-} == "not told yet"* ]] && note "Jarvis doesn't know what you do yet. Tell it: \"Remember that I'm a partner and handle sales\" (or set JARVIS_USER_CONTEXT in kit.env)"
   info "Commands"
   for m in $MODULES; do
-    for d in $(module_conf "$m" DEPS); do chk "$d ($m)" "command -v '$d'" "missing"; done
-    for d in $(module_conf "$m" OPTDEPS); do command -v "$d" >/dev/null || say_ "  ${c_dim}-${c_off} optional, not found: $d ($m)"; done
+    for d in $(module_conf "$m" DEPS); do chk "$d ($m)" "command -v '$d'" "$(fix_of "$d")"; done
+    for d in $(module_conf "$m" OPTDEPS); do command -v "$d" >/dev/null || say_ "  ${c_dim}-${c_off} optional, not installed: $d ($m)"; done
   done
   info "Files"
   n=0; miss=0
   while IFS= read -r f; do n=$((n+1)); [ -e "$f" ] || { warn "missing: $f"; miss=$((miss+1)); }; done < <(mf file)
   [ "$n" -gt 0 ] && [ "$miss" -eq 0 ] && ok "$n installed files present"
-  bad=$((bad+miss))
+  [ "$miss" -gt 0 ] && { bad=$((bad+miss-1)); fail "$miss installed file(s) are missing" "reinstall: cd ~/Work/jarvis-kit && ./install.sh"; }
   left=$(mf template | while read -r dst _; do [ -f "$dst" ] && grep -l '@@[A-Z_]*@@' "$dst"; done)
-  [ -z "$left" ] && ok "templates filled in" || { warn "unfilled @@placeholders@@ in: $left (set them in kit.env, then jarvis-kit render)"; bad=$((bad+1)); }
+  [ -z "$left" ] && ok "templates filled in" || fail "unfilled @@placeholders@@ in: $left" "set them in kit.env, then run jarvis-kit render"
   if [ "${JARVIS_HEADLESS:-0}" = 1 ]; then   # the server module: no voice, keys or plugins to check
     info "Server"
     chk "Claude Code CLI" "command -v claude" "install Claude Code, then log in as the company account: claude (then /login)"
     chk "Claude is logged in" "[ -s '$HOME/.claude/.credentials.json' ] || [ -n '${ANTHROPIC_API_KEY:-}' ]" "run claude once and /login with the company account"
     sec=${JARVIS_SECRETS_FILE:-$HOME/.config/jarvis/secrets.env}
     chk "secrets file is private (600)" "[ \"\$(stat -c %a '$sec' 2>/dev/null)\" = 600 ]" "chmod 600 $sec"
-    chk "notifier writes files only ($JARVIS_NOTIFIER)" "[[ '${JARVIS_NOTIFIER:-}' =~ ^(file|dryrun|none)$ ]]"
-    chk "data dir $JARVIS_DATA_DIR" "[ -d '${JARVIS_DATA_DIR:-$HOME/jarvis-data}' ] && [ -L '$HOME/.local/share/jarvis' ]"
-    chk "git hook that keeps pushes on jarvis/*" "[ -x '$HOME/.config/jarvis/git-hooks/pre-push' ]"
+    chk "notifier writes files only ($JARVIS_NOTIFIER)" "[[ '${JARVIS_NOTIFIER:-}' =~ ^(file|dryrun|none)$ ]]" "set JARVIS_NOTIFIER=file in kit.env"
+    chk "data dir $JARVIS_DATA_DIR" "[ -d '${JARVIS_DATA_DIR:-$HOME/jarvis-data}' ] && [ -L '$HOME/.local/share/jarvis' ]" "re-run ./install.sh --profile server"
+    chk "git hook that keeps pushes on jarvis/*" "[ -x '$HOME/.config/jarvis/git-hooks/pre-push' ]" "re-run ./install.sh --profile server"
     chk "headless browser (playwright-mcp)" "command -v '${JARVIS_PLAYWRIGHT_MCP:-playwright-mcp}'" "npm i -g @playwright/mcp && npx playwright install --with-deps chromium"
     chk "linger on (timers run when nobody is logged in)" "[ \"\$(loginctl show-user \"\$(id -un)\" -p Linger --value 2>/dev/null)\" = yes ] || [ '$NOSYS' = 1 ]" "sudo loginctl enable-linger $(id -un)"
     ~/.local/bin/jarvis-ctl paused >/dev/null 2>&1 && say_ "  ${c_yel}!${c_off} $(~/.local/bin/jarvis-ctl paused)"
     say_ "  more: jarvis-server check   (repos, tokens, tools)"
   else
+  info "Accounts"
+  chk "Omarchy" "command -v omarchy" "Jarvis needs an Omarchy laptop (https://omarchy.org); run omarchy update if it's an old one"
+  chk "Claude Code is installed" "command -v claude" "$(fix_of claude)"
+  if command -v claude >/dev/null; then
+    chk "Claude Code is logged in" "[ -s '$HOME/.claude/.credentials.json' ] || [ -n '${ANTHROPIC_API_KEY:-}' ]" "open a terminal (SUPER+RETURN), run claude, type /login and log in with your Claude account"
+  fi
+  if [[ " $MODULES " == *" agents "* || " $MODULES " == *" work "* ]] && command -v gh >/dev/null; then
+    chk "GitHub is logged in (agents open pull requests)" "gh auth status" "run gh auth login (pick GitHub.com, HTTPS, and log in with the browser)"
+  fi
+  [[ " $MODULES " == *" work "* ]] && note "the work brief and meeting alerts read Gmail and Google Calendar: connect both at claude.ai, Settings, Connectors (once)"
   info "Voice"
-  chk "Kokoro model" "[ -s '$HOME/.local/share/kokoro/kokoro-v1.0.onnx' ] && [ -x '$HOME/.local/share/kokoro/venv/bin/python' ]" "run: jarvis-kit setup-voice"
-  chk "voice: $(cat "$HOME/.config/say/voice" 2>/dev/null)" "[ -s '$HOME/.config/say/voice' ]"
-  [ -e "$HOME/.config/say/muted" ] && say_ "  ${c_dim}-${c_off} voice is muted (SUPER+SHIFT+M)"
-  chk "Claude Code CLI" "command -v claude" "install Claude Code and log in"
-  chk "Superwhisper (speech to text)" "command -v superwhisper" "push-to-talk needs it"
+  chk "Jarvis's voice is downloaded" "[ -s '$HOME/.local/share/kokoro/kokoro-v1.0.onnx' ] && [ -x '$HOME/.local/share/kokoro/venv/bin/python' ]" "run jarvis-kit setup-voice (about 340 MB, once)"
+  chk "voice: $(cat "$HOME/.config/say/voice" 2>/dev/null)" "[ -s '$HOME/.config/say/voice' ]" "run jarvis-kit render"
+  [ -e "$HOME/.config/say/muted" ] && note "Jarvis is muted: run say-toggle (or say \"talk to me\") to unmute it"
+  chk "Superwhisper (turns your speech into text)" "command -v superwhisper" "$(fix_of superwhisper), then open it once: superwhisper"
   info "Keybindings"
   if [ -f "$HOME/.config/hypr/jarvis-kit.lua" ]; then
-    chk "jarvis-kit.lua included from hyprland.lua" "grep -qF 'hypr.jarvis-kit' '$HOME/.config/hypr/hyprland.lua'"
+    chk "jarvis-kit.lua included from hyprland.lua" "grep -qF 'hypr.jarvis-kit' '$HOME/.config/hypr/hyprland.lua'" "re-run ./install.sh"
     if command -v hyprctl >/dev/null && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ "$NOSYS" = 0 ]; then
-      chk "Hyprland loaded them (\"Voice command (hold to talk)\")" "hyprctl binds -j | grep -q 'Voice command (hold to talk)'" "hyprctl reload, then check hyprctl configerrors"
+      chk "the Jarvis keys are loaded (SUPER+ALT+V)" "hyprctl binds -j | grep -q 'Voice command (hold to talk)'" "log out and back in; if that doesn't help, ask Jarvis: \"why aren't my Jarvis keys working?\""
       dup=$(hyprctl binds -j 2>/dev/null | jq -r '[.[] | select(.release|not) | "\(.modmask) \(.key)"] | group_by(.) | map(select(length>1) | .[0]) | .[]' 2>/dev/null)
       jk=$(grep -oE 'o\.(bind|rebind|bind_hold)\("[^"]+"' "$HOME/.config/hypr/jarvis-kit.lua" | sed 's/.*("//; s/"$//')
       clash=""
@@ -99,12 +115,15 @@ doctor)
       done <<<"$jk"
       [ -z "$clash" ] && ok "no Jarvis key is bound twice" || say_ "  ${c_yel}!${c_off} bound twice (both actions fire):${clash#,}"
     fi
+    skipped=$(grep -c 'jarvis-kit: skipped' "$HOME/.config/hypr/jarvis-kit.lua" 2>/dev/null)
+    [ "${skipped:-0}" -gt 0 ] && note "$skipped Jarvis key(s) were skipped because you already use them: see the 'skipped' lines in ~/.config/hypr/jarvis-kit.lua"
   else say_ "  ${c_dim}-${c_off} no ~/.config/hypr/jarvis-kit.lua (installed with --no-hypr?)"; fi
   info "Shell plugins"
   for p in jarviskit.hud jarviskit.panel; do
     [ -d "$HOME/.config/omarchy/plugins/$p" ] || continue
     chk "$p enabled" "grep -q '\"$p\"' '$HOME/.config/omarchy/shell.json'" "omarchy plugin enable $p"
   done
+  [[ " $MODULES " == *" desktop "* ]] && ! command -v jarvis-chat >/dev/null && note "the Jarvis Chat window isn't built yet (optional): cd ~/Work/jarvis-kit && ./install.sh --build-apps"
   fi
   info "Units"
   if [ "$NOSYS" = 0 ] && command -v systemctl >/dev/null; then
@@ -112,6 +131,7 @@ doctor)
       [ -f "$HOME/.config/systemd/user/$u" ] || continue
       st=$(systemctl --user is-enabled "$u" 2>/dev/null); ac=$(systemctl --user is-active "$u" 2>/dev/null)
       printf '  %-34s %-9s %s\n' "$u" "${st:-?}" "${ac:-?}"
+      [ "$ac" = failed ] && fail "$u stopped with an error" "ask Jarvis: \"why did $u fail? fix it\""
     done; done
   else say_ "  (skipped)"; fi
   info "Your edits (kit updates skip these files)"
@@ -122,20 +142,29 @@ doctor)
       echo "$mine" | sed "s|^$HOME|  ~|"
       # The brains of Jarvis: an old local copy means fixes never arrive (e.g. sending email when asked, 18 Nov).
       for core in jarvis-do voice-command jarvis-agent; do
-        if echo "$mine" | grep -q "/$core\$"; then
-          warn "$core is your own copy, so kit fixes to it don't arrive — take the kit's: jarvis-kit take $core"; bad=$((bad+1))
-        fi
+        if echo "$mine" | grep -q "/$core\$"; then fail "$core is your own copy, so kit fixes to it don't arrive" "jarvis-kit take $core"; fi
       done
     fi
   else say_ "  (no install checksums yet)"; fi
   info "Background jobs"
-  chk "jobs may send Gmail when asked (jarvis-do)" "grep -q mcp__claude_ai_Gmail__send_message '$HOME/.local/bin/jarvis-do'" "old jarvis-do: jarvis-kit take jarvis-do"
-  chk "passwordless sudo for installs" "sudo -n true" "see the README: sudoers line for Jarvis"
+  [ -f "$HOME/.local/bin/jarvis-do" ] && chk "jobs may send Gmail when asked (jarvis-do)" "grep -q mcp__claude_ai_Gmail__send_message '$HOME/.local/bin/jarvis-do'" "jarvis-kit take jarvis-do"
+  if [ "${JARVIS_HEADLESS:-0}" != 1 ]; then
+    if sudo -n true 2>/dev/null || sudo -n -l /usr/bin/pacman -S --needed --noconfirm jq >/dev/null 2>&1; then ok "background jobs can install a missing package"
+    else note "optional: background jobs ask you to install missing packages. To let them do it themselves, run once: echo \"$(id -un) ALL=(root) NOPASSWD: /usr/bin/pacman -S --needed --noconfirm *\" | sudo tee /etc/sudoers.d/jarvis"; fi
+  fi
   info "Leftovers"
   # any /home/<someone-else> path in an installed file means something wasn't templated
   hits=$(mf file | xargs -r grep -oIE '/home/[a-z_][a-z0-9_-]*' 2>/dev/null | grep -v ":$HOME\$" | cut -d: -f1 | sort -u || true)
-  if [ -n "$hits" ]; then warn "files with another user's /home path: $hits"; bad=$((bad+1)); else ok "no other user's /home paths in installed files"; fi
-  say_ ""; [ $bad -eq 0 ] && info "All good." || info "$bad thing(s) to look at."
+  if [ -n "$hits" ]; then fail "files with another user's /home path: $hits" "run jarvis-kit render, or ask in the Jarvis chat"; else ok "no other user's /home paths in installed files"; fi
+  [ "$SUMMARY" = 1 ] && exec 1>&3 2>&4
+  say_ ""
+  if [ $bad -eq 0 ]; then info "All good."
+  else
+    info "$bad thing(s) to fix, in this order:"
+    i=0; for f in "${FIXES[@]}"; do i=$((i+1)); say_ "  $i. $f"; done
+  fi
+  if [ ${#NOTES[@]} -gt 0 ] && [ "$SUMMARY" = 1 ]; then say_ "  Worth knowing:"; for f in "${NOTES[@]}"; do say_ "  - $f"; done; fi
+  say_ "  Stuck? Paste this into the Jarvis chat and ask it to fix it, or send it to whoever set you up."
   exit $((bad > 0)) ;;
 
 # ------------------------------------------------------------------------------------------------ render

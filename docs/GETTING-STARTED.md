@@ -1,7 +1,7 @@
 # Getting started with Jarvis
 
-One page, plain English. Read this after `./install.sh` (see [start-here-mac.md](start-here-mac.md) for the
-install and the safety switches).
+One page, plain English. Read this after setup ([START-HERE.md](START-HERE.md)). For what to type on day one, see
+[FIRST-10-MINUTES.md](FIRST-10-MINUTES.md) (or run `jarvis tips`).
 
 ## 1. Two places to talk to Jarvis
 
@@ -40,10 +40,11 @@ See what's going on:
 | `jarvis-jobs` | recent background jobs (⏳ running, ✅ done); `jarvis-jobs open <id>` opens a report |
 | The bar panel | jobs running (top line), **Sessions** (one button per agent), **Jobs**, and the work view (PRs to review, backlog items to start) |
 
-## 3. Checking your install: `jarvis-kit doctor` and `take`
+## 3. Checking your install: `jarvis doctor` and `take`
 
-- `jarvis-kit doctor` checks dependencies, settings, keys, plugins, background units and the voice. Its **Your
-  edits** section lists kit files you've changed. Run it first whenever something looks wrong.
+- `jarvis doctor` (same as `jarvis-kit doctor`) checks packages, your Claude and GitHub logins, the voice, keys,
+  plugins and background units, and ends with a numbered list of plain fixes. Its **Your edits** section lists kit
+  files you've changed. Run it first whenever something looks wrong.
 - `jarvis-kit take <name>` (e.g. `jarvis-kit take voice-command`) throws away your edited copy of a kit file and puts
   the kit's version back, so fixes reach you again. Yours is backed up first.
 - `jarvis-kit update` gets the latest kit now (it also updates itself at 09:00 and 14:00).
@@ -51,7 +52,7 @@ See what's going on:
 ## 4. Voice
 
 - Hold `SUPER + ALT + V`, talk, let go. Or say "Hey Jarvis" if you switched the wake word on.
-- "Mute" / "talk to me", or `SUPER + SHIFT + M`, mute and unmute it. `SUPER + .` stops it talking right now.
+- Say or type "mute" / "talk to me" to mute and unmute it (`SUPER + SHIFT + M` too, unless Omarchy's Music key already has it: then the installer leaves it as Music). `SUPER + .` stops it talking right now.
 - `SUPER + SHIFT + P` turns camera and mic listening off.
 - Words it mishears: add them to `~/.config/jarvis/names.md`. No voice at all: `jarvis-kit setup-voice`.
 
@@ -73,4 +74,4 @@ See what's going on:
 | The quick box answered something odd | It's one-shot. Open the Jarvis terminal (**Chat**) and ask there |
 | A job or agent seems to hang | `jarvis-jobs`; `systemctl --user list-units 'jarvis-agent-*'`; agent logs are in `~/.local/share/jarvis/agents/<name>/runs/` |
 | Stop every Claude call right now | `jarvis-ctl pause` (add `--stop` to stop running agents too); `jarvis-ctl resume` later |
-| Something else | `jarvis-kit doctor`, then `~/.local/state/voice-command/log.txt` for voice and the quick box |
+| Something else | `jarvis doctor`, then `~/.local/state/voice-command/log.txt` for voice and the quick box |

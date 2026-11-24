@@ -1,5 +1,9 @@
 # jarvis-kit
 
+> **Setting up Jarvis for the first time? Go to [docs/START-HERE.md](docs/START-HERE.md).** Seven steps, each with
+> what you should see. Then [docs/FIRST-10-MINUTES.md](docs/FIRST-10-MINUTES.md) for what to say on day one. The rest
+> of this page is reference.
+
 Jarvis is a voice and keyboard assistant for an [Omarchy](https://omarchy.org) laptop (Arch + Hyprland), built
 around Claude Code. You hold a key and talk (or type), and it drives the desktop, runs background jobs that report
 back by voice, gives you a morning brief and an end-of-day wrap, keeps a small task list, and can run long-lived
@@ -10,10 +14,9 @@ Everything runs as your user: shell and Python scripts in `~/.local/bin`, system
 plugin for the HUD and bar panel, and one included Hyprland file for the keys. Speech-to-text goes through
 Superwhisper. Text-to-speech is Kokoro, running locally. The thinking is `claude -p` on your own Claude account.
 
-> **New here, or coming from a Mac?** Read **[docs/start-here-mac.md](docs/start-here-mac.md)** first: what
-> "control at the operating-system level" means, the safety switches, how to customise everything, and how to run
-> agents. Then **[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)**: a one-page tutorial for day one (the quick box vs
-> the Jarvis terminal, agents, `jarvis-kit doctor`, voice, where your edits go, what to do when stuck).
+More reading after setup: **[docs/start-here-mac.md](docs/start-here-mac.md)** (coming from a Mac: shortcuts, safety
+switches, where settings live, how to run agents) and **[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)** (the quick
+box vs the Jarvis chat, agents, `jarvis doctor`, voice, when stuck).
 
 **Two versions:** the **laptop** kit (Omarchy; modules below, `./install.sh`) and the **team server**
 (Ubuntu 24.04, headless, `./install.sh --profile server`, see [docs/server-setup.md](docs/server-setup.md)).
@@ -32,22 +35,26 @@ Superwhisper. Text-to-speech is Kokoro, running locally. The thinking is `claude
 
 ## Install
 
+Step by step, for anyone: [docs/START-HERE.md](docs/START-HERE.md). The short version:
+
 ```sh
-git clone <this repo> ~/Work/jarvis-kit && cd ~/Work/jarvis-kit
+gh repo clone Revenue-Precision/jarvis-kit ~/Work/jarvis-kit && cd ~/Work/jarvis-kit
 ./install.sh --dry-run          # see exactly what it would do
-./install.sh                    # asks your name, voice and modules
-jarvis-kit setup-voice          # download the Kokoro voice (once)
-jarvis-kit doctor
+./install.sh                    # asks your name and one line about you, then installs the recommended setup,
+                                # downloads the voice, offers to build Jarvis Chat, and runs the doctor
+jarvis doctor                   # any time: checks everything, ends with a numbered list of plain fixes
 ```
 
+`./install.sh --custom` asks about every module, the voice, the work settings and each optional unit instead.
 Non-interactive: `./install.sh --yes --modules core,agents,desktop --name Sam --voice af_heart`.
 Your own private preset: `./install.sh --profile ~/Work/jarvis-profile-<you>`. The team server: `./install.sh --profile server` (see docs/server-setup.md).
 
 What the installer does:
 
 1. **Checks dependencies** for the modules you picked and lists any that are missing (required and optional).
-2. **Asks** your name, the Kokoro voice and what to call it, the modules, the work settings (if you picked work)
-   and which optional units to switch on (wake word, gestures, battery saver, crash fixer, autopilot, report fixer).
+2. **Asks** your name and one line about you. The recommended setup is modules core, agents, work and desktop, voice
+   `af_heart`, the live background on, optional units off, and any Jarvis key you already use left as yours. Missing
+   packages are offered as one `omarchy pkg add`. With `--custom` it asks about each of those instead.
 3. **Writes `~/.config/jarvis/kit.env`.**
 4. **Copies files** into `~/.local/bin`, `~/.config/...` and `~/.local/share/...`, filling the `*.tmpl` templates
    from kit.env. It keeps your existing Jarvis config files (persona, shortcuts, agents.json, ...) unless you pass
@@ -61,8 +68,14 @@ What the installer does:
 8. Records everything in `~/.local/share/jarvis-kit/manifest` and copies itself there, so the `jarvis-kit`
    command keeps working after you delete the clone.
 
-`--build-apps` also builds and installs switcher, swipes and Jarvis Chat as Arch packages (`makepkg -si`, so it asks for sudo).
-`--setup-voice` runs `jarvis-kit setup-voice`.
+After the files it downloads the voice (`jarvis-kit setup-voice`; `--no-setup-voice` skips it), offers to build Jarvis
+Chat, switcher and swipes as Arch packages (`--build-apps` does it without asking; `makepkg -si`, so it asks for sudo)
+and runs `jarvis-kit doctor --summary`. Those three happen only on an interactive install into your own HOME, never in
+`--yes`, dry runs, tests or updates.
+
+**`jarvis`** is the one command to remember: `jarvis` opens Jarvis Chat (or the Jarvis terminal), `jarvis "text"` is the
+quick box, `jarvis tips` / `jarvis start` open the day-one and setup guides, `jarvis doctor`, `jarvis update`,
+`jarvis pause` / `resume`.
 
 ## Configure
 
@@ -179,7 +192,10 @@ modules/<m>/home/       files as they land in $HOME (*.tmpl are filled from kit.
 modules/<m>/hypr/       keybinding fragments combined into ~/.config/hypr/jarvis-kit.lua
 modules/desktop/apps/   switcher, swipes and jarvis-chat sources (bin/build, bin/test, bin/install)
 profiles/server/        the RP team-server preset (products, PDM and PGOU first)
-docs/start-here-mac.md  start here: new users (from macOS/Windows), OS-level control, customising, running agents
+docs/START-HERE.md      start here: seven setup steps, each with what you should see
+docs/FIRST-10-MINUTES.md what to say on day one (partner/sales and developer examples)
+docs/USABILITY-AUDIT-*  where first-time users got stuck, what was fixed, what's left
+docs/start-here-mac.md  coming from a Mac: new users (from macOS/Windows), OS-level control, customising, running agents
 docs/GETTING-STARTED.md one-page day-one tutorial: quick box vs Jarvis terminal, agents, doctor/take, voice, when stuck
 docs/server-setup.md    the team server: accounts/tokens, Hetzner box, hardening, install, smoke test, guardrails
 docs/DEPLOYS.md         Vercel deploys without a paid seat each: jarvis-release (Fil's Jarvis merges release PRs), rules for everyone, fallbacks
