@@ -20,7 +20,7 @@ Rectangle {
 
         HeaderButton {
             icon: "chat"
-            tip: qsTr("Show or hide chats (Ctrl+B)")
+            tip: qsTr("Show or hide chats (%1)").arg(mod + "B")
             onClicked: root.sidebarToggled()
         }
 

@@ -175,7 +175,7 @@ ApplicationWindow {
         Toast { id: toast }
     }
 
-    SettingsPanel { id: settings; onClosed: win.focusComposer() }
+    SettingsPanel { id: settings; objectName: "settings"; onClosed: win.focusComposer() }
 
     HelpOverlay {
         anchors.fill: parent

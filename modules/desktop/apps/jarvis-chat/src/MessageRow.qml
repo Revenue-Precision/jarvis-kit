@@ -185,7 +185,7 @@ Item {
                         wrapMode: TextEdit.WrapAnywhere
                         color: theme.foreground
                         selectionColor: Qt.alpha(theme.accent, 0.4)
-                        font.family: "monospace"
+                        font.family: monoFont
                         font.pixelSize: 12
                     }
                     Text {
@@ -204,7 +204,7 @@ Item {
                         wrapMode: TextEdit.WrapAnywhere
                         color: theme.foreground
                         selectionColor: Qt.alpha(theme.accent, 0.4)
-                        font.family: "monospace"
+                        font.family: monoFont
                         font.pixelSize: 12
                     }
                     Text {
@@ -231,15 +231,26 @@ Item {
                 anchors.margins: 12
                 spacing: 10
                 IconGlyph { Layout.alignment: Qt.AlignTop; name: "alert"; color: theme.danger; size: 16 }
-                TextEdit {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    text: row.text
-                    readOnly: true
-                    selectByMouse: true
-                    wrapMode: TextEdit.Wrap
-                    color: theme.strong
-                    selectionColor: Qt.alpha(theme.accent, 0.4)
-                    font.pixelSize: 13
+                    spacing: 10
+                    TextEdit {
+                        Layout.fillWidth: true
+                        text: row.text
+                        readOnly: true
+                        selectByMouse: true
+                        wrapMode: TextEdit.Wrap
+                        color: theme.strong
+                        selectionColor: Qt.alpha(theme.accent, 0.4)
+                        font.pixelSize: 13
+                    }
+                    // The fix right where the problem shows, while it still applies.
+                    ActionButton {
+                        visible: backend.claudeFound && backend.authState === "signedOut"
+                        text: backend.signingIn ? qsTr("Waiting for the browser…") : qsTr("Sign in")
+                        enabled: !backend.signingIn
+                        onClicked: backend.signIn()
+                    }
                 }
             }
         }

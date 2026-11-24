@@ -2,6 +2,7 @@
 
 #include <QClipboard>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -34,11 +35,49 @@ BackendPaths BackendPaths::defaults() {
     paths.claude = findProgram("claude");
     const QString say = QDir::homePath() + "/.local/bin/say";
     paths.say = QFileInfo(say).isExecutable() ? say : QString();
+#ifdef Q_OS_MACOS
+    // The Mac's own voice when the Jarvis kit's isn't there. Superwhisper's
+    // Mac app has no command line to drive; macOS Dictation works instead.
+    if (paths.say.isEmpty() && QFileInfo("/usr/bin/say").isExecutable())
+        paths.say = "/usr/bin/say";
+#else
     paths.superwhisper = findProgram("superwhisper");
+#endif
+    paths.kitConfig = QDir::homePath() + "/.config/jarvis/kit.env";
     paths.defaultFolder = QDir::homePath() + "/Work";
     if (!QDir(paths.defaultFolder).exists())
         paths.defaultFolder = QDir::homePath();
     return paths;
+}
+
+void BackendPaths::adoptLoginShellPath() {
+#ifdef Q_OS_MACOS
+    QString shell = qEnvironmentVariable("SHELL");
+    if (shell.isEmpty() || !QFileInfo(shell).isExecutable())
+        shell = "/bin/zsh";
+    // Markers around it, since an interactive shell's startup can print.
+    QProcess process;
+    process.start(shell, {"-ilc", "printf '\\n__JARVIS_PATH__%s__JARVIS_PATH__\\n' \"$PATH\""});
+    QString found;
+    if (process.waitForFinished(4000)) {
+        static const QRegularExpression marked("__JARVIS_PATH__(.*)__JARVIS_PATH__");
+        found = marked.match(QString::fromUtf8(process.readAllStandardOutput())).captured(1).trimmed();
+    } else {
+        process.kill();
+        process.waitForFinished(500);
+    }
+    // The usual places, in case the shell said nothing useful.
+    const QString home = QDir::homePath();
+    QStringList parts = found.split(':', Qt::SkipEmptyParts);
+    for (const QString &extra : {home + "/.local/bin", home + "/.claude/local", QString("/opt/homebrew/bin"),
+                                 QString("/usr/local/bin")})
+        if (!parts.contains(extra))
+            parts.append(extra);
+    for (const QString &existing : qEnvironmentVariable("PATH").split(':', Qt::SkipEmptyParts))
+        if (!parts.contains(existing))
+            parts.append(existing);
+    qputenv("PATH", parts.join(':').toUtf8());
+#endif
 }
 
 QString BackendPaths::findProgram(const QString &name) {
@@ -49,7 +88,7 @@ QString BackendPaths::findProgram(const QString &name) {
     return QStandardPaths::findExecutable(name, {home + "/.local/share/mise/command-wrappers/bin",
                                                  home + "/.local/share/mise/shims", home + "/.local/bin",
                                                  home + "/.claude/local", home + "/.npm-global/bin",
-                                                 "/usr/local/bin", "/usr/bin"});
+                                                 "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"});
 }
 
 Backend::Backend(const BackendPaths &paths, FilePicker *picker, QObject *parent)
@@ -80,6 +119,13 @@ Backend::~Backend() {
         m_sayProcess->kill();
         m_sayProcess->waitForFinished(500);
     }
+    for (QProcess *process : {m_statusProcess.data(), m_loginProcess.data(), m_installProcess.data()}) {
+        if (process) {
+            process->disconnect(this);
+            process->kill();
+            process->waitForFinished(500);
+        }
+    }
 }
 
 // ---- Conversations ----
@@ -103,11 +149,7 @@ QString Backend::currentFolder() const {
 }
 
 QString Backend::displayFolder() const {
-    const QString folder = currentFolder();
-    const QString home = QDir::homePath();
-    if (folder == home)
-        return "~";
-    return folder.startsWith(home + "/") ? "~" + folder.mid(home.size()) : folder;
+    return tildePath(currentFolder());
 }
 
 void Backend::newChat() {
@@ -217,7 +259,8 @@ void Backend::startRun(const QString &prompt) {
     if (m_paths.claude.isEmpty()) {
         m_entries.append({{"kind", "error"},
                           {"text", tr("Claude Code isn't installed, so Jarvis can't answer. "
-                                      "Install it (the `claude` command) and open this app again.")}});
+                                      "Use Install Claude Code on the welcome screen (start a new chat), "
+                                      "then try again.")}});
         save();
         emit replyFinished(false);
         return;
@@ -241,7 +284,7 @@ void Backend::startRun(const QString &prompt) {
 
     auto *process = new QProcess(this);
     process->setWorkingDirectory(m_current.folder);
-    process->setProcessEnvironment(claudeEnvironment(QProcessEnvironment::systemEnvironment()));
+    process->setProcessEnvironment(environment());
     connect(process, &QProcess::readyReadStandardOutput, this, [this, process] {
         for (const auto &event : m_parser.feed(process->readAllStandardOutput()))
             handleEvent(event);
@@ -334,20 +377,23 @@ void Backend::finishRun() {
         emit busyChanged();
         startRun(m_runPrompt);
         return;
-    } else if (!m_parser.sawResult()) {
-        QString message = QString::fromUtf8(m_stderr).trimmed();
-        if (message.isEmpty())
-            message = tr("Claude Code stopped unexpectedly (exit code %1).").arg(process->exitCode());
-        m_entries.append({{"kind", "error"}, {"text", message}});
-    } else if (m_failed) {
-        QString message = m_resultText.trimmed();
+    } else if (!m_parser.sawResult() || m_failed) {
+        QString message = m_parser.sawResult() ? m_resultText.trimmed() : QString();
         if (message.isEmpty())
             message = QString::fromUtf8(m_stderr).trimmed();
         if (message.isEmpty())
-            message = tr("Jarvis ran into a problem and couldn't finish.");
+            message = m_parser.sawResult() ? tr("Jarvis ran into a problem and couldn't finish.")
+                                           : tr("Claude Code stopped unexpectedly (exit code %1).")
+                                                 .arg(process->exitCode());
+        bool signedOut = false;
+        message = friendlyError(message, &signedOut);
+        if (signedOut)
+            setAuthState("signedOut");
         m_entries.append({{"kind", "error"}, {"text", message}});
     } else {
         ok = true;
+        if (m_authState != "signedIn")
+            setAuthState("signedIn", m_account);
         // Without streamed text (an older CLI), the final result is the reply.
         if (m_entries.lastReply().isEmpty() && !m_resultText.trimmed().isEmpty())
             m_entries.appendText(m_resultText, true);
@@ -566,7 +612,211 @@ void Backend::speak(const QString &markdown) {
         m_sayProcess->deleteLater();
     }
     m_sayProcess = new QProcess(this);
-    m_sayProcess->start(m_paths.say, {text});
+    const QStringList arguments = sayArguments(m_paths.say, text, m_speechLanguage);
+    // A Mac without the Portuguese voice says "Voice not found"; read it in
+    // the default voice instead.
+    if (arguments.size() > 1) {
+        QPointer<QProcess> process = m_sayProcess;
+        connect(m_sayProcess, &QProcess::finished, this, [this, process, text](int code, QProcess::ExitStatus status) {
+            if (code != 0 && status == QProcess::NormalExit && process == m_sayProcess) {
+                m_sayProcess->deleteLater();
+                m_sayProcess = new QProcess(this);
+                m_sayProcess->start(m_paths.say, {text});
+            }
+        });
+    }
+    m_sayProcess->start(m_paths.say, arguments);
+}
+
+QStringList Backend::sayArguments(const QString &say, const QString &text, const QString &language) {
+    if (say == "/usr/bin/say" && language.startsWith("pt"))
+        return {"-v", language == "pt-BR" ? "Luciana" : "Joana", text};
+    return {text};
+}
+
+// ---- Setting up: Claude Code installed and signed in ----
+
+QProcessEnvironment Backend::environment() const {
+    return claudeEnvironment(QProcessEnvironment::systemEnvironment());
+}
+
+void Backend::setAuthState(const QString &state, const QString &account) {
+    if (state == m_authState && account == m_account)
+        return;
+    m_authState = state;
+    m_account = account;
+    emit setupChanged();
+}
+
+QString Backend::parseAuthStatus(const QByteArray &json, QString *account) {
+    QJsonParseError error;
+    const QJsonObject status = QJsonDocument::fromJson(json.trimmed(), &error).object();
+    if (error.error != QJsonParseError::NoError || !status.contains("loggedIn"))
+        return "unknown";
+    if (account)
+        *account = status.value("email").toString();
+    return status.value("loggedIn").toBool() ? "signedIn" : "signedOut";
+}
+
+void Backend::checkSignIn() {
+    if (m_paths.claude.isEmpty() || m_statusProcess || m_loginProcess)
+        return;
+    auto *process = new QProcess(this);
+    m_statusProcess = process;
+    process->setProcessEnvironment(environment());
+    process->setWorkingDirectory(QDir::homePath());
+    setAuthState("checking", m_account);
+    auto done = [this, process] {
+        if (process->property("done").toBool())
+            return;
+        process->setProperty("done", true);
+        QString account;
+        const QString state = process->error() == QProcess::FailedToStart
+                                  ? QString("unknown") : parseAuthStatus(process->readAllStandardOutput(), &account);
+        process->deleteLater();
+        setAuthState(state, account);
+    };
+    connect(process, &QProcess::finished, this, done);
+    connect(process, &QProcess::errorOccurred, this, [process, done](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            done();
+    });
+    // A Claude Code that hangs mustn't leave the window saying "checking".
+    QTimer::singleShot(20000, process, [process] { process->kill(); });
+    process->start(m_paths.claude, {"auth", "status", "--json"});
+    process->closeWriteChannel();
+}
+
+QString Backend::findSignInUrl(const QString &output) {
+    static const QRegularExpression link(R"(https://[^\s\x1b\x07]+)");
+    return link.match(output).captured(0);
+}
+
+void Backend::signIn() {
+    if (m_paths.claude.isEmpty() || m_loginProcess)
+        return;
+    if (m_statusProcess)
+        m_statusProcess->kill();
+    auto *process = new QProcess(this);
+    m_loginProcess = process;
+    m_loginOutput.clear();
+    m_signInUrl.clear();
+    process->setProcessEnvironment(environment());
+    process->setWorkingDirectory(QDir::homePath());
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    connect(process, &QProcess::readyRead, this, [this, process] {
+        m_loginOutput += QString::fromUtf8(process->readAll());
+        const QString url = findSignInUrl(m_loginOutput);
+        if (url != m_signInUrl) {
+            m_signInUrl = url;
+            emit setupChanged();
+        }
+    });
+    auto done = [this, process] {
+        if (process->property("done").toBool())
+            return;
+        process->setProperty("done", true);
+        const bool cancelled = process->property("cancelled").toBool();
+        const bool ok = process->exitStatus() == QProcess::NormalExit && process->exitCode() == 0
+                        && process->error() != QProcess::FailedToStart;
+        process->deleteLater();
+        m_loginProcess = nullptr;
+        m_signInUrl.clear();
+        emit setupChanged();
+        if (!ok && !cancelled)
+            emit problem(tr("Signing in didn't finish. Try again, or run claude in Terminal once to sign in."));
+        checkSignIn();
+    };
+    connect(process, &QProcess::finished, this, done);
+    connect(process, &QProcess::errorOccurred, this, [process, done](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            done();
+    });
+    emit setupChanged();
+    process->start(m_paths.claude, {"auth", "login"});
+}
+
+void Backend::submitSignInCode(const QString &code) {
+    if (m_loginProcess && !code.trimmed().isEmpty())
+        m_loginProcess->write(code.trimmed().toUtf8() + "\n");
+}
+
+void Backend::cancelSignIn() {
+    if (!m_loginProcess)
+        return;
+    m_loginProcess->setProperty("cancelled", true);
+    m_loginProcess->kill();
+}
+
+void Backend::installClaude() {
+    if (m_installProcess || !m_paths.claude.isEmpty())
+        return;
+    auto *process = new QProcess(this);
+    m_installProcess = process;
+    m_installLog.clear();
+    process->setWorkingDirectory(QDir::homePath());
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    connect(process, &QProcess::readyRead, this, [this, process] {
+        static const QRegularExpression escapes(R"(\x1b\[[0-9;?]*[A-Za-z])");
+        m_installLog += QString::fromUtf8(process->readAll()).remove(escapes);
+        // The last line is enough to show it's moving.
+        m_installLog = m_installLog.right(2000);
+        emit setupChanged();
+    });
+    auto done = [this, process] {
+        if (process->property("done").toBool())
+            return;
+        process->setProperty("done", true);
+        process->deleteLater();
+        m_installProcess = nullptr;
+        m_paths.claude = BackendPaths::findProgram("claude");
+        emit setupChanged();
+        if (m_paths.claude.isEmpty())
+            emit problem(tr("Claude Code didn't install. Check your internet connection and try again."));
+        else
+            checkSignIn();
+    };
+    connect(process, &QProcess::finished, this, done);
+    connect(process, &QProcess::errorOccurred, this, [process, done](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            done();
+    });
+    emit setupChanged();
+    process->start("/bin/bash", {"-c", "curl -fsSL https://claude.ai/install.sh | bash"});
+}
+
+void Backend::openUrl(const QString &url) {
+    QDesktopServices::openUrl(QUrl(url));
+}
+
+QString Backend::friendlyError(const QString &raw, bool *signedOut) {
+    const QString lower = raw.toLower();
+    if (signedOut)
+        *signedOut = false;
+    static const QStringList auth{"not logged in", "invalid api key", "/login", "oauth token has expired",
+                                  "authentication_error", "authentication failed", "not signed in"};
+    for (const auto &needle : auth) {
+        if (lower.contains(needle)) {
+            if (signedOut)
+                *signedOut = true;
+            return tr("Jarvis isn't signed in to Claude. Click Sign in, finish in your browser, then send your "
+                      "message again.");
+        }
+    }
+    static const QStringList offline{"enotfound", "econnrefused", "etimedout", "econnreset", "fetch failed",
+                                     "connection error", "unable to connect", "network error", "getaddrinfo"};
+    for (const auto &needle : offline)
+        if (lower.contains(needle))
+            return tr("Jarvis couldn't reach Claude. Check your internet connection and send the message again.")
+                   + "\n\n" + raw;
+    return raw;
+}
+
+QString Backend::tildePath(const QString &path) {
+    const QString home = QDir::homePath();
+    if (path == home)
+        return "~";
+    return path.startsWith(home + "/") ? "~" + path.mid(home.size()) : path;
 }
 
 void Backend::copyText(const QString &text) {

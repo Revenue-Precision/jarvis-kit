@@ -57,7 +57,7 @@ Rectangle {
                     font.weight: Font.Medium
                     Layout.fillWidth: true
                 }
-                Text { text: "Ctrl+N"; color: theme.muted; font.pixelSize: 11 }
+                Text { text: mod + "N"; color: theme.muted; font.pixelSize: 11 }
             }
             HoverHandler { id: newHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { enabled: !backend.busy; onTapped: root.newChatRequested() }
@@ -99,7 +99,7 @@ Rectangle {
                         font.pixelSize: 13
                     }
                 }
-                Text { text: "Ctrl+K"; color: theme.muted; font.pixelSize: 11; visible: !search.activeFocus }
+                Text { text: mod + "K"; color: theme.muted; font.pixelSize: 11; visible: !search.activeFocus }
             }
         }
 
@@ -207,7 +207,7 @@ Rectangle {
                     font.pixelSize: 13
                     Layout.fillWidth: true
                 }
-                Text { text: "Ctrl+,"; color: theme.muted; font.pixelSize: 11 }
+                Text { text: mod + ","; color: theme.muted; font.pixelSize: 11 }
             }
             HoverHandler { id: settingsHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: root.settingsRequested() }

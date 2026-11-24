@@ -7,7 +7,9 @@
 #include <QTimer>
 
 // Follows the Omarchy theme live: the accent, the window and surface colors,
-// the text colors, and Hyprland's window rounding.
+// the text colors, and Hyprland's window rounding. Without an Omarchy theme
+// (a Mac, or another Linux desktop) it follows the system's light or dark
+// appearance instead, and on macOS the system accent color and rounding.
 class Theme : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString accent READ accent NOTIFY changed)
@@ -44,6 +46,8 @@ public:
     // Every color the app uses, from colors.toml, with the defaults filled in
     // for keys an older theme doesn't define.
     static QHash<QString, QString> readColors(const QString &path);
+    // The palette used when there is no Omarchy theme.
+    static QHash<QString, QString> fallbackColors(bool dark);
 
 signals:
     void changed();
@@ -51,8 +55,13 @@ signals:
 private:
     void reload();
     void refreshRounding();
+    bool systemPrefersLight() const;
+    void watchOmarchy();
+    void apply(const QHash<QString, QString> &colors);
 
     QString m_directory;
+    // Whether to look for an Omarchy theme at all (not on macOS by default).
+    bool m_omarchy = true;
     QHash<QString, QString> m_colors;
     bool m_dark = true;
     QFileSystemWatcher m_watcher;

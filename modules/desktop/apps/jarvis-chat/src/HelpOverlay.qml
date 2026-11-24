@@ -1,26 +1,27 @@
 import QtQuick
 import QtQuick.Layouts
 
-// Every shortcut, shown with ? (when not typing), F1, or Ctrl+/.
+// Every shortcut, shown with ? (when not typing), F1, or Ctrl+/ (⌘/ on a Mac).
 Rectangle {
     id: root
     signal dismissed()
     color: Qt.rgba(0, 0, 0, 0.55)
 
+    // Ctrl is Command on a Mac (mod says which); dictation only where there is one.
     readonly property var shortcuts: [
         ["Enter", qsTr("Send the message")],
         ["Shift+Enter", qsTr("New line in the message")],
         ["Esc", qsTr("Stop Jarvis / close this")],
-        ["Ctrl+N", qsTr("New chat")],
-        ["Ctrl+K", qsTr("Search chats")],
-        ["Ctrl+O", qsTr("Attach files")],
-        ["Ctrl+V", qsTr("Paste text, an image, or files")],
-        ["Ctrl+D", qsTr("Dictate with Superwhisper")],
-        ["Ctrl+B", qsTr("Show or hide the chat list")],
-        ["Ctrl+,", qsTr("Settings")],
+        [mod + "N", qsTr("New chat")],
+        [mod + "K", qsTr("Search chats")],
+        [mod + "O", qsTr("Attach files")],
+        [mod + "V", qsTr("Paste text, an image, or files")],
+    ].concat(backend.canDictate ? [[mod + "D", qsTr("Dictate with Superwhisper")]] : []).concat([
+        [mod + "B", qsTr("Show or hide the chat list")],
+        [mod + ",", qsTr("Settings")],
         ["? / F1", qsTr("Show these shortcuts")],
-        ["Ctrl+Q", qsTr("Quit")],
-    ]
+        [mod + "Q", qsTr("Quit")],
+    ])
 
     TapHandler { onTapped: root.dismissed() }
 
@@ -69,7 +70,7 @@ Rectangle {
                             text: modelData[0]
                             color: theme.strong
                             font.pixelSize: 12
-                            font.family: "monospace"
+                            font.family: monoFont
                         }
                     }
                 }

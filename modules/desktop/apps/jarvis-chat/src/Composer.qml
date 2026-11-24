@@ -67,7 +67,7 @@ Item {
                 RoundButtonIcon {
                     Layout.alignment: Qt.AlignBottom
                     icon: "clip"
-                    tip: qsTr("Attach files (Ctrl+O), or paste or drop them here")
+                    tip: qsTr("Attach files (%1), or paste or drop them here").arg(mod + "O")
                     onClicked: backend.pickAttachments()
                 }
 
@@ -95,7 +95,9 @@ Item {
                             x: input.leftPadding
                             y: input.topPadding
                             visible: input.text.length === 0 && !input.preeditText
-                            text: backend.claudeFound ? qsTr("Message Jarvis…") : qsTr("Claude Code isn't installed")
+                            text: !backend.claudeFound ? qsTr("Claude Code isn't installed")
+                                : backend.authState === "signedOut" ? qsTr("Sign in to Claude first")
+                                : qsTr("Message Jarvis…")
                             color: theme.muted
                             font: input.font
                         }
@@ -120,7 +122,7 @@ Item {
                     visible: backend.canDictate
                     icon: "mic"
                     active: backend.dictating
-                    tip: backend.dictating ? qsTr("Listening… click to finish (Ctrl+D)") : qsTr("Dictate with Superwhisper (Ctrl+D)")
+                    tip: backend.dictating ? qsTr("Listening… click to finish (%1)").arg(mod + "D") : qsTr("Dictate with Superwhisper (%1)").arg(mod + "D")
                     onClicked: root.dictate()
                 }
 

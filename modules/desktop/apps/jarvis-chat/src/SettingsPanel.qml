@@ -3,7 +3,8 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// The few things worth setting: where Jarvis works, and reading aloud.
+// The few things worth setting: where Jarvis works, the language, reading
+// aloud; and whether everything Jarvis needs is there.
 Popup {
     id: root
     parent: Overlay.overlay
@@ -89,6 +90,34 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             spacing: 12
+            Text {
+                Layout.fillWidth: true
+                text: qsTr("Language")
+                color: theme.strong
+                font.pixelSize: 14
+                font.weight: Font.Medium
+            }
+            ComboBox {
+                id: language
+                Layout.preferredWidth: 200
+                font.pixelSize: 13
+                textRole: "text"
+                valueRole: "value"
+                model: [
+                    { text: qsTr("Automatic"), value: "auto" },
+                    { text: "English", value: "en" },
+                    { text: "Português", value: "pt" },
+                ]
+                currentIndex: Math.max(0, indexOfValue(translator.choice))
+                onActivated: translator.choose(currentValue)
+            }
+        }
+
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.selection }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 4
@@ -116,27 +145,55 @@ Popup {
             columns: 2
             columnSpacing: 12
             rowSpacing: 8
-            Text { text: qsTr("Claude Code"); color: theme.muted; font.pixelSize: 12 }
-            Text {
+            Text { Layout.alignment: Qt.AlignTop; text: qsTr("Claude Code"); color: theme.muted; font.pixelSize: 12 }
+            RowLayout {
                 Layout.fillWidth: true
-                text: backend.claudeFound ? qsTr("Ready") : qsTr("Not installed")
-                color: backend.claudeFound ? theme.foreground : theme.danger
-                font.pixelSize: 12
+                spacing: 8
+                Text {
+                    Layout.fillWidth: true
+                    text: !backend.claudeFound ? qsTr("Not installed (start a new chat to install it)")
+                        : backend.authState === "signedOut" ? qsTr("Installed, not signed in")
+                        : backend.authState === "checking" ? qsTr("Checking…")
+                        : backend.account.length > 0 ? qsTr("Ready, signed in as %1").arg(backend.account)
+                        : qsTr("Ready")
+                    color: backend.ready ? theme.foreground : theme.danger
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+                ActionButton {
+                    visible: backend.claudeFound && backend.authState === "signedOut"
+                    enabled: !backend.signingIn
+                    text: backend.signingIn ? qsTr("Waiting for the browser…") : qsTr("Sign in")
+                    onClicked: backend.signIn()
+                }
             }
-            Text { text: qsTr("Dictation"); color: theme.muted; font.pixelSize: 12 }
+            Text { Layout.alignment: Qt.AlignTop; text: qsTr("Jarvis kit"); color: theme.muted; font.pixelSize: 12 }
             Text {
                 Layout.fillWidth: true
-                text: backend.canDictate ? qsTr("Superwhisper (Ctrl+D)") : qsTr("Install Superwhisper to talk instead of type")
+                text: backend.kitInstalled ? qsTr("Installed: calendar, email and agents")
+                    : isMac ? qsTr("Not on this Mac (the kit is for Omarchy laptops). Jarvis works without it.")
+                    : qsTr("Not installed (optional: it adds calendar, email and agents)")
                 color: theme.foreground
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
             }
-            Text { text: qsTr("Chats are kept in"); color: theme.muted; font.pixelSize: 12 }
+            Text { Layout.alignment: Qt.AlignTop; text: qsTr("Dictation"); color: theme.muted; font.pixelSize: 12 }
             Text {
                 Layout.fillWidth: true
-                text: "~/.local/share/jarvis-chat"
+                text: backend.canDictate ? qsTr("Superwhisper (%1)").arg(mod + "D")
+                    : isMac ? qsTr("Use the Mac's own dictation: in the message box, press the Fn (globe) key twice.")
+                    : qsTr("Install Superwhisper to talk instead of type")
                 color: theme.foreground
                 font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            Text { Layout.alignment: Qt.AlignTop; text: qsTr("Chats are kept in"); color: theme.muted; font.pixelSize: 12 }
+            Text {
+                Layout.fillWidth: true
+                text: backend.displayDataDirectory
+                color: theme.foreground
+                font.pixelSize: 12
+                elide: Text.ElideMiddle
             }
         }
     }

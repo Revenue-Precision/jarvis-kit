@@ -1,5 +1,6 @@
-QT += core gui quick quickcontrols2 testlib dbus
+QT += core gui quick quickcontrols2 testlib
 CONFIG += c++17 testcase
+CONFIG -= app_bundle
 TARGET = jarvis-chat_tests
 TEMPLATE = app
 

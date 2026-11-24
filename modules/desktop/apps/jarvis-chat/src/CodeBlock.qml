@@ -68,7 +68,7 @@ Rectangle {
             wrapMode: TextEdit.WrapAnywhere
             color: theme.strong
             selectionColor: Qt.alpha(theme.accent, 0.4)
-            font.family: "monospace"
+            font.family: monoFont
             font.pixelSize: 13
         }
     }

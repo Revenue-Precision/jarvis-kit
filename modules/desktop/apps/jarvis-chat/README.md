@@ -4,24 +4,63 @@
 
 A plain chat window over Jarvis, for people who would rather not use a terminal. Jarvis is Claude Code (the
 `claude` command) set up the way the Jarvis kit sets it up: it can read your calendar and email, check on your
-agents, and work with the files in your working folder.
+agents, and work with the files in your working folder. It runs on Omarchy (Linux) and on macOS; on a Mac without
+the kit it is Claude with your files and the web.
 
 - Type a message and press Enter. Replies appear as they're written, formatted, with a copy button on code.
 - What Jarvis is doing shows as small grey lines ("Reading notes.md", "Searching the web…"). Click one to see the
   details.
 - Past chats are in the list on the left. Each one keeps its Claude Code session, so Jarvis remembers it.
 - Paste or drop an image or a file to attach it. The microphone button dictates with Superwhisper, and the speaker
-  button reads replies aloud with the Jarvis kit's `say`.
-- It follows the Omarchy theme and language (English and Portuguese so far).
+  button reads replies aloud with the Jarvis kit's `say` (on a Mac: the Mac's own dictation and voice).
+- It follows the Omarchy theme and language (English and Portuguese so far); elsewhere, the system's light or dark
+  mode and language. Settings, or the links on the first screen, switch the language.
+- The first screen walks through what's missing: it installs Claude Code (Anthropic's installer from claude.ai) and
+  signs in to Claude (`claude auth login`, in the browser) with a button each, then suggests things to ask. Errors
+  people hit on day one (not signed in, no internet) are said plainly, with the fix next to them.
 
-## Install
+## Install on Omarchy
 
 ```sh
 bin/install     # builds and installs the package (makepkg asks for sudo)
 ```
 
-Then open **Jarvis Chat** from the app launcher (`Super + Space`). It needs Claude Code installed and signed in once
-(run `claude` in a terminal the first time).
+Then open **Jarvis Chat** from the app launcher (`Super + Space`). The first screen installs Claude Code and signs in
+if that hasn't been done yet.
+
+## Install on a Mac
+
+You need a Claude account with Claude Code (Pro, Max or Team) and macOS 13 or later on an Apple Silicon Mac
+(M1 or newer).
+
+1. **Get the .dmg.** Someone with access to this repo opens GitHub > Actions > **Mac build** > **Run workflow**, waits
+   for it to finish, and downloads **Jarvis-Chat-mac** from the run's Artifacts (a .zip with the .dmg inside).
+   Or build it yourself, see below.
+2. **Open the .dmg** and drag **Jarvis Chat** onto **Applications**.
+3. **Open it the first time.** The app isn't signed with an Apple developer account, so macOS says it can't check
+   it. Click **Done**, open **System Settings > Privacy & Security**, scroll down to "Jarvis Chat was blocked" and
+   click **Open Anyway** (once). After that it opens like any other app.
+4. **In the app:** click **Install Claude Code**, then **Sign in** (your browser opens; sign in to Claude and come
+   back). Pick a working folder in Settings if you want Jarvis to work somewhere other than your home folder.
+
+Dictation: in the message box, press the Fn (globe) key twice; the Mac types what you say. Reading aloud uses the
+Mac's voice (in Portuguese it uses the "Joana" voice when it's installed: System Settings > Accessibility > Spoken
+Content > System Voice > Manage Voices).
+
+On a Mac, chats are kept in `~/Library/Application Support/jarvis-chat/` and settings in
+`~/Library/Preferences/jarvis-chat/`, and the shortcuts below use ⌘ instead of Ctrl.
+
+### Build the Mac app yourself
+
+```sh
+brew install qt        # once (Homebrew: https://brew.sh)
+bin/test               # optional: the tests
+bin/build-mac          # build/mac/Jarvis Chat.app and build/mac/Jarvis-Chat-<version>.dmg
+```
+
+`bin/build-mac` builds with qmake, bundles Qt into the app with `macdeployqt`, signs it ad hoc and makes the .dmg.
+An app you built on your own Mac opens without the "Open Anyway" step. The GitHub workflow
+(`.github/workflows/mac-build.yml`) runs the same script and only runs when started by hand.
 
 ## How it talks to Claude
 
@@ -39,9 +78,17 @@ chat and resumed for every later message. If Claude no longer has that session, 
 one.
 
 Chats are kept in `~/.local/share/jarvis-chat/conversations/` (one JSON file each, written atomically), pasted
-images in `~/.local/share/jarvis-chat/attachments/`, and settings in `~/.config/jarvis-chat/settings.json`.
+images in `~/.local/share/jarvis-chat/attachments/`, settings in `~/.config/jarvis-chat/settings.json`, and a
+language picked in Settings in `~/.config/jarvis-chat/language`. Opened from the Finder, a Mac app gets a bare
+`PATH`, so on macOS the app asks the login shell for the person's `PATH` once at start, so Claude Code and the tools
+it runs are found.
+
+Whether Claude is signed in comes from `claude auth status --json`; **Sign in** runs `claude auth login`, which
+opens the browser. **Install Claude Code** runs `curl -fsSL https://claude.ai/install.sh | bash`.
 
 ## Shortcuts
+
+On a Mac, Ctrl is ⌘ (⌘N, ⌘K, ⌘O, ⌘V, ⌘B, ⌘, and ⌘Q).
 
 | Key | Does |
 |---|---|
@@ -52,7 +99,7 @@ images in `~/.local/share/jarvis-chat/attachments/`, and settings in `~/.config/
 | Ctrl+K | Search chats |
 | Ctrl+O | Attach files |
 | Ctrl+V | Paste text, an image, or files |
-| Ctrl+D | Dictate with Superwhisper |
+| Ctrl+D | Dictate with Superwhisper (Linux) |
 | Ctrl+B | Show or hide the chat list |
 | Ctrl+, | Settings |
 | ? (when not typing), F1, Ctrl+/ | Show the shortcuts |
@@ -67,6 +114,8 @@ bin/build       # build/jarvis-chat
 bin/test        # the stream-json parser, chat storage, session ids, theme and language, offscreen
 ```
 
-C++ and Qt Quick, built with qmake6, in the style of Omarchy's own apps. `src/streamparser.cpp` turns Claude's
+C++ and Qt Quick, built with qmake6, in the style of Omarchy's own apps. Platform code sits behind `Q_OS_MACOS`:
+the file dialogs (the xdg-desktop-portal over D-Bus on Linux, `src/dialogfilepicker.cpp` with the native panel on a
+Mac), the theme, the language, `say` and the login-shell `PATH`. `macos/` holds the app's Info.plist and icon. `src/streamparser.cpp` turns Claude's
 stream-json into chat events and plain-words tool lines, `src/backend.cpp` runs Claude and keeps the chat, and the
 QML files are the window. `tests/fixtures/` holds recorded (scrubbed) Claude output.

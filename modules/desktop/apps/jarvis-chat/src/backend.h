@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <QObject>
 #include <QPointer>
 #include <QProcess>
@@ -19,14 +20,19 @@ struct BackendPaths {
     QString dataDirectory;  // conversations/ and attachments/ go in here
     QString settingsFile;
     QString claude;         // the Claude Code CLI, empty when it isn't installed
-    QString say;            // ~/.local/bin/say, empty when there is none
-    QString superwhisper;   // empty when Superwhisper isn't installed
+    QString say;            // the kit's ~/.local/bin/say, or macOS's own; empty when there is none
+    QString superwhisper;   // empty when Superwhisper's CLI isn't installed (always on macOS)
     QString defaultFolder;  // the working folder until one is picked
+    QString kitConfig;      // ~/.config/jarvis/kit.env, there when the Jarvis kit is installed
 
     static BackendPaths defaults();
     // A program on PATH or in the places a desktop launch leaves off PATH
-    // (mise's wrappers, ~/.local/bin, Claude's own installer).
+    // (mise's wrappers, ~/.local/bin, Claude's own installer, Homebrew).
     static QString findProgram(const QString &name);
+    // An app opened from the Finder gets a bare PATH (/usr/bin:/bin:...), so
+    // claude, node and the tools Claude runs aren't found. Asks the login
+    // shell for the person's PATH once and adopts it. macOS only.
+    static void adoptLoginShellPath();
 };
 
 // The app's one job: send a message to Jarvis (Claude Code) and show the
@@ -46,7 +52,19 @@ class Backend : public QObject {
     Q_PROPERTY(bool canReadAloud READ canReadAloud CONSTANT)
     Q_PROPERTY(bool canDictate READ canDictate CONSTANT)
     Q_PROPERTY(bool dictating READ dictating NOTIFY dictatingChanged)
-    Q_PROPERTY(bool claudeFound READ claudeFound CONSTANT)
+    Q_PROPERTY(bool claudeFound READ claudeFound NOTIFY setupChanged)
+    // "checking", "signedIn", "signedOut", or "unknown" (an older Claude Code
+    // that can't say; treated as fine). Only meaningful when claudeFound.
+    Q_PROPERTY(QString authState READ authState NOTIFY setupChanged)
+    Q_PROPERTY(QString account READ account NOTIFY setupChanged)
+    Q_PROPERTY(bool signingIn READ signingIn NOTIFY setupChanged)
+    Q_PROPERTY(QString signInUrl READ signInUrl NOTIFY setupChanged)
+    Q_PROPERTY(bool installing READ installing NOTIFY setupChanged)
+    Q_PROPERTY(QString installLog READ installLog NOTIFY setupChanged)
+    // Everything needed to chat: Claude Code there and signed in.
+    Q_PROPERTY(bool ready READ ready NOTIFY setupChanged)
+    Q_PROPERTY(bool kitInstalled READ kitInstalled CONSTANT)
+    Q_PROPERTY(QString displayDataDirectory READ displayDataDirectory CONSTANT)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QStringList attachments READ attachments NOTIFY attachmentsChanged)
 
@@ -70,6 +88,15 @@ public:
     bool canDictate() const { return !m_paths.superwhisper.isEmpty(); }
     bool dictating() const { return m_dictating; }
     bool claudeFound() const { return !m_paths.claude.isEmpty(); }
+    QString authState() const { return m_authState; }
+    QString account() const { return m_account; }
+    bool signingIn() const { return m_loginProcess != nullptr; }
+    QString signInUrl() const { return m_signInUrl; }
+    bool installing() const { return m_installProcess != nullptr; }
+    QString installLog() const { return m_installLog; }
+    bool ready() const { return claudeFound() && m_authState != "signedOut"; }
+    bool kitInstalled() const { return !m_paths.kitConfig.isEmpty() && QFileInfo::exists(m_paths.kitConfig); }
+    QString displayDataDirectory() const { return tildePath(m_paths.dataDirectory); }
     bool busy() const { return m_process != nullptr; }
     QStringList attachments() const { return m_attachments; }
     const Conversation &current() const { return m_current; }
@@ -88,6 +115,18 @@ public:
     // only holds text, so the input box pastes it as usual.
     Q_INVOKABLE bool pasteAttachment();
     Q_INVOKABLE void dictate();
+    // Asks Claude Code whether it is signed in (claude auth status).
+    Q_INVOKABLE void checkSignIn();
+    // Runs `claude auth login`, which opens the browser to sign in.
+    Q_INVOKABLE void signIn();
+    // The code the sign-in page shows, when the browser can't hand it back.
+    Q_INVOKABLE void submitSignInCode(const QString &code);
+    Q_INVOKABLE void cancelSignIn();
+    // Runs Claude Code's official installer (claude.ai/install.sh).
+    Q_INVOKABLE void installClaude();
+    Q_INVOKABLE void openUrl(const QString &url);
+    // The language replies are read aloud in (macOS's say picks a voice).
+    void setSpeechLanguage(const QString &language) { m_speechLanguage = language; }
     Q_INVOKABLE void copyText(const QString &text);
     Q_INVOKABLE QVariantList segments(const QString &markdown) const { return splitMarkdown(markdown); }
     Q_INVOKABLE QString fileName(const QString &path) const;
@@ -105,6 +144,18 @@ public:
     static QProcessEnvironment claudeEnvironment(const QProcessEnvironment &base);
     // The prompt Claude gets: the message plus the paths of attached files.
     static QString promptFor(const QString &text, const QStringList &attachments);
+    // What went wrong, in words a non-technical person can act on, for the
+    // errors people hit on day one (not signed in, no internet); anything
+    // else comes back as it was. Sets *signedOut for a sign-in problem.
+    static QString friendlyError(const QString &raw, bool *signedOut = nullptr);
+    // `claude auth status --json` output: "signedIn", "signedOut" or "unknown".
+    static QString parseAuthStatus(const QByteArray &json, QString *account = nullptr);
+    // The first https link in `claude auth login` output (terminal escapes removed).
+    static QString findSignInUrl(const QString &output);
+    // The say command line for a reply: macOS's say gets a Portuguese voice
+    // when the app is in Portuguese.
+    static QStringList sayArguments(const QString &say, const QString &text, const QString &language);
+    static QString tildePath(const QString &path);
 
 signals:
     void conversationsChanged();
@@ -113,6 +164,7 @@ signals:
     void busyChanged();
     void attachmentsChanged();
     void dictatingChanged();
+    void setupChanged();
     // A reply finished (or failed); used by tests and to read aloud.
     void replyFinished(bool ok);
     void problem(const QString &message);
@@ -146,6 +198,19 @@ private:
     bool m_retryFresh = false;
     bool m_failed = false;
     QString m_resultText;
+
+    void setAuthState(const QString &state, const QString &account = {});
+    QProcessEnvironment environment() const;
+
+    QString m_authState = "unknown";
+    QString m_account;
+    QPointer<QProcess> m_statusProcess;
+    QPointer<QProcess> m_loginProcess;
+    QString m_loginOutput;
+    QString m_signInUrl;
+    QPointer<QProcess> m_installProcess;
+    QString m_installLog;
+    QString m_speechLanguage = "en";
 
     QProcess *m_sayProcess = nullptr;
     bool m_dictating = false;

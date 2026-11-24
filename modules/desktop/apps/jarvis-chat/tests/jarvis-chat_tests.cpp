@@ -271,7 +271,58 @@ private slots:
         QCOMPARE(finished.first().first().toBool(), false);
         const QJsonObject last = backend.entries()->at(backend.entries()->count() - 1);
         QCOMPARE(last.value("kind").toString(), QString("error"));
-        QCOMPARE(last.value("text").toString(), QString("Not logged in. Run claude to sign in."));
+        // Said in words a non-technical person can act on, with a Sign in button.
+        QVERIFY(last.value("text").toString().contains("isn't signed in to Claude"));
+        QCOMPARE(backend.authState(), QString("signedOut"));
+        QVERIFY(!backend.ready());
+    }
+
+    void otherErrorsStayAsTheyWere()
+    {
+        bool signedOut = true;
+        QCOMPARE(Backend::friendlyError("Rate limited until 5pm", &signedOut), QString("Rate limited until 5pm"));
+        QVERIFY(!signedOut);
+        const QString offline = Backend::friendlyError("API Error: getaddrinfo ENOTFOUND api.anthropic.com", &signedOut);
+        QVERIFY(offline.contains("internet connection"));
+        QVERIFY(offline.contains("ENOTFOUND"));
+        QVERIFY(!signedOut);
+        Backend::friendlyError("Invalid API key · Please run /login", &signedOut);
+        QVERIFY(signedOut);
+    }
+
+    void signInStatusIsRead()
+    {
+        QString account;
+        QCOMPARE(Backend::parseAuthStatus(R"({"loggedIn": true, "authMethod": "claude.ai", "email": "someone@example.com"})", &account),
+                 QString("signedIn"));
+        QCOMPARE(account, QString("someone@example.com"));
+        QCOMPARE(Backend::parseAuthStatus(R"({"loggedIn": false, "authMethod": "none"})"), QString("signedOut"));
+        // An older Claude Code without `auth status` prints usage, not JSON.
+        QCOMPARE(Backend::parseAuthStatus("error: unknown command 'auth'"), QString("unknown"));
+
+        const QString output = "Opening browser to sign in…\nIf the browser didn't open, visit:\n"
+                               "\x1b]8;;https://claude.ai/oauth/authorize?code=true&state=abc\x1b\\"
+                               "https://claude.ai/oauth/authorize?code=true&state=abc\x1b]8;;\x1b\\\n";
+        QCOMPARE(Backend::findSignInUrl(output), QString("https://claude.ai/oauth/authorize?code=true&state=abc"));
+    }
+
+    void backendChecksSignIn()
+    {
+        QTemporaryDir dir;
+        const BackendPaths paths = fakePaths(dir, "#!/bin/sh\necho '{\"loggedIn\": false}'\nexit 1\n");
+        Backend backend(paths);
+        backend.checkSignIn();
+        QTRY_COMPARE(backend.authState(), QString("signedOut"));
+        QVERIFY(backend.claudeFound());
+        QVERIFY(!backend.ready());
+    }
+
+    void macVoiceFollowsTheLanguage()
+    {
+        QCOMPARE(Backend::sayArguments("/usr/bin/say", "Olá", "pt"), QStringList({"-v", "Joana", "Olá"}));
+        QCOMPARE(Backend::sayArguments("/usr/bin/say", "Hi", "en"), QStringList({"Hi"}));
+        // The kit's own say picks its voice itself.
+        QCOMPARE(Backend::sayArguments("/opt/kit/bin/say", "Olá", "pt"), QStringList({"Olá"}));
     }
 
     void backendStops()
@@ -392,6 +443,22 @@ private slots:
         Translator translator(dir.path() + "/language", dir.path());
         QCOMPARE(translator.language(), QString("en"));
         QVERIFY(translator.translate("Main", "Settings").isNull());
+    }
+
+    void translatorUsesTheSystemLanguage()
+    {
+        QCOMPARE(Translator::systemLanguage({"pt-PT", "en-GB"}), QString("pt"));
+        QCOMPARE(Translator::systemLanguage({"pt-BR"}), QString("pt-BR"));
+        QCOMPARE(Translator::systemLanguage({"en-US"}), QString("en"));
+        QCOMPARE(Translator::systemLanguage({}), QString("en"));
+    }
+
+    void themeHasALightFallback()
+    {
+        const auto light = Theme::fallbackColors(false);
+        QCOMPARE(light.value("background"), QString("#ffffff"));
+        for (const auto &key : Theme::fallbackColors(true).keys())
+            QVERIFY2(light.contains(key), qPrintable(key));
     }
 
     void translatorFollowsTheLanguageFile()

@@ -8,11 +8,21 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QRegularExpression>
+#include <QSaveFile>
+#include <QStandardPaths>
 
 Translator::Translator(const QString &languageFile, const QString &catalogDirectory, QObject *parent)
     : QTranslator(parent),
       m_languageFile(languageFile.isEmpty() ? QDir::homePath() + "/.config/omarchy/language" : languageFile),
       m_catalogDirectory(catalogDirectory) {
+    if (languageFile.isEmpty()) {
+        m_followSystem = true;
+        m_choiceFile = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                       + "/jarvis-chat/language";
+#ifdef Q_OS_MACOS
+        m_languageFile.clear();  // no Omarchy here
+#endif
+    }
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
@@ -29,6 +39,46 @@ QString Translator::readLanguage(const QString &path) {
     const QString code = QString::fromUtf8(file.readLine()).trimmed();
     static const QRegularExpression valid("^[a-z]{2,3}(-[A-Za-z]{2})?$");
     return valid.match(code).hasMatch() ? code : "en";
+}
+
+QString Translator::systemLanguage(const QStringList &uiLanguages) {
+    const QString first = uiLanguages.isEmpty() ? QString() : uiLanguages.first();
+    const QString base = first.section(QRegularExpression("[-_]"), 0, 0).toLower();
+    if (base == "pt")
+        return first.contains("BR") ? "pt-BR" : "pt";
+    static const QRegularExpression valid("^[a-z]{2,3}$");
+    return valid.match(base).hasMatch() ? base : "en";
+}
+
+QString Translator::choice() const {
+    if (m_choiceFile.isEmpty() || !QFileInfo::exists(m_choiceFile))
+        return "auto";
+    return readLanguage(m_choiceFile);
+}
+
+void Translator::choose(const QString &code) {
+    if (m_choiceFile.isEmpty())
+        return;
+    if (code.isEmpty() || code == "auto") {
+        QFile::remove(m_choiceFile);
+    } else {
+        QDir().mkpath(QFileInfo(m_choiceFile).absolutePath());
+        QSaveFile file(m_choiceFile);
+        if (file.open(QIODevice::WriteOnly)) {
+            file.write(code.toUtf8() + "\n");
+            file.commit();
+        }
+    }
+    m_language.clear();  // re-read even when the language stays the same
+    reload();
+}
+
+QString Translator::resolve() const {
+    if (!m_choiceFile.isEmpty() && QFileInfo::exists(m_choiceFile))
+        return readLanguage(m_choiceFile);
+    if (!m_languageFile.isEmpty() && (QFileInfo::exists(m_languageFile) || !m_followSystem))
+        return readLanguage(m_languageFile);
+    return systemLanguage(QLocale::system().uiLanguages());
 }
 
 // CLDR cardinal plural categories for whole counts, for Omarchy's languages
@@ -99,14 +149,16 @@ void Translator::reload() {
 
     // omarchy-language replaces the file, which drops it from the watch, and a
     // first pick creates it; watch its directory too and re-arm every time.
-    const QString directory = QFileInfo(m_languageFile).absolutePath();
-    if (QFileInfo::exists(directory))
-        m_watcher.addPath(directory);
-    if (QFileInfo::exists(m_languageFile))
-        m_watcher.addPath(m_languageFile);
+    if (!m_languageFile.isEmpty()) {
+        const QString directory = QFileInfo(m_languageFile).absolutePath();
+        if (QFileInfo::exists(directory))
+            m_watcher.addPath(directory);
+        if (QFileInfo::exists(m_languageFile))
+            m_watcher.addPath(m_languageFile);
+    }
 
     // Catalogs are compiled in, so only a different language needs a reload.
-    const QString language = readLanguage(m_languageFile);
+    const QString language = resolve();
     if (language == m_language)
         return;
 

@@ -2,9 +2,11 @@
 set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+QMAKE="$(command -v qmake6 || command -v qmake)"
+JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 mkdir -p "$ROOT/build/tests"
 cd "$ROOT/build/tests"
 
-qmake6 "$ROOT/tests/jarvis-chat_tests.pro"
-make -j"$(nproc)"
+"$QMAKE" "$ROOT/tests/jarvis-chat_tests.pro"
+make -j"$JOBS"
 QT_QPA_PLATFORM=offscreen ./jarvis-chat_tests

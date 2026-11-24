@@ -1,0 +1,56 @@
+#!/bin/sh
+# Builds "Jarvis Chat.app" and a .dmg to hand out, on a Mac with Homebrew's Qt.
+#
+#   brew install qt        (once)
+#   bin/build-mac          -> build/mac/Jarvis Chat.app and build/mac/Jarvis-Chat-<version>.dmg
+#
+# The app is signed ad hoc (no Apple developer account), so a copy downloaded
+# from the internet needs one "Open Anyway" in System Settings > Privacy &
+# Security the first time (see the README).
+set -eu
+
+[ "$(uname)" = Darwin ] || { echo "bin/build-mac runs on a Mac (on Linux use bin/build)." >&2; exit 1; }
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+QT="${QTDIR:-$(brew --prefix qt 2>/dev/null || true)}"
+
+find_tool() {
+  for candidate in "$QT/bin/$1" "$QT/bin/$2"; do
+    [ -x "$candidate" ] && { echo "$candidate"; return; }
+  done
+  command -v "$1" || command -v "$2" || true
+}
+QMAKE="$(find_tool qmake6 qmake)"
+DEPLOY="$(find_tool macdeployqt6 macdeployqt)"
+if [ -z "$QMAKE" ] || [ -z "$DEPLOY" ]; then
+  echo "Qt isn't installed. Run: brew install qt" >&2
+  exit 1
+fi
+
+VERSION="$(sed -n 's/^VERSION = //p' "$ROOT/jarvis-chat.pro")"
+OUT="$ROOT/build/mac"
+APP="$OUT/Jarvis Chat.app"
+DMG="$OUT/Jarvis-Chat-$VERSION.dmg"
+
+rm -rf "$OUT"
+mkdir -p "$OUT"
+cd "$OUT"
+
+"$QMAKE" "$ROOT/jarvis-chat.pro"
+make -j"$(sysctl -n hw.ncpu)"
+
+# Qt's frameworks, plugins and the QML modules the window imports go inside
+# the app, so it runs on a Mac without Homebrew.
+"$DEPLOY" jarvis-chat.app -qmldir="$ROOT/src" -always-overwrite
+mv jarvis-chat.app "$APP"
+codesign --force --deep --sign - "$APP"
+
+STAGE="$OUT/dmg"
+mkdir "$STAGE"
+cp -R "$APP" "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -volname "Jarvis Chat" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
+rm -rf "$STAGE"
+
+echo "Built $APP"
+echo "and   $DMG"
