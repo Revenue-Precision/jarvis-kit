@@ -114,7 +114,7 @@ open)
   t=$(get "$n" title); r=${repo%/}; r=${r##*/}; name="${t:-$n} · $r"
   [ "$(echo "${t:-$n}" | tr 'A-Z ' 'a-z-')" = "$r" ] && name="${t:-$n}"
   cd "$repo" && exec ghostty --gtk-single-instance=false --class="org.omarchy.agent.$n" \
-    -e env -u CLAUDE_CONFIG_DIR OMARCHY_AGENT_CLAUDE_HOME= claude "${resume[@]}" -n "$name" --permission-mode auto ;;
+    -e env -u CLAUDE_CONFIG_DIR -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID -u CLAUDE_CODE_CHILD_NOTES_DIR -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN -u CLAUDE_CODE_SESSION_ATTENDED -u CLAUDE_CODE_ENTRYPOINT OMARCHY_AGENT_CLAUDE_HOME= claude "${resume[@]}" -n "$name" --permission-mode auto ;;
 seed)
   n=${2:?name}; title=$(get "$n" title); product=$(get "$n" product); repo=$(get "$n" repo); repo=${repo/#\~/$HOME}
   [ -z "$(get "$n" session)" ] || { echo "$n already has a session"; exit 0; }

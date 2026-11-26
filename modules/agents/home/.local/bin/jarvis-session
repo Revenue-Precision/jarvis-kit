@@ -36,4 +36,4 @@ if [ -n "$addr" ]; then
 fi
 [ "$NEW" = 1 ] && open=(--session-id "$id") || open=(--resume "$id")
 cd "${JARVIS_WORK_DIR:-$HOME/Work}" && exec ghostty --gtk-single-instance=true --class=org.omarchy.agent \
-  -e env -u CLAUDE_CONFIG_DIR OMARCHY_AGENT_CLAUDE_HOME= claude "${open[@]}" --permission-mode auto
+  -e env -u CLAUDE_CONFIG_DIR -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID -u CLAUDE_CODE_CHILD_NOTES_DIR -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN -u CLAUDE_CODE_SESSION_ATTENDED -u CLAUDE_CODE_ENTRYPOINT OMARCHY_AGENT_CLAUDE_HOME= claude "${open[@]}" --permission-mode auto
