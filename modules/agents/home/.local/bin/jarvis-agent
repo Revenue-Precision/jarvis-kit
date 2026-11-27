@@ -104,6 +104,7 @@ open)
   repo=$(get "$n" repo); sess=$(get "$n" session); repo=${repo/#\~/$HOME}
   [ -n "$repo" ] || { ~/.local/bin/jarvis-notify --level warn "No agent called $n"; exit 1; }
   if [ "$HEADLESS" = 1 ] || ! command -v hyprctl >/dev/null; then   # no desktop: say how to attach instead
+    [ -x ~/.local/bin/jarvis-trust ] && ~/.local/bin/jarvis-trust -q "$repo" 2>/dev/null
     echo "No desktop here. To talk to the $n agent: cd $repo && claude${sess:+ --resume $sess}   (run it inside tmux)"; exit 0
   fi
   addr=$(hyprctl clients -j | jq -r --arg c "org.omarchy.agent.$n" '[.[] | select(.class==$c)][0].address // empty')
@@ -113,6 +114,7 @@ open)
   # instead of every agent being "Claude Code" in the switcher.
   t=$(get "$n" title); r=${repo%/}; r=${r##*/}; name="${t:-$n} · $r"
   [ "$(echo "${t:-$n}" | tr 'A-Z ' 'a-z-')" = "$r" ] && name="${t:-$n}"
+  [ -x ~/.local/bin/jarvis-trust ] && ~/.local/bin/jarvis-trust -q "$repo" 2>/dev/null   # no "Do you trust this folder?"
   cd "$repo" && exec ghostty --gtk-single-instance=false --class="org.omarchy.agent.$n" \
     -e env -u CLAUDE_CONFIG_DIR -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID -u CLAUDE_CODE_CHILD_NOTES_DIR -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN -u CLAUDE_CODE_SESSION_ATTENDED -u CLAUDE_CODE_ENTRYPOINT OMARCHY_AGENT_CLAUDE_HOME= claude "${resume[@]}" -n "$name" --permission-mode auto ;;
 seed)

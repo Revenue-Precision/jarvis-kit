@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis: mark work folders as trusted in Claude Code (no "Do you trust this folder?" prompt)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-trust --quiet
+Nice=10

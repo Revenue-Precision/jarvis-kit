@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis: re-check folder trust at login and every 30 minutes (jarvis-trust; catches other work roots)
+[Timer]
+OnStartupSec=30s
+OnUnitActiveSec=30min
+[Install]
+WantedBy=timers.target

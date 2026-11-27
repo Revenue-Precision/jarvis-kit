@@ -1,0 +1,10 @@
+[Unit]
+Description=Jarvis: trust new folders in ~/Work as soon as they appear (jarvis-trust)
+[Path]
+PathChanged=%h/Work
+PathChanged=%h/.local/share/jarvis/agents
+Unit=jarvis-trust.service
+TriggerLimitIntervalSec=10s
+TriggerLimitBurst=50
+[Install]
+WantedBy=default.target

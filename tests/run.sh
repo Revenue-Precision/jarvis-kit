@@ -92,6 +92,29 @@ check "interview: a question is waiting" "HOME='$HP' python3 '$JP' pending"
 check "interview: an answer is noted and the next question follows" "HOME='$HP' python3 '$JP' answer 'football and the park' | grep -q 'Any old project'"
 check "interview: skip ends it, answer in the profile, skip not" "HOME='$HP' python3 '$JP' answer skip >/dev/null && ! HOME='$HP' python3 '$JP' pending && grep -q 'football and the park' '$HP/.local/share/jarvis/self/profile.md' && ! grep -q 'Any old project' '$HP/.local/share/jarvis/self/profile.md'"
 
+echo "== 2d. jarvis-trust: work folders trusted in ~/.claude.json, nothing else touched"
+JT=$H1/.local/bin/jarvis-trust
+check "installed, and the core module enables its path + timer units" "[ -x '$JT' ] && [ -f '$H1/.config/systemd/user/jarvis-trust.path' ] && grep -q 'jarvis-trust.path jarvis-trust.timer' modules/core/module.conf"
+check "no ~/.claude.json yet: does nothing, creates nothing" "HOME='$H1' '$JT' -q && [ ! -e '$H1/.claude.json' ]"
+mkdir -p "$H1/Work/app/src" "$H1/Work/plain/sub/deeper" "$H1/Work/app/node_modules/x" "$H1/.local/share/jarvis/agents/app"
+git -C "$H1/Work/app" init -q
+printf '{\n  "oauthAccount": {"accessToken": "TOKEN-DO-NOT-PRINT"},\n  "numStartups": 7,\n  "projects": {\n    "%s/Work/app": {"allowedTools": ["Bash(ls)"], "hasTrustDialogAccepted": false},\n    "/elsewhere": {"hasTrustDialogAccepted": true}\n  }\n}\n' "$H1" > "$H1/.claude.json"; chmod 600 "$H1/.claude.json"
+HOME=$H1 "$JT" --check -q; rc=$?
+check "--check: exit 1 while folders aren't trusted, and writes nothing" "[ $rc = 1 ] && ! grep -q '\"$H1/Work\"' '$H1/.claude.json'"
+out=$(HOME=$H1 "$JT" 2>&1); rc=$?
+P() { jq -r --arg k "$1" '.projects[$k].hasTrustDialogAccepted // false' "$H1/.claude.json"; }
+check "scan: exits 0 and never prints the file's contents" "[ $rc = 0 ] && ! grep -q TOKEN <<<\"\$out\" && grep -q 'trusted: ' <<<\"\$out\""
+check "scan: root, git repo root, plain folders and agent folders trusted" "[ \"\$(P '$H1/Work')\" = true ] && [ \"\$(P '$H1/Work/app')\" = true ] && [ \"\$(P '$H1/Work/plain/sub/deeper')\" = true ] && [ \"\$(P '$H1/.local/share/jarvis/agents/app')\" = true ]"
+check "scan: not inside a repo, not node_modules, never HOME" "[ \"\$(P '$H1/Work/app/src')\" = false ] && [ \"\$(P '$H1/Work/app/node_modules')\" = false ] && [ \"\$(P '$H1')\" = false ]"
+check "other fields and the folder's own settings kept, mode 600" "jq -e '.oauthAccount.accessToken==\"TOKEN-DO-NOT-PRINT\" and .numStartups==7 and .projects[\"/elsewhere\"].hasTrustDialogAccepted and (.projects[\"$H1/Work/app\"].allowedTools==[\"Bash(ls)\"])' '$H1/.claude.json' >/dev/null && [ \"\$(stat -c %a '$H1/.claude.json')\" = 600 ]"
+check "a backup of the old file was kept (mode 600)" "f=\$(ls '$H1/.local/state/jarvis/claude-json-backups/'claude.json.* | head -1) && grep -q '\"numStartups\": 7' \"\$f\" && [ \"\$(stat -c %a \"\$f\")\" = 600 ]"
+m1=$(stat -c %Y.%s "$H1/.claude.json"); HOME=$H1 "$JT" -q; m2=$(stat -c %Y.%s "$H1/.claude.json")
+check "second run: nothing to do, file not rewritten; --check exits 0" "[ '$m1' = '$m2' ] && HOME='$H1' '$JT' --check -q"
+mkdir -p "$H1/Work/app/src/feature" "$H1/extra"
+check "explicit folders (cwd / --add-dir): the folder itself and its repo root" "HOME='$H1' '$JT' -q '$H1/Work/app/src/feature' '$H1/extra' && [ \"\$(P '$H1/Work/app/src/feature')\" = true ] && [ \"\$(P '$H1/extra')\" = true ]"
+check "launch scripts call it before starting claude" "grep -q 'jarvis-trust' '$H1/.local/bin/jarvis-claude' && grep -q 'jarvis-trust' modules/agents/home/.local/bin/jarvis-agent && grep -q 'jarvis-trust' modules/agents/home/.local/bin/jarvis-session"
+rm -rf "$H1/Work" "$H1/extra" "$H1/.claude.json" "$H1/.local/state/jarvis/claude-json-backups" "$H1/.local/share/jarvis/agents/app"
+
 echo "== 3. uninstall from that HOME restores it"
 mkdir -p "$T/home-pre/.config/jarvis"; H2=$T/home-pre; echo "my own persona" > "$H2/.config/jarvis/persona.md"
 mkdir -p "$H2/.config/hypr"; printf 'require("hypr.bindings")\n' > "$H2/.config/hypr/hyprland.lua"; cp "$H2/.config/hypr/hyprland.lua" "$T/hyprland.orig"

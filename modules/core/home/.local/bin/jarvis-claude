@@ -40,6 +40,11 @@ if [[ ${JARVIS_MAX_AGENTS:-} =~ ^[1-9][0-9]*$ ]]; then
   trap 'rm -f "$S/slots/$slot.info"' EXIT
 fi
 
+# trust the folder and every --add-dir first, so Claude never stops at "Do you trust this folder?" (jarvis-trust)
+tdirs=(); [ "$PWD" != "$HOME" ] && tdirs+=("$PWD"); prev=""
+for a in "$@"; do [ "$prev" = --add-dir ] && tdirs+=("$a"); prev=$a; done
+[ ${#tdirs[@]} -gt 0 ] && [ -x ~/.local/bin/jarvis-trust ] && ~/.local/bin/jarvis-trust -q "${tdirs[@]}" 2>/dev/null
+
 if [ -n "$slotfd" ]; then out=$(claude "$@" --output-format json {slotfd}>&-); rc=$?
 else out=$(claude "$@" --output-format json); rc=$?; fi
 
