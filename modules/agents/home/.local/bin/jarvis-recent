@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""jarvis-recent — the most recent interactive Claude Code sessions, for the Jarvis panel.
+
+  jarvis-recent [--json] [N]   list the N most recent (default 8) titled sessions, newest first
+  jarvis-recent open <id>      focus that session's window if open, else resume it in a new terminal
+
+A session counts when it has a title (named with -n, or Claude's auto title) or is a registered
+agent in ~/.config/jarvis/agents.json. Headless jobs (no title) and /tmp sessions are skipped.
+Windows launch with a clean env so the transcript is always saved (lost-agent fix, 26 Nov 2026).
+"""
+import json, os, re, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path.home()
+PROJECTS = HOME / ".claude" / "projects"
+CFG = HOME / ".config" / "jarvis" / "agents.json"
+CHILD_ENV = ["CLAUDE_CONFIG_DIR", "CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID",
+             "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+             "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_ENTRYPOINT"]
+TITLE_RE = re.compile(rb'"(customTitle|aiTitle)":"((?:[^"\\]|\\.)*)"')
+CWD_RE = re.compile(rb'"cwd":"((?:[^"\\]|\\.)*)"')
+
+
+def agents():
+    try:
+        return json.loads(CFG.read_text())
+    except Exception:
+        return {}
+
+
+def peek(path):
+    """(title, cwd) from the tail (latest title) and head (cwd) of a transcript, without reading it all."""
+    size = path.stat().st_size
+    with path.open("rb") as f:
+        head = f.read(262144)
+        f.seek(max(0, size - 1048576))
+        tail = f.read()
+    title, kind = "", ""
+    for m in TITLE_RE.finditer(head + b"\n" + tail):
+        k = m.group(1).decode()
+        if k == "customTitle" or not kind == "customTitle":   # a name given with -n beats the auto title
+            title, kind = json.loads(b'"' + m.group(2) + b'"'), k
+    cm = CWD_RE.search(head) or CWD_RE.search(tail)
+    cwd = json.loads(b'"' + cm.group(1) + b'"') if cm else ""
+    return title, cwd
+
+
+def ago(ts):
+    s = int(time.time() - ts)
+    if s < 60: return "now"
+    if s < 3600: return f"{s // 60}m"
+    if s < 86400: return f"{s // 3600}h"
+    return f"{s // 86400}d"
+
+
+def recent(n=8):
+    by_session = {v.get("session"): k for k, v in agents().items() if v.get("session")}
+    files = sorted(PROJECTS.glob("*/*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    out = []
+    for p in files[:200]:
+        sid = p.stem
+        if p.parent.name.startswith("-tmp-"):
+            continue
+        try:
+            title, cwd = peek(p)
+        except Exception:
+            continue
+        agent = by_session.get(sid, "")
+        if not title and not agent:
+            continue
+        if agent:   # registered agents keep their own name (the main session's auto title is meaningless)
+            title = agents()[agent].get("title") or agent
+        title = re.sub(r"\s+·\s+\S+$", "", title)   # "Consulta o PDM · real-estate-explorer" → "Consulta o PDM"
+        mt = p.stat().st_mtime
+        out.append({"id": sid, "title": title, "cwd": cwd, "folder": Path(cwd).name if cwd else "",
+                    "agent": agent, "ago": ago(mt), "mtime": int(mt)})
+        if len(out) >= n:
+            break
+    return out
+
+
+def find(sid):
+    hits = list(PROJECTS.glob(f"*/{sid}.jsonl"))
+    return hits[0] if hits else None
+
+
+def open_session(sid):
+    by_session = {v.get("session"): k for k, v in agents().items() if v.get("session")}
+    if sid in by_session:   # registered agent: jarvis-agent focuses its window or resumes it
+        os.execv(str(HOME / ".local/bin/jarvis-agent"), ["jarvis-agent", "open", by_session[sid]])
+    p = find(sid)
+    if not p:
+        subprocess.run(["notify-send", "-a", "Jarvis", "Session not found", sid]); return 1
+    title, cwd = peek(p)
+    cls = f"org.omarchy.agent.s{sid[:8]}"
+    try:
+        clients = json.loads(subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True).stdout)
+        addr = next((c["address"] for c in clients if c.get("class") == cls), "")
+    except Exception:
+        addr = ""
+    if addr:
+        subprocess.run(["hyprctl", "dispatch", f'hl.dsp.focus({{ window = "address:{addr}" }})'], capture_output=True)
+        return 0
+    cwd = cwd if cwd and os.path.isdir(cwd) else str(HOME / "Work")
+    trust = HOME / ".local/bin/jarvis-trust"
+    if os.access(trust, os.X_OK):
+        subprocess.run([str(trust), "-q", cwd], capture_output=True)
+    env = {k: v for k, v in os.environ.items() if k not in CHILD_ENV}
+    env["OMARCHY_AGENT_CLAUDE_HOME"] = ""
+    cmd = ["ghostty", "--gtk-single-instance=false", f"--class={cls}", "-e", "claude", "--resume", sid,
+           "--permission-mode", "auto"]
+    if title:
+        cmd[-3:-3] = ["-n", title]
+    subprocess.Popen(cmd, cwd=cwd, env=env, start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return 0
+
+
+def main(a):
+    if a[:1] == ["open"] and len(a) > 1:
+        return open_session(a[1])
+    js = "--json" in a
+    nums = [x for x in a if x.isdigit()]
+    rows = recent(int(nums[0]) if nums else 8)
+    if js:
+        print(json.dumps(rows))
+    else:
+        for r in rows:
+            print(f"{r['ago']:>4}  {r['title'][:50]:<50}  {r['folder']:<24}  {r['id']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
