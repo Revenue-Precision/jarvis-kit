@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""jarvis-parity-daily [--dry] [--days N] — daily parity check between a source product and its country siblings.
+
+  Config: ~/.config/jarvis/parity.json (nothing configured -> does nothing):
+    {"registry": "<git repo holding features.yml>", "channel": "<Hub channel>", "overdue_days": 7,
+     "hub_server": "hub",                       # the Hub MCP server's name in ~/.claude.json (url + headers read there)
+     "source":   {"key": "pt", "name": "<short name>", "repo": "<owner/repo>", "checkout": "<path>", "branch": "dev"},
+     "siblings": [{"key": "es", "name": "PGOU", "repo": "<owner/repo>", "checkout": "<path or omit>", "branch": "dev",
+                   "aliases": ["spain", "pgou"]}, ...]}
+  Read-only on the product repos: `git fetch` + `git log origin/<branch>` and gh (PR titles/bodies). Never checks out.
+  1. Source PRs merged since the last run: their "Siblings: port [es,de]" / "Siblings: PT-only — <reason>" footer adds
+     rows to features.yml (siblings port-needed, or n-a with the reason). No footer -> listed in the report.
+  2. Sibling PRs / commits that say "Port of <tag> #n" (any "<tag> #n" mention; tag defaults to the source name) mark that port done (open PR -> pr: …).
+  3. port-needed older than overdue_days (or urgent: true) -> one Hub task each, recorded in the row (never twice).
+  4. Posts a short drift report to the Hub channel; commits features.yml in the registry repo.
+  No AI. --dry prints the report and the tasks it would open, and writes nothing.
+  Timer: daily 07:30 (jarvis-parity-daily.timer), after the 07:00 SEO review.
+"""
+import datetime as dt, json, os, re, subprocess, sys, urllib.request
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:
+    sys.exit("jarvis-parity-daily: needs python3-yaml (PyYAML)")
+
+HOME = Path.home()
+CFG = Path(os.environ.get("JARVIS_PARITY_CONFIG", HOME / ".config/jarvis/parity.json"))
+STATE = HOME / ".local/state/jarvis/parity-daily.last"
+DRY = "--dry" in sys.argv
+DAYS = int(sys.argv[sys.argv.index("--days") + 1]) if "--days" in sys.argv else None
+TODAY = dt.date.today()
+
+
+def sh(*a, cwd=None, timeout=120):
+    r = subprocess.run(a, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    if r.returncode:
+        raise RuntimeError(f"{a[0]} {a[1] if len(a) > 1 else ''}: {r.stderr.strip()[:200]}")
+    return r.stdout
+
+
+def gh_json(*a):
+    return json.loads(sh("gh", *a) or "[]")
+
+
+def expand(p):
+    return Path(os.path.expanduser(p)) if p else None
+
+
+# ---------------------------------------------------------------- references "<tag> #12", "<tag> #110/#114", "#111–#113"
+def pdm_refs(text, tag):
+    out = set()
+    for m in re.finditer(rf"\b{re.escape(tag)}\s*(?:PR\s*)?#\d+(?:\s*(?:/|,|&|and|–|-|to)\s*#?\d+)*", text, re.I):
+        chunk = m.group(0)
+        nums = [int(n) for n in re.findall(r"\d+", chunk)]
+        out.update(nums)
+        for a, b in re.findall(r"#?(\d+)\s*[–-]\s*#?(\d+)", chunk):   # ranges like #111–#113
+            a, b = int(a), int(b)
+            if 0 < b - a <= 10:
+                out.update(range(a, b + 1))
+    return out
+
+
+def sibling_refs(sib, tag, log):
+    """{pdm number: [(label, merged?)]} from the sibling's PRs (all states) and origin/<branch> commit messages."""
+    refs = {}
+    try:
+        for p in gh_json("pr", "list", "-R", sib["repo"], "--state", "all", "--limit", "500",
+                         "--json", "number,state,title,body"):
+            if p["state"] == "CLOSED":
+                continue
+            for n in pdm_refs(p["title"] + "\n" + (p.get("body") or ""), tag):
+                refs.setdefault(n, []).append((f"{sib['name']} #{p['number']}", p["state"] == "MERGED"))
+    except Exception as e:
+        log.append(f"{sib['name']}: couldn't list PRs ({e})")
+    co = expand(sib.get("checkout"))
+    if co and (co / ".git").exists():
+        try:
+            txt = sh("git", "log", f"origin/{sib.get('branch', 'dev')}", "--since=120.days", "--format=%h%x00%s%n%b%x1e", cwd=co)
+            for c in txt.split("\x1e"):
+                if "\x00" not in c:
+                    continue
+                h, msg = c.strip().split("\x00", 1)
+                for n in pdm_refs(msg, tag):
+                    refs.setdefault(n, []).append((f"{sib['name']} {h}", True))
+        except Exception as e:
+            log.append(f"{sib['name']}: git log failed ({e})")
+    return refs
+
+
+# ---------------------------------------------------------------- footer
+def footer(body, sibs):
+    lines = re.findall(r"(?im)^[\W_]*Siblings\s*:\s*(.+?)\s*$", body or "")
+    if not lines:
+        return None, None
+    f = lines[-1].strip().strip("*_`")
+    low = f.lower()
+    if low.startswith("port"):
+        rest = low[4:]
+        picked = [s["key"] for s in sibs
+                  if re.search(rf"\b({'|'.join(map(re.escape, [s['key'], s['name'].lower()] + s.get('aliases', [])))})\b", rest)]
+        return "port", picked or [s["key"] for s in sibs]
+    if "only" in low:
+        reason = re.split(r"\s+[—–-]\s+|:\s*", f, maxsplit=1)
+        return "only", (reason[1].strip() if len(reason) > 1 else f)
+    return "unclear", f
+
+
+# ---------------------------------------------------------------- Hub (MCP over HTTP, JSON-RPC tools/call)
+def hub(tool, args, server):
+    conf = json.loads((HOME / ".claude.json").read_text())["mcpServers"][server]
+    req = urllib.request.Request(conf["url"], method="POST",
+        data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                         "params": {"name": tool, "arguments": args}}).encode(),
+        headers={**conf.get("headers", {}), "Content-Type": "application/json",
+                 "Accept": "application/json, text/event-stream"})
+    raw = urllib.request.urlopen(req, timeout=60).read().decode()
+    data = [l[5:].strip() for l in raw.splitlines() if l.startswith("data:")] or [raw]
+    msg = json.loads(data[-1])
+    if "error" in msg or msg.get("result", {}).get("isError"):
+        raise RuntimeError(f"Hub {tool} failed: {str(msg.get('error') or msg['result'])[:200]}")
+    return "".join(c.get("text", "") for c in msg["result"].get("content", []))
+
+
+# ---------------------------------------------------------------- registry I/O (fixed, diff-friendly format)
+def flow(v):
+    return yaml.safe_dump(v, default_flow_style=True, allow_unicode=True, width=10000, sort_keys=False).strip().removesuffix("\n...").removesuffix("...").strip()
+
+
+def dump(path, header, rows, keys):
+    out = [header.rstrip("\n"), "features:"]
+    for r in rows:
+        first = True
+        for k, v in r.items():
+            out.append(("- " if first else "  ") + f"{k}: {flow(v)}")
+            first = False
+    path.write_text("\n".join(out) + "\n")
+
+
+def main():
+    if not CFG.exists():
+        if DRY:
+            print(f"jarvis-parity-daily: no {CFG}; nothing to do")
+        return
+    cfg = json.loads(CFG.read_text())
+    src, sibs = cfg["source"], cfg["siblings"]
+    tag = cfg.get("tag", src["name"])
+    reg = expand(cfg["registry"]); fy = reg / "features.yml"
+    overdue_days = int(cfg.get("overdue_days", 7))
+    log = []
+    keys = [src["key"]] + [s["key"] for s in sibs]
+    names = {s["key"]: s["name"] for s in [src] + sibs}
+
+    text = fy.read_text()
+    header = text.split("\nfeatures:", 1)[0]
+    rows = (yaml.safe_load(text) or {}).get("features") or []
+    for r in rows:   # dates as plain strings
+        for k in list(r):
+            if isinstance(r[k], (dt.date,)):
+                r[k] = r[k].isoformat()
+        for c in keys:
+            if isinstance(r.get(c), dict):
+                for kk, vv in r[c].items():
+                    if isinstance(vv, dt.date):
+                        r[c][kk] = vv.isoformat()
+
+    # 0. fetch (read-only: remote refs only)
+    for s in [src] + sibs:
+        co = expand(s.get("checkout"))
+        if co and (co / ".git").exists():
+            try:
+                sh("git", "fetch", "--quiet", "origin", cwd=co, timeout=180)
+            except Exception as e:
+                log.append(f"{s['name']}: git fetch failed ({e})")
+
+    # 1. source PRs merged since the last run (or --days)
+    if DAYS:
+        since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=DAYS)
+    elif STATE.exists():
+        since = dt.datetime.fromisoformat(STATE.read_text().strip())
+    else:
+        since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)
+    week = min(since, dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=7))
+    try:
+        prs = gh_json("pr", "list", "-R", src["repo"], "--state", "merged", "--base", src.get("branch", "dev"),
+                      "--limit", "200", "--search", f"merged:>={week.date().isoformat()}",
+                      "--json", "number,title,body,mergedAt,url")
+    except Exception as e:
+        prs = []; log.append(f"{src['name']}: couldn't list merged PRs ({e})")
+    for p in prs:
+        p["at"] = dt.datetime.fromisoformat(p["mergedAt"].replace("Z", "+00:00"))
+    rule_since = dt.datetime.fromisoformat(cfg.get("rule_since", "2000-01-01T00:00:00+00:00"))
+    new = sorted([p for p in prs if p["at"] >= since], key=lambda p: p["number"])
+
+    by_pdm = {}
+    for r in rows:
+        for n in r.get("pdm") or []:
+            by_pdm.setdefault(n, r)
+
+    added, missing, unclear, ptonly = [], [], [], []
+    for p in new:
+        kind, val = footer(p.get("body"), sibs)
+        if kind is None:
+            if p["at"] >= rule_since:   # PRs from before the footer rule aren't chased
+                missing.append(p)
+            continue
+        if kind == "unclear":
+            unclear.append((p, val)); continue
+        if p["number"] in by_pdm:
+            continue
+        day = p["at"].date().isoformat()
+        row = {"id": f"pdm-{p['number']}", "title": p["title"], "area": "new", "pdm": [p["number"]], "merged": day,
+               src["key"]: {"status": "has", "ref": f"{tag} #{p['number']}"}}
+        for s in sibs:
+            if kind == "port" and s["key"] in val:
+                row[s["key"]] = {"status": "port-needed", "since": day}
+            elif kind == "port":
+                row[s["key"]] = {"status": "n-a", "reason": "not listed in the Siblings footer"}
+            else:
+                row[s["key"]] = {"status": "n-a", "reason": f"{src['key'].upper()}-only: {val}"}
+        rows.append(row); by_pdm[p["number"]] = row
+        (added if kind == "port" else ptonly).append((p, row))
+
+    # 2. ports that landed
+    landed = []
+    for s in sibs:
+        refs = sibling_refs(s, tag, log)
+        for r in rows:
+            st = r.get(s["key"]) or {}
+            if st.get("status") != "port-needed":
+                continue
+            hits = [h for n in (r.get("pdm") or []) for h in refs.get(n, [])]
+            done = [l for l, m in hits if m]
+            if done:
+                r[s["key"]] = {"status": "has", "ref": ", ".join(sorted(set(done))), "done": TODAY.isoformat()}
+                landed.append((s, r, done))
+            elif hits:
+                st["pr"] = ", ".join(sorted({l for l, _ in hits}))
+
+    # 3. overdue -> Hub tasks
+    overdue, tasks = [], []
+    for r in rows:
+        for c in keys:
+            st = r.get(c) or {}
+            if st.get("status") != "port-needed":
+                continue
+            age = (TODAY - dt.date.fromisoformat(st.get("since", TODAY.isoformat()))).days
+            late = age > overdue_days and not st.get("pr")
+            if late:
+                overdue.append((c, r, age))
+            if (late or (r.get("urgent") and not st.get("pr"))) and not st.get("task"):
+                tasks.append((c, r, age))
+    sib_by = {s["key"]: s for s in sibs}
+    opened = []
+    for c, r, age in tasks:
+        s = sib_by.get(c, src)
+        refs = ", ".join(f"#{n}" for n in r.get("pdm") or []) or r.get("commit", "")
+        title = f"Port {tag} {refs} to {s['name']}: {r['title']}"[:180]
+        desc = (f"Parity port ({age} days since it was due). Repo: {s['repo']} (branch {s.get('branch', 'dev')}).\n"
+                f"What: {r['title']}. Source: {src['repo']} PR {refs}"
+                + (f" (https://github.com/{src['repo']}/pull/{r['pdm'][0]})" if r.get("pdm") else "") + ".\n"
+                + (f"Note: {r[c]['note']}\n" if r[c].get("note") else "")
+                + f"The port PR's title or body must say \"Port of {tag} {refs}\". If it doesn't apply to {s['name']}, "
+                  f"set {c}: n-a with the reason in features.yml (row id {r['id']}) instead.")
+        if DRY:
+            opened.append(f"(dry) task: {title}")
+            continue
+        try:
+            res = hub("create_task", {"title": title, "description": desc, "type": "task", "status": "backlog",
+                                      "priority": "high" if r.get("urgent") or r.get("area") == "shop" else "medium"},
+                      cfg.get("hub_server", "hub"))
+            code = (re.search(r'"code"\s*:\s*"([^"]+)"', res) or re.search(r"\b([A-Z]\d{2}-\d+)\b", res))
+            r[c]["task"] = code.group(1) if code else f"opened {TODAY.isoformat()}"
+            opened.append(f"{r[c]['task']} {title}")
+        except Exception as e:
+            log.append(f"task for {r['id']}/{c} failed ({e})")
+
+    # 4. report
+    L = [f"**Parity check, {TODAY.strftime('%-d %b')}** ({tag} → {', '.join(s['name'] for s in sibs)})"]
+    if added:
+        L.append(f"New ports needed ({len(added)}):")
+        for p, r in added:
+            need = [names[c] for c in keys[1:] if (r.get(c) or {}).get("status") == "port-needed"]
+            L.append(f"- {tag} #{p['number']} {p['title'][:90]} → {', '.join(need)}")
+    if ptonly:
+        L.append(f"{src['key'].upper()}-only: " + ", ".join(f"#{p['number']}" for p, _ in ptonly))
+    if missing or unclear:
+        L.append(f"No Siblings footer (add `Siblings: port` or `Siblings: {src['key'].upper()}-only — reason`): "
+                 + ", ".join(f"#{p['number']}" for p in missing + [u[0] for u in unclear]))
+    if landed:
+        L.append("Ports landed: " + "; ".join(f"{s['name']} {', '.join(d)} = {tag} {', '.join('#%d' % n for n in r.get('pdm') or [])}"
+                                              for s, r, d in landed))
+    if overdue:
+        L.append(f"Overdue (>{overdue_days} days, no PR) ({len(overdue)}):")
+        for c, r, age in sorted(overdue, key=lambda x: -x[2])[:12]:
+            refs = ", ".join(f"#{n}" for n in r.get("pdm") or []) or r.get("commit", "")
+            t = (r.get(c) or {}).get("task")
+            L.append(f"- {names[c]}: {tag} {refs} {r['title'][:70]} ({age} d){' · ' + t if t else ''}")
+    wk = [r for r in rows if r.get("merged", "") >= (TODAY - dt.timedelta(days=7)).isoformat()
+          and any((r.get(c) or {}).get("status") == "port-needed" or (r.get(c) or {}).get("done") for c in keys[1:])]
+    if wk:
+        L.append(f"Last 7 days, {len(wk)} shared change(s): " + "; ".join(
+            f"{', '.join('#%d' % n for n in r.get('pdm') or [])} " + " ".join(
+                f"{c.upper()}{'✓' if (r.get(c) or {}).get('status') == 'has' else ('…' if (r.get(c) or {}).get('pr') else '✗' if (r.get(c) or {}).get('status') == 'port-needed' else '–')}"
+                for c in keys[1:]) for r in wk[-8:]))
+    tot = []
+    for c in keys[1:]:
+        st = [(r.get(c) or {}).get("status") for r in rows]
+        late = sum(1 for o in overdue if o[0] == c)
+        tot.append(f"{names[c]} {st.count('has')} has · {st.count('port-needed')} to port ({late} overdue) · {st.count('n-a')} n/a")
+    L.append("Totals: " + " | ".join(tot))
+    if opened:
+        L.append(f"Hub tasks opened ({len(opened)}): " + ", ".join(o.split(" ", 1)[0] for o in opened if not DRY)
+                 if not DRY else f"Hub tasks to open ({len(opened)}): see below")
+    L.append(f"Registry: {fy}")
+    msg = "\n".join(L)
+
+    if DRY:
+        print(msg)
+        if opened:
+            print("\n" + "\n".join(opened))
+        if log:
+            print("\n(notes) " + "\n(notes) ".join(log))
+        return
+    dump(fy, header, rows, keys)
+    try:
+        if sh("git", "status", "--porcelain", "features.yml", cwd=reg).strip():
+            sh("git", "add", "features.yml", cwd=reg)
+            sh("git", "commit", "-q", "-m", f"parity-daily {TODAY.isoformat()}", cwd=reg)
+    except Exception as e:
+        log.append(f"registry commit failed ({e})")
+    try:
+        hub("post_message", {"channel": cfg["channel"], "message": msg}, cfg.get("hub_server", "hub"))
+        STATE.parent.mkdir(parents=True, exist_ok=True)   # only after a successful post, so nothing is skipped
+        STATE.write_text(dt.datetime.now(dt.timezone.utc).isoformat())
+    except Exception as e:
+        log.append(f"Hub post failed ({e})")
+        print(msg)
+    if log:
+        print("\n".join(log), file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,5 @@
+[Unit]
+Description=Jarvis daily parity check (source product -> sibling sites), drift report to the Hub
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-parity-daily
