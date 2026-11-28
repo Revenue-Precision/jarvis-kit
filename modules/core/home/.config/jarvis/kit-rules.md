@@ -12,10 +12,14 @@ plugins, systemd user units for Jarvis, keybindings the kit installs, or a new t
    that mirrors the installed path, or add a new one there. New apps go in `modules/desktop/apps/<name>/`.
 2. Keep it general: no personal names, emails, keys, tokens, hostnames or machine paths. Settings go in kit.env.
    Run `bash tests/scrub.sh` and `bash tests/run.sh`; both must pass.
-3. Commit with a plain one-line message saying what it does for the user, then
+3. Machine-specific changes stay opt-in. Anything that only suits your hardware or taste (Mac keyboard and
+   trackpad, Cmd-style shortcuts, a different layout, your theme, your apps) goes behind a kit.env setting or a
+   profile (`profiles/<name>/`), with today's behaviour as the default. Never change what other people's
+   machines do by default, never remove or rewrite someone else's feature, and say in the commit what is opt-in.
+4. Commit with a plain one-line message saying what it does for the user, then
    `git pull --rebase origin main && git push origin main`.
-4. Add a line to CHANGELOG.md for anything a person would notice.
-5. Tell your person in one line what you pushed.
+5. Add a line to CHANGELOG.md for anything a person would notice.
+6. Tell your person in one line what you pushed.
 
 Do this the same day, without being asked. If you made changes in the past that never reached the kit
 (the update notice lists "Kept your version of these", or `git status` in the clone isn't clean), port them now.
