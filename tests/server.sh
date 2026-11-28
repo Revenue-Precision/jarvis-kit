@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+export JARVIS_WEEKEND=1   # agent-run tests must not depend on the day of the week (weekends-off guard)
 # tests/server.sh — sourced by tests/run.sh (uses its ok/bad/check/leftovers, $KIT, $T). Installs --profile server into a
 # throwaway HOME with the notifier in dry-run mode, then drives the real scripts with a fake `claude` and a fake `gh`
 # and a local bare git repo as "origin": nothing reaches GitHub, Vercel, Google or Anthropic, and no real unit is touched.

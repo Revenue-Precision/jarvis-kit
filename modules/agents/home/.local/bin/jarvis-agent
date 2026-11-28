@@ -153,6 +153,11 @@ EOF
 run)
   n=${2:?name}; task=${3:?task}; title=$(get "$n" title); repo=$(get "$n" repo); repo=${repo/#\~/$HOME}; sess=$(get "$n" session)
   [ -n "$sess" ] || { echo "seed $n first"; exit 1; }
+  # Weekends off: no background agent runs on Sat/Sun unless asked; then run with JARVIS_WEEKEND=1.
+  WEEKDAYS_ONLY=1
+  if [ "$WEEKDAYS_ONLY" = 1 ] && [ "$(date +%u)" -ge 6 ] && [ "${JARVIS_WEEKEND:-}" != 1 ]; then
+    echo "weekend: $n not run (JARVIS_WEEKEND=1 to run anyway)"; exit 0
+  fi
   if [ "${4:-}" != --now ]; then   # detach: run as its own systemd job so it outlives whoever asked
     exec systemd-run --user --quiet --collect --unit="jarvis-agent-$n-$(date +%H%M%S)" -p TimeoutStartSec=2h -E JARVIS_QUIET="${JARVIS_QUIET:-}" -E JARVIS_ITEM="${JARVIS_ITEM:-}" -E JARVIS_AGENT_MODEL="${JARVIS_AGENT_MODEL:-}" "$0" run "$n" "$task" --now
   fi

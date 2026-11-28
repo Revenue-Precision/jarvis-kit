@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export JARVIS_WEEKEND=1   # agent-run tests must not depend on the day of the week (weekends-off guard)
 # tests/run.sh — dry run, then real installs into throwaway HOMEs (never your own): core only, then everything with
 # a private profile folder (if present), then the headless server profile (tests/server.sh). Checks templates are filled, no /home/<you> path or
 # secret is left, doctor runs, uninstall restores, and the server's guardrails actually hold.

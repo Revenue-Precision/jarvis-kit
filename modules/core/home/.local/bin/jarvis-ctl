@@ -68,8 +68,8 @@ set)
     voice)    [ "$v" = on ] && { rm -f ~/.config/say/muted; setsid -f ~/.local/bin/jarvis-brief catchup >/dev/null 2>&1; } || { ~/.local/bin/say-stop >/dev/null 2>&1; touch ~/.config/say/muted; } ;;
     wake|gestures)
       u=jarvis-$k
-      if [ "$v" = on ]; then rm -f "$ST/privacy"; [ "$k" = gestures ] && rm -f "$SAVED"; systemctl --user start "$u"
-      else systemctl --user stop "$u"; active jarvis-wake || active jarvis-gestures || touch "$ST/privacy"; fi ;;
+      if [ "$v" = on ]; then rm -f "$ST/privacy"; [ "$k" = gestures ] && rm -f "$SAVED"; systemctl --user enable --now "$u" 2>/dev/null
+      else systemctl --user disable --now "$u" 2>/dev/null; [ "$k" = gestures ] && rm -f "$SAVED"; active jarvis-wake || active jarvis-gestures || touch "$ST/privacy"; fi ;;
     saver)    if [ "$v" = on ]; then touch "$SAVER"; else rm -f "$SAVER"; [ -e "$SAVED" ] && { rm -f "$SAVED"; [ -e "$ST/privacy" ] || systemctl --user start jarvis-gestures; }; fi ;;
     theme)    ~/.local/bin/jarvis-theme "$v" >/dev/null ;;
     nudges)   [ "$v" = on ] && rm -f $C/nudge-paused || touch $C/nudge-paused ;;
@@ -85,7 +85,7 @@ power-watch)
       fi
     elif [ -e "$SAVED" ]; then
       rm -f "$SAVED"
-      [ -e "$ST/privacy" ] || systemctl --user start jarvis-gestures
+      [ -e "$ST/privacy" ] || ! systemctl --user is-enabled --quiet jarvis-gestures || systemctl --user start jarvis-gestures
     fi
     sleep 15
   done ;;

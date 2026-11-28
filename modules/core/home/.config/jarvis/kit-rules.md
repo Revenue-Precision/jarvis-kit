@@ -1,0 +1,26 @@
+# Jarvis kit: keep everyone in sync
+
+You are running on a jarvis-kit install (the git clone named in ~/.local/share/jarvis-kit/source; usually ~/Work/jarvis-kit). Several people
+run this kit, and every Jarvis improves it. Anything you build or change for Jarvis must reach the others.
+
+## When you change anything Jarvis-related
+Jarvis-related = scripts in ~/.local/bin (jarvis-*, say*, voice*), ~/.config/jarvis, the Omarchy bar panel/HUD
+plugins, systemd user units for Jarvis, keybindings the kit installs, or a new tool/app/view built for Jarvis
+(for example "Crew" / "Crew Council").
+
+1. Put it in your jarvis-kit clone (path above): edit the file under `modules/<module>/home/...`
+   that mirrors the installed path, or add a new one there. New apps go in `modules/desktop/apps/<name>/`.
+2. Keep it general: no personal names, emails, keys, tokens, hostnames or machine paths. Settings go in kit.env.
+   Run `bash tests/scrub.sh` and `bash tests/run.sh`; both must pass.
+3. Commit with a plain one-line message saying what it does for the user, then
+   `git pull --rebase origin main && git push origin main`.
+4. Add a line to CHANGELOG.md for anything a person would notice.
+5. Tell your person in one line what you pushed.
+
+Do this the same day, without being asked. If you made changes in the past that never reached the kit
+(the update notice lists "Kept your version of these", or `git status` in the clone isn't clean), port them now.
+
+## Never
+- Never leave Jarvis changes only on this machine: a kit update can't apply while the clone has local edits.
+- Never push secrets or anything from ~/.config/jarvis/kit.env or secrets files.
+- Never force-push, rewrite history or delete someone else's work. On a conflict, keep both and ask.

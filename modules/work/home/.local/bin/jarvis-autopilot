@@ -39,6 +39,9 @@ if arg == "status":
 
 if not cfg.get("enabled"):
     sys.exit(0)
+WEEKDAYS_ONLY = True   # no product agents at weekends unless asked
+if WEEKDAYS_ONLY and time.localtime().tm_wday >= 5:
+    sys.exit(0)
 h = int(time.strftime("%H"))
 if not (cfg["hours"][0] <= h < cfg["hours"][1]):
     sys.exit(0)

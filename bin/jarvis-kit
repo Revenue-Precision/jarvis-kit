@@ -333,7 +333,7 @@ update)
   [ "$BEHIND" = 0 ] && [ "$BOOT" = 0 ] && { [ "$QUIET" = 1 ] || ok "up to date ($(g log -1 --format='%h %s'))"; exit 0; }
   if [ "$CHECK" = 1 ]; then say_ "$BEHIND new change(s):"; g log --format='  %h %s' 'HEAD..@{u}'; exit 0; fi
   if [ -n "$(g status --porcelain --untracked-files=no)" ] || [ "$(g rev-list --count '@{u}..HEAD')" != 0 ]; then
-    tell --title "Jarvis update waiting" --level warn "$BEHIND kit update(s) available, but you've changed files inside $KIT_REPO itself. Commit or undo those, then run: jarvis-kit update"
+    tell --title "Jarvis update waiting" --level warn "$BEHIND kit update(s) available, but you've changed files inside $KIT_REPO itself. Ask Jarvis to push them to the kit (see ~/.config/jarvis/kit-rules.md), then run: jarvis-kit update"
     exit 1
   fi
   OLD=$(g rev-parse HEAD); [ "$BEHIND" = 0 ] || g merge --quiet --ff-only '@{u}' || die "couldn't fast-forward $KIT_REPO"

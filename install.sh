@@ -366,6 +366,16 @@ elif [ "$KIT_SRC" != "$KIT_STATE/kit" ]; then
   ok "jarvis-kit → $KIT_STATE/kit"
 fi
 
+# ---------------------------------------------------------------- kit rules for Claude (keep everyone in sync)
+# Every Jarvis reads ~/.config/jarvis/kit-rules.md through one import line in ~/.claude/CLAUDE.md, so changes made
+# on any machine get pushed back to the kit. Adds the line once; never touches the rest of the file.
+RULES_IMPORT="@~/.config/jarvis/kit-rules.md"
+if [ "$DRY" = 1 ]; then say_ "  [dry-run] add $RULES_IMPORT to ~/.claude/CLAUDE.md"
+elif ! grep -qxF "$RULES_IMPORT" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
+  mkdir -p "$HOME/.claude"; [ -f "$HOME/.claude/CLAUDE.md" ] && cp -p "$HOME/.claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md.bak.$(date +%s)"
+  printf '\n# Jarvis kit rules (added by jarvis-kit)\n%s\n' "$RULES_IMPORT" >> "$HOME/.claude/CLAUDE.md" && ok "kit rules linked in ~/.claude/CLAUDE.md"
+fi
+
 # ---------------------------------------------------------------- server: data dir, secrets file
 if [ "$SERVER" = 1 ]; then
   info "Server data and secrets"
