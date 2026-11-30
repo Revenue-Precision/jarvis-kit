@@ -46,12 +46,12 @@ function P.toggle()
   loadHistory()
   if not P.chooser then
     P.chooser = hs.chooser.new(function(choice) if choice and choice.ask then P.ask(choice.ask) end end)
-    P.chooser:placeholderText("Ask Jarvis…")
-    P.chooser:searchSubText(false)
+    U.opt(P.chooser, "placeholderText", "Ask Jarvis…")
+    U.opt(P.chooser, "searchSubText", false)
     P.chooser:queryChangedCallback(function(q) P.chooser:choices(choices(q or "")) end)
-    pcall(function() P.chooser:rows(6) end)
+    U.opt(P.chooser, "rows", 6)
   end
-  P.chooser:query("")
+  U.opt(P.chooser, "query", "")
   P.chooser:choices(choices(""))
   P.chooser:show()
 end

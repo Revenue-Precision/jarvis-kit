@@ -48,13 +48,13 @@ local function ensureView()
     end
   end)
   local v = hs.webview.new(position(260), { developerExtrasEnabled = false }, uc)
-  v:windowStyle({ "borderless", "nonactivating" })
-  v:level(hs.drawing.windowLevels.popUpMenu)
-  v:behaviorAsLabels({ "canJoinAllSpaces", "stationary" })
-  v:transparent(true)
-  v:allowTextEntry(true)
-  v:shadow(true)
-  v:deleteOnClose(false)
+  U.opt(v, "windowStyle", { "borderless", "nonactivating" })
+  U.opt(v, "level", hs.drawing.windowLevels.popUpMenu)
+  U.opt(v, "behaviorAsLabels", { "canJoinAllSpaces", "stationary" })
+  U.opt(v, "transparent", true)
+  U.opt(v, "allowTextEntry", true)
+  U.opt(v, "shadow", true)
+  U.opt(v, "deleteOnClose", false)
   T.view = v
   return v
 end
@@ -64,7 +64,7 @@ local function showPanel()
   if not html then error("tray.html is missing") end
   local v = ensureView()
   v:html(html)
-  v:show(); v:bringToFront(true)
+  v:show(); U.opt(v, "bringToFront", true)
   T.shown = true
   -- a click anywhere else, or Escape, puts it away
   if not T.outside then

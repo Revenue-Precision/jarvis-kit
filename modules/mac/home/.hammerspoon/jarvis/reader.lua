@@ -15,15 +15,15 @@ function R.open(file, title)
   local s = (hs.window.focusedWindow() and hs.window.focusedWindow():screen() or hs.screen.mainScreen()):frame()
   local w, h = math.min(940, s.w - 80), math.floor(s.h * 0.86)
   local view = hs.webview.new({ x = s.x + (s.w - w) / 2, y = s.y + (s.h - h) / 2, w = w, h = h })
-  view:windowStyle({ "titled", "closable", "resizable", "miniaturizable" })
-  view:windowTitle(title or "Jarvis")
-  view:allowTextEntry(true)
-  view:allowNewWindows(false)
-  view:deleteOnClose(true)
-  pcall(function() view:closeOnEscape(true) end)
+  U.opt(view, "windowStyle", { "titled", "closable", "resizable", "miniaturizable" })
+  U.opt(view, "windowTitle", title or "Jarvis")
+  U.opt(view, "allowTextEntry", true)
+  U.opt(view, "allowNewWindows", false)
+  U.opt(view, "deleteOnClose", true)
+  U.opt(view, "closeOnEscape", true)
   view:url("file://" .. file:gsub(" ", "%%20"))
   local entry = { view = view }
-  view:windowCallback(function(action)
+  U.opt(view, "windowCallback", function(action)
     if action == "closing" then
       if entry.watch then entry.watch:stop() end
       R.open_[file] = nil
@@ -32,7 +32,7 @@ function R.open(file, title)
   entry.watch = hs.pathwatcher.new(file, function() pcall(function() view:reload() end) end)
   entry.watch:start()
   R.open_[file] = entry
-  view:show(); view:bringToFront(true); hs.focus()
+  view:show(); U.opt(view, "bringToFront", true); pcall(hs.focus)
   return "opened"
 end
 

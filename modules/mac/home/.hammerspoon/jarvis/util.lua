@@ -100,6 +100,20 @@ function U.runJSON(name, args, done)
   end)
 end
 
+-- opt(object, "method", ...): call a method that only affects how something looks or behaves at the edges. If this
+-- Hammerspoon doesn't have it (or wants other arguments) the feature carries on without it, and the miss is noted once
+-- for `jarvis-mac errors`.
+U.missed = {}
+function U.opt(object, method, ...)
+  local args = table.pack(...)
+  local ok, err = pcall(function() return object[method](object, table.unpack(args, 1, args.n)) end)
+  if not ok and not U.missed[method] then
+    U.missed[method] = true
+    table.insert(J.errors, "optional call " .. method .. "(): " .. tostring(err))
+  end
+  return ok
+end
+
 function U.shellQuote(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
 
 -- Settings: the defaults below, with ~/.config/jarvis/mac.lua (a Lua file returning a table) laid over them.

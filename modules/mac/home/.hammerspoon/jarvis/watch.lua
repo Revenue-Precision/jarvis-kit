@@ -82,7 +82,8 @@ function W.start()
   end)
   W.caffeinate:start()
 
-  W.filter = hs.window.filter.new():setDefaultFilter({})
+  W.filter = hs.window.filter.new()
+  U.opt(W.filter, "setDefaultFilter", {})   -- every app's windows, not only the usual ones
   W.filter:subscribe(hs.window.filter.windowFocused, function(win) record(win, "focus") end)
   W.filter:subscribe(hs.window.filter.windowTitleChanged, function(win)
     if win == hs.window.focusedWindow() then record(win, "title") end

@@ -146,7 +146,7 @@ function B.start()
   B.item = hs.menubar.new()
   if not B.item then error("couldn't add the menu bar item") end
   B.item:setTitle("J")
-  B.item:setTooltip("Jarvis")
+  U.opt(B.item, "setTooltip", "Jarvis")
   B.item:setMenu(B.menu)
   B.timer = hs.timer.doEvery(120, B.refresh)
   B.refresh()

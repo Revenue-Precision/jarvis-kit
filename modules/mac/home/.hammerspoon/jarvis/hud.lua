@@ -71,19 +71,19 @@ end
 
 local function build()
   local c = hs.canvas.new(pillFrame(240))
-  c:level(hs.canvas.windowLevels.overlay)
-  c:behavior({ "canJoinAllSpaces", "stationary" })
-  c:clickActivating(false)
+  U.opt(c, "level", hs.canvas.windowLevels.overlay)
+  U.opt(c, "behavior", { "canJoinAllSpaces", "stationary" })
+  U.opt(c, "clickActivating", false)
   c[1] = { type = "rectangle", action = "strokeAndFill", roundedRectRadii = { xRadius = PILL_H / 2, yRadius = PILL_H / 2 },
     fillColor = BG, strokeColor = rgba(COLORS.idle, 0.3), strokeWidth = 1, frame = { x = 0.5, y = 0.5, w = 239, h = PILL_H - 1 } }
   c[2] = { type = "circle", action = "fill", center = { x = 19, y = PILL_H / 2 }, radius = 10, fillColor = rgba(COLORS.idle, 0.25) }
   c[3] = { type = "circle", action = "fill", center = { x = 19, y = PILL_H / 2 }, radius = 5.5, fillColor = rgba(COLORS.idle, 1) }
   c[4] = { type = "text", text = "", textColor = TEXT, textSize = 13, textLineBreak = "truncateTail",
     frame = { x = 36, y = 8, w = 190, h = 20 } }
-  c:canvasMouseEvents(true, false, false, false)
-  c:mouseCallback(function(_, event)
+  U.opt(c, "canvasMouseEvents", true, false, false, false)
+  U.opt(c, "mouseCallback", function(_, event)
     if event ~= "mouseDown" then return end
-    local b = hs.eventtap.checkMouseButtons()
+    local b = hs.eventtap.checkMouseButtons() or {}
     if b.right then U.run("say-stop")
     elseif (H.needs or 0) > 0 and J.tray then J.tray.toggle()
     else U.run("jarvis-said") end
@@ -152,8 +152,8 @@ end
 local function buildReactor()
   local f = hs.screen.primaryScreen():fullFrame()
   local c = hs.canvas.new(f)
-  c:behavior({ "canJoinAllSpaces", "stationary" })
-  c:clickActivating(false)
+  U.opt(c, "behavior", { "canJoinAllSpaces", "stationary" })
+  U.opt(c, "clickActivating", false)
   local cx, cy = f.w / 2, f.h / 2 - 20
   local col = COLORS.idle
   c[1] = { type = "rectangle", action = "fill", fillColor = { red = 0.01, green = 0.03, blue = 0.05, alpha = 0.6 } }
@@ -197,7 +197,7 @@ function H.renderReactor()
   if not H.reactor then H.reactor = buildReactor() end
   local c = H.reactor
   local theme = (H.mode == "theme")
-  c:level(theme and hs.canvas.windowLevels.desktop or hs.canvas.windowLevels.overlay)
+  U.opt(c, "level", theme and hs.canvas.windowLevels.desktop or hs.canvas.windowLevels.overlay)
   c[1].fillColor = { red = 0.01, green = 0.03, blue = 0.05, alpha = theme and 0.88 or 0.62 }
   local st = H.active() and H.state or "idle"
   local col = COLORS[st] or COLORS.idle
