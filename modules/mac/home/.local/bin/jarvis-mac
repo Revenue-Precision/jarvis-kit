@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""jarvis-mac — control this Mac. What Jarvis (the voice, jobs, agents) uses to drive the computer, and you can too.
+
+Windows and apps
+  jarvis-mac windows [--all]            open windows as JSON (id, app, title, position, screen)
+  jarvis-mac active                     the focused window
+  jarvis-mac focus <id|app|title>       bring a window forward (opens the app if it isn't running)
+  jarvis-mac tile <left|right|top|bottom|max|center|left-third|...> [window]
+  jarvis-mac move X Y [window] · resize W H [window] · fullscreen [on|off] [window] · minimize · close · screen next
+  jarvis-mac apps · launch <App> · quit <App> · hide <App> · unhide <App>
+
+Inside an app, without taking over your mouse (macOS Accessibility)
+  jarvis-mac ui [app] [--all]           the window's buttons, fields, links, each with a number
+  jarvis-mac press <number|"Label"> [app]
+  jarvis-mac set <number|"Label"> "text" [app]
+  jarvis-mac read [app]                 the text in the window
+  jarvis-mac menu "File > Export…" [app]
+
+Keys and pointer (the fallback: these do use your keyboard / pointer for a moment)
+  jarvis-mac key "cmd+shift+t" · type "some text" · click X Y [right|double]
+
+Screen, clipboard, system
+  jarvis-mac screenshot FILE [window|screen] [window]
+  jarvis-mac clipboard [set "text"]
+  jarvis-mac volume [N|+N|-N|mute|unmute] · brightness [N|+N|-N] · dark [on|off|toggle] · dnd [on|off]
+  jarvis-mac media playpause|next|previous · lock · sleep · battery · idle
+
+Jarvis itself
+  jarvis-mac tray · prompt · hud [island|overlay|theme] · keys · permissions [ask] · errors · reload · ping
+  jarvis-mac hs '<lua>'                 run Lua in Hammerspoon and print the result
+
+Needs Hammerspoon running with Jarvis loaded (jarvis doctor checks). A few things work without it: launch, quit,
+volume, clipboard, lock, sleep, battery, screenshot (whole screen)."""
+import base64, json, os, shutil, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path.home()
+HS_PATHS = ["/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs",
+            str(HOME / "Applications/Hammerspoon.app/Contents/Frameworks/hs/hs"),
+            "/opt/homebrew/bin/hs", "/usr/local/bin/hs"]
+
+
+def find_hs():
+    env = os.environ.get("JARVIS_HS")
+    if env:
+        return env
+    for p in HS_PATHS:
+        if os.access(p, os.X_OK):
+            return p
+    return shutil.which("hs")
+
+
+def sh(*cmd, timeout=15, inp=None):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=inp)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(cmd, 127, "", str(e))
+
+
+def osa(script):
+    return sh("osascript", "-e", script)
+
+
+def hs_eval(code, timeout=20):
+    hs = find_hs()
+    if not hs:
+        return None, "Hammerspoon isn't installed (brew install --cask hammerspoon)"
+    r = sh(hs, "-c", code, timeout=timeout)
+    if r.returncode != 0 and not r.stdout.strip():
+        # not running yet? start it once and try again
+        if sh("pgrep", "-x", "Hammerspoon").returncode != 0 and not os.environ.get("JARVIS_HS"):
+            sh("open", "-ga", "Hammerspoon")
+            for _ in range(20):
+                time.sleep(0.5)
+                r = sh(hs, "-c", code, timeout=timeout)
+                if r.returncode == 0 or r.stdout.strip():
+                    break
+        if r.returncode != 0 and not r.stdout.strip():
+            return None, (r.stderr.strip() or "Hammerspoon didn't answer (is it running? does its console show an error?)")
+    return r.stdout.strip(), None
+
+
+def call(verb, args):
+    req = base64.b64encode(json.dumps({"verb": verb, "args": args}).encode()).decode()
+    out, err = hs_eval(f"return require('jarvis.api').cli('{req}')")
+    if err:
+        return None, err
+    try:
+        d = json.loads(out.splitlines()[-1] if out else "")
+    except (ValueError, IndexError):
+        return None, f"Jarvis isn't loaded in Hammerspoon ({out[:200] or 'no answer'}). Check ~/.hammerspoon/init.lua, then: jarvis doctor"
+    if d.get("ok"):
+        return d.get("result"), None
+    return None, "jarvis:" + str(d.get("error", "failed"))   # Jarvis answered, and said no
+
+
+def without_hammerspoon(verb, a):
+    """The few verbs macOS can do on its own. Returns (handled, result, error)."""
+    q = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')
+    if verb == "launch" and a:
+        r = sh("open", "-a", a[0]); return True, f"opened {a[0]}", (r.stderr.strip() if r.returncode else None)
+    if verb == "quit" and a:
+        r = osa(f'tell application "{q(a[0])}" to quit'); return True, f"quit {a[0]}", (r.stderr.strip() if r.returncode else None)
+    if verb == "volume":
+        if a and a[0] in ("mute", "unmute"):
+            osa(f"set volume output muted {'true' if a[0] == 'mute' else 'false'}")
+        elif a:
+            cur = int(osa("output volume of (get volume settings)").stdout.strip() or 0)
+            n = int(float(a[0])); n = cur + n if a[0][0] in "+-" else n
+            osa(f"set volume output volume {max(0, min(100, n))}")
+        v = osa("output volume of (get volume settings)").stdout.strip()
+        return True, {"volume": int(v or 0), "muted": osa("output muted of (get volume settings)").stdout.strip() == "true"}, None
+    if verb == "clipboard":
+        if a and a[0] == "set":
+            sh("pbcopy", inp=" ".join(a[1:])); return True, "ok", None
+        return True, sh("pbpaste").stdout, None
+    if verb == "lock":
+        sh("pmset", "displaysleepnow"); return True, "ok", None
+    if verb == "sleep":
+        sh("pmset", "sleepnow"); return True, "ok", None
+    if verb == "battery":
+        t = sh("pmset", "-g", "batt").stdout
+        import re
+        m = re.search(r"(\d+)%", t)
+        return True, {"percent": int(m.group(1)) if m else 0, "charging": "AC Power" in t, "source": "AC Power" if "AC Power" in t else "Battery Power"}, None
+    if verb == "screenshot" and a:
+        r = sh("screencapture", "-x", a[0]); return True, {"file": a[0], "title": ""}, (r.stderr.strip() if r.returncode else None)
+    if verb == "locked":
+        return True, (HOME / ".local/state/jarvis/locked").exists(), None
+    return False, None, None
+
+
+def show(res, raw):
+    if res is None:
+        return
+    if isinstance(res, str) and not raw:
+        print(res)
+    elif isinstance(res, bool) and not raw:
+        print("true" if res else "false")
+    else:
+        print(json.dumps(res, ensure_ascii=False, indent=None if raw else 1))
+
+
+def main(a):
+    raw = "--json" in a
+    a = [x for x in a if x != "--json"]
+    if not a or a[0] in ("-h", "--help"):
+        print(__doc__); return 0
+    verb, args = a[0], a[1:]
+    if verb == "help" and not args:
+        print(__doc__); return 0
+    if verb == "hs":
+        out, err = hs_eval(" ".join(args))
+        if err:
+            print(f"jarvis-mac: {err}", file=sys.stderr); return 1
+        print(out); return 0
+    res, err = call(verb, args)
+    if err and not err.startswith("jarvis:"):   # Hammerspoon itself couldn't be reached: do what macOS can do alone
+        handled, res2, err2 = without_hammerspoon(verb, args)
+        if handled:
+            res, err = res2, err2
+    if err:
+        print(f"jarvis-mac: {err[7:] if err.startswith('jarvis:') else err}", file=sys.stderr); return 1
+    if verb in ("running", "locked") and res is False:
+        show(res, raw); return 1
+    show(res, raw)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -22,7 +22,8 @@ Already on Omarchy? Run `omarchy update`, then go to step 1.
 **You should see:** the Omarchy desktop with the bar at the top. `SUPER + SPACE` opens the Omarchy menu.
 
 *Coming from a Mac?* Read [start-here-mac.md](start-here-mac.md) alongside this: it maps the Mac habits (shortcuts,
-where settings live) onto Omarchy. Jarvis itself doesn't run on macOS.
+where settings live) onto Omarchy. *Staying on your Mac?* Jarvis runs there too: follow [MAC.md](MAC.md) instead of
+this page.
 
 **Typing commands:** a line in a grey box is a command. Copy it, paste it into the terminal with `Ctrl + Shift + V`
 (not `Ctrl + V`), and press Enter.

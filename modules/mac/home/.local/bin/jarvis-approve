@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# jarvis-approve — ask the human for a yes before doing something that can't be taken back.
+#
+#   jarvis-approve "Send this quote to Acme (3 seats, 1,200 a year)?" [--file draft.md] [--detail "..."] [--timeout MIN]
+#
+# Puts the question in the "Needs you" tray (Control+Option+N) with Approve and Reject, says it aloud, and waits.
+#   exit 0  approved      exit 1  rejected      exit 2  nobody answered in time (default 4 hours): treat as a no
+# For background jobs and agents: before you send a message or email nobody asked for word for word, buy anything,
+# delete data, or change something live, ask with this and carry on only on exit 0. Nothing goes out without a yes.
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
+Q=""; FILE=""; DETAIL=""; MIN=240; SRC=${JARVIS_APPROVE_SOURCE:-}
+while [ $# -gt 0 ]; do case $1 in
+  --file) FILE=$2; shift 2 ;; --detail) DETAIL=$2; shift 2 ;; --timeout) MIN=$2; shift 2 ;; --source) SRC=$2; shift 2 ;;
+  -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) Q="${Q:+$Q }$1"; shift ;; esac; done
+[ -n "$Q" ] || { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $MIN =~ ^[0-9]+$ ]] || MIN=240
+if [ -n "$FILE" ] && [ -f "$FILE" ] && [ -z "$DETAIL" ]; then DETAIL=$(head -c 1500 "$FILE"); fi
+~/.local/bin/jarvis-log approve-asked "${Q:0:160}" 2>/dev/null
+# tell them once: a notification and the voice (the tray keeps the question until it's answered)
+( notify-send -a Jarvis -t 15000 "Jarvis needs your OK" "$Q" 2>/dev/null
+  [ -e ~/.config/say/muted ] || flock ~/.config/say/.lock ~/.local/bin/say "I need your OK. $Q" ) >/dev/null 2>&1 &
+ans=$(~/.local/bin/jarvis-needs add --kind approval --title "$Q" ${DETAIL:+--detail "$DETAIL"} ${FILE:+--file "$FILE"} ${SRC:+--source "$SRC"} \
+        --action approve=Approve --action reject=Reject --wait $((MIN * 60)))
+case $ans in
+  approve) ~/.local/bin/jarvis-log approve-yes "${Q:0:160}" 2>/dev/null; echo approved; exit 0 ;;
+  reject)  ~/.local/bin/jarvis-log approve-no "${Q:0:160}" 2>/dev/null; echo rejected; exit 1 ;;
+  *)       ~/.local/bin/jarvis-log approve-timeout "${Q:0:160}" 2>/dev/null; echo "no answer"; exit 2 ;;
+esac

@@ -161,6 +161,11 @@ echo "== 5b. jarvis-deploy (Vercel deploy hooks + fallback; fake vercel/gh)"
 echo "== 5c. jarvis-release (merges release PRs as the Vercel owner; fake gh/vercel/systemctl)"
 . "$KIT/tests/release.sh"
 
+echo "== 5d. Jarvis for Mac on a pretend Mac (tests/mac.sh: installer, stand-ins, launchd, hooks, Needs you, routines, Hammerspoon mock)"
+if bash "$KIT/tests/mac.sh" > "$T/mac.log" 2>&1; then macrc=0; else macrc=1; fi
+grep -E '^  FAIL|^  SKIP|^RESULT' "$T/mac.log" | sed 's/^/   /'
+check "tests/mac.sh passes ($(grep -c '^  PASS' "$T/mac.log") checks)" "[ $macrc = 0 ]"
+
 echo "== 6. jarvis-kit update: pulls from GitHub (a local remote here), applies, keeps files you edited"
 U=$T/upd; HU=$U/home; mkdir -p "$U/src" "$HU"
 (cd "$KIT" && tar --exclude=.git -cf - .) | tar -C "$U/src" -xf -

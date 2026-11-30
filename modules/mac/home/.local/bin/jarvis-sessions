@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""jarvis-sessions — every Claude Code session on this Mac, and what it's doing.
+
+  jarvis-sessions [--json] [N]       live sessions first (working / needs you / done), then recent ones you can resume
+  jarvis-sessions open <id>          bring that session's terminal forward; if it's closed, resume it in a new one
+  jarvis-sessions send <id> "text"   type a message into that session (only when its window really has the focus)
+  jarvis-sessions say                one sentence for the voice: "Two sessions: the billing agent needs you, ..."
+
+Live state comes from Jarvis's Claude Code hooks (jarvis-session-hook → ~/.local/state/jarvis/sessions/*.json).
+Background runs (claude -p) aren't sessions: see jarvis-jobs."""
+import json, os, re, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path.home()
+D = HOME / ".local/state/jarvis/sessions"
+BIN = HOME / ".local/bin"
+PROJECTS = HOME / ".claude/projects"
+CFG = HOME / ".config/jarvis/agents.json"
+TITLE_RE = re.compile(rb'"(customTitle|aiTitle)":"((?:[^"\\]|\\.)*)"')
+CHILD_ENV = ["CLAUDE_CONFIG_DIR", "CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID",
+             "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+             "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_ENTRYPOINT"]
+
+
+def agents():
+    try:
+        return json.loads(CFG.read_text())
+    except Exception:
+        return {}
+
+
+def alive(pid):
+    if not pid:
+        return False
+    try:
+        os.kill(int(pid), 0); return True
+    except ProcessLookupError:
+        return False
+    except (PermissionError, ValueError):
+        return True
+
+
+def ago(ts):
+    s = int(time.time() - ts)
+    if s < 60: return "now"
+    if s < 3600: return f"{s // 60}m"
+    if s < 86400: return f"{s // 3600}h"
+    return f"{s // 86400}d"
+
+
+def title_of(path):
+    """The session's name from its transcript (a name given with -n beats Claude's own title)."""
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            head = f.read(131072); f.seek(max(0, size - 524288)); tail = f.read()
+    except OSError:
+        return ""
+    title, kind = "", ""
+    for m in TITLE_RE.finditer(head + b"\n" + tail):
+        k = m.group(1).decode()
+        if k == "customTitle" or kind != "customTitle":
+            try: title, kind = json.loads(b'"' + m.group(2) + b'"'), k
+            except ValueError: pass
+    return title
+
+
+def transcript(sid):
+    hits = list(PROJECTS.glob(f"*/{sid}.jsonl"))
+    return hits[0] if hits else None
+
+
+def live():
+    """Sessions the hooks know about. Files of sessions whose process is gone are cleared (they show as resumable)."""
+    out = []
+    if not D.is_dir():
+        return out
+    now = time.time()
+    for f in D.glob("*.json"):
+        try:
+            s = json.loads(f.read_text())
+        except Exception:
+            continue
+        if s.get("pid") and not alive(s["pid"]):
+            f.unlink(missing_ok=True); continue
+        if not s.get("pid") and now - s.get("ts", 0) > 6 * 3600:   # couldn't find its process: trust it for a few hours
+            f.unlink(missing_ok=True); continue
+        out.append(s)
+    for f in D.glob(".headless-*"):
+        try:
+            if now - f.stat().st_mtime > 2 * 86400: f.unlink()
+        except OSError:
+            pass
+    return out
+
+
+def listing(n=12):
+    ag = agents()
+    by_session = {v.get("session"): k for k, v in ag.items() if isinstance(v, dict) and v.get("session")}
+    rows, seen = [], set()
+    order = {"needs-you": 0, "working": 1, "done": 2, "idle": 3}
+    for s in sorted(live(), key=lambda s: (order.get(s.get("state"), 9), -s.get("ts", 0))):
+        sid = s["id"]; seen.add(sid)
+        agent = by_session.get(sid, "")
+        t = transcript(sid)
+        title = (ag[agent].get("title") or agent) if agent else (s.get("title") or (title_of(t) if t else ""))
+        cwd = s.get("cwd", "")
+        title = re.sub(r"\s+·\s+\S+$", "", title) or (Path(cwd).name if cwd else sid[:8])
+        rows.append({"id": sid, "title": title, "cwd": cwd, "folder": Path(cwd).name if cwd else "", "agent": agent,
+                     "state": s.get("state", "idle"), "message": s.get("message", ""), "prompt": s.get("prompt", ""),
+                     "ago": ago(s.get("ts", time.time())), "ts": s.get("ts", 0), "live": True, "tty": s.get("tty", ""),
+                     "turn_secs": s.get("turn_secs", 0), "done_at": s.get("done_at", 0), "needs_since": s.get("needs_since", 0)})
+    recent = BIN / "jarvis-recent"
+    if len(rows) < n and os.access(recent, os.X_OK):   # ones you can pick back up
+        try:
+            more = json.loads(subprocess.run([str(recent), "--json", str(n)], capture_output=True, text=True, timeout=15).stdout or "[]")
+        except Exception:
+            more = []
+        for r in more:
+            if r.get("id") in seen or len(rows) >= n:
+                continue
+            rows.append({"id": r["id"], "title": r.get("title", ""), "cwd": r.get("cwd", ""), "folder": r.get("folder", ""),
+                         "agent": r.get("agent", ""), "state": "closed", "message": "", "prompt": "", "ago": r.get("ago", ""),
+                         "ts": r.get("mtime", 0), "live": False, "tty": ""})
+    return rows
+
+
+def find(sid):
+    for r in listing(50):
+        if r["id"] == sid or r["id"].startswith(sid):
+            return r
+    return None
+
+
+def focus(r):
+    """Bring a live session's terminal forward: by tty (Terminal, iTerm), else by its window title."""
+    term = str(BIN / "jarvis-term")
+    if r.get("tty") and subprocess.run([term, "focus-tty", r["tty"]], capture_output=True).returncode == 0:
+        return True
+    for needle in (r.get("title"), r.get("folder")):
+        if needle and subprocess.run([term, "focus", needle], capture_output=True).returncode == 0:
+            return True
+    return False
+
+
+def open_session(sid):
+    r = find(sid)
+    if not r:
+        print(f"no session {sid}", file=sys.stderr); return 1
+    if r["live"] and focus(r):
+        return 0
+    if r["live"]:
+        print("That session is running, but I couldn't find its window. It's in one of your terminals.", file=sys.stderr); return 1
+    if r.get("agent") and os.access(BIN / "jarvis-agent", os.X_OK):
+        os.execv(str(BIN / "jarvis-agent"), ["jarvis-agent", "open", r["agent"]])
+    cwd = r["cwd"] if r.get("cwd") and os.path.isdir(r["cwd"]) else str(HOME)
+    if os.access(BIN / "jarvis-trust", os.X_OK):
+        subprocess.run([str(BIN / "jarvis-trust"), "-q", cwd], capture_output=True)
+    cmd = ["env"] + [x for k in CHILD_ENV for x in ("-u", k)] + ["claude", "--resume", r["id"], "--permission-mode", "auto"]
+    if r.get("title"):
+        cmd += ["-n", r["title"]]
+    return subprocess.run([str(BIN / "jarvis-term"), "run", r.get("title") or "Claude", cwd] + cmd).returncode
+
+
+def send(sid, text):
+    r = find(sid)
+    if not r or not r["live"]:
+        print("that session isn't open", file=sys.stderr); return 1
+    text = " ".join(text.split())
+    mac = str(BIN / "jarvis-mac")
+    if focus(r):
+        time.sleep(0.35)
+        try:
+            front = json.loads(subprocess.run([mac, "active", "--json"], capture_output=True, text=True, timeout=10).stdout or "{}")
+        except Exception:
+            front = {}
+        # type only when a terminal really is in front: never into some other window
+        if re.fullmatch(r"Ghostty|iTerm2?|Terminal|WezTerm|kitty|Alacritty|Warp", front.get("app", "")):
+            subprocess.run([mac, "type", text], capture_output=True); time.sleep(0.2)
+            subprocess.run([mac, "key", "return"], capture_output=True)
+            print("Sent."); return 0
+    subprocess.run([mac, "clipboard", "set", text], capture_output=True)
+    print("I couldn't type into that session, so your message is on the clipboard: paste it in."); return 1
+
+
+def say(rows):
+    liv = [r for r in rows if r["live"]]
+    if not liv:
+        return "No Claude sessions are open."
+    need = [r["title"] for r in liv if r["state"] == "needs-you"]
+    work = [r["title"] for r in liv if r["state"] == "working"]
+    parts = []
+    if need: parts.append(f"{', '.join(need)} need{'s' if len(need) == 1 else ''} you")
+    if work: parts.append(f"{', '.join(work)} {'is' if len(work) == 1 else 'are'} working")
+    rest = len(liv) - len(need) - len(work)
+    if rest: parts.append(f"{rest} {'is' if rest == 1 else 'are'} waiting for your next message")
+    return f"{len(liv)} session{'s' if len(liv) != 1 else ''}: " + "; ".join(parts) + "."
+
+
+def main(a):
+    if a[:1] == ["open"] and len(a) > 1:
+        return open_session(a[1])
+    if a[:1] == ["send"] and len(a) > 2:
+        return send(a[1], " ".join(a[2:]))
+    if a[:1] in (["-h"], ["--help"], ["help"]):
+        print(__doc__); return 0
+    nums = [x for x in a if x.isdigit()]
+    rows = listing(int(nums[0]) if nums else 12)
+    if a[:1] == ["say"]:
+        print(say(rows)); return 0
+    if "--json" in a:
+        print(json.dumps(rows)); return 0
+    mark = {"needs-you": "● needs you", "working": "… working", "done": "✓ done", "idle": "  idle", "closed": "  closed"}
+    for r in rows:
+        print(f"{mark.get(r['state'], r['state']):<12} {r['ago']:>4}  {r['title'][:44]:<44}  {r['folder'][:20]:<20}  {r['id'][:8]}")
+        if r["state"] == "needs-you" and r["message"]:
+            print(f"{'':18}{r['message'][:100]}")
+    if not rows:
+        print("No Claude Code sessions yet. Start one: jarvis")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,7 @@
+#!/bin/bash
+# wpctl set-volume [-l N] @DEFAULT_AUDIO_SINK@ 40% | 10%+ | 10%-  → the Mac's output volume
+[ "${1:-}" = set-volume ] || exit 0; shift
+[ "${1:-}" = -l ] && shift 2
+v=${2:-}
+case $v in *%+) exec "$HOME/.local/bin/jarvis-mac" volume "+${v%\%+}" ;; *%-) exec "$HOME/.local/bin/jarvis-mac" volume "-${v%\%-}" ;;
+           *%) exec "$HOME/.local/bin/jarvis-mac" volume "${v%\%}" ;; esac

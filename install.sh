@@ -7,6 +7,7 @@
 #   ./install.sh --yes --modules core,desktop --name Sam --voice af_heart
 #   ./install.sh --profile ~/Work/jarvis-profile-NAME   your own private preset folder (profile.env, home/, hypr/), kept outside this repo
 #   ./install.sh --profile server      headless team server (Ubuntu 24.04): see docs/server-setup.md
+#   ./install-mac.sh                   on a Mac: installs Homebrew's tools and Hammerspoon first, then runs this (docs/MAC.md)
 #
 # Options:
 #   --modules LIST       comma/space list of: core agents work desktop self   (core is always included)
@@ -30,18 +31,23 @@
 #   --no-setup-voice     don't download the voice model
 #   --build-apps         also build and install the switcher, swipes and jarvis-chat apps (desktop; makepkg asks for sudo)
 #   --notifier MODE      where Jarvis's messages go: desktop (laptop default), file (server default), dryrun, none
+#   --no-claude-hooks    (Mac) don't add the Claude Code hooks that let Jarvis see which sessions are waiting for you
 #
 # Everything it replaces is backed up under ~/.local/share/jarvis-kit/backups/<time>/ and listed in
 # ~/.local/share/jarvis-kit/manifest, which `jarvis-kit uninstall` uses to remove and restore.
 set -euo pipefail
 KIT_SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib/mac-boot.sh
+. "$KIT_SRC/lib/mac-boot.sh"   # a Mac: Homebrew bash + GNU tools on PATH (does nothing on Linux)
 # shellcheck source=lib/common.sh
 . "$KIT_SRC/lib/common.sh"
+MAC=0; is_mac && MAC=1
 kitlib() { python3 "$KIT_SRC/lib/kitlib.py" "$@"; }
 VERSION=$(sed -n 's/^## \[\([0-9.]*\)\].*/\1/p' "$KIT_SRC/CHANGELOG.md" 2>/dev/null | head -1)
 
 YES=0; DRY=0; DO_SYSTEMD=1; DO_HYPR=1; DO_PLUGINS=1; OVERWRITE_CONFIG=0; SETUP_VOICE=0; BUILD_APPS=0; LIVE_BG=; CUSTOM=0
 PROFILE=""; ARG_MODULES=""; ARG_NAME=""; ARG_VOICE=""; ARG_VOICE_NAME=""; ARG_WITH=""; BIND_CLASH=""; ARG_NOTIFIER=""
+DO_CLAUDE_HOOKS=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --modules) ARG_MODULES=$2; shift 2 ;;     --modules=*) ARG_MODULES=${1#*=}; shift ;;
@@ -63,6 +69,7 @@ while [ $# -gt 0 ]; do
     --no-setup-voice) SETUP_VOICE=-1; shift ;;
     --custom) CUSTOM=1; shift ;;
     --build-apps) BUILD_APPS=1; shift ;;
+    --no-claude-hooks) DO_CLAUDE_HOOKS=0; shift ;;
     -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
@@ -84,9 +91,17 @@ PROFILE_MODULES=""
 [ -n "$PROFILE" ] && PROFILE_MODULES=$(sed -n 's/^JARVIS_MODULES="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$PROFILE_DIR/profile.env" 2>/dev/null)
 SERVER=0; [[ " $(tr ',' ' ' <<<"${ARG_MODULES:-$PROFILE_MODULES}") " == *" server "* ]] && SERVER=1
 [ "$SERVER" = 1 ] && { DO_HYPR=0; DO_PLUGINS=0; }
+# A Mac: no Hyprland and no Omarchy shell. The mac module brings Hammerspoon (keys, HUD, tray, menu bar) and launchd.
+MAC_SKIP=()
+if [ "$MAC" = 1 ]; then
+  [ "$SERVER" = 1 ] && die "the server module is for a Linux server, not a Mac"
+  DO_HYPR=0; DO_PLUGINS=0
+  mapfile -t MAC_SKIP < <(grep -vE '^[[:space:]]*(#|$)' "$KIT_SRC/modules/mac/skip")
+fi
+mac_skipped() { local p; for p in "${MAC_SKIP[@]}"; do [[ $1 == $p ]] && return 0; done; return 1; }   # patterns in modules/mac/skip
 
 # Installing into a HOME that isn't your login home (a test, a container): never touch the live session.
-REAL_HOME=$(getent passwd "$(id -un)" | cut -d: -f6)
+REAL_HOME=$(real_home)
 LIVE=1
 if [ "$HOME" != "$REAL_HOME" ]; then
   LIVE=0; DO_SYSTEMD=0; DO_PLUGINS=0
@@ -144,6 +159,10 @@ set_default JARVIS_FIXER_BASE main
 set_default JARVIS_FIXER_REPORT_SUBJECT "daily report"
 set_default JARVIS_PLAYWRIGHT_MCP "$(command -v playwright-mcp 2>/dev/null || echo playwright-mcp)"
 set_default JARVIS_CHROMIUM "$(command -v chromium 2>/dev/null || echo /usr/bin/chromium)"
+if [ "$MAC" = 1 ]; then
+  CFG[JARVIS_OS]=mac
+  [ "${CFG[JARVIS_CHROMIUM]}" = /usr/bin/chromium ] && CFG[JARVIS_CHROMIUM]="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+fi
 [ -n "$ARG_NAME" ] && CFG[JARVIS_USER_NAME]=$ARG_NAME
 [ -n "$ARG_VOICE" ] && CFG[JARVIS_VOICE]=$ARG_VOICE
 [ -n "$ARG_VOICE_NAME" ] && CFG[JARVIS_VOICE_NAME]=$ARG_VOICE_NAME
@@ -192,6 +211,9 @@ else CFG[JARVIS_VOICE_NAME]=Jarvis; fi
 default_modules="core agents work desktop"
 [ -n "${CFG[JARVIS_MODULES]:-}" ] && [ -z "$PROFILE" ] && default_modules=${CFG[JARVIS_MODULES]}
 [ -n "$PROFILE_MODULES" ] && default_modules=$PROFILE_MODULES
+if [ "$MAC" = 1 ]; then   # the desktop module is Hyprland's window management: macOS has its own
+  default_modules=$(for m in $default_modules; do [ "$m" = desktop ] || printf '%s ' "$m"; done)
+fi
 if [ -z "$ARG_MODULES" ] && [ "$YES" != 1 ] && [ -t 0 ] && [ "$SIMPLE" != 1 ]; then
   say_ ""; say_ "  Modules (core is always installed):"
   for m in $ALL_MODULES; do printf '    %-8s %s\n' "$m" "$(module_conf "$m" DESC)"; done
@@ -201,8 +223,11 @@ fi
 MODULES=" core "
 for m in $(tr ',' ' ' <<<"${ARG_MODULES:-$default_modules}"); do
   [[ " $ALL_MODULES " == *" $m "* ]] || die "unknown module: $m (have: $ALL_MODULES)"
+  [ "$m" = mac ] && { [ "$MAC" = 1 ] && continue || die "the mac module is added by itself on a Mac; it can't be installed on Linux"; }
+  [ "$MAC" = 1 ] && [[ $m == desktop || $m == server ]] && die "the $m module isn't for a Mac (desktop is Hyprland window management; macOS has its own)"
   [[ $MODULES == *" $m "* ]] || MODULES="$MODULES$m "
 done
+[ "$MAC" = 1 ] && MODULES="${MODULES}mac "
 if [[ $MODULES == *" server "* ]]; then
   for m in desktop self; do [[ $MODULES == *" $m "* ]] && die "the server module is headless: it can't be combined with $m"; done
   [ "$SERVER" = 1 ] || die "server must be chosen up front (--modules server or --profile server)"
@@ -226,8 +251,8 @@ fi
 info "Checking dependencies"
 missing=(); optmissing=()
 for m in $MODULES; do
-  for d in $(module_conf "$m" DEPS); do command -v "$d" >/dev/null 2>&1 || missing+=("$d ($m)"); done
-  for d in $(module_conf "$m" OPTDEPS); do command -v "$d" >/dev/null 2>&1 || optmissing+=("$d ($m)"); done
+  for d in $(module_deps "$m" DEPS); do command -v "$d" >/dev/null 2>&1 || missing+=("$d ($m)"); done
+  for d in $(module_deps "$m" OPTDEPS); do command -v "$d" >/dev/null 2>&1 || optmissing+=("$d ($m)"); done
 done
 if [ ${#missing[@]} -gt 0 ]; then
   warn "missing: ${missing[*]}"
@@ -248,6 +273,7 @@ else ok "all required commands found"; fi
 declare -a OPT_UNITS=()
 for m in $MODULES; do
   for u in $(module_conf "$m" UNITS_OPTIONAL); do
+    [ "$MAC" = 1 ] && mac_skipped ".config/systemd/user/$u" && continue
     if [[ ",$ARG_WITH," == *",$u,"* ]]; then OPT_UNITS+=("$u")
     elif [ -z "$ARG_WITH" ] && [ "$YES" != 1 ] && [ -t 0 ] && [ "$SIMPLE" != 1 ]; then
       case $u in
@@ -276,6 +302,7 @@ done
 
 # live background: the Jarvis HUD lives behind your windows (jarvis-theme on); laptops only
 if [ "$SERVER" = 1 ] || ! has_module core; then LIVE_BG=0
+elif [ "$MAC" = 1 ]; then LIVE_BG=0   # on a Mac the island under the notch is the default; jarvis-theme on|overlay are opt-in
 elif [ -z "$LIVE_BG" ] && [ "$SIMPLE" = 1 ]; then LIVE_BG=1
 elif [ -z "$LIVE_BG" ]; then yesno "Live Jarvis background (HUD behind your windows, windows slightly see-through; jarvis-theme off undoes it)?" y && LIVE_BG=1 || LIVE_BG=0; fi
 
@@ -315,6 +342,20 @@ for m in $MODULES; do
     t=${b#*:}; SRC_OF[${t%.tmpl}]=$f
   done
 done
+# A Mac: leave out what only works on Omarchy (modules/mac/skip), then add the Mac versions of each chosen module's
+# desktop-bound scripts (modules/mac/home-<module>/). modules/mac/home itself came in with the mac module above.
+if [ "$MAC" = 1 ]; then
+  for t in "${!SRC_OF[@]}"; do
+    [[ ${SRC_OF[$t]} == "$KIT_SRC/modules/mac/"* ]] && continue
+    mac_skipped "$t" && unset "SRC_OF[$t]"
+  done
+  for m in $MODULES; do
+    d=$KIT_SRC/modules/mac/home-$m; [ -d "$d" ] || continue
+    while IFS= read -r -d '' f; do
+      rel=${f#"$d/"}; t=${rel%.tmpl}; PROVIDED[$t]=1; SRC_OF[$t]=$f
+    done < <(find "$d" -type f -print0)
+  done
+fi
 if [ -n "$PROFILE" ] && [ -d "$PROFILE_DIR/home" ]; then
   while IFS= read -r -d '' f; do
     rel=${f#"$PROFILE_DIR/home/"}; t=${rel%.tmpl}
@@ -340,6 +381,7 @@ install_one() {   # install_one <target-rel> <src>
   mkdir -p "$(dirname "$dst")"
   tmp=$(mktemp "${TMPDIR:-/tmp}/jarvis-kit.XXXXXX")
   if [[ $src == *.tmpl ]]; then cp -p "$src" "$tmp"; kitlib render "$KIT_ENV" "$src" "$tmp"; else cp -p "$src" "$tmp"; fi
+  [ "$MAC" = 1 ] && [[ $rel == .local/bin/* || $rel == .config/jarvis/*.sh ]] && mac_shebang "$tmp"
   if [ -e "$dst" ] && cmp -s "$tmp" "$dst"; then rm -f "$tmp"; n_same=$((n_same+1))
   else
     if [ -e "$dst" ]; then grep -qxF "file $dst" "$MANIFEST" 2>/dev/null || backup_file "$dst"; n_upd=$((n_upd+1)); else n_new=$((n_new+1)); fi
@@ -374,6 +416,34 @@ if [ "$DRY" = 1 ]; then say_ "  [dry-run] add $RULES_IMPORT to ~/.claude/CLAUDE.
 elif ! grep -qxF "$RULES_IMPORT" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
   mkdir -p "$HOME/.claude"; [ -f "$HOME/.claude/CLAUDE.md" ] && cp -p "$HOME/.claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md.bak.$(date +%s)"
   printf '\n# Jarvis kit rules (added by jarvis-kit)\n%s\n' "$RULES_IMPORT" >> "$HOME/.claude/CLAUDE.md" && ok "kit rules linked in ~/.claude/CLAUDE.md"
+fi
+
+# ---------------------------------------------------------------- Mac: Hammerspoon (keys, HUD, tray, menu bar), Claude Code hooks
+if [ "$MAC" = 1 ]; then
+  info "Hammerspoon"
+  HS=$HOME/.hammerspoon/init.lua
+  HS_INCLUDE='pcall(require, "jarvis") -- jarvis-kit: Jarvis for Mac (remove with: jarvis-kit uninstall)'
+  if grep -qF 'require, "jarvis")' "$HS" 2>/dev/null; then ok "already loaded from ~/.hammerspoon/init.lua"
+  elif [ "$DRY" = 1 ]; then say_ "  [dry-run] back up ~/.hammerspoon/init.lua and append: $HS_INCLUDE"
+  else
+    mkdir -p "$HOME/.hammerspoon"; [ -f "$HS" ] && backup_file "$HS"
+    printf '\n%s\n' "$HS_INCLUDE" >> "$HS"; manifest_add hsinclude "$HS"; ok "loaded from ~/.hammerspoon/init.lua (backed up first)"
+  fi
+  if [ "$LIVE" = 1 ] && [ "$DRY" != 1 ]; then
+    if [ -d /Applications/Hammerspoon.app ] || [ -d "$HOME/Applications/Hammerspoon.app" ]; then
+      "$HOME/.local/bin/jarvis-mac" reload >/dev/null 2>&1 || open -ga Hammerspoon 2>/dev/null || true
+    else warn "Hammerspoon isn't installed: brew install --cask hammerspoon   (Jarvis's keys, island and tray live there)"; fi
+  fi
+  if [ "$DO_CLAUDE_HOOKS" = 1 ]; then
+    info "Claude Code hooks (which sessions are waiting for you)"
+    CH=$HOME/.local/share/jarvis/mac/claude-hooks.py
+    if [ "$DRY" = 1 ]; then say_ "  [dry-run] add Jarvis's hooks to ~/.claude/settings.json (backed up first)"
+    elif [ -f "$CH" ]; then
+      [ -f "$HOME/.claude/settings.json" ] && { grep -q '^claudehooks ' "$MANIFEST" 2>/dev/null || backup_file "$HOME/.claude/settings.json"; }
+      if python3 "$CH" install; then grep -q '^claudehooks ' "$MANIFEST" 2>/dev/null || manifest_add claudehooks "$HOME/.claude/settings.json"
+      else warn "couldn't add the hooks: run python3 $CH install"; fi
+    fi
+  fi
 fi
 
 # ---------------------------------------------------------------- server: data dir, secrets file
@@ -467,14 +537,16 @@ if [ "$DO_PLUGINS" = 1 ]; then
 fi
 
 # ---------------------------------------------------------------- systemd units
-UNITS=(); for m in $MODULES; do for u in $(module_conf "$m" UNITS_ENABLE); do UNITS+=("$u"); done; done
+UNITS=(); for m in $MODULES; do for u in $(module_conf "$m" UNITS_ENABLE); do
+  [ "$MAC" = 1 ] && mac_skipped ".config/systemd/user/$u" && continue
+  UNITS+=("$u"); done; done
 UNITS+=("${OPT_UNITS[@]}")
 if [[ " ${OPT_UNITS[*]} " == *" jarvis-crashfix.service "* ]]; then   # Jarvis fixes crashes: mute Omarchy's click-to-diagnose toast
   d=$HOME/.config/systemd/user/omarchy-crash-watch.service.d/jarvis.conf
   if [ "$DRY" = 1 ]; then say_ "  [dry-run] add $d"
   else mkdir -p "$(dirname "$d")"; backup_file "$d"; cp "$KIT_SRC/modules/core/extras/omarchy-crash-watch-jarvis.conf" "$d"; grep -qxF "file $d" "$MANIFEST" || manifest_add file "$d"; fi
 fi
-info "Systemd user units"
+if [ "$MAC" = 1 ]; then info "Background jobs (launchd, from the kit's unit files)"; else info "Systemd user units"; fi
 if [ "$SERVER" = 1 ] && [ "$DO_SYSTEMD" = 1 ] && [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
   warn "linger is off: the timers stop when you log out. Run once: sudo loginctl enable-linger $(id -un)"
 fi
@@ -503,11 +575,25 @@ if [ "$SETUP_VOICE" = 0 ] && [ "$INTERACTIVE" = 1 ] && [ "$LIVE" = 1 ] && [ "$DR
   info "Downloading Jarvis's voice (about 340 MB, once)"; SETUP_VOICE=1
 fi
 if [ "$SETUP_VOICE" = 1 ]; then run "$KIT_SRC/bin/jarvis-kit" setup-voice || warn "the voice didn't download: run jarvis-kit setup-voice later"; fi
+# A Mac: speech to text runs on the Mac itself (whisper.cpp); its model is downloaded once, like the voice
+if [ "$MAC" = 1 ] && [ "$INTERACTIVE" = 1 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$UPDATING" = 0 ] && has_module core \
+   && ! command -v superwhisper >/dev/null 2>&1 && ! compgen -G "$HOME/.local/share/jarvis/whisper/ggml-*.bin" >/dev/null; then
+  info "Downloading the speech-to-text model (about 150 MB, once)"
+  run "$KIT_SRC/bin/jarvis-kit" setup-stt || warn "the model didn't download: run jarvis-kit setup-stt later"
+fi
 # The desktop apps (Jarvis Chat, the Alt+Tab switcher, swipes) are built from source: offered once, on a first interactive install
 if [ "$BUILD_APPS" = 0 ] && [ "$INTERACTIVE" = 1 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$UPDATING" = 0 ] && has_module desktop \
    && ! command -v jarvis-chat >/dev/null 2>&1; then
   say_ ""
   yesno "Build the desktop apps now: Jarvis Chat (a normal chat window, no terminal), Alt+Tab with previews, touchpad swipes? Asks your password" y && BUILD_APPS=1
+fi
+if [ "$MAC" = 1 ]; then   # Jarvis Chat is the one desktop app on a Mac (Qt; built with Homebrew's Qt into /Applications)
+  if [ "$BUILD_APPS" = 0 ] && [ "$INTERACTIVE" = 1 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$UPDATING" = 0 ] \
+     && [ ! -d "/Applications/Jarvis Chat.app" ] && [ ! -d "$HOME/Applications/Jarvis Chat.app" ]; then
+    say_ ""
+    yesno "Build Jarvis Chat now (the chat window with Today, Work, Agents; installs Homebrew's Qt, takes a few minutes)?" y && BUILD_APPS=1
+  fi
+  [ "$BUILD_APPS" = 1 ] && { run "$KIT_SRC/bin/jarvis-kit" apps || warn "Jarvis Chat didn't build. Try again later with: jarvis-kit apps"; }
 fi
 if [ "$BUILD_APPS" = 1 ] && has_module desktop; then
   if [ "$DRY" != 1 ] && command -v omarchy-pkg-add >/dev/null; then   # what they're built with
@@ -555,10 +641,17 @@ elif [ "$DRY" != 1 ]; then
   fi
   say_ ""
   say_ "  ${c_bold}Next${c_off}"
-  if [ ! -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] && has_module core; then say_ "    - Give Jarvis a voice: jarvis-kit setup-voice"; fi
-  if command -v jarvis-chat >/dev/null 2>&1; then say_ "    - Open Jarvis: tap SUPER, type Jarvis Chat, press Enter (or run: jarvis)"
+  if [ "$MAC" = 1 ]; then
+    [ -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] || say_ "    - Jarvis speaks with the Mac's voice for now. Its own voice (340 MB): jarvis-kit setup-voice"
+    compgen -G "$HOME/.local/share/jarvis/whisper/ggml-*.bin" >/dev/null || command -v superwhisper >/dev/null 2>&1 || say_ "    - So it can hear you (150 MB): jarvis-kit setup-stt"
+  elif [ ! -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] && has_module core; then say_ "    - Give Jarvis a voice: jarvis-kit setup-voice"; fi
+  if [ "$MAC" = 1 ]; then
+    say_ "    - Open Hammerspoon once and allow Accessibility, Screen Recording and Microphone when macOS asks (jarvis doctor checks them)"
+    say_ "    - Open Jarvis: run jarvis   (Jarvis Chat if it's built, else a chat in this terminal), or click the Jarvis icon in the menu bar"
+    say_ "    - Quick commands: hold CTRL+OPTION+V and speak, or CTRL+OPTION+J to type. What needs you: CTRL+OPTION+N"
+  elif command -v jarvis-chat >/dev/null 2>&1; then say_ "    - Open Jarvis: tap SUPER, type Jarvis Chat, press Enter (or run: jarvis)"
   else say_ "    - Open Jarvis: run jarvis   (a chat in this terminal; the Jarvis Chat window comes with ./install.sh --build-apps)"; fi
-  has_module core && say_ "    - Quick commands: hold SUPER+ALT+V and speak, or SUPER+ALT+J to type"
+  [ "$MAC" != 1 ] && has_module core && say_ "    - Quick commands: hold SUPER+ALT+V and speak, or SUPER+ALT+J to type"
   say_ "    - What to say on day one: jarvis tips   (opens docs/FIRST-10-MINUTES.md)"
   say_ "    - Anything wrong later: jarvis doctor"
 fi

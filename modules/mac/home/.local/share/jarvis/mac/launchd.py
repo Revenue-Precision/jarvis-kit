@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""Jarvis on macOS: the kit's systemd user units, run by launchd.
+
+The kit keeps one source of truth for what runs when: the unit files in ~/.config/systemd/user. On a Mac this module
+turns them into LaunchAgents, and the `systemctl` and `systemd-run` stand-ins next to it (shims/) call it, so
+`systemctl --user enable --now jarvis-night.timer` means the same thing on both systems.
+
+One LaunchAgent per unit base name: jarvis-trust.service + .timer + .path become com.jarvis.jarvis-trust, with the
+triggers of whichever of them are enabled.
+
+  launchd.py plist <unit>...        print the plist for a unit's base name (what enable would install)
+  launchd.py calendar "<OnCalendar>" print the StartCalendarInterval entries for one expression (tests)
+"""
+import json, os, plistlib, re, shlex, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path.home()
+UNITS = HOME / ".config/systemd/user"
+STATE = HOME / ".local/state/jarvis/mac"
+ENABLED = STATE / "units-enabled"            # one unit name per line
+AGENTS = HOME / "Library/LaunchAgents"       # enabled units: loaded at every login
+TRANSIENT = STATE / "launchd"                # started but not enabled: this login only
+RUN = STATE / "run"                          # <unit>.pid for systemd-run stand-ins
+LOGS = HOME / ".local/state/jarvis/logs"
+PREFIX = "com.jarvis."
+DAYS = {"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6}
+
+
+class Unsupported(ValueError):
+    pass
+
+
+def base_of(unit):
+    return re.sub(r"\.(service|timer|path)$", "", unit)
+
+
+def label_of(unit):
+    return PREFIX + base_of(unit)
+
+
+def parse_unit(path):
+    """{section: {key: [values]}} of a unit file (repeated keys keep every value)."""
+    out, sec = {}, None
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        line = line.strip()
+        if not line or line[0] in "#;":
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            sec = line[1:-1]; out.setdefault(sec, {}); continue
+        if sec and "=" in line:
+            k, v = line.split("=", 1)
+            out[sec].setdefault(k.strip(), []).append(v.strip())
+    return out
+
+
+def seconds(s):
+    """systemd time span → seconds ("30s", "10min", "2h", "1h 30min", "600")."""
+    s = s.strip()
+    if re.fullmatch(r"\d+", s):
+        return int(s)
+    mult = {"us": 0, "ms": 0, "s": 1, "sec": 1, "second": 1, "seconds": 1, "m": 60, "min": 60, "minute": 60,
+            "minutes": 60, "h": 3600, "hr": 3600, "hour": 3600, "hours": 3600, "d": 86400, "day": 86400, "days": 86400}
+    total = 0
+    for n, u in re.findall(r"(\d+)\s*([a-z]+)", s.lower()):
+        if u not in mult:
+            raise Unsupported(f"time span: {s}")
+        total += int(n) * mult[u]
+    return total
+
+
+def _field(spec, lo, hi):
+    """One calendar field ("*", "5", "9,14", "7..19", "0/5", "*/15") → None for any value, else a sorted list."""
+    if spec == "*":
+        return None
+    vals = set()
+    for part in spec.split(","):
+        step = 1
+        if "/" in part:
+            part, st = part.split("/", 1); step = int(st)
+            start, end = (lo, hi) if part == "*" else (int(part.split("..")[0]), int(part.split("..")[1]) if ".." in part else hi)
+        elif ".." in part:
+            a, b = part.split(".."); start, end = int(a), int(b)
+        else:
+            start = end = int(part)
+        if not (lo <= start <= hi and lo <= end <= hi and step > 0):
+            raise Unsupported(f"calendar field: {spec}")
+        vals.update(range(start, end + 1, step))
+    return sorted(vals)
+
+
+def _weekdays(spec):
+    out = set()
+    for part in spec.split(","):
+        if ".." in part:
+            a, b = (DAYS[x[:3].lower()] for x in part.split(".."))
+            d = a
+            while True:
+                out.add(d)
+                if d == b: break
+                d = (d + 1) % 7
+        else:
+            out.add(DAYS[part[:3].lower()])
+    return sorted(out)
+
+
+def calendar(expr):
+    """An OnCalendar expression → a list of StartCalendarInterval dicts.
+
+    Handles what the kit's timers use: an optional weekday list or range, an optional *-*-* date, and a time whose
+    hour and minute may be a value, a list, a range, a step or *. A timezone suffix is dropped: launchd runs in the
+    Mac's own timezone."""
+    e = expr.strip()
+    low = e.lower()
+    simple = {"hourly": "*:00", "daily": "00:00", "midnight": "00:00", "weekly": "Mon 00:00"}
+    if low in simple:
+        e = simple[low]
+    toks = e.split()
+    if toks and re.fullmatch(r"[A-Za-z]+/[A-Za-z_]+|UTC", toks[-1]):   # Europe/Lisbon, UTC
+        toks.pop()
+    wd = None
+    if toks and re.fullmatch(r"[A-Za-z]{3,}((\.\.|,)[A-Za-z]{3,})*", toks[0]):
+        wd = _weekdays(toks.pop(0))
+    month = day = None
+    if toks and "-" in toks[0]:
+        parts = toks.pop(0).split("-")
+        if len(parts) != 3 or parts[0] != "*":
+            raise Unsupported(f"calendar date: {expr}")
+        month, day = _field(parts[1], 1, 12), _field(parts[2], 1, 31)
+    tm = toks.pop(0) if toks else "00:00"
+    if toks:
+        raise Unsupported(f"calendar: {expr}")
+    hm = tm.split(":")
+    if len(hm) not in (2, 3):
+        raise Unsupported(f"calendar time: {expr}")
+    hours, minutes = _field(hm[0], 0, 23), _field(hm[1], 0, 59)
+    out = [{}]
+    for key, vals in (("Month", month), ("Day", day), ("Weekday", wd), ("Hour", hours), ("Minute", minutes)):
+        if vals is None:
+            continue
+        out = [dict(d, **{key: v}) for d in out for v in vals]
+    if len(out) > 400:
+        raise Unsupported(f"calendar expands to {len(out)} entries: {expr}")
+    return out
+
+
+def kit_path():
+    """The PATH LaunchAgents run with: the same one env.sh gives the kit's scripts."""
+    env = HOME / ".local/share/jarvis/mac/env.sh"
+    try:
+        p = subprocess.run(["/bin/bash", "-c", f'unset JARVIS_MAC_ENV; . "{env}"; printf %s "$PATH"'],
+                           capture_output=True, text=True, timeout=10,
+                           env={"HOME": str(HOME), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                                **({"JARVIS_OS_OVERRIDE": os.environ["JARVIS_OS_OVERRIDE"]} if "JARVIS_OS_OVERRIDE" in os.environ else {})}).stdout
+    except Exception:
+        p = ""
+    return p or f"{HOME}/.local/share/jarvis/mac/shims:{HOME}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+
+def expand(s):
+    return s.replace("%h", str(HOME)).replace("%%", "%")
+
+
+def read_enabled():
+    try:
+        return [l.strip() for l in ENABLED.read_text().splitlines() if l.strip()]
+    except OSError:
+        return []
+
+
+def write_enabled(names):
+    STATE.mkdir(parents=True, exist_ok=True)
+    tmp = ENABLED.with_suffix(".tmp")
+    tmp.write_text("".join(n + "\n" for n in sorted(set(names))))
+    tmp.replace(ENABLED)
+
+
+def build(base, triggers=None, path=None):
+    """The LaunchAgent dict for a base name.
+
+    triggers: which of "<base>.service", "<base>.timer", "<base>.path" count as enabled (default: the enabled list).
+    A long-running service (Restart=...) is kept alive; a oneshot runs when one of its triggers fires."""
+    if triggers is None:
+        triggers = [u for u in read_enabled() if base_of(u) == base]
+    svc = parse_unit(UNITS / f"{base}.service")
+    if not svc.get("Service", {}).get("ExecStart"):
+        raise Unsupported(f"{base}.service has no ExecStart (is the unit installed?)")
+    S = svc["Service"]
+    argv = shlex.split(expand(S["ExecStart"][-1].lstrip("-@+!")))
+    env = {"PATH": path or kit_path(), "HOME": str(HOME)}
+    for e in S.get("Environment", []):
+        for kv in shlex.split(expand(e)):
+            if "=" in kv:
+                k, v = kv.split("=", 1); env[k] = v
+    d = {"Label": PREFIX + base, "ProgramArguments": argv, "EnvironmentVariables": env,
+         "WorkingDirectory": str(HOME), "ProcessType": "Background", "LimitLoadToSessionType": "Aqua",
+         "AbandonProcessGroup": True,   # a job may leave things running (the voice, an app it opened)
+         "StandardOutPath": str(LOGS / f"{base}.log"), "StandardErrorPath": str(LOGS / f"{base}.log")}
+    if S.get("Nice"):
+        d["Nice"] = int(S["Nice"][-1])
+    restart = (S.get("Restart") or ["no"])[-1]
+    long_running = restart in ("always", "on-failure", "on-abnormal", "on-abort")
+    if f"{base}.service" in triggers or not any(t.endswith((".timer", ".path")) for t in triggers):
+        if long_running:
+            d["KeepAlive"] = True if restart == "always" else {"SuccessfulExit": False}
+            d["RunAtLoad"] = True
+            d["ThrottleInterval"] = max(10, seconds((S.get("RestartSec") or ["10"])[-1]))
+        elif f"{base}.service" in triggers and svc.get("Install", {}).get("WantedBy"):
+            d["RunAtLoad"] = True
+    if f"{base}.timer" in triggers:
+        T = parse_unit(UNITS / f"{base}.timer").get("Timer", {})
+        cal = []
+        for expr in T.get("OnCalendar", []):
+            cal += calendar(expr)
+        if cal:
+            d["StartCalendarInterval"] = cal[0] if len(cal) == 1 else cal
+        every = T.get("OnUnitActiveSec") or T.get("OnUnitInactiveSec")
+        if every:
+            d["StartInterval"] = max(10, seconds(every[-1]))
+        if T.get("OnBootSec") or T.get("OnStartupSec") or T.get("OnActiveSec"):
+            d["RunAtLoad"] = True
+        if not cal and not every and "RunAtLoad" not in d:
+            raise Unsupported(f"{base}.timer has no schedule this Mac version understands")
+    if f"{base}.path" in triggers:
+        P = parse_unit(UNITS / f"{base}.path").get("Path", {})
+        watch = [expand(p) for k in ("PathChanged", "PathModified", "PathExists", "DirectoryNotEmpty") for p in P.get(k, [])]
+        if watch:
+            d["WatchPaths"] = watch
+            d["ThrottleInterval"] = max(d.get("ThrottleInterval", 0), 10)
+    return d
+
+
+def plist_bytes(d):
+    return plistlib.dumps(d, sort_keys=True)
+
+
+# ---------------------------------------------------------------------------------------------- launchctl
+def domain():
+    return f"gui/{os.getuid()}"
+
+
+def launchctl(*args, check=False):
+    try:
+        return subprocess.run(["launchctl", *args], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        if check:
+            raise
+        return subprocess.CompletedProcess(args, 127, "", str(e))
+
+
+def loaded(base):
+    return launchctl("print", f"{domain()}/{PREFIX}{base}").returncode == 0
+
+
+def running(base):
+    r = launchctl("print", f"{domain()}/{PREFIX}{base}")
+    return r.returncode == 0 and re.search(r"^\s*state = running", r.stdout, re.M) is not None
+
+
+def unload(base):
+    if loaded(base):
+        launchctl("bootout", f"{domain()}/{PREFIX}{base}")
+        for _ in range(20):   # bootout returns before the job is gone
+            if not loaded(base): break
+            time.sleep(0.1)
+
+
+def install(base, now=True):
+    """(Re)write the LaunchAgent for a base name from the enabled list and load it. Returns the plist path, or None
+    when nothing of this base is enabled (the agent is removed)."""
+    enabled = [u for u in read_enabled() if base_of(u) == base]
+    dst = AGENTS / f"{PREFIX}{base}.plist"
+    if not enabled:
+        unload(base); dst.unlink(missing_ok=True); return None
+    data = plist_bytes(build(base, enabled))
+    AGENTS.mkdir(parents=True, exist_ok=True); LOGS.mkdir(parents=True, exist_ok=True)
+    changed = not dst.exists() or dst.read_bytes() != data
+    if changed:
+        tmp = dst.with_suffix(".tmp"); tmp.write_bytes(data); tmp.replace(dst)
+    (TRANSIENT / dst.name).unlink(missing_ok=True)
+    if now:
+        if changed:
+            unload(base)
+        if not loaded(base):
+            launchctl("bootstrap", domain(), str(dst))
+    return dst
+
+
+def start(base):
+    """systemctl start: run it now. A unit that isn't enabled is loaded for this login only."""
+    if not loaded(base):
+        dst = AGENTS / f"{PREFIX}{base}.plist"
+        if not dst.exists():
+            d = build(base, [f"{base}.service"])
+            TRANSIENT.mkdir(parents=True, exist_ok=True); LOGS.mkdir(parents=True, exist_ok=True)
+            dst = TRANSIENT / f"{PREFIX}{base}.plist"; dst.write_bytes(plist_bytes(d))
+        launchctl("bootstrap", domain(), str(dst))
+        if running(base):
+            return True
+    return launchctl("kickstart", f"{domain()}/{PREFIX}{base}").returncode == 0
+
+
+def stop(base):
+    """systemctl stop: stop it now (an enabled unit comes back at the next login, as on Linux)."""
+    unload(base)
+    (TRANSIENT / f"{PREFIX}{base}.plist").unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------------------------------------- transient units
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0); return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def transient(unit=None):
+    """{unit: pid} of live systemd-run stand-ins (stale pid files are cleared)."""
+    out = {}
+    if not RUN.is_dir():
+        return out
+    for f in RUN.glob("*.pid"):
+        try:
+            pid = int(f.read_text().strip())
+        except (OSError, ValueError):
+            pid = 0
+        if pid and pid_alive(pid):
+            out[f.stem] = pid
+        else:
+            f.unlink(missing_ok=True)
+    if unit is not None:
+        return {k: v for k, v in out.items() if k in (unit, base_of(unit))}
+    return out
+
+
+def main(a):
+    if a[:1] == ["plist"] and len(a) > 1:
+        sys.stdout.buffer.write(plist_bytes(build(base_of(a[1]), a[1:])))
+    elif a[:1] == ["calendar"] and len(a) == 2:
+        print(json.dumps(calendar(a[1])))
+    else:
+        print(__doc__); return 2
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Unsupported as e:
+        sys.exit(f"launchd.py: {e}")

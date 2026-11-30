@@ -208,6 +208,8 @@ if pct >= DISK_PCT:
 
 # ---------- leftover worktrees (jobs never create them any more: they fill the disk) ----------
 def in_use(p):
+    if not os.path.isdir("/proc"):   # no /proc (a Mac): can't tell who is in there, so leave it alone
+        return True
     for pid in os.listdir("/proc"):
         if pid.isdigit():
             try:

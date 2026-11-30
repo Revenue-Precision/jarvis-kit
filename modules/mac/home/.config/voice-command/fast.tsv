@@ -1,0 +1,22 @@
+# Instant voice commands — no Claude call. regex (lowercase, matched anywhere) <TAB> command <TAB> spoken reply
+(open|launch|start) spotify	open -a Spotify	Spotify's up.
+(^|[a-z] )(pause|pulls|paws|pours) (the )?(music|song|spotify)$|^pause$	jarvis-mac media playpause	Paused.
+(play|resume) (the )?(music|spotify)$|^resume$	jarvis-mac media playpause	Playing.
+(next|skip) (song|track)|^skip( it| this)?$|^next$	jarvis-mac media next	Skipped.
+(previous|last) (song|track)|go back a song	jarvis-mac media previous	Going back.
+(open|check) (my )?(email|emails|gmail|inbox)	open "https://mail.google.com/"	Inbox is up.
+lock (the )?(computer|laptop|screen|mac)|^lock$	jarvis-mac lock	Locking.
+gestures? off|stop (the )?gestures|disable gestures	touch ~/.config/jarvis/gestures-paused	Gestures off; camera released.
+gestures? on|start (the )?gestures|enable gestures	rm -f ~/.config/jarvis/gestures-paused	Gestures on.
+(stop|end|cancel|finish) (the )?focus|i.?m done focusing|unfocus	jarvis-focus stop	Focus over; everything's back.
+where was i|what was i (doing|working on)|catch me up|where did i leave off	jarvis-whereami	One sec.
+what needs me|what needs my attention|anything (need|waiting for|waiting on) me|what.?s waiting	jarvis-mac tray; flock ~/.config/say/.lock say "$(jarvis-needs say)"	
+jarvis theme on|theme mode on|turn on (the )?jarvis theme	jarvis-theme on	Theme mode on.
+jarvis theme off|theme mode off|turn off (the )?jarvis theme|island mode	jarvis-theme off	Back to the island.
+(open|show|see) (me )?(my |the |today.?s )?(morning )?brief	jarvis-brief today	Here it is.
+(open|show|see) (me )?(my |the |today.?s )?(day wrap|end of day|eod)	jarvis-brief eod	Here it is.
+(read|tell|give) (me )?(out )?(my |the |today.?s )?(morning )?(brief|briefing)( out)?	jarvis-brief say today	
+(read|tell|give) (me )?(out )?(my |the |today.?s )?(day wrap|end of day|eod)	jarvis-brief say eod	
+^(please |can you )?(spotify|music)( please)?$|(put|stick) (some )?(music|spotify) on|^play (some )?music$	pgrep -x Spotify >/dev/null && jarvis-mac media playpause || open -a Spotify	Music on.
+(dark|light) mode|toggle dark mode	jarvis-mac dark toggle	Done.
+^(mute|unmute) (the )?(sound|volume|speakers?)$	jarvis-mac volume mute	Sound off.

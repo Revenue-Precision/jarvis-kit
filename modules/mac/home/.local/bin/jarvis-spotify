@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# jarvis-spotify — play exactly what was asked on Spotify (no API key needed; drives the Mac app with AppleScript).
+#   jarvis-spotify play <open.spotify.com URL | spotify:… URI>   play a track/album/playlist/artist
+#   jarvis-spotify find "Mr Brightside The Killers" [track|album|artist|playlist]   find + play (web search, no API)
+#   jarvis-spotify liked              play Liked Songs
+#   jarvis-spotify search "query"     open the search page in the app (fallback)
+#   jarvis-spotify now                what's playing
+set -u
+sp() { osascript -e "tell application \"Spotify\" to $1" 2>/dev/null; }
+ensure() {
+  pgrep -x Spotify >/dev/null 2>&1 && return
+  open -ga Spotify 2>/dev/null || { echo "Spotify isn't installed"; exit 1; }
+  for _ in $(seq 30); do sleep 0.5; pgrep -x Spotify >/dev/null 2>&1 && { sleep 2; return; }; done
+}
+to_uri() { # https://open.spotify.com/intl-xx/track/ID?si=… → spotify:track:ID
+  local u="${1%%\?*}"; u=$(sed -E 's#https?://open\.spotify\.com/(intl-[a-z-]+/)?##' <<<"$u")
+  [[ "$u" == spotify:* ]] && echo "$u" || echo "spotify:${u//\//:}"
+}
+case "${1:-}" in
+  play)   ensure; sp "play track \"$(to_uri "$2")\""; sleep 1; "$0" now ;;
+  find)   kind="${3:-track}"
+          url=$(cd ~ && timeout 60 ~/.local/bin/jarvis-claude spotify -p "Use WebSearch to find the open.spotify.com/$kind/ link for: $2. Output ONLY the single best URL, nothing else." \
+                --model claude-haiku-5-5 --tools WebSearch --allowedTools WebSearch < /dev/null 2>/dev/null \
+                | grep -oE 'https://open\.spotify\.com/(intl-[a-z-]+/)?(track|album|artist|playlist)/[A-Za-z0-9]{22}' | head -1)
+          if [[ -n "$url" ]]; then "$0" play "$url"; else "$0" search "$2"; echo "no link found; opened search"; fi ;;
+  liked)  ensure; sp 'play track "spotify:collection:tracks"'; sleep 1; "$0" now ;;
+  search) ensure; open "spotify:search:$(jq -rn --arg q "$2" '$q|@uri')" ;;
+  now)    pgrep -x Spotify >/dev/null 2>&1 && sp '(name of current track) & " — " & (artist of current track)' ;;
+  *)      sed -n '2,7p' "$0"; exit 1 ;;
+esac

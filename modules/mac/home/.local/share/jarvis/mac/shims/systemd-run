@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""systemd-run for macOS: start a command in the background, the way the kit uses it.
+
+  systemd-run --user [--quiet] [--collect] [--unit=NAME] [-p K=V] [-E VAR=value] COMMAND...   detached, returns at once
+  systemd-run --user --unit=NAME --on-active=25m COMMAND...                                    the same, after a delay
+  systemd-run --user --scope [--collect] [-q] COMMAND...                                       runs COMMAND in place
+A named job can be found and stopped with `systemctl --user list-units|stop NAME` (pid in ~/.local/state/jarvis/mac/run)."""
+import os, sys, time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import launchd as L
+
+a = sys.argv[1:]; unit = ""; delay = 0; scope = False; env = {}
+VALUE = ("--unit", "-u", "--on-active", "-p", "--property", "-E", "--setenv", "--description", "--working-directory", "--slice")
+while a and a[0].startswith("-"):
+    o = a.pop(0)
+    if o == "--": break
+    val = None
+    if "=" in o and o.startswith("--"):
+        o, val = o.split("=", 1)
+    elif o in VALUE:
+        val = a.pop(0) if a else ""
+    if o in ("--unit", "-u"): unit = val
+    elif o == "--on-active": delay = L.seconds(val)
+    elif o in ("-E", "--setenv"):
+        k, _, v = val.partition("="); env[k] = v
+    elif o == "--scope": scope = True
+if not a:
+    sys.exit(__doc__)
+os.environ.update(env)
+if scope:
+    try: os.setsid()
+    except OSError: pass
+    os.execvp(a[0], a)
+if os.fork():
+    os._exit(0)
+os.setsid()
+if os.fork():
+    os._exit(0)
+name = L.base_of(unit) if unit else ""
+L.LOGS.mkdir(parents=True, exist_ok=True)
+log = os.open(str(L.LOGS / f"run-{name or 'job'}.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+null = os.open(os.devnull, os.O_RDONLY)
+os.dup2(null, 0); os.dup2(log, 1); os.dup2(log, 2)
+for fd in range(3, 64):
+    try: os.close(fd)
+    except OSError: pass
+if name:
+    L.RUN.mkdir(parents=True, exist_ok=True)
+    (L.RUN / f"{name}.pid").write_text(str(os.getpid()))
+if delay:
+    time.sleep(delay)
+pid = os.fork()
+if pid == 0:
+    try: os.execvp(a[0], a)
+    except OSError as e:
+        print(f"systemd-run: {a[0]}: {e.strerror}", flush=True); os._exit(127)
+_, st = os.waitpid(pid, 0)
+if name:
+    (L.RUN / f"{name}.pid").unlink(missing_ok=True)
+os._exit(os.waitstatus_to_exitcode(st) if hasattr(os, "waitstatus_to_exitcode") else (st >> 8))

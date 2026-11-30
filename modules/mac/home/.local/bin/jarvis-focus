@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Focus mode.  "Jarvis, focus for an hour on the pricing page"
+#   jarvis-focus start [minutes=60] ["what you're working on"]
+#   jarvis-focus stop            end early (restores everything)
+#   jarvis-focus end             timer fired: ask "done, or another round?"
+#   jarvis-focus status
+# During focus: distracting apps are hidden, lo-fi in the background (only if nothing is already playing), the voice
+# and the task nudges quiet, and macOS's own Focus is switched on if you made the two Shortcuts (docs/MAC.md).
+# Distraction list: ~/.config/jarvis/focus-distractions (app names, one regex per line).
+set -u
+ST=~/.local/state/jarvis; mkdir -p "$ST"; S=$ST/focus.json; FLAG=$ST/focus
+DIST=~/.config/jarvis/focus-distractions; M=~/.local/bin/jarvis-mac
+[ -f "$DIST" ] || printf '%s\n' '# apps to hide during focus (regex on the app name, one per line)' 'Discord' 'Slack' 'Messages' 'WhatsApp' 'Telegram' 'Mail' > "$DIST"
+
+say_force() { [ -e ~/.config/say/muted ] || JARVIS_FORCE=1 flock ~/.config/say/.lock ~/.local/bin/say "$1"; }
+playing() {   # is Music or Spotify playing? (only asks apps that are open, so it never launches one)
+  local a
+  for a in Spotify Music; do
+    pgrep -x "$a" >/dev/null 2>&1 && [ "$(osascript -e "tell application \"$a\" to player state as string" 2>/dev/null)" = playing ] && return 0
+  done; return 1
+}
+restore() {
+  [ -f "$S" ] || return
+  jq -r '.parked[]? | .app' "$S" | while IFS= read -r a; do "$M" unhide "$a" >/dev/null 2>&1; done   # apps back in view
+  [ "$(jq -r .music "$S")" = started ] && ~/.local/bin/jarvis-yt stop >/dev/null 2>&1
+  [ "$(jq -r .dnd_before "$S")" = off ] && "$M" dnd off >/dev/null 2>&1
+  [ "$(jq -r .nudges_before "$S")" = on ] && rm -f ~/.config/jarvis/nudge-paused
+  systemctl --user stop jarvis-focus-end.timer >/dev/null 2>&1
+  rm -f "$FLAG"
+}
+
+case "${1:-status}" in
+start)
+  mins=${2:-60}; [[ "$mins" =~ ^[0-9]+$ ]] || mins=60; what="${3:-}"
+  [ -f "$S" ] && restore
+  dnd=$("$M" dnd status 2>/dev/null || echo off)
+  nudges=on; [ -e ~/.config/jarvis/nudge-paused ] && nudges=off
+  # hide the distractions, remembering which were in view
+  parked=$("$M" apps --json 2>/dev/null | jq -c --rawfile pat "$DIST" '
+    ($pat | split("\n") | map(select(length>0 and (startswith("#")|not))) | join("|")) as $re
+    | [.[] | select($re != "" and (.name | test($re; "i")) and (.hidden | not)) | {app: .name}]' 2>/dev/null)
+  parked=${parked:-[]}
+  jq -r '.[].app' <<<"$parked" | while IFS= read -r a; do "$M" hide "$a" >/dev/null 2>&1; done
+  music=none
+  if ! playing; then ~/.local/bin/jarvis-yt bg "lofi hip hop beats to focus" >/dev/null 2>&1 && music=started; fi
+  "$M" dnd on >/dev/null 2>&1
+  touch ~/.config/jarvis/nudge-paused
+  until=$(( $(date +%s) + mins*60 ))
+  jq -n --argjson until "$until" --argjson mins "$mins" --arg what "$what" --argjson parked "$parked" \
+    --arg music "$music" --arg dnd "$dnd" --arg nudges "$nudges" \
+    '{until:$until, mins:$mins, what:$what, parked:$parked, music:$music, dnd_before:$dnd, nudges_before:$nudges}' > "$S"
+  echo "$until" > "$FLAG"
+  systemctl --user stop jarvis-focus-end.timer >/dev/null 2>&1
+  systemd-run --user --quiet --unit=jarvis-focus-end --on-active="${mins}m" "$HOME/.local/bin/jarvis-focus" end
+  n=$(jq length <<<"$parked")
+  ~/.local/bin/jarvis-log focus "$mins"
+  echo "Focus on${what:+: $what}. ${mins} minutes, ${n} distraction(s) hidden, Jarvis quiet."
+  ;;
+end)
+  [ -f "$S" ] || exit 0
+  what=$(jq -r .what "$S"); mins=$(jq -r .mins "$S")
+  restore
+  say_force "Time's up${what:+ on $what}. Done, or another round?"
+  a=$(notify-send -a Jarvis -u critical -t 0 -A done="Done ✓" -A again="Another ${mins} min" "🎯 Focus over" "${what:-Focus session} — how did it go?")
+  if [ "$a" = again ]; then exec "$0" start "$mins" "$what"
+  elif [ "$a" = done ] && [ -n "$what" ]; then ~/.local/bin/jtask done "$what" >/dev/null 2>&1; fi
+  rm -f "$S" ;;
+stop)
+  [ -f "$S" ] || { echo "Not in focus mode."; exit 0; }
+  restore; rm -f "$S"; echo "Focus ended early; everything's back." ;;
+status)
+  [ -f "$S" ] || { echo "Not in focus mode."; exit 0; }
+  left=$(( ($(jq -r .until "$S") - $(date +%s)) / 60 )); w=$(jq -r .what "$S")
+  echo "Focusing${w:+ on $w}, ${left} min left." ;;
+esac

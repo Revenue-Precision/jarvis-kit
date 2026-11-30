@@ -1,0 +1,10 @@
+#!/bin/bash
+# pw-record for macOS (sox): pw-record --rate R --channels C [--format s16] FILE|-   ("-" = raw 16-bit to stdout)
+rate=16000; ch=1; out=""
+while [ $# -gt 0 ]; do case $1 in
+  --rate) rate=$2; shift 2 ;; --channels) ch=$2; shift 2 ;; --format) shift 2 ;; --rate=*) rate=${1#*=}; shift ;;
+  --channels=*) ch=${1#*=}; shift ;; --*) shift ;; *) out=$1; shift ;; esac; done
+[ -n "$out" ] || { echo "pw-record: no output file" >&2; exit 2; }
+command -v sox >/dev/null || { echo "pw-record: sox is missing (brew install sox)" >&2; exit 127; }
+if [ "$out" = - ]; then exec sox -q -d -r "$rate" -c "$ch" -b 16 -e signed-integer -t raw -
+else exec sox -q -d -r "$rate" -c "$ch" -b 16 "$out"; fi

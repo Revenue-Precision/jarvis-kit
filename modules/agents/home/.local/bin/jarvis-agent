@@ -103,6 +103,16 @@ open)
   n=${2:?name}; [ "$n" = jarvis ] && exec ~/.local/bin/jarvis-session
   repo=$(get "$n" repo); sess=$(get "$n" session); repo=${repo/#\~/$HOME}
   [ -n "$repo" ] || { ~/.local/bin/jarvis-notify --level warn "No agent called $n"; exit 1; }
+  if [ "$HEADLESS" != 1 ] && [ -x ~/.local/bin/jarvis-term ]; then   # a Mac: focus its terminal, or resume it in a new one
+    if [ -n "$sess" ] && ~/.local/bin/jarvis-sessions --json 2>/dev/null | jq -e --arg id "$sess" 'any(.[]; .id == $id and .live)' >/dev/null 2>&1; then
+      exec ~/.local/bin/jarvis-sessions open "$sess"
+    fi
+    resume=(); [ -n "$sess" ] && resume=(--resume "$sess")
+    t=$(get "$n" title); r=${repo%/}; r=${r##*/}; name="${t:-$n} · $r"
+    [ "$(echo "${t:-$n}" | tr 'A-Z ' 'a-z-')" = "$r" ] && name="${t:-$n}"
+    [ -x ~/.local/bin/jarvis-trust ] && ~/.local/bin/jarvis-trust -q "$repo" 2>/dev/null
+    exec ~/.local/bin/jarvis-term run "$name" "$repo" env -u CLAUDE_CONFIG_DIR -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID -u CLAUDE_CODE_CHILD_NOTES_DIR -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN -u CLAUDE_CODE_SESSION_ATTENDED -u CLAUDE_CODE_ENTRYPOINT claude "${resume[@]}" -n "$name" --permission-mode auto
+  fi
   if [ "$HEADLESS" = 1 ] || ! command -v hyprctl >/dev/null; then   # no desktop: say how to attach instead
     [ -x ~/.local/bin/jarvis-trust ] && ~/.local/bin/jarvis-trust -q "$repo" 2>/dev/null
     echo "No desktop here. To talk to the $n agent: cd $repo && claude${sess:+ --resume $sess}   (run it inside tmux)"; exit 0
@@ -120,7 +130,7 @@ open)
 seed)
   n=${2:?name}; title=$(get "$n" title); product=$(get "$n" product); repo=$(get "$n" repo); repo=${repo/#\~/$HOME}
   [ -z "$(get "$n" session)" ] || { echo "$n already has a session"; exit 0; }
-  A=$AGROOT/$n; mkdir -p "$A"; id=$(cat /proc/sys/kernel/random/uuid)
+  A=$AGROOT/$n; mkdir -p "$A"; id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-Z' 'a-z')
   [ -f "$A/notes.md" ] || printf '# %s agent notes\nDurable knowledge about %s: where things live, gotchas, useful queries, decisions. Keep it short and organised.\n' "$title" "$product" > "$A/notes.md"
   P=$A/seed-prompt.txt
   {

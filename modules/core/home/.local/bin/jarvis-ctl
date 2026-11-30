@@ -16,6 +16,7 @@ SAVED=$ST/saver-stopped-gestures  # exists = saver is the one that stopped gestu
 
 # On battery = there is a battery and no mains adapter is online (adapter names differ: AC, ACAD, ADP1, ...).
 on_battery() {
+  if command -v pmset >/dev/null 2>&1; then pmset -g batt 2>/dev/null | grep -q "Battery Power"; return; fi   # a Mac
   local p; ls -d /sys/class/power_supply/BAT* >/dev/null 2>&1 || return 1
   for p in /sys/class/power_supply/*; do
     [ "$(cat "$p/type" 2>/dev/null)" = Mains ] && [ "$(cat "$p/online" 2>/dev/null)" = 1 ] && return 1
@@ -23,6 +24,7 @@ on_battery() {
 }
 active() { systemctl --user is-active --quiet "$1"; }
 b() { "$@" && echo true || echo false; }
+speaking() { pgrep -f "^$HOME/.local/share/kokoro/venv/bin/python" >/dev/null; }
 
 case "${1:-status}" in
 pause)
@@ -58,7 +60,7 @@ status)
     --argjson theme "$(b test "$(cat $C/hud-mode 2>/dev/null)" = theme)" \
     --arg motion "$(cat $C/hud-motion 2>/dev/null || echo auto)" \
     --argjson nudges "$(b test ! -e $C/nudge-paused)" \
-    --argjson speaking "$(b pgrep --quiet -f "^$HOME/.local/share/kokoro/venv/bin/python")" \
+    --argjson speaking "$(b speaking)" \
     --arg focus "$focus" --argjson agents "${agents:-0}" \
     '{voice:$voice, wake:$wake, gestures:$gestures, saver:$saver, saverHolding:$saverHolding, onBattery:$onBattery,
       theme:$theme, motion:$motion, nudges:$nudges, speaking:$speaking, focus:$focus, agents:$agents}' ;;

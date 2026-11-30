@@ -1,0 +1,379 @@
+-- What `jarvis-mac <verb> ...` can do to this Mac. The command line sends {verb, args} as base64 JSON through the
+-- `hs` tool; cli() runs the verb and answers {"ok":true,"result":...} or {"ok":false,"error":"..."}.
+-- Add a verb by adding a function to A.verbs: its arguments are the words after the verb, its return value is printed.
+local J = require("jarvis")
+local U = J.util
+local A = { verbs = {} }
+local V = A.verbs
+
+local function fail(msg) error({ jarvis = msg }, 0) end
+
+-- ------------------------------------------------------------------------------------------------ windows and apps
+local function winInfo(w)
+  if not w then return nil end
+  local f = w:frame()
+  local app = w:application()
+  local scr = w:screen()
+  return {
+    id = w:id(), app = app and app:name() or "", bundle = app and app:bundleID() or "", pid = app and app:pid() or 0,
+    title = w:title() or "", x = math.floor(f.x), y = math.floor(f.y), w = math.floor(f.w), h = math.floor(f.h),
+    screen = scr and scr:name() or "", focused = (hs.window.focusedWindow() == w), minimized = w:isMinimized(),
+    fullscreen = w:isFullScreen(), standard = w:isStandard(),
+  }
+end
+
+-- findWindow("123" | "Safari" | "part of a title") → a window, front-most match first
+function A.findWindow(target)
+  if target == nil or target == "" or target == "front" then return hs.window.focusedWindow() end
+  local id = tonumber(target)
+  if id then
+    local w = hs.window.get(id); if w then return w end
+  end
+  local t = tostring(target):lower()
+  local wins = hs.window.orderedWindows()
+  for _, w in ipairs(wins) do
+    local app = w:application()
+    if app and (app:name() or ""):lower() == t then return w end
+  end
+  for _, w in ipairs(wins) do
+    local app = w:application()
+    if (w:title() or ""):lower():find(t, 1, true) or (app and (app:name() or ""):lower():find(t, 1, true)) then return w end
+  end
+  for _, w in ipairs(hs.window.allWindows()) do   -- minimised windows and other Spaces
+    local app = w:application()
+    if (w:title() or ""):lower():find(t, 1, true) or (app and (app:name() or ""):lower():find(t, 1, true)) then return w end
+  end
+  return nil
+end
+
+function A.findApp(name)
+  if not name or name == "" then return hs.application.frontmostApplication() end
+  return hs.application.get(name) or hs.application.find(name)
+end
+
+function V.ping() return "pong" end
+function V.version() return J.version end
+function V.errors() return U.list(J.errors) end
+
+function V.windows(all)
+  local out = U.list({})
+  local wins = (all == "--all") and hs.window.allWindows() or hs.window.orderedWindows()
+  for _, w in ipairs(wins) do
+    if all == "--all" or w:isStandard() then out[#out + 1] = winInfo(w) end
+  end
+  return out
+end
+
+function V.active()
+  local w = hs.window.focusedWindow()
+  if w then return winInfo(w) end
+  local app = hs.application.frontmostApplication()
+  return { id = 0, app = app and app:name() or "", bundle = app and app:bundleID() or "", title = "", pid = app and app:pid() or 0 }
+end
+
+function V.focus(target)
+  local w = A.findWindow(target)
+  if w then
+    if w:isMinimized() then w:unminimize() end
+    w:focus(); return winInfo(w)
+  end
+  if target and hs.application.launchOrFocus(target) then return "opened " .. target end
+  fail("no window or app matches '" .. tostring(target) .. "'")
+end
+
+local units = {
+  left = { 0, 0, 0.5, 1 }, right = { 0.5, 0, 0.5, 1 }, top = { 0, 0, 1, 0.5 }, bottom = { 0, 0.5, 1, 0.5 },
+  max = { 0, 0, 1, 1 }, maximize = { 0, 0, 1, 1 }, full = { 0, 0, 1, 1 },
+  ["left-third"] = { 0, 0, 1 / 3, 1 }, ["middle-third"] = { 1 / 3, 0, 1 / 3, 1 }, ["right-third"] = { 2 / 3, 0, 1 / 3, 1 },
+  ["left-two-thirds"] = { 0, 0, 2 / 3, 1 }, ["right-two-thirds"] = { 1 / 3, 0, 2 / 3, 1 },
+  ["top-left"] = { 0, 0, 0.5, 0.5 }, ["top-right"] = { 0.5, 0, 0.5, 0.5 },
+  ["bottom-left"] = { 0, 0.5, 0.5, 0.5 }, ["bottom-right"] = { 0.5, 0.5, 0.5, 0.5 },
+}
+-- tile <where> [window]: left right top bottom max center left-third ... (halves and thirds of the window's screen)
+function V.tile(where, target)
+  local w = A.findWindow(target); if not w then fail("no such window") end
+  where = (where or "max"):lower()
+  if where == "center" or where == "centre" then w:centerOnScreen(nil, true, 0); return winInfo(w) end
+  local u = units[where]; if not u then fail("tile: left, right, top, bottom, max, center, left-third, middle-third, right-third, top-left, ...") end
+  if w:isFullScreen() then w:setFullScreen(false) end
+  w:moveToUnit({ x = u[1], y = u[2], w = u[3], h = u[4] }, 0)
+  return winInfo(w)
+end
+
+function V.move(x, y, target)
+  local w = A.findWindow(target); if not w then fail("no such window") end
+  w:setTopLeft({ x = tonumber(x) or 0, y = tonumber(y) or 0 }); return winInfo(w)
+end
+
+function V.resize(wd, ht, target)
+  local w = A.findWindow(target); if not w then fail("no such window") end
+  w:setSize({ w = tonumber(wd) or 800, h = tonumber(ht) or 600 }); return winInfo(w)
+end
+
+function V.fullscreen(mode, target)
+  local w = A.findWindow(target); if not w then fail("no such window") end
+  if mode == "on" then w:setFullScreen(true) elseif mode == "off" then w:setFullScreen(false) else w:toggleFullScreen() end
+  return "ok"
+end
+
+function V.minimize(target) local w = A.findWindow(target); if not w then fail("no such window") end; w:minimize(); return "ok" end
+function V.close(target) local w = A.findWindow(target); if not w then fail("no such window") end; w:close(); return "ok" end
+
+-- screen next|prev [window]: move a window to the other display
+function V.screen(dir, target)
+  local w = A.findWindow(target); if not w then fail("no such window") end
+  local s = w:screen()
+  w:moveToScreen((dir == "prev" or dir == "previous") and s:previous() or s:next(), false, true, 0)
+  return winInfo(w)
+end
+
+function V.screens()
+  local out = U.list({})
+  for _, s in ipairs(hs.screen.allScreens()) do
+    local f = s:frame()
+    out[#out + 1] = { name = s:name() or "", x = f.x, y = f.y, w = f.w, h = f.h, main = (s == hs.screen.primaryScreen()) }
+  end
+  return out
+end
+
+function V.apps()
+  local out = U.list({})
+  for _, a in ipairs(hs.application.runningApplications()) do
+    if a:kind() == 1 then
+      out[#out + 1] = { name = a:name() or "", bundle = a:bundleID() or "", pid = a:pid(), hidden = a:isHidden(),
+        front = a:isFrontmost(), windows = #a:allWindows() }
+    end
+  end
+  return out
+end
+
+function V.launch(name)
+  if not name then fail("launch <App name or bundle id>") end
+  if name:find("^[%w%-]+%.[%w%-%.]+$") and hs.application.launchOrFocusByBundleID(name) then return "opened " .. name end
+  if hs.application.launchOrFocus(name) then return "opened " .. name end
+  fail("couldn't open '" .. name .. "' (is it installed? try the exact name in /Applications)")
+end
+
+function V.quit(name)
+  local a = A.findApp(name); if not a then fail("'" .. tostring(name) .. "' isn't running") end
+  a:kill(); return "quit " .. (a:name() or name)
+end
+
+function V.hide(name) local a = A.findApp(name); if not a then fail("not running") end; a:hide(); return "ok" end
+function V.unhide(name) local a = A.findApp(name); if not a then fail("not running") end; a:unhide(); return "ok" end
+function V.running(name) return A.findApp(name) ~= nil end
+
+-- menu "File > Export as PDF…" [app]: pick a menu item by its path, without touching the pointer
+function V.menu(path, appName)
+  local a = A.findApp(appName); if not a then fail("app not running") end
+  local parts = {}
+  for p in tostring(path or ""):gmatch("[^>]+") do parts[#parts + 1] = U.trim(p) end
+  if #parts == 0 then fail('menu "File > Save" [app]') end
+  if a:selectMenuItem(parts) then return "ok" end
+  if #parts == 1 and a:selectMenuItem(parts[1]) then return "ok" end
+  fail("no menu item '" .. path .. "' in " .. (a:name() or "the app") .. " (names must match exactly, including …)")
+end
+
+-- ------------------------------------------------------------------------------------------------ keys and pointer
+local modNames = { cmd = "cmd", command = "cmd", ["⌘"] = "cmd", ctrl = "ctrl", control = "ctrl", ["⌃"] = "ctrl",
+  alt = "alt", option = "alt", opt = "alt", ["⌥"] = "alt", shift = "shift", ["⇧"] = "shift", fn = "fn" }
+local keyNames = { enter = "return", esc = "escape", del = "delete", backspace = "delete", ["page-up"] = "pageup",
+  ["page-down"] = "pagedown", spacebar = "space" }
+-- key "cmd+shift+t" | "return" | "escape": press a key combination in the front app
+function V.key(combo)
+  if not combo then fail('key "cmd+shift+t"') end
+  local mods, key = {}, nil
+  for part in tostring(combo):gmatch("[^+]+") do
+    local p = U.trim(part):lower()
+    if modNames[p] then mods[#mods + 1] = modNames[p] else key = keyNames[p] or p end
+  end
+  if combo:sub(-1) == "+" then key = "=" end
+  if not key then fail("no key in '" .. combo .. "'") end
+  hs.eventtap.keyStroke(mods, key, 20000)
+  return "ok"
+end
+
+-- type "text": type it into whatever has the keyboard focus
+function V.type(...)
+  local text = table.concat({ ... }, " ")
+  hs.eventtap.keyStrokes(text)
+  return "ok"
+end
+
+-- click X Y [right|double]: a real click at screen coordinates. The pointer is put back afterwards.
+function V.click(x, y, how)
+  x, y = tonumber(x), tonumber(y); if not x or not y then fail("click X Y [right|double]") end
+  local back = hs.mouse.absolutePosition()
+  local p = { x = x, y = y }
+  if J.cursor then J.cursor.flash(x, y) end
+  if how == "right" then hs.eventtap.rightClick(p)
+  elseif how == "double" then hs.eventtap.leftClick(p); hs.eventtap.leftClick(p)
+  else hs.eventtap.leftClick(p) end
+  hs.mouse.absolutePosition(back)
+  return "ok"
+end
+
+function V.pointer()
+  local p = hs.mouse.absolutePosition(); return { x = math.floor(p.x), y = math.floor(p.y) }
+end
+
+-- ------------------------------------------------------------------------------------------------ screen, clipboard
+-- screenshot FILE [window|screen] [target]: the focused (or named) window, or the whole screen it is on
+function V.screenshot(file, what, target)
+  if not file then fail("screenshot FILE [window|screen] [window]") end
+  local img, title = nil, ""
+  if what ~= "screen" then
+    local w = A.findWindow(target)
+    if w then img = w:snapshot(); title = w:title() or "" end
+  end
+  if not img then
+    local w = hs.window.focusedWindow()
+    img = (w and w:screen() or hs.screen.mainScreen()):snapshot()
+  end
+  if not img then fail("couldn't capture the screen: allow Hammerspoon under Screen Recording in System Settings") end
+  if not img:saveToFile(file) then fail("couldn't write " .. file) end
+  return { file = file, title = title }
+end
+
+function V.clipboard(what, ...)
+  if what == "set" then hs.pasteboard.setContents(table.concat({ ... }, " ")); return "ok" end
+  return hs.pasteboard.getContents() or ""
+end
+
+-- ------------------------------------------------------------------------------------------------ system
+-- volume [N | +N | -N | mute | unmute]: read or set the output volume (0-100)
+function V.volume(v)
+  local d = hs.audiodevice.defaultOutputDevice(); if not d then fail("no output device") end
+  if v == "mute" then d:setMuted(true)
+  elseif v == "unmute" then d:setMuted(false)
+  elseif v then
+    local cur = d:volume() or 0
+    local s = tostring(v)
+    local n = tonumber(s) or fail("volume N, +N, -N, mute or unmute")
+    if s:sub(1, 1) == "+" or s:sub(1, 1) == "-" then n = cur + n end
+    d:setVolume(math.max(0, math.min(100, n)))
+  end
+  return { volume = math.floor((d:volume() or 0) + 0.5), muted = d:muted() or false }
+end
+
+function V.brightness(v)
+  if v then
+    local cur = hs.brightness.get() or 50
+    local s = tostring(v); local n = tonumber(s) or fail("brightness N, +N or -N")
+    if s:sub(1, 1) == "+" or s:sub(1, 1) == "-" then n = cur + n end
+    hs.brightness.set(math.floor(math.max(0, math.min(100, n))))
+  end
+  return hs.brightness.get()
+end
+
+local function applescript(src)
+  local ok, res, raw = hs.osascript.applescript(src)
+  if not ok then fail("AppleScript: " .. tostring(raw and raw.NSLocalizedDescription or res)) end
+  return res
+end
+A.applescript = applescript
+
+function V.dark(mode)
+  if mode == "on" or mode == "off" then
+    applescript('tell application "System Events" to tell appearance preferences to set dark mode to ' .. (mode == "on" and "true" or "false"))
+  elseif mode == "toggle" then
+    applescript('tell application "System Events" to tell appearance preferences to set dark mode to not dark mode')
+  end
+  return applescript('tell application "System Events" to tell appearance preferences to return dark mode')
+end
+
+-- dnd on|off|status: macOS has no switch for Focus that a program may flip, so this runs two Shortcuts you make once
+-- ("Jarvis Focus On" and "Jarvis Focus Off", each with the single action "Set Focus"). See docs/MAC.md.
+function V.dnd(mode)
+  local flag = J.state .. "dnd"
+  if mode == "on" or mode == "off" then
+    local name = (mode == "on") and "Jarvis Focus On" or "Jarvis Focus Off"
+    local task = hs.task.new("/usr/bin/shortcuts", nil, { "run", name })
+    if task then task:start() end
+    if mode == "on" then U.write(flag, "on") else os.remove(flag) end
+    return mode
+  end
+  return U.exists(flag) and "on" or "off"
+end
+
+function V.lock() hs.caffeinate.lockScreen(); return "ok" end
+function V.sleep() hs.timer.doAfter(0.5, function() hs.caffeinate.systemSleep() end); return "ok" end
+function V.locked() return U.exists(J.state .. "locked") end
+
+local mediaKeys = { playpause = "PLAY", play = "PLAY", pause = "PLAY", toggle = "PLAY", next = "NEXT",
+  previous = "PREVIOUS", prev = "PREVIOUS" }
+function V.media(what)
+  local k = mediaKeys[(what or "playpause"):lower()]; if not k then fail("media playpause|next|previous") end
+  hs.eventtap.event.newSystemKeyEvent(k, true):post()
+  hs.eventtap.event.newSystemKeyEvent(k, false):post()
+  return "ok"
+end
+
+function V.battery()
+  return { percent = math.floor(hs.battery.percentage() or 0), charging = hs.battery.isCharging() or false,
+    charged = hs.battery.isCharged() or false, source = hs.battery.powerSource() or "" }
+end
+
+function V.idle() return math.floor(hs.host.idleTime()) end
+
+-- permissions [ask]: what macOS lets Hammerspoon do; "ask" brings up the system prompts
+function V.permissions(ask)
+  local prompt = (ask == "ask")
+  local function state(fn)
+    if type(fn) ~= "function" then return true end   -- an older Hammerspoon can't tell: don't cry wolf
+    local ok, v = pcall(fn, prompt)
+    if not ok then return true end
+    return v == true
+  end
+  return { accessibility = state(hs.accessibilityState), screenRecording = state(hs.screenRecordingState),
+    microphone = state(hs.microphoneState), camera = state(hs.cameraState) }
+end
+
+-- ------------------------------------------------------------------------------------------------ Jarvis's own UI
+function V.notify(json)
+  local ok, p = pcall(hs.json.decode, json or "")
+  if not ok or type(p) ~= "table" then fail("notify <json>") end
+  if not J.notify then fail("notifications didn't load") end
+  return J.notify.send(p)
+end
+function V.alert(...) hs.alert.show(table.concat({ ... }, " "), 3); return "ok" end
+function V.prompt() if not J.prompt then fail("the prompt didn't load") end; J.prompt.toggle(); return "ok" end
+function V.tray(what) if not J.tray then fail("the tray didn't load") end
+  if what == "refresh" then J.tray.refresh() else J.tray.toggle() end; return "ok" end
+function V.hud(what) if not J.hud then fail("the HUD didn't load") end; J.hud.reload(what); return J.hud.mode end
+function V.reader(file, title) if not J.reader then fail("the reader didn't load") end; return J.reader.open(file, title) end
+function V.keys() return J.keys and J.keys.describe() or U.list({}) end
+function V.reload() hs.timer.doAfter(0.3, hs.reload); return "reloading" end
+
+function V.ui(...) if not J.ax then fail("ax didn't load") end; return J.ax.tree(...) end
+function V.press(...) if not J.ax then fail("ax didn't load") end; return J.ax.press(...) end
+function V.set(...) if not J.ax then fail("ax didn't load") end; return J.ax.set(...) end
+function V.read(...) if not J.ax then fail("ax didn't load") end; return J.ax.read(...) end
+
+function V.help()
+  local names = {}
+  for k in pairs(V) do names[#names + 1] = k end
+  table.sort(names); return table.concat(names, " ")
+end
+
+-- ------------------------------------------------------------------------------------------------ dispatcher
+function A.call(verb, args)
+  local fn = V[verb]
+  if not fn then return { ok = false, error = "unknown verb '" .. tostring(verb) .. "' (try: jarvis-mac help)" } end
+  local ok, res = pcall(fn, table.unpack(args or {}))
+  if ok then
+    if res == nil then res = U.null end
+    return { ok = true, result = res }
+  end
+  if type(res) == "table" and res.jarvis then return { ok = false, error = res.jarvis } end
+  return { ok = false, error = tostring(res) }
+end
+
+-- cli(base64 of {"verb":..., "args":[...]}) → a JSON string. This is the one function the `hs` tool calls.
+function A.cli(b64)
+  local ok, req = pcall(function() return hs.json.decode(hs.base64.decode(b64)) end)
+  if not ok or type(req) ~= "table" then return U.json({ ok = false, error = "bad request" }) end
+  return U.json(A.call(req.verb, req.args))
+end
+
+return A

@@ -3,7 +3,7 @@
 # (The first unlock of the day is the morning brief's job, so that one is skipped.)
 locked_at=""
 while :; do
-  if pgrep -x hyprlock >/dev/null; then
+  if ~/.local/bin/jarvis-locked; then
     [ -z "$locked_at" ] && locked_at=$(date +%s)
   elif [ -n "$locked_at" ]; then
     away=$(( $(date +%s) - locked_at ))

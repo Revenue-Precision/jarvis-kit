@@ -1,0 +1,78 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<title>Needs you</title>
+<style>
+:root{--bg:rgba(12,16,22,.96);--line:rgba(255,255,255,.09);--fg:#e9f1f7;--muted:#93a1b0;--accent:#5fd8ff;--warn:#ffb547;--bad:#ff6b6b;--ok:#6ee09a;--chip:rgba(255,255,255,.07)}
+*{box-sizing:border-box}
+html,body{margin:0;background:transparent;color:var(--fg);font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;-webkit-user-select:none;user-select:none;cursor:default}
+#panel{margin:6px;background:var(--bg);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 12px 34px rgba(0,0,0,.45)}
+header{display:flex;align-items:center;gap:8px;padding:11px 14px 9px;border-bottom:1px solid var(--line)}
+header .dot{width:8px;height:8px;border-radius:50%;background:var(--warn)}
+header .dot.none{background:var(--ok)}
+header h1{font-size:13px;font-weight:600;margin:0;flex:1;letter-spacing:.01em}
+header button{all:unset;color:var(--muted);padding:2px 7px;border-radius:6px;font-size:14px}
+header button:hover{background:var(--chip);color:var(--fg)}
+#list{max-height:520px;overflow-y:auto}
+.item{padding:11px 14px 12px;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.top{display:flex;align-items:baseline;gap:8px}
+.kind{font-size:10.5px;text-transform:uppercase;letter-spacing:.07em;color:var(--accent);flex:none}
+.kind.approval,.kind.decision{color:var(--warn)} .kind.failed{color:var(--bad)} .kind.job{color:var(--ok)}
+.src{color:var(--muted);font-size:11.5px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.age{color:var(--muted);font-size:11.5px;flex:none}
+.title{font-weight:600;margin:3px 0 2px;overflow-wrap:anywhere}
+.detail{color:#c3ced9;white-space:pre-wrap;overflow-wrap:anywhere;max-height:7.4em;overflow:hidden}
+.actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
+.actions button{all:unset;padding:4px 12px;border-radius:8px;background:var(--chip);font-size:12.5px;border:1px solid transparent}
+.actions button:hover{border-color:var(--line);background:rgba(255,255,255,.12)}
+.actions button.primary{background:var(--accent);color:#04202b;font-weight:600}
+.actions button.primary:hover{filter:brightness(1.08)}
+.actions button.danger{color:var(--bad)}
+.actions button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.empty{padding:26px 14px 28px;text-align:center;color:var(--muted)}
+.empty b{display:block;color:var(--fg);font-weight:600;margin-bottom:3px}
+</style></head>
+<body>
+<div id="panel">
+  <header><span class="dot" id="dot"></span><h1 id="head">Needs you</h1><button id="close" title="Close (Esc)" aria-label="Close">×</button></header>
+  <div id="list"></div>
+</div>
+<script>
+const DATA = /*DATA*/null;
+const KIND = {session:"Session", approval:"Approve", decision:"Decision", job:"Job done", failed:"Job failed", pr:"Review", notify:"Jarvis"};
+function send(m){ try { window.webkit.messageHandlers.jarvis.postMessage(m); } catch (e) { window.__sent = (window.__sent || []).concat([m]); } }
+function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function render(d){
+  const items = (d && d.items) || [];
+  document.getElementById("head").textContent = items.length ? "Needs you · " + items.length : "Needs you";
+  document.getElementById("dot").className = "dot" + (items.length ? "" : " none");
+  const list = document.getElementById("list"); list.textContent = "";
+  if (!items.length){
+    const e = el("div", "empty"); e.appendChild(el("b", null, "Nothing needs you.")); e.appendChild(document.createTextNode("Agents and jobs carry on in the background; what needs a yes shows up here."));
+    list.appendChild(e);
+  }
+  for (const it of items){
+    const row = el("div", "item");
+    const top = el("div", "top");
+    top.appendChild(el("span", "kind " + (it.kind || ""), KIND[it.kind] || it.kind || ""));
+    top.appendChild(el("span", "src", it.source || ""));
+    top.appendChild(el("span", "age", it.age || ""));
+    row.appendChild(top);
+    row.appendChild(el("div", "title", it.title || ""));
+    if (it.detail) row.appendChild(el("div", "detail", it.detail));
+    const acts = el("div", "actions");
+    for (const a of (it.actions || [])){
+      const b = el("button", a.primary ? "primary" : (a.danger ? "danger" : ""), a.label);
+      b.addEventListener("click", () => { b.disabled = true; send({act: it.id, key: a.key, hide: !!a.hide}); });
+      acts.appendChild(b);
+    }
+    if (acts.childNodes.length) row.appendChild(acts);
+    list.appendChild(row);
+  }
+  requestAnimationFrame(() => send({height: document.getElementById("panel").offsetHeight + 14}));
+}
+document.getElementById("close").addEventListener("click", () => send({close: true}));
+document.addEventListener("keydown", e => { if (e.key === "Escape") send({close: true}); });
+render(DATA);
+</script>
+</body></html>

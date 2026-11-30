@@ -32,6 +32,12 @@ SINK=${JARVIS_NOTIFIER:-desktop}
 [ -n "${JARVIS_NOTIFY_DRYRUN:-}" ] && [ "$JARVIS_NOTIFY_DRYRUN" != 0 ] && SINK=dryrun
 ~/.local/bin/jarvis-log notify "$SINK $LEVEL ${SOURCE:+[$SOURCE] }$TITLE: ${MSG:0:200}" 2>/dev/null || true
 
+# A decision stays on the "Needs you" list until it's dealt with (jarvis-needs; installed with Jarvis for Mac).
+if [ "$LEVEL" = decision ] && [ -x ~/.local/bin/jarvis-needs ] && [ "$SINK" != none ]; then
+  ag=""; [ -n "$SOURCE" ] && [ -n "$(jq -r --arg n "$SOURCE" '.[$n] // empty' ~/.config/jarvis/agents.json 2>/dev/null)" ] && ag=$SOURCE
+  ~/.local/bin/jarvis-needs add --kind decision --title "$TITLE" --detail "$MSG" ${SOURCE:+--source "$SOURCE"} ${ag:+--agent "$ag"} ${FILE:+--file "$FILE"} >/dev/null 2>&1 || true
+fi
+
 to_files() {
   local f=${FILE:+$(readlink -f "$FILE" 2>/dev/null || echo "$FILE")}
   jq -cn --arg t "$TITLE" --arg l "$LEVEL" --arg m "$MSG" --arg f "$f" --arg s "$SOURCE" \

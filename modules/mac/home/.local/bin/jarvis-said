@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# jarvis-said — read what Jarvis said recently (newest first), in the reading window. Opened by clicking the island.
+F=~/.local/state/jarvis/said.tsv; O=~/.local/state/jarvis/said.md
+{ echo "# What Jarvis said"; echo
+  if [ -s "$F" ]; then tac "$F" | head -40 | awk -F'\t' '{printf "**%s**  %s\n\n", $1, $2}'
+  else echo "Nothing yet today."; fi; } > "$O"
+[ "${1:-}" = --print ] && { cat "$O"; exit 0; }
+exec ~/.local/bin/mdview "$O" "What Jarvis said"

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# say-mute on|off — mute/unmute the voice (and cut it off when muting).
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
+VN=${JARVIS_VOICE_NAME:-Jarvis}
+F=~/.config/say/muted; mkdir -p ~/.config/say
+case "${1:-on}" in
+  on)  ~/.local/bin/say-stop; touch "$F"; notify-send -a Jarvis -t 2000 "🔇 $VN muted" ;;
+  off) rm -f "$F"; notify-send -a Jarvis -t 2000 "🔊 $VN unmuted"; ~/.local/bin/say "I'm back."; ~/.local/bin/jarvis-brief catchup ;;
+esac

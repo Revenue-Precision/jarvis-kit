@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# jarvis — the one command to remember.
+#   jarvis              open Jarvis to talk to: the Jarvis Chat app if it's built, else your Jarvis terminal session
+#   jarvis "text"       a quick one-shot request ("open Safari", "focus for 25 minutes"); prints the answer
+#   jarvis tips         what to say on day one (docs/FIRST-10-MINUTES.md)
+#   jarvis mac          the Mac guide: install steps, keys, permissions (docs/MAC.md)
+#   jarvis doctor       check everything and print plain fixes (same as jarvis-kit doctor)
+#   jarvis update       get the latest kit now
+#   jarvis apps         build or update the Jarvis Chat app
+#   jarvis pause|resume stop / allow every Claude call Jarvis makes
+#   jarvis help         this list
+DOCS=$HOME/.local/share/jarvis-kit/kit/docs
+open_doc() {
+  local f=$DOCS/$1
+  [ -f "$f" ] || { echo "Can't find $f. Run: jarvis update"; exit 1; }
+  if [ -t 1 ] && command -v glow >/dev/null; then glow -p "$f"
+  else ~/.local/bin/mdview "$f" || cat "$f"; fi
+}
+case ${1:-} in
+  "")
+    if [ -d "/Applications/Jarvis Chat.app" ] || [ -d "$HOME/Applications/Jarvis Chat.app" ]; then open -a "Jarvis Chat"
+    elif [ -x "$HOME/.local/bin/jarvis-session" ]; then exec "$HOME/.local/bin/jarvis-session"
+    elif command -v claude >/dev/null; then cd "$HOME/Work" 2>/dev/null; jarvis-trust -q "$PWD" 2>/dev/null; exec claude
+    else echo "Claude Code isn't installed yet. Run: jarvis doctor"; exit 1; fi ;;
+  tips|first|day-one) open_doc FIRST-10-MINUTES.md ;;
+  mac|start|steps) open_doc MAC.md ;;
+  doctor|update|apps|uninstall|status|render|take|version|setup-voice|setup-stt|setup-wake|setup-gestures) exec jarvis-kit "$@" ;;
+  pause|resume) exec jarvis-ctl "$@" ;;
+  help|-h|--help) sed -n '2,/^DOCS=/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
+  *) exec jarvis-ask "$@" ;;
+esac

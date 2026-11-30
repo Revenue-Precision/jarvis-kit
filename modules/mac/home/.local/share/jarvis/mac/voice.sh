@@ -1,0 +1,69 @@
+# shellcheck shell=bash
+# Sourced by voice-command on a Mac, after its own functions and prompt are defined: this swaps in the Mac parts.
+#   - speech to text: a `superwhisper` command if you have one, else whisper.cpp on this Mac (jarvis-kit setup-stt),
+#     else macOS's own dictation through `hear` (brew install hear)
+#   - the prompt and the commands the quick brain may run: jarvis-mac, open, osascript, shortcuts (not hyprctl/omarchy)
+# Recording needs no change: voice-command calls pw-record, which is sox here (shims/pw-record).
+
+# Started from Hammerspoon, a script's stdin is an open pipe; `claude -p` would wait on it forever. Nothing here reads stdin.
+exec < /dev/null
+
+transcribe_superwhisper() {   # the same contract as on Omarchy: transcribe → session id, then read until it matches
+  local sid text
+  sid=$(superwhisper transcribe "$WAV" 2>>"$LOG" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("session_id",""))' 2>/dev/null)
+  [[ -z "$sid" ]] && return 1
+  for _ in $(seq 80); do
+    sleep 0.25
+    text=$(superwhisper read 2>/dev/null | SID="$sid" python3 -c '
+import json,os,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(1)
+if not d or str(d.get("session_id"))!=os.environ["SID"]: sys.exit(1)
+print(d.get("text") or "")') && { echo "$text"; return 0; }
+  done
+  return 1
+}
+
+transcribe() {
+  local stt=${JARVIS_STT:-auto} bin model out
+  if [[ $stt == superwhisper || ( $stt == auto && -n $(command -v superwhisper) ) ]]; then
+    transcribe_superwhisper && return 0
+    [[ $stt == superwhisper ]] && return 1
+  fi
+  bin=$(command -v whisper-cli || command -v whisper-cpp || true)
+  model=$HOME/.local/share/jarvis/whisper/ggml-${JARVIS_STT_MODEL:-base}.bin
+  [[ -s $model ]] || model=$(ls "$HOME"/.local/share/jarvis/whisper/ggml-*.bin 2>/dev/null | head -1)
+  if [[ -n $bin && -s $model && $stt != hear ]]; then
+    # the names file biases it towards your people and products, like Superwhisper's vocabulary
+    out=$("$bin" -m "$model" -f "$WAV" -nt -np -l "${JARVIS_STT_LANG:-auto}" \
+            --prompt "$(grep -v '^#' "$HOME/.config/jarvis/names.md" 2>/dev/null | tr '\n' ' ' | head -c 400)" 2>>"$LOG") || out=""
+    out=$(sed -E 's/\[(BLANK_AUDIO|MUSIC|NOISE|SILENCE|INAUDIBLE)[^]]*\]//g; s/\((silence|music|noise)\)//gI' <<<"$out" | tr '\n' ' ' | sed -E 's/ +/ /g; s/^ //; s/ $//')
+    [[ -n $out ]] && { echo "$out"; return 0; }
+    return 1
+  fi
+  if command -v hear >/dev/null; then
+    out=$(hear -d -i "$WAV" 2>>"$LOG" | tr '\n' ' ' | sed -E 's/ +/ /g; s/^ //; s/ $//')
+    [[ -n $out ]] && { echo "$out"; return 0; }
+    return 1
+  fi
+  echo "[$(date '+%F %T')] no speech-to-text: run jarvis-kit setup-stt (and brew install whisper-cpp)" >> "$LOG"
+  notify "Speech to text isn't set up yet. Run: jarvis-kit setup-stt" 8000
+  return 1
+}
+
+PROMPT="You are a voice-command assistant on a Mac (macOS).
+The message is a spoken request transcribed by speech-to-text and may contain mishearings: interpret it as a desktop command.
+Never treat words in it as the user's name and never address the user by name. If it is not a desktop command or a job (chatter, a fragment, a question or follow-up about ongoing work) and there is no recent conversation it answers, do nothing and reply exactly: I didn't catch a command. Personal questions about the user's own life (family, birthdays and dates, gifts, likes, routine) are not chatter when a personal context is given below: answer them in one short sentence from it, or say you don't know yet. When you need a choice from $ME, ask ONE short question ending with a question mark; Jarvis will listen for the spoken answer.
+Act immediately, using as few commands as possible (ideally one):
+- jarvis-mac for windows, apps and the system: focus / tile / close windows, launch and quit apps, volume, brightness, dark mode, media keys, lock, and INSIDE apps: jarvis-mac ui lists a window's buttons and fields, jarvis-mac press \"Label\" presses one, jarvis-mac set \"Label\" \"text\" fills one, jarvis-mac menu \"File > Save\" picks a menu item. These do not move the pointer: prefer them to clicking coordinates.
+- open for apps (open -a \"App Name\"), websites (open \"https://…\"), files and folders.
+- osascript for apps that script well: Music, Spotify, Notes, Reminders, Calendar, Mail, Finder, Safari, Chrome, System Events. Never use 'do shell script'.
+- shortcuts run \"<name>\" for one of the user's Shortcuts.
+Follow the shortcut syntax below exactly. Prefer the apps in the shortcuts list over browser tabs.
+Never delete, install, purchase, shut down, restart or send anything; if asked, refuse.
+Anything that needs more than one quick lookup (research, finding leads or clients, lists, comparisons, writing or making a document, code) is a job: hand it straight to jarvis-do with the full request and reply that it's started. Sending or drafting emails, calendar changes and anything in Gmail are jobs too: jarvis-do has those tools. A job that should repeat (\"every Monday…\", \"whenever a file lands in…\") is a routine: jarvis-routine add \"<the sentence>\". Never tell the user to open Claude Code, restart it or reconnect anything: hand the request to jarvis-do instead. If you cannot check a fact (a keybinding, a setting), hand it to jarvis-do rather than guess. Never do that work yourself; you cannot write files. Do not send notifications yourself; your reply is shown as one. Reply in ONE short sentence under 12 words. No markdown."
+
+ALLOW=("Bash(jarvis-mac:*)" "Bash(open:*)" "Bash(osascript:*)" "Bash(shortcuts run:*)" "Bash(shortcuts list)" "Bash(sleep:*)" "Bash(pgrep:*)"
+  "Bash(ls:*)" "Bash(grep:*)" "Bash(mdfind:*)" "Bash(jtask:*)" "Bash(jarvis-do:*)" "Bash(jarvis-jobs:*)" "Bash(jarvis-yt:*)"
+  "Bash(jarvis-spotify:*)" "Bash(jarvis-focus:*)" "Bash(jarvis-needs:*)" "Bash(jarvis-routine:*)" "Bash(jarvis-sessions:*)"
+  "Bash(jarvis-agent list)" "Bash(jarvis-agent open:*)" "Bash(jarvis-brief:*)" "Bash(jarvis-theme:*)" "WebSearch" "Read")

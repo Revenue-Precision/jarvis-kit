@@ -1,0 +1,7 @@
+# apps to hide during focus (regex on the app name, one per line)
+Discord
+Slack
+Messages
+WhatsApp
+Telegram
+Mail

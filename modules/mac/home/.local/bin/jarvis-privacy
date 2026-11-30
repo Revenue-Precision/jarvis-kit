@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# CTRL+OPTION+SHIFT+P: camera + mic listening fully OFF (services stopped, camera light off, mic released), or back ON.
+# Resets to ON at the next login.  Voice still works with the push-to-talk key (hold CTRL+OPTION+V) if you want it.
+if systemctl --user is-active --quiet jarvis-wake || systemctl --user is-active --quiet jarvis-gestures; then
+  systemctl --user stop jarvis-wake jarvis-gestures
+  touch ~/.local/state/jarvis/privacy
+  notify-send -a Jarvis -t 3000 "🙈 Camera and mic off" "Jarvis isn't watching or listening. CTRL+OPTION+SHIFT+P to turn back on."
+else
+  rm -f ~/.local/state/jarvis/privacy
+  systemctl --user start jarvis-wake jarvis-gestures
+  notify-send -a Jarvis -t 3000 "👀 Camera and mic on" "Listening for \"Hey Jarvis\" and watching for gestures."
+fi

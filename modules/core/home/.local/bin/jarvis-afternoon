@@ -2,6 +2,6 @@
 # 15:00 nudge: speak open tasks (if any).
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 n=$(~/.local/bin/jtask count); [ "$n" -gt 0 ] || exit 0
-list=$(~/.local/bin/jtask list | sed -E 's/^\[ \] #[0-9]+ //; s/  \(added.*//' | head -5 | paste -sd ';' | sed 's/;/, and /g')
+list=$(~/.local/bin/jtask list | sed -E 's/^\[ \] #[0-9]+ //; s/  \(added.*//' | head -5 | paste -sd ';' - | sed 's/;/, and /g')
 notify-send -a Jarvis "📋 $n open task(s)" "$(~/.local/bin/jtask list)"
 [ -e ~/.config/say/muted ] || flock ~/.config/say/.lock ~/.local/bin/say "Quick nudge${JARVIS_USER_NAME:+, $JARVIS_USER_NAME}. Still on your list: $list."

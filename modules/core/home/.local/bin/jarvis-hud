@@ -20,10 +20,13 @@ case "${1:-}" in
     inmeeting=0; [ -e "$ST/in-meeting" ] && inmeeting=1
     tasks=$(~/.local/bin/jtask count 2>/dev/null || echo 0)
     # system: cpu % (two /proc/stat samples), memory %, battery
+    if [ -x ~/.local/share/jarvis/mac/sysinfo ]; then eval "$(~/.local/share/jarvis/mac/sysinfo)"   # a Mac: cpu= mem= bat= chg= temp=
+    else
     read -r _ u1 n1 s1 i1 w1 x1 y1 z1 _ < /proc/stat; sleep 0.25; read -r _ u2 n2 s2 i2 w2 x2 y2 z2 _ < /proc/stat
     t1=$((u1+n1+s1+i1+w1+x1+y1+z1)); t2=$((u2+n2+s2+i2+w2+x2+y2+z2)); cpu=$(( (100*((t2-t1)-((i2+w2)-(i1+w1)))) / ((t2-t1)>0?(t2-t1):1) ))
     mem=$(awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{printf "%d", (t-a)*100/t}' /proc/meminfo)
     bat=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -1); bat=${bat:-0}
+    fi
     # Claude subscription usage (5-hour window and weekly), from Omarchy's agent-usage cache
     cl=$(ls -t ~/.cache/omarchy/agent-usage/claude-limits-*.json 2>/dev/null | head -1)
     c5=$(jq -r '[.limits[]? | select(.label|test("5-hour")) | .percent][0] // 0 | . * 100 | floor' "$cl" 2>/dev/null || echo 0)
@@ -31,8 +34,8 @@ case "${1:-}" in
     c5r=$(jq -r '[.limits[]? | select(.label|test("5-hour")) | .resetsAt][0] // ""' "$cl" 2>/dev/null)
     cwr=$(jq -r '[.limits[]? | select(.label|test("^Weekly")) | .resetsAt][0] // ""' "$cl" 2>/dev/null)
     c5r=$([ -n "$c5r" ] && date -d "$c5r" +%H:%M 2>/dev/null); cwr=$([ -n "$cwr" ] && date -d "$cwr" '+%a %H:%M' 2>/dev/null)
-    chg=$(cat /sys/class/power_supply/BAT*/status 2>/dev/null | head -1)
-    temp=$(awk '{printf "%d", $1/1000}' /sys/class/thermal/thermal_zone0/temp 2>/dev/null); temp=${temp:-0}
+    [ -n "${chg:-}" ] || chg=$(cat /sys/class/power_supply/BAT*/status 2>/dev/null | head -1)
+    [ -n "${temp:-}" ] || temp=$(awk '{printf "%d", $1/1000}' /sys/class/thermal/thermal_zone0/temp 2>/dev/null); temp=${temp:-0}
     lastjob=$(ls -1t ~/.local/share/jarvis/jobs/*/job.json 2>/dev/null | head -1 | xargs -r jq -r '.spoken // .task' 2>/dev/null | head -c 140)
     nexttask=$(~/.local/bin/jtask list 2>/dev/null | sed -nE '1s/^\[ \] #[0-9]+ (.*)  \(added.*/\1/p' | head -c 60)
     jq -nc --argjson a "$agents" --argjson f "$focus" --arg m "$meeting" --argjson im "$inmeeting" --argjson t "$tasks" --argjson c5 "${c5:-0}" --argjson cw "${cw:-0}" --arg c5r "$c5r" --arg cwr "$cwr" \

@@ -1,7 +1,8 @@
 # Start here (coming from a Mac)
 
-This guide is for anyone used to macOS. Jarvis runs on **Omarchy**, not on macOS: **to install, follow
+This guide is for anyone used to macOS who is moving to **Omarchy**: **to install, follow
 [START-HERE.md](START-HERE.md)** (install Omarchy, then jarvis-kit); read this alongside or after it.
+*Keeping your Mac?* Jarvis runs on macOS too: that guide is [MAC.md](MAC.md).
 
 Your install starts **empty and yours**: a persona with sections to fill in, no agents, and your own name and voice.
 

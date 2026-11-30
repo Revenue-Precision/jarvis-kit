@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""jarvis-routine — recurring jobs, said in one sentence.
+
+  jarvis-routine add "chase late invoices every Monday at 9"
+  jarvis-routine add "when a file lands in ~/Documents/Contracts, summarise it and add the dates to my list"
+  jarvis-routine add --name "Inbox tidy" --calendar "Mon..Fri 08:30" --task "Draft replies to anything waiting on me"
+                     (also --every 30min | --watch FOLDER, --cwd FOLDER: no AI needed to set it up)
+  jarvis-routine list [--json]        your routines and when they run
+  jarvis-routine run <id>             run one now
+  jarvis-routine pause|resume <id>
+  jarvis-routine rm <id>
+  jarvis-routine show <id>
+
+A routine is a small file in ~/.config/jarvis/routines/ plus a timer (or a watched folder). When it fires, the task
+goes to a background job (jarvis-do): the result is spoken, lands in your jobs, and shows in the "Needs you" tray.
+Jobs keep their usual limits: they ask (jarvis-approve) before sending, buying or deleting. Routines stop while Jarvis
+is paused (jarvis-ctl pause), and skip Saturdays and Sundays unless the sentence says otherwise ("every day",
+"on Sundays")."""
+import hashlib, json, os, re, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path.home()
+DIR = HOME / ".config/jarvis/routines"
+UNITS = HOME / ".config/systemd/user"
+ST = HOME / ".local/state/jarvis/routines"
+BIN = HOME / ".local/bin"
+
+PROMPT = """Turn this sentence into a recurring job for a personal assistant. Reply with ONLY a JSON object, no prose:
+{"name": "<3-5 word name>", "task": "<the job, written as a full instruction for the assistant, in the user's words where possible>",
+ "type": "calendar" | "interval" | "watch",
+ "calendar": ["<systemd OnCalendar expression>", ...],   // type calendar. Examples: "Mon *-*-* 09:00", "Mon..Fri *-*-* 08:30", "*-*-* 18:00", "*-*-01 10:00", "Mon,Thu *-*-* 14:00"
+ "every": "<30min | 2h | ...>",                          // type interval
+ "watch": ["<folder path, ~ allowed>"],                  // type watch: runs when something new appears in the folder
+ "when": "<the schedule in plain words, e.g. every Monday at 09:00>",
+ "weekends": true | false,                               // true only if the sentence means Saturdays/Sundays too
+ "cwd": "<a folder to work in, or empty>"}
+Times are 24-hour, in the user's own timezone. If no time of day is given, use 09:00. Never invent a folder.
+Sentence: """
+
+
+def sh(*cmd, timeout=60):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(cmd, 127, "", str(e))
+
+
+def systemctl(*args):
+    return sh("systemctl", "--user", *args).returncode == 0
+
+
+def load(rid):
+    try:
+        return json.loads((DIR / f"{rid}.json").read_text())
+    except Exception:
+        return None
+
+
+def save(r):
+    DIR.mkdir(parents=True, exist_ok=True)
+    tmp = DIR / f"{r['id']}.json.tmp"
+    tmp.write_text(json.dumps(r, indent=1) + "\n"); tmp.replace(DIR / f"{r['id']}.json")
+
+
+def all_routines():
+    out = []
+    if DIR.is_dir():
+        for f in sorted(DIR.glob("*.json")):
+            try: out.append(json.loads(f.read_text()))
+            except Exception: pass
+    return out
+
+
+def find(key):
+    rs = all_routines()
+    for r in rs:
+        if r["id"] == key: return r
+    hits = [r for r in rs if r["id"].startswith(key) or key.lower() in r.get("name", "").lower()]
+    return hits[0] if len(hits) == 1 else None
+
+
+def check_calendar(expr):
+    """Is this an OnCalendar expression the scheduler will take? (systemd on Linux; the kit's converter on a Mac)"""
+    if not re.fullmatch(r"[A-Za-z0-9.,*:/\- ]{3,60}", expr):
+        return False
+    mac = HOME / ".local/share/jarvis/mac/launchd.py"
+    if mac.exists():
+        return sh(sys.executable, str(mac), "calendar", expr).returncode == 0
+    r = sh("systemd-analyze", "calendar", expr)
+    return r.returncode in (0, 127)   # no systemd-analyze: trust it
+
+
+def unit(r):
+    return f"jarvis-routine-{r['id']}"
+
+
+def write_units(r):
+    """The routine's units: a service that runs it, and a timer or a path unit that says when."""
+    UNITS.mkdir(parents=True, exist_ok=True)
+    u = unit(r)
+    (UNITS / f"{u}.service").write_text(
+        f"[Unit]\nDescription=Jarvis routine: {r['name']}\n\n[Service]\nType=oneshot\n"
+        f"ExecStart=%h/.local/bin/jarvis-routine run {r['id']} --scheduled\nTimeoutStartSec=4h\n")
+    for suffix in ("timer", "path"):
+        (UNITS / f"{u}.{suffix}").unlink(missing_ok=True)
+    if r["type"] == "watch":
+        paths = "".join(f"PathChanged={os.path.expanduser(p)}\n" for p in r["watch"])
+        (UNITS / f"{u}.path").write_text(f"[Unit]\nDescription=Jarvis routine: {r['name']}\n\n[Path]\n{paths}\n[Install]\nWantedBy=default.target\n")
+        return f"{u}.path"
+    if r["type"] == "interval":
+        when = f"OnBootSec=5min\nOnUnitActiveSec={r['every']}\n"
+    else:
+        when = "".join(f"OnCalendar={c}\n" for c in r["calendar"]) + "Persistent=true\n"
+    (UNITS / f"{u}.timer").write_text(f"[Unit]\nDescription=Jarvis routine: {r['name']}\n\n[Timer]\n{when}\n[Install]\nWantedBy=timers.target\n")
+    return f"{u}.timer"
+
+
+def trigger_unit(r):
+    return f"{unit(r)}.{'path' if r['type'] == 'watch' else 'timer'}"
+
+
+def make(spec, sentence=""):
+    name = " ".join(str(spec.get("name") or "").split())[:60] or "Routine"
+    task = str(spec.get("task") or "").strip()
+    typ = spec.get("type") or ("watch" if spec.get("watch") else "interval" if spec.get("every") else "calendar")
+    if not task:
+        return None, "I couldn't work out what the job is. Say it again with what to do and when."
+    r = {"name": name, "task": task, "type": typ, "sentence": sentence, "when": str(spec.get("when") or ""),
+         "weekends": bool(spec.get("weekends")), "cwd": str(spec.get("cwd") or ""), "paused": False,
+         "created": time.strftime("%F %H:%M")}
+    if typ == "calendar":
+        cal = spec.get("calendar") or []
+        cal = [cal] if isinstance(cal, str) else [str(c) for c in cal]
+        if not cal or not all(check_calendar(c) for c in cal):
+            return None, f"I couldn't turn that into a schedule ({cal or 'none'}). Try: \"every Monday at 9\" or \"weekdays at 08:30\"."
+        r["calendar"] = cal; r["when"] = r["when"] or ", ".join(cal)
+        if any(re.match(r"(?i)(sat|sun)", c) for c in cal): r["weekends"] = True
+    elif typ == "interval":
+        every = str(spec.get("every") or "")
+        if not re.fullmatch(r"\d+\s*(s|sec|min|m|h|hour|hours|d|day|days)", every):
+            return None, "I need how often, like 30min or 2h."
+        if re.fullmatch(r"\d+\s*(s|sec)", every) or (every.endswith(("min", "m")) and int(re.match(r"\d+", every).group()) < 5):
+            return None, "That's too often: a routine runs at most every 5 minutes."
+        r["every"] = every; r["when"] = r["when"] or f"every {every}"
+    elif typ == "watch":
+        w = spec.get("watch") or []
+        w = [w] if isinstance(w, str) else [str(p) for p in w]
+        ok = [p for p in w if os.path.isdir(os.path.expanduser(p))]
+        if not ok:
+            return None, f"I can't find that folder ({', '.join(w) or 'none given'}). Give the full path, like ~/Documents/Contracts."
+        r["watch"] = ok; r["when"] = r["when"] or f"when something new lands in {', '.join(ok)}"; r["weekends"] = True
+    else:
+        return None, f"unknown routine type: {typ}"
+    if r["cwd"] and not os.path.isdir(os.path.expanduser(r["cwd"])):
+        r["cwd"] = ""
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:28] or "routine"
+    r["id"] = f"{slug}-{hashlib.sha1((name + task + str(time.time())).encode()).hexdigest()[:5]}"
+    return r, None
+
+
+def add(a):
+    spec, words, i = {}, [], 0
+    while i < len(a):
+        o = a[i]; v = a[i + 1] if i + 1 < len(a) else ""
+        if o == "--name": spec["name"] = v; i += 2
+        elif o == "--task": spec["task"] = v; i += 2
+        elif o == "--calendar": spec.setdefault("calendar", []).append(v); i += 2
+        elif o == "--every": spec["every"] = v; i += 2
+        elif o == "--watch": spec.setdefault("watch", []).append(v); i += 2
+        elif o == "--cwd": spec["cwd"] = v; i += 2
+        elif o == "--weekends": spec["weekends"] = True; i += 1
+        else: words.append(o); i += 1
+    sentence = " ".join(words).strip()
+    if not spec.get("task"):
+        if not sentence:
+            print(__doc__); return 2
+        res = sh(str(BIN / "jarvis-claude"), "routine", "-p", PROMPT + sentence, "--model", "claude-haiku-5-5", "--tools", "",
+                 "--no-session-persistence", timeout=120)
+        if res.returncode == 75:
+            print("Jarvis is paused or at its usage limit: try again later (jarvis-ctl paused)."); return 75
+        m = re.search(r"\{.*\}", res.stdout, re.S)
+        try:
+            spec = json.loads(m.group(0)) if m else {}
+        except ValueError:
+            spec = {}
+        if not spec:
+            print("I couldn't work that out. Say what to do and when, e.g. \"chase late invoices every Monday at 9\"."); return 1
+    r, err = make(spec, sentence)
+    if err:
+        print(err); return 1
+    save(r)
+    trig = write_units(r)
+    systemctl("daemon-reload")
+    if not systemctl("enable", "--now", trig):
+        print(f"Saved \"{r['name']}\", but its schedule didn't start. Try: systemctl --user enable --now {trig}"); return 1
+    log("routine-add", f"{r['id']}: {r['when']}")
+    print(f"Routine added: {r['name']}, {r['when']}." + ("" if r["weekends"] or r["type"] != "calendar" else " Weekdays only."))
+    return 0
+
+
+def log(kind, text):
+    sh(str(BIN / "jarvis-log"), kind, text, timeout=10)
+
+
+def new_files(r):
+    """For a watched folder: what appeared since the last run (so one drop makes one job, about those files)."""
+    ST.mkdir(parents=True, exist_ok=True)
+    f = ST / f"{r['id']}.seen"
+    try:
+        known = set(json.loads(f.read_text()))
+    except Exception:
+        known = None
+    cur = set()
+    for p in r.get("watch", []):
+        d = Path(os.path.expanduser(p))
+        if d.is_dir():
+            cur |= {str(x) for x in d.iterdir() if not x.name.startswith(".") and not x.name.endswith((".crdownload", ".part", ".download", ".tmp"))}
+    f.write_text(json.dumps(sorted(cur)))
+    if known is None:
+        return []   # first look: everything already there is old news
+    return sorted(cur - known)
+
+
+def run(rid, scheduled):
+    r = find(rid)
+    if not r:
+        print(f"no routine {rid}", file=sys.stderr); return 1
+    if scheduled:
+        if r.get("paused"):
+            return 0
+        if (HOME / ".local/state/jarvis/paused").exists():
+            log("routine-skipped", f"{r['id']}: Jarvis is paused"); return 0
+        if not r.get("weekends") and time.localtime().tm_wday >= 5:
+            return 0
+    task = r["task"]
+    if r["type"] == "watch":
+        fresh = new_files(r)
+        if scheduled and not fresh:
+            return 0
+        if fresh:
+            time.sleep(3)   # let a copy finish
+            task += "\n\nNew in the watched folder:\n" + "\n".join(f"- {p}" for p in fresh[:40])
+    cmd = [str(BIN / "jarvis-do"), "--source", f"routine:{r['id']}"]
+    cwd = os.path.expanduser(r.get("cwd") or "")
+    if cwd and os.path.isdir(cwd):
+        cmd += ["--cwd", cwd]
+    for p in r.get("watch", []):
+        cmd += ["--add-dir", os.path.expanduser(p)]
+    cmd.append(f"Routine \"{r['name']}\" ({r['when']}): {task}")
+    res = sh(*cmd, timeout=120)
+    r["last_run"] = time.strftime("%F %H:%M"); r["last_job"] = res.stdout.strip().splitlines()[0] if res.stdout.strip() else ""
+    r["runs"] = int(r.get("runs", 0)) + 1
+    save(r)
+    log("routine-run", r["id"])
+    if not scheduled:
+        print(f"Started \"{r['name']}\" (job {r['last_job'] or '?'}). I'll report back.")
+    return 0 if res.returncode == 0 else 1
+
+
+def main(a):
+    cmd = a[0] if a else "list"
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__); return 0
+    if cmd == "add":
+        return add(a[1:])
+    if cmd == "list":
+        rs = all_routines()
+        if "--json" in a:
+            print(json.dumps([{k: r.get(k) for k in ("id", "name", "when", "type", "paused", "last_run", "runs", "task")} for r in rs])); return 0
+        if not rs:
+            print('No routines yet. Add one: jarvis-routine add "chase late invoices every Monday at 9"'); return 0
+        for r in rs:
+            print(f"{'⏸' if r.get('paused') else '▶'} {r['name']:<28} {r['when']:<34} last: {r.get('last_run', 'never'):<16} {r['id']}")
+        return 0
+    if cmd == "run":
+        if len(a) < 2: print("jarvis-routine run <id>", file=sys.stderr); return 2
+        return run(a[1], "--scheduled" in a)
+    if cmd in ("pause", "resume", "rm", "show") and len(a) > 1:
+        r = find(a[1])
+        if not r:
+            print(f"no routine matches '{a[1]}' (jarvis-routine list)", file=sys.stderr); return 1
+        if cmd == "show":
+            print(json.dumps(r, indent=1)); return 0
+        if cmd == "rm":
+            systemctl("disable", "--now", trigger_unit(r))
+            for s in ("service", "timer", "path"):
+                (UNITS / f"{unit(r)}.{s}").unlink(missing_ok=True)
+            (DIR / f"{r['id']}.json").unlink(missing_ok=True); (ST / f"{r['id']}.seen").unlink(missing_ok=True)
+            systemctl("daemon-reload")
+            log("routine-rm", r["id"]); print(f"Removed \"{r['name']}\"."); return 0
+        r["paused"] = cmd == "pause"; save(r)
+        if cmd == "pause": systemctl("disable", "--now", trigger_unit(r))
+        else:
+            write_units(r); systemctl("daemon-reload"); systemctl("enable", "--now", trigger_unit(r))
+        print(f"{'Paused' if r['paused'] else 'Resumed'} \"{r['name']}\"."); return 0
+    print(__doc__); return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,7 +1,7 @@
 # jarvis-kit
 
-> **Setting up Jarvis for the first time? Go to [docs/START-HERE.md](docs/START-HERE.md).** Install Omarchy, then
-> jarvis-kit: each step says what you should see. Then [docs/FIRST-10-MINUTES.md](docs/FIRST-10-MINUTES.md) for what to say on day one. The rest
+> **Setting up Jarvis for the first time? Go to [docs/START-HERE.md](docs/START-HERE.md)** (Omarchy) **or
+> [docs/MAC.md](docs/MAC.md)** (a Mac). Each step says what you should see. Then [docs/FIRST-10-MINUTES.md](docs/FIRST-10-MINUTES.md) for what to say on day one. The rest
 > of this page is reference.
 
 Jarvis is a voice and keyboard assistant for an [Omarchy](https://omarchy.org) laptop (Arch + Hyprland), built
@@ -18,8 +18,10 @@ More reading after setup: **[docs/start-here-mac.md](docs/start-here-mac.md)** (
 shortcuts, safety switches, where settings live, how to run agents) and **[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)** (the quick
 box vs the Jarvis chat, agents, `jarvis doctor`, voice, when stuck).
 
-**Two versions:** the **laptop** kit (Omarchy; modules below, `./install.sh`) and the **team server**
-(Ubuntu 24.04, headless, `./install.sh --profile server`, see [docs/server-setup.md](docs/server-setup.md)).
+**Three versions:** the **laptop** kit (Omarchy; modules below, `./install.sh`), **Jarvis for Mac** (macOS 13+,
+`./install-mac.sh`, see [docs/MAC.md](docs/MAC.md): the same modules, with Hammerspoon in place of Hyprland and the
+Omarchy shell, plus a "Needs you" tray and routines) and the **team server** (Ubuntu 24.04, headless,
+`./install.sh --profile server`, see [docs/server-setup.md](docs/server-setup.md)).
 
 ## Modules
 
@@ -31,6 +33,7 @@ box vs the Jarvis chat, agents, `jarvis doctor`, voice, when stuck).
 | **desktop** | on | Windows-style desktop. The **switcher** (Alt+Tab with live previews on every screen, C++/Qt) **swipes** (3/4-finger touchpad gestures, C++/Qt) and **Jarvis Chat** (a normal chat window over Claude Code for people who'd rather not use a terminal, C++/Qt) as sources to build. Super+arrows, Super+Down minimise/restore (`window-down`, `window-restore`), tap Super for the menu, Super+V clipboard, Windows-style maximise on floating workspaces (`winmax.lua`). |
 | **self** | **off** (opt-in) | Self-tracking: `jarvis-self-timeline` records which windows you focus and when you're idle (local only, terminal command lines reduced to the program name, kept 120 days), and `jarvis-self-report` writes a weekly "where did the week go" report to your briefs folder. **Personal features** (`jarvis-personal`, every one off until you switch it on in `~/.config/jarvis/personal/settings.env`; see [docs/PERSONAL.md](docs/PERSONAL.md)): birthday/date/admin reminders in the brief 7 days and 1 day before, a short Sunday personal review, a child's learning minutes vs a daily target, an evening wind-down line, a daily 1–3 question interview that adds to your profile, and a personal context for voice Jarvis. |
 | **server** | `--profile server` | *Headless team server (Ubuntu 24.04), not a laptop.* Installs on its own: no voice, desktop or keys. Reuses the headless scripts (`jarvis-agent run`, `jarvis-claude`, `jarvis-do`, night shift, backlog/autopilot, report fixer) and adds `jarvis-server` (scheduled error-fix, SEO, code-check and daily-report passes per product repo, the report's planned tasks as a feedback loop, optional Hub offers and GitHub-issue input, auto-merge rules that ship off), `jarvis-status` (+ `status.json` and a read-only page) and `jarvis-display` (optional virtual screen to watch the agents' browser). PR-only into `dev`, pause switch, 3 agents at once, usage-limit pause, audit log. See **[docs/server-setup.md](docs/server-setup.md)** and [docs/hub-format.md](docs/hub-format.md). |
+| **mac** | by itself on macOS | *Jarvis for Mac: added automatically when the installer runs on a Mac; it can't be picked on Linux.* Hammerspoon Lua for the keys (hold `⌃⌥V` to talk, `⌃⌥J` to type), the **island** under the notch, the **Needs you** tray (`⌃⌥N`: approvals, agent decisions, Claude Code sessions waiting on you, finished jobs, PRs to review) and the menu-bar panel; **`jarvis-mac`** (windows, apps, and buttons, fields and menus inside apps through Accessibility, without taking over your pointer); `jarvis-needs`, `jarvis-approve` (nothing irreversible without your yes), `jarvis-sessions` (every Claude Code session and what it's doing, from hooks), `jarvis-routine` (a recurring job in one sentence); launchd agents made from the kit's own unit files (`systemctl --user` works as on Linux); Mac versions of the desktop-bound scripts. The desktop module isn't installed on a Mac. See **[docs/MAC.md](docs/MAC.md)**. |
 | **your own profile** | `--profile <folder>` | Optional private preset kept **outside** this repo: `profile.env` (kit.env values), `home/` (your config files) and `hypr/*.lua` (exact keybindings). Alex's lives in `~/Work/jarvis-profile-alex`. Everyone else starts from the empty templates. |
 
 ## Install
@@ -192,13 +195,16 @@ of your own (`profile.env`, `home/...`, `hypr/*.lua`) and pass it with `--profil
 
 ```
 install.sh              installer
+install-mac.sh          on a Mac: Homebrew tools + Hammerspoon first, then install.sh
 bin/jarvis-kit          doctor / render / uninstall / setup-voice|wake|gestures / status
-lib/                    common.sh (shared shell), kitlib.py (kit.env, templates, keybinding clash scan)
+lib/                    common.sh (shared shell), kitlib.py (kit.env, templates, keybinding clash scan), mac-boot.sh (Homebrew bash + GNU tools on a Mac)
 modules/<m>/module.conf description, dependencies, units, plugins
 modules/<m>/home/       files as they land in $HOME (*.tmpl are filled from kit.env)
 modules/<m>/hypr/       keybinding fragments combined into ~/.config/hypr/jarvis-kit.lua
 modules/desktop/apps/   switcher, swipes and jarvis-chat sources (bin/build, bin/test, bin/install)
+modules/mac/            Jarvis for Mac: home/ (always), home-<module>/ (with that module), skip (left out on a Mac), PARITY.tsv (every script: shared, ported or skipped)
 profiles/server/        the RP team-server preset (products, PDM and PGOU first)
+docs/MAC.md             Jarvis for Mac: install, first-run checklist, keys, Needs you, routines, jarvis-mac
 docs/START-HERE.md      start here: seven setup steps, each with what you should see
 docs/FIRST-10-MINUTES.md what to say on day one (partner/sales and developer examples)
 docs/USABILITY-AUDIT-*  where first-time users got stuck, what was fixed, what's left
@@ -207,7 +213,7 @@ docs/GETTING-STARTED.md one-page day-one tutorial: quick box vs Jarvis terminal,
 docs/server-setup.md    the team server: accounts/tokens, Hetzner box, hardening, install, smoke test, guardrails
 docs/DEPLOYS.md         Vercel deploys without a paid seat each: jarvis-release (Fil's Jarvis merges release PRs), rules for everyone, fallbacks
 docs/hub-format.md      status.json / daily-report formats and the Hub MCP tools the server expects
-tests/                  scrub.sh (secrets/personal data), run.sh (dry run + throwaway-HOME installs), server.sh (server profile), deploy.sh (jarvis-deploy), release.sh (jarvis-release)
+tests/                  scrub.sh (secrets/personal data), run.sh (dry run + throwaway-HOME installs), server.sh (server profile), deploy.sh (jarvis-deploy), release.sh (jarvis-release), mac.sh (Jarvis for Mac on a pretend Mac; mac/ has the Hammerspoon mock)
 ```
 
-Before every commit, run `tests/scrub.sh` and `tests/run.sh`.
+Before every commit, run `tests/scrub.sh` and `tests/run.sh` (it runs `tests/mac.sh` too).

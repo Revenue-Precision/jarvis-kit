@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""systemctl for macOS: the subset the kit uses, on top of launchd (see ../launchd.py).
+
+  systemctl --user enable|disable [--now] UNIT...     install / remove the unit's LaunchAgent
+  systemctl --user start|stop|restart UNIT...          run it now / stop it (also stops systemd-run stand-ins)
+  systemctl --user is-active|is-enabled [--quiet] UNIT...
+  systemctl --user list-units [PATTERN...]             running background jobs started with systemd-run
+  systemctl --user list-timers                         the enabled timers and their schedules
+  systemctl --user daemon-reload                       reload enabled agents whose unit file changed
+  systemctl --user status UNIT
+  systemctl suspend                                    put the Mac to sleep
+Units are the kit's own files in ~/.config/systemd/user; this is not a general systemd."""
+import fnmatch, os, signal, subprocess, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import launchd as L
+
+args = [a for a in sys.argv[1:] if a not in ("--user", "--no-pager", "--plain", "--no-legend", "--all", "--full", "-l")]
+quiet = any(a in ("--quiet", "-q") for a in args)
+now = "--now" in args
+args = [a for a in args if a not in ("--quiet", "-q", "--now")]
+if not args:
+    sys.exit(__doc__)
+cmd = args[0]
+# "jarvis-wake" means jarvis-wake.service, as it does to systemd
+units = [u if u.endswith((".service", ".timer", ".path", ".scope")) or "*" in u else u + ".service" for u in args[1:]]
+
+
+def kill_transient(unit):
+    hit = False
+    for name, pid in L.transient(unit).items():
+        hit = True
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except OSError:
+            try: os.kill(pid, signal.SIGTERM)
+            except OSError: pass
+        (L.RUN / f"{name}.pid").unlink(missing_ok=True)
+    return hit
+
+
+def active(unit):
+    if L.transient(unit):
+        return True
+    base = L.base_of(unit)
+    if unit.endswith((".timer", ".path")):
+        return unit in L.read_enabled() and L.loaded(base)
+    return L.running(base)
+
+
+rc = 0
+try:
+    if cmd == "daemon-reload":
+        for base in sorted({L.base_of(u) for u in L.read_enabled()}):
+            try: L.install(base)
+            except L.Unsupported as e: print(f"systemctl: {e}", file=sys.stderr)
+    elif cmd in ("enable", "disable"):
+        en = L.read_enabled()
+        for u in units:
+            if cmd == "enable":
+                if not (L.UNITS / u).exists():
+                    print(f"systemctl: unit {u} not found in {L.UNITS}", file=sys.stderr); rc = 1; continue
+                if u not in en: en.append(u)
+            else:
+                en = [x for x in en if x != u]
+            L.write_enabled(en)
+            L.install(L.base_of(u), now=now or cmd == "disable")
+            if cmd == "disable" and now:
+                kill_transient(u)
+    elif cmd in ("start", "restart"):
+        for u in units:
+            if cmd == "restart":
+                L.stop(L.base_of(u))
+                if u in L.read_enabled() or any(L.base_of(x) == L.base_of(u) for x in L.read_enabled()):
+                    L.install(L.base_of(u))
+            if not L.start(L.base_of(u)): rc = 1
+    elif cmd == "stop":
+        for u in units:
+            if not kill_transient(u):
+                L.stop(L.base_of(u))
+    elif cmd == "is-active":
+        states = [active(u) for u in units]
+        if not quiet:
+            for s in states: print("active" if s else "inactive")
+        rc = 0 if states and all(states) else 3
+    elif cmd == "is-enabled":
+        en = L.read_enabled(); states = [u in en for u in units]
+        if not quiet:
+            for s in states: print("enabled" if s else "disabled")
+        rc = 0 if states and all(states) else 1
+    elif cmd == "list-units":
+        pats = units or ["*"]
+        for name in sorted(L.transient()):
+            full = name if name.endswith((".service", ".timer", ".scope")) else name + ".service"
+            if any(fnmatch.fnmatch(full, p) or fnmatch.fnmatch(name, p) for p in pats):
+                print(f"{full} loaded active running {name}")
+    elif cmd == "list-timers":
+        for u in sorted(L.read_enabled()):
+            if not u.endswith(".timer"): continue
+            T = L.parse_unit(L.UNITS / u).get("Timer", {})
+            when = "; ".join(T.get("OnCalendar", []) + [f"every {x}" for x in T.get("OnUnitActiveSec", [])])
+            print(f"{u:<36} {when}")
+    elif cmd == "status":
+        for u in units:
+            en = "enabled" if u in L.read_enabled() else "disabled"
+            print(f"{u}: {'active' if active(u) else 'inactive'} ({en}); log: {L.LOGS / (L.base_of(u) + '.log')}")
+            rc = rc or (0 if active(u) else 3)
+    elif cmd == "suspend":
+        rc = subprocess.run(["pmset", "sleepnow"]).returncode
+    elif cmd in ("reset-failed", "show", "cat"):
+        pass
+    else:
+        print(f"systemctl (Jarvis for Mac): '{cmd}' isn't supported", file=sys.stderr); rc = 2
+except L.Unsupported as e:
+    print(f"systemctl: {e}", file=sys.stderr); rc = 1
+sys.exit(rc)

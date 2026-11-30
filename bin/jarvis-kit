@@ -3,6 +3,7 @@
 #
 #   jarvis-kit doctor [--summary]  check prerequisites, accounts, voice, keys, plugins, units; ends with a numbered list
 #                                  of plain fixes (--summary prints only that list)
+#   jarvis-kit setup-stt           (Mac) download the local speech-to-text model for whisper.cpp
 #   jarvis-kit render [--dry-run]  refill the config templates from ~/.config/jarvis/kit.env (changed files are backed up)
 #   jarvis-kit uninstall [--dry-run] [--yes] [--no-systemd]
 #                                  stop/disable the units it enabled, disable its shell plugins, remove its include from
@@ -23,15 +24,18 @@
 set -uo pipefail
 SELF=$(readlink -f "${BASH_SOURCE[0]}")
 KIT_SRC=$(cd "$(dirname "$SELF")/.." && pwd)
+# shellcheck source=../lib/mac-boot.sh
+. "$KIT_SRC/lib/mac-boot.sh"   # a Mac: Homebrew bash + GNU tools on PATH (does nothing on Linux)
 # shellcheck source=../lib/common.sh
 . "$KIT_SRC/lib/common.sh"
+MAC=0; is_mac && MAC=1
 kitlib() { python3 "$KIT_SRC/lib/kitlib.py" "$@"; }
 
 cmd=${1:-help}; shift || true
 YES=0; NOSYS=0
 for a in "$@"; do case $a in --dry-run|-n) DRY=1 ;; --yes|-y) YES=1 ;; --no-systemd) NOSYS=1 ;; esac; done
 export DRY
-[ "$HOME" != "$(getent passwd "$(id -un)" | cut -d: -f6)" ] && NOSYS=1   # never touch the live session from a test HOME
+[ "$HOME" != "$(real_home)" ] && NOSYS=1   # never touch the live session from a test HOME
 mf() { [ -f "$MANIFEST" ] && grep "^$1 " "$MANIFEST" | cut -d' ' -f2- | awk '!seen[$0]++'; }
 
 venv_setup() {   # venv_setup <dir> <pip packages...>
@@ -99,8 +103,8 @@ doctor)
   [[ ${JARVIS_USER_CONTEXT:-} == "not told yet"* ]] && note "Jarvis doesn't know what you do yet. Tell it: \"Remember that I'm a partner and handle sales\" (or set JARVIS_USER_CONTEXT in kit.env)"
   info "Commands"
   for m in $MODULES; do
-    for d in $(module_conf "$m" DEPS); do chk "$d ($m)" "command -v '$d'" "$(fix_of "$d")"; done
-    for d in $(module_conf "$m" OPTDEPS); do command -v "$d" >/dev/null || say_ "  ${c_dim}-${c_off} optional, not installed: $d ($m)"; done
+    for d in $(module_deps "$m" DEPS); do chk "$d ($m)" "command -v '$d'" "$(fix_of "$d")"; done
+    for d in $(module_deps "$m" OPTDEPS); do command -v "$d" >/dev/null || say_ "  ${c_dim}-${c_off} optional, not installed: $d ($m)"; done
   done
   info "Files"
   n=0; miss=0
@@ -122,6 +126,44 @@ doctor)
     chk "linger on (timers run when nobody is logged in)" "[ \"\$(loginctl show-user \"\$(id -un)\" -p Linger --value 2>/dev/null)\" = yes ] || [ '$NOSYS' = 1 ]" "sudo loginctl enable-linger $(id -un)"
     ~/.local/bin/jarvis-ctl paused >/dev/null 2>&1 && say_ "  ${c_yel}!${c_off} $(~/.local/bin/jarvis-ctl paused)"
     say_ "  more: jarvis-server check   (repos, tokens, tools)"
+  elif [ "$MAC" = 1 ]; then   # Jarvis for Mac: Hammerspoon instead of Hyprland + the Omarchy shell (docs/MAC.md)
+  JM=$HOME/.local/bin/jarvis-mac
+  info "Accounts"
+  chk "Claude Code is installed" "command -v claude" "$(fix_of claude)"
+  if command -v claude >/dev/null && [ "$NOSYS" = 0 ]; then
+    chk "Claude Code is logged in" "timeout 25 claude auth status --json 2>/dev/null | grep -Eq '\"loggedIn\": *true'" "open Terminal, run claude, type /login and log in with your Claude account"
+  fi
+  if [[ " $MODULES " == *" agents "* || " $MODULES " == *" work "* ]] && command -v gh >/dev/null; then
+    chk "GitHub is logged in (agents open pull requests)" "gh auth status" "run gh auth login (pick GitHub.com, HTTPS, and log in with the browser)"
+  fi
+  [[ " $MODULES " == *" work "* ]] && note "the work brief and meeting alerts read Gmail and Google Calendar: connect both at claude.ai, Settings, Connectors (once)"
+  info "Hammerspoon (keys, island, Needs-you tray, menu bar, app control)"
+  chk "Hammerspoon is installed" "[ -d /Applications/Hammerspoon.app ] || [ -d '$HOME/Applications/Hammerspoon.app' ]" "brew install --cask hammerspoon"
+  chk "Jarvis is loaded from ~/.hammerspoon/init.lua" "grep -qF 'require, \"jarvis\")' '$HOME/.hammerspoon/init.lua'" "re-run ./install.sh"
+  if [ "$NOSYS" = 0 ]; then
+    if "$JM" ping >/dev/null 2>&1; then
+      ok "Hammerspoon is running with Jarvis loaded"
+      perms=$("$JM" permissions 2>/dev/null)
+      chk "Accessibility (windows, keys, clicking buttons)" "jq -e .accessibility <<<'$perms'" "System Settings > Privacy & Security > Accessibility: switch Hammerspoon on (or run: jarvis-mac permissions ask)"
+      chk "Screen Recording (look at this, window titles)" "jq -e .screenRecording <<<'$perms'" "System Settings > Privacy & Security > Screen & System Audio Recording: switch Hammerspoon on, then quit and reopen it"
+      chk "Microphone (hold-to-talk)" "jq -e .microphone <<<'$perms'" "run: jarvis-mac permissions ask   (then allow the microphone for Hammerspoon)"
+      errs=$("$JM" errors 2>/dev/null)
+      [ -z "$errs" ] || [ "$errs" = "[]" ] || fail "part of Jarvis didn't load in Hammerspoon: $errs" "ask Jarvis: \"fix the Hammerspoon error\", or open the Hammerspoon console"
+    else fail "Hammerspoon isn't running (or Jarvis didn't load in it)" "open Hammerspoon (it stays in the menu bar); turn on 'Launch Hammerspoon at login' in its Preferences"; fi
+  fi
+  info "Voice"
+  if [ -s "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] && [ -x "$HOME/.local/share/kokoro/venv/bin/python" ]; then ok "Jarvis's own voice (Kokoro) is downloaded"
+  else note "Jarvis speaks with the Mac's built-in voice. For its own voice: jarvis-kit setup-voice (about 340 MB, once)"; fi
+  [ -e "$HOME/.config/say/muted" ] && note "Jarvis is muted: say \"talk to me\" or press CTRL+OPTION+SHIFT+H to unmute it (CTRL+OPTION+. only stops it talking)"
+  chk "sox (records your voice, plays Jarvis's)" "command -v sox" "brew install sox"
+  if command -v superwhisper >/dev/null; then ok "speech to text: superwhisper"
+  else
+    chk "whisper.cpp (turns your speech into text, on this Mac)" "command -v whisper-cli || command -v whisper-cpp" "brew install whisper-cpp"
+    chk "its speech model is downloaded" "ls '$HOME'/.local/share/jarvis/whisper/ggml-*.bin" "run jarvis-kit setup-stt (about 150 MB, once)"
+  fi
+  info "Agents"
+  chk "Jarvis sees your Claude Code sessions (hooks in ~/.claude/settings.json)" "grep -q jarvis-session-hook '$HOME/.claude/settings.json'" "run: python3 ~/.local/share/jarvis/mac/claude-hooks.py install"
+  [ -d "/Applications/Jarvis Chat.app" ] || [ -d "$HOME/Applications/Jarvis Chat.app" ] || note "the Jarvis Chat window isn't built yet (optional): jarvis-kit apps"
   else
   info "Accounts"
   chk "Omarchy" "command -v omarchy" "Jarvis needs an Omarchy laptop (https://omarchy.org); run omarchy update if it's an old one"
@@ -198,7 +240,7 @@ doctor)
   else say_ "  (no install checksums yet)"; fi
   info "Background jobs"
   [ -f "$HOME/.local/bin/jarvis-do" ] && chk "jobs may send Gmail when asked (jarvis-do)" "grep -q mcp__claude_ai_Gmail__send_message '$HOME/.local/bin/jarvis-do'" "jarvis-kit take jarvis-do"
-  if [ "${JARVIS_HEADLESS:-0}" != 1 ]; then
+  if [ "${JARVIS_HEADLESS:-0}" != 1 ] && [ "$MAC" != 1 ]; then
     if sudo -n true 2>/dev/null || sudo -n -l /usr/bin/pacman -S --needed --noconfirm jq >/dev/null 2>&1; then ok "background jobs can install a missing package"
     else note "optional: background jobs ask you to install missing packages. To let them do it themselves, run once: echo \"$(id -un) ALL=(root) NOPASSWD: /usr/bin/pacman -S --needed --noconfirm *\" | sudo tee /etc/sudoers.d/jarvis"; fi
   fi
@@ -255,9 +297,20 @@ uninstall)
     if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove the jarvis-kit line from $h"
     else sed -i '/hypr\.jarvis-kit/d' "$h"; sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$h"; ok "removed the include from $h"; fi
   done
+  for h in $(mf hsinclude); do   # Mac: the one line in ~/.hammerspoon/init.lua
+    [ -f "$h" ] || continue
+    if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove the Jarvis line from $h"
+    else sed -i '/require, "jarvis")/d' "$h"; sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$h"; ok "removed Jarvis from $h"; fi
+  done
+  for h in $(mf claudehooks); do   # Mac: Jarvis's hooks in ~/.claude/settings.json (everything else in it stays)
+    if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove Jarvis's hooks from $h"
+    elif [ -f "$HOME/.local/share/jarvis/mac/claude-hooks.py" ]; then python3 "$HOME/.local/share/jarvis/mac/claude-hooks.py" remove && ok "removed Jarvis's hooks from $h"; fi
+  done
   mf file | while IFS= read -r f; do [ -e "$f" ] || [ -L "$f" ] && run rm -f "$f"; done
   ok "removed installed files"
   mf backup | while read -r orig bkp; do
+    # these two were edited in place and already put back line by line; restoring the old copy would drop your later changes
+    case $orig in "$HOME/.hammerspoon/init.lua"|"$HOME/.claude/settings.json") continue ;; esac
     [ -e "$bkp" ] || { warn "backup missing: $bkp"; continue; }
     run mkdir -p "$(dirname "$orig")"; run cp -a "$bkp" "$orig"; ok "restored $orig"
   done
@@ -265,10 +318,13 @@ uninstall)
   for d in .config/omarchy/plugins/jarviskit.hud .config/omarchy/plugins/jarviskit.panel .config/jarvis/self-idle \
            .config/voice-command/shortcuts.d .local/share/jarvis-wake .local/share/jarvis-gestures .local/share/brief \
            .config/systemd/user/service.d .config/systemd/user/jarvis-agent-.service.d .config/systemd/user/omarchy-crash-watch.service.d \
-           .config/jarvis/server/prompts .config/jarvis/server .config/jarvis/git-hooks .local/libexec/jarvis .local/share/jarvis-status; do
+           .config/jarvis/server/prompts .config/jarvis/server .config/jarvis/git-hooks .local/libexec/jarvis .local/share/jarvis-status \
+           .hammerspoon/jarvis/web .hammerspoon/jarvis .local/share/jarvis/mac/shims .local/share/jarvis/mac; do
     [ -d "$HOME/$d" ] && [ -z "$(ls -A "$HOME/$d")" ] && run rmdir "$HOME/$d"
   done
-  if [ "$NOSYS" = 0 ] && [ "$DRY" != 1 ]; then
+  if [ "$MAC" = 1 ] && [ "$NOSYS" = 0 ] && [ "$DRY" != 1 ]; then
+    hs=$(command -v hs || ls /Applications/Hammerspoon.app/Contents/Frameworks/hs/hs 2>/dev/null); [ -n "$hs" ] && "$hs" -c 'hs.reload()' >/dev/null 2>&1
+  elif [ "$NOSYS" = 0 ] && [ "$DRY" != 1 ]; then
     systemctl --user daemon-reload 2>/dev/null
     [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && hyprctl reload >/dev/null 2>&1
   fi
@@ -280,7 +336,8 @@ uninstall)
     ok "kit removed; backups kept in $KIT_STATE/backups"
   fi
   say_ "  Your data is untouched: ~/.local/share/jarvis (tasks, jobs, agent notes), your briefs folder, ~/.local/share/kokoro."
-  [ -d "$HOME/jarvis-data" ] && say_ "  Server: ~/jarvis-data (memory, reports, queue, logs) and ~/.config/jarvis/secrets.env are kept too." ;;
+  [ -d "$HOME/jarvis-data" ] && say_ "  Server: ~/jarvis-data (memory, reports, queue, logs) and ~/.config/jarvis/secrets.env are kept too."
+  exit 0 ;;
 
 # ------------------------------------------------------------------------------------------------ setup
 setup-voice)
@@ -290,6 +347,12 @@ setup-voice)
   fetch https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx "$K/kokoro-v1.0.onnx"
   fetch https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin "$K/voices-v1.0.bin"
   [ "$DRY" = 1 ] || { "$HOME/.local/bin/say" "Hello. Jarvis can talk now." && ok "spoke a test line"; } ;;
+setup-stt)   # Mac: the local speech-to-text model for whisper.cpp (JARVIS_STT_MODEL in kit.env picks another size)
+  W=$HOME/.local/share/jarvis/whisper; [ -f "$KIT_ENV" ] && . "$KIT_ENV"; M=${JARVIS_STT_MODEL:-base}
+  info "whisper.cpp model '$M' in $W"
+  command -v whisper-cli >/dev/null || command -v whisper-cpp >/dev/null || warn "whisper.cpp isn't installed: $(pkg_cmd) whisper-cpp"
+  run mkdir -p "$W"
+  fetch "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$M.bin" "$W/ggml-$M.bin" && ok "speech model ready" ;;
 setup-wake)
   W=$HOME/.local/share/jarvis-wake
   info "openWakeWord in $W"
@@ -308,9 +371,11 @@ take)
   dst=$(mf file | awk -v n="$name" '{ k=$0; sub(/.*\//,"",k); if (k==n) print $0 }' | head -1)
   [ -n "$dst" ] || die "no installed kit file called $name"
   rel=${dst#"$HOME"/}; src=$(ls "$KIT_SRC"/modules/*/home/"$rel" 2>/dev/null | head -1)
+  if [ "$MAC" = 1 ]; then m=$(ls "$KIT_SRC"/modules/mac/home*/"$rel" 2>/dev/null | head -1); [ -n "$m" ] && src=$m; fi   # the Mac version wins
   [ -n "$src" ] || die "the kit has no source for $rel (run: jarvis-kit update)"
   bk=$KIT_STATE/backups/take-$(date +%Y%m%d-%H%M%S); mkdir -p "$bk"; cp -p "$dst" "$bk/" 2>/dev/null || true
   cp "$src" "$dst" && chmod --reference="$src" "$dst"
+  [ "$MAC" = 1 ] && [[ $rel == .local/bin/* || $rel == .config/jarvis/*.sh ]] && mac_shebang "$dst"
   # record the kit's checksum so updates manage this file again
   if [ -f "$KIT_STATE/installed.sha256" ]; then
     grep -v "  $dst\$" "$KIT_STATE/installed.sha256" > "$KIT_STATE/installed.sha256.tmp"
@@ -352,6 +417,7 @@ update)
     tell --title "Jarvis update failed" --level error --file "$LOG" "The kit update didn't apply; nothing changed. The log has why."
     exit 1
   fi
+  [ "$MAC" = 1 ] && [ "$NOSYS" != 1 ] && "$HOME/.local/bin/jarvis-mac" reload >/dev/null 2>&1   # Hammerspoon picks up new Lua
   if [ "$NOSYS" != 1 ]; then   # new timers/services that the kit switches on by default
     systemctl --user daemon-reload
     . "$KIT_ENV" 2>/dev/null; for m in ${JARVIS_MODULES:-core}; do
@@ -375,6 +441,32 @@ apps)
   #                           password; otherwise leaves the built package and a notification to run `jarvis-kit apps`.
   AUTO=0; ALL=0; for a in "$@"; do case $a in --auto) AUTO=1 ;; --all) ALL=1 ;; esac; done
   quit() { [ "$AUTO" = 1 ] && exit 0; die "$1"; }
+  if [ "$MAC" = 1 ]; then   # a Mac has one desktop app: Jarvis Chat, built with Homebrew's Qt and copied into Applications
+    [ "$HOME" != "$(real_home)" ] && [ -z "${JARVIS_KIT_APPS_TEST:-}" ] && quit "not your login HOME: skipping the apps"
+    REPO=$(app_repo); A=$REPO/modules/desktop/apps/jarvis-chat; mkdir -p "$APPST"; LOG=$APPST/build.log
+    DEST=/Applications; [ -w "$DEST" ] || DEST=$HOME/Applications
+    tree=$(app_tree "$REPO" jarvis-chat)
+    if [ "$AUTO" = 1 ]; then   # updates: only rebuild an app you already have, and only when its sources changed
+      [ -d "$DEST/Jarvis Chat.app" ] && [ -n "$tree" ] && [ "$tree" != "$(cat "$APPST/jarvis-chat.built" 2>/dev/null)" ] || exit 0
+    elif [ "$ALL" = 0 ] && [ -d "$DEST/Jarvis Chat.app" ] && [ -n "$tree" ] && [ "$tree" = "$(cat "$APPST/jarvis-chat.built" 2>/dev/null)" ]; then
+      ok "Jarvis Chat is up to date"; exit 0
+    fi
+    command -v brew >/dev/null || quit "Homebrew is missing: run ./install-mac.sh"
+    if ! brew --prefix qt >/dev/null 2>&1 || [ ! -x "$(brew --prefix qt)/bin/qmake" ] && [ ! -x "$(brew --prefix qt)/bin/qmake6" ]; then
+      [ "$AUTO" = 1 ] && exit 0
+      info "Installing Qt (Homebrew; a few minutes, once)"; brew install qt >> "$LOG" 2>&1 || quit "couldn't install Qt: brew install qt"
+    fi
+    info "Building Jarvis Chat"
+    if (cd "$A" && bin/build-mac) >> "$LOG" 2>&1 && [ -d "$A/build/mac/Jarvis Chat.app" ]; then
+      mkdir -p "$DEST"; rm -rf "$DEST/Jarvis Chat.app.new"
+      cp -R "$A/build/mac/Jarvis Chat.app" "$DEST/Jarvis Chat.app.new" && rm -rf "$DEST/Jarvis Chat.app" && mv "$DEST/Jarvis Chat.app.new" "$DEST/Jarvis Chat.app"
+      [ -n "$tree" ] && echo "$tree" > "$APPST/jarvis-chat.built"
+      ok "Jarvis Chat is in $DEST (open it from Spotlight, or run: jarvis)"
+      pgrep -x jarvis-chat >/dev/null 2>&1 && say_ "  It's open now: close it and open it again to get the new version."
+      exit 0
+    fi
+    warn "Jarvis Chat didn't build (log: $LOG). Paste the log into a Jarvis chat to get it fixed."; [ "$AUTO" = 1 ] && exit 0; exit 1
+  fi
   command -v pacman >/dev/null || quit "the desktop apps are Arch packages: this needs pacman (Omarchy)"
   # shellcheck disable=SC1090
   [ -f "$KIT_ENV" ] && . "$KIT_ENV"

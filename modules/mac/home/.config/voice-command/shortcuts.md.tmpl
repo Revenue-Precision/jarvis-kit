@@ -1,0 +1,76 @@
+# Voice command shortcuts (Mac)
+# When a request matches one of these, run the command exactly as written (one Bash call).
+# Edit freely: one line per phrase, "phrase → command".
+
+open <app> (Safari, Notes, Slack, Claude, Finder, ...) → open -a "<App Name>"   (the name as it is in /Applications; if unsure: ls /Applications | grep -i <word>)
+open my emails / email / Gmail / inbox → open "https://mail.google.com/"
+open the browser → open -a Safari   (or the browser @@JARVIS_USER_NAME@@ named)
+open files / Finder → open -a Finder
+open a terminal → open -a Terminal
+open <website> (e.g. IMDb) → open "https://<site url>"
+open <a folder or file by name> → mdfind -name "<name>" | head -5 to find it, then open "<path>"
+go to sleep / sleep → jarvis-mac sleep
+lock the computer / lock → jarvis-mac lock
+dark mode / light mode → jarvis-mac dark on | off | toggle
+
+# Sound and screen
+pause / resume / play-pause → jarvis-mac media playpause
+next song / skip → jarvis-mac media next
+previous song / go back → jarvis-mac media previous
+volume N / louder / quieter → jarvis-mac volume N | +10 | -10        mute / unmute → jarvis-mac volume mute | unmute
+brightness N / brighter / dimmer → jarvis-mac brightness N | +15 | -15
+
+# Windows. "this window" = the focused window (leave the last argument out). Another one: its app name or part of its title.
+switch to X / bring up X → jarvis-mac focus "<app or title>"
+put this on the left / right half → jarvis-mac tile left | right        (also: top bottom left-third middle-third right-third top-left ...)
+maximise / make this full width → jarvis-mac tile max        centre this window → jarvis-mac tile center
+full screen → jarvis-mac fullscreen on        leave full screen → jarvis-mac fullscreen off
+put X on the other screen → jarvis-mac screen next "<app or title>"
+minimise this → jarvis-mac minimize        close this window → jarvis-mac close
+quit X → jarvis-mac quit "<App Name>"
+what's open → jarvis-mac windows   (reply: the apps, short)
+set me up for work → open Gmail and the chat app @@JARVIS_USER_NAME@@ uses, wait 3s, then: jarvis-mac tile left "<browser>" and jarvis-mac tile right "<chat app>"
+
+# Inside an app, without moving the pointer
+press / click <button> (in X) → jarvis-mac press "<Button label>" ["<app>"]   (if it says no such control: jarvis-mac ui ["<app>"] to see the labels and numbers, then press the number)
+type / put <text> in <field> → jarvis-mac set "<field label>" "<text>" ["<app>"]
+<menu item> (e.g. "export as PDF", "new window") → jarvis-mac menu "File > Export as PDF…" ["<app>"]   (exact menu names, with … where the menu shows it)
+what does this say / read this window → jarvis-mac read   (then answer from the text, short)
+new tab / close tab / reload (in the front app) → jarvis-mac key "cmd+t" | "cmd+w" | "cmd+r"
+
+# Tasks (Jarvis to-do list). Reply with what changed, e.g. "Added: pay the invoice."
+remind me to X / add X to my list / add a task X → jtask add "X"
+I did X / done with X / tick off X / X is done → jtask done "X"
+undo / I didn't actually do X → jtask undo "X"
+what's on my list / my tasks / what do I need to do → jtask list   (reply: the count and the first 3, short)
+
+# Delegation (background agents). Reply briefly that you've handed it off, e.g. "On it. I'll report back."
+go and X / look into X / research X / find out X / work out X / can you X (a job that takes more than a few seconds, not a desktop action) → jarvis-do --source voice "X (full request, in @@JARVIS_USER_NAME@@'s words)"
+a code job naming a project in @@JARVIS_WORK_DIR@@ → ls @@JARVIS_WORK_DIR@@ to find the folder, then jarvis-do --source voice --cwd @@JARVIS_WORK_DIR@@/<folder> "X"
+a job inside a Mac app (e.g. "go through the invoices in Numbers and list who hasn't paid") → jarvis-do --source voice --tools "Bash(jarvis-mac:*)" "X (full request). Use jarvis-mac ui / read / press / set / menu to work in the app."
+how are my agents doing / any jobs running / what's Jarvis working on → jarvis-jobs say   (reply with that sentence)
+add X to the night list / tonight work on X → jtask add "X" --for claude [--project ~/Work/<folder>]
+
+# What needs me, sessions, routines
+what needs me / anything waiting for me → jarvis-needs say   (reply with that sentence)
+approve it / yes go ahead (when ONE thing is waiting for approval) → jarvis-needs list --json to get its id, then jarvis-needs act <id> approve   ·   reject it / no don't → jarvis-needs act <id> reject
+how are my sessions / what are my Claudes doing → jarvis-sessions say
+open the X session / agent → jarvis-sessions --json to find its id, then jarvis-sessions open <id>   (a named agent: jarvis-agent open <name>)
+every <day/time> do X / whenever a file lands in <folder> do X → jarvis-routine add "<the whole sentence>"   (reply with what it printed)
+what routines do I have → jarvis-routine list   ·   stop / pause the X routine → jarvis-routine pause "<name>"
+
+# YouTube — ALWAYS actually play a video, never just open a search page.
+play something / put something on YouTube (a mood/genre, e.g. "something chill") → jarvis-yt search "<good query for that mood, e.g. chill lofi mix>" 8, pick the best fit (prefer long mixes for background music, varied picks, skip shorts), then jarvis-yt play <id>. Reply with the title in a few words.
+play <specific video/artist/song> on YouTube → jarvis-yt search "<it>" 5, pick the right one, jarvis-yt play <id>
+play X in the background / just the audio → jarvis-yt bg "<query>"   ·   stop the background music → jarvis-yt stop
+
+# Spotify — play EXACTLY what was asked (no API needed).
+play my liked songs → jarvis-spotify liked
+play <song / artist / album / playlist / mood> on Spotify → jarvis-spotify find "<it, with artist if known>" <track|album|artist|playlist>   (one command: finds and plays; for a mood like "something chill" use playlist). Reply with what it printed as now playing.
+"play X" with no service named → Spotify for songs/artists/albums if Spotify is installed, else Music: osascript -e 'tell application "Music" to play (first track whose name contains "X")'; YouTube (jarvis-yt) for videos, mixes, talks.
+
+# Focus mode
+focus (for N minutes / an hour / half an hour) (on X) → jarvis-focus start <minutes, default 60> "<X if given>"   (reply with its one-line output)
+how long left / am I still focusing → jarvis-focus status
+
+make / write / put it in a doc, a document → jarvis-do --source voice --add-dir @@JARVIS_BRIEFS_DIR@@ "X (full request); save the result as Markdown in @@JARVIS_BRIEFS_DIR@@/ and open it with: mdview <file>"

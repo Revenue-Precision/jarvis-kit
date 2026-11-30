@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# jarvis-locked — exit 0 while the screen is locked (Omarchy: hyprlock is running). brief-watch, jarvis-return,
+# jarvis-eod and jarvis-personal ask this instead of looking for hyprlock themselves, so Jarvis for Mac can answer
+# the same question its own way.
+pgrep -x hyprlock >/dev/null

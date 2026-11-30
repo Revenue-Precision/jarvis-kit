@@ -1,0 +1,5 @@
+#!/bin/bash
+# jrun-py SCRIPT [args...] — like jrun, for the kit's Python scripts (they call notify-send, flock, ... by name).
+. "$HOME/.local/share/jarvis/mac/env.sh"
+s=$1; shift
+exec "${JARVIS_PYTHON:-python3}" "$s" "$@"

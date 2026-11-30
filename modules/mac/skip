@@ -1,0 +1,21 @@
+# Files of the other modules that are NOT installed on a Mac (one shell pattern per line, matched against the path
+# under $HOME; * crosses folders). Each is either Omarchy/Hyprland-only or replaced by something in this module.
+# PARITY.tsv gives the reason per script; tests/mac.sh checks the two agree.
+
+# The HUD and bar panel are Omarchy shell plugins: on a Mac they are ~/.hammerspoon/jarvis/{hud,tray,menubar}.lua
+.config/omarchy/*
+# Linux-only scripts
+.local/bin/jarvis-crashfix
+.local/bin/jtask-menu
+.local/bin/jarvis-self-timeline
+.config/jarvis/self-idle/*
+# ...and their units. (Every other unit file is installed as it is: launchd agents are made from them.)
+.config/systemd/user/jarvis-crashfix.service
+.config/systemd/user/jarvis-self-timeline.service
+.config/systemd/user/service.d/*
+.config/systemd/user/jarvis-agent-.service.d/*
+# Not on a Mac yet (they drive the Discord window key by key): see PARITY.tsv
+.local/bin/jarvis-discord
+.local/bin/jarvis-reply
+.config/systemd/user/jarvis-discord.service
+.config/voice-command/shortcuts.d/work.md

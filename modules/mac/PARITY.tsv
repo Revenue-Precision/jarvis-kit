@@ -1,0 +1,69 @@
+# Where every kit script stands on a Mac. tests/mac.sh fails if a script of core, agents, work or self is missing here,
+# so a script added on Omarchy can't silently be absent (or broken) on a Mac.
+#   shared   the same file runs on both: it only needs commands that exist on a Mac or that Jarvis for Mac stands in
+#            for (~/.local/share/jarvis/mac/shims: notify-send, systemctl, systemd-run, flock, setsid, pw-record, ...)
+#   ported   a Mac version with the same name and command line: modules/mac/home/ or modules/mac/home-<module>/
+#   skipped  not installed on a Mac (listed in modules/mac/skip)
+# module <tab> script <tab> class <tab> note
+core	brief-watch	shared	asks jarvis-locked whether the screen is locked
+core	jarvis	ported	opens the Jarvis Chat app; `jarvis mac` opens the Mac guide
+core	jarvis-afternoon	shared
+core	jarvis-ask	shared
+core	jarvis-brief	shared	the reader is mdview's window when there's no hyprctl
+core	jarvis-claude	shared	needs Homebrew bash 5 and GNU date (the script launcher provides both)
+core	jarvis-clip-hook	ported	ps instead of /proc, pbpaste instead of wl-paste
+core	jarvis-crashfix	skipped	reads systemd's journal and core dumps; macOS crash reports are a different thing
+core	jarvis-ctl	shared	wake/gestures switch through the systemctl stand-in; battery from pmset
+core	jarvis-dismiss	ported	stops sox instead of pw-record
+core	jarvis-do	shared	on a Mac it may also brew install a missing tool, read apps with jarvis-mac, and must jarvis-approve
+core	jarvis-eod	shared
+core	jarvis-focus	ported	hides apps instead of parking windows; Focus through two Shortcuts
+core	jarvis-hud	shared	`info` takes cpu/memory/battery from mac/sysinfo
+core	jarvis-insights	shared
+core	jarvis-jobs	shared
+core	jarvis-locked	ported	reads the flag Hammerspoon keeps (watch.lua)
+core	jarvis-log	shared
+core	jarvis-look	ported	jarvis-mac screenshot instead of grim + hyprctl
+core	jarvis-notify	shared	a decision also goes on the Needs-you list
+core	jarvis-nudge	ported	follows activity.tsv (written by Hammerspoon) instead of Hyprland's socket
+core	jarvis-privacy	ported	the same, with the Mac's keys in its messages
+core	jarvis-return	shared
+core	jarvis-said	ported	opens in the reading window
+core	jarvis-spotify	ported	AppleScript instead of MPRIS
+core	jarvis-stats	shared
+core	jarvis-tell	shared
+core	jarvis-theme	ported	island / overlay / behind the windows
+core	jarvis-trust	shared
+core	jarvis-whereami	shared	window history comes from Hammerspoon
+core	jarvis-yt	shared	the browser is `open`; background audio needs mpv and yt-dlp (brew)
+core	jtask	shared
+core	jtask-menu	skipped	a bar widget for Omarchy's menu; on a Mac tasks are in Jarvis Chat and the voice
+core	mdview	ported	Hammerspoon reading window instead of a Chromium app window
+core	morning-brief	shared
+core	say	ported	Kokoro through sox, or the Mac's built-in voice until Kokoro is downloaded
+core	say-mute	ported
+core	say-stop	ported
+core	say-toggle	ported
+core	voice-command	shared	sources mac/voice.sh: whisper.cpp speech-to-text, the Mac prompt and allowed commands
+agents	jarvis-agent	shared	`open` goes through jarvis-term / jarvis-sessions
+agents	jarvis-recent	shared	`open` goes through jarvis-sessions
+agents	jarvis-session	ported	finds the session through Jarvis's Claude Code hooks instead of a window class
+work	jarvis-autopilot	shared
+work	jarvis-backlog	shared
+work	jarvis-deploy	shared
+work	jarvis-deploy-status	shared
+work	jarvis-discord	skipped	not yet on a Mac: it reads Omarchy's notification history and Hyprland window titles
+work	jarvis-meetings	shared	pauses Spotify/Music with AppleScript; a live call = some app holding the microphone
+work	jarvis-metrics-review	shared
+work	jarvis-night	shared
+work	jarvis-parity-daily	shared
+work	jarvis-pr-review	shared
+work	jarvis-release	shared	its timer goes through the systemctl stand-in
+work	jarvis-reply	skipped	not yet on a Mac: it drives the Discord window key by key through wtype and grim
+work	jarvis-report-fixer	shared
+work	jarvis-seo-daily	shared
+work	jarvis-watch	shared	the disk clean-up steps that need pacman/journalctl do nothing on a Mac
+self	jarvis-autonomy-report	shared
+self	jarvis-personal	shared
+self	jarvis-self-report	shared	app names are macOS app names; the dictation section is empty without a superwhisper command
+self	jarvis-self-timeline	skipped	Hammerspoon writes the same timeline (watch.lua) when the self module is installed

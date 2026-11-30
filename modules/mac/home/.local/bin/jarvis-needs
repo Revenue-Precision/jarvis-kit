@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""jarvis-needs — the "Needs you" list: everything that is waiting on you, in one place.
+
+  jarvis-needs [list] [--json]        what's waiting, most pressing first
+  jarvis-needs count                  how many
+  jarvis-needs say                    one sentence for the voice
+  jarvis-needs act <id> [key]         press one of an item's buttons (ids and keys come from the list)
+  jarvis-needs add --title "..." [--detail "..."] [--kind decision|approval|info] [--source NAME] [--file report.md]
+                   [--action key=Label ...] [--wait SECONDS]
+                                      put something on the list. With --wait it stays until a button is pressed and
+                                      prints that button's key (nothing if the time runs out)
+  jarvis-needs clear                  drop everything that is only a "you might want to read this"
+
+What's on it:
+  approval   Jarvis or an agent wants your OK before it sends, buys or deletes something (jarvis-approve)
+  decision   an agent stopped because the call is yours
+  session    a Claude Code session is waiting: it asked permission, asked a question, or finished a long piece of work
+  notify     a notification with buttons you haven't answered yet
+  failed     a background job that didn't finish
+  pr         pull requests your agents opened, to review
+  job        a background job that finished, with its report
+
+The tray under the notch (Control+Option+N) shows this list; so does `jarvis-needs`. Nothing here decides for you."""
+import json, os, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path.home()
+ST = HOME / ".local/state/jarvis"
+NEEDS = ST / "needs"            # <id>.json items; <id>.result answers; seen.json
+NOTIFY = ST / "notify"          # pending notifications with buttons (the notify-send stand-in)
+JOBS = HOME / ".local/share/jarvis/jobs"
+BIN = HOME / ".local/bin"
+SEEN = NEEDS / "seen.json"
+PRS = NEEDS / "prs.json"
+ORDER = {"approval": 0, "notify": 1, "decision": 2, "session": 3, "failed": 4, "pr": 5, "job": 6, "info": 7}
+
+
+def now():
+    return int(time.time())
+
+
+def ago(ts):
+    s = max(0, now() - int(ts or 0))
+    if s < 60: return "now"
+    if s < 3600: return f"{s // 60}m"
+    if s < 86400: return f"{s // 3600}h"
+    return f"{s // 86400}d"
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0); return True
+    except ProcessLookupError:
+        return False
+    except (PermissionError, ValueError, TypeError):
+        return True
+
+
+def read(path, default=None):
+    try:
+        return json.loads(Path(path).read_text())
+    except Exception:
+        return default
+
+
+def write(path, data):
+    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data)); tmp.replace(path)
+
+
+def seen():
+    s = read(SEEN, None)
+    if s is None:
+        # first run: what's already finished isn't news. Start from now.
+        s = {"_since": now()}
+        write(SEEN, s)
+    cutoff = now() - 14 * 86400
+    return {k: v for k, v in s.items() if k == "_since" or v > cutoff}
+
+
+def mark_seen(key):
+    s = seen(); s[key] = now(); write(SEEN, s)
+
+
+def run_detached(argv):
+    try:
+        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+        return True
+    except OSError:
+        return False
+
+
+# ---------------------------------------------------------------------------------------------- sources
+def from_notify():
+    out = []
+    if not NOTIFY.is_dir():
+        return out
+    for f in NOTIFY.glob("*.json"):
+        p = read(f)
+        if not p or not p.get("actions"):
+            continue
+        if p.get("expires", 0) < now() or not alive(p.get("pid")):
+            f.unlink(missing_ok=True); continue
+        acts = [{"key": a["key"], "label": a.get("label") or a["key"], "primary": i == 0} for i, a in enumerate(p["actions"])
+                if a.get("key") != "default" or len(p["actions"]) == 1]
+        out.append({"id": f"notify:{p['id']}", "kind": "notify", "title": p.get("title", ""), "detail": p.get("body", ""),
+                    "source": p.get("app", "Jarvis"), "ts": p.get("ts", now()), "actions": acts})
+    return out
+
+
+def from_queue():
+    out = []
+    if not NEEDS.is_dir():
+        return out
+    for f in NEEDS.glob("*.json"):
+        if f.name in ("seen.json", "prs.json"):
+            continue
+        it = read(f)
+        if not it or "id" not in it:
+            continue
+        if it.get("wait"):   # someone is waiting on the answer: gone if they stopped waiting
+            if it.get("expires", 0) < now() or not alive(it.get("pid")):
+                f.unlink(missing_ok=True); continue
+        elif now() - it.get("ts", 0) > 7 * 86400:
+            f.unlink(missing_ok=True); continue
+        acts = [{"key": a["key"], "label": a.get("label") or a["key"], "primary": i == 0, "danger": a["key"] in ("reject", "no", "cancel")}
+                for i, a in enumerate(it.get("actions") or [])]
+        if not it.get("wait"):
+            if it.get("agent"): acts.insert(0, {"key": "session", "label": "Open session", "primary": True, "hide": True})
+            if it.get("file"): acts.append({"key": "read", "label": "Read report", "primary": not it.get("agent"), "hide": True})
+            acts.append({"key": "dismiss", "label": "Dismiss"})
+        out.append({"id": f"need:{it['id']}", "kind": it.get("kind", "info"), "title": it.get("title", ""),
+                    "detail": it.get("detail", ""), "source": it.get("source", ""), "ts": it.get("ts", now()),
+                    "file": it.get("file", ""), "actions": acts})
+    return out
+
+
+def from_sessions(sn):
+    out = []
+    exe = BIN / "jarvis-sessions"
+    if not os.access(exe, os.X_OK):
+        return out
+    try:
+        rows = json.loads(subprocess.run([str(exe), "--json", "30"], capture_output=True, text=True, timeout=20).stdout or "[]")
+    except Exception:
+        return out
+    for r in rows:
+        if not r.get("live"):
+            continue
+        sid = r["id"]
+        if r["state"] == "needs-you":
+            key = f"session:{sid}:{r.get('needs_since', 0)}"
+            if key in sn: continue
+            out.append({"id": f"session:{sid}", "kind": "session", "title": f"{r['title']} needs you", "detail": r.get("message", ""),
+                        "source": r.get("folder", ""), "ts": r.get("needs_since") or r.get("ts", now()), "seenkey": key,
+                        "actions": [{"key": "open", "label": "Open session", "primary": True, "hide": True}, {"key": "dismiss", "label": "Dismiss"}]})
+        elif r["state"] == "done" and r.get("turn_secs", 0) >= 120:   # it worked for a while and is finished
+            key = f"session:{sid}:{r.get('done_at', 0)}"
+            if key in sn or r.get("done_at", 0) < sn.get("_since", 0): continue
+            out.append({"id": f"session:{sid}", "kind": "session", "title": f"{r['title']} has finished", "detail": r.get("message", ""),
+                        "source": r.get("folder", ""), "ts": r.get("done_at") or r.get("ts", now()), "seenkey": key,
+                        "actions": [{"key": "open", "label": "Open session", "primary": True, "hide": True}, {"key": "dismiss", "label": "Dismiss"}]})
+    return out
+
+
+def from_jobs(sn):
+    out = []
+    if not JOBS.is_dir():
+        return out
+    cutoff = max(now() - 48 * 3600, sn.get("_since", 0))
+    for d in sorted(JOBS.iterdir(), reverse=True)[:60]:
+        jf = d / "job.json"
+        try:
+            if jf.stat().st_mtime < cutoff: continue
+        except OSError:
+            continue
+        j = read(jf)
+        if not j or j.get("status") not in ("done", "failed"):
+            continue
+        key = f"job:{j.get('id', d.name)}"
+        if key in sn:
+            continue
+        failed = j["status"] == "failed"
+        out.append({"id": key, "kind": "failed" if failed else "job", "title": str(j.get("task", ""))[:110],
+                    "detail": j.get("spoken", ""), "source": str(j.get("source", "")), "ts": int(jf.stat().st_mtime), "seenkey": key,
+                    "actions": [{"key": "read", "label": "Read report", "primary": True, "hide": True}, {"key": "dismiss", "label": "Dismiss"}]})
+    return out
+
+
+def from_prs(sn):
+    """Pull requests to review (work module). Asking GitHub is slow, so this reads a copy refreshed in the background."""
+    exe = BIN / "jarvis-backlog"
+    if not os.access(exe, os.X_OK):
+        return []
+    try:
+        age = now() - PRS.stat().st_mtime
+    except OSError:
+        age = 10 ** 9
+    if age > 600 and not (NEEDS / "prs.lock").exists():
+        NEEDS.mkdir(parents=True, exist_ok=True)
+        run_detached(["/bin/sh", "-c", f'touch "{NEEDS}/prs.lock"; "{exe}" prs --json > "{PRS}.new" 2>/dev/null && mv "{PRS}.new" "{PRS}"; rm -f "{NEEDS}/prs.lock" "{PRS}.new"'])
+    else:
+        try:
+            if now() - (NEEDS / "prs.lock").stat().st_mtime > 900: (NEEDS / "prs.lock").unlink()
+        except OSError:
+            pass
+    out = []
+    for p in read(PRS, []) or []:
+        url = p.get("url", "")
+        if not url or p.get("isDraft") or f"pr:{url}" in sn:
+            continue
+        out.append({"id": f"pr:{url}", "kind": "pr", "title": f"{p.get('repo', '')}#{p.get('number', '')}  {p.get('title', '')}",
+                    "detail": f"checks: {p.get('checks', '?')}", "source": p.get("repo", ""), "ts": now(), "seenkey": f"pr:{url}", "url": url,
+                    "actions": [{"key": "open", "label": "Open on GitHub", "primary": True, "hide": True}, {"key": "dismiss", "label": "Dismiss"}]})
+    return out
+
+
+def items():
+    sn = seen()
+    its = from_notify() + from_queue() + from_sessions(sn) + from_jobs(sn) + from_prs(sn)
+    its.sort(key=lambda i: (ORDER.get(i["kind"], 9), -int(i.get("ts", 0))))
+    for i in its:
+        i["age"] = ago(i.get("ts", now()))
+    return its
+
+
+# ---------------------------------------------------------------------------------------------- actions
+def act(item_id, key):
+    kind, _, rest = item_id.partition(":")
+    key = key or "default"
+    if kind == "notify":
+        if not (NOTIFY / f"{rest}.json").exists():
+            print("that notification has gone", file=sys.stderr); return 1
+        (NOTIFY / f"{rest}.result").write_text(key); return 0
+    if kind == "need":
+        f = NEEDS / f"{rest}.json"; it = read(f)
+        if not it:
+            print("that item has gone", file=sys.stderr); return 1
+        if it.get("wait"):
+            (NEEDS / f"{rest}.result").write_text(key); return 0
+        if key == "session" and it.get("agent"):
+            run_detached([str(BIN / "jarvis-agent"), "open", it["agent"]])
+        elif key == "read" and it.get("file"):
+            run_detached([str(BIN / "mdview"), it["file"], it.get("title", "Jarvis")])
+        else:
+            for a in it.get("actions") or []:
+                if a["key"] == key and a.get("cmd"):
+                    run_detached(a["cmd"])
+        f.unlink(missing_ok=True); return 0
+    its = {i["id"]: i for i in items()}
+    it = its.get(item_id)
+    if kind == "session":
+        if key == "open":
+            run_detached([str(BIN / "jarvis-sessions"), "open", rest])
+        if it and it.get("seenkey"): mark_seen(it["seenkey"])
+        return 0
+    if kind == "job":
+        if key == "read":
+            res = JOBS / rest / "result.md"
+            if res.exists(): run_detached([str(BIN / "mdview"), str(res), "Job report"])
+        mark_seen(item_id); return 0
+    if kind == "pr":
+        if key == "open":
+            run_detached(["open" if sys.platform == "darwin" else "xdg-open", rest])
+        mark_seen(item_id); return 0
+    print(f"don't know how to act on {item_id}", file=sys.stderr); return 1
+
+
+def add(a):
+    it = {"kind": "info", "title": "", "detail": "", "source": "", "file": "", "actions": [], "ts": now()}
+    wait = 0; i = 0
+    while i < len(a):
+        o = a[i]; v = a[i + 1] if i + 1 < len(a) else ""
+        if o == "--title": it["title"] = v; i += 2
+        elif o == "--detail": it["detail"] = v[:2000]; i += 2
+        elif o == "--kind": it["kind"] = v; i += 2
+        elif o == "--source": it["source"] = v; i += 2
+        elif o == "--agent": it["agent"] = v; i += 2
+        elif o == "--file": it["file"] = str(Path(v).expanduser()); i += 2
+        elif o == "--action":
+            k, _, label = v.partition("="); it["actions"].append({"key": k, "label": label or k}); i += 2
+        elif o == "--wait": wait = int(float(v or 0)); i += 2
+        else:
+            if not it["title"]: it["title"] = o
+            i += 1
+    if not it["title"]:
+        print("jarvis-needs add: --title is needed", file=sys.stderr); return 2
+    NEEDS.mkdir(parents=True, exist_ok=True)
+    it["id"] = f"{now()}-{os.getpid()}"
+    f, res = NEEDS / f"{it['id']}.json", NEEDS / f"{it['id']}.result"
+    if not wait:
+        write(f, it); print(it["id"]); return 0
+    it.update(wait=True, expires=now() + wait, pid=os.getpid())
+    if not it["actions"]:
+        it["actions"] = [{"key": "ok", "label": "OK"}]
+    write(f, it)
+    key = ""
+    try:
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            if res.exists():
+                key = res.read_text().strip(); break
+            time.sleep(0.3)
+    finally:
+        f.unlink(missing_ok=True); res.unlink(missing_ok=True)
+    if key:
+        print(key)
+    return 0 if key else 3
+
+
+def say(its):
+    if not its:
+        return "Nothing needs you."
+    lead = its[:3]
+    names = "; ".join(i["title"][:70] for i in lead)
+    more = len(its) - len(lead)
+    n = len(its)
+    return f"{n} thing{'s' if n != 1 else ''} need{'s' if n == 1 else ''} you: {names}" + (f"; and {more} more." if more else ".")
+
+
+def main(a):
+    cmd = a[0] if a and not a[0].startswith("-") else "list"
+    rest = a[1:] if a and not a[0].startswith("-") else a
+    if cmd in ("help", "-h", "--help") or "--help" in a or "-h" in a:
+        print(__doc__); return 0
+    if cmd == "add":
+        return add(rest)
+    if cmd == "act":
+        if not rest:
+            print("jarvis-needs act <id> [key]", file=sys.stderr); return 2
+        return act(rest[0], rest[1] if len(rest) > 1 else "")
+    if cmd == "clear":
+        for i in items():
+            if i["kind"] in ("job", "failed", "pr", "info") or (i["kind"] == "session"):
+                act(i["id"], "dismiss")
+        return 0
+    its = items()
+    if cmd == "count":
+        print(len(its)); return 0
+    if cmd == "say":
+        print(say(its)); return 0
+    if cmd != "list":
+        print(__doc__); return 2
+    if "--json" in a:
+        print(json.dumps({"count": len(its), "items": its})); return 0
+    if not its:
+        print("Nothing needs you."); return 0
+    for i in its:
+        acts = " / ".join(f"{x['label']} [{x['key']}]" for x in i["actions"])
+        print(f"{i['kind']:<9} {i['age']:>4}  {i['title'][:90]}")
+        if i.get("detail"): print(f"{'':16}{' '.join(i['detail'].split())[:110]}")
+        print(f"{'':16}id: {i['id']}   {acts}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

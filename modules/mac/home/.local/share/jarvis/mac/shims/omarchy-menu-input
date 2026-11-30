@@ -1,0 +1,4 @@
+#!/bin/bash
+# omarchy-menu-input "Prompt" [--width N] → a small text box; prints what was typed, exit 1 on Cancel.
+p=${1:-Jarvis}; p=${p//\\/\\\\}; p=${p//\"/\\\"}
+osascript -e "text returned of (display dialog \"$p\" default answer \"\" with title \"Jarvis\" buttons {\"Cancel\", \"OK\"} default button \"OK\")" 2>/dev/null

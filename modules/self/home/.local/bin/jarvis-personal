@@ -391,6 +391,9 @@ def context():
 
 # ---------------------------------------------------------------- desktop helpers
 def locked():
+    exe = os.path.expanduser("~/.local/bin/jarvis-locked")   # hyprlock on Omarchy, Hammerspoon's flag on a Mac
+    if os.access(exe, os.X_OK):
+        return subprocess.run([exe], capture_output=True).returncode == 0
     return subprocess.run(["pgrep", "-x", "hyprlock"], capture_output=True).returncode == 0
 
 

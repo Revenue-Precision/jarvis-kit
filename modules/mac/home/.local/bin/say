@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# say "text"  |  echo text | say   — speak. Jarvis's own voice (Kokoro, local) once it's downloaded with
+# jarvis-kit setup-voice; until then the Mac's built-in voice, so Jarvis talks from the first minute.
+# VOICE env or ~/.config/say/voice picks the Kokoro voice; JARVIS_MAC_VOICE in kit.env picks the Mac one (say -v '?').
+K=~/.local/share/kokoro
+{ [ -e ~/.local/state/jarvis/in-meeting ] || [ -e ~/.local/state/jarvis/focus ]; } && [ -z "${JARVIS_FORCE:-}" ] && exit 0   # quiet during meetings/calls/focus
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
+VOICE=${VOICE:-$(cat ~/.config/say/voice 2>/dev/null || echo af_heart)}
+if [ $# -gt 0 ]; then text="$*"; elif [ ! -t 0 ]; then text=$(timeout 2 cat); else text=""; fi
+[ -z "$text" ] && exit 0
+~/.local/bin/jarvis-hud speaking "$text" 2>/dev/null
+trap '~/.local/bin/jarvis-hud idle speaking 2>/dev/null' EXIT
+if [ -x "$K/venv/bin/python" ] && [ -s "$K/kokoro-v1.0.onnx" ] && command -v sox >/dev/null; then
+  "$K/venv/bin/python" "$K/speak.py" "$VOICE" "$text" 2>/dev/null \
+    | sox -q -t raw -r 24000 -c 1 -e floating-point -b 32 - -d 2>/dev/null
+else
+  printf '%s' "$text" | /usr/bin/say ${JARVIS_MAC_VOICE:+-v "$JARVIS_MAC_VOICE"} -f - 2>/dev/null
+fi

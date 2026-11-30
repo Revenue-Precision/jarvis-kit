@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Shut Jarvis up and clear the island right now (CTRL+OPTION+.). Cancels a recording in progress too.
+~/.local/bin/say-stop
+P=~/.local/state/voice-command/rec.pid
+[ -f "$P" ] && kill -INT "$(cat "$P")" 2>/dev/null
+rm -f "$P"
+~/.local/bin/jarvis-hud idle

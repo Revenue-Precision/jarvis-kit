@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""jarvis-session-hook — Claude Code hook: tells Jarvis what each Claude Code session on this Mac is doing.
+
+Added to ~/.claude/settings.json by the installer (claude-hooks.py) for SessionStart, UserPromptSubmit, PreToolUse,
+PermissionRequest, Notification, Stop and SessionEnd. Each event updates ~/.local/state/jarvis/sessions/<session id>.json:
+  {id, cwd, state: idle | working | needs-you | done, message, prompt, pid, tty, started, turn_started, turn_secs, ts}
+The island, the menu bar and the "Needs you" tray read those files (jarvis-sessions, jarvis-needs).
+
+Background runs (`claude -p`: jobs, agents, the voice) are left out: their results arrive as jobs. Never blocks and
+never prints: any failure is silent and exits 0, so a problem here can't get in the way of Claude."""
+import json, os, subprocess, sys, time
+from pathlib import Path
+
+D = Path.home() / ".local/state/jarvis/sessions"
+
+
+def ps(pid, what):
+    try:
+        return subprocess.run(["ps", "-o", f"{what}=", "-p", str(pid)], capture_output=True, text=True, timeout=2).stdout.strip()
+    except Exception:
+        return ""
+
+
+def claude_process():
+    """(pid, tty, headless) of the claude process this hook belongs to: walk up from our parent."""
+    pid = os.getppid()
+    for _ in range(5):
+        args = ps(pid, "args")
+        if not args:
+            break
+        if "claude" in args and "jarvis-session-hook" not in args:   # the shell that runs this hook also names it
+            words = args.split()
+            headless = "-p" in words or "--print" in words
+            tty = ps(pid, "tty")
+            return pid, ("" if tty in ("", "?", "??") else tty), headless
+        try:
+            pid = int(ps(pid, "ppid") or 0)
+        except ValueError:
+            break
+        if pid <= 1:
+            break
+    return 0, "", False
+
+
+def last_reply(transcript):
+    """The last thing Claude said in this session (first 300 characters), from the tail of its transcript."""
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, 2); size = f.tell(); f.seek(max(0, size - 200000))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if o.get("type") != "assistant":
+            continue
+        content = o.get("message", {}).get("content")
+        if isinstance(content, list):
+            text = " ".join(x.get("text", "") for x in content if isinstance(x, dict) and x.get("type") == "text").strip()
+            if text:
+                return " ".join(text.split())[:300]
+    return ""
+
+
+def main():
+    try:
+        ev = json.load(sys.stdin)
+    except Exception:
+        return
+    sid = str(ev.get("session_id") or "")
+    name = ev.get("hook_event_name") or ""
+    if not sid or not name or "/" in sid:
+        return
+    D.mkdir(parents=True, exist_ok=True)
+    f, skip = D / f"{sid}.json", D / f".headless-{sid}"
+    if skip.exists():
+        if name == "SessionEnd":
+            skip.unlink(missing_ok=True)
+        return
+    now = int(time.time())
+    try:
+        s = json.loads(f.read_text())
+    except Exception:
+        s = None
+    if s is None:
+        if os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli":
+            pid, tty, headless = 0, "", True
+        else:
+            pid, tty, headless = claude_process()
+        if headless:
+            if name != "SessionEnd":
+                skip.write_text(str(now))
+            return
+        s = {"id": sid, "pid": pid, "tty": tty, "started": now, "state": "idle", "message": ""}
+    s["cwd"] = ev.get("cwd") or s.get("cwd", "")
+    s["transcript"] = ev.get("transcript_path") or s.get("transcript", "")
+    s["ts"] = now; s["event"] = name
+    if ev.get("session_title"):
+        s["title"] = str(ev["session_title"])[:120]
+    if name == "SessionEnd":
+        f.unlink(missing_ok=True); return
+    if name == "SessionStart":
+        s["state"] = "idle"
+    elif name == "UserPromptSubmit":
+        s["state"] = "working"; s["turn_started"] = now; s["message"] = ""
+        s["prompt"] = " ".join(str(ev.get("prompt") or "").split())[:200]
+    elif name == "PreToolUse":
+        if s.get("state") == "working":
+            return   # nothing new: don't rewrite the file for every tool call
+        s["state"] = "working"; s["message"] = ""
+    elif name == "PermissionRequest":   # Claude stopped to ask whether it may do something
+        ti = ev.get("tool_input") if isinstance(ev.get("tool_input"), dict) else {}
+        what = ti.get("description") or ti.get("command") or ti.get("file_path") or ti.get("url") or ""
+        s["state"] = "needs-you"; s["needs_since"] = now
+        s["message"] = (f"Wants to use {ev.get('tool_name') or 'a tool'}" + (f": {what}" if what else ""))[:300]
+    elif name == "Notification":
+        msg = str(ev.get("message") or "")
+        kind = str(ev.get("notification_type") or "")
+        waiting = kind == "idle_prompt" or "waiting for your input" in msg.lower()
+        if waiting and s.get("state") in ("done", "idle"):
+            return   # it already finished its turn: that isn't a new thing to tell you
+        s["state"] = "needs-you"; s["message"] = msg[:300]; s["needs_since"] = now
+    elif name == "Stop":
+        s["state"] = "done"
+        s["turn_secs"] = now - int(s.get("turn_started") or now)
+        said = " ".join(str(ev.get("last_assistant_message") or "").split())[:300]
+        s["message"] = said or (last_reply(s["transcript"]) if s.get("transcript") else "")
+        s["done_at"] = now
+    else:
+        return
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(s))
+    tmp.replace(f)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        pass
+    sys.exit(0)

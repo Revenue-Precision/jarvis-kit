@@ -11,6 +11,7 @@ D=${JARVIS_BRIEFS_DIR:-$HOME/Work/briefs}; ME=${JARVIS_USER_NAME:-}
 #  reader opened from a notification could land on another workspace, unnoticed.)
 open_reader() {
   local file=$1 title=$2 ws before addr
+  if ! command -v hyprctl >/dev/null 2>&1 && [ -x ~/.local/bin/jarvis-mac ]; then ~/.local/bin/mdview "$file" "$title"; return 0; fi   # a Mac
   ws=$(hyprctl activeworkspace -j 2>/dev/null | jq -r '.id // empty')
   before=$(hyprctl clients -j 2>/dev/null | jq -c '[.[].address]' 2>/dev/null); before=${before:-[]}
   # shellcheck disable=SC2016  # $1 and $code belong to the inner bash

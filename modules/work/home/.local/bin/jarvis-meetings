@@ -12,6 +12,9 @@ ME=${JARVIS_USER_NAME:-the user}
 ST=~/.local/state/jarvis; mkdir -p "$ST"; EV=$ST/events.json; FLAG=$ST/in-meeting
 
 pause_all() {
+  if command -v osascript >/dev/null 2>&1; then   # a Mac: pause the players that are open (never launches one)
+    for a in Spotify Music; do pgrep -x "$a" >/dev/null 2>&1 && osascript -e "tell application \"$a\" to pause" >/dev/null 2>&1; done; return 0
+  fi
   for p in $(busctl --user list --no-legend 2>/dev/null | awk '{print $1}' | grep '^org.mpris.MediaPlayer2\.'); do
     dbus-send --dest="$p" /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player.Pause 2>/dev/null
   done
@@ -20,6 +23,7 @@ speak() { [ -e ~/.config/say/muted ] || [ -e "$FLAG" ] || flock ~/.config/say/.l
 
 # Apps capturing the mic, minus our own listeners (wake word, Superwhisper, recorders)
 call_apps() {
+  if [ -x ~/.local/bin/jarvis-mac ]; then [ -e "$ST/mic-in-use" ] && echo "an app using the microphone"; return 0; fi   # a Mac: Hammerspoon's flag (watch.lua)
   pw-dump 2>/dev/null | jq -r '.[] | select(.type=="PipeWire:Interface:Node") | .info.props
     | select(.["media.class"]=="Stream/Input/Audio") | (.["application.name"] // .["node.name"] // "")' \
     | grep -viE 'pw-record|pw-cat|superwhisper|python|jarvis|^$' | sort -u

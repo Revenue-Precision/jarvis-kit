@@ -66,6 +66,12 @@ Open websites with omarchy-launch-browser <url>, not xdg-open. Prefer the app wi
 Never delete, install, purchase, shut down, reboot or send anything; if asked, refuse. The one exception: when '"$ME"' asks to message or reply to someone on Discord, run jarvis-reply discord (it writes and sends what '"$ME"' asked for, in the way '"$ME"' types).
 Anything that needs more than one quick lookup (research, finding leads or clients, lists, comparisons, writing or making a document, code) is a job: hand it straight to jarvis-do with the full request and reply that it'"'"'s started. Sending or drafting emails, calendar changes and anything in Gmail are jobs too: jarvis-do has those tools. Never tell the user to open Claude Code, restart it or reconnect anything: hand the request to jarvis-do instead. If you cannot check a fact (a keybinding, a setting), hand it to jarvis-do rather than guess. Never do that work yourself; you cannot write files. Do not send notifications yourself; your reply is shown as one. Reply in ONE short sentence under 12 words. No markdown.'
 
+# What the quick brain may run without asking (desktop actions and Jarvis's own commands).
+ALLOW=("Bash(hyprctl:*)" "Bash(omarchy-launch-or-focus:*)" "Bash(omarchy-launch-or-focus-webapp:*)" "Bash(omarchy-launch-webapp:*)" "Bash(omarchy-launch-browser:*)" "Bash(omarchy-launch-terminal:*)" "Bash(omarchy launch:*)" "Bash(omarchy toggle:*)" "Bash(omarchy system lock)" "Bash(systemctl suspend)" "Bash(uwsm-app:*)" "Bash(gtk-launch:*)" "Bash(omarchy-shell media:*)" "Bash(sleep:*)" "Bash(pgrep:*)" "Bash(wpctl:*)" "Bash(brightnessctl:*)" "Bash(ls:*)" "Bash(grep:*)" "Bash(jtask:*)" "Bash(jarvis-do:*)" "Bash(jarvis-jobs:*)" "Bash(jarvis-yt:*)" "Bash(jarvis-spotify:*)" "Bash(jarvis-focus:*)" "Bash(jarvis-reply:*)" "Bash(jarvis-discord:*)" "WebSearch" "Read")
+# Another system (a Mac) swaps in its own speech-to-text, prompt and allowed commands here; absent on Omarchy.
+# shellcheck disable=SC1091
+[ -r "$HOME/.local/share/jarvis/mac/voice.sh" ] && . "$HOME/.local/share/jarvis/mac/voice.sh"
+
 run_command() {
   local text="$1" reply
   exec 9>"$LOCK"
@@ -132,7 +138,7 @@ $ME now says: $text
     --model claude-haiku-5-5 \
     --strict-mcp-config --disable-slash-commands --no-session-persistence \
     --tools Bash Read WebSearch \
-    --allowedTools "Bash(hyprctl:*)" "Bash(omarchy-launch-or-focus:*)" "Bash(omarchy-launch-or-focus-webapp:*)" "Bash(omarchy-launch-webapp:*)" "Bash(omarchy-launch-browser:*)" "Bash(omarchy-launch-terminal:*)" "Bash(omarchy launch:*)" "Bash(omarchy toggle:*)" "Bash(omarchy system lock)" "Bash(systemctl suspend)" "Bash(uwsm-app:*)" "Bash(gtk-launch:*)" "Bash(omarchy-shell media:*)" "Bash(sleep:*)" "Bash(pgrep:*)" "Bash(wpctl:*)" "Bash(brightnessctl:*)" "Bash(ls:*)" "Bash(grep:*)" "Bash(jtask:*)" "Bash(jarvis-do:*)" "Bash(jarvis-jobs:*)" "Bash(jarvis-yt:*)" "Bash(jarvis-spotify:*)" "Bash(jarvis-focus:*)" "Bash(jarvis-reply:*)" "Bash(jarvis-discord:*)" "WebSearch" "Read" \
+    --allowedTools "${ALLOW[@]}" \
     --append-system-prompt "$(cat "$HOME/.config/jarvis/persona.md" 2>/dev/null)
 
 $(cat "$HOME/.config/jarvis/names.md" 2>/dev/null)

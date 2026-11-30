@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# jarvis-term — terminal windows for Jarvis on a Mac (agent sessions, the main Jarvis session, reports).
+#   jarvis-term run "<title>" <folder> <command> [args...]   open a new terminal window in <folder> running the command
+#   jarvis-term focus "<title>"                               bring forward the terminal window whose title contains it
+#   jarvis-term focus-tty /dev/ttys003                        ... or the tab on that tty (Terminal and iTerm)
+#   jarvis-term which                                         the terminal app Jarvis uses
+# Terminal app: JARVIS_TERMINAL in kit.env (ghostty | iterm | terminal); unset = Ghostty if installed, else iTerm,
+# else Apple's Terminal. The command runs in your login shell, so it sees the same PATH as your own terminal.
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
+has_app() { [ -d "/Applications/$1.app" ] || [ -d "$HOME/Applications/$1.app" ]; }
+which_term() {
+  case "${JARVIS_TERMINAL:-}" in ghostty|iterm|terminal) echo "$JARVIS_TERMINAL"; return ;; esac
+  if has_app Ghostty; then echo ghostty; elif has_app iTerm; then echo iterm; else echo terminal; fi
+}
+TERM_APPS='Ghostty|iTerm2|iTerm|Terminal|WezTerm|kitty|Alacritty|Warp'
+case "${1:-}" in
+which) which_term ;;
+run)
+  title=${2:?title}; dir=${3:?folder}; shift 3; [ $# -gt 0 ] || { echo "jarvis-term run: no command" >&2; exit 2; }
+  D=$HOME/.local/state/jarvis/term; mkdir -p "$D"
+  find "$D" -name '*.command' -mtime +2 -delete 2>/dev/null
+  L=$D/$(date +%s)-$$.command
+  { echo '#!/bin/bash'
+    printf 'cd %q 2>/dev/null || cd "$HOME"\n' "$dir"
+    printf "printf '\\\\033]0;%%s\\\\007' %q\n" "$title"
+    # an interactive login shell, so PATH is what you get in your own terminal (claude, node, gh, ...)
+    printf 'exec "${SHELL:-/bin/zsh}" -ilc %q jarvis' 'exec "$@"'
+    printf ' %q' "$@"; echo
+  } > "$L"; chmod +x "$L"
+  case $(which_term) in
+    ghostty) open -na Ghostty --args --title="$title" -e "$L" ;;
+    iterm)   osascript -e 'on run argv' -e 'tell application "iTerm" to create window with default profile command (item 1 of argv)' \
+               -e 'tell application "iTerm" to activate' -e 'end run' "$L" >/dev/null ;;
+    *)       open -a Terminal "$L" ;;
+  esac ;;
+focus)
+  t=${2:?title}
+  id=$("$HOME/.local/bin/jarvis-mac" windows --all --json 2>/dev/null | jq -r --arg t "$t" --arg apps "^($TERM_APPS)\$" \
+        '[.[] | select((.app | test($apps)) and (.title | ascii_downcase | contains($t | ascii_downcase)))][0].id // empty' 2>/dev/null)
+  [ -n "$id" ] || exit 1
+  "$HOME/.local/bin/jarvis-mac" focus "$id" >/dev/null ;;
+focus-tty)
+  tty=${2:?tty}; case $tty in /dev/*) ;; *) tty=/dev/$tty ;; esac
+  if pgrep -x Terminal >/dev/null 2>&1; then
+    r=$(osascript -e 'on run argv' -e 'tell application "Terminal"' -e 'repeat with w in windows' -e 'repeat with t in tabs of w' \
+        -e 'if tty of t is (item 1 of argv) then' -e 'set selected tab of w to t' -e 'set index of w to 1' -e 'activate' -e 'return "ok"' \
+        -e 'end if' -e 'end repeat' -e 'end repeat' -e 'end tell' -e 'return ""' -e 'end run' "$tty" 2>/dev/null)
+    [ "$r" = ok ] && exit 0
+  fi
+  if pgrep -x iTerm2 >/dev/null 2>&1; then
+    r=$(osascript -e 'on run argv' -e 'tell application "iTerm2"' -e 'repeat with w in windows' -e 'repeat with t in tabs of w' \
+        -e 'repeat with s in sessions of t' -e 'if tty of s is (item 1 of argv) then' -e 'select w' -e 'select t' -e 'select s' -e 'activate' \
+        -e 'return "ok"' -e 'end if' -e 'end repeat' -e 'end repeat' -e 'end repeat' -e 'end tell' -e 'return ""' -e 'end run' "$tty" 2>/dev/null)
+    [ "$r" = ok ] && exit 0
+  fi
+  exit 1 ;;
+*) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

@@ -83,7 +83,7 @@ co_lock "$REPO" 7200 || { ~/.local/bin/jarvis-notify --title "$PRODUCT fixer" --
 
 # one long-lived session
 if [ -s "$AG/session-id" ]; then SESS=(--resume "$(cat "$AG/session-id")"); FIRST=0
-else id=$(cat /proc/sys/kernel/random/uuid); echo "$id" > "$AG/session-id"; SESS=(--session-id "$id"); FIRST=1; fi
+else id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-Z' 'a-z'); echo "$id" > "$AG/session-id"; SESS=(--session-id "$id"); FIRST=1; fi
 [ -f "$AG/notes.md" ] || printf '# %s fixer notes\nDurable things learned about %s (schema, where things live, recurring issues, useful queries). Keep it tidy.\n' "$PRODUCT" "$PRODUCT" > "$AG/notes.md"
 SB_RULE="- Production data: Supabase${SB_NAME:+ project \"$SB_NAME\"}${SB_ID:+ (id $SB_ID)}. Use execute_sql with SELECT queries ONLY: never INSERT/UPDATE/DELETE/ALTER, never apply migrations. query_logs and get_advisors are fine."
 [ -n "$SB_NAME$SB_ID" ] || SB_RULE="- Production data: read-only only, if you have a way to read it; never change it."
