@@ -1,5 +1,5 @@
--- Type to Jarvis: Control+Option+J opens a box, Enter sends what you typed to jarvis-ask (the same brain as the
--- voice). The answer shows in the island and as a notification, and is spoken unless Jarvis is muted.
+-- Type to Jarvis: ⌃⌥H opens a box, Return sends what you typed to jarvis-ask (the same brain as the voice).
+-- The answer shows in the island, and is spoken unless Jarvis is muted. ↑ ↓ pick something you asked before.
 local J = require("jarvis")
 local U = J.util
 local P = { history = {} }
@@ -20,13 +20,13 @@ end
 local function choices(query)
   local out = {}
   query = U.trim(query)
-  if query ~= "" then out[#out + 1] = { text = query, subText = "Ask Jarvis  ⏎", ask = query } end
+  if query ~= "" then out[#out + 1] = { text = query, subText = "Ask Jarvis", ask = query } end
   local q = query:lower()
   for _, h in ipairs(P.history) do
     if h ~= query and (q == "" or h:lower():find(q, 1, true)) and #out < 9 then out[#out + 1] = { text = h, subText = "Asked before", ask = h } end
   end
   if #out == 0 then
-    out[1] = { text = "Type what you need", subText = 'e.g. "open Safari" · "focus for 25 minutes" · "what needs me?" · "research X and report back"', ask = "" }
+    out[1] = { text = "Type what you need, then press Return", subText = "open Safari  ·  focus for 25 minutes  ·  what needs me?  ·  research standing desks and report back", ask = "" }
   end
   return out
 end
@@ -35,9 +35,10 @@ function P.ask(text)
   text = U.trim(text)
   if text == "" then return end
   remember(text)
+  -- the answer arrives in the island by itself (voice.sh sends each line there); without the island, show it here
   U.run("jarvis-ask", { text }, function(_, out)
     local reply = U.trim(out)
-    if reply ~= "" and reply ~= "On it." then hs.alert.show(reply, 4) end
+    if reply ~= "" and reply ~= "On it." and not (J.cfg.hud and J.cfg.hud.island) then U.say(reply, 5) end
   end)
 end
 

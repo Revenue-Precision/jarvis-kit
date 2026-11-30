@@ -24,8 +24,16 @@ run)
   { echo '#!/bin/bash'
     printf 'cd %q 2>/dev/null || cd "$HOME"\n' "$dir"
     printf "printf '\\\\033]0;%%s\\\\007' %q\n" "$title"
-    # an interactive login shell, so PATH is what you get in your own terminal (claude, node, gh, ...)
-    printf 'exec "${SHELL:-/bin/zsh}" -ilc %q jarvis' 'exec "$@"'
+    # an interactive login shell, so PATH is what you get in your own terminal (claude, node, gh, ...).
+    # zsh, bash and friends hand the command over as "$@"; fish calls it $argv; anything else gets zsh.
+    cat <<'EOS'
+case ${SHELL##*/} in
+  zsh|bash|sh|ksh|dash) s=$SHELL; c='exec "$@"' ;;
+  fish) s=$SHELL; c='exec $argv[2..-1]' ;;
+  *) s=/bin/zsh; c='exec "$@"' ;;
+esac
+EOS
+    printf 'exec "$s" -ilc "$c" jarvis'
     printf ' %q' "$@"; echo
   } > "$L"; chmod +x "$L"
   case $(which_term) in

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# jarvis-claude-login — sign in to Claude, installing Claude Code first if it isn't there. Jarvis thinks with Claude
+# Code, on your own Claude account. The set-up window's "Sign In…" button opens this in a terminal window; you can
+# run it yourself any time.
+set -u
+find_claude() { command -v claude 2>/dev/null || { [ -x "$HOME/.local/bin/claude" ] && echo "$HOME/.local/bin/claude"; }; }
+C=$(find_claude)
+if [ -z "$C" ]; then
+  echo "Claude Code isn't installed yet. Installing it now (Anthropic's own installer)..."
+  echo
+  curl -fsSL https://claude.ai/install.sh | bash || { echo; echo "That didn't work. Try again later, or see https://claude.com/claude-code"; exit 1; }
+  hash -r 2>/dev/null
+  C=$(find_claude)
+  [ -n "$C" ] || { echo; echo "Claude Code was installed, but this window can't find it yet. Close it and click Sign In… again."; exit 1; }
+fi
+if "$C" auth status --json 2>/dev/null | grep -Eq '"loggedIn": *true'; then
+  echo "You're already signed in to Claude. You can close this window."
+  exit 0
+fi
+echo "Claude opens next. To sign in:"
+echo "  1. type  /login  and press Return"
+echo "  2. sign in with your Claude account in the browser that opens"
+echo "  3. back here, type  /exit"
+echo
+exec "$C"

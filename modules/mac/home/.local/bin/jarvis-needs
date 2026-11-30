@@ -20,7 +20,7 @@ What's on it:
   pr         pull requests your agents opened, to review
   job        a background job that finished, with its report
 
-The tray under the notch (Control+Option+N) shows this list; so does `jarvis-needs`. Nothing here decides for you."""
+The tray under the notch (⌃⌥N) shows this list; so does `jarvis-needs`. Nothing here decides for you."""
 import json, os, subprocess, sys, time
 from pathlib import Path
 

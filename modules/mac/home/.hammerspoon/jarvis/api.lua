@@ -39,21 +39,52 @@ function A.findWindow(target)
     local app = w:application()
     if (w:title() or ""):lower():find(t, 1, true) or (app and (app:name() or ""):lower():find(t, 1, true)) then return w end
   end
-  for _, w in ipairs(hs.window.allWindows()) do   -- minimised windows and other Spaces
+  for _, w in ipairs(hs.window.allWindows()) do   -- minimised and hidden windows too (this Space only: macOS shows no others)
     local app = w:application()
     if (w:title() or ""):lower():find(t, 1, true) or (app and (app:name() or ""):lower():find(t, 1, true)) then return w end
   end
   return nil
 end
 
+-- findApp("Safari" | "com.apple.Safari" | part of a name) → a running app. The exact name (or bundle id) wins; failing
+-- that, the one app in the Dock whose name contains it. Never a window title: "quit Code" must not quit Xcode, and a
+-- browser tab called "Zoom pricing" is not Zoom. (hs.application.get is looser than this, so it isn't used.)
 function A.findApp(name)
   if not name or name == "" then return hs.application.frontmostApplication() end
-  return hs.application.get(name) or hs.application.find(name)
+  local ok, byId = pcall(hs.application.applicationsForBundleID, name)
+  if ok and type(byId) == "table" and byId[1] then return byId[1] end
+  local want, partial, several = tostring(name):lower(), nil, false
+  for _, a in ipairs(hs.application.runningApplications()) do
+    local n = (a:name() or ""):lower()
+    if n == want then return a end
+    if a:kind() == 1 and n:find(want, 1, true) then
+      if partial then several = true else partial = a end
+    end
+  end
+  if several then return nil end
+  return partial
+end
+local function needApp(name)
+  local a = A.findApp(name)
+  if not a then fail("'" .. tostring(name) .. "' isn't running (jarvis-mac apps lists what is; use the app's exact name)") end
+  return a
 end
 
 function V.ping() return "pong" end
 function V.version() return J.version end
 function V.errors() return U.list(J.errors) end
+-- status: how Hammerspoon itself is set, for jarvis doctor (things only Hammerspoon can tell)
+function V.status()
+  local function ask(fn) local ok, v = pcall(fn); if ok then return v end; return U.null end
+  return {
+    version = J.version,
+    openAtLogin = ask(function() return hs.autoLaunch() == true end),
+    dockIcon = ask(function() return hs.dockicon.visible() == true end),   -- with it showing, nothing of Jarvis can appear over a full-screen app
+    island = (J.cfg.hud and J.cfg.hud.island) ~= false,
+    mode = (J.hud and J.hud.mode) or "island",
+    dark = U.dark(),
+  }
+end
 
 function V.windows(all)
   local out = U.list({})
@@ -117,7 +148,11 @@ function V.fullscreen(mode, target)
 end
 
 function V.minimize(target) local w = A.findWindow(target); if not w then fail("no such window") end; w:minimize(); return "ok" end
-function V.close(target) local w = A.findWindow(target); if not w then fail("no such window") end; w:close(); return "ok" end
+function V.close(target)
+  local w = A.findWindow(target); if not w then fail("no such window") end
+  if w:close() == false then fail("that window has no close button") end
+  return "ok"
+end
 
 -- screen next|prev [window]: move a window to the other display
 function V.screen(dir, target)
@@ -155,17 +190,19 @@ function V.launch(name)
 end
 
 function V.quit(name)
-  local a = A.findApp(name); if not a then fail("'" .. tostring(name) .. "' isn't running") end
+  if not name or name == "" then fail("quit <App name>") end   -- never the app in front by accident
+  local a = needApp(name)
   a:kill(); return "quit " .. (a:name() or name)
 end
 
-function V.hide(name) local a = A.findApp(name); if not a then fail("not running") end; a:hide(); return "ok" end
-function V.unhide(name) local a = A.findApp(name); if not a then fail("not running") end; a:unhide(); return "ok" end
+function V.hide(name) local a = needApp(name); a:hide(); return "ok" end
+function V.unhide(name) local a = needApp(name); a:unhide(); return "ok" end
 function V.running(name) return A.findApp(name) ~= nil end
 
 -- menu "File > Export as PDF…" [app]: pick a menu item by its path, without touching the pointer
 function V.menu(path, appName)
-  local a = A.findApp(appName); if not a then fail("app not running") end
+  local a = (appName and appName ~= "") and needApp(appName) or A.findApp(nil)
+  if not a then fail("no app is in front") end
   local parts = {}
   for p in tostring(path or ""):gmatch("[^>]+") do parts[#parts + 1] = U.trim(p) end
   if #parts == 0 then fail('menu "File > Save" [app]') end
@@ -200,15 +237,30 @@ function V.type(...)
   return "ok"
 end
 
+-- clicks(p, count): left clicks that say which click they are. An app tells a double-click from two single clicks
+-- by that number, not by the timing.
+local function clicks(p, count)
+  local E = hs.eventtap.event
+  for n = 1, count do
+    for _, kind in ipairs({ E.types.leftMouseDown, E.types.leftMouseUp }) do
+      local e = E.newMouseEvent(kind, p)
+      e:setProperty(E.properties.mouseEventClickState, n)
+      e:post()
+      hs.timer.usleep(20000)
+    end
+  end
+end
+
 -- click X Y [right|double]: a real click at screen coordinates. The pointer is put back afterwards.
 function V.click(x, y, how)
   x, y = tonumber(x), tonumber(y); if not x or not y then fail("click X Y [right|double]") end
   local back = hs.mouse.absolutePosition()
   local p = { x = x, y = y }
   if J.cursor then J.cursor.flash(x, y) end
-  if how == "right" then hs.eventtap.rightClick(p)
-  elseif how == "double" then hs.eventtap.leftClick(p); hs.eventtap.leftClick(p)
-  else hs.eventtap.leftClick(p) end
+  if how == "right" then hs.eventtap.rightClick(p, 20000)
+  elseif how == "double" then
+    if not pcall(clicks, p, 2) then hs.eventtap.leftClick(p, 20000); hs.eventtap.leftClick(p, 20000) end
+  else hs.eventtap.leftClick(p, 20000) end
   hs.mouse.absolutePosition(back)
   return "ok"
 end
@@ -219,8 +271,17 @@ end
 
 -- ------------------------------------------------------------------------------------------------ screen, clipboard
 -- screenshot FILE [window|screen] [target]: the focused (or named) window, or the whole screen it is on
+local SHOT_TYPES = { jpg = "JPEG", jpeg = "JPEG", tif = "TIFF", tiff = "TIFF", gif = "GIF", bmp = "BMP" }
 function V.screenshot(file, what, target)
   if not file then fail("screenshot FILE [window|screen] [window]") end
+  -- Without Screen Recording macOS doesn't refuse: it hands over the wallpaper with no windows on it. So ask first.
+  if type(hs.screenRecordingState) == "function" then
+    local ok, allowed = pcall(hs.screenRecordingState)
+    if ok and allowed == false then
+      pcall(hs.screenRecordingState, true)   -- macOS shows its own question, once
+      fail("macOS hasn't allowed Screen Recording for Hammerspoon yet, so Jarvis can't see the screen. Jarvis menu › Set Up Jarvis… has the button; then quit and reopen Hammerspoon if macOS asks.")
+    end
+  end
   local img, title = nil, ""
   if what ~= "screen" then
     local w = A.findWindow(target)
@@ -230,8 +291,11 @@ function V.screenshot(file, what, target)
     local w = hs.window.focusedWindow()
     img = (w and w:screen() or hs.screen.mainScreen()):snapshot()
   end
-  if not img then fail("couldn't capture the screen: allow Hammerspoon under Screen Recording in System Settings") end
-  if not img:saveToFile(file) then fail("couldn't write " .. file) end
+  if not img then fail("couldn't capture the screen") end
+  -- true: one pixel in the file per pixel captured (without it a Retina picture is saved at twice the size each way);
+  -- the kind of file follows its name
+  local kind = SHOT_TYPES[(tostring(file):match("%.(%w+)$") or "png"):lower()] or "PNG"
+  if not img:saveToFile(file, true, kind) then fail("couldn't write " .. file) end
   return { file = file, title = title }
 end
 
@@ -244,6 +308,9 @@ end
 -- volume [N | +N | -N | mute | unmute]: read or set the output volume (0-100)
 function V.volume(v)
   local d = hs.audiodevice.defaultOutputDevice(); if not d then fail("no output device") end
+  if d:volume() == nil and v ~= "mute" and v ~= "unmute" then   -- a screen or speaker on HDMI / DisplayPort, some USB ones
+    fail("the Mac can't set the volume of '" .. tostring(d:name() or "this output") .. "': use the buttons on the screen or speaker")
+  end
   if v == "mute" then d:setMuted(true)
   elseif v == "unmute" then d:setMuted(false)
   elseif v then
@@ -261,9 +328,13 @@ function V.brightness(v)
     local cur = hs.brightness.get() or 50
     local s = tostring(v); local n = tonumber(s) or fail("brightness N, +N or -N")
     if s:sub(1, 1) == "+" or s:sub(1, 1) == "-" then n = cur + n end
-    hs.brightness.set(math.floor(math.max(0, math.min(100, n))))
+    if hs.brightness.set(math.floor(math.max(0, math.min(100, n)))) == false then
+      fail("this screen's brightness can't be set from the Mac (an external screen has its own buttons)")
+    end
   end
-  return hs.brightness.get()
+  local now = hs.brightness.get()
+  if now == nil then fail("this screen doesn't report its brightness") end
+  return now
 end
 
 local function applescript(src)
@@ -297,7 +368,7 @@ function V.dnd(mode)
 end
 
 function V.lock() hs.caffeinate.lockScreen(); return "ok" end
-function V.sleep() hs.timer.doAfter(0.5, function() hs.caffeinate.systemSleep() end); return "ok" end
+function V.sleep() U.after(0.5, function() hs.caffeinate.systemSleep() end); return "ok" end
 function V.locked() return U.exists(J.state .. "locked") end
 
 local mediaKeys = { playpause = "PLAY", play = "PLAY", pause = "PLAY", toggle = "PLAY", next = "NEXT",
@@ -336,14 +407,30 @@ function V.notify(json)
   if not J.notify then fail("notifications didn't load") end
   return J.notify.send(p)
 end
-function V.alert(...) hs.alert.show(table.concat({ ... }, " "), 3); return "ok" end
+function V.alert(...) U.say(table.concat({ ... }, " "), 4); return "ok" end
 function V.prompt() if not J.prompt then fail("the prompt didn't load") end; J.prompt.toggle(); return "ok" end
 function V.tray(what) if not J.tray then fail("the tray didn't load") end
   if what == "refresh" then J.tray.refresh() else J.tray.toggle() end; return "ok" end
-function V.hud(what) if not J.hud then fail("the HUD didn't load") end; J.hud.reload(what); return J.hud.mode end
+-- hud [island|overlay|theme]: the mode.  hud say "text" [seconds]: a short line in the island (fails when the island is off,
+-- so the caller can send a notification instead)
+function V.hud(what, text, seconds)
+  if not J.hud then fail("the HUD didn't load") end
+  if what == "say" then
+    if not J.hud.flash(text or "", tonumber(seconds) or 4) then fail("the island is switched off") end
+    return "ok"
+  end
+  J.hud.reload(what); return J.hud.mode
+end
+function V.welcome() if not J.welcome then fail("the set-up window didn't load") end; return J.welcome.show() end
 function V.reader(file, title) if not J.reader then fail("the reader didn't load") end; return J.reader.open(file, title) end
 function V.keys() return J.keys and J.keys.describe() or U.list({}) end
-function V.reload() hs.timer.doAfter(0.3, hs.reload); return "reloading" end
+-- shortcut <name>: one of Jarvis's keys as it is set on this Mac ("⌃⌥N"), so a message can name the real key
+function V.shortcut(name)
+  local k = J.keys and J.keys.text(name)
+  if not k then fail("no key is set for '" .. tostring(name) .. "' (talk, prompt, look, tray, stop, mute, privacy, chat)") end
+  return k
+end
+function V.reload() U.after(0.3, hs.reload); return "reloading" end
 
 function V.ui(...) if not J.ax then fail("ax didn't load") end; return J.ax.tree(...) end
 function V.press(...) if not J.ax then fail("ax didn't load") end; return J.ax.press(...) end

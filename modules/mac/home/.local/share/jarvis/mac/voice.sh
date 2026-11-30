@@ -3,10 +3,28 @@
 #   - speech to text: a `superwhisper` command if you have one, else whisper.cpp on this Mac (jarvis-kit setup-stt),
 #     else macOS's own dictation through `hear` (brew install hear)
 #   - the prompt and the commands the quick brain may run: jarvis-mac, open, osascript, shortcuts (not hyprctl/omarchy)
+#   - where each step shows: the island, not a notification per step
 # Recording needs no change: voice-command calls pw-record, which is sox here (shims/pw-record).
 
 # Started from Hammerspoon, a script's stdin is an open pipe; `claude -p` would wait on it forever. Nothing here reads stdin.
 exec < /dev/null
+
+# On a Mac the island shows each step of a command: listening, your words, the answer. A notification for every step
+# would slide in four times a command and pile up in Notification Centre. So a step goes to the island, and becomes a
+# notification only when there is no island to show it (it is switched off, or Hammerspoon isn't running).
+notify() {   # message [timeout-ms]
+  local msg=$1 ms=${2:-4000} id
+  [[ "${JARVIS_VIA:-}" == typed ]] && printf '%s\n' "$msg" > "$STATE/last-reply.txt"
+  case $msg in
+    "Listening…"|"“"*"”") return 0 ;;                                         # jarvis-hud shows these as they happen
+    "Transcribing…") "$HOME/.local/bin/jarvis-hud" thinking ""; return 0 ;;   # the key is up: Jarvis is working on it
+    "👀 Looking…") msg="Looking…" ;;
+  esac
+  "$HOME/.local/bin/jarvis-mac" hud say "$msg" "$(( (ms + 999) / 1000 ))" >/dev/null 2>&1 && return 0
+  id=$(cat "$NOTIFY_ID_FILE" 2>/dev/null || echo 0)
+  notify-send -a "Jarvis" -t "$ms" -p -r "$id" "Jarvis" "$msg" > "$NOTIFY_ID_FILE" 2>/dev/null
+  return 0
+}
 
 transcribe_superwhisper() {   # the same contract as on Omarchy: transcribe → session id, then read until it matches
   local sid text
@@ -47,7 +65,7 @@ transcribe() {
     return 1
   fi
   echo "[$(date '+%F %T')] no speech-to-text: run jarvis-kit setup-stt (and brew install whisper-cpp)" >> "$LOG"
-  notify "Speech to text isn't set up yet. Run: jarvis-kit setup-stt" 8000
+  notify "Jarvis can't turn speech into text yet. Jarvis menu › Set Up Jarvis… has the download." 8000
   return 1
 }
 

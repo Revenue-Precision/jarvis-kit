@@ -1,15 +1,28 @@
 -- A reading window for briefs, reports and anything Markdown (mdview renders the page; this shows it).
--- The window follows the file: when mdview re-renders the page, it reloads.
+-- An ordinary Mac window: it comes to the front when it opens and goes behind other windows like any other.
+-- The window follows the file: when mdview re-renders the page, it reloads. esc or ⌘W closes it.
 local J = require("jarvis")
 local U = J.util
 local R = { open_ = {} }
+
+-- A file path as a URL: every byte that isn't plainly safe is escaped ("#", "?", "%", spaces, accents)
+local function fileURL(path)
+  return "file://" .. (path:gsub("[^%w%-%._~/]", function(c) return string.format("%%%02X", c:byte()) end))
+end
+
+-- Bring it forward the way an app does. (bringToFront() is not that: it pins a window above everything, for good.)
+local function raise(view)
+  view:show()
+  pcall(hs.focus)
+  pcall(function() local w = view:hswindow(); if w then w:focus() end end)
+end
 
 function R.open(file, title)
   if not file or not U.exists(file) then error({ jarvis = "reader: no such file " .. tostring(file) }, 0) end
   local old = R.open_[file]
   if old then
-    local ok = pcall(function() old.view:reload(); old.view:show(); old.view:bringToFront(true) end)
-    if ok then hs.focus(); return "focused" end
+    local ok = pcall(function() old.view:reload(); raise(old.view) end)
+    if ok then return "focused" end
     R.open_[file] = nil
   end
   local s = (hs.window.focusedWindow() and hs.window.focusedWindow():screen() or hs.screen.mainScreen()):frame()
@@ -21,7 +34,9 @@ function R.open(file, title)
   U.opt(view, "allowNewWindows", false)
   U.opt(view, "deleteOnClose", true)
   U.opt(view, "closeOnEscape", true)
-  view:url("file://" .. file:gsub(" ", "%%20"))
+  U.opt(view, "shadow", true)
+  U.opt(view, "darkMode", U.dark())
+  view:url(fileURL(file))
   local entry = { view = view }
   U.opt(view, "windowCallback", function(action)
     if action == "closing" then
@@ -29,10 +44,16 @@ function R.open(file, title)
       R.open_[file] = nil
     end
   end)
-  entry.watch = hs.pathwatcher.new(file, function() pcall(function() view:reload() end) end)
+  -- mdview replaces the page (write, then rename), so watch its folder and look for its name
+  local dir, base = file:match("^(.*)/([^/]+)$")
+  entry.watch = hs.pathwatcher.new(dir or file, function(paths)
+    for _, p in ipairs(paths or {}) do
+      if not base or p:sub(-#base) == base then pcall(function() view:reload() end); return end
+    end
+  end)
   entry.watch:start()
   R.open_[file] = entry
-  view:show(); U.opt(view, "bringToFront", true); pcall(hs.focus)
+  raise(view)
   return "opened"
 end
 

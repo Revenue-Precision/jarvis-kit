@@ -136,7 +136,8 @@ KitPage {
     }
     Para {
         visible: kit.available
-        text: qsTr("Anywhere on the desktop: hold SUPER+ALT+V and speak, or SUPER+ALT+J for the quick box (one-liners like “open Spotify”). Voice replies and the “Hey Jarvis” wake word are switched in Controls.")
+        text: isMac ? qsTr("Anywhere on your Mac: hold ⌃⌥V (Control-Option-V) and speak, or press ⌃⌥H to type (one-liners like “open Safari”). ⌃⌥N opens Needs you, the list of what is waiting for you. Voice replies and the “Hey Jarvis” wake word are switched in Controls.")
+                    : qsTr("Anywhere on the desktop: hold SUPER+ALT+V and speak, or SUPER+ALT+J for the quick box (one-liners like “open Spotify”). Voice replies and the “Hey Jarvis” wake word are switched in Controls.")
     }
 
     // ---- privacy ----
@@ -144,7 +145,8 @@ KitPage {
     Para { text: qsTr("It sends emails or messages only when you say “send”.") }
     Para {
         visible: kit.available
-        text: qsTr("SUPER+. stops it talking; SUPER+SHIFT+H keeps it quiet. SUPER+SHIFT+P turns camera and mic listening off (wake word and hand gestures are in Controls too). In a terminal, jarvis-ctl pause stops every Claude call until jarvis-ctl resume.")
+        text: isMac ? qsTr("⌃⌥. stops it talking; ⌃⌥⇧M keeps it quiet. ⌃⌥⇧P turns camera and mic listening off (wake word and hand gestures are in Controls too). Pause Jarvis in the Jarvis menu (the J in the menu bar) stops every Claude call until you resume.")
+                    : qsTr("SUPER+. stops it talking; SUPER+SHIFT+H keeps it quiet. SUPER+SHIFT+P turns camera and mic listening off (wake word and hand gestures are in Controls too). In a terminal, jarvis-ctl pause stops every Claude call until jarvis-ctl resume.")
     }
     Para {
         text: qsTr("Chats are kept on this computer, in %1. Delete one from its menu in the chat list.").arg(backend.displayDataDirectory)

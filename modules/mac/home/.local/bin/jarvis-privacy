@@ -1,12 +1,29 @@
 #!/usr/bin/env bash
-# CTRL+OPTION+SHIFT+P: camera + mic listening fully OFF (services stopped, camera light off, mic released), or back ON.
-# Resets to ON at the next login.  Voice still works with the push-to-talk key (hold CTRL+OPTION+V) if you want it.
-if systemctl --user is-active --quiet jarvis-wake || systemctl --user is-active --quiet jarvis-gestures; then
-  systemctl --user stop jarvis-wake jarvis-gestures
-  touch ~/.local/state/jarvis/privacy
-  notify-send -a Jarvis -t 3000 "🙈 Camera and mic off" "Jarvis isn't watching or listening. CTRL+OPTION+SHIFT+P to turn back on."
+# jarvis-privacy — ⌃⌥⇧P. Camera and microphone listening fully off (the wake word and the hand gestures stop, the camera
+# light goes out, the microphone is released), or back on. Whatever it switched off comes back at the next login.
+# Holding the talk keys (⌃⌥V) still works while it is off: that only listens while you hold them.
+# It only ever brings back what was on before: it never switches the camera or the wake word on for the first time.
+ST=~/.local/state/jarvis; WAS=$ST/privacy-was; mkdir -p "$ST"
+key=$(~/.local/bin/jarvis-mac shortcut privacy 2>/dev/null)
+name() { case $1 in jarvis-wake) echo 'the wake word ("Hey Jarvis")' ;; jarvis-gestures) echo "hand gestures" ;; esac; }
+list() { local out="" u; for u in "$@"; do out="${out:+$out and }$(name "$u")"; done; echo "$out"; }
+on=()
+for u in jarvis-wake jarvis-gestures; do systemctl --user is-active --quiet "$u" && on+=("$u"); done
+if [ ${#on[@]} -gt 0 ]; then                     # something is listening or watching: off
+  systemctl --user stop "${on[@]}"
+  printf '%s\n' "${on[@]}" > "$WAS"; touch "$ST/privacy"
+  ~/.local/bin/jarvis-note "Camera and mic listening are off.${key:+ $key turns them back on.}" 5
+  exit 0
+fi
+back=()
+if [ -s "$WAS" ]; then mapfile -t back < "$WAS"; fi   # what this key switched off earlier
+if [ ${#back[@]} -eq 0 ]; then                        # nothing remembered: what is meant to be on (after a login, say)
+  for u in jarvis-wake jarvis-gestures; do systemctl --user is-enabled --quiet "$u" && back+=("$u"); done
+fi
+rm -f "$WAS" "$ST/privacy"
+if [ ${#back[@]} -gt 0 ]; then
+  systemctl --user start "${back[@]}"
+  ~/.local/bin/jarvis-note "On again: $(list "${back[@]}")." 5
 else
-  rm -f ~/.local/state/jarvis/privacy
-  systemctl --user start jarvis-wake jarvis-gestures
-  notify-send -a Jarvis -t 3000 "👀 Camera and mic on" "Listening for \"Hey Jarvis\" and watching for gestures."
+  ~/.local/bin/jarvis-note "Nothing to switch off: the wake word and hand gestures aren't on. Jarvis only listens while you hold the talk keys." 6
 fi

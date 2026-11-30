@@ -429,6 +429,20 @@ if [ "$MAC" = 1 ]; then
     mkdir -p "$HOME/.hammerspoon"; [ -f "$HS" ] && backup_file "$HS"
     printf '\n%s\n' "$HS_INCLUDE" >> "$HS"; manifest_add hsinclude "$HS"; ok "loaded from ~/.hammerspoon/init.lua (backed up first)"
   fi
+  # The Jarvis keys (Hammerspoon) and the background jobs (launchd) don't start with a terminal's PATH. Remember this
+  # terminal's folders, so claude, node or gh installed outside Homebrew (nvm, /usr/local/bin ...) are found there too.
+  # env.sh reads the file. Only from a terminal: an update started by launchd has nothing worth remembering.
+  if [ "$DRY" != 1 ] && { [ -t 0 ] || [ -n "${JARVIS_TERMINAL_PATH:-}" ]; }; then
+    mp=""; IFS=: read -ra _mp <<<"${JARVIS_TERMINAL_PATH:-${JARVIS_PATH_BEFORE:-$PATH}}"
+    for _p in "${_mp[@]}"; do
+      case $_p in /*) ;; *) continue ;; esac                                             # real folders only
+      case $_p in "$HOME/.local/share/jarvis/mac/shims"|*/libexec/gnubin) continue ;; esac   # the kit's own, added by env.sh
+      case ":$mp:" in *":$_p:"*) ;; *) mp="${mp:+$mp:}$_p" ;; esac
+    done
+    mkdir -p "$HOME/.config/jarvis"; printf '%s\n' "$mp" > "$HOME/.config/jarvis/mac-path"
+    grep -qxF "file $HOME/.config/jarvis/mac-path" "$MANIFEST" 2>/dev/null || manifest_add file "$HOME/.config/jarvis/mac-path"
+    unset mp _mp _p
+  fi
   if [ "$LIVE" = 1 ] && [ "$DRY" != 1 ]; then
     if [ -d /Applications/Hammerspoon.app ] || [ -d "$HOME/Applications/Hammerspoon.app" ]; then
       "$HOME/.local/bin/jarvis-mac" reload >/dev/null 2>&1 || open -ga Hammerspoon 2>/dev/null || true
@@ -642,16 +656,18 @@ elif [ "$DRY" != 1 ]; then
   say_ ""
   say_ "  ${c_bold}Next${c_off}"
   if [ "$MAC" = 1 ]; then
-    [ -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] || say_ "    - Jarvis speaks with the Mac's voice for now. Its own voice (340 MB): jarvis-kit setup-voice"
-    compgen -G "$HOME/.local/share/jarvis/whisper/ggml-*.bin" >/dev/null || command -v superwhisper >/dev/null 2>&1 || say_ "    - So it can hear you (150 MB): jarvis-kit setup-stt"
+    [ -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] || say_ "    - Jarvis speaks with the Mac's voice for now. Its own voice (340 MB): the Download button in the Jarvis window, or jarvis-kit setup-voice"
+    compgen -G "$HOME/.local/share/jarvis/whisper/ggml-*.bin" >/dev/null || command -v superwhisper >/dev/null 2>&1 || say_ "    - So it can hear you (150 MB): the Download button in the Jarvis window, or jarvis-kit setup-stt"
   elif [ ! -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] && has_module core; then say_ "    - Give Jarvis a voice: jarvis-kit setup-voice"; fi
   if [ "$MAC" = 1 ]; then
-    say_ "    - Open Hammerspoon once and allow Accessibility, Screen Recording and Microphone when macOS asks (jarvis doctor checks them)"
-    say_ "    - Open Jarvis: run jarvis   (Jarvis Chat if it's built, else a chat in this terminal), or click the Jarvis icon in the menu bar"
-    say_ "    - Quick commands: hold CTRL+OPTION+V and speak, or CTRL+OPTION+J to type. What needs you: CTRL+OPTION+N"
+    say_ "    - A window called Jarvis has opened (if not: jarvis-mac welcome). Allow the three things it lists; it has the keys to try."
+    say_ "    - macOS may say \"Background Items Added\" a few times: that is Jarvis's schedule (the morning brief, the nudges, the night run). Leave them on."
+    say_ "    - Quick commands: hold ⌃⌥V (Control-Option-V) and speak, or ⌃⌥H to type. What needs you: ⌃⌥N. Everything else: the ringed J in the menu bar."
+    say_ "    - Open Jarvis: run jarvis   (Jarvis Chat if it's built, else a chat in this terminal)"
   elif command -v jarvis-chat >/dev/null 2>&1; then say_ "    - Open Jarvis: tap SUPER, type Jarvis Chat, press Enter (or run: jarvis)"
   else say_ "    - Open Jarvis: run jarvis   (a chat in this terminal; the Jarvis Chat window comes with ./install.sh --build-apps)"; fi
   [ "$MAC" != 1 ] && has_module core && say_ "    - Quick commands: hold SUPER+ALT+V and speak, or SUPER+ALT+J to type"
-  say_ "    - What to say on day one: jarvis tips   (opens docs/FIRST-10-MINUTES.md)"
+  if [ "$MAC" = 1 ]; then say_ "    - What to say on day one: jarvis tips   (opens docs/FIRST-10-MINUTES-MAC.md)"
+  else say_ "    - What to say on day one: jarvis tips   (opens docs/FIRST-10-MINUTES.md)"; fi
   say_ "    - Anything wrong later: jarvis doctor"
 fi

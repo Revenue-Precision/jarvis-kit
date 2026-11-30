@@ -3,7 +3,7 @@
 #
 #   jarvis-approve "Send this quote to Acme (3 seats, 1,200 a year)?" [--file draft.md] [--detail "..."] [--timeout MIN]
 #
-# Puts the question in the "Needs you" tray (Control+Option+N) with Approve and Reject, says it aloud, and waits.
+# Puts the question in the "Needs you" tray (⌃⌥N) with Approve and Reject, says it aloud, and waits.
 #   exit 0  approved      exit 1  rejected      exit 2  nobody answered in time (default 4 hours): treat as a no
 # For background jobs and agents: before you send a message or email nobody asked for word for word, buy anything,
 # delete data, or change something live, ask with this and carry on only on exit 0. Nothing goes out without a yes.

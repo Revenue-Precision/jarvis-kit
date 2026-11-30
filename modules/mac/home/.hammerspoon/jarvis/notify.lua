@@ -1,6 +1,8 @@
 -- Notifications, with buttons. The notify-send stand-in (~/.local/share/jarvis/mac/shims/notify-send) calls
 -- `jarvis-mac notify <json>`; a click writes ~/.local/state/jarvis/notify/<id>.result, which the waiting script reads.
 -- The same pending notifications are listed in the "Needs you" tray, so a banner that slid away can still be answered.
+-- macOS only shows a notification's buttons when Hammerspoon's notifications are set to Alerts (System Settings ›
+-- Notifications › Hammerspoon). With Banners nothing is lost: the tray has the buttons.
 local J = require("jarvis")
 local U = J.util
 local N = { shown = {} }
@@ -31,6 +33,7 @@ function N.send(p)
       local more = {}
       for i = 2, #actions do more[#more + 1] = actions[i].label end
       attrs.additionalActions = more
+      attrs.alwaysShowAdditionalActions = true   -- a menu of the other answers, instead of click-and-hold on the first
       attrs.otherButtonTitle = "Later"
     end
     attrs.alwaysPresent = true

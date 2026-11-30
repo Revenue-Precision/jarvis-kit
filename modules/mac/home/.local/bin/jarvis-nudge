@@ -2,7 +2,7 @@
 """Watch which window you're in (local only: nothing leaves the Mac).
 When the focused window's title mentions an open task's keyword, ask
 "<task> — doing this now?" with Done / Not yet buttons. Each task is asked at
-most once every 2 hours. Stop the voice with CTRL+OPTION+. ; pause nudges with
+most once every 2 hours. Stop the voice with ⌃⌥. ; pause nudges from the Jarvis menu (Task Nudges), or with
   touch ~/.config/jarvis/nudge-paused
 On a Mac the window history (~/.local/state/jarvis/activity.tsv) is written by Hammerspoon (watch.lua); this follows
 that file, so it needs Hammerspoon running with Accessibility allowed.
@@ -35,7 +35,7 @@ def ask(t):
         return
     try:
         r = subprocess.run(["notify-send", "-a", "Jarvis", "-u", "normal", "-t", "30000",
-                            "-A", "done=Done ✓", "-A", "later=Not yet",
+                            "-A", "done=Done", "-A", "later=Not Yet",
                             "Doing this now?", t["text"]], capture_output=True, text=True, timeout=40)
         if r.stdout.strip() == "done":
             subprocess.run([JT, "done", str(t["id"])], capture_output=True)

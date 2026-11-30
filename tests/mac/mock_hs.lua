@@ -1,7 +1,9 @@
 -- A stand-in for Hammerspoon's `hs`, enough to load and exercise ~/.hammerspoon/jarvis under plain Lua 5.4
 -- (tests/mac/lua_check.py). It records what Jarvis asks of the system; nothing here touches a real desktop.
 -- PY_RUN(path, args) → code, out, err  is supplied by the Python side and runs real kit scripts.
-local M = { calls = {}, timers = {}, watchers = {}, hotkeys = {}, notes = {}, canvases = {}, alerts = {} }
+local M = { calls = {}, timers = {}, watchers = {}, hotkeys = {}, notes = {}, canvases = {}, alerts = {}, fading = {}, webviews = {} }
+-- advance(): let every running fade-out finish
+function M.advance() for _, c in ipairs(M.fading) do c._shown = false end; M.fading = {} end
 local function rec(name, ...) M.calls[#M.calls + 1] = { name = name, args = { ... } } end
 M.rec = rec
 
@@ -30,11 +32,24 @@ hs.fs = {
 }
 hs.json = { decode = function(s) return PY_JSON_DECODE(s) end, encode = function(t) return PY_JSON_ENCODE(t) end }
 hs.base64 = { decode = function(s) return PY_B64(s) end }
+-- Jarvis starts every kit script through  /bin/sh -c '<redirect to two files>' jarvis-run OUT ERR script args...
+-- (util.lua explains why). The task is recorded as the script and its own arguments, which is what tests ask about;
+-- M.wrapped counts how many went through the wrapper.
+M.wrapped = 0
 hs.task = { new = function(path, cb, args)
   local t = obj("task")
   rawset(t, "start", function(self)
-    rec("task", path, table.unpack(args or {}))
-    local code, out, err = PY_RUN(path, args or {})
+    args = args or {}
+    for i, a in ipairs(args) do   -- the real hs.task.new refuses anything but strings
+      if type(a) ~= "string" then error("hs.task.new: argument " .. i .. " is a " .. type(a) .. ", not a string") end
+    end
+    if path == "/bin/sh" and args[3] == "jarvis-run" then
+      M.wrapped = M.wrapped + 1
+      rec("task", table.unpack(args, 6))
+    else
+      rec("task", path, table.unpack(args))
+    end
+    local code, out, err = PY_RUN(path, args)
     if cb then cb(code, out, err) end
     return self
   end)
@@ -43,10 +58,12 @@ end }
 hs.timer = {
   doEvery = function(n, fn) local t = obj("timer"); t.every = n; t.fn = fn; M.timers[#M.timers + 1] = t; return t end,
   doAfter = function(n, fn) local t = obj("timer"); t.after = n; t.fn = fn; M.timers[#M.timers + 1] = t; return t end,
+  secondsSinceEpoch = function() return os.time() + (M.clockSkew or 0) end,
+  usleep = function(us) rec("usleep", us) end,
 }
 hs.pathwatcher = { new = function(path, fn) local w = obj("pathwatcher"); w.path = path; w.fn = fn; M.watchers[#M.watchers + 1] = w; return w end }
 local SCREEN = { fullFrame = function() return { x = 0, y = 0, w = 1512, h = 982 } end, frame = function() return { x = 0, y = 38, w = 1512, h = 944 } end,
-  name = function() return "Built-in" end, snapshot = function() return { saveToFile = function(_, f) local h = io.open(f, "w"); h:write("png"); h:close(); return true end } end }
+  name = function() return "Built-in" end, snapshot = function() return { saveToFile = function(_, f, scale, kind) rec("saveToFile", f, scale, kind); local h = io.open(f, "w"); h:write("png"); h:close(); return true end } end }
 SCREEN.next = function() return SCREEN end; SCREEN.previous = function() return SCREEN end
 hs.screen = { primaryScreen = function() return SCREEN end, mainScreen = function() return SCREEN end, allScreens = function() return { SCREEN } end,
   watcher = { new = function(fn) return obj("screenwatcher") end } }
@@ -56,40 +73,69 @@ hs.canvas = { windowLevels = { overlay = 102, desktop = -2147483623, status = 25
     setmetatable(c, { __index = function(t, k)
       if type(k) == "number" then return nil end
       if k == "show" then return function(self) self._shown = true; return self end end
-      if k == "hide" then return function(self) self._shown = false; return self end end
+      -- hide(seconds) fades: the window goes when the fade ENDS (MOCK.advance()), whatever happened in between
+      if k == "hide" then return function(self, fade)
+        if fade and fade > 0 then M.fading[#M.fading + 1] = self else self._shown = false end
+        return self
+      end end
+      if k == "alpha" then return function(self, a) if a == nil then return self._alpha or 1 end; self._alpha = a; return self end end
       if k == "frame" then return function(self, f) if f then self._frame = f; return self end; return self._frame end end
       if k == "mouseCallback" then return function(self, fn) self._mouse = fn; return self end end
+      if k == "minimumTextSize" then return function(self, a, b)
+        local text = tostring(b ~= nil and b or a)
+        return { w = (utf8.len(text) or #text) * 6.7, h = 16 }
+      end end
+      if k == "imageFromCanvas" then return function(self) return M.image("canvas") end end
+      if k == "delete" then return function(self) self._shown = false; self._deleted = true end end
       return function(self, ...) self._calls[#self._calls + 1] = { k, ... }; return self end
     end })
     M.canvases[#M.canvases + 1] = c
     return c
   end }
-hs.drawing = { getTextDrawingSize = function(s) return { w = #s * 7, h = 16 } end, windowLevels = { popUpMenu = 101, overlay = 102 } }
+-- hs.drawing is deprecated in Hammerspoon and due to go: it is left out here so a new use fails the tests
 M.buttons = { left = true }
 hs.eventtap = {
   checkMouseButtons = function() return M.buttons end,
   new = function(types, fn) local t = obj("eventtap"); t.fn = fn; return t end,
-  event = { types = { leftMouseDown = 1, keyDown = 10, flagsChanged = 12 },
+  event = { types = { leftMouseDown = 1, leftMouseUp = 2, keyDown = 10, flagsChanged = 12 },
+    properties = { mouseEventClickState = 1 },
+    rawFlagMasks = { deviceRightAlternate = 0x40, deviceRightCommand = 0x10, deviceRightControl = 0x2000, secondaryFn = 0x800000, deviceLeftAlternate = 0x20 },
+    newMouseEvent = function(kind, p)
+      local e = { kind = kind, x = p.x, y = p.y, state = 0 }
+      e.setProperty = function(self, prop, v) if prop == 1 then self.state = v end; return self end
+      e.post = function(self) rec("mouseEvent", self.kind, self.x, self.y, self.state); return self end
+      return e
+    end,
     newSystemKeyEvent = function(k, down) return { post = function() rec("mediakey", k, down) end } end },
   keyStroke = function(mods, key) rec("keyStroke", table.concat(mods, "+"), key) end,
   keyStrokes = function(text) rec("keyStrokes", text) end,
   leftClick = function(p) rec("leftClick", p.x, p.y) end, rightClick = function(p) rec("rightClick", p.x, p.y) end,
 }
 hs.hotkey = {
-  bind = function(mods, key, pressed, released) local h = obj("hotkey"); h.mods = mods; h.key = key; h.pressed = pressed; h.released = released; M.hotkeys[#M.hotkeys + 1] = h; return h end,
+  -- like the real one: nil (and no error) when the combination can't be registered
+  bind = function(mods, key, pressed, released)
+    if key == "taken" or key == "busy" then return nil end
+    local h = obj("hotkey"); h.mods = mods; h.key = key; h.pressed = pressed; h.released = released; M.hotkeys[#M.hotkeys + 1] = h; return h
+  end,
+  assignable = function(mods, key) return key ~= "taken" end,
   new = function(mods, key, fn) local h = obj("hotkey"); h.fn = fn; return h end,
   systemAssigned = function(mods, key) if key == "taken" then return { enabled = true } end; return false end,
 }
-hs.menubar = { new = function() local m = obj("menubar"); M.menubar = m; return m end }
+hs.menubar = { new = function(inBar, autosave) local m = obj("menubar"); m.autosave = autosave; M.menubar = m; return m end }
 hs.chooser = { new = function(fn) local c = obj("chooser", { isVisible = function() return false end }); c.fn = fn; M.chooser = c; return c end }
 hs.webview = {
   usercontent = { new = function(name) local u = obj("usercontent"); rawset(u, "setCallback", function(self, fn) self.fn = fn; M.usercontent = self; return self end); return u end },
   new = function(rect, prefs, uc)
     local v = obj("webview", { frame = false })
+    v._level = "normal"
     rawset(v, "frame", function(self, f) if f then self._rect = f; return self end; return self._rect or rect end)
     rawset(v, "html", function(self, h) self._html = h; return self end)
     rawset(v, "windowCallback", function(self, fn) self._wcb = fn; return self end)
-    M.webview = v; return v
+    -- in Hammerspoon this is not "raise once": it pins the window above everything (or above normal windows), for good
+    rawset(v, "bringToFront", function(self, top) self._level = top and "screenSaver" or "floating"; return self end)
+    rawset(v, "level", function(self, l) self._level = l; return self end)
+    rawset(v, "hswindow", function(self) return { focus = function() self._focused = true end } end)
+    M.webview = v; M.webviews[#M.webviews + 1] = v; return v
   end }
 hs.notify = { activationTypes = { none = 0, contentsClicked = 1, actionButtonClicked = 2, replied = 3, additionalActionClicked = 4 },
   new = function(fn, attrs)
@@ -131,34 +177,53 @@ filter.new = function() local f = obj("filter"); f.subs = {}
   rawset(f, "subscribe", function(self, ev, fn) self.subs[ev] = fn; M.filter = self; return self end); return f end
 hs.window = { focusedWindow = function() return M.focused end, orderedWindows = function() return M.wins end,
   allWindows = function() return M.wins end, get = function(id) for _, w in ipairs(M.wins) do if w:id() == id then return w end end end, filter = filter }
-hs.application = { frontmostApplication = function() return SAFARI end, runningApplications = function() return { SAFARI, NOTES } end,
-  get = function(n) for _, a in ipairs({ SAFARI, NOTES }) do if a.name() == n then return a end end end,
-  find = function(n) for _, a in ipairs({ SAFARI, NOTES }) do if a.name():lower():find(tostring(n):lower(), 1, true) then return a end end end,
+-- M.running: the apps "open" right now (tests add to it). get() and find() are as loose as the real ones: part of a
+-- name is enough, then window titles, and then what comes back is a window, not an app.
+M.running = { SAFARI, NOTES }
+M.app = app
+local function loose(n)
+  n = tostring(n):lower()
+  for _, a in ipairs(M.running) do if a.name():lower():find(n, 1, true) then return a end end
+  for _, w in ipairs(M.wins or {}) do if w:title():lower():find(n, 1, true) then return w end end
+end
+hs.application = { frontmostApplication = function() return M.front or SAFARI end, runningApplications = function() return M.running end,
+  get = loose, find = loose,
+  applicationsForBundleID = function(id) local out = {}; for _, a in ipairs(M.running) do if a.bundleID() == id then out[#out + 1] = a end end; return out end,
   launchOrFocus = function(n) rec("launch", n); return n ~= "Nope" end, launchOrFocusByBundleID = function(n) rec("launchBundle", n); return true end }
-local cw = { screensDidLock = 1, screensDidUnlock = 2, screensaverDidStart = 3, screensaverDidStop = 4, systemWillSleep = 5 }
+local cw = { screensDidLock = 1, screensDidUnlock = 2, screensaverDidStart = 3, screensaverDidStop = 4, systemWillSleep = 5,
+  systemDidWake = 6, screensDidWake = 7 }
 cw.new = function(fn) local w = obj("caffeinate"); w.fn = fn; M.caffeinate = w; return w end
-hs.caffeinate = { watcher = cw, lockScreen = function() rec("lock") end, systemSleep = function() rec("sleep") end }
+M.session = {}   -- what macOS says about the login session; CGSSessionScreenIsLocked = true while the lock screen is up
+hs.caffeinate = { watcher = cw, lockScreen = function() rec("lock") end, systemSleep = function() rec("sleep") end,
+  sessionProperties = function() return M.session end }
 M.volume, M.muted, M.micInUse = 40, false, false
-local OUT = { volume = function() return M.volume end, setVolume = function(_, v) M.volume = v end, muted = function() return M.muted end, setMuted = function(_, m) M.muted = m end }
-hs.audiodevice = { defaultOutputDevice = function() return OUT end, defaultInputDevice = function() return { inUse = function() return M.micInUse end } end }
+local OUT = { volume = function() return M.volume end, setVolume = function(_, v) if M.volume == nil then return false end; M.volume = v; return true end,
+  muted = function() return M.muted end, setMuted = function(_, m) M.muted = m end, name = function() return "MacBook Pro Speakers" end }
+M.mic = { inUse = function() return M.micInUse end }
+M.mic.watcherCallback = function(self, fn) self.fn = fn; return self end
+M.mic.watcherStart = function(self) self.watching = true; return self end
+M.mic.watcherStop = function(self) self.watching = false; return self end
+hs.audiodevice = { defaultOutputDevice = function() return OUT end, defaultInputDevice = function() return M.mic end,
+  watcher = { setCallback = function(fn) M.audioWatcher = fn end, start = function() end } }
 M.idle = 0
 hs.host = { idleTime = function() return M.idle end }
 hs.battery = { percentage = function() return 81 end, isCharging = function() return true end, isCharged = function() return false end, powerSource = function() return "AC Power" end }
 M.brightness = 50
-hs.brightness = { get = function() return M.brightness end, set = function(v) M.brightness = v end }
+hs.brightness = { get = function() return M.brightness end, set = function(v) if M.brightness == nil then return false end; M.brightness = v; return true end }
 hs.mouse = { absolutePosition = function(p) if p then rec("mouseTo", p.x, p.y) end; return { x = 100, y = 100 } end }
 M.clip = "copied"
 hs.pasteboard = { getContents = function() return M.clip end, setContents = function(s) M.clip = s end }
 hs.osascript = { applescript = function(src) rec("applescript", src); return true, true, {} end }
-hs.alert = { show = function(s) M.alerts[#M.alerts + 1] = s end }
+M.alertStyles = {}
+hs.alert = { show = function(s, style, screen, seconds) M.alerts[#M.alerts + 1] = tostring(s); M.alertStyles[#M.alertStyles + 1] = style or false end }
 hs.reload = function() rec("reload") end
+hs.relaunch = function() rec("relaunch") end
+hs.dockicon = { visible = function() return M.dockIcon == true end }
+hs.keycodes = { map = { rightalt = 61, rightcmd = 54, rightctrl = 62, fn = 63, alt = 58, v = 9, h = 4 } }
 hs.focus = function() end
 hs.dialog = { textPrompt = function() return "Cancel", "" end }
 M.autoLaunch = false
 hs.autoLaunch = function(v) if v ~= nil then M.autoLaunch = v end; return M.autoLaunch end
-hs.accessibilityState = function() return true end
-hs.screenRecordingState = function() return true end
-hs.microphoneState = function() return false end
 
 -- Accessibility: a window with a few controls
 local function el(role, attrs, kids, actions)
@@ -168,9 +233,27 @@ local function el(role, attrs, kids, actions)
     if name == "AXChildren" then return kids end
     return self.attrs[name]
   end
-  e.setAttributeValue = function(self, name, v) self.attrs[name] = v; rec("axset", role, name, v); return self end
+  -- setAttributeValue and performAction never raise: they answer the element, or false / nil when the app said no.
+  -- A test sets `refuses` (a list of attribute names) or `actionResult` (false, or "none" for nil) on an element.
+  e.setAttributeValue = function(self, name, v)
+    for _, r in ipairs(self.refuses or {}) do if r == name then return nil, "refused" end end
+    self.attrs[name] = v; rec("axset", role, name, v); return self
+  end
   e.actionNames = function() return actions or {} end
-  e.performAction = function(self, a) self.pressed = self.pressed + 1; rec("axpress", self.attrs.AXTitle or role, a); return self end
+  e.performAction = function(self, a)
+    if self.actionResult == "none" then return nil, "couldn't send" end
+    self.pressed = self.pressed + 1; rec("axpress", self.attrs.AXTitle or role, a)
+    if self.actionResult == false then return false end
+    return self
+  end
+  e.allAttributeValues = function(self)
+    M.axAll = (M.axAll or 0) + 1
+    if M.slowAX then M.clockSkew = (M.clockSkew or 0) + M.slowAX end   -- an app that takes that many seconds to answer
+    local all = { AXRole = role, AXChildren = kids }
+    for k, v in pairs(self.attrs) do all[k] = v end
+    return all
+  end
+  e.pid = function(self) return self.ownerPid or 501 end
   return e
 end
 M.ax = {
@@ -180,7 +263,55 @@ M.ax = {
   label = el("AXStaticText", { AXValue = "Quote for Acme: 3 seats" }),
 }
 local TREE = el("AXWindow", { AXTitle = "Invoices" }, { el("AXGroup", {}, { M.ax.label, M.ax.to, M.ax.send, M.ax.off }) })
-hs.axuielement = { windowElement = function() return TREE end, applicationElement = function() return TREE end }
+hs.axuielement = { windowElement = function() return TREE end, applicationElement = function() return TREE end,
+  systemWideElement = function() return { setTimeout = function(_, n) M.axTimeout = n end } end }
+
+-- hs.styledtext: text in runs, each with its own attributes. As in Hammerspoon, object .. object and object .. string
+-- give a styled text; string .. object gives a plain string.
+local ST = {}
+ST.__index = ST
+local function st(runs) return setmetatable({ _styled = true, runs = runs }, ST) end
+function ST:getString() local t = {}; for _, r in ipairs(self.runs) do t[#t + 1] = r.text end; return table.concat(t) end
+ST.__tostring = function(x) return x:getString() end
+ST.__len = function(x) return #x:getString() end
+ST.__concat = function(a, b)
+  if type(a) ~= "table" then return tostring(a) .. tostring(b) end
+  local runs = {}
+  for _, r in ipairs(a.runs) do runs[#runs + 1] = r end
+  if type(b) == "table" and b._styled then for _, r in ipairs(b.runs) do runs[#runs + 1] = r end
+  else runs[#runs + 1] = { text = tostring(b), attrs = a.runs[#a.runs] and a.runs[#a.runs].attrs or {} } end
+  return st(runs)
+end
+hs.styledtext = {
+  new = function(text, attrs) return st({ { text = tostring(text), attrs = attrs or {} } }) end,
+  defaultFonts = { system = { name = ".AppleSystemUIFont", size = 13 }, boldSystem = { name = ".AppleSystemUIFontBold", size = 13 },
+    menu = { name = ".AppleSystemUIFont", size = 13 } },
+}
+
+M.image = function(name) local i = obj("image"); i.name = name; return i end
+hs.image = { imageFromName = function(name) if name == nil or name == "" then return nil end; return M.image(name) end,
+  systemImageNames = { StatusAvailable = "NSStatusAvailable", StatusPartiallyAvailable = "NSStatusPartiallyAvailable",
+    StatusUnavailable = "NSStatusUnavailable", StatusNone = "NSStatusNone", Caution = "NSCaution" } }
+
+M.dark = true
+hs.host.interfaceStyle = function() return M.dark and "Dark" or nil end
+M.display = { ReduceMotion = false, ReduceTransparency = false, IncreaseContrast = false, InvertColors = false, DifferentiateWithoutColor = false }
+hs.screen.accessibilitySettings = function() return M.display end
+hs.spaces = { watcher = { new = function(fn) local w = obj("spacewatcher"); w.fn = fn; M.spaces = w; return w end } }
+M.apps = {}                                   -- bundle id → path, for apps that are "installed"
+hs.application.pathForBundleID = function(id) return M.apps[id] end
+M.userHotkeys = {}                            -- what the person's own Hammerspoon config bound: { { idx = "⌃⌥H", msg = "⌃⌥H" } }
+hs.hotkey.getHotkeys = function() return M.userHotkeys end
+M.opened = {}
+hs.urlevent = { openURL = function(url) M.opened[#M.opened + 1] = url; rec("openURL", url); return true end }
+M.perm = { accessibility = true, screenRecording = true, microphone = false, camera = true }
+M.asked = {}
+local function perm(name) return function(ask) if ask then M.asked[#M.asked + 1] = name end; return M.perm[name] end end
+hs.accessibilityState = perm("accessibility")
+hs.screenRecordingState = perm("screenRecording")
+hs.microphoneState = perm("microphone")
+hs.cameraState = perm("camera")
+hs.openConsole = function() rec("openConsole") end
 
 package.preload["hs.ipc"] = function() return {} end
 _G.hs = hs

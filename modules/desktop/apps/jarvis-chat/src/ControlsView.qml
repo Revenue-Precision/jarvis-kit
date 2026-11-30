@@ -16,7 +16,7 @@ KitPage {
     SectionTitle { text: qsTr("Listening") }
     SwitchRow {
         title: qsTr("Voice replies")
-        description: qsTr("Jarvis talks back (SUPER+. stops it)")
+        description: isMac ? qsTr("Jarvis talks back (⌃⌥. stops it)") : qsTr("Jarvis talks back (SUPER+. stops it)")
         value: !!page.s.voice
         onToggled: (checked) => kit.setSwitch("voice", checked)
     }

@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Jarvis</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+/* The set-up window. Follows the Mac: light or dark (welcome.lua says which), contrast and motion. */
+:root{
+  color-scheme: light dark;
+  --bg:#f5f5f7; --card:#ffffff; --line:rgba(0,0,0,.09); --fg:#1d1d1f; --soft:#5f5f64; --faint:#86868b;
+  --accent:#007aff; --on-accent:#ffffff; --ok:#1a8f3c; --chip:rgba(0,0,0,.055); --chip-hi:rgba(0,0,0,.1); --key:#ffffff; --key-line:rgba(0,0,0,.2);
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme=light]){
+  --bg:#1e1e20; --card:#2c2c2e; --line:rgba(255,255,255,.1); --fg:#f5f5f7; --soft:#b4b4ba; --faint:#8e8e93;
+  --accent:#0a84ff; --ok:#30d158; --chip:rgba(255,255,255,.1); --chip-hi:rgba(255,255,255,.16); --key:#3a3a3c; --key-line:rgba(255,255,255,.24);
+}}
+:root[data-theme=dark]{
+  --bg:#1e1e20; --card:#2c2c2e; --line:rgba(255,255,255,.1); --fg:#f5f5f7; --soft:#b4b4ba; --faint:#8e8e93;
+  --accent:#0a84ff; --ok:#30d158; --chip:rgba(255,255,255,.1); --chip-hi:rgba(255,255,255,.16); --key:#3a3a3c; --key-line:rgba(255,255,255,.24);
+}
+:root[data-contrast=more]{--line:rgba(127,127,127,.7); --soft:var(--fg); --faint:var(--fg)}
+@media (prefers-contrast: more){:root{--line:rgba(127,127,127,.7); --soft:var(--fg); --faint:var(--fg)}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;-webkit-user-select:none;user-select:none;cursor:default}
+main{max-width:600px;margin:0 auto;padding:20px 22px 16px}
+header{display:flex;align-items:center;gap:13px;margin-bottom:2px}
+.mark{width:42px;height:42px;flex:none;color:var(--accent)}
+.mark svg{width:42px;height:42px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+h1{font-size:21px;line-height:1.2;margin:0;font-weight:700;letter-spacing:-.01em}
+.lede{color:var(--soft);margin:2px 0 0;font-size:13px}
+h2{font-size:12px;font-weight:600;color:var(--soft);margin:15px 4px 6px}
+.group{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.row{display:flex;align-items:center;gap:11px;padding:8px 12px;border-top:1px solid var(--line);min-height:46px}
+.row:first-child{border-top:0}
+.ic{width:26px;height:26px;border-radius:7px;flex:none;display:grid;place-items:center;background:var(--chip);color:var(--fg)}
+.ic svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.txt{flex:1;min-width:0}
+.txt > b{display:block;font-weight:600}
+.txt > span{color:var(--soft);display:block}
+.state{flex:none;display:flex;align-items:center;gap:8px}
+.tick{display:none;align-items:center;gap:5px;color:var(--ok);font-weight:600}
+.tick i{width:15px;height:15px;border-radius:50%;background:var(--ok);display:inline-grid;place-items:center}
+.tick i::after{content:"";width:4px;height:7.5px;border:solid #fff;border-width:0 1.8px 1.8px 0;transform:rotate(45deg) translate(-.5px,-1px)}
+.row.ok .tick{display:flex}
+.row.ok button.need{display:none}
+.row.busy button.need{opacity:.55;pointer-events:none}
+button{font:inherit;border:0;border-radius:6px;padding:4px 12px;background:var(--chip);color:var(--fg);white-space:nowrap}
+button:hover{background:var(--chip-hi)}
+button.primary{background:var(--accent);color:var(--on-accent);font-weight:600}
+button.primary:hover{background:var(--accent);filter:brightness(1.07)}
+button:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:1px}
+.note{color:var(--faint);font-size:11.5px;margin:6px 4px 0}
+kbd{display:inline-block;min-width:21px;text-align:center;font:600 12px/1 -apple-system,"SF Pro Text",sans-serif;padding:4.5px 5px;border-radius:5px;background:var(--key);border:1px solid var(--key-line);box-shadow:0 1px 0 var(--key-line);margin-right:3px}
+.keys{flex:none;white-space:nowrap;min-width:104px}
+.keys.none{color:var(--faint);font-size:11.5px;white-space:normal;max-width:104px}
+.say{font-weight:600;color:var(--fg)}
+footer{display:flex;align-items:center;gap:9px;margin-top:16px}
+footer .grow{flex:1;color:var(--faint);font-size:11.5px}
+</style></head>
+<body>
+<main>
+  <header>
+    <div class="mark" aria-hidden="true"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="17.5" stroke-width="3"/><path d="M26 12.5v13c0 5.2-3 7.4-7 7.4-1.6 0-3-.4-4.2-1.2" stroke-width="3.6"/></svg></div>
+    <div>
+      <h1 id="title">Welcome to Jarvis</h1>
+      <p class="lede" id="lede">Allow three things, then try it. It takes about two minutes.</p>
+    </div>
+  </header>
+
+  <h2 id="h-perm">Let Jarvis work on this Mac</h2>
+  <div class="group" role="list" aria-labelledby="h-perm">
+    <div class="row" role="listitem" id="p-accessibility">
+      <div class="ic" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4.5 3.2l10.2 5.9-4.4 1.3-1.3 4.4z"/><path d="M12.2 12.4l3.3 3.9"/></svg></div>
+      <div class="txt"><b>Accessibility</b><span>So Jarvis can move windows, press buttons and type for you.</span></div>
+      <div class="state"><span class="tick"><i></i>Allowed</span><button class="need" data-ask="accessibility">Allow…</button></div>
+    </div>
+    <div class="row" role="listitem" id="p-microphone">
+      <div class="ic" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="7.5" y="2.5" width="5" height="9" rx="2.5"/><path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5"/></svg></div>
+      <div class="txt"><b>Microphone</b><span>So Jarvis can hear you while you hold the talk keys.</span></div>
+      <div class="state"><span class="tick"><i></i>Allowed</span><button class="need" data-ask="microphone">Allow…</button></div>
+    </div>
+    <div class="row" role="listitem" id="p-screenRecording">
+      <div class="ic" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><path d="M7.5 16.5h5M10 13.5v3"/></svg></div>
+      <div class="txt"><b>Screen Recording</b><span>So “look at this” can see the window in front. Only when you ask.</span></div>
+      <div class="state"><span class="tick"><i></i>Allowed</span><button class="need" data-ask="screenRecording">Allow…</button></div>
+    </div>
+  </div>
+  <p class="note">macOS lists these under <b>Hammerspoon</b>, the app Jarvis runs in. If it asks to quit and reopen Hammerspoon, say yes: Jarvis comes back by itself.</p>
+
+  <h2 id="h-ready">Hearing and speaking</h2>
+  <div class="group" role="list" aria-labelledby="h-ready">
+    <div class="row" role="listitem" id="s-claude">
+      <div class="ic" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3v14M3.9 6.5l12.2 7M16.1 6.5l-12.2 7"/></svg></div>
+      <div class="txt"><b>Claude</b><span id="claude-text">Jarvis thinks with Claude Code, on your own Claude account.</span></div>
+      <div class="state"><span class="tick"><i></i>Signed in</span><button class="need" data-run="claude-login">Sign In…</button></div>
+    </div>
+    <div class="row" role="listitem" id="s-stt">
+      <div class="ic" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3 10h.01M6 7.5v5M9 4.5v11M12 7v6M15 8.5v3M17.5 10h.01"/></svg></div>
+      <div class="txt"><b>Speech to text</b><span id="stt-text">Turns your speech into words on this Mac. A 150 MB download.</span></div>
+      <div class="state"><span class="tick"><i></i>Ready</span><button class="need" data-run="setup-stt">Download</button></div>
+    </div>
+    <div class="row" role="listitem" id="s-voice">
+      <div class="ic" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3.5 8v4h2.8l3.7 3V5L6.3 8z"/><path d="M13 7.5a3.5 3.5 0 0 1 0 5M15.2 5.5a6.5 6.5 0 0 1 0 9"/></svg></div>
+      <div class="txt"><b>Voice</b><span id="voice-text">Using your Mac's voice. Jarvis's own is a 340 MB download.</span></div>
+      <div class="state"><span class="tick"><i></i>Jarvis's voice</span><button class="need" data-run="setup-voice">Download</button></div>
+    </div>
+  </div>
+
+  <h2 id="h-try">Try it</h2>
+  <div class="group" role="list" aria-labelledby="h-try">
+    <div class="row" role="listitem"><div class="keys" id="k-talk"></div><div class="txt"><b>Hold, speak, let go</b><span>Say <span class="say">“open Safari”</span> or <span class="say">“put this on the left”</span>.</span></div></div>
+    <div class="row" role="listitem"><div class="keys" id="k-prompt"></div><div class="txt"><b>Type instead</b><span>Try <span class="say">focus for 25 minutes</span> or <span class="say">what needs me?</span></span></div><div class="state"><button data-try="prompt">Open</button></div></div>
+    <div class="row" role="listitem"><div class="keys" id="k-tray"></div><div class="txt"><b>Needs you</b><span>Approvals, agents' questions and finished jobs.</span></div><div class="state"><button data-try="tray">Open</button></div></div>
+    <div class="row" role="listitem"><div class="keys" id="k-stop"></div><div class="txt"><b>Stop talking</b><span>Jarvis goes quiet at once.</span></div></div>
+  </div>
+
+  <footer>
+    <span class="grow">Everything else is in the Jarvis menu, the ringed J in the menu bar. This window is there too: Set Up Jarvis…</span>
+    <button data-open="guide">Open the Guide</button>
+    <button id="done" data-done="1">Done</button>
+  </footer>
+</main>
+<script>
+let STATE = /*DATA*/null;
+let NEXT = null;   // the next thing macOS has to allow, if any: Return does it
+function send(m){ try { window.webkit.messageHandlers.jarvis.postMessage(m); } catch (e) { window.__sent = (window.__sent || []).concat([m]); } }
+// keys(el, {signs:["⌃","⌥","V"], spoken:"Control-Option-V"}): key caps; a key that isn't set says so
+function keys(el, k){
+  el.textContent = ""; el.classList.toggle("none", !k);
+  if (!k){ el.textContent = "Not set: see Settings › Keyboard Shortcuts"; el.removeAttribute("aria-label"); return; }
+  for (const s of (k.signs || [])){ const b = document.createElement("kbd"); b.textContent = s; b.setAttribute("aria-hidden", "true"); el.appendChild(b); }
+  el.setAttribute("role", "img"); el.setAttribute("aria-label", k.spoken || (k.signs || []).join(" "));
+}
+function update(s){
+  STATE = s || STATE || {};
+  const root = document.documentElement;
+  if (STATE.dark === true) root.dataset.theme = "dark"; else if (STATE.dark === false) root.dataset.theme = "light";
+  if (STATE.contrast) root.dataset.contrast = "more"; else delete root.dataset.contrast;
+  const p = STATE.permissions || {}, asked = STATE.asked || {};
+  let missing = 0; NEXT = null;
+  for (const k of ["accessibility", "microphone", "screenRecording"]){
+    const row = document.getElementById("p-" + k), b = row.querySelector("button");
+    row.classList.toggle("ok", !!p[k]); if (!p[k]) missing++;
+    // the first click brings up macOS's own question; after that the switch is in System Settings
+    b.textContent = asked[k] ? "Open Settings…" : "Allow…";
+    // one blue button at a time: the next thing to do
+    b.classList.toggle("primary", !p[k] && !NEXT); if (!p[k] && !NEXT) NEXT = k;
+  }
+  document.getElementById("done").classList.toggle("primary", !NEXT);
+  const claude = STATE.claude || "unknown";
+  document.getElementById("s-claude").classList.toggle("ok", claude === "ok");
+  document.getElementById("claude-text").textContent = claude === "missing"
+    ? "Jarvis thinks with Claude Code, which isn't installed yet."
+    : (claude === "signed-out" ? "Sign in with your Claude account: type /login in the window that opens." : "Jarvis thinks with Claude Code, on your own Claude account.");
+  document.querySelector("#s-claude button").textContent = claude === "missing" ? "Install…" : "Sign In…";
+  document.querySelector("#s-claude button").style.visibility = claude === "unknown" ? "hidden" : "";
+  const stt = document.getElementById("s-stt"), voice = document.getElementById("s-voice");
+  stt.classList.toggle("ok", !!STATE.stt); stt.classList.toggle("busy", STATE.busy === "setup-stt");
+  voice.classList.toggle("ok", STATE.voice === "kokoro"); voice.classList.toggle("busy", STATE.busy === "setup-voice");
+  stt.querySelector("button").textContent = STATE.busy === "setup-stt" ? "Downloading…" : "Download";
+  voice.querySelector("button").textContent = STATE.busy === "setup-voice" ? "Downloading…" : "Download";
+  document.getElementById("voice-text").textContent = STATE.voice === "kokoro"
+    ? "Jarvis speaks with its own voice, made on this Mac."
+    : "Using your Mac's voice. Jarvis's own is a 340 MB download.";
+  document.getElementById("stt-text").textContent = STATE.stt
+    ? "Turns your speech into words on this Mac."
+    : "Turns your speech into words on this Mac. A 150 MB download.";
+  const k = STATE.keys || {};
+  keys(document.getElementById("k-talk"), k.talk); keys(document.getElementById("k-prompt"), k.prompt);
+  keys(document.getElementById("k-tray"), k.tray); keys(document.getElementById("k-stop"), k.stop);
+  const name = STATE.name ? ", " + STATE.name : "";
+  document.getElementById("title").textContent = missing ? "Welcome to Jarvis" + name : "Jarvis is ready" + name;
+  document.getElementById("lede").textContent = missing
+    ? (missing === 3 ? "Allow three things, then try it. It takes about two minutes." : (missing === 1 ? "One more thing to allow, then try it." : "Two more things to allow, then try it."))
+    : "macOS has allowed everything it needs. Try it below.";
+  requestAnimationFrame(() => send({height: document.documentElement.scrollHeight}));
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const d = b.dataset;
+  if (d.ask) send({ask: d.ask});
+  else if (d.run) send({run: d.run});
+  else if (d.try) send({try: d.try});
+  else if (d.open) send({open: d.open});
+  else if (d.done) send({done: true});
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") send({close: true});
+  // as in any Mac window: Return is the blue button, wherever the keyboard focus is (Space presses the focused one)
+  if (e.key === "Enter"){ e.preventDefault(); send(NEXT ? {ask: NEXT} : {done: true}); }
+});
+update(STATE);
+</script>
+</body></html>

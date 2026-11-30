@@ -12,6 +12,8 @@
 #
 #   tests/mac.sh            run everything
 #   JARVIS_TEST_KEEP=1 ...  keep the throwaway folder (its path is printed)
+#   HAMMERSPOON_SRC=<a checkout of github.com/Hammerspoon/hammerspoon> ...   also check every Hammerspoon name and
+#                           table key the Lua uses against Hammerspoon's own documented API (tests/mac/hs_api_check.py)
 set -uo pipefail
 KIT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-mac-test.XXXXXX"); H=$T/home; FAKE=$T/fake; mkdir -p "$H" "$FAKE"
@@ -26,7 +28,8 @@ cat > "$FAKE/launchctl" <<'EOF'
 # records calls; keeps a list of "loaded" labels so print/bootstrap/bootout behave
 L=${FAKE_STATE:?}/launchctl.loaded; touch "$L"; echo "$*" >> "$FAKE_STATE/launchctl.log"
 case $1 in
-  bootstrap) lab=$(python3 -c 'import plistlib,sys;print(plistlib.load(open(sys.argv[1],"rb"))["Label"])' "$3") || exit 5
+  bootstrap) [ -e "$FAKE_STATE/launchd-refuses" ] && { echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }   # switched off under Login Items, or no desktop session
+             lab=$(python3 -c 'import plistlib,sys;print(plistlib.load(open(sys.argv[1],"rb"))["Label"])' "$3") || exit 5
              grep -qxF "$lab" "$L" && exit 37; echo "$lab" >> "$L" ;;
   bootout)   lab=${2##*/}; grep -qxF "$lab" "$L" || exit 3; grep -vxF "$lab" "$L" > "$L.n"; mv "$L.n" "$L" ;;
   print)     lab=${2##*/}; grep -qxF "$lab" "$L" || exit 113; echo "state = running" ;;
@@ -58,17 +61,25 @@ echo "$*" >> "${FAKE_STATE:?}/whisper.log"; echo " Open Safari. [BLANK_AUDIO]"
 EOF
 cat > "$FAKE/hs" <<'EOF'
 #!/bin/bash
-# a stand-in for Hammerspoon's command line: answers the one call jarvis-mac makes
+# a stand-in for Hammerspoon's command line: answers the one call jarvis-mac makes.
+# Like the real one it reads ALL of its input when that isn't a terminal (and would run it as Lua): a caller that
+# hands it a loop's input loses the rest of the loop.
+[ -t 0 ] || cat >/dev/null
 echo "$*" >> "${FAKE_STATE:?}/hs.log"
 req=$(sed -n "s/.*cli('\([^']*\)').*/\1/p" <<<"$*" | base64 -d 2>/dev/null)
+jq -c '[.verb] + .args' <<<"$req" >> "$FAKE_STATE/hs.verbs" 2>/dev/null   # what was asked, readable
 case $(jq -r .verb <<<"$req" 2>/dev/null) in
   ping) echo '{"ok":true,"result":"pong"}' ;;
   active) echo '{"ok":true,"result":{"id":11,"app":"Safari","title":"Invoices","pid":0}}' ;;
   explode) echo '{"ok":false,"error":"it broke"}' ;;
+  shortcut) echo '{"ok":true,"result":"⌃⌥⇧P"}' ;;
+  hud) if [ -e "$FAKE_STATE/no-island" ]; then echo '{"ok":false,"error":"the island is switched off"}'; else echo '{"ok":true,"result":"ok"}'; fi ;;
+  slow) echo "error communicating with Hammerspoon: receive timeout" >&2; exit 69 ;;   # what hs says when Hammerspoon is still busy
+  chatty) echo "something Hammerspoon printed meanwhile"; echo '{"ok":true,"result":"the answer"}'; echo "and a line after it" ;;
   *) echo '{"ok":true,"result":"ok"}' ;;
 esac
 EOF
-for f in sox pmset open pbcopy screencapture shortcuts; do printf '#!/bin/bash\necho "%s $*" >> "${FAKE_STATE:?}/misc.log"; exit 0\n' "$f" > "$FAKE/$f"; done
+for f in sox pmset open pbcopy screencapture shortcuts sys-say; do printf '#!/bin/bash\necho "%s $*" >> "${FAKE_STATE:?}/misc.log"; exit 0\n' "$f" > "$FAKE/$f"; done
 printf '#!/bin/bash\necho "copied text here"\n' > "$FAKE/pbpaste"
 chmod +x "$FAKE"/*
 export FAKE_STATE=$T/fakestate; mkdir -p "$FAKE_STATE"
@@ -88,8 +99,11 @@ check "dry run changes nothing" "[ \"\$(cd '$H' && find . -type f | sort | xargs
 
 # ---------------------------------------------------------------- 2. install
 echo "2. Install (core, agents, work + mac)"
-M "$KIT/install.sh" --yes --no-setup-voice --name Sam > "$T/install.log" 2>&1; rc=$?
+# the "terminal" this install is run from has tools in folders Hammerspoon and launchd never see (and some junk)
+M env JARVIS_TERMINAL_PATH="/opt/tools/bin:relative/bin:$MS/shims:$FAKE:/opt/tools/bin:/usr/bin" "$KIT/install.sh" --yes --no-setup-voice --name Sam > "$T/install.log" 2>&1; rc=$?
 check "install exits 0" "[ $rc = 0 ]"
+check "the installer remembers the terminal's folders for the keys and background jobs (real folders, once each)" "[ \"\$(cat '$H/.config/jarvis/mac-path')\" = '/opt/tools/bin:$FAKE:/usr/bin' ] && grep -qxF 'file $H/.config/jarvis/mac-path' '$H/.local/share/jarvis-kit/manifest'"
+check "the closing notes point at the set-up window and write the keys the Mac way" "grep -q 'A window called Jarvis' '$T/install.log' && grep -q '⌃⌥V' '$T/install.log' && grep -q 'Background Items Added' '$T/install.log' && ! grep -q 'CTRL+OPTION' '$T/install.log' && grep -q 'FIRST-10-MINUTES-MAC.md' '$T/install.log'"
 check "kit.env: this is a Mac, with the mac module" "grep -qx 'JARVIS_OS=\"mac\"' '$H/.config/jarvis/kit.env' && grep -qx 'JARVIS_MODULES=\"core agents work mac\"' '$H/.config/jarvis/kit.env'"
 check "no Hyprland keys, no Omarchy plugins" "[ ! -e '$H/.config/hypr/jarvis-kit.lua' ] && [ ! -e '$H/.config/omarchy' ]"
 check "Linux-only scripts are left out" "[ ! -e '$B/jarvis-crashfix' ] && [ ! -e '$B/jtask-menu' ] && [ ! -e '$B/jarvis-reply' ] && [ ! -e '$H/.config/systemd/user/jarvis-crashfix.service' ]"
@@ -126,7 +140,11 @@ check "kit rules linked for Claude" "grep -qF '@~/.config/jarvis/kit-rules.md' '
 echo "3. Scripts and the stand-ins for Linux commands"
 check "a kit script runs (jtask through jrun-py)" "M '$B/jtask' add 'Pay the hosting invoice' | grep -q 'added #1' && M '$B/jtask' count | grep -qx 1"
 check "the launcher puts the stand-ins first on PATH" "M /bin/bash -c '. \"$MS/env.sh\"; command -v flock' | grep -qx '$MS/shims/flock'"
-check "env.sh does nothing on Linux" "[ -z \"\$(HOME='$H' /bin/bash -c 'unset JARVIS_OS_OVERRIDE; . \"$MS/env.sh\"; echo \"\${JARVIS_MAC_ENV:-}\"')\" ]"
+check "env.sh does nothing on Linux" "[ -z \"\$(HOME='$H' /bin/bash -c 'unset JARVIS_OS_OVERRIDE; . \"$MS/env.sh\"; echo \"\${JARVIS_MAC_ENV:-}\${LC_CTYPE:-}\"')\" ]"
+bare() { env -i HOME="$H" JARVIS_OS_OVERRIDE=Darwin PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash -c ". '$MS/env.sh'; $1"; }   # as Hammerspoon or launchd start things
+check "started with a bare PATH (Hammerspoon, launchd), the terminal's folders are there too, after the kit's own" "bare 'echo \$PATH' | grep -q '^$MS/shims:.*:/usr/bin:/bin:/usr/sbin:/sbin:/opt/tools/bin:$FAKE:/usr/bin:/usr/local/bin\$'"
+check "...so the keys and background jobs find a claude that only the terminal's PATH has" "[ \"\$(bare 'command -v claude')\" = '$FAKE/claude' ]"
+if [ "$(uname -s)" = Darwin ]; then check "...and they get a UTF-8 locale (copy and paste keep é and ’)" "[ \"\$(bare 'echo \$LC_CTYPE')\" = en_US.UTF-8 ]"; fi
 S=$MS/shims
 check "flock: an fd lock holds, a second taker is refused" "( exec 9>'$T/l1'; '$S/flock' -n 9 && ! '$S/flock' -n '$T/l1' true )"
 check "flock: the command runs under the lock and its exit code comes back" "'$S/flock' '$T/l2' sh -c 'exit 7'; [ \$? = 7 ]"
@@ -141,6 +159,11 @@ check "...and systemctl stop cancels it" "env HOME='$H' PATH='$PATHM' systemctl 
 env HOME="$H" PATH="$PATHM" systemd-run --user --quiet --collect -E WHO=jarvis sh -c "echo \"ran as \$WHO\" > '$T/ran'"; sleep 0.6
 check "systemd-run runs a detached job with -E variables" "grep -qx 'ran as jarvis' '$T/ran'"
 check "systemd-run --scope runs the command in place" "[ \"\$(env HOME='$H' PATH='$PATHM' systemd-run --user --scope --collect -q echo inplace)\" = inplace ]"
+env HOME="$H" PATH="$PATHM" systemd-run --user --quiet --unit=jarvis-job-test sh -c 'sleep 31317 & sleep 31318'; sleep 0.6
+check "a running job is really running (the job and what it started)" "pgrep -f 'sleep 31317' && pgrep -f 'sleep 31318'"
+env HOME="$H" PATH="$PATHM" systemctl --user stop jarvis-job-test.service; sleep 0.4
+check "systemctl stop ends the job AND everything it started (jarvis-ctl pause --stop)" "! pgrep -f 'sleep 3131[78]'"
+pkill -f 'sleep 3131[78]' 2>/dev/null
 # notify-send: plain, with an id, and with buttons answered from the Needs-you list
 check "notify-send -p prints an id; -r keeps it" "id=\$(M '$S/notify-send' -a Jarvis -p -t 1000 'Voice command' 'Listening…') && [ -n \"\$id\" ] && [ \"\$(M '$S/notify-send' -p -r \"\$id\" 'Voice command' 'Thinking')\" = \"\$id\" ]"
 ( M "$S/notify-send" -a Jarvis -t 20000 -A done="Done ✓" -A later="Not yet" "Doing this now?" "Pay the hosting invoice" > "$T/notify.out" ) &
@@ -150,6 +173,12 @@ check "a notification with buttons waits, and shows on the Needs-you list" "[ -n
 M "$B/jarvis-needs" act "$nid" later; wait
 check "...answering it there hands the key back to the waiting script" "grep -qx later '$T/notify.out' && [ -z \"\$(ls '$ST/notify' | grep -v next)\" ]"
 check "pw-record is sox" "M '$S/pw-record' --rate 16000 --channels 1 '$T/a.wav'; grep -q 'sox -q -d -r 16000 -c 1 -b 16 $T/a.wav' '$FAKE_STATE/misc.log'"
+# the recorder keeps running after voice-command has gone: whoever waits for voice-command's output must not wait for it
+printf '#!/bin/bash\nsleep 3\n' > "$T/slow-sox"; chmod +x "$T/slow-sox"; mkdir -p "$T/slowbin"; cp "$T/slow-sox" "$T/slowbin/sox"
+s0=$(date +%s%N); env HOME="$H" JARVIS_OS_OVERRIDE=Darwin PATH="$T/slowbin:$FAKE:$PATH" JARVIS_HS="$FAKE/hs" "$B/voice-command" start 2>&1 | cat >/dev/null; took=$(( ($(date +%s%N) - s0) / 1000000 ))
+check "hold-to-talk: starting to record hands back at once, with nothing left holding the caller's output (${took} ms)" "[ $took -lt 2000 ]"
+M "$B/jarvis-dismiss" >/dev/null 2>&1; pkill -f "$T/slowbin/sox" 2>/dev/null
+check "macOS's own say keeps its options (say -v Daniel ...): Jarvis's say steps aside" "M env JARVIS_SYSTEM_SAY='$FAKE/sys-say' '$B/say' -v Daniel 'Build finished' && grep -qx 'sys-say -v Daniel Build finished' '$FAKE_STATE/misc.log'"
 check "grim -g is screencapture -R" "M '$S/grim' -g '10,20 300x400' '$T/s.png'; grep -q 'screencapture -x -R 10,20,300,400 $T/s.png' '$FAKE_STATE/misc.log'"
 
 # ---------------------------------------------------------------- 4. launchd
@@ -184,6 +213,13 @@ check "a long-running service is kept alive; a timer isn't run at load" "python3
 import plistlib; b=plistlib.load(open('$P/com.jarvis.brief-watch.plist','rb')); e=plistlib.load(open('$P/com.jarvis.jarvis-eod.plist','rb'))
 assert b['KeepAlive'] == {'SuccessfulExit': False} and b['RunAtLoad'] is True
 assert 'RunAtLoad' not in e and len(e['StartCalendarInterval']) == 5 and 'shims' in e['EnvironmentVariables']['PATH']\""
+check "nothing is marked as a throttled background job: listeners are Interactive, timers standard; all get a UTF-8 locale" "python3 -c \"
+import plistlib; b=plistlib.load(open('$P/com.jarvis.brief-watch.plist','rb')); e=plistlib.load(open('$P/com.jarvis.jarvis-eod.plist','rb'))
+assert b['ProcessType'] == 'Interactive' and 'ProcessType' not in e
+assert b['EnvironmentVariables']['LC_CTYPE'] == 'en_US.UTF-8' == e['EnvironmentVariables']['LC_CTYPE']\""
+touch "$FAKE_STATE/launchd-refuses"
+check "when launchd refuses a job, enabling it fails and says why (not a silent \"enabled\")" "! SC enable --now jarvis-night.timer 2>'$T/refused' && grep -q \"launchd didn't load com.jarvis.jarvis-night\" '$T/refused' && grep -q 'Login Items' '$T/refused'"
+rm -f "$FAKE_STATE/launchd-refuses"; SC disable jarvis-night.timer >/dev/null 2>&1
 check "is-enabled / is-active agree" "SC is-enabled --quiet jarvis-eod.timer && SC is-active --quiet jarvis-eod.timer && ! SC is-enabled --quiet jarvis-night.timer"
 check "list-timers shows the schedule" "SC list-timers | grep -q 'jarvis-eod.timer.*Mon..Fri 18:00'"
 SC start jarvis-wake 2>/dev/null   # no suffix = .service, as jarvis-ctl and jarvis-privacy call it
@@ -262,8 +298,10 @@ check "rm removes the routine, its units and its agent" "[ \"\$(R list --json)\"
 # ---------------------------------------------------------------- 7. voice path, jarvis-mac, hud
 echo "7. The quick brain, jarvis-mac, HUD numbers"
 : > "$FAKE_STATE/claude.log"
+: > "$FAKE_STATE/hs.verbs"
 out=$(M "$B/jarvis-ask" "put safari on the left half")
 check "typed request → Claude's reply" "[ '$out' = 'Opened Safari.' ]"
+check "on a Mac the answer shows in the island, not as one notification per step" "grep -q '^\[\"hud\",\"say\",\"Opened Safari.\"' '$FAKE_STATE/hs.verbs' && ! grep -q '^\[\"notify\"' '$FAKE_STATE/hs.verbs'"
 check "the quick brain gets the Mac prompt and Mac commands (no hyprctl / omarchy)" "grep -q 'voice-command assistant on a Mac' '$FAKE_STATE/claude.log' && grep -q 'Bash(jarvis-mac:\\*)' '$FAKE_STATE/claude.log' && ! grep -q 'hyprctl' '$FAKE_STATE/claude.log' && grep -q 'jarvis-mac tile left' '$FAKE_STATE/claude.log'"
 sleep 1.5   # voice-command takes one command at a time: let the spoken reply to the last one finish
 : > "$FAKE_STATE/claude.log"; : > "$FAKE_STATE/hs.log"
@@ -275,6 +313,34 @@ M "$B/voice-command" file "$T/cmd.wav" >/dev/null 2>&1; sleep 0.5
 check "speech → whisper.cpp → cleaned text → Claude" "grep -q -- '-m $H/.local/share/jarvis/whisper/ggml-base.bin -f' '$FAKE_STATE/whisper.log' && grep -q '> Open Safari\\.\$' '$H/.local/state/voice-command/log.txt'"
 check "jarvis-mac asks Hammerspoon and prints the answer" "[ \"\$(M '$B/jarvis-mac' ping)\" = pong ] && M '$B/jarvis-mac' active --json | jq -e '.app == \"Safari\"'"
 check "jarvis-mac: an error from Hammerspoon is exit 1 with the reason" "! M '$B/jarvis-mac' explode 2>'$T/err' && grep -q 'it broke' '$T/err'"
+check "jarvis-mac never hands its own input to hs (a loop that calls it keeps its lines)" "[ \"\$(printf 'a\nb\nc\n' | while read -r _l; do M '$B/jarvis-mac' ping; done | grep -c pong)\" = 3 ]"
+check "jarvis-mac tells hs not to ask about launching, to print only the answer, and how long to wait" "tail -1 '$FAKE_STATE/hs.log' | grep -q '^-a -q -t 18 -c '"
+check "jarvis-mac: the answer is found among anything else Hammerspoon printed" "[ \"\$(M '$B/jarvis-mac' chatty)\" = 'the answer' ]"
+: > "$FAKE_STATE/misc.log"
+check "jarvis-mac: when Hammerspoon is still busy, it says so and does NOT do the thing a second time itself" "! M '$B/jarvis-mac' slow launch Safari 2>'$T/busy' && grep -q 'still busy' '$T/busy' && ! M '$B/jarvis-mac' slow 2>/dev/null && ! grep -q 'open -a' '$FAKE_STATE/misc.log'"
+check "jarvis-mac ready: Claude signed in, speech model there, the Mac's voice" "M '$B/jarvis-mac' ready --json | jq -e '.claude == \"ok\" and .stt == true and .voice == \"mac\"'"
+: > "$FAKE_STATE/hs.verbs"; M "$B/jarvis-note" "Muted." 3
+check "a short line from Jarvis goes to the island" "grep -qx '\[\"hud\",\"say\",\"Muted.\",\"3\"\]' '$FAKE_STATE/hs.verbs'"
+touch "$FAKE_STATE/no-island"; : > "$FAKE_STATE/hs.verbs"; M "$B/jarvis-note" "Muted." 3
+check "...and is a notification when the island is switched off" "grep -q '^\[\"notify\"' '$FAKE_STATE/hs.verbs'"
+rm -f "$FAKE_STATE/no-island"
+# the privacy key: off, then back on with only what was on; never on for the first time
+PV() { env HOME="$H" JARVIS_OS_OVERRIDE=Darwin PATH="$PATHM" FAKE_STATE="$FAKE_STATE" JARVIS_HS="$FAKE/hs" "$B/jarvis-privacy"; }
+: > "$FAKE_STATE/hs.verbs"; PV
+check "the privacy key with nothing listening switches nothing on (it used to start the camera)" "! SC is-active --quiet jarvis-wake && ! SC is-active --quiet jarvis-gestures && grep -q 'Nothing to switch off' '$FAKE_STATE/hs.verbs'"
+SC start jarvis-wake 2>/dev/null; : > "$FAKE_STATE/hs.verbs"; PV
+check "with the wake word on: off, and it says which key brings it back" "! SC is-active --quiet jarvis-wake && [ -e '$ST/privacy' ] && grep -q 'listening are off. ⌃⌥⇧P turns them back on' '$FAKE_STATE/hs.verbs'"
+: > "$FAKE_STATE/hs.verbs"; PV
+check "pressed again: the wake word is back, and only that" "SC is-active --quiet jarvis-wake && ! SC is-active --quiet jarvis-gestures && [ ! -e '$ST/privacy' ] && grep -q 'On again: the wake word' '$FAKE_STATE/hs.verbs'"
+SC stop jarvis-wake.service 2>/dev/null
+# terminal windows: the generated launcher, run with different login shells
+for sh_ in zsh fish; do printf '#!/bin/bash\nprintf "%%s|" "$@" > "%s"\n' "$T/shell.$sh_.args" > "$T/$sh_"; chmod +x "$T/$sh_"; done
+M env JARVIS_TERMINAL=terminal "$B/jarvis-term" run "Billing agent" "$H" echo "it's here"
+L=$(ls -t "$ST"/term/*.command | head -1)
+SHELL="$T/zsh" bash "$L" >/dev/null 2>&1; SHELL="$T/fish" bash "$L" >/dev/null 2>&1
+check "a terminal window runs the command in your login shell (zsh, bash)" "[ \"\$(cat '$T/shell.zsh.args')\" = '-ilc|exec \"\$@\"|jarvis|echo|it'\"'\"'s here|' ]"
+check "...and for fish, in fish's own words" "[ \"\$(cat '$T/shell.fish.args')\" = '-ilc|exec \$argv[2..-1]|jarvis|echo|it'\"'\"'s here|' ]"
+check "jarvis tips opens the Mac day-one guide, and jarvis setup the set-up window" "grep -q 'FIRST-10-MINUTES-MAC.md' '$B/jarvis' && [ -f '$H/.local/share/jarvis-kit/kit/docs/FIRST-10-MINUTES-MAC.md' ] && : > '$FAKE_STATE/hs.verbs' && M '$B/jarvis' setup && grep -qx '\[\"welcome\"\]' '$FAKE_STATE/hs.verbs'"
 check "jarvis-mac: without Hammerspoon, plain things still work (launch → open -a)" "env HOME='$H' PATH='$FAKE:$PATH' JARVIS_HS=/nonexistent FAKE_STATE='$FAKE_STATE' '$B/jarvis-mac' launch Safari && grep -q 'open -a Safari' '$FAKE_STATE/misc.log'"
 check "jarvis-hud info is valid JSON with the system numbers" "M '$B/jarvis-hud' info | jq -e '(.cpu|type)==\"number\" and (.mem|type)==\"number\" and (.bat|type)==\"number\" and (.agents|type)==\"number\"'"
 check "jarvis-ctl status is valid JSON" "M '$B/jarvis-ctl' status | jq -e 'has(\"voice\") and has(\"wake\") and has(\"onBattery\")'"
@@ -283,6 +349,20 @@ check "jarvis-theme sets the HUD mode" "grep -qx overlay '$H/.config/jarvis/hud-
 check "jarvis-locked follows Hammerspoon's flag" "! M '$B/jarvis-locked' && touch '$ST/locked' && M '$B/jarvis-locked' && rm '$ST/locked'"
 M "$B/jarvis-kit" doctor > "$T/doctor.log" 2>&1
 check "doctor has a Mac section with plain fixes" "grep -q 'Hammerspoon (keys, island' '$T/doctor.log' && grep -q 'brew install --cask hammerspoon' '$T/doctor.log' && ! grep -q 'Omarchy laptop' '$T/doctor.log'"
+check "doctor: the keys and background jobs can find Claude Code (it only lives in the terminal's PATH here)" "grep -q '✓.*the Jarvis keys and background jobs can find Claude Code too' '$T/doctor.log'"
+if ! env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin sh -c 'command -v claude' >/dev/null 2>&1; then   # (not on a machine with a system-wide claude)
+  mv "$H/.config/jarvis/mac-path" "$T/mac-path.keep"; M "$B/jarvis-kit" doctor > "$T/doctor2.log" 2>&1; mv "$T/mac-path.keep" "$H/.config/jarvis/mac-path"
+  check "...and says so, with the fix, when they can't" "grep -q '! the Jarvis keys and background jobs can find Claude Code too' '$T/doctor2.log' && grep -q 'Run ./install.sh again from Terminal' '$T/doctor2.log'"
+fi
+check "doctor points at the set-up window, not at commands, and writes keys the Mac way" "! grep -q 'CTRL+OPTION' '$T/doctor.log' && ! grep -q 'permissions ask' '$T/doctor.log'"
+check "nothing in the Mac's own files spells keys the Linux way" "! grep -rIn 'CTRL+OPTION\|Control+Option\|SUPER+' '$KIT/modules/mac'"
+emoji=$(python3 - "$KIT/modules/mac/home/.local/bin" <<'PY'
+import os, re, sys
+bad = [f for f in sorted(os.listdir(sys.argv[1])) if os.path.isfile(os.path.join(sys.argv[1], f)) and re.search("[\U0001F300-\U0001FAFF\u2705\u274C\u2713\u2717]", open(os.path.join(sys.argv[1], f), encoding="utf-8", errors="replace").read()) and f != "jarvis-sessions"]
+print(" ".join(bad))
+PY
+)
+check "the Mac scripts put no emoji or tick marks in what they say${emoji:+: $emoji}" "[ -z '$emoji' ]"
 
 # ---------------------------------------------------------------- 8. parity
 echo "8. Every script is accounted for (modules/mac/PARITY.tsv)"
@@ -319,9 +399,26 @@ if python3 -c 'import lupa' 2>/dev/null; then
   env PATH="$FAKE:$PATH" FAKE_STATE="$FAKE_STATE" python3 "$KIT/tests/mac/lua_check.py" "$H2" > "$T/lua.log" 2>&1; lrc=$?
   grep -E '^  FAIL|^SKIP|^Traceback|Error' "$T/lua.log" | head -20
   lp=$(grep -c '^  PASS' "$T/lua.log"); lf=$(grep -c '^  FAIL' "$T/lua.log")
-  check "the Lua loads and behaves under a mock Hammerspoon ($lp checks)" "[ $lrc = 0 ] && [ $lf = 0 ] && [ $lp -gt 60 ]"
+  check "the Lua loads and behaves under a mock Hammerspoon ($lp checks)" "[ $lrc = 0 ] && [ $lf = 0 ] && [ $lp -gt 150 ]"
+  if [ -n "${HAMMERSPOON_SRC:-}" ] && [ -d "$HAMMERSPOON_SRC/extensions" ]; then
+    H3=$T/home3; mkdir -p "$H3"
+    M env HOME="$H3" "$KIT/install.sh" --yes --no-setup-voice --name Sam > "$T/install3.log" 2>&1
+    env PATH="$FAKE:$PATH" FAKE_STATE="$FAKE_STATE" python3 "$KIT/tests/mac/hs_api_check.py" "$HAMMERSPOON_SRC" "$H3" > "$T/api.log" 2>&1; arc=$?
+    grep -E '^  CHECK' "$T/api.log" | head -20
+    check "every Hammerspoon name and table key the Lua uses is in Hammerspoon's own documented API ($(sed -n 's/.*; \([0-9]* distinct\).*/\1/p' "$T/api.log" | head -1) names)" "[ $arc = 0 ]"
+  else
+    echo "  SKIP the check against Hammerspoon's own API (set HAMMERSPOON_SRC to a checkout of github.com/Hammerspoon/hammerspoon)"
+  fi
 else
   echo "  SKIP (pip install lupa to run the Lua against the mock)"
+fi
+if node -e 'require("playwright")' 2>/dev/null; then
+  (cd "$KIT" && node tests/mac/pages_check.js) > "$T/pages.log" 2>&1; prc=$?
+  grep -E '^  FAIL' "$T/pages.log" | head -20
+  pp=$(grep -c '^  PASS' "$T/pages.log")
+  check "the tray and the set-up window work in a real browser engine ($pp checks: buttons, keyboard, light and dark)" "[ $prc = 0 ] && [ $pp -gt 10 ]"
+else
+  echo "  SKIP the pages in a browser (needs Node with Playwright)"
 fi
 
 # ---------------------------------------------------------------- 10. update keeps the launcher line; uninstall
@@ -337,7 +434,8 @@ M "$H/.local/share/jarvis-kit/kit/bin/jarvis-kit" uninstall --yes > "$T/uninstal
 check "uninstall exits 0" "[ $rc = 0 ]"
 check "Jarvis's line is gone from init.lua; yours (old and new) stay" "! grep -q 'require, \"jarvis\"' '$H/.hammerspoon/init.lua' && grep -q 'my own Hammerspoon config' '$H/.hammerspoon/init.lua' && grep -q 'added after Jarvis' '$H/.hammerspoon/init.lua'"
 check "Jarvis's hooks are gone from settings.json; your settings are as they were" "[ \"\$(jq -S . '$H/.claude/settings.json')\" = \"\$(jq -S . '$T/settings.json.orig')\" ]"
-check "kit files are gone, your data stays" "[ ! -e '$B/jarvis-mac' ] && [ ! -e '$H/.hammerspoon/jarvis/init.lua' ] && [ ! -e '$MS/jrun' ] && [ -f '$H/.local/share/jarvis/tasks.json' ] && [ -f '$H/.config/jarvis/kit.env' -o ! -e '$H/.config/jarvis/kit.env' ]"
+check "kit files are gone, your data stays" "[ ! -e '$B/jarvis-mac' ] && [ ! -e '$H/.hammerspoon/jarvis/init.lua' ] && [ ! -e '$MS/jrun' ] && [ ! -e '$H/.config/jarvis/mac-path' ] && [ -f '$H/.local/share/jarvis/tasks.json' ] && [ -f '$H/.config/jarvis/kit.env' -o ! -e '$H/.config/jarvis/kit.env' ]"
+check "uninstall would never make hs ask to launch Hammerspoon (-a; the reload itself is skipped in a test HOME)" "grep -q '\"\$hs\" -a -t 5 -c' '$KIT/bin/jarvis-kit'"
 
 # ---------------------------------------------------------------- 11. Linux is untouched
 echo "11. Linux installs don't change"

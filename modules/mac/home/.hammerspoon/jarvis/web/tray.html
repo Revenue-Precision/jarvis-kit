@@ -1,78 +1,173 @@
 <!doctype html>
-<html><head><meta charset="utf-8">
-<title>Needs you</title>
+<html lang="en"><head><meta charset="utf-8">
+<title>Needs You</title>
 <style>
-:root{--bg:rgba(12,16,22,.96);--line:rgba(255,255,255,.09);--fg:#e9f1f7;--muted:#93a1b0;--accent:#5fd8ff;--warn:#ffb547;--bad:#ff6b6b;--ok:#6ee09a;--chip:rgba(255,255,255,.07)}
+/* Follows the Mac: light or dark (tray.lua says which; the media query covers a page opened on its own), and the
+   Accessibility › Display switches for contrast and motion. */
+:root{
+  color-scheme: light dark;
+  --bg:rgba(246,246,247,.985); --line:rgba(0,0,0,.1); --edge:rgba(0,0,0,.14); --fg:#1d1d1f; --soft:#5f5f64; --faint:#8a8a8f;
+  --accent:#007aff; --on-accent:#fff; --warn:#c96a00; --bad:#d70015; --ok:#1a8f3c; --chip:rgba(0,0,0,.06); --chip-hi:rgba(0,0,0,.1);
+  --sel:rgba(0,122,255,.1); --shadow:0 10px 26px rgba(0,0,0,.22);
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme=light]){
+  --bg:rgba(38,38,40,.985); --line:rgba(255,255,255,.1); --edge:rgba(255,255,255,.16); --fg:#f5f5f7; --soft:#b4b4ba; --faint:#8e8e93;
+  --accent:#0a84ff; --warn:#ff9f0a; --bad:#ff453a; --ok:#30d158; --chip:rgba(255,255,255,.1); --chip-hi:rgba(255,255,255,.16);
+  --sel:rgba(10,132,255,.2); --shadow:0 10px 28px rgba(0,0,0,.5);
+}}
+:root[data-theme=dark]{
+  --bg:rgba(38,38,40,.985); --line:rgba(255,255,255,.1); --edge:rgba(255,255,255,.16); --fg:#f5f5f7; --soft:#b4b4ba; --faint:#8e8e93;
+  --accent:#0a84ff; --warn:#ff9f0a; --bad:#ff453a; --ok:#30d158; --chip:rgba(255,255,255,.1); --chip-hi:rgba(255,255,255,.16);
+  --sel:rgba(10,132,255,.2); --shadow:0 10px 28px rgba(0,0,0,.5);
+}
+:root[data-contrast=more]{--bg:Canvas; --line:rgba(127,127,127,.7); --edge:CanvasText; --soft:CanvasText; --faint:CanvasText}
+@media (prefers-contrast: more){:root{--line:rgba(127,127,127,.7); --edge:CanvasText; --soft:CanvasText; --faint:CanvasText}}
 *{box-sizing:border-box}
-html,body{margin:0;background:transparent;color:var(--fg);font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;-webkit-user-select:none;user-select:none;cursor:default}
-#panel{margin:6px;background:var(--bg);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 12px 34px rgba(0,0,0,.45)}
-header{display:flex;align-items:center;gap:8px;padding:11px 14px 9px;border-bottom:1px solid var(--line)}
-header .dot{width:8px;height:8px;border-radius:50%;background:var(--warn)}
-header .dot.none{background:var(--ok)}
-header h1{font-size:13px;font-weight:600;margin:0;flex:1;letter-spacing:.01em}
-header button{all:unset;color:var(--muted);padding:2px 7px;border-radius:6px;font-size:14px}
-header button:hover{background:var(--chip);color:var(--fg)}
-#list{max-height:520px;overflow-y:auto}
-.item{padding:11px 14px 12px;border-bottom:1px solid var(--line)}
-.item:last-child{border-bottom:0}
+html,body{margin:0;background:transparent;color:var(--fg);font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;-webkit-user-select:none;user-select:none;cursor:default}
+#panel{margin:2px 16px 26px;background:var(--bg);border:.5px solid var(--edge);border-radius:14px;overflow:hidden;box-shadow:var(--shadow)}
+header{display:flex;align-items:center;gap:8px;padding:11px 14px 10px;border-bottom:1px solid var(--line)}
+header h1{font-size:13px;font-weight:600;margin:0;flex:1}
+#count{min-width:19px;height:19px;padding:0 6px;border-radius:10px;background:var(--warn);color:#fff;font-size:11.5px;font-weight:700;display:none;align-items:center;justify-content:center}
+#count.some{display:inline-flex}
+:root[data-theme=dark] #count{color:#201400}
+#close{all:unset;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;color:var(--faint)}
+#close:hover{background:var(--chip);color:var(--fg)}
+#close:focus-visible{outline:2px solid var(--accent)}
+#close svg{width:9px;height:9px;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+#list{max-height:var(--list,468px);overflow-y:auto}
+.item{display:flex;gap:11px;padding:11px 14px 12px;border-top:1px solid var(--line)}
+.item:first-child{border-top:0}
+.item:hover{background:color-mix(in srgb,var(--chip) 45%,transparent)}
+.item.sel{background:var(--sel)}
+.item.busy{opacity:.55}
+.ic{width:26px;height:26px;border-radius:7px;flex:none;display:grid;place-items:center;background:var(--chip);color:var(--soft);margin-top:1px}
+.ic svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.ic.warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 16%,transparent)}
+.ic.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,transparent)}
+.ic.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 15%,transparent)}
+.ic.accent{color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.main{flex:1;min-width:0}
 .top{display:flex;align-items:baseline;gap:8px}
-.kind{font-size:10.5px;text-transform:uppercase;letter-spacing:.07em;color:var(--accent);flex:none}
-.kind.approval,.kind.decision{color:var(--warn)} .kind.failed{color:var(--bad)} .kind.job{color:var(--ok)}
-.src{color:var(--muted);font-size:11.5px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.age{color:var(--muted);font-size:11.5px;flex:none}
-.title{font-weight:600;margin:3px 0 2px;overflow-wrap:anywhere}
-.detail{color:#c3ced9;white-space:pre-wrap;overflow-wrap:anywhere;max-height:7.4em;overflow:hidden}
+.title{font-weight:600;flex:1;overflow-wrap:anywhere}
+.age{color:var(--faint);font-size:11.5px;flex:none;font-variant-numeric:tabular-nums}
+.meta{color:var(--faint);font-size:11.5px;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.detail{color:var(--soft);white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 .actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
-.actions button{all:unset;padding:4px 12px;border-radius:8px;background:var(--chip);font-size:12.5px;border:1px solid transparent}
-.actions button:hover{border-color:var(--line);background:rgba(255,255,255,.12)}
-.actions button.primary{background:var(--accent);color:#04202b;font-weight:600}
-.actions button.primary:hover{filter:brightness(1.08)}
+.actions button{font:inherit;border:0;border-radius:6px;padding:3px 11px;background:var(--chip);color:var(--fg)}
+.actions button:hover{background:var(--chip-hi)}
+.actions button.primary{background:var(--accent);color:var(--on-accent);font-weight:600}
+.actions button.primary:hover{filter:brightness(1.07)}
 .actions button.danger{color:var(--bad)}
-.actions button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.empty{padding:26px 14px 28px;text-align:center;color:var(--muted)}
-.empty b{display:block;color:var(--fg);font-weight:600;margin-bottom:3px}
+.actions button:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:1px}
+.actions button:disabled{opacity:.6}
+.empty{padding:26px 22px 28px;text-align:center;color:var(--soft)}
+.empty .tick{width:34px;height:34px;border-radius:50%;margin:0 auto 9px;display:grid;place-items:center;color:var(--ok);background:color-mix(in srgb,var(--ok) 15%,transparent)}
+.empty .tick svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.empty b{display:block;color:var(--fg);font-weight:600;margin-bottom:2px}
+footer{display:none;gap:14px;padding:7px 14px 8px;border-top:1px solid var(--line);color:var(--faint);font-size:11px}
+footer.some{display:flex}
+footer kbd{font:inherit;color:var(--soft)}
+@media (prefers-reduced-motion: no-preference){:root:not([data-motion=less]) .item{transition:background .12s, opacity .15s}}
 </style></head>
 <body>
-<div id="panel">
-  <header><span class="dot" id="dot"></span><h1 id="head">Needs you</h1><button id="close" title="Close (Esc)" aria-label="Close">×</button></header>
-  <div id="list"></div>
+<div id="panel" role="dialog" aria-labelledby="head">
+  <header><h1 id="head">Needs You</h1><span id="count" aria-hidden="true"></span>
+    <button id="close" title="Close (esc)" aria-label="Close"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button></header>
+  <div id="list" role="list"></div>
+  <footer id="foot"><span><kbd>↑</kbd> <kbd>↓</kbd> choose</span><span id="foot-go" hidden><kbd>↩</kbd> <span id="foot-do"></span></span><span><kbd>esc</kbd> close</span></footer>
 </div>
 <script>
-const DATA = /*DATA*/null;
-const KIND = {session:"Session", approval:"Approve", decision:"Decision", job:"Job done", failed:"Job failed", pr:"Review", notify:"Jarvis"};
+let DATA = /*DATA*/null;
+let sel = -1, selId = null;
+// what each kind of item is called, its picture, and how loud it is
+const KIND = {
+  approval: ["Wants your OK", "warn", '<circle cx="10" cy="10" r="7"/><path d="M6.8 10.2l2.2 2.2 4.2-4.6"/>'],
+  decision: ["Decision", "warn", '<circle cx="10" cy="10" r="7"/><path d="M7.9 8a2.2 2.2 0 1 1 3.3 1.9c-.8.5-1.2.9-1.2 1.8M10 14.2h.01"/>'],
+  session:  ["Claude Code session", "accent", '<rect x="2.5" y="4" width="15" height="12" rx="2.2"/><path d="M6 8.5l2.4 2L6 12.5M10.5 12.7h3.5"/>'],
+  job:      ["Job finished", "ok", '<path d="M5.5 2.8h6l3.5 3.5v10.9h-9.5z"/><path d="M11.3 3v3.5h3.5M7.7 12l1.7 1.7 3.1-3.4"/>'],
+  failed:   ["Job failed", "bad", '<path d="M10 3.2l7.2 12.6H2.8z"/><path d="M10 8.2v3.6M10 14h.01"/>'],
+  pr:       ["Pull request", "accent", '<circle cx="5.5" cy="5" r="1.9"/><circle cx="5.5" cy="15" r="1.9"/><circle cx="14.5" cy="15" r="1.9"/><path d="M5.5 6.9v6.2M14.5 13.1V9.2c0-1.6-1-2.6-2.6-2.6H9.5M11.2 4.6l-2 2 2 2"/>'],
+  notify:   ["Jarvis", "", '<circle cx="10" cy="10" r="7"/><path d="M11.6 6.2v5.2c0 2-1.2 2.8-2.6 2.8-.7 0-1.3-.2-1.8-.6"/>'],
+  info:     ["Jarvis", "", '<circle cx="10" cy="10" r="7"/><path d="M10 9.2v4.4M10 6.6h.01"/>'],
+};
 function send(m){ try { window.webkit.messageHandlers.jarvis.postMessage(m); } catch (e) { window.__sent = (window.__sent || []).concat([m]); } }
 function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function rows(){ return Array.from(document.querySelectorAll(".item")); }
+function select(i, scroll){
+  const r = rows();
+  sel = r.length ? Math.max(-1, Math.min(r.length - 1, i)) : -1;
+  r.forEach((row, k) => row.classList.toggle("sel", k === sel));
+  selId = sel >= 0 ? r[sel].dataset.id : null;
+  if (sel >= 0 && scroll) r[sel].scrollIntoView({block: "nearest"});
+  const primary = sel >= 0 ? (r[sel].querySelector("button.primary") || r[sel].querySelector(".actions button")) : null;
+  document.getElementById("foot-go").hidden = !primary;
+  document.getElementById("foot-do").textContent = primary ? primary.textContent : "";
+}
+function act(row, it, a, b){
+  if (row.classList.contains("busy")) return;
+  row.classList.add("busy"); if (b) b.disabled = true;
+  send({act: it.id, key: a.key, hide: !!a.hide});
+}
 function render(d){
-  const items = (d && d.items) || [];
-  document.getElementById("head").textContent = items.length ? "Needs you · " + items.length : "Needs you";
-  document.getElementById("dot").className = "dot" + (items.length ? "" : " none");
+  DATA = d || DATA || {};
+  const root = document.documentElement;
+  if (DATA.dark === true) root.dataset.theme = "dark"; else if (DATA.dark === false) root.dataset.theme = "light";
+  if (DATA.contrast) root.dataset.contrast = "more"; else delete root.dataset.contrast;
+  if (DATA.still) root.dataset.motion = "less"; else delete root.dataset.motion;
+  if (DATA.maxh) root.style.setProperty("--list", Math.max(140, DATA.maxh - 110) + "px");   // the room this screen has, less the header, footer and margin
+  const items = DATA.items || [];
+  const count = document.getElementById("count");
+  count.textContent = items.length; count.classList.toggle("some", items.length > 0);
+  document.getElementById("panel").setAttribute("aria-label", items.length ? "Needs You: " + items.length + (items.length === 1 ? " thing" : " things") : "Needs You: nothing");
+  document.getElementById("foot").classList.toggle("some", items.length > 0);
   const list = document.getElementById("list"); list.textContent = "";
   if (!items.length){
-    const e = el("div", "empty"); e.appendChild(el("b", null, "Nothing needs you.")); e.appendChild(document.createTextNode("Agents and jobs carry on in the background; what needs a yes shows up here."));
+    const e = el("div", "empty");
+    const t = el("div", "tick"); t.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10.5l3.6 3.6 7.4-8"/></svg>'; e.appendChild(t);
+    e.appendChild(el("b", null, "Nothing needs you."));
+    e.appendChild(document.createTextNode("Agents and jobs carry on in the background. Anything that needs your yes shows up here."));
     list.appendChild(e);
   }
-  for (const it of items){
-    const row = el("div", "item");
+  items.forEach(it => {
+    const kind = KIND[it.kind] || KIND.info;
+    const row = el("div", "item"); row.setAttribute("role", "listitem"); row.dataset.id = it.id;
+    const ic = el("div", "ic " + kind[1]); ic.setAttribute("aria-hidden", "true");
+    ic.innerHTML = '<svg viewBox="0 0 20 20">' + kind[2] + "</svg>"; row.appendChild(ic);
+    const main = el("div", "main");
     const top = el("div", "top");
-    top.appendChild(el("span", "kind " + (it.kind || ""), KIND[it.kind] || it.kind || ""));
-    top.appendChild(el("span", "src", it.source || ""));
-    top.appendChild(el("span", "age", it.age || ""));
-    row.appendChild(top);
-    row.appendChild(el("div", "title", it.title || ""));
-    if (it.detail) row.appendChild(el("div", "detail", it.detail));
+    top.appendChild(el("div", "title", it.title || kind[0]));
+    if (it.age) top.appendChild(el("span", "age", it.age));
+    main.appendChild(top);
+    main.appendChild(el("div", "meta", [kind[0], it.source].filter(Boolean).join(" · ")));
+    if (it.detail) main.appendChild(el("div", "detail", it.detail));
     const acts = el("div", "actions");
     for (const a of (it.actions || [])){
       const b = el("button", a.primary ? "primary" : (a.danger ? "danger" : ""), a.label);
-      b.addEventListener("click", () => { b.disabled = true; send({act: it.id, key: a.key, hide: !!a.hide}); });
+      b.addEventListener("click", ev => { ev.stopPropagation(); act(row, it, a, b); });
       acts.appendChild(b);
     }
-    if (acts.childNodes.length) row.appendChild(acts);
+    if (acts.childNodes.length) main.appendChild(acts);
+    row.appendChild(main);
     list.appendChild(row);
-  }
-  requestAnimationFrame(() => send({height: document.getElementById("panel").offsetHeight + 14}));
+  });
+  // keep your place when the list changes under you
+  const r = rows(); const keep = selId ? r.findIndex(x => x.dataset.id === selId) : -1;
+  select(keep >= 0 ? keep : Math.min(sel, r.length - 1), false);
+  requestAnimationFrame(() => send({height: document.getElementById("panel").offsetHeight + 28}));
 }
+function update(d){ render(d); }   // tray.lua calls this when the list changes while the tray is open
 document.getElementById("close").addEventListener("click", () => send({close: true}));
-document.addEventListener("keydown", e => { if (e.key === "Escape") send({close: true}); });
+document.addEventListener("click", e => { if (!e.target.closest("#panel")) send({close: true}); });   // the clear margin around the panel
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape"){ send({close: true}); return; }
+  if (e.key === "ArrowDown"){ e.preventDefault(); select(sel + 1, true); return; }
+  if (e.key === "ArrowUp"){ e.preventDefault(); select(Math.max(0, sel - 1), true); return; }
+  // Return acts only on a row you chose with the arrows (pointing at one is not choosing it): a stray Return must not approve anything
+  if (e.key === "Enter" && sel >= 0 && !(document.activeElement && document.activeElement.tagName === "BUTTON")){
+    const row = rows()[sel]; const b = row && (row.querySelector("button.primary") || row.querySelector(".actions button"));
+    if (b){ e.preventDefault(); b.click(); }
+  }
+});
 render(DATA);
 </script>
 </body></html>

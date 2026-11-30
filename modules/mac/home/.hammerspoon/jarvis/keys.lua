@@ -1,17 +1,54 @@
--- The Jarvis keys. The Jarvis modifier is Control+Option (⌃⌥) unless you change `mod` in ~/.config/jarvis/mac.lua:
---   ⌃⌥V (hold)  talk: speak, let go            ⌃⌥J   type to Jarvis          ⌃⌥⇧J  look at this window
---   ⌃⌥.         stop talking / dismiss          ⌃⌥⇧H  mute or unmute          ⌃⌥⇧P  camera + mic listening off/on
---   ⌃⌥N         Needs you
--- A key macOS or another app already owns is left alone and listed by `jarvis-mac keys` (and jarvis doctor).
+-- The Jarvis keys. The Jarvis modifier is Control and Option together (⌃⌥) unless you change `mod` in ~/.config/jarvis/mac.lua:
+--   ⌃⌥V (hold)  talk: speak, let go            ⌃⌥H   type to Jarvis ("Hey Jarvis")   ⌃⌥L   look at this window
+--   ⌃⌥N         Needs you                       ⌃⌥.   stop talking, like ⌘.           ⌃⌥⇧M  mute or unmute
+--   ⌃⌥⇧P        camera + mic listening off/on
+-- None of these is a key macOS, Rectangle or Magnet uses out of the box. A key that is already taken (by macOS, or by
+-- your own Hammerspoon setup) is left alone and listed by `jarvis-mac keys`, the Jarvis menu and jarvis doctor.
 -- With windows = true in mac.lua, ⌃⌥ + arrows snap the front window (left / right half, maximise, centre).
 local J = require("jarvis")
 local U = J.util
 local K = { bound = {}, skipped = {} }
 
-local LABELS = { talk = "Hold to talk", prompt = "Type to Jarvis", look = "Look at this", stop = "Stop talking / dismiss",
-  mute = "Mute / unmute", privacy = "Camera + mic listening off/on", tray = "Needs you", chat = "Open Jarvis" }
+local LABELS = { talk = "Hold to talk", prompt = "Type to Jarvis", look = "Look at this window", stop = "Stop talking",
+  mute = "Mute or unmute", privacy = "Camera and mic listening off or on", tray = "Needs you", chat = "Open Jarvis Chat" }
+local ORDER = { "talk", "prompt", "look", "tray", "stop", "mute", "privacy", "chat" }
 
--- "v" → Jarvis modifier + v;  { shift = true, key = "j" } → modifier + shift + j;  { mods = {...}, key = "x" } → exactly that
+-- ------------------------------------------------------------------------------------------------ how keys are written
+-- On a Mac a shortcut is written with the modifier signs, in this order: ⌃ ⌥ ⇧ ⌘, then the key.
+local MODS = { ctrl = "ctrl", control = "ctrl", ["⌃"] = "ctrl", alt = "alt", option = "alt", opt = "alt", ["⌥"] = "alt",
+  shift = "shift", ["⇧"] = "shift", cmd = "cmd", command = "cmd", ["⌘"] = "cmd" }
+local SIGN = { ctrl = "⌃", alt = "⌥", shift = "⇧", cmd = "⌘" }
+local WORD = { ctrl = "Control", alt = "Option", shift = "Shift", cmd = "Command" }
+local SHOWN = { "ctrl", "alt", "shift", "cmd" }
+local KEYSIGN = { space = "Space", ["return"] = "↩", enter = "↩", escape = "⎋", tab = "⇥", delete = "⌫",
+  left = "←", right = "→", up = "↑", down = "↓" }
+local KEYWORD = { ["."] = "Period", [","] = "Comma", ["/"] = "Slash", [";"] = "Semicolon", space = "Space",
+  ["return"] = "Return", enter = "Return", escape = "Escape", tab = "Tab", delete = "Delete",
+  left = "Left Arrow", right = "Right Arrow", up = "Up Arrow", down = "Down Arrow" }
+
+local function modSet(mods)
+  local set = {}
+  for _, m in ipairs(mods or {}) do
+    local name = MODS[tostring(m):lower()]
+    if name then set[name] = true end
+  end
+  return set
+end
+
+-- write(mods, key) → { "⌃", "⌥", "V" }, "⌃⌥V", "Control-Option-V"
+function K.write(mods, key)
+  local set, signs, words = modSet(mods), {}, {}
+  for _, m in ipairs(SHOWN) do
+    if set[m] then signs[#signs + 1] = SIGN[m]; words[#words + 1] = WORD[m] end
+  end
+  key = tostring(key or "")
+  local k = key:lower()
+  signs[#signs + 1] = KEYSIGN[k] or (#key == 1 and key:upper() or (key:sub(1, 1):upper() .. key:sub(2)))
+  words[#words + 1] = KEYWORD[k] or (#key == 1 and key:upper() or (key:sub(1, 1):upper() .. key:sub(2)))
+  return signs, table.concat(signs), table.concat(words, "-")
+end
+
+-- "v" → Jarvis modifier + v;  { shift = true, key = "m" } → modifier + shift + m;  { mods = {...}, key = "x" } → exactly that
 local function resolve(spec)
   if not spec then return nil end
   local mods, key = {}, nil
@@ -28,49 +65,181 @@ local function resolve(spec)
   return mods, key
 end
 
+-- ------------------------------------------------------------------------------------------------ who else has the key
+-- Hammerspoon's own name for a combination (what hs.hotkey.getHotkeys() lists): ⌘⌃⌥⇧ then the key in capitals.
+local function hsName(mods, key)
+  local set, out = modSet(mods), ""
+  for _, m in ipairs({ "cmd", "ctrl", "alt", "shift" }) do if set[m] then out = out .. SIGN[m] end end
+  return out .. tostring(key):upper()
+end
+
+local function ownedByYou(mods, key)   -- a hotkey your own ~/.hammerspoon/init.lua made before Jarvis loaded
+  local ok, list = pcall(hs.hotkey.getHotkeys)
+  if not ok or type(list) ~= "table" then return false end
+  local name = hsName(mods, key)
+  for _, h in ipairs(list) do if h.idx == name then return true end end
+  return false
+end
+
+-- Rectangle and Magnet both come with ⌃⌥ + these keys. Jarvis's own keys avoid them; this only speaks up when a key
+-- you chose in mac.lua (or windows = true) lands on one while the app is installed.
+local TILERS = { { id = "com.knollsoft.Rectangle", name = "Rectangle" }, { id = "com.knollsoft.Hookshot", name = "Rectangle Pro" },
+  { id = "com.crowdcafe.windowmagnet", name = "Magnet" } }
+local TILER_KEYS = { left = true, right = true, up = true, down = true, u = true, i = true, j = true, k = true, d = true,
+  f = true, g = true, e = true, t = true, c = true, ["return"] = true, delete = true }
+local function tiler(mods, key)
+  local set = modSet(mods)
+  if not (set.ctrl and set.alt) or set.cmd or set.shift or not TILER_KEYS[tostring(key):lower()] then return nil end
+  for _, app in ipairs(TILERS) do
+    local ok, path = pcall(hs.application.pathForBundleID, app.id)
+    if ok and path and path ~= "" then return app.name end
+  end
+  return nil
+end
+
+-- set(entry, mods, key, pressed, released): make the key Jarvis's, or say why not.
+-- Your own Hammerspoon keys come first (Jarvis would take them over without a word). Whether macOS lets the key go is
+-- asked with hs.hotkey.assignable, which tries it; the list of system shortcuts alone is not a reliable guide.
+local CHANGE = "choose another in Jarvis menu › Settings › Edit Settings…"
+local function set(entry, mods, key, pressed, released)
+  if ownedByYou(mods, key) then
+    entry.why = "your own Hammerspoon setup already uses " .. entry.keys
+  else
+    local asked, can = pcall(hs.hotkey.assignable, mods, key)
+    if asked and can == false then
+      entry.why = "macOS already uses " .. entry.keys .. " (System Settings › Keyboard › Keyboard Shortcuts…), or " .. CHANGE
+    else
+      local ok, hk = pcall(hs.hotkey.bind, mods, key, pressed, released)
+      if ok and hk then
+        entry.hotkey = hk
+        entry.shared = tiler(mods, key)     -- "Rectangle": both would answer the key
+        K.bound[#K.bound + 1] = entry
+        return true
+      end
+      entry.why = "something else already uses " .. entry.keys .. ": " .. CHANGE
+    end
+  end
+  K.skipped[#K.skipped + 1] = entry
+  return false
+end
+
 local function bind(name, pressed, released)
   local mods, key = resolve(J.cfg.keys[name])
   if not key then return end
-  local combo = table.concat(mods, "+") .. "+" .. key
-  local taken = hs.hotkey.systemAssigned and hs.hotkey.systemAssigned(mods, key)
-  if taken and taken.enabled ~= false then
-    K.skipped[#K.skipped + 1] = { name = name, keys = combo, why = "macOS already uses it" }; return
-  end
-  local ok, hk = pcall(hs.hotkey.bind, mods, key, pressed, released)
-  if ok and hk then K.bound[#K.bound + 1] = { name = name, keys = combo, label = LABELS[name] or name, hotkey = hk }
-  else K.skipped[#K.skipped + 1] = { name = name, keys = combo, why = tostring(hk or "couldn't bind") } end
+  local signs, text, spoken = K.write(mods, key)
+  set({ name = name, keys = text, spoken = spoken, signs = signs, label = LABELS[name] or name }, mods, key, pressed, released)
 end
 
+-- ------------------------------------------------------------------------------------------------ what's set
+local function find(name)
+  for _, b in ipairs(K.bound) do if b.name == name then return b end end
+  return nil
+end
+
+-- shown(name) → { signs = { "⌃", "⌥", "V" }, text = "⌃⌥V", spoken = "Control-Option-V" } for a key that is set, else nil
+function K.shown(name)
+  local b = find(name)
+  if not b then return nil end
+  return { signs = U.list({ table.unpack(b.signs) }), text = b.keys, spoken = b.spoken }
+end
+function K.text(name) local b = find(name); return b and b.keys or nil end
+
 function K.describe()
-  local out = { bound = U.list({}), skipped = U.list({}) }
-  for _, b in ipairs(K.bound) do out.bound[#out.bound + 1] = { name = b.name, keys = b.keys, label = b.label } end
-  for _, s in ipairs(K.skipped) do out.skipped[#out.skipped + 1] = s end
+  local out = { bound = U.list({}), skipped = U.list({}), hold = J.cfg.holdKey or false }
+  for _, b in ipairs(K.bound) do
+    out.bound[#out.bound + 1] = { name = b.name, keys = b.keys, spoken = b.spoken, label = b.label, shared = b.shared or U.null }
+  end
+  for _, s in ipairs(K.skipped) do
+    out.skipped[#out.skipped + 1] = { name = s.name, keys = s.keys, spoken = s.spoken, label = s.label, why = s.why }
+  end
   return out
 end
 
+-- list(): the keys in the order people meet them, for the menu and the set-up window
+function K.list()
+  local out = {}
+  for _, name in ipairs(ORDER) do
+    local b = find(name)
+    if b then out[#out + 1] = b end
+  end
+  for _, b in ipairs(K.bound) do
+    if not LABELS[b.name] then out[#out + 1] = b end   -- the window keys
+  end
+  return out
+end
+
+-- ------------------------------------------------------------------------------------------------ talking
 local talking = false
-local function talkStart() if not talking then talking = true; U.run("voice-command", { "start" }) end end
+local function talkStart()
+  if talking then return end
+  talking = true
+  -- say so at once: people start speaking the moment the key is down, before the script has had time to report
+  if J.hud and J.hud.show then J.hud.show("listening") end
+  U.run("voice-command", { "start" }, function(code)
+    if code ~= 0 and J.hud then J.hud.readState() end   -- it didn't start: show what is really going on
+  end)
+end
 local function talkStop() if talking then talking = false; U.run("voice-command", { "stop" }) end end
 
--- Hold one key on its own to talk (holdKey = "rightalt" | "rightcmd" | "rightctrl" | "fn" in mac.lua)
-local HOLD = { rightalt = 61, rightcmd = 54, rightctrl = 62, fn = 63 }
+-- Hold one key on its own to talk (holdKey = "rightalt" | "rightcmd" | "rightctrl" | "fn" in mac.lua).
+-- It starts once the key has been down for a moment with nothing else pressed, so Option-E for an accent or a
+-- shortcut that uses the key never starts the microphone. The right-hand key is told from the left-hand one by the
+-- keyboard's own per-side bits, so holding Left Option at the same time doesn't confuse it.
+local HOLD = { rightalt = { "Right Option", "deviceRightAlternate" }, rightcmd = { "Right Command", "deviceRightCommand" },
+  rightctrl = { "Right Control", "deviceRightControl" }, fn = { "fn", "secondaryFn" } }
+local ARM = 0.22
+local function holdCancel(wasTyping)
+  if K.holdArm then K.holdArm:stop(); K.holdArm = nil end
+  if K.holdActive then
+    K.holdActive = false
+    if wasTyping then talking = false; U.run("jarvis-dismiss") else talkStop() end
+  end
+end
 local function holdKey(which)
-  local code = HOLD[which]; if not code then return end
-  K.holdTap = hs.eventtap.new({ hs.eventtap.event.types.flagsChanged, hs.eventtap.event.types.keyDown }, function(e)
-    if e:getType() == hs.eventtap.event.types.keyDown then
-      if talking and K.holdActive then K.holdActive = false; talking = false; U.run("jarvis-dismiss") end   -- it was a shortcut, not talking
-      return false
-    end
-    if e:getKeyCode() ~= code then return false end
-    local f = e:getFlags()
-    local down = (which == "rightalt" and f.alt) or (which == "rightcmd" and f.cmd) or (which == "rightctrl" and f.ctrl) or (which == "fn" and f.fn)
-    if down then K.holdActive = true; talkStart() elseif K.holdActive then K.holdActive = false; talkStop() end
+  local spec = HOLD[which]
+  local entry = { name = "hold", keys = spec and spec[1] or tostring(which), spoken = spec and spec[1] or tostring(which), signs = {}, label = "Hold to talk" }
+  local code = spec and hs.keycodes.map[which]
+  local mask = spec and hs.eventtap.event.rawFlagMasks and hs.eventtap.event.rawFlagMasks[spec[2]]
+  if not code or not mask then
+    entry.why = 'holdKey is "rightalt", "rightcmd", "rightctrl" or "fn"'; K.skipped[#K.skipped + 1] = entry; return
+  end
+  local types = hs.eventtap.event.types
+  K.holdTap = hs.eventtap.new({ types.flagsChanged, types.keyDown }, function(e)
+    -- a tap whose function fails swallows the key: nothing in here may raise
+    local ok = pcall(function()
+      if e:getType() == types.keyDown then holdCancel(true); return end        -- it was typing or a shortcut, not talking
+      if e:getKeyCode() ~= code then
+        if K.holdArm or K.holdActive then holdCancel(true) end                 -- another modifier joined in
+        return
+      end
+      local down = (e:rawFlags() & mask) ~= 0
+      if down then
+        if not K.holdArm and not K.holdActive then
+          K.holdArm = hs.timer.doAfter(ARM, function() K.holdArm = nil; K.holdActive = true; talkStart() end)
+        end
+      else
+        holdCancel(false)
+      end
+    end)
+    if not ok then K.holdArm = nil; K.holdActive = false end
     return false
   end)
   K.holdTap:start()
+  K.holdName = spec[1]
+  -- macOS only lets a key tap run once Accessibility is allowed (welcome.lua restarts Hammerspoon when it is)
+  local asked, on = pcall(function() return K.holdTap:isEnabled() end)
+  if asked and on == false then
+    entry.why = "it starts once macOS allows Accessibility: Jarvis menu › Set Up Jarvis…"; K.skipped[#K.skipped + 1] = entry
+  end
+end
+
+-- rearm(): macOS only lets a key tap run once Accessibility is allowed; called when that changes
+function K.rearm()
+  if K.holdTap then pcall(function() K.holdTap:stop(); K.holdTap:start() end) end
 end
 
 local function snap(where) return function() if J.api then J.api.call("tile", { where }) end end end
+local SNAP_LABEL = { left = "Window to the left half", right = "Window to the right half", max = "Window fills the screen", center = "Window to the centre" }
 
 function K.start()
   bind("talk", talkStart, talkStop)
@@ -83,9 +252,10 @@ function K.start()
   bind("chat", function() U.run("jarvis") end)
   if J.cfg.holdKey then holdKey(J.cfg.holdKey) end
   if J.cfg.windows then
-    for key, where in pairs({ left = "left", right = "right", up = "max", down = "center" }) do
-      local ok, hk = pcall(hs.hotkey.bind, J.cfg.mod, key, snap(where))
-      if ok and hk then K.bound[#K.bound + 1] = { name = "window-" .. where, keys = table.concat(J.cfg.mod, "+") .. "+" .. key, label = "Window: " .. where, hotkey = hk } end
+    for _, pair in ipairs({ { "left", "left" }, { "right", "right" }, { "up", "max" }, { "down", "center" } }) do
+      local key, where = pair[1], pair[2]
+      local signs, text, spoken = K.write(J.cfg.mod, key)
+      set({ name = "window-" .. where, keys = text, spoken = spoken, signs = signs, label = SNAP_LABEL[where] }, J.cfg.mod, key, snap(where))
     end
   end
 end

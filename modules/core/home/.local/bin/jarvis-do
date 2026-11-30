@@ -17,7 +17,7 @@ SUDO_RULE="The only sudo allowed is installing a missing package: sudo pacman -S
 ME=${JARVIS_USER_NAME:-the user}; VN=${JARVIS_VOICE_NAME:-Jarvis}; WORKCTX=${JARVIS_WORK_CONTEXT:-$HOME/Work/JARVIS-WORK.md}
 MACTOOLS=(); APPROVE_RULE=""
 if [ -x ~/.local/bin/jarvis-mac ]; then   # Jarvis for Mac
-  SUDO_RULE="Never use sudo. The only install allowed is a missing command-line tool with Homebrew: brew install <formula> (never brew upgrade, never uninstall, never casks)."
+  SUDO_RULE="Never use sudo. The only install allowed is a missing command-line tool with Homebrew: brew install <formula> (never brew upgrade, never uninstall, never casks). On this Mac your shell has Homebrew's GNU sed, grep, find, awk, date and stat first on PATH: write the GNU forms (sed -i 's/a/b/' file, date -d yesterday, stat -c %s), not the macOS ones (sed -i '', date -v-1d, stat -f %z)."
   MACTOOLS=("Bash(brew install:*)" "Bash(brew list:*)" "Bash(mdfind:*)" "Bash(jarvis-mac windows:*)" "Bash(jarvis-mac active:*)" "Bash(jarvis-mac ui:*)" "Bash(jarvis-mac read:*)" "Bash(jarvis-mac screenshot:*)")
 fi
 if [ -x ~/.local/bin/jarvis-approve ]; then

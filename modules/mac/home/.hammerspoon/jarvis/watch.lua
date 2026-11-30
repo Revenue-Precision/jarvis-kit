@@ -64,20 +64,56 @@ local function jarvisListening()
     local ok, changed = pcall(hs.fs.attributes, rec, "modification")
     if not ok or type(changed) ~= "number" or os.time() - changed < 120 then return true end
   end
+  -- the wake word listens all the time while it runs: W.wake is whether it is running, looked up every 20 s
+  return W.wake == true
+end
+local function lookForWake()
   local en = U.read(J.state .. "mac/units-enabled") or ""
-  return en:find("jarvis%-wake%.service") ~= nil and not U.exists(J.state .. "privacy")
+  if not en:find("jarvis%-wake%.service") then W.wake = false; return end
+  U.run("/usr/bin/pgrep", { "-f", "jarvis-wake/wake.py" }, function(code) W.wake = (code == 0) end)
+end
+
+-- Is the lock screen up right now? macOS says so in the session's properties. The lock and unlock events are the
+-- main signal; this covers what they can't tell (waking without a password, a screen saver ending at the lock screen).
+local function sessionLocked()
+  local ok, p = pcall(hs.caffeinate.sessionProperties)
+  return ok and type(p) == "table" and p.CGSSessionScreenIsLocked == true
+end
+local LOCKED = J.state .. "locked"
+local function lock()
+  if not U.exists(LOCKED) then timeline("idle_start", "loginwindow", "locked") end
+  U.write(LOCKED, tostring(os.time()))
+end
+local function unlock()
+  if U.exists(LOCKED) then os.remove(LOCKED); timeline("idle_end", "loginwindow", "") end
+end
+
+-- The microphone: a flag file other scripts can test (the meeting guard keeps Jarvis quiet during a call)
+local function micFlag()
+  local flag = J.state .. "mic-in-use"
+  if micInUse() and not jarvisListening() then
+    if not U.exists(flag) then U.write(flag, tostring(os.time())) end
+  elseif U.exists(flag) then os.remove(flag) end
+end
+-- macOS says the moment an app starts or stops using the microphone; the 20-second look below is only the backstop
+local function watchMic()
+  if W.mic then pcall(function() W.mic:watcherStop() end) end
+  W.mic = hs.audiodevice.defaultInputDevice()
+  if W.mic then
+    W.mic:watcherCallback(function(_, event) if event == "gone" then micFlag() end end)
+    W.mic:watcherStart()
+  end
 end
 
 function W.start()
-  os.remove(J.state .. "locked")
+  if sessionLocked() then lock() else os.remove(LOCKED) end
   W.caffeinate = hs.caffeinate.watcher.new(function(ev)
     local c = hs.caffeinate.watcher
-    if ev == c.screensDidLock or ev == c.screensaverDidStart or ev == c.systemWillSleep then
-      U.write(J.state .. "locked", tostring(os.time()))
-      timeline("idle_start", "loginwindow", "locked")
-    elseif ev == c.screensDidUnlock or ev == c.screensaverDidStop then
-      os.remove(J.state .. "locked")
-      timeline("idle_end", "loginwindow", "")
+    if ev == c.screensDidLock or ev == c.screensaverDidStart or ev == c.systemWillSleep then lock()
+    elseif ev == c.screensDidUnlock then unlock()
+    elseif ev == c.screensaverDidStop or ev == c.systemDidWake or ev == c.screensDidWake then
+      -- no password was asked for: nothing else will say it's unlocked. Look in a moment.
+      W.lockCheck = U.after(3, function() if not sessionLocked() then unlock() end end)
     end
   end)
   W.caffeinate:start()
@@ -90,12 +126,15 @@ function W.start()
   end)
   record(hs.window.focusedWindow(), "focus")
 
-  W.timer = hs.timer.doEvery(20, function()
-    -- the microphone: a flag file other scripts can test
-    local flag = J.state .. "mic-in-use"
-    if micInUse() and not jarvisListening() then
-      if not U.exists(flag) then U.write(flag, tostring(os.time())) end
-    elseif U.exists(flag) then os.remove(flag) end
+  pcall(function()
+    hs.audiodevice.watcher.setCallback(function(event) if event == "dIn " then watchMic(); micFlag() end end)   -- a new input device
+    hs.audiodevice.watcher.start()
+    watchMic()
+  end)
+  lookForWake()
+  W.timer = U.every(20, function()
+    lookForWake()
+    micFlag()
     -- idle: two minutes without keyboard or pointer (for the self module's timeline)
     local idle = hs.host.idleTime() >= 120
     if idle ~= W.idle then
@@ -103,7 +142,7 @@ function W.start()
       timeline(idle and "idle_start" or "idle_end", "", "")
     end
   end)
-  W.daily = hs.timer.doEvery(3600, trimActivity)
+  W.daily = U.every(3600, trimActivity)
 end
 
 return W

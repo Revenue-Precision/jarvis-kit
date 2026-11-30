@@ -9,18 +9,13 @@ Prints PASS/FAIL lines like the shell tests and exits 1 on any failure. This is 
 its logic is right and it calls sensible Hammerspoon functions; what the screen then shows is checked on a real Mac."""
 import base64, json, os, subprocess, sys, time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
-    import lupa.lua54 as lupa
+    import luaenv
 except ImportError:
-    try:
-        import lupa
-    except ImportError:
-        print("SKIP lua: the lupa package isn't installed (pip install lupa)"); sys.exit(0)
+    print("SKIP lua: the lupa package isn't installed (pip install lupa)"); sys.exit(0)
 
 HOME = os.path.abspath(sys.argv[1])
-HERE = os.path.dirname(os.path.abspath(__file__))
-os.environ["HOME"] = HOME
-os.environ["JARVIS_OS_OVERRIDE"] = "Darwin"
 passed = failed = 0
 
 
@@ -32,70 +27,16 @@ def check(name, ok, detail=""):
         failed += 1; print(f"  FAIL {name}" + (f"  ({detail})" if detail else ""))
 
 
-lua = lupa.LuaRuntime(unpack_returned_tuples=True)
-G = lua.globals()
-
-
-def to_lua(v):
-    if isinstance(v, dict):
-        t = lua.table()
-        for k, x in v.items():
-            t[k] = to_lua(x)
-        return t
-    if isinstance(v, list):
-        t = lua.table()
-        for i, x in enumerate(v):
-            t[i + 1] = to_lua(x)
-        return t
-    return v
-
-
-def from_lua(v):
-    if lupa.lua_type(v) == "table":
-        marked = "__array" in v
-        keys = [k for k in v.keys() if k != "__array"]
-        if marked and not keys:
-            return []
-        if keys and all(isinstance(k, int) for k in keys):
-            return [from_lua(v[i]) for i in range(1, len(keys) + 1)]
-        return {str(k): from_lua(v[k]) for k in keys if k != "__array"}
-    return v
-
-
-def py_run(path, args):
-    argv = [path] + [str(args[i]) for i in range(1, len(args) + 1)]
-    try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
-        return r.returncode, r.stdout, r.stderr
-    except Exception as e:
-        return 127, "", str(e)
-
-
-def json_decode(s):
-    return to_lua(json.loads(s))   # raises on bad JSON, like hs.json.decode
-
-
-G.PY_RUN = py_run
-G.PY_JSON_DECODE = json_decode
-G.PY_JSON_ENCODE = lambda t: json.dumps(from_lua(t))
-G.PY_MTIME = lambda p: int(os.path.getmtime(p)) if os.path.exists(p) else None
-G.PY_B64 = lambda s: base64.b64decode(s).decode()
-lua.execute(f'package.path = "{HOME}/.hammerspoon/?.lua;{HOME}/.hammerspoon/?/init.lua;{HERE}/?.lua;" .. package.path')
-lua.execute('os.getenv_real = os.getenv; os.getenv = function(k) if k == "HOME" then return "%s" end; return os.getenv_real(k) end' % HOME)
-MOCK = lua.eval('(require("mock_hs"))')
-
 print("Lua: load")
-try:
-    J = lua.eval('(require("jarvis"))')
-    err = ""
-except Exception as e:   # noqa: BLE001
-    J, err = None, str(e)
+env = luaenv.boot(HOME)
+lua, lupa, MOCK, J, err = env.lua, env.lupa, env.MOCK, env.J, env.error
+to_lua, from_lua = env.to_lua, env.from_lua
 check("~/.hammerspoon/jarvis loads under Lua 5.4", J is not None, err)
 if J is None:
     print(f"RESULT: {passed} passed, {failed} failed"); sys.exit(1)
 errors = from_lua(J.errors) or []
 check("every part loaded and started (no errors)", not errors, "; ".join(map(str, errors)))
-for part in ("api", "ax", "cursor", "notify", "reader", "hud", "tray", "prompt", "menubar", "keys", "watch"):
+for part in ("api", "ax", "cursor", "notify", "reader", "hud", "tray", "prompt", "menubar", "keys", "watch", "welcome"):
     check(f"part: {part}", bool(J.loaded[part]))
 
 
@@ -159,46 +100,197 @@ def hud(state, text=""):
 
 hud("speaking", "Your brief is ready.")
 pill = J.hud.pill
-check("speaking: the island shows with the words", pill is not None and pill._shown and "Your brief is ready." in pill[4].text, str(pill[4].text if pill else ""))
-check("the orb breathes while active", J.hud.pulse is not None)
+words = lambda: str(pill[5].text or "")
+
+
+def plain_mac_text(s):
+    """No emoji and no Linux-desktop glyphs: letters, digits, punctuation, and the few signs a Mac itself uses."""
+    return all(ord(ch) < 0x2000 or ch in "…“”‘’·›—–⌃⌥⇧⌘↩⎋⇥⌫←→↑↓" for ch in s)
+
+
+check("speaking: the island shows with the words", pill is not None and pill._shown and "Your brief is ready." in words(), words())
+check("the dot breathes while active", J.hud.pulse is not None)
+check("the island shows in every Space, full-screen apps too",
+      any(c[1] == "behavior" and "fullScreenAuxiliary" in (from_lua(c[2]) or []) for c in pill._calls.values()))
 hud("idle")
 check("idle with nothing going on: the island goes away, the timer stops", not pill._shown and J.hud.pulse is None)
 J.hud.setNeeds(2)
-check("things need you: the island says so", pill._shown and "2 need you" in pill[4].text, str(pill[4].text))
+check("things need you: the island says so", pill._shown and "2 need you" in words(), words())
+J.hud.info = to_lua({"agents": 1, "meeting": "Pricing review in 12m", "focus": 18}); J.hud.render()
+check("the quiet line is words, not emoji", plain_mac_text(words()) and "1 job running" in words() and "Pricing review in 12 min" in words() and "Focus 18 min" in words(), words())
+MOCK.wins[1].isFullScreen = lambda *a: True
+J.hud.render()
+check("in a full-screen app the quiet line keeps to itself", not pill._shown)
+hud("listening")
+check("...but Jarvis listening still shows there", pill._shown and "Listening" in words(), words())
+MOCK.wins[1].isFullScreen = lambda *a: False
+hud("idle"); J.hud.info = to_lua({}); J.hud.setNeeds(0)
 json.dump({"state": "listening", "text": "", "ts": time.time() - 120}, open(os.path.join(ST, "hud.json"), "w"))
 J.hud.readState()
-check("a listening state nobody cleared goes stale", "Listening" not in pill[4].text)
-J.hud.setNeeds(0)
-J.hud.reload("overlay"); hud("thinking", "open safari")
-check("overlay mode draws the reactor while active", J.hud.reactor is not None and J.hud.reactorShown)
+check("a listening state nobody cleared goes stale", "Listening" not in words())
+check("a short line from Jarvis shows in the island", J.hud.flash("Muted.", 3) is True and pill._shown and words() == "Muted.", words())
+r = cli("hud", "say", "Unmuted.", "3")
+check("jarvis-mac hud say puts a line there too", r["ok"] and words() == "Unmuted.", str(r))
+hud("speaking", "Done.")
+check("...and what Jarvis does next replaces it", words() == "Done." and J.hud.note is None, words())
 hud("idle")
-check("...and puts it away after", not J.hud.reactorShown)
+MOCK.display.ReduceMotion = True
+hud("speaking", "Still.")
+check("Reduce Motion: the island shows without the animation", pill._shown and J.hud.pulse is None)
+MOCK.display.ReduceMotion = False
+MOCK.display.IncreaseContrast = True
+hud("speaking", "Clear.")
+check("Increase Contrast: a solid island with a clear edge", pill[1].fillColor.alpha == 1 and pill[2].strokeColor.alpha >= 0.7)
+MOCK.display.IncreaseContrast = False
+hud("idle")
+J.hud.reload("overlay"); hud("thinking", "open safari")
+check("overlay mode draws the rings while active", J.hud.reactor is not None and J.hud.reactorShown)
+check("...dimming the screen only lightly, so the windows stay readable", J.hud.dim[1].fillColor.alpha <= 0.5)
+check("...and only a small square is redrawn by the animation, not the whole screen", J.hud.reactor._frame.w <= 600 and J.hud.dim._frame.w == 1512)
+hud("idle")
+check("...and puts them away after", not J.hud.reactorShown)
 J.hud.reload("island")
+hud("speaking", "one"); hud("idle"); hud("speaking", "two"); MOCK.advance()
+check("idle and active again within a moment: the island stays (no fade-out left running to hide it)", pill._shown and words() == "two", words())
+hud("idle")
+J.hud.setNeeds(1)
 MOCK.buttons = to_lua({"right": True}); n0 = len(calls("task"))
-pill._mouse(pill, "mouseDown")
+pill._mouse(pill, "mouseDown", "island", 20, 10)
 check("right-click on the island stops Jarvis talking", any(c[0].endswith("/say-stop") for c in calls("task")[n0:]))
 MOCK.buttons = to_lua({"left": True})
+J.hud.setNeeds(0)
+J.cfg.hud.island = False
+r = cli("hud", "say", "Nobody home.")
+check("with the island off, hud say says so (the caller sends a notification instead)", not r["ok"] and "island" in r.get("error", ""), str(r))
+J.cfg.hud.island = True
 
 print("Lua: keys")
-d = from_lua(J["keys"].describe())
+K = J["keys"]
+d = cli("keys")["result"]   # what `jarvis-mac keys` prints
 names = sorted(b["name"] for b in d["bound"])
-check("the Jarvis keys are bound", names == ["look", "mute", "privacy", "prompt", "stop", "talk", "tray"], str(names))
+check("the Jarvis keys are set", names == ["look", "mute", "privacy", "prompt", "stop", "talk", "tray"], str(names))
 talk = [h for h in MOCK.hotkeys.values() if h.key == "v"][0]
 check("talk is Control+Option+V, hold to talk", from_lua(talk.mods) == ["ctrl", "alt"] and talk.released is not None)
-n0 = len(calls("task")); talk.pressed(); talk.released()
+hud("idle")
+if os.path.exists(os.path.join(ST, "hud.json")): os.remove(os.path.join(ST, "hud.json"))
+J.hud.state = "idle"; J.hud.render()
+n0 = len(calls("task")); talk.pressed()
+check("the island says Listening the moment the key goes down", pill._shown and "Listening" in words(), words())
+talk.released()
 ran = [c for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
 check("press starts recording, release sends it", [c[1] for c in ran] == ["start", "stop"], str(ran))
-look = [h for h in MOCK.hotkeys.values() if h.key == "j" and "shift" in from_lua(h.mods)]
-check("look-at-this adds Shift", len(look) == 1)
+hud("idle")
+keys = {b["name"]: b["keys"] for b in d["bound"]}
+check("the keys are written the Mac way", keys == {"talk": "⌃⌥V", "prompt": "⌃⌥H", "look": "⌃⌥L", "tray": "⌃⌥N", "stop": "⌃⌥.", "mute": "⌃⌥⇧M", "privacy": "⌃⌥⇧P"}, str(keys))
+spoken = {b["name"]: b["spoken"] for b in d["bound"]}
+check("...and can be read out", spoken["talk"] == "Control-Option-V" and spoken["stop"] == "Control-Option-Period" and spoken["mute"] == "Control-Option-Shift-M", str(spoken))
+RECT = {"left", "right", "up", "down", "u", "i", "j", "k", "d", "f", "g", "e", "t", "c", "return", "delete"}
+ours = [h.key for h in MOCK.hotkeys.values() if from_lua(h.mods) == ["ctrl", "alt"]]
+check("none of them is a key Rectangle or Magnet uses", not (set(ours) & RECT), str(ours))
+shown = from_lua(K.shown("talk"))
+check("shown() gives the key caps for the set-up window", shown == {"signs": ["⌃", "⌥", "V"], "text": "⌃⌥V", "spoken": "Control-Option-V"}, str(shown))
+
+
+def rebind(**cfg):
+    """Set the keys again with other settings (what a reload after editing mac.lua does)."""
+    for k, v in cfg.items():
+        if k == "keys":
+            for name, spec in v.items():
+                J.cfg["keys"][name] = to_lua(spec) if isinstance(spec, (dict, list)) else spec
+        else:
+            J.cfg[k] = to_lua(v) if isinstance(v, (dict, list)) else v
+    lua.execute('local K = require("jarvis").keys; K.bound = {}; K.skipped = {}; K.holdTap = nil; K.holdName = nil')
+    K.start()
+    return cli("keys")["result"]
+
+
+MOCK.userHotkeys = to_lua([{"idx": "⌃⌥H", "msg": "⌃⌥H"}])
+d = rebind()
+skipped = {x["name"]: x["why"] for x in d["skipped"]}
+check("a key your own Hammerspoon setup uses is left alone, and listed", "prompt" in skipped and "your own Hammerspoon" in skipped["prompt"] and K.shown("prompt") is None, str(d["skipped"]))
+MOCK.userHotkeys = to_lua([])
+MOCK.apps["com.knollsoft.Rectangle"] = "/Applications/Rectangle.app"
+d = rebind(keys={"prompt": "j"})
+shared = {b["name"]: b["shared"] for b in d["bound"]}
+check("a key you chose that Rectangle also uses is set, with a warning", shared.get("prompt") == "Rectangle" and shared.get("talk") is None, str(shared))
+MOCK.apps["com.knollsoft.Rectangle"] = None
+d = rebind(keys={"prompt": "h", "chat": "taken"})
+why = {x["name"]: x["why"] for x in d["skipped"]}
+check("a key macOS keeps for itself is left alone, with where to look", "macOS already uses" in why.get("chat", "") and "Keyboard Shortcuts" in why.get("chat", ""), str(why))
+d = rebind(keys={"chat": "busy"})
+why = {x["name"]: x["why"] for x in d["skipped"]}
+check("a key that can't be set for another reason says so", "something else already uses" in why.get("chat", ""), str(why))
+J.cfg["keys"]["chat"] = False
+d = rebind(holdKey="rightalt")
+check("holdKey sets up the one-key talk", K.holdTap is not None and d["hold"] == "rightalt" and K.holdName == "Right Option")
+tap = K.holdTap.fn
+
+
+RIGHT_OPT, LEFT_OPT = 0x40, 0x20   # the keyboard's per-side bits (mock_hs.lua rawFlagMasks)
+
+
+class Ev:
+    """A key event: kind 12 = a modifier went down or up, 10 = a key went down; raw = which modifiers are down now."""
+    def __init__(self, kind, code=0, raw=0): self.kind, self.code, self.raw = kind, code, raw
+    def getType(self, *a): return self.kind
+    def getKeyCode(self, *a): return self.code
+    def getFlags(self, *a): return to_lua({"alt": bool(self.raw & (RIGHT_OPT | LEFT_OPT))})
+    def rawFlags(self, *a): return self.raw
+
+
+def arm_timer():
+    ts = [t for t in MOCK.timers.values() if isinstance(t.after, float) and abs(t.after - 0.22) < 0.001 and t._stop is not True]
+    return ts[-1] if ts else None
+
+
+n0 = len(calls("task")); tap(Ev(12, 61, RIGHT_OPT))
+check("holding Right Option doesn't start the microphone at once", not [c for c in calls("task")[n0:] if c[0].endswith("/voice-command")] and arm_timer() is not None)
+tap(Ev(10, 14))   # Option-E: typing an accent
+check("...and typing a letter with it (Option-E) never does", K.holdArm is None and not [c for c in calls("task")[n0:] if c[0].endswith("/voice-command")])
+tap(Ev(12, 61)); tap(Ev(12, 61, RIGHT_OPT)); arm_timer().fn(); tap(Ev(12, 61))
+ran = [c[1] for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
+check("held on its own for a moment: talk, and let go to send", ran == ["start", "stop"], str(ran))
+n0 = len(calls("task"))
+tap(Ev(12, 58, LEFT_OPT)); tap(Ev(12, 61, LEFT_OPT | RIGHT_OPT)); arm_timer().fn(); tap(Ev(12, 61, LEFT_OPT))
+ran = [c[1] for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
+check("letting go of Right Option stops it even while Left Option is still down", ran == ["start", "stop"], str(ran))
+tap(Ev(12, 58))
+hud("idle")
+d = rebind(holdKey="capslock")
+check("a holdKey Jarvis doesn't know is listed, not silently ignored", any(x["name"] == "hold" for x in d["skipped"]), str(d["skipped"]))
+rebind(holdKey=False)
 
 print("Lua: menu bar")
 menu = from_lua(J.menubar.menu())
 titles = [m.get("title", "") for m in menu]
-check("the menu builds", len(menu) > 20 and titles[0].startswith("Jarvis:"), str(titles[:3]))
-for want in ("Needs you", "Type to Jarvis…", "Sessions", "Agents", "Jobs", "Routines", "Focus 25 minutes", "Voice replies", "HUD", "Reload Jarvis"):
+check("the menu builds, with what Jarvis is doing on top", len(menu) > 20 and titles[0].startswith("Jarvis is "), str(titles[:3]))
+for want in ("Needs You", "Type to Jarvis…", "Open Jarvis Chat", "Sessions", "Agents", "Jobs", "Routines", "Focus", "Voice Replies", "Pause Jarvis",
+             "Stop Talking", "Set Up Jarvis…", "Settings", "Jarvis Guide", "Check Jarvis…"):
     check(f"menu has: {want}", any(t.startswith(want) for t in titles))
 check("every entry is something to click, a submenu, a note or a line",
       all(m.get("title") == "-" or callable(m.get("fn")) or m.get("menu") or m.get("disabled") for m in menu))
+
+
+def all_titles(items):
+    out = []
+    for m in items:
+        out.append(m.get("title", ""))
+        if isinstance(m.get("menu"), list):
+            out += all_titles(m["menu"])
+    return out
+
+
+every = all_titles(menu)
+check("no emoji anywhere in the menu", all(plain_mac_text(t) for t in every), str([t for t in every if not plain_mac_text(t)]))
+settings = [m for m in menu if m.get("title") == "Settings"][0]["menu"]
+short = [m for m in settings if m.get("title") == "Keyboard Shortcuts"][0]["menu"]
+check("Settings lists the keys as they are set", any(m["title"].startswith("⌃⌥V") and "Hold to talk" in m["title"] for m in short), str([m["title"] for m in short]))
+check("...and has the way to change them", any(m["title"] == "Edit Settings…" for m in settings) and any(m["title"] == "Change the Keys…" for m in short))
+check("macOS can remember where you dragged the icon in the menu bar", MOCK.menubar.autosave == "jarvis")
+icon = [c for c in MOCK.menubar._calls.values() if c[1] == "setIcon"]
+check("the menu bar icon is a template image (macOS tints it for light and dark)", len(icon) >= 1 and icon[-1][3] is True and icon[-1][2] is not None)
+titles_set = [c[2] for c in MOCK.menubar._calls.values() if c[1] == "setTitle"]
+check("with nothing waiting, the menu bar shows just the icon", titles_set[-1] == "", str(titles_set[-3:]))
 
 print("Lua: Needs-you tray")
 os.makedirs(os.path.join(ST, "needs"), exist_ok=True)
@@ -208,22 +300,144 @@ subprocess.run([os.path.join(HOME, ".local/bin/jarvis-needs"), "add", "--kind", 
 J.tray.refresh()
 check("the tray reads jarvis-needs", J.tray.count == 1 and J.tray["items"][1].kind == "decision", f"count={J.tray.count}")
 check("...and the island and menu bar show the count", J.hud.needs == 1 and J.menubar.count == 1)
+titles_set = [c[2] for c in MOCK.menubar._calls.values() if c[1] == "setTitle"]
+check("...the menu bar as a number beside the icon", titles_set[-1] == " 1", str(titles_set[-3:]))
 J.tray.toggle()
 html = MOCK.webview._html if MOCK.webview else ""
 check("the panel opens with the item in it", J.tray.shown and "Price the Team plan" in (html or "") and "/*DATA*/" not in (html or ""))
-item_id = J.tray["items"][1].id
+data = json.loads(J.tray.data())
+check("the panel floats like a menu, over full-screen apps too, and isn't pinned above everything",
+      MOCK.webview._level == 101 and "fullScreenAuxiliary" in (from_lua(MOCK.webview._behaviorAsLabels) or []), str(MOCK.webview._level))
+check("the panel is told how this Mac looks (dark, contrast, motion)", data["dark"] is True and data["contrast"] is False and data["still"] is False and data["maxh"] > 300, str({k: v for k, v in data.items() if k != "items"}))
+subprocess.run([os.path.join(HOME, ".local/bin/jarvis-needs"), "add", "--kind", "decision", "--title", "Second thing"], capture_output=True)
+J.tray.refresh()
+js = [c[2] for c in MOCK.webview._calls.values() if c[1] == "evaluateJavaScript"]
+check("a change while it's open updates the page in place", len(js) >= 1 and js[-1].startswith("update(") and "Second thing" in js[-1])
+item_id = [i.id for i in J.tray["items"].values() if lupa.lua_type(i) == "table" and "Price the Team" in i.title][0]
 MOCK.usercontent.fn(to_lua({"body": {"act": item_id, "key": "dismiss"}}))
-check("a button in the panel runs jarvis-needs act, and the item goes", J.tray.count == 0, f"count={J.tray.count}")
+check("a button in the panel runs jarvis-needs act, and the item goes", J.tray.count == 1, f"count={J.tray.count}")
+other = J.tray["items"][1].id
+MOCK.usercontent.fn(to_lua({"body": {"act": other, "key": "dismiss"}}))
 J.tray.hide()
 
 print("Lua: notifications with buttons")
 nid = J.notify.send(to_lua({"id": 77, "title": "Focus over", "body": "How did it go?", "timeout": 0,
-                            "actions": [{"key": "done", "label": "Done ✓"}, {"key": "again", "label": "Another 25 min"}]}))
+                            "actions": [{"key": "done", "label": "Done"}, {"key": "again", "label": "Another 25 min"}]}))
 note = list(MOCK.notes.values())[-1]
-check("buttons become the notification's actions", note.attrs.actionButtonTitle == "Done ✓" and from_lua(note.attrs.additionalActions) == ["Another 25 min"])
+check("buttons become the notification's actions", note.attrs.actionButtonTitle == "Done" and from_lua(note.attrs.additionalActions) == ["Another 25 min"])
+check("...with the other answers one click away, not behind click-and-hold", note.attrs.alwaysShowAdditionalActions is True)
 note.kind = 4; note.chosen = "Another 25 min"; note.fn(note)
 res = os.path.join(ST, "notify/77.result")
 check("clicking one writes its key for the waiting script", os.path.exists(res) and open(res).read() == "again")
+
+print("Lua: the set-up window")
+W = J.welcome
+opener = [t for t in MOCK.timers.values() if isinstance(t.after, float) and t.after == 1.5 and t._stop is not True]
+check("first run: the set-up window is due to open by itself", W.opener is not None and len(opener) == 1)
+opener[0].fn()
+view = MOCK.webview
+html = view._html or ""
+check("it opens as a normal window titled Jarvis", W.view is not None and view._windowTitle == "Jarvis" and "Welcome to Jarvis" in html and "/*DATA*/" not in html)
+state = json.loads(W.state and lua.eval('require("jarvis").util.json(require("jarvis").welcome.state())'))
+check("it knows your name and the keys as they are set", state["name"] == "Sam" and state["keys"]["talk"]["signs"] == ["⌃", "⌥", "V"] and state["keys"]["stop"]["text"] == "⌃⌥.", str(state["keys"]))
+check("it shows what macOS has and hasn't allowed", state["permissions"]["accessibility"] is True and state["permissions"]["microphone"] is False)
+check("it asks the kit what only a script can tell (Claude, speech model, voice)", state["claude"] in ("ok", "signed-out", "missing") and isinstance(state["stt"], bool) and state["voice"] in ("mac", "kokoro"), str({k: state[k] for k in ("claude", "stt", "voice")}))
+MOCK.usercontent.fn(to_lua({"body": {"ask": "microphone"}}))
+check("Allow… brings up macOS's own question first", list(MOCK.asked.values()) == ["microphone"] and len(MOCK.opened) == 0, str(list(MOCK.asked.values())))
+MOCK.usercontent.fn(to_lua({"body": {"ask": "microphone"}}))
+check("...and the next click opens the right page of System Settings", list(MOCK.opened.values()) == ["x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"], str(list(MOCK.opened.values())))
+MOCK.perm.microphone = True
+js0 = len([c for c in view._calls.values() if c[1] == "evaluateJavaScript"])
+[t for t in MOCK.timers.values() if isinstance(t.every, int) and t.every == 2][-1].fn()
+js = [c[2] for c in view._calls.values() if c[1] == "evaluateJavaScript"]
+check("the tick appears by itself once macOS allows it", len(js) > js0 and '"microphone":true' in js[-1], js[-1][:200] if js else "")
+MOCK.usercontent.fn(to_lua({"body": {"try": "tray"}}))
+check("Try it: Open shows the Needs-you tray", J.tray.shown)
+J.tray.hide()
+MOCK.usercontent.fn(to_lua({"body": {"done": True}}))
+check("Done closes it and it doesn't come back by itself", W.view is None and os.path.exists(os.path.join(ST, "welcomed")))
+r = cli("welcome")
+check("jarvis-mac welcome opens it again", r["ok"] and W.view is not None, str(r))
+W.close()
+check("a callback your own Hammerspoon setup had for Accessibility changes keeps working", callable(lua.eval("hs.accessibilityStateCallback")))
+
+print("Lua: where real Hammerspoon is stricter than a kind mock")
+n_tasks = len(calls("task"))
+check("every kit script is started with its output in files, never Hammerspoon's pipes", MOCK.wrapped == n_tasks and n_tasks > 10, f"{MOCK.wrapped} of {n_tasks}")
+hold = os.path.join(HOME, ".local/bin/hold-test")
+open(hold, "w").write("#!/bin/sh\n# leaves something running that keeps its output open, like the recorder\nsleep 3 &\necho started\n")
+os.chmod(hold, 0o755)
+got = {}
+lua.globals().PY_GOT = lambda code, out, err: got.update(code=code, out=out)
+t0 = time.time()
+lua.execute('require("jarvis").util.run("hold-test", {}, function(code, out, err) PY_GOT(code, out, err) end)')
+took = time.time() - t0
+check("a script that leaves the recorder running doesn't hold Hammerspoon (hold-to-talk would freeze)", took < 1.5 and got.get("out", "").strip() == "started" and got.get("code") == 0, f"{took:.1f} s, {got}")
+os.remove(hold)
+check("clip never cuts a letter in half", lua.eval('require("jarvis").util.clip("déjà vu", 5)') == "déj…" and lua.eval('require("jarvis").util.clip("short", 9)') == "short")
+check("Accessibility questions to an app that isn't answering time out after 2 s", MOCK.axTimeout == 2)
+n_all = MOCK.axAll or 0
+cli("ui")
+check("a window's controls are read one answer per control, not ten", (MOCK.axAll or 0) > n_all)
+MOCK.slowAX = 2
+r = cli("ui")
+check("a window too slow to list says truncated, after about 3 s, instead of holding Hammerspoon", r["ok"] and r["result"].get("truncated") is True, str(r)[:200])
+MOCK.slowAX = None; MOCK.clockSkew = 0
+clicks0 = len(calls("leftClick"))
+MOCK.ax.send.actionResult = False
+r = cli("press", "Send")
+check("press: sent but not confirmed (a dialog opened) says so, and doesn't click again", r["ok"] and r["result"]["confirmed"] is False and r["result"]["how"] == "accessibility" and len(calls("leftClick")) == clicks0, str(r))
+MOCK.ax.send.actionResult = "none"
+r = cli("press", "Send")
+check("press: when it can't be sent at all, a real click", r["ok"] and r["result"]["how"] == "click" and len(calls("leftClick")) == clicks0 + 1, str(r))
+MOCK.ax.send.actionResult = None
+strokes0 = len(calls("keyStrokes"))
+MOCK.ax.to.refuses = to_lua(["AXValue", "AXFocused"]); MOCK.ax.to.attrs.AXFocused = None
+r = cli("set", "To", "dana@example.com")
+check("set: a field that refuses the text and doesn't have the keyboard is an error, not Select All in your document", not r["ok"] and "doesn't have the keyboard" in r["error"] and len(calls("keyStrokes")) == strokes0, str(r))
+MOCK.ax.to.refuses = to_lua(["AXValue"])
+r = cli("set", "To", "dana@example.com")
+check("set: when the field does have the keyboard, the text is typed", r["ok"] and r["result"]["how"] == "typed" and ["dana@example.com"] in calls("keyStrokes"), str(r))
+MOCK.ax.to.refuses = None
+lua.execute('local M = require("mock_hs"); table.insert(M.running, 1, M.app("Xcode", "com.apple.dt.Xcode", 601)); table.insert(M.running, M.app("Code", "com.microsoft.VSCode", 602))')
+r = cli("quit", "Code")
+check("quit Code quits Code, not Xcode", r["ok"] and ["Code"] in calls("kill") and ["Xcode"] not in calls("kill"), str(r))
+check("a window's title is not an app (\"running Invoices\")", cli("running", "Invoices")["result"] is False)
+r = cli("quit", "o")
+check("part of a name that fits several apps quits none", not r["ok"] and len(calls("kill")) == 1, str(r))
+check("an app can be named by its bundle id", cli("hide", "com.apple.Notes")["ok"] and ["Notes"] in calls("hide"))
+check("quit without a name is refused (never the app in front by accident)", not cli("quit")["ok"])
+lua.execute('local M = require("mock_hs"); table.remove(M.running, 1); table.remove(M.running)')
+MOCK.perm.screenRecording = False
+r = cli("screenshot", os.path.join(HOME, "nope.png"))
+check("no Screen Recording: Jarvis says so (macOS would quietly hand over the wallpaper)", not r["ok"] and "Screen Recording" in r["error"] and "screenRecording" in list(MOCK.asked.values()) and not os.path.exists(os.path.join(HOME, "nope.png")), str(r))
+MOCK.perm.screenRecording = True
+cli("screenshot", os.path.join(HOME, "shot.jpg"))
+saves = calls("saveToFile")
+check("screenshots are saved pixel for pixel, in the format the file name says", saves[-1][1] is True and saves[-1][2] == "JPEG" and saves[0][2] == "PNG", str(saves))
+n0 = len(calls("mouseEvent")); cli("click", "10", "10", "double")
+states = [c[3] for c in calls("mouseEvent")[n0:]]
+check("a double-click is sent as a double-click (click 1 down/up, click 2 down/up)", states == [1, 1, 2, 2], str(states))
+vol = MOCK.volume; MOCK.volume = None
+r = cli("volume", "30")
+check("a screen or speaker whose volume the Mac can't set is an error, not \"volume 0\"", not r["ok"] and "can't set the volume" in r["error"], str(r))
+MOCK.volume = vol
+page = os.path.join(HOME, "Q3 notes #2 — draft 100%.html"); open(page, "w").write("<p>hi</p>")
+r = cli("reader", page, "Notes")
+view = MOCK.webview
+check("the reading window is an ordinary window: in front now, not pinned above everything", r["ok"] and view._level == "normal" and view._focused is True and view._shadow is True, f"level={view._level}")
+url = [c[2] for c in view._calls.values() if c[1] == "url"][-1]
+check("its address is escaped properly (#, %, spaces, accents)", url.endswith("/Q3%20notes%20%232%20%E2%80%94%20draft%20100%25.html"), url)
+watcher = [w for w in MOCK.watchers.values() if w.path == HOME]
+check("it follows the page by watching its folder (the page is replaced, not rewritten)", len(watcher) == 1)
+check("the set-up window was an ordinary window too", all(v._level in ("normal", 101) for v in MOCK.webviews.values()), str([v._level for v in MOCK.webviews.values()]))
+cb = lua.eval("hs.accessibilityStateCallback")
+MOCK.perm.accessibility = False; cb()
+check("losing Accessibility doesn't restart anything", not calls("relaunch"))
+MOCK.perm.accessibility = True; cb()
+[t for t in MOCK.timers.values() if isinstance(t.after, float) and t.after == 1.5][-1].fn()
+check("when you allow Accessibility, Jarvis restarts Hammerspoon itself (macOS needs that before keys can be watched)", len(calls("relaunch")) == 1)
+check("Open at Login is switched on once, the first time", os.path.exists(os.path.join(ST, "autolaunch-set")))
 
 print("Lua: watching the Mac")
 MOCK.caffeinate.fn(1)
@@ -231,6 +445,19 @@ check("locking the screen sets the locked flag", os.path.exists(os.path.join(ST,
 check("...which jarvis-locked reads", subprocess.run([os.path.join(HOME, ".local/bin/jarvis-locked")]).returncode == 0)
 MOCK.caffeinate.fn(2)
 check("unlocking clears it", not os.path.exists(os.path.join(ST, "locked")))
+
+
+def after3():
+    [t for t in MOCK.timers.values() if isinstance(t.after, int) and t.after == 3][-1].fn()
+
+
+MOCK.caffeinate.fn(5); locked_asleep = os.path.exists(os.path.join(ST, "locked"))
+MOCK.caffeinate.fn(6); after3()
+check("lid closed, then opened with no password asked: not left \"locked\" for the rest of the day", locked_asleep and not os.path.exists(os.path.join(ST, "locked")))
+MOCK.caffeinate.fn(3); MOCK.session.CGSSessionScreenIsLocked = True
+MOCK.caffeinate.fn(4); after3()
+check("the screen saver ending at the lock screen is still locked", os.path.exists(os.path.join(ST, "locked")))
+MOCK.session.CGSSessionScreenIsLocked = None; MOCK.caffeinate.fn(2)
 MOCK.focused = MOCK.wins[2]; MOCK.filter.subs["windowFocused"](MOCK.wins[2])
 act = open(os.path.join(ST, "activity.tsv")).read().splitlines()
 check("window focus is recorded for 'where was I?'", act[-1].split("\t")[1:] == ["Notes", "Shopping list"], str(act[-2:]))
@@ -244,12 +471,24 @@ def tick():
 tick()
 check("Jarvis's own recording isn't mistaken for a call", not os.path.exists(os.path.join(ST, "mic-in-use")))
 os.utime(rec, (time.time() - 600, time.time() - 600))
-tick()
-check("an app using the microphone sets the mic flag (meeting guard)", os.path.exists(os.path.join(ST, "mic-in-use")))
+check("the microphone is watched as it happens, not only every 20 s", MOCK.mic.watching is True and MOCK.mic.fn is not None)
+MOCK.mic.fn(MOCK.mic, "gone")
+check("an app using the microphone sets the mic flag at once (meeting guard)", os.path.exists(os.path.join(ST, "mic-in-use")))
+MOCK.micInUse = False; tick()
+check("...and the call ending clears it", not os.path.exists(os.path.join(ST, "mic-in-use")))
 
 print("Lua: type to Jarvis")
 J.prompt.toggle()
 check("the box opens", MOCK.chooser is not None and MOCK.chooser._show)
+
+print("Lua: short messages")
+n0 = len(MOCK.alerts)
+lua.execute('require("jarvis").util.say("Saved.", 3)')
+check("a short message goes to the island, not a big box mid-screen", "Saved." in words() and len(MOCK.alerts) == n0, words())
+J.cfg.hud.island = False
+lua.execute('require("jarvis").util.say("Saved again.", 3)')
+check("without the island it is a small banner at the top of the screen", len(MOCK.alerts) == n0 + 1 and MOCK.alertStyles[len(MOCK.alerts)].atScreenEdge == 1 and MOCK.alertStyles[len(MOCK.alerts)].textSize <= 16)
+J.cfg.hud.island = True
 
 print(f"RESULT: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -36,6 +36,7 @@ if os.fork():
 os.setsid()
 if os.fork():
     os._exit(0)
+os.setpgid(0, 0)   # its own process group, led by the pid recorded below: `systemctl stop` then stops the job AND everything it started
 name = L.base_of(unit) if unit else ""
 L.LOGS.mkdir(parents=True, exist_ok=True)
 log = os.open(str(L.LOGS / f"run-{name or 'job'}.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)

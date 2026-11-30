@@ -1,5 +1,7 @@
 -- The Jarvis menu in the menu bar: the Mac's version of the Omarchy bar panel. It reads the same things
 -- (`jarvis-ctl status`, agents.json, the jobs folder) and runs the same commands, so the menu and Jarvis Chat agree.
+-- The icon is a J in a ring, drawn here as a template image so macOS tints it for a light or dark menu bar; a number
+-- beside it is how many things need you.
 local J = require("jarvis")
 local U = J.util
 local B = { status = {}, sessions = {}, routines = {}, count = 0 }
@@ -15,6 +17,56 @@ local function set(key) return function()
   U.run("jarvis-ctl", { "set", key, on and "off" or "on" }, function() B.refresh() end)
 end end
 
+-- ------------------------------------------------------------------------------------------------ the icon
+-- Black on clear, 22 points square: macOS draws a template image in whatever colour the menu bar needs.
+local function icon(paused)
+  local ok, img = pcall(function()
+    local K = { red = 0, green = 0, blue = 0, alpha = 1 }
+    local c = hs.canvas.new({ x = 0, y = 0, w = 22, h = 22 })
+    c[1] = { type = "circle", action = "stroke", center = { x = 11, y = 11 }, radius = 8.25, strokeColor = K, strokeWidth = 1.5 }
+    if paused then   -- two bars, like a pause button
+      c[2] = { type = "segments", action = "stroke", strokeColor = K, strokeWidth = 1.9, strokeCapStyle = "round",
+        coordinates = { { x = 9, y = 7.6 }, { x = 9, y = 14.4 } } }
+      c[3] = { type = "segments", action = "stroke", strokeColor = K, strokeWidth = 1.9, strokeCapStyle = "round",
+        coordinates = { { x = 13, y = 7.6 }, { x = 13, y = 14.4 } } }
+    else             -- the J: a stem and its hook
+      c[2] = { type = "segments", action = "stroke", strokeColor = K, strokeWidth = 1.9, strokeCapStyle = "round", strokeJoinStyle = "round",
+        coordinates = { { x = 12.9, y = 6.4 }, { x = 12.9, y = 12.6 }, { x = 8.3, y = 13.4, c1x = 12.9, c1y = 16.6, c2x = 8.6, c2y = 16.4 } } }
+    end
+    local image = c:imageFromCanvas()
+    c:delete()
+    return image
+  end)
+  return ok and img or nil
+end
+
+local function paint()
+  if not B.item then return end
+  local paused = U.exists(J.state .. "paused")
+  local n = B.count or 0
+  if B.hasIcon == nil or B.paused ~= paused then
+    local img = icon(paused)
+    B.hasIcon = (img ~= nil) and (B.item:setIcon(img, true) ~= nil)
+    B.paused = paused
+  end
+  -- with the icon, the title is only the number; without it (an older Hammerspoon), a plain J stands in
+  if B.hasIcon then B.item:setTitle(n > 0 and (" " .. n) or "")
+  else B.item:setTitle(n > 0 and ("J " .. n) or "J") end
+  U.opt(B.item, "setTooltip", "Jarvis" .. (paused and " (paused)" or "") .. (n > 0 and (": " .. n .. (n == 1 and " thing needs you" or " things need you")) or ""))
+end
+
+-- The small status dots macOS itself uses (green, yellow, red, grey), for sessions and jobs.
+local DOTS = { green = "StatusAvailable", yellow = "StatusPartiallyAvailable", red = "StatusUnavailable", grey = "StatusNone" }
+local function dot(colour)
+  B.dots = B.dots or {}
+  if B.dots[colour] == nil then
+    local ok, img = pcall(function() return hs.image.imageFromName(hs.image.systemImageNames[DOTS[colour]]) end)
+    B.dots[colour] = (ok and img) or false
+  end
+  return B.dots[colour] or nil
+end
+
+-- ------------------------------------------------------------------------------------------------ the lists
 local function agents()
   local list, cfg = {}, U.readJSON(J.config .. "agents.json") or {}
   local names = {}
@@ -22,7 +74,7 @@ local function agents()
   table.sort(names)
   for _, name in ipairs(names) do
     local a = cfg[name]
-    list[#list + 1] = { title = (a.title or name) .. (a.session and "" or "  (not set up yet)"), fn = run("jarvis-agent", "open", name) }
+    list[#list + 1] = { title = (a.title or name) .. (a.session and "" or " (not set up yet)"), fn = run("jarvis-agent", "open", name) }
   end
   return list
 end
@@ -37,22 +89,24 @@ local function jobs()
   for i = 1, math.min(8, #ids) do
     local j = U.readJSON(dir .. "/" .. ids[i] .. "/job.json")
     if j then
-      local mark = (j.status == "running" and "⏳ ") or (j.status == "failed" and "✗ ") or "✓ "
       local id = ids[i]
-      rows[#rows + 1] = { title = mark .. tostring(j.task or id):gsub("%s+", " "):sub(1, 60),
-        fn = function() U.run("jarvis-jobs", { "open", id }) end }
+      local what = (j.status == "running" and "Running") or (j.status == "failed" and "Failed") or "Finished"
+      rows[#rows + 1] = { title = U.clip((tostring(j.task or id):gsub("%s+", " ")), 60),
+        image = dot((j.status == "running" and "yellow") or (j.status == "failed" and "red") or "green"),
+        tooltip = what .. ". Click to read it.", fn = function() U.run("jarvis-jobs", { "open", id }) end }
     end
   end
   return rows
 end
 
-local DOT = { ["needs-you"] = "🟠 ", working = "🔵 ", done = "⚪️ ", idle = "⚪️ " }
+local SESSION = { ["needs-you"] = { "yellow", "Waiting for you" }, working = { "green", "Working" }, done = { "grey", "Finished" }, idle = { "grey", "Idle" } }
 local function sessions()
   local rows = {}
   for _, s in ipairs(B.sessions or {}) do
     local id = s.id
-    rows[#rows + 1] = { title = (DOT[s.state] or "⚪️ ") .. tostring(s.title or s.folder or id):sub(1, 48) ..
-      (s.ago and ("   " .. s.ago) or ""), fn = function() U.run("jarvis-sessions", { "open", id }) end }
+    local look = SESSION[s.state] or SESSION.idle
+    rows[#rows + 1] = { title = U.clip(s.title or s.folder or id, 48) .. (s.ago and ("  ·  " .. s.ago) or ""),
+      image = dot(look[1]), tooltip = look[2] .. ". Click to open it.", fn = function() U.run("jarvis-sessions", { "open", id }) end }
   end
   return rows
 end
@@ -61,18 +115,20 @@ local function routines()
   local rows = {}
   for _, r in ipairs(B.routines or {}) do
     local id = r.id
-    rows[#rows + 1] = { title = (r.paused and "⏸ " or "") .. tostring(r.name or id) .. "   " .. tostring(r.when or ""), menu = {
-      { title = "Run now", fn = run("jarvis-routine", "run", id) },
+    rows[#rows + 1] = { title = tostring(r.name or id) .. (r.when and r.when ~= "" and ("  ·  " .. tostring(r.when)) or "") .. (r.paused and "  (paused)" or ""), menu = {
+      { title = "Run Now", fn = run("jarvis-routine", "run", id) },
       { title = r.paused and "Resume" or "Pause", fn = run("jarvis-routine", r.paused and "resume" or "pause", id) },
+      { title = "-" },
       { title = "Delete", fn = run("jarvis-routine", "rm", id) },
     } }
   end
   if #rows > 0 then rows[#rows + 1] = { title = "-" } end
-  rows[#rows + 1] = { title = "New routine…", fn = function()
-    local btn, text = hs.dialog.textPrompt("New routine", 'Say it in one sentence, e.g. "chase late invoices every Monday at 9".', "", "Add", "Cancel")
+  rows[#rows + 1] = { title = "New Routine…", fn = function()
+    pcall(hs.focus)   -- Hammerspoon has no Dock icon: without this the question opens behind the app in front
+    local btn, text = hs.dialog.textPrompt("New Routine", "Say it in one sentence. For example: chase late invoices every Monday at 9.", "", "Add", "Cancel")
     if btn == "Add" and U.trim(text) ~= "" then
       U.run("jarvis-routine", { "add", text }, function(code, out, err)
-        hs.alert.show(U.trim(code == 0 and out or (err ~= "" and err or out)), 5); B.refresh()
+        U.say(U.trim(code == 0 and out or (err ~= "" and err or out)), 6); B.refresh()
       end)
     end
   end }
@@ -84,48 +140,97 @@ local function sub(title, rows, empty)
   return { title = title, menu = rows }
 end
 
+-- the keys as they are right now: click one to do what it does
+local function shortcuts()
+  local rows, K = {}, J.keys
+  if not K then return { { title = "The keys didn't load", disabled = true } } end
+  local ACT = {
+    prompt = function() if J.prompt then J.prompt.toggle() end end, tray = function() if J.tray then J.tray.toggle() end end,
+    look = run("jarvis-look"), stop = run("jarvis-dismiss"), mute = run("say-toggle"), privacy = run("jarvis-privacy"), chat = run("jarvis"),
+  }
+  for _, b in ipairs(K.list()) do
+    rows[#rows + 1] = { title = b.keys .. "   " .. b.label .. (b.shared and ("  (" .. b.shared .. " uses it too)") or ""),
+      fn = ACT[b.name], disabled = ACT[b.name] == nil, tooltip = b.spoken }
+  end
+  if K.holdName then rows[#rows + 1] = { title = "Hold " .. K.holdName .. "   Talk", disabled = true } end
+  if #K.skipped > 0 then
+    rows[#rows + 1] = { title = "-" }
+    for _, s in ipairs(K.skipped) do
+      rows[#rows + 1] = { title = s.label .. ": not set, " .. s.why, disabled = true }
+    end
+  end
+  rows[#rows + 1] = { title = "-" }
+  rows[#rows + 1] = { title = "Change the Keys…", fn = B.settings }
+  return rows
+end
+
+-- Settings live in one small file. It opens in your text editor; the lines explain themselves.
+function B.settings()
+  local path = J.config .. "mac.lua"
+  local task = hs.task.new("/usr/bin/open", nil, { "-t", path })
+  if task then task:start() end
+end
+
+-- ------------------------------------------------------------------------------------------------ the menu
 function B.menu()
   local s = B.status or {}
   local paused = U.exists(J.state .. "paused")
-  local line = paused and "paused" or ((s.speaking and "speaking") or (s.focus and s.focus ~= "" and s.focus) or "standing by")
+  local focus = (s.focus and s.focus ~= "") and s.focus or nil
+  local line = (paused and "Jarvis is paused") or (s.speaking and "Jarvis is speaking") or focus or "Jarvis is standing by"
+  if (s.agents or 0) > 0 then line = line .. "  ·  " .. s.agents .. (s.agents == 1 and " job running" or " jobs running") end
   local mode = (J.hud and J.hud.mode) or "island"
-  local function hud(m) return { title = (m == "theme" and "Behind the windows") or (m == "overlay" and "Island + full overlay") or "Island only",
+  local function hud(m) return { title = (m == "theme" and "Rings Behind the Windows") or (m == "overlay" and "Island and Full-Screen Rings") or "Island Only",
     checked = (mode == m), fn = function() U.run("jarvis-theme", { m }, function() if J.hud then J.hud.reload() end end) end } end
+  local key = function(name) return J.keys and J.keys.text(name) or nil end
+  local function tip(name, text) local k = key(name); return k and (text .. " (" .. k .. ")") or text end
   local items = {
-    { title = "Jarvis: " .. line .. ((s.agents or 0) > 0 and ("  ·  " .. s.agents .. " job(s) running") or ""), disabled = true },
-    { title = "Needs you" .. (B.count > 0 and ("  (" .. B.count .. ")") or ""), fn = function() if J.tray then J.tray.toggle() end end },
-    { title = "Type to Jarvis…", fn = function() if J.prompt then J.prompt.toggle() end end },
-    { title = "Open Jarvis", fn = run("jarvis") },
+    { title = line, disabled = true },
     { title = "-" },
-    sub("Sessions", sessions(), "No Claude Code sessions yet"),
-    sub("Agents", agents(), "No agents yet (ask Jarvis to add one)"),
-    sub("Jobs", jobs(), "No jobs yet"),
+    { title = "Needs You" .. (B.count > 0 and (" (" .. B.count .. ")") or ""), fn = function() if J.tray then J.tray.toggle() end end,
+      tooltip = tip("tray", "Everything waiting for your yes") },
+    { title = "Type to Jarvis…", fn = function() if J.prompt then J.prompt.toggle() end end, tooltip = tip("prompt", "Ask for something in a line") },
+    { title = "Open Jarvis Chat", fn = run("jarvis"), tooltip = tip("chat", "The main window") },
+    { title = "-" },
+    sub("Sessions", sessions(), "No Claude Code Sessions Yet"),
+    sub("Agents", agents(), "No Agents Yet"),
+    sub("Jobs", jobs(), "No Jobs Yet"),
     { title = "Routines", menu = routines() },
     { title = "-" },
-    { title = "Focus 25 minutes", fn = run("jarvis-focus", "start", "25") },
-    { title = "Focus 60 minutes", fn = run("jarvis-focus", "start", "60") },
-    { title = "End focus", fn = run("jarvis-focus", "stop"), disabled = not (s.focus and s.focus ~= "") },
-    { title = "Where was I?", fn = run("jarvis-whereami") },
-    { title = "Look at this window", fn = run("jarvis-look") },
-    { title = "Morning brief", fn = run("jarvis-brief", "today") },
-    { title = "Day wrap", fn = run("jarvis-brief", "eod") },
+    { title = "Focus", menu = {
+      { title = "For 25 Minutes", fn = run("jarvis-focus", "start", "25") },
+      { title = "For 60 Minutes", fn = run("jarvis-focus", "start", "60") },
+      { title = "-" },
+      { title = "End Focus", fn = run("jarvis-focus", "stop"), disabled = not focus },
+    } },
+    { title = "Where Was I?", fn = run("jarvis-whereami") },
+    { title = "Look at This Window", fn = run("jarvis-look"), tooltip = tip("look", "Jarvis reads the window in front and tells you about it") },
+    { title = "Morning Brief", fn = run("jarvis-brief", "today") },
+    { title = "Day Wrap", fn = run("jarvis-brief", "eod") },
     { title = "-" },
-    { title = "Voice replies", checked = s.voice == true, fn = set("voice") },
-    { title = "Wake word (“Hey Jarvis”)", checked = s.wake == true, fn = set("wake") },
-    { title = "Hand gestures (experimental)", checked = s.gestures == true, fn = set("gestures") },
-    { title = "Task nudges", checked = s.nudges == true, fn = set("nudges") },
-    { title = "HUD", menu = { hud("island"), hud("overlay"), hud("theme") } },
+    { title = "Voice Replies", checked = s.voice == true, fn = set("voice"), tooltip = tip("mute", "Jarvis answers out loud") },
+    { title = "Wake Word (“Hey Jarvis”)", checked = s.wake == true, fn = set("wake") },
+    { title = "Task Nudges", checked = s.nudges == true, fn = set("nudges") },
     { title = "-" },
     paused and { title = "Resume Jarvis", fn = run("jarvis-ctl", "resume") }
-      or { title = "Pause Jarvis (no new Claude calls)", fn = run("jarvis-ctl", "pause", "paused from the menu") },
-    { title = "Stop talking", fn = run("jarvis-dismiss") },
+      or { title = "Pause Jarvis", fn = run("jarvis-ctl", "pause", "paused from the menu"), tooltip = "No new Claude calls until you resume" },
+    { title = "Stop Talking", fn = run("jarvis-dismiss"), tooltip = tip("stop", "Jarvis goes quiet at once") },
     { title = "-" },
-    { title = "Check everything (doctor)", fn = function() U.run("jarvis-term", { "run", "Jarvis doctor", J.home, J.bin .. "jarvis-kit", "doctor" }) end },
-    { title = "Mac guide", fn = function() U.run("jarvis", { "mac" }) end },
-    { title = "Reload Jarvis", fn = function() hs.reload() end },
+    { title = "Set Up Jarvis…", fn = function() if J.welcome then J.welcome.show() end end, tooltip = "What macOS has to allow, and four things to try" },
+    { title = "Settings", menu = {
+      { title = "Keyboard Shortcuts", menu = shortcuts() },
+      { title = "Display", menu = { hud("island"), hud("overlay"), hud("theme") } },
+      { title = "Hand Gestures (Experimental)", checked = s.gestures == true, fn = set("gestures") },
+      { title = "-" },
+      { title = "Edit Settings…", fn = B.settings, tooltip = "~/.config/jarvis/mac.lua, in your text editor" },
+      { title = "Reload Jarvis", fn = function() hs.reload() end, tooltip = "After you change a setting" },
+    } },
+    { title = "Jarvis Guide", fn = function() U.run("jarvis", { "mac" }) end },
+    { title = "Check Jarvis…", fn = function() U.run("jarvis-term", { "run", "Jarvis doctor", J.home, J.bin .. "jarvis-kit", "doctor" }) end,
+      tooltip = "Runs jarvis doctor: what works, and how to fix what doesn't" },
   }
   if #J.errors > 0 then
-    table.insert(items, 2, { title = "⚠ " .. #J.errors .. " part(s) didn't load: see doctor", disabled = true })
+    table.insert(items, 2, { title = (#J.errors == 1 and "1 part of Jarvis didn't load" or (#J.errors .. " parts of Jarvis didn't load")) .. ": Check Jarvis…",
+      image = dot("red"), fn = function() U.run("jarvis-term", { "run", "Jarvis doctor", J.home, J.bin .. "jarvis-kit", "doctor" }) end })
   end
   B.refresh()   -- the menu shows what we knew; this brings it up to date for the next look
   return items
@@ -133,22 +238,21 @@ end
 
 function B.setCount(n)
   B.count = n or 0
-  if B.item then B.item:setTitle(B.count > 0 and ("J·" .. B.count) or "J") end
+  paint()
 end
 
 function B.refresh()
-  U.runJSON("jarvis-ctl", { "status" }, function(v) if type(v) == "table" then B.status = v end end)
+  U.runJSON("jarvis-ctl", { "status" }, function(v) if type(v) == "table" then B.status = v end; paint() end)
   U.runJSON("jarvis-sessions", { "--json" }, function(v) if type(v) == "table" then B.sessions = v end end)
   U.runJSON("jarvis-routine", { "list", "--json" }, function(v) if type(v) == "table" then B.routines = v end end)
 end
 
 function B.start()
-  B.item = hs.menubar.new()
+  B.item = hs.menubar.new(true, "jarvis")   -- the name lets macOS remember where you ⌘-dragged it in the menu bar
   if not B.item then error("couldn't add the menu bar item") end
-  B.item:setTitle("J")
-  U.opt(B.item, "setTooltip", "Jarvis")
+  paint()
   B.item:setMenu(B.menu)
-  B.timer = hs.timer.doEvery(120, B.refresh)
+  B.timer = U.every(120, B.refresh)
   B.refresh()
 end
 

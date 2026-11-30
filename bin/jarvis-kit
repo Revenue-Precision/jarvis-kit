@@ -133,6 +133,10 @@ doctor)
   if command -v claude >/dev/null && [ "$NOSYS" = 0 ]; then
     chk "Claude Code is logged in" "timeout 25 claude auth status --json 2>/dev/null | grep -Eq '\"loggedIn\": *true'" "open Terminal, run claude, type /login and log in with your Claude account"
   fi
+  if command -v claude >/dev/null; then
+    # The keys (Hammerspoon) and background jobs (launchd) don't start with a terminal's PATH: can they find claude too?
+    chk "the Jarvis keys and background jobs can find Claude Code too" "env -i HOME='$HOME' ${JARVIS_OS_OVERRIDE:+JARVIS_OS_OVERRIDE=$JARVIS_OS_OVERRIDE} PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash -c '. \"\$HOME/.local/share/jarvis/mac/env.sh\"; command -v claude'" "they don't start with your Terminal's PATH. Run ./install.sh again from Terminal (it remembers where your tools are)"
+  fi
   if [[ " $MODULES " == *" agents "* || " $MODULES " == *" work "* ]] && command -v gh >/dev/null; then
     chk "GitHub is logged in (agents open pull requests)" "gh auth status" "run gh auth login (pick GitHub.com, HTTPS, and log in with the browser)"
   fi
@@ -144,17 +148,28 @@ doctor)
     if "$JM" ping >/dev/null 2>&1; then
       ok "Hammerspoon is running with Jarvis loaded"
       perms=$("$JM" permissions 2>/dev/null)
-      chk "Accessibility (windows, keys, clicking buttons)" "jq -e .accessibility <<<'$perms'" "System Settings > Privacy & Security > Accessibility: switch Hammerspoon on (or run: jarvis-mac permissions ask)"
-      chk "Screen Recording (look at this, window titles)" "jq -e .screenRecording <<<'$perms'" "System Settings > Privacy & Security > Screen & System Audio Recording: switch Hammerspoon on, then quit and reopen it"
-      chk "Microphone (hold-to-talk)" "jq -e .microphone <<<'$perms'" "run: jarvis-mac permissions ask   (then allow the microphone for Hammerspoon)"
+      setup="Jarvis menu › Set Up Jarvis… has the button (or run: jarvis-mac welcome)"
+      chk "Accessibility is allowed (moving windows, pressing buttons, typing)" "jq -e .accessibility <<<'$perms'" "$setup. In System Settings it is Privacy & Security › Accessibility › Hammerspoon"
+      chk "Screen Recording is allowed (look at this)" "jq -e .screenRecording <<<'$perms'" "$setup. In System Settings it is Privacy & Security › Screen Recording (Screen & System Audio Recording on macOS 15) › Hammerspoon; then quit and reopen Hammerspoon"
+      chk "Microphone is allowed (hold to talk)" "jq -e .microphone <<<'$perms'" "$setup. In System Settings it is Privacy & Security › Microphone › Hammerspoon"
       errs=$("$JM" errors 2>/dev/null)
       [ -z "$errs" ] || [ "$errs" = "[]" ] || fail "part of Jarvis didn't load in Hammerspoon: $errs" "ask Jarvis: \"fix the Hammerspoon error\", or open the Hammerspoon console"
-    else fail "Hammerspoon isn't running (or Jarvis didn't load in it)" "open Hammerspoon (it stays in the menu bar); turn on 'Launch Hammerspoon at login' in its Preferences"; fi
+      # the keys as they are set: one that couldn't be set, or that another app also answers
+      keys=$("$JM" keys --json 2>/dev/null)
+      while IFS=$'\t' read -r label why; do [ -n "$label" ] && note "no key for \"$label\": $why"; done \
+        < <(jq -r '.skipped[]? | [.label, .why] | @tsv' <<<"$keys" 2>/dev/null)
+      while IFS=$'\t' read -r k label app; do [ -n "$k" ] && note "$k ($label) is also one of $app's keys: both will answer. Change one of them (Jarvis menu › Settings › Edit Settings…)"; done \
+        < <(jq -r '.bound[]? | select(.shared != null) | [.keys, .label, .shared] | @tsv' <<<"$keys" 2>/dev/null)
+      hsst=$("$JM" status --json 2>/dev/null)
+      [ "$(jq -r '.openAtLogin' <<<"$hsst" 2>/dev/null)" = false ] && note "Hammerspoon doesn't open at login, so Jarvis starts only when you open Hammerspoon. To change it: Hammerspoon's menu bar icon › Preferences › Launch Hammerspoon at login"
+      [ "$(jq -r '.dockIcon' <<<"$hsst" 2>/dev/null)" = true ] && note "Hammerspoon's Dock icon is showing, so the island and the tray can't appear over full-screen apps. Hammerspoon's menu bar icon › Preferences › untick Show dock icon"
+      note "buttons on Jarvis's notifications (Approve, Reject) only show when Hammerspoon's notifications are set to Alerts: System Settings › Notifications › Hammerspoon. Needs you ($(jq -r '[.bound[]? | select(.name == "tray") | .keys][0] // "the Jarvis menu"' <<<"$keys" 2>/dev/null)) always has them"
+    else fail "Hammerspoon isn't running (or Jarvis didn't load in it)" "open Hammerspoon from Applications (it has no window: it lives in the menu bar)"; fi
   fi
   info "Voice"
   if [ -s "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] && [ -x "$HOME/.local/share/kokoro/venv/bin/python" ]; then ok "Jarvis's own voice (Kokoro) is downloaded"
   else note "Jarvis speaks with the Mac's built-in voice. For its own voice: jarvis-kit setup-voice (about 340 MB, once)"; fi
-  [ -e "$HOME/.config/say/muted" ] && note "Jarvis is muted: say \"talk to me\" or press CTRL+OPTION+SHIFT+H to unmute it (CTRL+OPTION+. only stops it talking)"
+  [ -e "$HOME/.config/say/muted" ] && note "Jarvis is muted: say \"talk to me\", press the mute key (⌃⌥⇧M) or switch on Voice Replies in the Jarvis menu (⌃⌥. only stops it talking)"
   chk "sox (records your voice, plays Jarvis's)" "command -v sox" "brew install sox"
   if command -v superwhisper >/dev/null; then ok "speech to text: superwhisper"
   else
@@ -323,7 +338,7 @@ uninstall)
     [ -d "$HOME/$d" ] && [ -z "$(ls -A "$HOME/$d")" ] && run rmdir "$HOME/$d"
   done
   if [ "$MAC" = 1 ] && [ "$NOSYS" = 0 ] && [ "$DRY" != 1 ]; then
-    hs=$(command -v hs || ls /Applications/Hammerspoon.app/Contents/Frameworks/hs/hs 2>/dev/null); [ -n "$hs" ] && "$hs" -c 'hs.reload()' >/dev/null 2>&1
+    hs=$(command -v hs || ls /Applications/Hammerspoon.app/Contents/Frameworks/hs/hs 2>/dev/null); [ -n "$hs" ] && "$hs" -a -t 5 -c 'hs.reload()' >/dev/null 2>&1 </dev/null   # -a: if Hammerspoon isn't running, don't ask to launch it
   elif [ "$NOSYS" = 0 ] && [ "$DRY" != 1 ]; then
     systemctl --user daemon-reload 2>/dev/null
     [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && hyprctl reload >/dev/null 2>&1

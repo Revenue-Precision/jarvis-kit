@@ -61,7 +61,7 @@ end)
   what=$(jq -r .what "$S"); mins=$(jq -r .mins "$S")
   restore
   say_force "Time's up${what:+ on $what}. Done, or another round?"
-  a=$(notify-send -a Jarvis -u critical -t 0 -A done="Done ✓" -A again="Another ${mins} min" "🎯 Focus over" "${what:-Focus session} — how did it go?")
+  a=$(notify-send -a Jarvis -u critical -t 0 -A done="Done" -A again="Another ${mins} Minutes" "Focus time is up" "${what:-Your focus session}: done, or another round?")
   if [ "$a" = again ]; then exec "$0" start "$mins" "$what"
   elif [ "$a" = done ] && [ -n "$what" ]; then ~/.local/bin/jtask done "$what" >/dev/null 2>&1; fi
   rm -f "$S" ;;

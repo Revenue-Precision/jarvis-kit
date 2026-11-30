@@ -6,11 +6,14 @@ list and runs long-lived Claude agents for your product repos. On a Mac it also 
 that is waiting on you, and recurring jobs you set up in a sentence.
 
 This page is the install guide and the reference for what is different on a Mac. What to say on day one is in
-[FIRST-10-MINUTES.md](FIRST-10-MINUTES.md); it applies as it is, with the keys below.
+[FIRST-10-MINUTES-MAC.md](FIRST-10-MINUTES-MAC.md) (`jarvis tips` opens it).
+
+![The island under the notch, showing what needs you, a job running and the next meeting](img/mac/island.png)
 
 **Status: new, and built without a Mac to hand.** Everything that can be checked off a Mac is tested
-(`tests/mac.sh`: the installer, every script, the schedule, the hooks, and the Hammerspoon code against a mock). What a
-real Mac draws and allows has not been tried yet. [The first-run checklist](#first-run-checklist) below is that test:
+(`tests/mac.sh`: the installer, every script, the schedule, the hooks, and the Hammerspoon code against a mock and
+against Hammerspoon's own source). What a real Mac draws and allows has not been tried yet; the pictures on this page
+are drawn from the code, not photographed. [The first-run checklist](#first-run-checklist) below is that test:
 if a step doesn't do what it says, tell Jarvis ("the island didn't appear, fix it") or paste the line into a Jarvis
 chat. Fixes go back into the kit for everyone.
 
@@ -19,7 +22,7 @@ chat. Fixes go back into the kit for everyone.
 | On Omarchy | On a Mac |
 |---|---|
 | Hyprland keys (`~/.config/hypr/jarvis-kit.lua`) | **Hammerspoon**, a free Mac automation app: `~/.hammerspoon/jarvis/keys.lua` |
-| HUD and bar panel (Omarchy shell plugins) | The **island** under the notch, the **Jarvis menu** in the menu bar, the **Needs you** tray (also Hammerspoon) |
+| HUD and bar panel (Omarchy shell plugins) | The **island** under the notch, the **Jarvis menu** in the menu bar (a J in a ring), the **Needs you** tray and the set-up window (also Hammerspoon) |
 | `hyprctl`, `omarchy ...` to drive the desktop | **`jarvis-mac`**: windows, apps, buttons and menus inside apps, keys, volume, screen |
 | systemd timers and services | **launchd** agents, made from the kit's own unit files (`systemctl --user ...` works the same) |
 | Superwhisper for speech to text | **whisper.cpp** on the Mac itself (or a `superwhisper` command if you have one) |
@@ -27,8 +30,8 @@ chat. Fixes go back into the kit for everyone.
 | Jarvis Chat (Qt) | The same app, built with Homebrew's Qt |
 | Alt+Tab switcher, swipes, Super+arrows | Not installed: macOS has its own (optional window snapping, below) |
 
-The scripts in `~/.local/bin` are the same files as on Omarchy wherever that is possible (40 shared, 17 with a Mac
-version, 5 left out: `modules/mac/PARITY.tsv` lists each one and why). Jarvis is still text files in your home
+The scripts in `~/.local/bin` are the same files as on Omarchy wherever that is possible (`modules/mac/PARITY.tsv`
+lists every script: shared, with a Mac version, or left out, and why). Jarvis is still text files in your home
 folder: you can read and change all of it, and so can Jarvis.
 
 ## Install
@@ -77,37 +80,41 @@ line about you, installs, offers to build Jarvis Chat, downloads the voice, and 
 
 **You should see:** "Done." and a short "Next" list. Your own shell, bash and tools are left as they are.
 
-**4. Open Hammerspoon and give it three permissions.** Open Hammerspoon (Spotlight: "Hammerspoon"). It lives in the
-menu bar. (Jarvis switches on "Launch Hammerspoon at login" itself, because it lives there; `autoLaunch = false`
-in `~/.config/jarvis/mac.lua` leaves that alone.) Then:
+**You will also see:** macOS saying "Background Items Added" a few times, with names like `jarvis-night` or
+`brief-watch`. That is Jarvis's schedule: the morning brief, the nudges, the night run. Leave them on. They are listed
+under System Settings › General › Login Items & Extensions, and `systemctl --user list-timers` shows what runs when.
 
-```sh
-jarvis-mac permissions ask
-```
+**4. Allow three things.** A window called **Jarvis** opens by itself (if it doesn't: `jarvis setup`). It lists what
+macOS has to allow, each with a button, and ticks each one the moment it is allowed.
 
-macOS asks, or sends you to **System Settings > Privacy & Security**. Switch Hammerspoon on under:
+![The set-up window: three things to allow, hearing and speaking, and four keys to try](img/mac/welcome.png)
 
 | Permission | What Jarvis uses it for |
 |---|---|
-| **Accessibility** | The keys, moving windows, pressing buttons and filling fields inside apps |
-| **Screen & System Audio Recording** | "Look at this" (a screenshot of the window you're in) |
-| **Microphone** | Hold-to-talk |
+| **Accessibility** | Moving windows, pressing buttons and filling fields inside apps, typing for you |
+| **Microphone** | Hearing you while you hold the talk keys |
+| **Screen Recording** | "Look at this" (a picture of the window in front, only when you ask) |
 
-Quit and reopen Hammerspoon after Screen Recording. The first time Jarvis scripts an app (Spotify, Terminal) macOS
-asks once more ("Hammerspoon wants to control ..."): allow it.
+macOS lists all three under **Hammerspoon**, the free app Jarvis runs in; it has no window of its own and lives in
+the menu bar. The first click on a button brings up macOS's own question; if you have said no before, the button
+opens the right page of System Settings instead. When you allow Accessibility, Jarvis restarts Hammerspoon by itself
+(macOS needs that), and the window comes back with the tick. For Screen Recording macOS offers "Quit & Reopen": say
+yes. The first time Jarvis scripts an app (Spotify, Terminal) macOS asks once more ("Hammerspoon wants to control
+..."): allow it.
 
-**You should see:** a **J** in the menu bar. Click it for the Jarvis menu.
+The same window has **Sign In…** for Claude if you skipped step 2, and **Download** buttons for the speech-to-text
+model (about 150 MB) and for Jarvis's own voice (340 MB; until then it uses your Mac's voice). The speech model
+understands many languages; for better accuracy at the cost of speed, set `JARVIS_STT_MODEL="small"` (or
+`large-v3-turbo`) in `~/.config/jarvis/kit.env` and run `jarvis-kit setup-stt`.
 
-**5. Speech to text.**
+**You should see:** a **J in a ring** in the menu bar. Click it for the Jarvis menu. (Jarvis also sets Hammerspoon to
+open at login, once, because it lives there; `autoLaunch = false` in `~/.config/jarvis/mac.lua` leaves that alone.)
 
-```sh
-jarvis-kit setup-stt
-```
+**5. Notifications with buttons** (optional). Jarvis puts Approve, Reject or Join on some notifications. macOS only
+shows a notification's buttons when the app's style is **Alerts**: System Settings › Notifications › Hammerspoon ›
+Alerts. With Banners nothing is lost: *Needs you* (`⌃⌥N`) always has the buttons.
 
-Downloads the whisper.cpp model (about 150 MB, once). It understands many languages. For better accuracy at the
-cost of speed, set `JARVIS_STT_MODEL="small"` (or `large-v3-turbo`) in `~/.config/jarvis/kit.env` and run it again.
-
-**6. Check everything.**
+**6. Check everything.** Jarvis menu › **Check Jarvis…**, or:
 
 ```sh
 jarvis doctor
@@ -119,48 +126,73 @@ jarvis doctor
 
 Do these once, in order. Each line says what should happen.
 
-1. Click **J** in the menu bar. *The Jarvis menu opens: Needs you, Type to Jarvis, Sessions, Agents, Jobs, Routines.*
-2. Press `⌃⌥J`, type `open Safari`, press Enter. *A pill appears under the notch ("open Safari"), Safari opens, Jarvis says so.*
-3. Hold `⌃⌥V`, say "put this on the left half", let go. *The pill shows "Listening…", then your words; the window moves.*
+1. Click the **J** in the menu bar. *The Jarvis menu opens: Needs You, Type to Jarvis…, Sessions, Agents, Jobs, Routines, Set Up Jarvis….*
+2. Press `⌃⌥H`, type `open Safari`, press Return. *A black island appears under the notch with “open Safari”, Safari opens, Jarvis says so.*
+3. Hold `⌃⌥V`, say "put this on the left half", let go. *The island says "Listening…" the moment the keys go down, then shows your words; the window moves.*
 4. Press `⌃⌥.` while Jarvis is talking. *It stops at once.*
-5. Press `⌃⌥⇧J` in any window. *"Looking…", then a short spoken answer about what's on screen.*
-6. Type `⌃⌥J` → `research the three best standing desks under 500 and report back`. *"On it." Later: a spoken result, and the job under Jobs in the menu.*
-7. In a terminal run `claude` and ask it to run a command it must ask permission for. *The pill shows "● 1 needs you"; `⌃⌥N` opens the tray with that session and an Open session button.*
+5. Press `⌃⌥L` in any window. *"Looking at …" in the island, then a short spoken answer about what's on screen.*
+6. `⌃⌥H`, then `research the three best standing desks under 500 and report back`. *"On it." Later: a spoken result, and the job under Jobs in the menu.*
+7. In a terminal run `claude` and ask it to run a command it must ask permission for. *The island says "1 needs you" and a 1 appears beside the J; `⌃⌥N` opens the tray with that session and an Open session button.*
 8. `jarvis-routine add "every weekday at 9, tell me what's on my calendar today"`. *"Routine added: ..."; it shows under Routines in the menu.*
 9. In Notes, with a note open: `jarvis-mac ui`. *A numbered list of the window's buttons and fields.* Then `jarvis-mac menu "File > New Note"`. *A new note, and your pointer didn't move.*
+10. Put an app in full screen and hold `⌃⌥V`. *The island still appears.* (If it doesn't: Hammerspoon's Dock icon is on; `jarvis doctor` says how to switch it off.)
 
 ## Keys
 
 The Jarvis modifier is **Control + Option** (`⌃⌥`).
 
-| Keys | What it does |
-|---|---|
-| `⌃⌥V` (hold) | Talk: speak, let go |
-| `⌃⌥J` | Type to Jarvis |
-| `⌃⌥⇧J` | Look at this window |
-| `⌃⌥N` | Needs you |
-| `⌃⌥.` | Stop talking / dismiss |
-| `⌃⌥⇧H` | Mute or unmute the voice |
-| `⌃⌥⇧P` | Camera and mic listening off / on (wake word, gestures) |
+| Keys | What it does | Think of |
+|---|---|---|
+| `⌃⌥V` (hold) | Talk: speak, let go | Voice |
+| `⌃⌥H` | Type to Jarvis | "Hey Jarvis" |
+| `⌃⌥L` | Look at this window | Look |
+| `⌃⌥N` | Needs you | Needs you |
+| `⌃⌥.` | Stop talking | `⌘.` stops things on a Mac |
+| `⌃⌥⇧M` | Mute or unmute the voice | Mute |
+| `⌃⌥⇧P` | Camera and mic listening off or on (wake word, gestures) | Privacy |
 
-Change any of them, hold a single key to talk (`holdKey = "rightalt"`), or switch on window snapping (`⌃⌥` +
-arrows) in **`~/.config/jarvis/mac.lua`**. That file is yours: updates never touch it. Then `jarvis-mac reload`.
-`jarvis-mac keys` lists what is bound and anything that was skipped because macOS already uses it.
+None of these is a key that macOS, Rectangle or Magnet uses out of the box. A key that is already taken on your Mac
+(by macOS, or by your own Hammerspoon setup) is left alone: the Jarvis menu lists the keys as they are under
+**Settings › Keyboard Shortcuts**, and says when one couldn't be set. So does `jarvis-mac keys`.
+
+To change a key, hold a single key to talk (`holdKey = "rightalt"` is Right Option), or switch on window snapping
+(`⌃⌥` + arrows): Jarvis menu › **Settings › Edit Settings…**. That opens `~/.config/jarvis/mac.lua` in your text
+editor; the lines explain themselves, and updates never touch the file. Then **Settings › Reload Jarvis**.
+
+## The island, the menu and the look
+
+The **island** is a small black capsule under the notch. It appears when Jarvis is doing something (blue: listening,
+yellow: thinking, green: speaking, with the words) or when something is going on around you: how many things need
+you, jobs running, the next meeting, focus time left. Nothing to say, no island. Click it for *Needs you* (or, when
+nothing does, what Jarvis last said); right-click to stop it talking. It shows over full-screen apps too, where it
+keeps the quiet line to itself and appears only while Jarvis is active.
+
+![The island while Jarvis listens](img/mac/island-listening.png)
+
+The **Jarvis menu** is the J in a ring in the menu bar; a number beside it is how many things need you. It has the
+same switches as Jarvis Chat's Controls (voice replies, wake word, task nudges), your sessions, agents, jobs and
+routines, focus, the briefs, and at the bottom Set Up Jarvis…, Settings, the guide and Check Jarvis….
+
+Everything follows your Mac: light or dark, and the Accessibility › Display switches (Reduce Motion stills the
+animation, Increase Contrast and Reduce Transparency make the island solid with a clear edge).
 
 ## Needs you
 
-One list of everything that is waiting on you. It drops from the notch with `⌃⌥N`, or by clicking the pill when it
-says "● 2 need you".
+One list of everything that is waiting on you. It drops from the notch with `⌃⌥N`, or by clicking the island when it
+says "2 need you". In it: `↑` `↓` choose a row, Return does that row's main button, esc closes it. Return only acts
+on a row you chose with the arrows, so a stray Return never approves anything.
+
+![The Needs you tray: an approval, a session, a failed job and a pull request, each with its buttons](img/mac/needs-you.png)
 
 | On the list | Where it comes from |
 |---|---|
-| **Approve** | Jarvis or an agent wants your OK before it sends, buys or deletes something (`jarvis-approve`). Approve or Reject; nothing goes out without a yes |
+| **Wants your OK** | Jarvis or an agent wants your OK before it sends, buys or deletes something (`jarvis-approve`). Approve or Reject; nothing goes out without a yes |
 | **Decision** | An agent stopped because the call is yours |
-| **Session** | A Claude Code session asked permission or a question, or finished a long piece of work |
-| **Job failed / Job done** | Background jobs, with their report |
-| **Review** | Pull requests your agents opened (work module) |
+| **Claude Code session** | A session asked permission or a question, or finished a long piece of work |
+| **Job failed / Job finished** | Background jobs, with their report |
+| **Pull request** | Pull requests your agents opened (work module) |
 
-From the keyboard or the voice: `jarvis-needs`, "what needs me?", "approve it".
+From Terminal or the voice: `jarvis-needs`, "what needs me?", "approve it".
 
 Jarvis knows about your Claude Code sessions through hooks the installer adds to `~/.claude/settings.json` (your
 own settings and hooks are left as they are; `./install.sh --no-claude-hooks` skips this). `jarvis-sessions` lists
@@ -200,22 +232,23 @@ jarvis-mac volume 30 · brightness +15 · dark toggle · media next · lock
 ```
 
 `press`, `set`, `menu` and `read` go through macOS Accessibility, so your mouse and keyboard stay yours while Jarvis
-works in an app; a small ring shows where it is acting. Apps that draw their own controls don't expose much: there
-Jarvis falls back to `jarvis-mac click X Y` and `jarvis-mac type`, which do use the pointer and keyboard for a
-moment. There is no second cursor.
+works in an app; a small blue ring shows where it is acting. Apps that draw their own controls don't expose much:
+there Jarvis falls back to `jarvis-mac click X Y` and `jarvis-mac type`, which do use the pointer and keyboard for a
+moment. There is no second cursor. Jarvis never types into a field that doesn't have the keyboard, and a window too
+big to list in three seconds comes back marked `"truncated": true` rather than holding everything up.
 
 ## Settings and switches
 
 | What | Where |
 |---|---|
 | Your name, voice, work settings | `~/.config/jarvis/kit.env`, then `jarvis-kit render` |
-| Keys, hold-to-talk key, window snapping, island width | `~/.config/jarvis/mac.lua`, then `jarvis-mac reload` |
+| Keys, hold-to-talk key, window snapping, the island | Jarvis menu › Settings › Edit Settings… (`~/.config/jarvis/mac.lua`), then Settings › Reload Jarvis |
 | Jarvis's personality and rules | `~/.config/jarvis/persona.md` |
 | Voice shortcuts ("open X" → command) | `~/.config/voice-command/shortcuts.md` and `fast.tsv` |
 | Which terminal agents open in | `JARVIS_TERMINAL="ghostty"` (or `iterm`, `terminal`) in kit.env; unset = Ghostty if installed, else iTerm, else Terminal |
 | The Mac's voice (until Kokoro is downloaded) | `JARVIS_MAC_VOICE="Daniel"` in kit.env (`/usr/bin/say -v '?'` lists them) |
 | Speech-to-text model and language | `JARVIS_STT_MODEL`, `JARVIS_STT_LANG` in kit.env |
-| The HUD | `jarvis-theme island` (default), `overlay` (full-screen reactor while Jarvis is active), `on` (behind your windows) |
+| The look | Jarvis menu › Settings › Display: Island Only (default), Island and Full-Screen Rings (while Jarvis is active), Rings Behind the Windows. Also `jarvis-theme island`, `overlay`, `on` |
 | What runs when | `systemctl --user list-timers`; the agents are in `~/Library/LaunchAgents/com.jarvis.*.plist`, logs in `~/.local/state/jarvis/logs` |
 | The Hammerspoon code | `~/.hammerspoon/jarvis/*.lua` (plain Lua: change it, or ask Jarvis to) |
 
@@ -223,8 +256,9 @@ moment. There is no second cursor.
 apps and keeps Jarvis quiet by itself; to have it switch macOS's Focus too, make two Shortcuts in the Shortcuts app,
 each with the single action "Set Focus": **Jarvis Focus On** (turn Do Not Disturb on) and **Jarvis Focus Off**.
 
-**Safety switches.** `jarvis-ctl pause` stops every Claude call Jarvis makes. `⌃⌥.` stops it talking.
-`⌃⌥⇧P` turns the wake word and gestures off. `jarvis-kit uninstall` removes the kit, takes its line out of
+**Safety switches.** Pause Jarvis in the menu (`jarvis-ctl pause`) stops every Claude call Jarvis makes; `jarvis-ctl
+pause --stop` also stops the jobs that are running. `⌃⌥.` stops it talking. `⌃⌥⇧P` turns the wake word and gestures
+off, and later brings back only what was on. `jarvis-kit uninstall` removes the kit, takes its line out of
 `~/.hammerspoon/init.lua` and its hooks out of `~/.claude/settings.json`, and restores what it replaced.
 
 ## What isn't on a Mac yet
@@ -234,21 +268,35 @@ each with the single action "Set Focus": **Jarvis Focus On** (turn Do Not Distur
 - **The wake word** ("Hey Jarvis") and **hand gestures** install but are experimental: they run in the background
   outside Hammerspoon, so macOS asks for the microphone / camera for the Python that runs them, and that prompt
   doesn't always appear for a background job. Hold-to-talk needs neither.
-- **Routines that watch Documents, Desktop or Downloads**: macOS protects those folders. If such a routine never
-  fires, add `/opt/homebrew/bin/bash` under System Settings > Privacy & Security > Full Disk Access.
+- **Routines that watch Documents, Desktop or Downloads**: macOS protects those folders. The first time such a
+  routine runs, macOS may ask whether Python (and then Claude) may look in the folder: click Allow. If macOS says no,
+  Jarvis puts a note in *Needs you* telling you where to switch the folder on (System Settings › Privacy & Security ›
+  Files and Folders). This has not been tried on a real Mac yet.
+- **Your own `say`**: the kit's `say` (Jarvis's voice) comes before macOS's on Jarvis's PATH. `say -v Daniel "..."`,
+  `say -o file.aiff` and the other options still go to macOS's own `say`.
 - **Battery temperature** in the HUD numbers (always 0).
-- Jarvis Chat's microphone button (use `⌃⌥V`, or the Mac's own dictation with Fn Fn).
+- Jarvis Chat's microphone button (use `⌃⌥V`, or the Mac's own dictation).
 
 ## When something is off
 
+Start with Jarvis menu › **Check Jarvis…**. From Terminal:
+
 ```sh
-jarvis doctor                 # checks Homebrew tools, Hammerspoon, the three permissions, the schedule, the hooks
+jarvis doctor                 # Homebrew tools, Hammerspoon, the three permissions, the keys, the schedule, the hooks
+jarvis setup                  # the set-up window again
 jarvis-mac errors             # anything in Jarvis's Hammerspoon code that didn't load
 jarvis-mac reload             # reload Hammerspoon's config
 tail -50 ~/.local/state/voice-command/log.txt     # what the voice heard and did
 ```
 
-The Hammerspoon console (menu bar icon > Console) shows errors as they happen. Paste any of it into a Jarvis chat
+- **A key does nothing.** Jarvis menu › Settings › Keyboard Shortcuts shows whether it was set, and why not.
+- **Holding the talk keys shows "Listening…" but nothing comes back.** Microphone isn't allowed, or the speech model
+  isn't downloaded: the set-up window shows both.
+- **The keys work in Terminal but jobs fail with "claude: command not found".** The keys and background jobs don't
+  start with your Terminal's PATH. Run `./install.sh` again from Terminal: it remembers where your tools are.
+- **Nothing shows over a full-screen app.** Hammerspoon's Dock icon is on (`jarvis doctor` says how to switch it off).
+
+The Hammerspoon console (Hammerspoon's menu bar icon › Console) shows errors as they happen. Paste any of it into a Jarvis chat
 and ask it to fix it: it can edit its own Lua and scripts, and the kit's rules have it push the fix back.
 
 ## For whoever maintains the kit
@@ -265,3 +313,10 @@ and ask it to fix it: it can edit its own Lua and scripts, and the kit's rules h
   checks a Linux install is byte-identical to the kit.
 - `tests/mac.sh` runs on Linux (pretend Mac, fakes for Mac-only commands, Hammerspoon mocked with the `lupa` Python
   package). `.github/workflows/mac-smoke.yml` runs the real installer on a macOS runner when started by hand.
+- The mock (`tests/mac/mock_hs.lua`) is strict where real Hammerspoon bites: a script that leaves something running
+  must not hold Hammerspoon's pipes, `performAction` and `setAttributeValue` answer instead of raising, a fade-out
+  finishes later, `bringToFront` pins a window. Keep it that way when you add to it.
+- `tests/mac/hs_api_check.py <hammerspoon source>` checks every `hs.*` name and table key the Lua uses against
+  Hammerspoon's own documented API; `tests/mac.sh` runs it when `HAMMERSPOON_SRC` points at a checkout
+  (`git clone --depth 1 https://github.com/Hammerspoon/hammerspoon`). `tests/mac/render_hud.py` draws what the Lua
+  asks Hammerspoon to draw, which is where the pictures on this page come from (`tests/mac/make_pictures.sh`).

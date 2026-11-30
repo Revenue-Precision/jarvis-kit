@@ -190,19 +190,24 @@ def build(base, triggers=None, path=None):
         raise Unsupported(f"{base}.service has no ExecStart (is the unit installed?)")
     S = svc["Service"]
     argv = shlex.split(expand(S["ExecStart"][-1].lstrip("-@+!")))
-    env = {"PATH": path or kit_path(), "HOME": str(HOME)}
+    # launchd gives a job no locale; without one pbcopy and Python mangle anything that isn't plain ASCII
+    env = {"PATH": path or kit_path(), "HOME": str(HOME), "LC_CTYPE": "en_US.UTF-8"}
     for e in S.get("Environment", []):
         for kv in shlex.split(expand(e)):
             if "=" in kv:
                 k, v = kv.split("=", 1); env[k] = v
     d = {"Label": PREFIX + base, "ProgramArguments": argv, "EnvironmentVariables": env,
-         "WorkingDirectory": str(HOME), "ProcessType": "Background", "LimitLoadToSessionType": "Aqua",
+         "WorkingDirectory": str(HOME), "LimitLoadToSessionType": "Aqua",
          "AbandonProcessGroup": True,   # a job may leave things running (the voice, an app it opened)
          "StandardOutPath": str(LOGS / f"{base}.log"), "StandardErrorPath": str(LOGS / f"{base}.log")}
     if S.get("Nice"):
         d["Nice"] = int(S["Nice"][-1])
     restart = (S.get("Restart") or ["no"])[-1]
     long_running = restart in ("always", "on-failure", "on-abnormal", "on-abort")
+    # No ProcessType for timers and watched folders: launchd then treats them as "Standard". ("Background" would run
+    # everything a job starts, Claude and the voice included, throttled and on the efficiency cores only.)
+    if long_running:
+        d["ProcessType"] = "Interactive"   # the listeners talk to you: no throttling at all
     if f"{base}.service" in triggers or not any(t.endswith((".timer", ".path")) for t in triggers):
         if long_running:
             d["KeepAlive"] = True if restart == "always" else {"SuccessfulExit": False}
@@ -268,6 +273,16 @@ def unload(base):
             time.sleep(0.1)
 
 
+def bootstrap(base, dst):
+    """Load an agent into launchd, and say so when launchd refuses (switched off under Login Items, no desktop session
+    as over ssh, a plist it won't take): a job that looks enabled but never runs is the worst outcome."""
+    r = launchctl("bootstrap", domain(), str(dst))
+    if r.returncode != 0 and not loaded(base):
+        why = (r.stderr or r.stdout or "").strip() or f"launchctl exit {r.returncode}"
+        raise Unsupported(f"launchd didn't load {PREFIX}{base} ({why}). If you switched it off, turn it back on under "
+                          "System Settings › General › Login Items & Extensions.")
+
+
 def install(base, now=True):
     """(Re)write the LaunchAgent for a base name from the enabled list and load it. Returns the plist path, or None
     when nothing of this base is enabled (the agent is removed)."""
@@ -285,7 +300,7 @@ def install(base, now=True):
         if changed:
             unload(base)
         if not loaded(base):
-            launchctl("bootstrap", domain(), str(dst))
+            bootstrap(base, dst)
     return dst
 
 
@@ -297,7 +312,7 @@ def start(base):
             d = build(base, [f"{base}.service"])
             TRANSIENT.mkdir(parents=True, exist_ok=True); LOGS.mkdir(parents=True, exist_ok=True)
             dst = TRANSIENT / f"{PREFIX}{base}.plist"; dst.write_bytes(plist_bytes(d))
-        launchctl("bootstrap", domain(), str(dst))
+        bootstrap(base, dst)
         if running(base):
             return True
     return launchctl("kickstart", f"{domain()}/{PREFIX}{base}").returncode == 0

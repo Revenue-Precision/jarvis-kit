@@ -1,36 +1,47 @@
 -- Your Jarvis settings on this Mac. This file is yours: updates never touch it.
--- After a change, reload with:  jarvis-mac reload   (or "Reload Jarvis" in the menu bar)
--- Everything here is optional: take the "--" off a line to switch it on. The defaults are in
--- ~/.hammerspoon/jarvis/util.lua (U.defaults).
+-- After a change: Jarvis menu › Settings › Reload Jarvis   (or run: jarvis-mac reload)
+-- Everything here is optional: take the "--" off the front of a line to switch it on. What you see after the "--" is
+-- how Jarvis is set when the line is left alone.
 return {
-  -- The Jarvis modifier. Default: Control + Option.
+  -- The Jarvis modifier, held with every Jarvis key. Control + Option (⌃⌥) unless you change it.
   -- mod = { "ctrl", "alt" },
 
-  -- Keys. "x" = modifier + x;  { shift = true, key = "x" } = modifier + Shift + x;
-  -- { mods = { "cmd", "shift" }, key = "space" } = exactly that;  false = off.
+  -- Keys. "x" = the Jarvis modifier + x;  { shift = true, key = "x" } = the modifier + Shift + x;
+  -- { mods = { "cmd", "shift" }, key = "space" } = exactly that;  false = no key for it.
+  -- None of these is a key macOS, Rectangle or Magnet uses. The Jarvis menu (Settings › Keyboard Shortcuts) lists the
+  -- keys as they are now, and says when one couldn't be set.
   keys = {
-    -- talk = "v",                                -- hold to talk
-    -- prompt = "j",                              -- type to Jarvis
-    -- look = { shift = true, key = "j" },        -- look at this window
-    -- stop = ".",                                -- stop talking
-    -- mute = { shift = true, key = "h" },
-    -- privacy = { shift = true, key = "p" },     -- camera + mic listening off/on
-    -- tray = "n",                                -- Needs you
-    -- chat = "c",                                -- open Jarvis (off by default)
+    -- talk = "v",                                -- ⌃⌥V   hold to talk
+    -- prompt = "h",                              -- ⌃⌥H   type to Jarvis ("Hey Jarvis")
+    -- look = "l",                                -- ⌃⌥L   look at this window
+    -- tray = "n",                                -- ⌃⌥N   Needs you
+    -- stop = ".",                                -- ⌃⌥.   stop talking
+    -- mute = { shift = true, key = "m" },        -- ⌃⌥⇧M  mute or unmute
+    -- privacy = { shift = true, key = "p" },     -- ⌃⌥⇧P  camera and mic listening off or on
+    -- chat = "o",                                -- ⌃⌥O   open Jarvis Chat (no key unless you set one)
   },
 
-  -- Hold one key on its own to talk: "rightalt", "rightcmd", "rightctrl" or "fn".
+  -- Hold one key on its own to talk, as well as ⌃⌥V: "rightalt" (Right Option), "rightcmd", "rightctrl" or "fn".
+  -- It starts after a short moment, so typing an accent with that key doesn't start it.
+  -- For "fn", also set System Settings › Keyboard › "Press 🌐 key to" to Do Nothing.
   -- holdKey = "rightalt",
 
-  -- Control+Option+arrows snap the front window (left / right half, up = maximise, down = centre).
+  -- ⌃⌥ + arrows snap the window in front (left / right half, up = fill the screen, down = centre).
+  -- Leave it off if you use Rectangle or Magnet: they use the same keys.
   -- windows = true,
+
+  -- The island under the notch: switch it off, set its widest size in points, or keep the quiet line
+  -- (jobs running, next meeting, focus time) out of it with chips = false.
+  -- hud = { island = true, width = 620, chips = true },
 
   -- The ring that shows where Jarvis presses or clicks.
   -- ghostCursor = false,
 
-  -- Jarvis starts Hammerspoon at login, because it lives there. false leaves that setting alone.
-  -- autoLaunch = false,
+  -- The set-up window opens by itself the first time, and when macOS hasn't allowed Accessibility. false stops that
+  -- (it is always in the Jarvis menu: Set Up Jarvis…).
+  -- welcome = false,
 
-  -- The island: its widest size in points, or switch it off.
-  -- hud = { island = true, width = 620 },
+  -- The first time it loads, Jarvis sets Hammerspoon to open at login, because Jarvis lives there. false leaves
+  -- that setting alone.
+  -- autoLaunch = false,
 }

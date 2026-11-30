@@ -2,6 +2,9 @@
 # say "text"  |  echo text | say   — speak. Jarvis's own voice (Kokoro, local) once it's downloaded with
 # jarvis-kit setup-voice; until then the Mac's built-in voice, so Jarvis talks from the first minute.
 # VOICE env or ~/.config/say/voice picks the Kokoro voice; JARVIS_MAC_VOICE in kit.env picks the Mac one (say -v '?').
+# macOS has a say of its own, with options. When one is given (say -v Daniel "...", say -o note.aiff "...",
+# say -r 200 "...", say -f file) it was macOS's say that was meant, and it gets the call untouched.
+case ${1:-} in -[vrofaiIh]|-[vrofaiI]?*|--*) exec "${JARVIS_SYSTEM_SAY:-/usr/bin/say}" "$@" ;; esac
 K=~/.local/share/kokoro
 { [ -e ~/.local/state/jarvis/in-meeting ] || [ -e ~/.local/state/jarvis/focus ]; } && [ -z "${JARVIS_FORCE:-}" ] && exit 0   # quiet during meetings/calls/focus
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true

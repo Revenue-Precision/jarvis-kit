@@ -26,12 +26,18 @@ Screen, clipboard, system
   jarvis-mac media playpause|next|previous · lock · sleep · battery · idle
 
 Jarvis itself
-  jarvis-mac tray · prompt · hud [island|overlay|theme] · keys · permissions [ask] · errors · reload · ping
+  jarvis-mac welcome                    the set-up window (what macOS has to allow, things to try)
+  jarvis-mac tray · prompt · keys · permissions [ask] · ready · errors · reload · ping
+  jarvis-mac hud [island|overlay|theme] the look; hud say "text" [seconds] puts a short line in the island
   jarvis-mac hs '<lua>'                 run Lua in Hammerspoon and print the result
+
+press and set answer with "confirmed": false when the app took the press but didn't confirm in time (a button that
+opens a dialog does this): look again with jarvis-mac ui before you repeat it. "truncated": true from ui means the
+window was too big to list in 3 seconds: name the control instead (jarvis-mac press "Label").
 
 Needs Hammerspoon running with Jarvis loaded (jarvis doctor checks). A few things work without it: launch, quit,
 volume, clipboard, lock, sleep, battery, screenshot (whole screen)."""
-import base64, json, os, shutil, subprocess, sys, time
+import base64, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 HOME = Path.home()
@@ -51,9 +57,15 @@ def find_hs():
 
 
 def sh(*cmd, timeout=15, inp=None):
+    # The command never gets this script's own input: the hs tool reads all of its input and runs it as Lua, so inside
+    # a `while read` loop it would swallow the rest of the loop, and on a pipe that stays open it would wait for ever.
+    kw = {"input": inp} if inp is not None else {"stdin": subprocess.DEVNULL}
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=inp)
-    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout, **kw)
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        return subprocess.CompletedProcess(cmd, 124, out, f"no answer after {timeout} s")
+    except OSError as e:
         return subprocess.CompletedProcess(cmd, 127, "", str(e))
 
 
@@ -61,18 +73,32 @@ def osa(script):
     return sh("osascript", "-e", script)
 
 
-def hs_eval(code, timeout=20):
+HS_WAIT = 18   # seconds Hammerspoon gets to answer
+
+
+def hs_run(hs, code):
+    """One question to Hammerspoon through its `hs` tool.
+    -a  if Hammerspoon isn't running, say so and exit (without it hs puts up its own "launch it now?" alert and waits)
+    -q  only the answer, not everything else Hammerspoon prints in the meantime
+    -t  how long to wait: hs gives up after 4 seconds unless told otherwise"""
+    return sh(hs, "-a", "-q", "-t", str(HS_WAIT), "-c", code, timeout=HS_WAIT + 7)
+
+
+def hs_eval(code):
     hs = find_hs()
     if not hs:
         return None, "Hammerspoon isn't installed (brew install --cask hammerspoon)"
-    r = sh(hs, "-c", code, timeout=timeout)
+    r = hs_run(hs, code)
     if r.returncode != 0 and not r.stdout.strip():
-        # not running yet? start it once and try again
+        if r.returncode == 124 or "timeout" in (r.stderr or "").lower():
+            # Hammerspoon got the request and is still at it: saying "failed" would have the caller do it twice
+            return None, f"jarvis:Hammerspoon is still busy with that (no answer after {HS_WAIT} s). Check what happened before you try again."
+        # not running yet? start it once, quietly, and try again
         if sh("pgrep", "-x", "Hammerspoon").returncode != 0 and not os.environ.get("JARVIS_HS"):
             sh("open", "-ga", "Hammerspoon")
             for _ in range(20):
                 time.sleep(0.5)
-                r = sh(hs, "-c", code, timeout=timeout)
+                r = hs_run(hs, code)
                 if r.returncode == 0 or r.stdout.strip():
                     break
         if r.returncode != 0 and not r.stdout.strip():
@@ -85,8 +111,8 @@ def call(verb, args):
     out, err = hs_eval(f"return require('jarvis.api').cli('{req}')")
     if err:
         return None, err
-    try:
-        d = json.loads(out.splitlines()[-1] if out else "")
+    try:   # the answer is one line of JSON; anything else Hammerspoon printed is not it
+        d = json.loads(next((ln for ln in reversed(out.splitlines()) if ln.startswith("{")), ""))
     except (ValueError, IndexError):
         return None, f"Jarvis isn't loaded in Hammerspoon ({out[:200] or 'no answer'}). Check ~/.hammerspoon/init.lua, then: jarvis doctor"
     if d.get("ok"):
@@ -130,6 +156,23 @@ def without_hammerspoon(verb, a):
     return False, None, None
 
 
+def ready():
+    """What the set-up window can't see from inside Hammerspoon: is Claude Code there and signed in, can Jarvis turn
+    speech into text, and which voice does it have."""
+    claude = shutil.which("claude")
+    state = "missing"
+    if claude:
+        r = sh(claude, "auth", "status", "--json", timeout=25)
+        signed_in = re.search(r'"loggedIn"\s*:\s*true', r.stdout or "") or os.environ.get("ANTHROPIC_API_KEY")
+        state = "ok" if signed_in else "signed-out"
+    share = HOME / ".local/share"
+    whisper = (shutil.which("whisper-cli") or shutil.which("whisper-cpp")) and any((share / "jarvis/whisper").glob("ggml-*.bin"))
+    stt = bool(shutil.which("superwhisper") or whisper or shutil.which("hear"))
+    kokoro = share / "kokoro"
+    voice = "kokoro" if (kokoro / "venv/bin/python").exists() and (kokoro / "kokoro-v1.0.onnx").exists() else "mac"
+    return {"claude": state, "stt": stt, "voice": voice}
+
+
 def show(res, raw):
     if res is None:
         return
@@ -149,6 +192,8 @@ def main(a):
     verb, args = a[0], a[1:]
     if verb == "help" and not args:
         print(__doc__); return 0
+    if verb == "ready":
+        show(ready(), raw); return 0
     if verb == "hs":
         out, err = hs_eval(" ".join(args))
         if err:

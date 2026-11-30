@@ -202,6 +202,21 @@ def log(kind, text):
     sh(str(BIN / "jarvis-log"), kind, text, timeout=10)
 
 
+def blocked(r, folder):
+    """macOS wouldn't let this run look in a protected folder (Documents, Desktop, Downloads ...). A routine that
+    silently does nothing is the worst outcome, so it goes on the Needs-you list: once a day, not at every run."""
+    ST.mkdir(parents=True, exist_ok=True)
+    mark = ST / f"{r['id']}.blocked"
+    if mark.exists() and time.time() - mark.stat().st_mtime < 86400:
+        return
+    mark.touch()
+    log("blocked", f"{r['id']}: macOS refused {folder}")
+    sh(str(BIN / "jarvis-needs"), "add", "--kind", "info", "--source", f"routine:{r['id']}",
+       "--title", f"macOS is keeping the routine \"{r.get('name', r['id'])}\" out of {folder}",
+       "--detail", "Open System Settings › Privacy & Security › Files and Folders and switch that folder on for the "
+                   "program listed there (Python, or bash). The routine then works by itself.")
+
+
 def new_files(r):
     """For a watched folder: what appeared since the last run (so one drop makes one job, about those files)."""
     ST.mkdir(parents=True, exist_ok=True)
@@ -213,8 +228,11 @@ def new_files(r):
     cur = set()
     for p in r.get("watch", []):
         d = Path(os.path.expanduser(p))
-        if d.is_dir():
-            cur |= {str(x) for x in d.iterdir() if not x.name.startswith(".") and not x.name.endswith((".crdownload", ".part", ".download", ".tmp"))}
+        try:
+            if d.is_dir():
+                cur |= {str(x) for x in d.iterdir() if not x.name.startswith(".") and not x.name.endswith((".crdownload", ".part", ".download", ".tmp"))}
+        except PermissionError:
+            blocked(r, p); sys.exit(0)
     f.write_text(json.dumps(sorted(cur)))
     if known is None:
         return []   # first look: everything already there is old news

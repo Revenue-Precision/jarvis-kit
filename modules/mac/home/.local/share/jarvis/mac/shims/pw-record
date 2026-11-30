@@ -7,4 +7,9 @@ while [ $# -gt 0 ]; do case $1 in
 [ -n "$out" ] || { echo "pw-record: no output file" >&2; exit 2; }
 command -v sox >/dev/null || { echo "pw-record: sox is missing (brew install sox)" >&2; exit 127; }
 if [ "$out" = - ]; then exec sox -q -d -r "$rate" -c "$ch" -b 16 -e signed-integer -t raw -
-else exec sox -q -d -r "$rate" -c "$ch" -b 16 "$out"; fi
+else
+  # Recording to a file: sox keeps running after the caller has gone, so it must not hold the caller's output open
+  # (an app waiting for that output to end would wait as long as the recording lasts).
+  log=$HOME/.local/state/voice-command; mkdir -p "$log" 2>/dev/null
+  exec sox -q -d -r "$rate" -c "$ch" -b 16 "$out" >/dev/null 2>>"$log/log.txt"
+fi

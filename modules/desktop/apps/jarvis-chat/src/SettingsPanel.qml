@@ -171,7 +171,7 @@ Popup {
             Text {
                 Layout.fillWidth: true
                 text: backend.kitInstalled ? qsTr("Installed: calendar, email and agents")
-                    : isMac ? qsTr("Not on this Mac (the kit is for Omarchy laptops). Jarvis works without it.")
+                    : isMac ? qsTr("Not on this Mac yet (optional: it adds calendar, email, agents and the voice keys). To add it, run ./install-mac.sh in the jarvis-kit folder.")
                     : qsTr("Not installed (optional: it adds calendar, email and agents)")
                 color: theme.foreground
                 font.pixelSize: 12
