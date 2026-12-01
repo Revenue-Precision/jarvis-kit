@@ -522,6 +522,202 @@ private slots:
         QTRY_VERIFY(readFile(log).contains("[Tidy the README; rm -rf ~]\n[--for]\n[claude]"));
     }
 
+    // ---- the agents view (jarvis-crew) ----
+
+    void crewListFollowsTheContract()
+    {
+        const QVariantMap crew = Kit::parseCrew(fixture("crew/list.json"));
+        QVERIFY(crew.value("ok").toBool());
+        const QVariantList agents = crew.value("agents").toList();
+        // An unsafe id and a second "eod" are dropped.
+        QCOMPARE(agents.size(), 6);
+        QStringList ids;
+        for (const auto &a : agents)
+            ids << a.toMap().value("id").toString();
+        QCOMPARE(ids, QStringList({"meetings-refresh", "afternoon", "eod", "self-report", "kit-update", "garden"}));
+
+        const QVariantMap eod = agents.at(2).toMap();
+        QCOMPARE(eod.value("unit").toString(), QString("jarvis-eod"));
+        QCOMPARE(eod.value("name").toString(), QString("End-of-day wrap"));
+        QCOMPARE(eod.value("group").toString(), QString("day"));
+        QCOMPARE(eod.value("state").toString(), QString("ok"));
+        QCOMPARE(eod.value("lastMs").toLongLong(), 1796112000000LL);
+        QCOMPARE(eod.value("nextMs").toLongLong(), 1796119200000LL);
+        QCOMPARE(eod.value("schedule").toString(), QString("Mon..Fri 18:00"));
+        QCOMPARE(eod.value("summary").toString(), QString("Quiet Friday, nothing ticked off."));
+        QCOMPARE(eod.value("sessionId").toString(), QString("0b7f3c1e-2d4a-4e59-9a61-3f0c8d2e7b15"));
+        QCOMPARE(eod.value("jobId").toString(), QString("1201-180000-123"));
+        QCOMPARE(eod.value("brief").toString(), QString("/opt/kit/briefs/eod/BRIEF.md"));
+        QCOMPARE(eod.value("questions").toInt(), 1);
+        QCOMPARE(eod.value("suggestions").toInt(), 2);
+
+        const QVariantMap report = agents.at(3).toMap();
+        QCOMPARE(report.value("state").toString(), QString("running"));
+        QVERIFY(report.value("running").toBool());
+        QCOMPARE(report.value("nextMs").toLongLong(), 0LL);  // null
+        const QVariantMap update = agents.at(4).toMap();
+        QCOMPARE(update.value("state").toString(), QString("off"));
+        QCOMPARE(update.value("lastMs").toLongLong(), 0LL);
+        // A block the groups don't have: Other.
+        QCOMPARE(agents.at(5).toMap().value("group").toString(), QString("other"));
+
+        const QVariantList groups = crew.value("groups").toList();
+        QStringList keys;
+        for (const auto &g : groups)
+            keys << g.toMap().value("key").toString();
+        QCOMPARE(keys, QStringList({"day", "reports", "system", "other"}));
+        QCOMPARE(groups.at(0).toMap().value("title").toString(), QString("Your day"));
+        QCOMPARE(groups.at(0).toMap().value("side").toInt(), 0);
+        QCOMPARE(groups.at(1).toMap().value("side").toInt(), 1);
+        // Other goes on the side with fewer agents (three on the left, two on the right).
+        QCOMPARE(groups.at(3).toMap().value("side").toInt(), 1);
+
+        QCOMPARE(crew.value("running").toInt(), 1);
+        QCOMPARE(crew.value("waiting").toInt(), 1);
+        QCOMPARE(crew.value("nextReviewMs").toLongLong(), 1796121300000LL);
+        QCOMPARE(crew.value("you").toString(), QString("Sam"));
+
+        QVERIFY(!Kit::parseCrew("not json").value("ok").toBool());
+        QVERIFY(!Kit::parseCrew("[]").value("ok").toBool());
+        QVERIFY(!Kit::parseCrew("{\"agents\": 3}").value("ok").toBool());
+        QVERIFY(Kit::parseCrew("{\"agents\": []}").value("ok").toBool());
+    }
+
+    void crewSuggestionsAndChatFollowTheContract()
+    {
+        const QVariantMap parsed = Kit::parseCrewSuggestions(fixture("crew/suggestions.json"));
+        QVERIFY(parsed.value("ok").toBool());
+        const QVariantList items = parsed.value("items").toList();
+        QCOMPARE(items.size(), 4);  // the id with a space is dropped
+        const QVariantMap question = items.at(0).toMap();
+        QCOMPARE(question.value("kind").toString(), QString("question"));
+        QCOMPARE(question.value("agent").toString(), QString("eod"));
+        QCOMPARE(question.value("answers").toStringList(), QStringList({"Yes, book it", "No"}));
+        const QVariantMap note = items.at(1).toMap();
+        QCOMPARE(note.value("from").toString(), QString("meetings-refresh"));
+        QCOMPARE(note.value("to").toString(), QString("eod"));
+        const QVariantMap odd = items.at(3).toMap();
+        QCOMPARE(odd.value("kind").toString(), QString("improve"));
+        QCOMPARE(odd.value("agent").toString(), QString("garden"));  // from "to" when "agent" is missing
+        QCOMPARE(parsed.value("settings").toMap().value("notesGoAhead").toBool(), true);
+        QCOMPARE(parsed.value("settings").toMap().value("improvementsGoAhead").toBool(), false);
+        QVERIFY(!Kit::parseCrewSuggestions("{}").value("ok").toBool());
+
+        const QVariantList chat = Kit::parseCrewChat(fixture("crew/chat-eod.json"));
+        QCOMPARE(chat.size(), 2);  // the blank one is dropped
+        QCOMPARE(chat.at(0).toMap().value("who").toString(), QString("you"));
+        QCOMPARE(chat.at(1).toMap().value("who").toString(), QString("agent"));
+        QCOMPARE(chat.at(1).toMap().value("atMs").toLongLong(), 1796112615000LL);
+
+        QVERIFY(Kit::isCrewId("meetings-refresh"));
+        QVERIFY(Kit::isCrewId("s-1201-q1"));
+        QVERIFY(!Kit::isCrewId("-rf"));
+        QVERIFY(!Kit::isCrewId("../x"));
+        QVERIFY(!Kit::isCrewId(""));
+    }
+
+    void agentsTabFallsBackWithoutJarvisCrew()
+    {
+        // The kit, but from before jarvis-crew: the Agents tab keeps its list.
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        Kit kit(paths);
+        QVERIFY(kit.available());
+        QVERIFY(!kit.hasCrew());
+        QSignalSpy problems(&kit, &Kit::problem);
+        kit.loadCrew();
+        QVERIFY(!kit.crewLoaded());
+        QVERIFY(kit.crew().isEmpty());
+        QVERIFY(!kit.crewAsk("eod", "hello"));
+        kit.crewTalk("eod");
+        QCOMPARE(problems.size(), 1);
+        QVERIFY(problems.first().first().toString().contains("jarvis-crew"));
+
+        // No kit at all: nothing either.
+        QTemporaryDir empty;
+        Kit none(kitPaths(empty));
+        QVERIFY(!none.hasCrew());
+
+        // Installed later (a kit update): the next load finds it.
+        script(paths.bin + "/jarvis-crew", "#!/bin/sh\n[ \"$1\" = list ] && echo '{\"agents\": [], \"groups\": []}'\nexit 0\n");
+        QVERIFY(kit.hasCrew());
+        kit.loadCrew();
+        QTRY_VERIFY(kit.crewLoaded());
+        QVERIFY(kit.crewError().isEmpty());
+    }
+
+    void crewRunsJarvisCrewWithFixedArguments()
+    {
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        const QString log = dir.filePath("crew.log");
+        const QString report = dir.filePath("result.md");
+        write(report, "# End-of-day wrap\n\nQuiet Friday.\n");
+        write(dir.filePath("list.json"), fixture("crew/list.json").replace("REPORT_PATH", report.toUtf8()));
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        script(paths.bin + "/jarvis-crew", QString(
+            "#!/bin/sh\nline=; for a in \"$@\"; do line=\"$line[$a]\"; done\necho \"$line\" >> '%1'\ncase \"$1\" in\n"
+            "list) cat '%2';;\nsuggestions) cat '%3';;\nchat) cat '%4';;\n"
+            "ask) echo 'Little was ticked off, so the wrap was short.';;\n"
+            "talk) echo \"Opened a terminal for $2.\";;\n"
+            "run) echo \"$2 is already running.\" >&2; exit 1;;\n"
+            "*) echo ok;;\nesac\n")
+            .arg(log, dir.filePath("list.json"), QString(FIXTURES "/crew/suggestions.json"), QString(FIXTURES "/crew/chat-eod.json")));
+        Kit kit(paths);
+        QVERIFY(kit.hasCrew());
+        kit.loadCrew();
+        QTRY_COMPARE(kit.crew().value("agents").toList().size(), 6);
+        QTRY_COMPARE(kit.crewSuggestions().size(), 4);
+        QVERIFY(kit.crewSettings().value("notesGoAhead").toBool());
+        QCOMPARE(kit.crewReport("eod"), QString("# End-of-day wrap\n\nQuiet Friday.\n"));
+        QVERIFY(kit.crewReport("garden").isEmpty());
+        QVERIFY(readFile(log).contains("[list][--json]"));
+        QVERIFY(readFile(log).contains("[suggestions][--json]"));
+
+        // Ask: shown at once, the reply follows, then the conversation as kept.
+        QVERIFY(kit.crewAsk("eod", "-why so short; rm -rf ~"));
+        QVERIFY(kit.crewAsking().contains("eod"));
+        QCOMPARE(kit.crewChats().value("eod").toList().size(), 1);
+        QVERIFY(!kit.crewAsk("eod", "again"));  // one at a time
+        QTRY_VERIFY(kit.crewAsking().isEmpty());
+        QTRY_COMPARE(kit.crewChats().value("eod").toList().first().toMap().value("text").toString(),
+                     QString("Why was Friday's wrap so short?"));
+        // One argument, as typed (a leading dash can't read as an option); no shell.
+        QVERIFY(readFile(log).contains("[ask][eod][ -why so short; rm -rf ~]"));
+        QVERIFY(readFile(log).contains("[chat][eod][--json]"));
+
+        QSignalSpy done(&kit, &Kit::done);
+        QSignalSpy problems(&kit, &Kit::problem);
+        kit.crewTalk("eod");
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(done.first().first().toString(), QString("Opened a terminal for eod."));
+        kit.crewRun("eod");
+        QTRY_COMPARE(problems.size(), 1);
+        QCOMPARE(problems.first().first().toString(), QString("eod is already running."));
+
+        kit.crewTalk("../x");
+        kit.crewApply("s-1201-i1");
+        QVERIFY(kit.crewPending().contains("s-1201-i1"));
+        kit.crewAnswer("s-1201-q1", "Yes, book it");
+        kit.crewSkip("s-1201-n1");
+        kit.crewSetting("improvements", true);
+        QVERIFY(kit.crewSettings().value("improvementsGoAhead").toBool());  // shown at once
+        kit.crewSetting("everything", true);
+        kit.crewCouncil("eod");
+        QVERIFY(kit.councilRunning());
+        QTRY_VERIFY(!kit.councilRunning());
+        QTRY_VERIFY(kit.crewPending().isEmpty());
+        const QByteArray calls = readFile(log);
+        QVERIFY(calls.contains("[apply][s-1201-i1]"));
+        QVERIFY(calls.contains("[answer][s-1201-q1][Yes, book it]"));
+        QVERIFY(calls.contains("[skip][s-1201-n1]"));
+        QVERIFY(calls.contains("[settings][improvements][on]"));
+        QVERIFY(calls.contains("[council][eod]"));
+        QVERIFY(!calls.contains("../x"));
+        QVERIFY(!calls.contains("everything"));
+    }
+
     void slashCommandsAndSkillsAreListed()
     {
         QTemporaryDir dir;

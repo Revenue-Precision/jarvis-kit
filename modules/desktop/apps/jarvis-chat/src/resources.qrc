@@ -19,6 +19,17 @@
         <file alias="Toast.qml">Toast.qml</file>
         <file alias="WelcomePane.qml">WelcomePane.qml</file>
         <file alias="AgentsView.qml">AgentsView.qml</file>
+        <file alias="AgentsList.qml">AgentsList.qml</file>
+        <file alias="CrewBadge.qml">CrewBadge.qml</file>
+        <file alias="CrewButton.qml">CrewButton.qml</file>
+        <file alias="CrewCard.qml">CrewCard.qml</file>
+        <file alias="CrewDot.qml">CrewDot.qml</file>
+        <file alias="CrewIconButton.qml">CrewIconButton.qml</file>
+        <file alias="CrewMap.qml">CrewMap.qml</file>
+        <file alias="CrewPanel.qml">CrewPanel.qml</file>
+        <file alias="CrewSuggestion.qml">CrewSuggestion.qml</file>
+        <file alias="CrewSuggestions.qml">CrewSuggestions.qml</file>
+        <file alias="CrewToggle.qml">CrewToggle.qml</file>
         <file alias="Card.qml">Card.qml</file>
         <file alias="CommandsView.qml">CommandsView.qml</file>
         <file alias="ControlsView.qml">ControlsView.qml</file>

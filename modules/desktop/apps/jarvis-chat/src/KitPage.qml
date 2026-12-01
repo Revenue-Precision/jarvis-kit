@@ -10,6 +10,8 @@ Item {
     property string subtitle
     property bool loading: false
     property bool canRefresh: false
+    // Off when the page sits under a header of its own (the Agents tab's List).
+    property bool showHeader: true
     signal refreshRequested()
     default property alias content: column.data
 
@@ -20,6 +22,7 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 56
+            visible: page.showHeader
             color: theme.background
             RowLayout {
                 anchors.fill: parent

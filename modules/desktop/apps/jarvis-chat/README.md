@@ -29,7 +29,7 @@ the panel always agree:
 |---|---|---|
 | Today | Status (listening, focus, speaking, jobs running), Focus 25/60 min, End focus, Where was I?, Look at the screen, the morning brief or day wrap (read aloud) | `jarvis-ctl status`, `jarvis-focus`, `jarvis-whereami`, `jarvis-look`, the briefs folder, `jarvis-brief say` |
 | Work | PRs to review (click opens them), backlog items with **Start** | `jarvis-backlog prs --json`, `list --json [--sync]`, `start <id>` |
-| Agents | Every agent session with **Open** (its terminal), the main Jarvis terminal, background jobs with their reports | `~/.config/jarvis/agents.json`, `jarvis-agent open`, `jarvis-session`, `~/.local/share/jarvis/jobs/` |
+| Agents | Your scheduled agents at a glance (Map, Cards), each with its panel: last and next run, a quick chat, its report and questions, **Talk to agent**, **Resume last run**, **Run now**; the council's suggestions. **List**: every agent session with **Open** (its terminal), the main Jarvis terminal, background jobs with their reports | `jarvis-crew` (below); `~/.config/jarvis/agents.json`, `jarvis-agent open`, `jarvis-session`, `~/.local/share/jarvis/jobs/` |
 | Night | The night list, add to it, the latest night report | `jtask json`, `jtask add … --for claude`, `~/.local/share/jarvis/night/` |
 | Usage | Asks, tokens, API-equivalent cost, Jarvis did, Used for, Tips (New tips), By feature; today / 7 days / all time | `jarvis-stats --json`, `jarvis-insights --json` |
 | Commands | Your slash commands and skills, and things to ask, as one-click prompts | `~/.claude/commands`, `~/.claude/skills`, the working folder's `.claude` |
@@ -38,6 +38,36 @@ the panel always agree:
 | Guide | How to use Jarvis (EN/PT): the views, things to ask (one click into the message box), agents and the terminal, connections, voice, privacy, shortcuts | the kit's START-HERE and FIRST-10-MINUTES |
 
 Without the kit (a Mac, or Omarchy without it) the rail has only Chat, Commands, Connections and Guide.
+
+### The agents view
+
+The Agents tab opens on your scheduled Jarvis agents, the view that started as Crew. **Map** puts them in bracketed
+blocks around the Jarvis core (Your day, Reports, System, Other: which agent goes where is yours to set in
+`~/.config/jarvis/crew.json`); a coloured line from the core to a block shows what is waiting there: cyan for an
+improvement, purple for a note one agent passes to another, amber for a question for you, white for a message of yours
+waiting for its reply. **Cards** shows the same agents in a grid. Each card has a status dot (running, done, failed),
+when it ran and runs next, a line of what it did, how many questions wait, and a chat and a terminal button. **List**
+is the tab as it was before: agent sessions and background jobs.
+
+Click an agent for its panel: last ran and next run, **Ask or tell** (a quick chat: a short reply in seconds, small
+changes made on the spot), the conversation or the last report, its questions with their answers as buttons, its
+schedule, and **Talk to agent** (a terminal with a new Claude session that knows the agent's schedule, script, brief
+and last report), **Chat**, **Resume last run** (the exact Claude session of its last run), **Suggest**, **Run now**
+and **Full report**. **Suggestions** in the header lists what the council (a read-only Claude review of every agent)
+suggests: **Approve** starts a background Jarvis job that makes the smallest change, **Skip** keeps it from coming back
+for 30 days, and two switches let notes or improvements go ahead without asking. Questions always wait for you. **Get
+suggestions** runs the council now; it takes a few minutes and the core turns amber while it works.
+
+Keys, while the tab has the keyboard and you aren't typing: arrows pick an agent, Space or Enter opens it, U asks it
+something, T talks to it in a terminal, L resumes its last run, O opens the full report, S gets suggestions (for the
+open agent, or all), A approves and X skips the top suggestion, M switches Map and Cards, R refreshes, Esc closes, ?
+shows the keys. The tab refreshes every 30 seconds while it's open, and after everything you do.
+
+Everything comes from `jarvis-crew`, with fixed argument lists: `list --json`, `suggestions --json`, `chat <id>
+--json`, and `ask`, `talk`, `resume`, `open`, `run`, `council`, `apply`, `skip`, `answer` and `settings` for the
+buttons. Without it (no kit, or a kit from before it) the tab is the List, with a line saying the agents view needs
+the kit's `jarvis-crew`. The map and cards keep Crew's dark HUD look in a light window too: they are a panel of their
+own inside the tab and read the same against either.
 
 Connections signs in with each tool's own browser flow: GitHub shows its one-time code in the window and opens
 github.com/login/device; Vercel's sign-in opens on its own; Gmail, Calendar, Vercel and Supabase connectors open

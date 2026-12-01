@@ -54,7 +54,15 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
     // "?" only reaches this when the message box doesn't have focus (it types
     // a question mark there); F1 and Ctrl+/ work everywhere.
-    Shortcut { sequences: ["?", "F1", "Ctrl+/"]; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
+    // On the Agents tab's map and cards, "?" shows that view's keys instead.
+    Shortcut {
+        sequence: "?"; context: Qt.ApplicationShortcut
+        onActivated: {
+            if (win.view === "agents" && viewLoader.item && viewLoader.item.toggleKeys && viewLoader.item.toggleKeys()) return
+            win.helpVisible = !win.helpVisible
+        }
+    }
+    Shortcut { sequences: ["F1", "Ctrl+/"]; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
     Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: !backend.busy; onActivated: win.startNewChat() }
     Shortcut {
         sequence: "Ctrl+K"; context: Qt.ApplicationShortcut
@@ -73,6 +81,7 @@ ApplicationWindow {
             if (win.helpVisible) win.helpVisible = false
             else if (reader.opened) reader.close()
             else if (settings.opened) settings.close()
+            else if (win.view === "agents" && viewLoader.item && viewLoader.item.closeTop && viewLoader.item.closeTop()) {}
             else if (win.view !== "chat") win.showView("chat")
             else if (backend.busy) backend.stop()
             else if (sidebar.searching || win.sidebarPeek) { sidebar.clearSearch(); win.sidebarPeek = false; win.focusComposer() }
@@ -88,6 +97,7 @@ ApplicationWindow {
     Connections {
         target: kit
         function onProblem(message) { toast.show(message) }
+        function onDone(message) { toast.show(message, true) }
     }
     Connections {
         target: connections
@@ -137,6 +147,7 @@ ApplicationWindow {
             }
 
             Loader {
+                id: viewLoader
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: win.view !== "chat"
@@ -234,7 +245,16 @@ ApplicationWindow {
 
     Component { id: todayView; TodayView {} }
     Component { id: workView; WorkView {} }
-    Component { id: agentsView; AgentsView { onReadRequested: (title, markdown) => reader.show(title, markdown) } }
+    // The Agents tab remembers Map, Cards or List while the window is open.
+    property string agentsMode: "map"
+    Component {
+        id: agentsView
+        AgentsView {
+            mode: win.agentsMode
+            onModeChanged: win.agentsMode = mode
+            onReadRequested: (title, markdown) => reader.show(title, markdown)
+        }
+    }
     Component { id: nightView; NightView { onReadRequested: (title, markdown) => reader.show(title, markdown) } }
     Component { id: usageView; UsageView {} }
     Component { id: commandsView; CommandsView { onPromptChosen: (text) => win.usePrompt(text) } }

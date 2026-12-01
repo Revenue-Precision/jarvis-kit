@@ -14,7 +14,8 @@ Rectangle {
         { id: "today", icon: "sun", label: qsTr("Today"), tip: qsTr("Status, focus and the morning brief"), show: kit.available },
         { id: "work", icon: "git", label: qsTr("Work"), tip: qsTr("PRs to review and the backlog"), show: kit.hasWork,
           badge: kit.prs.length },
-        { id: "agents", icon: "bot", label: qsTr("Agents"), tip: qsTr("Agent sessions and background jobs"), show: kit.available,
+        { id: "agents", icon: "bot", label: qsTr("Agents"), tip: kit.hasCrew ? qsTr("Your scheduled agents, their reports and questions, sessions and jobs")
+                                                                         : qsTr("Agent sessions and background jobs"), show: kit.available,
           badge: kit.status.agents || 0 },
         { id: "night", icon: "moon", label: qsTr("Night"), tip: qsTr("The night list: work for Jarvis overnight"), show: kit.hasNight },
         { id: "usage", icon: "chart", label: qsTr("Usage"), tip: qsTr("What Jarvis was used for, and tips"), show: kit.available },
