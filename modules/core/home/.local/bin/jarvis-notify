@@ -51,10 +51,14 @@ file) to_files ;;
 dryrun) to_files; echo "[notify:dry-run] $LEVEL $TITLE: $MSG${FILE:+ (report: $FILE)}" >&2 ;;
 desktop)
   urg=(); case $LEVEL in error|decision) urg=(-u critical) ;; esac
+  # What runs from here (on a click, too) runs from / with the report's full path: the folder this was called from
+  # can be a job's own folder, where the job may write, and Python run with -c looks for its modules in the current folder.
+  [ -n "$FILE" ] && FILE=$(readlink -f "$FILE" 2>/dev/null || echo "$FILE")
+  cd / || exit 1
   if [ -n "$FILE" ] && [ "$ACTION" = reader ]; then
     systemd-run --user --quiet --collect ~/.local/bin/jarvis-brief notify-file "$FILE" "$TITLE" "$MSG"
   elif [ -n "$FILE" ]; then
-    ( a=$(notify-send -a Jarvis -t "${TIMEOUT:-60000}" "${urg[@]}" -A open="Open report" "$TITLE" "$MSG") && [ "$a" = open ] && omarchy launch editor "$FILE" ) >/dev/null 2>&1 &
+    ( cd / || exit 1; a=$(notify-send -a Jarvis -t "${TIMEOUT:-60000}" "${urg[@]}" -A open="Open report" "$TITLE" "$MSG") && [ "$a" = open ] && omarchy launch editor "$FILE" ) >/dev/null 2>&1 &
   else
     notify-send -a Jarvis ${TIMEOUT:+-t "$TIMEOUT"} "${urg[@]}" "$TITLE" "$MSG"
   fi

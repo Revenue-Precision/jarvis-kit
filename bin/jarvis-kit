@@ -251,7 +251,7 @@ doctor)
       clash=""
       while IFS= read -r k; do
         [ -n "$k" ] || continue
-        mm=$(python3 -c 'import sys,importlib.util as u;s=u.spec_from_file_location("k",sys.argv[1]);m=u.module_from_spec(s);s.loader.exec_module(m);print("%d %s"%m.key_of(sys.argv[2]))' "$KIT_SRC/lib/kitlib.py" "$k")
+        mm=$(python3 -I -B -c 'import sys,importlib.util as u;s=u.spec_from_file_location("k",sys.argv[1]);m=u.module_from_spec(s);s.loader.exec_module(m);print("%d %s"%m.key_of(sys.argv[2]))' "$KIT_SRC/lib/kitlib.py" "$k")
         grep -qxF "$mm" <<<"$dup" && clash="$clash, $k"
       done <<<"$jk"
       [ -z "$clash" ] && ok "no Jarvis key is bound twice" || say_ "  ${c_yel}!${c_off} bound twice (both actions fire):${clash#,}"

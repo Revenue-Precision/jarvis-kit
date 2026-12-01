@@ -84,7 +84,7 @@ chat_open_older() {
 real_home() {
   local h=""
   h=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6) || true
-  [ -n "$h" ] || h=$(python3 -c 'import os,pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null) || true
+  [ -n "$h" ] || h=$(python3 -I -c 'import os,pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null) || true
   printf '%s' "${h:-$HOME}"
 }
 # On a Mac, the one marked line that lets a Terminal find Jarvis's commands (~/.local/bin) and the stand-ins for the
@@ -161,10 +161,11 @@ pkg_cmd() {   # how to install a package on this machine
 
 # have_dep NAME — is one of a module's DEPS / OPTDEPS here? A command, by name; pyyaml is the Python library (what
 # jarvis-parity-daily imports), asked of the python3 the kit's Python scripts run with (jrun-py: JARVIS_PYTHON, else
-# the first python3 on the kit's PATH, Homebrew's on a Mac)
+# the first python3 on the kit's PATH, Homebrew's on a Mac). Asked from / : Python run with -c looks in the current folder
+# first, and a yaml.py there would answer (and run). Not -I: that would also hide a PyYAML installed with pip --user.
 have_dep() {
   case $1 in
-    pyyaml) "${JARVIS_PYTHON:-python3}" -c 'import yaml' ;;
+    pyyaml) (cd / && "${JARVIS_PYTHON:-python3}" -c 'import yaml') ;;
     *) command -v "$1" ;;
   esac >/dev/null 2>&1
 }

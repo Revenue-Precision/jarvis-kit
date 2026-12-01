@@ -33,11 +33,11 @@ notify() {   # message [timeout-ms]
 
 transcribe_superwhisper() {   # the same contract as on Omarchy: transcribe → session id, then read until it matches
   local sid text
-  sid=$(superwhisper transcribe "$WAV" 2>>"$LOG" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("session_id",""))' 2>/dev/null)
+  sid=$(superwhisper transcribe "$WAV" 2>>"$LOG" | python3 -I -c 'import json,sys;print(json.load(sys.stdin).get("session_id",""))' 2>/dev/null)
   [[ -z "$sid" ]] && return 1
   for _ in $(seq 80); do
     sleep 0.25
-    text=$(superwhisper read 2>/dev/null | SID="$sid" python3 -c '
+    text=$(superwhisper read 2>/dev/null | SID="$sid" python3 -I -c '
 import json,os,sys
 try: d=json.load(sys.stdin)
 except Exception: sys.exit(1)

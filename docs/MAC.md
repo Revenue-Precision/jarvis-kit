@@ -363,7 +363,8 @@ Agents that run on a schedule (launchd on a Mac, made from their unit files) are
 Jarvis menu › Agents › Show All Agents…, `jarvis agents`, or "show me my agents". Map, Cards or List, in the
 **Plain** look (the app's own colours, light or dark) or the **HUD** look (dark, cyan, monospace): the switch is in the
 tab, or say "agents theme HUD". Plain is the look everyone starts with, and nothing switches you to HUD by itself (not
-an update, not `jarvis-import`); once you pick HUD, it stays. Click an agent for its last report, its questions, a chat with it, Run Now,
+an update, not `jarvis-import`; if the in-between version of the Agents tab had already switched you to HUD, you are
+put back on Plain once); once you pick HUD, it stays. Click an agent for its last report, its questions, a chat with it, Run Now,
 Talk to Agent and Switch Off.
 
 - **Switched off:** an agent that is installed but not running on its schedule here (one you brought from Omarchy,
@@ -385,7 +386,11 @@ Talk to Agent and Switch Off.
   background job that runs no code and can't send changes only that agent's own brief (and its own script, for an
   improvement you approve yourself, when nothing else runs that script); skip it and it isn't suggested again for
   30 days. Anything that would send or message anyone, spend, delete, or names an address, a phone number or a web
-  address becomes a question for you, and only Yes, Go Ahead (or the answer you pick) lets it happen. On weekdays at
+  address becomes a question for you, and only Yes, Go Ahead (or the answer you pick) lets it happen. Connector tools
+  (Gmail, Calendar and any other) count by what they do: one that sends, replies, posts, pays, deletes or publishes is
+  a question too. A change to a brief is checked again once it is made, and undone (you are asked instead) when the
+  brief now asks for something risky. These jobs and the quick chat don't take on your own allow rules from Claude
+  Code's settings and get no connector tools. On weekdays at
   12:15 by itself: `systemctl --user enable --now jarvis-agents-review.timer`.
 - **Chat replies never start anything on their own:** asking an agent something gets an answer. On its own a reply
   may change only that agent's brief; a job or a bigger change it proposes waits for your Yes, and so does a note for
@@ -476,8 +481,8 @@ tail -50 ~/.local/state/voice-command/log.txt     # what the voice heard and did
   file your shell reads. `jarvis doctor` says which file (run it as `~/.local/bin/jarvis doctor`); running
   `./install.sh` again from `~/Work/jarvis-kit` adds the line to `~/.zprofile` and to bash's login file. Then open a new
   Terminal window.
-- **The parity check fails with "needs python3-yaml (PyYAML)".** Run `brew install pyyaml` (`jarvis doctor` asks for
-  it once the check is set up).
+- **The parity check fails with "needs PyYAML to read features.yml".** Run `brew install pyyaml` (`jarvis doctor`
+  asks for it once the check is set up). With nothing set up (no `~/.config/jarvis/parity.json`) it needs nothing.
 
 The Hammerspoon console (Hammerspoon's menu bar icon › Console) shows errors as they happen. Paste any of it into a Jarvis chat
 and ask it to fix it: it can edit its own Lua and scripts, and the kit's rules have it push the fix back.

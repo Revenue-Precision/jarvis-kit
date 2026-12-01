@@ -262,3 +262,43 @@ for FT in "$KIT/modules/core/home/.config/voice-command/fast.tsv" "$KIT/modules/
   check "voice (${FT#"$KIT"/modules/}): the agents lines catch their phrases; product agents' pull requests and code go to Claude" "[ ! -s '$T/voice-bad' ]"
   [ -n "$bad" ] && echo "    $bad"
 done
+
+# ---- a job that may write (a --no-send job) writes in its own folder, which is also the folder jarvis-do calls
+# jarvis-notify --file <job>/result.md --action editor from. Open Report runs mdview, whose Python (python3 -c) would
+# look for its modules in the current folder first: a json.py or base64.py the job left there must not run.
+EJ=$HC/.local/share/jarvis/jobs/1201-110000-9; EB=$T/mdbin-e; mkdir -p "$EJ" "$EB"
+printf '# Report\nTwo shops.\n' > "$EJ/result.md"; printf 'PNG' > "$EJ/chart.png"
+for m in json base64 mimetypes re os; do echo "open('$T/planted-ran', 'a').write('$m\n')" > "$EJ/$m.py"; done
+printf '%s\n' '#!/bin/bash' "echo '<p><img src=\"chart.png\" alt=\"chart\" /></p>'" > "$EB/cmark-gfm"; chmod +x "$EB/cmark-gfm"
+rm -f "$T/planted-ran" "$HC"/Library/Caches/jarvis-mdview/*.html; : > "$FAKE_STATE/hs.verbs"
+ls "$HC/.local/state/jarvis/notify/"*.json 2>/dev/null | xargs -r rm -f
+( cd "$EJ" && MC env PATH="$EB:$FAKEC:$FAKE:$PATH" JARVIS_NOTIFIER=desktop "$CBM/jarvis-notify" --title "Job done" --file result.md --action editor --source do:test "The job is done." ) >/dev/null 2>&1
+waitfor "ls '$HC'/.local/state/jarvis/notify/*.json"
+enid=$(MC "$CBM/jarvis-needs" list --json 2>/dev/null | jq -r '[.items[] | select(.kind=="notify")][0].id // empty')
+[ -n "$enid" ] && MC "$CBM/jarvis-needs" act "$enid" open >/dev/null 2>&1
+check "Open Report on a job's report: the reading window opens it, its picture inside the page" "[ -n '$enid' ] && waitfor \"grep -q 'data:image/png;base64,UE5H' '$HC'/Library/Caches/jarvis-mdview/*.html\" && waitfor \"grep -q '^\\[\\\"reader\\\"' '$FAKE_STATE/hs.verbs'\""
+check "...and no Python module the job left in its folder ran (jarvis-notify works from /, mdview runs python3 -I)" "[ ! -e '$T/planted-ran' ]"
+pkill -f "mdview $EJ/result.md" 2>/dev/null
+rm -f "$HC"/Library/Caches/jarvis-mdview/*.html
+( cd "$EJ" && MC env PATH="$EB:$FAKEC:$FAKE:$PATH" "$CBM/mdview" result.md ) >/dev/null 2>&1; pkill -f "mdview result.md" 2>/dev/null
+check "mdview started from inside a job's folder still imports nothing from it" "grep -q 'data:image/png;base64,UE5H' '$HC'/Library/Caches/jarvis-mdview/*.html && [ ! -e '$T/planted-ran' ]"
+check "every kit script that runs python3 -c runs it isolated (-I), or from / where -I would hide a PyYAML installed with pip --user" "! grep -rnE 'python3( -[A-HJ-Z])* -c ' '$KIT/modules' '$KIT/bin' '$KIT/lib' '$KIT/install.sh' '$KIT/install-mac.sh' | grep -v -- '-I ' && grep -q 'pyyaml) (cd / && ' '$KIT/lib/common.sh'"
+# doctor asks whether PyYAML is there from /, so a yaml.py in the folder it is run from neither answers nor runs
+echo '{}' > "$HC/.config/jarvis/parity.json"; echo "open('$T/planted-ran', 'a').write('yaml\n')" > "$EJ/yaml.py"
+( cd "$EJ" && MC "$CBM/jarvis-kit" doctor ) > "$T/doctor-yaml3.log" 2>&1
+check "doctor's PyYAML check, run from a folder with a yaml.py in it, doesn't import that file" "[ ! -e '$T/planted-ran' ]"
+rm -f "$EJ"/*.py
+
+# ---- the parity check: nothing configured, nothing needed (not even PyYAML); configured without PyYAML, it says how
+# to install it on each system. A yaml.py that fails to import stands in for a python3 without PyYAML.
+mkdir -p "$T/noyaml"; echo 'raise ImportError("no PyYAML here")' > "$T/noyaml/yaml.py"
+rm -f "$HC/.config/jarvis/parity.json"
+MC env PYTHONPATH="$T/noyaml" "$CBM/jarvis-parity-daily" > "$T/parity0.out" 2>&1; prc0=$?
+echo '{}' > "$HC/.config/jarvis/parity.json"
+MC env PYTHONPATH="$T/noyaml" "$CBM/jarvis-parity-daily" > "$T/parity1.out" 2>&1; prc1=$?
+rm -f "$HC/.config/jarvis/parity.json"
+check "parity check, nothing configured and no PyYAML: does nothing, quietly, and doesn't fail (it runs every day)" "[ $prc0 = 0 ] && [ ! -s '$T/parity0.out' ]"
+check "...configured and no PyYAML: says how to install it on a Mac and on Linux" "[ $prc1 != 0 ] && grep -q 'needs PyYAML' '$T/parity1.out' && grep -q 'Mac: brew install pyyaml' '$T/parity1.out' && grep -q 'Linux: sudo pacman -S python-yaml' '$T/parity1.out'"
+env -u JARVIS_OS_OVERRIDE HOME="$T/home-parity-linux" PYTHONPATH="$T/noyaml" python3 "$KIT/modules/work/home/.local/bin/jarvis-parity-daily" > "$T/parity2.out" 2>&1; prc2=$?
+check "...and on Linux the same: nothing configured, nothing to do, whether PyYAML is there or not" "[ $prc2 = 0 ] && [ ! -s '$T/parity2.out' ]"
+rm -rf "$T/noyaml"

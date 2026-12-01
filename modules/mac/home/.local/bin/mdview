@@ -12,7 +12,7 @@ render() {
     body="$(cmark-gfm --unsafe -e table -e strikethrough -e autolink -e tasklist "$f" | sed -E 's#<li><input type="checkbox"#<li class="task"><input type="checkbox"#g')"
     # The page is written to a cache folder, so a picture named by a path beside the Markdown file would not be found
     # there: put each one inside the page. A link to another file of the kit can't open in this window: keep its words.
-    body="$(printf '%s' "$body" | python3 -c '
+    body="$(printf '%s' "$body" | python3 -I -c '
 import base64, mimetypes, os, re, sys
 d = sys.argv[1]
 def img(m):
