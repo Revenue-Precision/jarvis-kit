@@ -734,6 +734,8 @@ void Kit::agentTalk(const QString &id) { if (isAgentId(id)) agentsAction({"talk"
 void Kit::agentResume(const QString &id) { if (isAgentId(id)) agentsAction({"resume", id}); }
 void Kit::agentOpen(const QString &id) { if (isAgentId(id)) agentsAction({"open", id}); }
 void Kit::agentRun(const QString &id) { if (isAgentId(id)) agentsAction({"run", id}, 60000); }
+void Kit::agentEnable(const QString &id) { if (isAgentId(id)) agentsAction({"enable", id}, 60000); }
+void Kit::agentDisable(const QString &id) { if (isAgentId(id)) agentsAction({"disable", id}, 60000); }
 void Kit::suggestionApply(const QString &suggestion) { if (isAgentId(suggestion)) agentsAction({"apply", suggestion}, 60000); }
 void Kit::suggestionSkip(const QString &suggestion) { if (isAgentId(suggestion)) agentsAction({"skip", suggestion}); }
 

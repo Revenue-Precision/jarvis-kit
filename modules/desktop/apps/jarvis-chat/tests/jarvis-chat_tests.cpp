@@ -752,6 +752,48 @@ private slots:
         QVERIFY(!calls.contains("council"));
     }
 
+    void agentsSwitchOnAndOffWithFixedArguments()
+    {
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        const QString log = dir.filePath("agents.log");
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        script(paths.bin + "/jarvis-agents", QString(
+            "#!/bin/sh\nline=; for a in \"$@\"; do line=\"$line[$a]\"; done\necho \"$line\" >> '%1'\ncase \"$1\" in\n"
+            "list) echo '{\"agents\": []}';;\nsuggestions) echo '{\"items\": []}';;\n"
+            "enable) echo 'Switched on End-of-day wrap: next run today at 18:00.';;\n"
+            "disable) echo \"Couldn't switch Night shift off: systemctl said Access denied\" >&2; exit 1;;\n"
+            "*) echo ok;;\nesac\n").arg(log));
+        Kit kit(paths);
+        QSignalSpy done(&kit, &Kit::done);
+        QSignalSpy problems(&kit, &Kit::problem);
+
+        // Switch On: exactly `enable <id>`, jarvis-agents' line as the toast, then the view again.
+        kit.agentEnable("eod");
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(done.first().first().toString(), QString("Switched on End-of-day wrap: next run today at 18:00."));
+        QVERIFY(readFile(log).startsWith("[enable][eod]\n"));
+        QTRY_COMPARE(readFile(log).count("[list][--json]"), 1);
+        QTRY_COMPARE(readFile(log).count("[suggestions][--json]"), 1);
+
+        // Switch Off refused: its plain reason, and the view is read again all the same.
+        const int lists = readFile(log).count("[list][--json]");
+        kit.agentDisable("night");
+        QTRY_COMPARE(problems.size(), 1);
+        QCOMPARE(problems.first().first().toString(), QString("Couldn't switch Night shift off: systemctl said Access denied"));
+        QTRY_COMPARE(readFile(log).count("[list][--json]"), lists + 1);
+        QVERIFY(readFile(log).contains("[disable][night]"));
+
+        // Anything that isn't an agent's id runs nothing.
+        kit.agentEnable("--now");
+        kit.agentDisable("../eod");
+        kit.agentEnable("");
+        QTest::qWait(300);
+        QVERIFY(!readFile(log).contains("--now"));
+        QVERIFY(!readFile(log).contains("../eod"));
+        QCOMPARE(readFile(log).count("[enable]"), 1);
+    }
+
     void agentsThemeSwitchesAtOnceAndIsKept()
     {
         QTemporaryDir dir;

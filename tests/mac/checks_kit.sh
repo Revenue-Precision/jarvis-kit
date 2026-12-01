@@ -6,7 +6,8 @@
 # An "old" kit that still ships the files and a "new" one without them are both made from this kit, so the checks hold
 # whichever of the two this kit is.
 KO=$T/kit-old; KN=$T/kit-new; mkdir -p "$KO" "$KN"
-for d in "$KO" "$KN"; do (cd "$KIT" && tar --exclude=.git --exclude='*/build' -cf - .) | tar -C "$d" -xf -; done
+# (not bytecode, and not ./.claude, where Claude Code keeps worktrees: a whole other copy of the kit)
+for d in "$KO" "$KN"; do (cd "$KIT" && tar --exclude=.git --exclude='*/build' --exclude=__pycache__ --exclude=./.claude -cf - .) | tar -C "$d" -xf -; done
 KB=modules/core/home/.local/bin; KU=modules/core/home/.config/systemd/user
 if [ ! -f "$KO/$KB/jarvis-crew" ]; then   # the old kit: the command and its two units as they were
   printf '#!/usr/bin/env python3\nprint("your scheduled agents")\n' > "$KO/$KB/jarvis-crew"; chmod +x "$KO/$KB/jarvis-crew"
@@ -58,6 +59,9 @@ env HOME="$HL" PATH="$FS:$PATH" "$KO/install.sh" --yes --no-setup-voice --name S
 env HOME="$HL" PATH="$FS:$PATH" JARVIS_KIT_KEEP="$T/kit-keep" JARVIS_KIT_UNITS_TEST=1 "$KN/install.sh" "${UPD[@]}" > "$T/install-kitl-new.log" 2>&1
 check "Linux: the switched-on timer is switched off before its file goes, then the agents review switched on" "[ ! -e '$HL/.local/bin/jarvis-crew' ] && [ ! -e '$HL/.config/systemd/user/jarvis-crew-council.timer' ] && grep -n '' '$FAKE_STATE/kit-systemctl.log' | awk -F: '/disable --now jarvis-crew-council.timer/{d=\$1} /daemon-reload/{if(d)r=\$1} /enable --now jarvis-agents-review.timer/{e=\$1} END{exit !(d && r>d && e>r)}'"
 HL2=$T/home-kit-linux2; mkdir -p "$HL2"; rm -f "$FAKE_STATE/kit-systemctl.log"
+# bytecode a script left in the kit, and Claude Code's own folder (worktrees) in the clone: never installed
+mkdir -p "$KN/$KB/__pycache__" "$KN/.claude/worktrees/x"; touch "$KN/$KB/__pycache__/jarvis-agents.cpython-312.pyc" "$KN/$KB/stray.pyc" "$KN/.claude/worktrees/x/install.sh"
 env HOME="$HL2" PATH="$FS:$PATH" "$KN/install.sh" --yes --no-setup-voice --name Sam > "$T/install-kitl-fresh.log" 2>&1
 check "Linux: an install that never had them sees nothing of this" "! grep -q 'Files the kit no longer ships' '$T/install-kitl-fresh.log' && ! grep -q 'jarvis-crew' '$FAKE_STATE/kit-systemctl.log' 2>/dev/null"
+check "no __pycache__ or .pyc from the kit is installed (nor in the kit's own copy), and no ./.claude in that copy" "[ -x '$HL2/.local/bin/jarvis-agents' ] && [ -z \"\$(find '$HL2' -name __pycache__ -o -name '*.pyc')\" ] && [ -f '$HL2/.local/share/jarvis-kit/kit/install.sh' ] && [ ! -e '$HL2/.local/share/jarvis-kit/kit/.claude' ] && ! grep -q 'pyc\\|pycache' '$HL2/.local/share/jarvis-kit/manifest' '$HL2/.local/share/jarvis-kit/installed.sha256'"
 rm -rf "$KO" "$KN"

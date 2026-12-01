@@ -174,9 +174,7 @@ shared kit. What it does:
   (such as `focus-distractions`, with Mac app names) stays the Mac's, with yours beside it as `<file>.omarchy`.
   Anything it replaces is kept as `<file>.before-import-<time>`.
 - **Your agents:** their briefs go to your briefs folder; your own scripts go to `~/.local/bin`, set up to run on a
-  Mac; your own schedules go in place but are **not switched on**. Anything that sends email, posts or merges code
-  must run on one machine only: switch it off on Omarchy first, then on here with
-  `systemctl --user enable --now <name>.timer`.
+  Mac; your own schedules go in place but are **not switched on** (see Moving your agents, below).
 - **The kit's own scripts are never replaced** (the Mac has its own versions). Your copy of one that differs from the
   kit's is kept aside for you to look at.
 - `/home/<you>/` in your files becomes your Mac home folder; links in the export are left out; nothing from it is run.
@@ -187,6 +185,13 @@ shared kit. What it does:
 The report it prints (also saved under `~/.local/share/jarvis/imported/`) ends with what is still to do: tokens
 marked `<SET ON MAC>`, `secrets.env`, signing in to `gh`, `vercel` or `gcloud` again, and the porting guide for the
 rest (open a Jarvis session and ask it to carry on from `README-FOR-MAC.md`).
+
+**Moving your agents.** Your own agents come across switched off, so nothing runs twice. Move them one at a time:
+first switch the agent off on Omarchy (Jarvis Chat › Agents there, open it, Switch off; or
+`systemctl --user disable --now jarvis-<name>.timer`), then switch it on here: Jarvis Chat › Agents, open the agent,
+**Switch On** (or `jarvis-agents enable <id>`; the import report lists each one's id). Anything that sends email,
+posts or merges code must run on one machine only, which is why the Switch On button reminds you of the other
+computer. To move an agent back, do the same the other way round (Switch Off here, or `jarvis-agents disable <id>`).
 
 ## First-run checklist
 
@@ -354,8 +359,13 @@ its title.
 Agents that run on a schedule (launchd on a Mac, made from their unit files) are in Jarvis Chat's **Agents** tab:
 Jarvis menu › Agents › Show All Agents…, `jarvis agents`, or "show me my agents". Map, Cards or List, in the
 **Plain** look (the app's own colours, light or dark) or the **HUD** look (dark, cyan, monospace): the switch is in the
-tab, or say "agents theme HUD". Click an agent for its last report, its questions, a chat with it, Run Now and
-Talk to Agent.
+tab, or say "agents theme HUD". Click an agent for its last report, its questions, a chat with it, Run Now,
+Talk to Agent and Switch Off.
+
+- **Switched off:** an agent that is installed but not running on its schedule here (one you brought from Omarchy,
+  say) shows as switched off, with a **Switch On** button and a reminder to switch it off on the other computer first.
+  Switch On makes its LaunchAgent; Switch Off (or "switch off the leads agent") removes it and the agent stays in the
+  tab, switched off. Switching on is never done by voice: "switch on the leads agent" opens the tab.
 
 - **What waits for you:** the Agents menu has a line such as "2 Questions from Your Agents" when there is something.
   "How are my agents doing?" answers in one sentence (`jarvis-agents say`).

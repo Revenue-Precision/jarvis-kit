@@ -43,16 +43,19 @@ Without the kit (a Mac, or Omarchy without it) the rail has only Chat, Commands,
 
 The Agents tab opens on your scheduled Jarvis agents. **Map** puts them in blocks around the Jarvis core (Your day,
 Reports, System, Other: which agent goes where is yours to set in `~/.config/jarvis/agents-view.json`); a coloured
-line from the core to a block shows what is waiting there: the accent for an improvement, purple for a note one agent
-passes to another, amber for a question for you, and your message while it waits for its reply. **Cards** shows the
-same agents in a grid. Each card has a status dot (running, done, failed), when it ran and runs next, a line of what
-it did, how many questions wait, and a chat and a terminal button. **List** shows agent sessions and background jobs.
+line from the core to a block shows what is waiting there: blue for an improvement (the cyan accent in HUD), violet
+for a note one agent passes to another, amber for a question for you, and the text colour for your message while it
+waits for its reply (the same four colours whatever your theme's accent). **Cards** shows the same agents in a grid.
+Each card has a status dot (running, done, failed), when it ran and runs next (or that it's switched off), a line of
+what it did, how many questions wait, and a chat and a terminal button. **List** shows agent sessions and background jobs.
 
 Click an agent for its panel: last ran and next run, **Ask or tell** (a quick chat: a short reply in seconds, small
 changes made on the spot), the conversation or the last report (or, without one, the last lines the agent printed),
 its questions with their answers as buttons, its schedule, and **Talk to agent** (a terminal with a new Claude session
 that knows the agent's schedule, script, brief and last report), **Chat**, **Resume last run** (the exact Claude
-session of its last run), **Suggest**, **Run now** and **Full report**. **Suggestions** in the header lists what a
+session of its last run), **Suggest**, **Run now**, **Full report** and **Switch off**. An agent that is switched off
+on this computer (moved from another one, say) has **Switch on** instead, with a reminder above it: if it also runs on
+another computer, switch it off there first, since anything that sends must run on one machine. **Suggestions** in the header lists what a
 review of your agents (read-only: it changes nothing) suggests: **Approve** starts a background Jarvis job that makes
 the smallest change (the suggestion says **Working on it…** meanwhile, and if that fails, why, with **Try again** and
 **Skip**), **Skip** keeps it from coming back for 30 days, and two switches let notes or improvements go ahead without
@@ -71,8 +74,8 @@ refreshes, Esc closes, ? shows the keys. The tab refreshes every 30 seconds whil
 runs), and after everything you do; if a refresh fails, a line under the header says so.
 
 Everything comes from `jarvis-agents`, with fixed argument lists: `list --json`, `suggestions --json`, `chat <id>
---json`, and `ask`, `talk`, `resume`, `open`, `run`, `review`, `apply`, `skip`, `answer` and `settings` for the
-buttons. Without it (no kit, or a kit from before it) the tab is the List, with a line saying the agents view needs a
+--json`, and `ask`, `talk`, `resume`, `open`, `run`, `enable`, `disable`, `review`, `apply`, `skip`, `answer` and `settings`
+for the buttons. Without it (no kit, or a kit from before it) the tab is the List, with a line saying the agents view needs a
 newer kit. Agents and models write the names, summaries, reports, replies and suggestions, so the tab shows them as
 plain text, never formatting.
 

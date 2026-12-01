@@ -28,3 +28,4 @@ how are my (scheduled )?agents( doing)?|anything (new )?from my agents	t=$(jarvi
 review (all )?my agents|any suggestions for (all )?my agents	jarvis-agents review	Looking over your agents. The suggestions will be in the Agents tab.
 agents? (theme|look) (to )?hud$|hud (theme|look) for (my |the )?agents	jarvis-agents settings theme hud	The HUD look for your agents.
 agents? (theme|look) (to )?plain$|plain (theme|look) for (my |the )?agents	jarvis-agents settings theme plain	The plain look for your agents.
+(switch|turn) (back )?on (the |my )?[a-z0-9 -]+ agent|(switch|turn) (the |my )?[a-z0-9 -]+ agent (back )?on$	jarvis agents	Switch it on in the Agents tab, once it's off on your other computer.

@@ -464,7 +464,7 @@
   "Next %1": "Próxima %1",
   "Not scheduled": "Sem agendamento",
   "The last run failed. Open it to see why.": "A última execução falhou. Abra-o para ver porquê.",
-  "Its timer is switched off.": "O temporizador está desligado.",
+  "Switched off. Open it to switch it on.": "Desligado. Abra-o para o ligar.",
   "No report from the last run.": "A última execução não deixou relatório.",
   "It hasn't run yet.": "Ainda não correu.",
   "%n running": "%n a correr",
@@ -574,5 +574,13 @@
   "The last run failed.": "A última execução falhou.",
   "The look of this tab: the window's own colours, or the dark HUD (H)": "O aspeto deste separador: as cores da própria janela ou o HUD escuro (H)",
   "Try Again": "Tentar de Novo",
-  "Try again": "Tentar de novo"
+  "Try again": "Tentar de novo",
+  "This runs it on this computer. If it also runs on another computer, switch it off there first: anything that sends must run on one machine.": "Isto põe-no a correr neste computador. Se também corre noutro computador, desligue-o lá primeiro: tudo o que envia tem de correr numa só máquina.",
+  "Switched off on this computer": "Desligado neste computador",
+  "Switch On": "Ligar",
+  "Switch on": "Ligar",
+  "Switch Off": "Desligar",
+  "Switch off": "Desligar",
+  "Switch this agent's timer on here, so it runs on its schedule on this computer": "Liga aqui o temporizador deste agente, para que corra no seu horário neste computador",
+  "Stop it running on its schedule on this computer, for example before it runs on another one instead. It stays here, switched off.": "Deixa de correr no seu horário neste computador, por exemplo antes de passar a correr noutro. Fica aqui, desligado."
 }

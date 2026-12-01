@@ -36,7 +36,12 @@ FocusScope {
     readonly property color ok: hud ? "#3ddc84" : dark ? "#4cc982" : "#1d8048"
     readonly property color bad: danger
     readonly property color idle: hud ? "#4f7286" : appTheme.muted
-    readonly property color noteColor: hud ? "#b79cff" : dark ? "#b79cff" : "#7045c4"
+    // The four kinds of line (improve, note, question, your message) keep
+    // their own colours in Plain whatever the window's accent (an amber or
+    // gold accent would otherwise look like a question): blue, violet, amber
+    // and the text colour. HUD keeps its cyan accent for improve.
+    readonly property color improveColor: hud ? accent : dark ? "#6aa8ff" : "#1f62c9"
+    readonly property color noteColor: hud ? "#b79cff" : dark ? "#c77dff" : "#8a3cc4"
     readonly property color askColor: hud ? "#ffb020" : dark ? "#f2a93b" : "#a35a00"
     readonly property color thinkColor: hud ? "#ffb547" : askColor
     readonly property color updateColor: hud ? "#e8e8ea" : appTheme.foreground
@@ -149,23 +154,28 @@ FocusScope {
         return at.toLocaleString(Qt.locale(translator.language), "ddd HH:mm")
     }
     function runLine(a) {
+        // Switched off says so first, whenever it last ran.
+        if (a.state === "off")
+            return qsTr("switched off") + (a.lastMs > 0 ? "  ·  " + qsTr("ran %1").arg(ago(a.lastMs)) : "")
         return (a.state === "running" ? qsTr("running now")
-                : a.lastMs > 0 ? qsTr("ran %1").arg(ago(a.lastMs))
-                : a.state === "off" ? qsTr("switched off") : qsTr("not run yet"))
+                : a.lastMs > 0 ? qsTr("ran %1").arg(ago(a.lastMs)) : qsTr("not run yet"))
                + "  ·  " + (a.nextMs > 0 ? qsTr("next %1").arg(aheadShort(a.nextMs)) : qsTr("not scheduled"))
     }
     function panelTimes(a) {
         return (a.lastMs > 0 ? qsTr("Last ran %1").arg(ago(a.lastMs)) : qsTr("Hasn't run yet"))
-               + "   ·   " + (a.nextMs > 0 ? qsTr("Next %1").arg(ahead(a.nextMs)) : qsTr("Not scheduled"))
+               + "   ·   " + (a.state === "off" ? qsTr("Switched off on this computer")
+                             : a.nextMs > 0 ? qsTr("Next %1").arg(ahead(a.nextMs)) : qsTr("Not scheduled"))
     }
     // Something there is to open about its last run: a report, or the session that did it.
     function canExplain(a) { return !!(a.report || a.sessionId) }
-    function summaryOf(a) {
+    // inPanel: the agent's own panel is open, so there's nothing more to open.
+    function summaryOf(a, inPanel) {
         if (a.summary) return a.summary
         if (a.state === "failed")
             return canExplain(a) ? qsTr("The last run failed. Open it to see why.") : qsTr("The last run failed.")
-        return a.state === "off" ? qsTr("Its timer is switched off.")
-             : a.lastMs > 0 ? qsTr("No report from the last run.") : qsTr("It hasn't run yet.")
+        if (a.state === "off" && !inPanel)
+            return qsTr("Switched off. Open it to switch it on.")
+        return a.lastMs > 0 ? qsTr("No report from the last run.") : qsTr("It hasn't run yet.")
     }
     function nameOf(id) {
         for (const a of agents) if (a.id === id) return a.name

@@ -9,6 +9,10 @@
   jarvis-agents resume <id>               the Claude session of the agent's last run, in a terminal
   jarvis-agents open <id>                 the agent's last report in the reading window
   jarvis-agents run <id>                  run the agent now
+  jarvis-agents enable <id>               switch the agent on here (its timer, or its watched folder); if it also runs
+                                          on another computer, switch it off there first: anything that sends must
+                                          run on one machine
+  jarvis-agents disable <id>              switch the agent off here (it stays installed and shows as off)
   jarvis-agents review [id] [--wait]      a read-only review of your agents (or one) that suggests small improvements
   jarvis-agents apply <sid>               carry out a suggestion (a background Jarvis job makes the smallest change);
                                           on one that failed, try it again
@@ -1620,6 +1624,70 @@ def cmd_run(argv):
     return 0
 
 
+def next_words(ts, at=None):
+    """When a run is next, the way a person says it: today at 18:00, tomorrow at 09:30, on Monday at 07:00."""
+    t, n = time.localtime(ts), time.localtime(at if at is not None else now())
+    clock = time.strftime("%H:%M", t)
+    days = (dt.date(t.tm_year, t.tm_mon, t.tm_mday) - dt.date(n.tm_year, n.tm_mon, n.tm_mday)).days
+    if days <= 0:
+        return f"today at {clock}"
+    if days == 1:
+        return f"tomorrow at {clock}"
+    if days < 7:
+        return f"on {time.strftime('%A', t)} at {clock}"
+    return f"on {time.strftime('%A', t)} {t.tm_mday} {time.strftime('%B', t)} at {clock}"
+
+
+# A timer (or a watched folder's .path unit) of an agent, and nothing else: jarvis-x.timer, or a template's instance.
+SWITCH_UNIT = re.compile(r"^jarvis-[A-Za-z0-9_.:@-]+\.(timer|path)$")
+
+
+def switch(argv, on):
+    """enable / disable: switch the agent's own timer (or its watched folder) on or off, here. On a Mac the kit's
+    systemctl stand-in makes or removes the LaunchAgent."""
+    aid = argv[0] if argv else ""
+    verb = "on" if on else "off"
+    if not aid or aid.startswith("-"):
+        return say_err(f"usage: jarvis-agents {'enable' if on else 'disable'} <id>")
+    if PREFIX + aid in (REVIEW_UNIT, OLD_REVIEW_UNIT):
+        return say_err(f"{aid} is the review's own timer, not an agent: systemctl --user "
+                       f"{'enable' if on else 'disable'} --now {REVIEW_UNIT}.timer")
+    agent, _ = need_agent(aid, fresh=True)
+    if not agent:
+        return say_err(f"There's no agent called {aid}.")
+    unit = agent.get("timer") or ""
+    if not SWITCH_UNIT.match(unit) or not agent.get("timerPath"):
+        return say_err(f"{agent['name']} has no timer to switch {verb}.")
+    sysctl = shutil.which("systemctl") or "systemctl"
+    args = [sysctl, "--user", "enable" if on else "disable", "--now", unit]
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return say_err(f"Couldn't switch {agent['name']} {verb}: {e}")
+    forget_view()
+    if r.returncode != 0:
+        said = " ".join((r.stderr or r.stdout).split())[:200]
+        return say_err(f"Couldn't switch {agent['name']} {verb}: systemctl said {said or 'no, without a reason'}")
+    if not on:
+        print(f"Switched off {agent['name']}." + (" The run going now carries on to the end." if agent["running"] else ""))
+        return 0
+    if unit.endswith(".path"):
+        print(f"Switched on {agent['name']}: it runs {agent['schedule'] or 'when its folder changes'}.")
+        return 0
+    nxt = next((t["next"] for t in parse_timers(run([sysctl, "--user", "list-timers", "--all", "--output=json", "--no-pager"]))
+                if t["timer"] == unit and t["next"]), 0)
+    print(f"Switched on {agent['name']}" + (f": next run {next_words(nxt)}." if nxt else "."))
+    return 0
+
+
+def cmd_enable(argv):
+    return switch(argv, True)
+
+
+def cmd_disable(argv):
+    return switch(argv, False)
+
+
 def cmd_review(argv):
     wait = "--wait" in argv
     focus = next((a for a in argv if not a.startswith("-")), "")
@@ -1878,7 +1946,8 @@ def cmd_say(argv):
 
 COMMANDS = {"list": cmd_list, "suggestions": cmd_suggestions, "chat": cmd_chat, "ask": cmd_ask, "talk": cmd_talk,
             "resume": cmd_resume, "open": cmd_open, "run": cmd_run, "review": cmd_review, "apply": cmd_apply,
-            "skip": cmd_skip, "answer": cmd_answer, "settings": cmd_settings, "say": cmd_say}
+            "skip": cmd_skip, "answer": cmd_answer, "settings": cmd_settings, "say": cmd_say, "enable": cmd_enable,
+            "disable": cmd_disable}
 
 
 def main(argv):
@@ -1891,7 +1960,7 @@ def main(argv):
     migrate()
     DATA.mkdir(parents=True, exist_ok=True)
     rc = cmd(argv[1:])
-    if argv[0] in ("ask", "apply", "skip", "answer", "settings", "review"):
+    if argv[0] in ("ask", "apply", "skip", "answer", "settings", "review", "enable", "disable"):
         forget_view()
     return rc
 

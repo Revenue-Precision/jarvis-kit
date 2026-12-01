@@ -15,6 +15,7 @@
 #   HAMMERSPOON_SRC=<a checkout of github.com/Hammerspoon/hammerspoon> ...   also check every Hammerspoon name and
 #                           table key the Lua uses against Hammerspoon's own documented API (tests/mac/hs_api_check.py)
 set -uo pipefail
+export PYTHONDONTWRITEBYTECODE=1   # the Lua checks import tests/mac/luaenv.py: no __pycache__ left in the kit
 KIT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-mac-test.XXXXXX"); H=$T/home; FAKE=$T/fake; mkdir -p "$H" "$FAKE"
 trap '[ -n "${JARVIS_TEST_KEEP:-}" ] && echo "kept: $T" || rm -rf "${T:?}"' EXIT

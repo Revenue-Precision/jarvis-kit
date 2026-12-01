@@ -21,7 +21,7 @@ Rectangle {
     color: tab.rowColor
     border.color: failed ? tab.tint(tab.bad, 0.6) : tab.rowLine
 
-    readonly property color kindColor: s.kind === "note" ? tab.noteColor : s.kind === "question" ? tab.askColor : tab.accent
+    readonly property color kindColor: s.kind === "note" ? tab.noteColor : s.kind === "question" ? tab.askColor : tab.improveColor
 
     TapHandler { onTapped: row.expanded = !row.expanded }
 

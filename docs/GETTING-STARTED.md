@@ -53,6 +53,7 @@ and the look are kept in `~/.config/jarvis/agents-view.json`.
 | `jarvis-agents list` | every scheduled agent: running, ok, failed, idle or off; last and next run; the last report in one line |
 | `jarvis-agents ask <id> "…"` | a quick answer from that agent. A reply never acts on its own: the most it can change is the agent's own brief |
 | `jarvis-agents run <id>` | runs it now |
+| `jarvis-agents enable <id>` / `disable <id>` | switches it on or off on this computer (**Switch on** / **Switch off** in its panel). Moving an agent to another computer: switch it off here first, then on there; anything that sends must run on one machine |
 | `jarvis-agents say` | one sentence about all of them ("how are my agents doing?" by voice) |
 | `jarvis-agents review` | a read-only review of your agents that suggests small improvements (**Get suggestions** in the tab). Approve or skip each in the tab; questions always wait for you |
 

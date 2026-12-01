@@ -327,6 +327,8 @@ keep_if_exists() {
     .config/jarvis/*|.config/voice-command/*|.config/glow/jarvis.json|.config/swipes/*|.config/hypr/swipes.lua) return 0 ;;
   esac; return 1
 }
+# The files of a home tree to install: never Python bytecode (a __pycache__ that running a script from the kit leaves).
+home_files() { find "$1" -type f -not -path '*/__pycache__/*' -not -name '*.pyc' -print0; }
 declare -A SRC_OF=() FROM_PROFILE=() PROVIDED=()
 for m in $ALL_MODULES; do
   [ -d "$KIT_SRC/modules/$m/home" ] || continue
@@ -334,7 +336,7 @@ for m in $ALL_MODULES; do
     rel=${f#"$KIT_SRC/modules/$m/home/"}; t=${rel%.tmpl}
     PROVIDED[$t]=1
     has_module "$m" && SRC_OF[$t]=$f
-  done < <(find "$KIT_SRC/modules/$m/home" -type f -print0)
+  done < <(home_files "$KIT_SRC/modules/$m/home")
 done
 # a module may install single files from another module (server: the headless scripts of core/agents/work)
 for m in $MODULES; do
@@ -354,14 +356,14 @@ if [ "$MAC" = 1 ]; then
     d=$KIT_SRC/modules/mac/home-$m; [ -d "$d" ] || continue
     while IFS= read -r -d '' f; do
       rel=${f#"$d/"}; t=${rel%.tmpl}; PROVIDED[$t]=1; SRC_OF[$t]=$f
-    done < <(find "$d" -type f -print0)
+    done < <(home_files "$d")
   done
 fi
 if [ -n "$PROFILE" ] && [ -d "$PROFILE_DIR/home" ]; then
   while IFS= read -r -d '' f; do
     rel=${f#"$PROFILE_DIR/home/"}; t=${rel%.tmpl}
     if [ -n "${SRC_OF[$t]:-}" ] || [ -z "${PROVIDED[$t]:-}" ]; then SRC_OF[$t]=$f; FROM_PROFILE[$t]=1; fi
-  done < <(find "$PROFILE_DIR/home" -type f -print0)
+  done < <(home_files "$PROFILE_DIR/home")
 fi
 
 info "Installing files into $HOME"
@@ -427,7 +429,9 @@ info "Installing the jarvis-kit command"
 if [ "$DRY" = 1 ]; then say_ "  [dry-run] copy the kit to $KIT_STATE/kit and link ~/.local/bin/jarvis-kit"
 elif [ "$KIT_SRC" != "$KIT_STATE/kit" ]; then
   rm -rf "$KIT_STATE/kit.new"; mkdir -p "$KIT_STATE/kit.new"
-  (cd "$KIT_SRC" && tar --exclude=.git --exclude='*/build' -cf - .) | tar -C "$KIT_STATE/kit.new" -xf -
+  # (not bytecode, and not ./.claude: Claude Code's own folder in a clone, with its worktrees, isn't part of the kit)
+  (cd "$KIT_SRC" && tar --exclude=.git --exclude='*/build' --exclude=__pycache__ --exclude='*.pyc' --exclude=./.claude -cf - .) \
+    | tar -C "$KIT_STATE/kit.new" -xf -
   rm -rf "$KIT_STATE/kit"; mv "$KIT_STATE/kit.new" "$KIT_STATE/kit"
   mkdir -p "$HOME/.local/bin"; ln -sfn "$KIT_STATE/kit/bin/jarvis-kit" "$HOME/.local/bin/jarvis-kit"
   grep -qxF "file $HOME/.local/bin/jarvis-kit" "$MANIFEST" || manifest_add file "$HOME/.local/bin/jarvis-kit"

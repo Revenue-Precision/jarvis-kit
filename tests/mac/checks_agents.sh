@@ -94,6 +94,11 @@ check "...and list-timers --output=json gives next and last run in microseconds,
 check "say on a Mac" "MC '$CBM/jarvis-agents' say | grep -q '^Afternoon task nudge is running and two agents failed\\.$'"
 : > "$FAKE_STATE/agents-launchctl.log"
 check "run starts the agent through launchd" "MC '$CBM/jarvis-agents' run leads | grep -q '^Started Daily leads' && grep -q 'kickstart .*com.jarvis.jarvis-leads' '$FAKE_STATE/agents-launchctl.log'"
+# switching an agent on and off here (moving it from Omarchy): the stand-in makes or removes its LaunchAgent
+out=$(MC "$CBM/jarvis-agents" enable watch 2>&1); rc=$?
+check "Mac: enable makes the agent's LaunchAgent, and it then shows as switched on, with its next run" "[ $rc = 0 ] && grep -Eq '^Switched on Watch: next run (today|tomorrow) at [0-9]{2}:[0-9]{2}\\.\$' <<<\"\$out\" && [ -f '$HC/Library/LaunchAgents/com.jarvis.jarvis-watch.plist' ] && SCC is-enabled --quiet jarvis-watch.timer && MC '$CBM/jarvis-agents' list --json | jq -e '.agents[] | select(.id==\"watch\") | .state != \"off\" and .nextRun != null' >/dev/null"
+out=$(MC "$CBM/jarvis-agents" disable watch 2>&1); rc=$?
+check "Mac: disable removes the LaunchAgent, and the agent shows as off again" "[ $rc = 0 ] && [ \"\$out\" = 'Switched off Watch.' ] && [ ! -e '$HC/Library/LaunchAgents/com.jarvis.jarvis-watch.plist' ] && ! SCC is-enabled --quiet jarvis-watch.timer && [ \"\$(MC '$CBM/jarvis-agents' list --json | jq -r '.agents[] | select(.id==\"watch\") | .state')\" = off ]"
 : > "$FAKE_STATE/misc.log"; rm -rf "$HC/.local/state/jarvis/term"
 check "talk opens a terminal (jarvis-term) with a new Claude session primed with the agent, its title kept" "MC '$CBM/jarvis-agents' talk leads >/dev/null && grep -q 'open -a Terminal .*\\.command' '$FAKE_STATE/misc.log' && grep -q 'CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 claude -n Daily\\\\ leads\\\\ agent --permission-mode auto' \"\$(ls '$HC'/.local/state/jarvis/term/*.command | head -1)\""
 rm -rf "$HC/.local/state/jarvis/term"

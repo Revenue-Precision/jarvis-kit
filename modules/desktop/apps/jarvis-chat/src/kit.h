@@ -115,6 +115,8 @@ public:
     Q_INVOKABLE void agentResume(const QString &id);      // resume: the last run's Claude session
     Q_INVOKABLE void agentOpen(const QString &id);        // open: the full report in the reading window
     Q_INVOKABLE void agentRun(const QString &id);         // run: the agent now
+    Q_INVOKABLE void agentEnable(const QString &id);      // enable: switch its timer on here
+    Q_INVOKABLE void agentDisable(const QString &id);     // disable: switch its timer off here
     Q_INVOKABLE void agentsReview(const QString &id);     // review [id]: new suggestions (a Claude call)
     Q_INVOKABLE void suggestionApply(const QString &suggestion);
     Q_INVOKABLE void suggestionSkip(const QString &suggestion);

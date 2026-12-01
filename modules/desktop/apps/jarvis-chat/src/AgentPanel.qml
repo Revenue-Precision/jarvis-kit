@@ -15,6 +15,7 @@ Popup {
     readonly property bool asking: !!agent && kit.agentAsking.indexOf(agent.id) >= 0
     readonly property string reportText: agent && opened ? kit.agentReport(agent.id) : ""
     readonly property var suggestions: agent ? tab.suggestionsFor(agent.id) : []
+    readonly property bool isOff: !!agent && agent.state === "off"
     // "chat" or "report"; the conversation once there is one.
     property string showing: "chat"
     readonly property bool showChat: (showing === "chat" && chat.length > 0) || reportBody.length === 0
@@ -204,7 +205,7 @@ Popup {
                     Text {
                         width: readingColumn.width
                         visible: panel.showChat && panel.chat.length === 0 && !panel.asking
-                        text: panel.agent ? tab.summaryOf(panel.agent) : ""
+                        text: panel.agent ? tab.summaryOf(panel.agent, true) : ""
                         textFormat: Text.PlainText
                         color: panel.agent && panel.agent.state === "failed" && !panel.agent.summary ? tab.bad : tab.ink
                         opacity: panel.agent && panel.agent.state === "failed" ? 0.9 : 0.5
@@ -240,11 +241,31 @@ Popup {
                 elide: Text.ElideMiddle
             }
 
+            // Switched off here: switching it on may mean it runs on two
+            // computers, and anything that sends must run on one.
+            Text {
+                Layout.fillWidth: true
+                visible: panel.isOff
+                text: qsTr("This runs it on this computer. If it also runs on another computer, switch it off there first: anything that sends must run on one machine.")
+                textFormat: Text.PlainText
+                font.family: tab.font
+                font.pixelSize: 12
+                color: tab.askColor
+                wrapMode: Text.Wrap
+            }
+
             Flow {
                 Layout.fillWidth: true
                 spacing: 6
                 AgentButton {
+                    visible: panel.isOff
                     primary: true
+                    text: isMac ? qsTr("Switch On") : qsTr("Switch on")
+                    tip: qsTr("Switch this agent's timer on here, so it runs on its schedule on this computer")
+                    onClicked: kit.agentEnable(panel.agent.id)
+                }
+                AgentButton {
+                    primary: !panel.isOff
                     text: isMac ? qsTr("Talk to Agent (T)") : qsTr("Talk to agent (T)")
                     tip: qsTr("A terminal with a new Claude session that knows this agent's schedule, script, brief and last report, to ask about it or change how it works")
                     onClicked: tab.talk(panel.agent.id)
@@ -277,6 +298,13 @@ Popup {
                     text: isMac ? qsTr("Full Report (O)") : qsTr("Full report (O)")
                     tip: qsTr("Open the whole report in the reading window")
                     onClicked: kit.agentOpen(panel.agent.id)
+                }
+                AgentButton {
+                    visible: !!panel.agent && !panel.isOff
+                    text: isMac ? qsTr("Switch Off") : qsTr("Switch off")
+                    tone: tab.dim
+                    tip: qsTr("Stop it running on its schedule on this computer, for example before it runs on another one instead. It stays here, switched off.")
+                    onClicked: kit.agentDisable(panel.agent.id)
                 }
             }
         }

@@ -200,6 +200,7 @@ case " $* " in
   *" list-timers "*) cat "$FX/timers.json" ;;
   *" show "*) cat "$FX/show.txt"; exit 1 ;;
   *" start "*) exit 0 ;;
+  *" enable "*|*" disable "*) [ -e "$FX/refuse" ] && { echo "Failed to enable unit: Access denied" >&2; exit 1; }; exit 0 ;;
 esac
 EOF
 cat > "$FX/bin/journalctl" <<'EOF'
@@ -434,6 +435,21 @@ check "talk with no desktop: exit 1 and how to do it yourself" "! env HOME='$HC'
 check "open shows the full report" "waitfor \"grep -q 'xdg-open $LJ/result.md' '$FX/term.log'\""
 : > "$FX/systemctl.log"
 check "run starts the agent now, without waiting" "CR run leads-acme | grep -q '^Started Leads (acme)' && grep -q 'start --no-block jarvis-leads${AT}acme.service' '$FX/systemctl.log'"
+# switch on / off: the agent's own timer (or watched folder), with systemctl --user enable|disable --now
+: > "$FX/systemctl.log"; CR list >/dev/null; out=$(CR enable eod); rc=$?
+check "enable switches the agent's timer on (enable --now) and says when it runs next, in one line" "[ $rc = 0 ] && grep -qx -- '--user enable --now jarvis-eod.timer' '$FX/systemctl.log' && [ \"\$(echo \"\$out\" | wc -l)\" = 1 ] && grep -Eqx 'Switched on End-of-day wrap: next run (today|tomorrow) at $(date -d "@$((NOW+1440))" +%H:%M)\\.' <<<\"\$out\""
+check "...and the 30-second view is forgotten, so the tab shows it at once" "[ ! -e '$CD/view.json' ]"
+: > "$FX/systemctl.log"; out=$(CR disable eod); rc=$?
+check "disable switches it off (disable --now): one line" "[ $rc = 0 ] && grep -qx -- '--user disable --now jarvis-eod.timer' '$FX/systemctl.log' && [ \"\$out\" = 'Switched off End-of-day wrap.' ]"
+: > "$FX/systemctl.log"; out=$(CR enable night)
+check "an agent that is off (night): its timer goes on; no next run known yet, so none is said" "grep -qx -- '--user enable --now jarvis-night.timer' '$FX/systemctl.log' && [ \"\$out\" = 'Switched on Night shift.' ]"
+: > "$FX/systemctl.log"; CR disable leads-acme >/dev/null; out=$(CR enable routine-inbox)
+check "a template's instance switches its own timer (leads, instance acme); a watch-folder agent its .path unit" "grep -qx -- '--user disable --now jarvis-leads${AT}acme.timer' '$FX/systemctl.log' && grep -qx -- '--user enable --now jarvis-routine-inbox.path' '$FX/systemctl.log' && [ \"\$out\" = 'Switched on Inbox tidy: it runs when ~/Inbox changes.' ]"
+: > "$FX/systemctl.log"; touch "$FX/refuse"; CR enable tidy >/dev/null 2>"$T/switch.err"; rc=$?; rm -f "$FX/refuse"
+check "systemctl refuses: exit 1, and what it said" "[ $rc = 1 ] && [ \"\$(cat '$T/switch.err')\" = 'Couldn'\\''t switch Tidy on: systemctl said Failed to enable unit: Access denied' ]"
+: > "$FX/systemctl.log"
+check "no such agent, or the review's own timer: exit 1, a plain reason, and systemctl isn't asked to switch anything" "! CR enable nobody 2>'$T/switch.err' && grep -qx \"There's no agent called nobody.\" '$T/switch.err' && ! CR disable agents-review 2>'$T/switch.err' && grep -q \"the review's own timer, not an agent\" '$T/switch.err' && ! CR enable 2>'$T/switch.err' && grep -q usage '$T/switch.err' && ! grep -q 'enable\\|disable' '$FX/systemctl.log'"
+check "help lists enable and disable, with the reminder to switch it off on the other computer first" "CR --help | grep -q 'enable <id>' && CR --help | grep -q 'disable <id>' && CR --help | grep -q 'switch it off there first'"
 check "help documents agents-view.json, the themes and review; no command or message names the old app" "CR --help | grep -q 'config/jarvis/agents-view.json' && CR --help | grep -q 'settings theme plain|hud' && CR --help | grep -q 'review \\[id\\]' && ! { CR --help; CR list; CR suggestions; CR say; cat '$T'/agents*.json '$T/sugg.json' '$CD/review.json'; CR settings bad 2>&1; } | grep -qi 'crew\\|council'"
 check "core installs jarvis-agents and the review's units; the review stays off until switched on" "[ -x '$H1/.local/bin/jarvis-agents' ] && [ -f '$H1/.config/systemd/user/jarvis-agents-review.timer' ] && grep -q 'UNITS_OPTIONAL=.*jarvis-agents-review.timer' '$KIT/modules/core/module.conf' && ! grep -q 'UNITS_ENABLE=.*agents-review' '$KIT/modules/core/module.conf' && grep -q 'OnCalendar=Mon..Fri 12:15' '$KIT/modules/core/home/.config/systemd/user/jarvis-agents-review.timer' && grep -q 'jarvis-agents review --wait' '$KIT/modules/core/home/.config/systemd/user/jarvis-agents-review.service'"
 # the one-time move from the in-between version (its files were crew.json and ~/.local/share/jarvis/crew/)
@@ -774,6 +790,28 @@ def next_run_on_a_mac_from_the_calendar():
     assert L.next_fire(L.calendar("*:0/5"), t0) == t0 + 300
     assert L.next_fire(L.calendar("Mon..Fri 07..19:05"), t0) == int(time.mktime((2026, 11, 27, 17, 5, 0, 0, 0, -1)))
     assert L.next_fire(L.calendar("*-*-01 03:00"), t0) == int(time.mktime((2026, 12, 1, 3, 0, 0, 0, 0, -1)))
+@test
+def the_next_run_is_said_plainly():
+    t0 = int(time.mktime((2026, 11, 27, 17, 0, 0, 0, 0, -1)))   # a Friday, 17:00
+    at = lambda d, h, m: int(time.mktime((2026, 11, d, h, m, 0, 0, 0, -1)))
+    assert C.next_words(at(27, 18, 0), t0) == "today at 18:00" and C.next_words(at(28, 9, 30), t0) == "tomorrow at 09:30"
+    assert C.next_words(at(30, 7, 0), t0) == "on Monday at 07:00"
+    assert C.next_words(int(time.mktime((2026, 12, 7, 7, 0, 0, 0, 0, -1))), t0) == "on Monday 7 December at 07:00"
+@test
+def an_agent_with_no_timer_file_is_not_switched():
+    import contextlib, io
+    keep = C.need_agent
+    calls = []
+    C.need_agent = lambda aid, fresh=False: ({"id": aid, "name": "Leads", "timer": "jarvis-leads.timer", "timerPath": "", "running": False}, [])
+    real_run = C.subprocess.run
+    C.subprocess.run = lambda *a, **k: calls.append(a) or real_run(["false"])
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err):
+            rc = C.switch(["leads"], True)
+    finally:
+        C.need_agent, C.subprocess.run = keep, real_run
+    assert rc == 1 and calls == [] and "Leads has no timer to switch on." in err.getvalue()
 
 for name, f in T.items():
     try:
@@ -790,7 +828,7 @@ for n in parses_only_prefixed_timers parses_systemctl_show maps_services_to_job_
          sends_spends_or_deletes_is_a_question the_risky_check_fails_safe does_not_repeat_what_was_already_suggested \
          questions_need_two_options_and_never_go_ahead store_updates_fields recovers_changes_whose_job_ended_or_died \
          prompts_carry_the_agents_and_the_decision only_a_real_brief_in_the_briefs_folder_may_be_edited a_slow_reply_is_stopped_whole \
-         next_run_on_a_mac_from_the_calendar; do
+         next_run_on_a_mac_from_the_calendar the_next_run_is_said_plainly an_agent_with_no_timer_file_is_not_switched; do
   check "agents rule: ${n//_/ }" "grep -qx 'ok $n' '$T/agents-unit/out.txt'" || grep "FAILED $n" "$T/agents-unit/out.txt" | sed 's/^/      /'
 done
 

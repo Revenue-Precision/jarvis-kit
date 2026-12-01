@@ -95,7 +95,7 @@ ALLOW=("Bash(jarvis-mac:*)" "Bash(open:*)" "Bash(osascript:*)" "Bash(shortcuts r
   "Bash(ls:*)" "Bash(grep:*)" "Bash(mdfind:*)" "Bash(jtask:*)" "Bash(jarvis-do:*)" "Bash(jarvis-jobs:*)" "Bash(jarvis-yt:*)"
   "Bash(jarvis-spotify:*)" "Bash(jarvis-focus:*)" "Bash(jarvis-needs:*)" "Bash(jarvis-routine:*)" "Bash(jarvis-sessions:*)"
   "Bash(jarvis-agent list)" "Bash(jarvis-agent open:*)" "Bash(jarvis-agent run:*)" "Bash(jarvis-brief:*)" "Bash(jarvis-theme:*)"
-  "Bash(jarvis-agents list)" "Bash(jarvis-agents say)" "Bash(jarvis-agents run:*)" "Bash(jarvis-agents review)" "Bash(jarvis-agents review:*)" "Bash(jarvis-agents settings theme:*)" "Bash(jarvis agents)" "WebSearch" "Read"
+  "Bash(jarvis-agents list)" "Bash(jarvis-agents say)" "Bash(jarvis-agents run:*)" "Bash(jarvis-agents review)" "Bash(jarvis-agents review:*)" "Bash(jarvis-agents settings theme:*)" "Bash(jarvis-agents disable:*)" "Bash(jarvis agents)" "WebSearch" "Read"
   # Never for the quick brain, as a second wall behind jarvis-mac's own refusal (it can tell a model from the person):
   # hs runs any code in Hammerspoon, browser js any JavaScript in your browser, standdown would lift your stop.
   # voice-command passes this list right after --allowedTools, so these words start Claude Code's deny list.

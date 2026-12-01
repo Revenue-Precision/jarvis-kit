@@ -8,8 +8,8 @@ import QtQuick.Shapes
 // for, left and right. Which agent goes in which block comes from
 // jarvis-agents (your agents-view.json, else the kit's defaults). Each block
 // has one tie to the core, and the ties carry what is going on:
-//   improve   core → agent          (the accent)
-//   note      agent → core → agent  (purple)
+//   improve   core → agent          (blue; the cyan accent in HUD)
+//   note      agent → core → agent  (violet)
 //   update    you → agent           (a quick chat waiting for its reply)
 //   question  agent → core          (amber: a question for you)
 // Dashed with a moving dot while something waits; plain otherwise. The core's
@@ -115,7 +115,7 @@ Item {
         return r
     }
     function kindColor(k) {
-        return k === "note" ? tab.noteColor : k === "question" ? tab.askColor : k === "update" ? tab.updateColor : tab.accent
+        return k === "note" ? tab.noteColor : k === "question" ? tab.askColor : k === "update" ? tab.updateColor : tab.improveColor
     }
     readonly property int questions: kit.agentSuggestions.filter(function (s) { return s.kind === "question" }).length
     readonly property int waitingCount: kit.agentSuggestions.length
@@ -503,7 +503,7 @@ Item {
         anchors.bottomMargin: 6
         visible: map.showCore && map.coreRoom > 80 && map.height > 420
         Repeater {
-            model: [[tab.accent, qsTr("improve")], [tab.noteColor, qsTr("note between agents")],
+            model: [[tab.improveColor, qsTr("improve")], [tab.noteColor, qsTr("note between agents")],
                     [tab.askColor, qsTr("question for you")], [tab.updateColor, qsTr("your message")]]
             delegate: Row {
                 required property var modelData

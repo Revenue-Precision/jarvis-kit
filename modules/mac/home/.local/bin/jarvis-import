@@ -16,7 +16,8 @@ What it does, all inside your home folder, readable by you only (folders 700, fi
     and memory notes go where Claude Code looks for them on a Mac.
   - your own scripts (the ones the kit doesn't have) go to ~/.local/bin, set up to run on a Mac; your own schedules go
     to ~/.config/systemd/user, NOT switched on. Anything that sends email or merges code must run on one machine
-    only: decide which, then switch each one on (the report says how).
+    only: decide which, switch it off on Omarchy, then switch it on here (Jarvis Chat › Agents, Switch On, or
+    jarvis-agents enable <id>; the report lists each one).
   - the kit's own scripts are never replaced: the Mac has its own versions. A copy of yours that differs from the
     kit's (your own change, or an older kit) is kept aside for you to look at.
   - /home/<you>/ in your files becomes your Mac home folder.
@@ -438,10 +439,16 @@ def do_systemd(root, plan, old):
         if p.suffix == ".timer":
             timers.append(p.name)
     if timers:
-        lines = [f"  {t:<30} {when.get(t[:-6], '')}" for t in timers]
-        plan.todo.append("Your own schedules are in place but OFF. Anything that sends email, posts, or merges code must run on ONE "
-                         "machine: switch it off on Omarchy first, then here. Switch one on with:\n"
-                         "    systemctl --user enable --now <name>.timer\n" + "\n".join(lines))
+        def switch_on(t):   # an agent (jarvis-*.timer) switches on in Jarvis Chat or with jarvis-agents; others with systemctl
+            base = t[:-6]
+            if base.startswith("jarvis-") and not base.endswith("@"):
+                return "jarvis-agents enable " + base[len("jarvis-"):].replace("@", "-")
+            return f"systemctl --user enable --now {t}"
+        lines = [f"  {t:<30} {when.get(t[:-6], ''):<28} {switch_on(t)}" for t in timers]
+        plan.todo.append("Your own schedules are in place but switched OFF. Anything that sends email, posts, or merges code must "
+                         "run on ONE machine. To move one here, switch it off on Omarchy first (there: systemctl --user disable "
+                         "--now jarvis-<name>.timer), then switch it on here: in Jarvis Chat › Agents (open the agent, Switch On), "
+                         "or with the command next to it:\n" + "\n".join(lines))
 
 
 CREW_BLOCK = re.compile(r'\{\s*key:\s*"([\w-]+)"\s*,\s*title:\s*(?:qsTr\(\s*)?"([^"]+)"\s*\)?\s*,\s*side:\s*([01])\s*,\s*ids:\s*\[([^\]]*)\]\s*\}')
