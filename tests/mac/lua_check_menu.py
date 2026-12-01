@@ -87,6 +87,17 @@ arows = item(top, "Agents")["menu"]
 check("Agents starts with Show All Agents…, which runs jarvis agents", arows[0]["title"] == "Show All Agents…" and callable(arows[0]["fn"]), str([a.get("title") for a in arows]))
 n0 = len(ran("jarvis")); arows[0]["fn"]()
 check("...jarvis agents opens Jarvis Chat on the Agents tab", ran("jarvis")[n0:] and ran("jarvis")[-1][1:] == ["agents"], str(ran("jarvis")[n0:]))
+listed = os.path.join(HOME, ".local/state/jarvis/agents-list.md")
+check("...and with no Jarvis Chat on this Mac, the list opens in the reading window (the menu never does nothing)",
+      os.path.isfile(listed) and open(listed).read().startswith("# Your Agents"), listed)
+launcher = os.path.join(HOME, ".local/bin/jarvis"); kept = open(launcher).read()
+open(launcher, "w").write("#!/bin/sh\necho 'Your agents list is not installed yet. Run: jarvis update' >&2\nexit 1\n")
+lua.execute('MENU_SAID = nil; MENU_SAY0 = require("jarvis").util.say; require("jarvis").util.say = function(t) MENU_SAID = t end')
+arows[0]["fn"]()
+said = lua.eval("MENU_SAID")
+check("...and when that fails, the island says why", said == "Your agents list is not installed yet. Run: jarvis update", str(said))
+lua.execute('require("jarvis").util.say = MENU_SAY0')
+open(launcher, "w").write(kept)
 check("nothing waiting: no line for it", not any("from Your Agents" in a.get("title", "") or "for Your Agents" in a.get("title", "") for a in arows))
 stub = os.path.join(HOME, ".local/bin/jarvis-agents"); made = not os.path.exists(stub)
 if made:   # before the kit has it: a stand-in, so the refresh has something to run

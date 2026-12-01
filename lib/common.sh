@@ -46,6 +46,40 @@ has_module() { [[ " $MODULES " == *" $1 "* ]]; }
 # Which system this is: Darwin on a Mac (JARVIS_OS_OVERRIDE lets the tests pretend).
 kit_os() { printf '%s' "${JARVIS_OS_OVERRIDE:-$(uname -s)}"; }
 is_mac() { [ "$(kit_os)" = Darwin ]; }
+# chat_has TEXT: does the Jarvis Chat on this computer have TEXT in it? On a Mac, the app in /Applications or
+# ~/Applications. On Linux, the jarvis-chat on PATH and any of yours still running (even one an update has replaced
+# since it started: /proc keeps what it runs). No Jarvis Chat: no.
+chat_has() {
+  local f p
+  if is_mac; then
+    for f in "/Applications/Jarvis Chat.app"/Contents/MacOS/* "$HOME/Applications/Jarvis Chat.app"/Contents/MacOS/*; do
+      [ -f "$f" ] && grep -qaF -- "$1" "$f" && return 0
+    done
+  else
+    f=$(command -v jarvis-chat 2>/dev/null) && [ -f "$f" ] && grep -qaF -- "$1" "$f" && return 0
+    for p in $(pgrep -u "$(id -u)" -x jarvis-chat 2>/dev/null); do grep -qaF -- "$1" "/proc/$p/exe" 2>/dev/null && return 0; done
+  fi
+  return 1
+}
+# chat_open_older: a Mac only. Is a Jarvis Chat open that started before the app in Applications was last written (so it
+# may still be the version before, until it is quit and reopened)? Linux needs no such guess: chat_has reads /proc.
+chat_open_older() {
+  is_mac || return 1
+  local f p t d h m s x start newest=0 mt
+  for f in "/Applications/Jarvis Chat.app"/Contents/MacOS/* "$HOME/Applications/Jarvis Chat.app"/Contents/MacOS/*; do
+    [ -f "$f" ] || continue; mt=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null) || continue
+    [ "${mt:-0}" -gt "$newest" ] && newest=$mt
+  done
+  [ "$newest" -gt 0 ] || return 1
+  for p in $(pgrep -x jarvis-chat 2>/dev/null); do
+    t=$(ps -o etime= -p "$p" 2>/dev/null | tr -d ' ') && [ -n "$t" ] || continue   # how long it has run: [[dd-]hh:]mm:ss
+    d=0; h=0; [[ $t == *-* ]] && { d=${t%%-*}; t=${t#*-}; }
+    IFS=: read -r m s x <<<"$t"; [ -n "$x" ] && { h=$m; m=$s; s=$x; }
+    start=$(( $(date +%s) - (10#$d * 86400 + 10#$h * 3600 + 10#$m * 60 + 10#$s) ))
+    [ "$start" -lt "$newest" ] && return 0
+  done
+  return 1
+}
 # real_home — your login home (a HOME that differs from it is a test or a container: files only)
 real_home() {
   local h=""

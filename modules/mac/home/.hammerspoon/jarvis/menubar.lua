@@ -83,8 +83,9 @@ local function dot(colour)
 end
 
 -- ------------------------------------------------------------------------------------------------ the lists
--- Your scheduled agents (jarvis-agents) are in Jarvis Chat's Agents tab: Show All Agents… opens it (in a terminal
--- without the app), and a line says when they wait on you. Below them, the product agents of agents.json.
+-- Your scheduled agents (jarvis-agents) are in Jarvis Chat's Agents tab: Show All Agents… opens it (`jarvis agents`;
+-- without the app, the list in the reading window), and a line says when they wait on you. If none of that worked,
+-- the island says why: the menu never does nothing. Below them, the product agents of agents.json.
 local function waiting()
   local q, s = 0, 0
   local items = type(B.agentsWaiting) == "table" and B.agentsWaiting.items or nil
@@ -95,13 +96,22 @@ local function waiting()
   end
   return q, s
 end
+local function showAgents()
+  U.run("jarvis", { "agents" }, function(code, out, err)
+    if code ~= 0 then
+      local why = U.trim((err or "") ~= "" and err or (out or ""))
+      U.say(why ~= "" and why or "Your agents couldn't be shown. In Terminal, run: jarvis doctor", 8)
+    end
+    B.refresh()
+  end)
+end
 local function agents()
   local list, cfg = {}, U.readJSON(J.config .. "agents.json") or {}
-  list[1] = { title = "Show All Agents…", fn = run("jarvis", "agents"), tooltip = "Your scheduled agents, in Jarvis Chat's Agents tab" }
+  list[1] = { title = "Show All Agents…", fn = showAgents, tooltip = "Your scheduled agents, in Jarvis Chat's Agents tab" }
   local q, s = waiting()
-  if q > 0 then list[#list + 1] = { title = q .. (q == 1 and " Question" or " Questions") .. " from Your Agents", fn = run("jarvis", "agents"),
+  if q > 0 then list[#list + 1] = { title = q .. (q == 1 and " Question" or " Questions") .. " from Your Agents", fn = showAgents,
     tooltip = "Answer them in Jarvis Chat's Agents tab" } end
-  if s > 0 then list[#list + 1] = { title = s .. (s == 1 and " Suggestion" or " Suggestions") .. " for Your Agents", fn = run("jarvis", "agents"),
+  if s > 0 then list[#list + 1] = { title = s .. (s == 1 and " Suggestion" or " Suggestions") .. " for Your Agents", fn = showAgents,
     tooltip = "Approve or skip them in Jarvis Chat's Agents tab" } end
   local names = {}
   for name in pairs(cfg) do if name ~= "jarvis" then names[#names + 1] = name end end

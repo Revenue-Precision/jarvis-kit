@@ -110,3 +110,91 @@ pkill -f "mdview $(realpath "$LJM/result.md")" 2>/dev/null
 check "ask on a Mac: a quick reply through jarvis-claude, and the chat is kept" "[ \"\$(MC '$CBM/jarvis-agents' ask leads 'How did it go?')\" = ok ] && [ \"\$(MC '$CBM/jarvis-agents' chat leads --json | jq '.messages | length')\" = 2 ]"
 MC "$CBM/jarvis-agents" review --wait > "$T/review-mac.out" 2>&1; rc=$?
 check "the review runs on a Mac as a read-only jarvis-do job (nothing to suggest from the fake Claude)" "[ $rc = 0 ] && grep -q 'No new suggestions' '$T/review-mac.out' && jq -e '.running == false and .job != null' '$HC/.local/share/jarvis/agents-view/review.json' >/dev/null && jq -e '.opts | index(\"--read-only\") != null and index(\"--no-send\") != null' \"$HC/.local/share/jarvis/jobs/\$(jq -r .job '$HC/.local/share/jarvis/agents-view/review.json')/job.json\" >/dev/null"
+
+# ---- "jarvis agents" (the menu's Show All Agents… and the voice run it with nothing to print to) always shows something:
+# Jarvis Chat on its Agents tab when the app knows --view, an older Jarvis Chat opened with a note, else the list
+AL=$HC/.local/state/jarvis/agents-list.md; APPC="$HC/Applications/Jarvis Chat.app/Contents/MacOS"
+: > "$FAKE_STATE/hs.verbs"; : > "$FAKE_STATE/misc.log"
+MC "$CBM/jarvis" agents < /dev/null > "$T/ja-none.out" 2>&1; rc=$?
+check "Mac, no Jarvis Chat: jarvis agents puts the list in the reading window (nothing printed into nothing)" "[ $rc = 0 ] && grep -qx '# Your Agents' '$AL' && grep -q 'Daily leads' '$AL' && waitfor \"grep -q '^\\[\\\"reader\\\".*Your Agents' '$FAKE_STATE/hs.verbs'\" && [ ! -s '$T/ja-none.out' ]"
+pkill -f "mdview $(realpath "$AL")" 2>/dev/null
+mkdir -p "$APPC"; printf 'binary\0runs jarvis-crew list --json\0' > "$APPC/jarvis-chat"   # the Jarvis Chat before --view
+: > "$FAKE_STATE/hs.verbs"; : > "$FAKE_STATE/misc.log"
+MC "$CBM/jarvis" agents < /dev/null > /dev/null 2>&1
+check "Mac, a Jarvis Chat from before --view: opened as it is, and the island says to open its Agents tab" "grep -qx 'open -a Jarvis Chat' '$FAKE_STATE/misc.log' && ! grep -q -- '--view' '$FAKE_STATE/misc.log' && grep -q '^\\[\"hud\",\"say\",\"Your agents are in Jarvis Chat.s Agents tab. Run jarvis apps' '$FAKE_STATE/hs.verbs'"
+printf 'binary\0open the chat\0' > "$APPC/jarvis-chat"; rm -f "$AL"   # an older one still, with no Agents view at all
+: > "$FAKE_STATE/misc.log"; MC "$CBM/jarvis" agents < /dev/null > /dev/null 2>&1
+check "Mac, a Jarvis Chat with no Agents view: the list in the reading window, with a line to get the new app" "[ ! -s '$FAKE_STATE/misc.log' ] && grep -q 'Daily leads' '$AL' && grep -q 'Run jarvis apps to see them in Jarvis Chat.s Agents tab' '$AL'"
+pkill -f "mdview $(realpath "$AL")" 2>/dev/null
+printf 'binary\0--view VIEW  open on one of the views\0' > "$APPC/jarvis-chat"
+: > "$FAKE_STATE/misc.log"; MC "$CBM/jarvis" agents < /dev/null > /dev/null 2>&1
+check "Mac, a Jarvis Chat that knows --view: it opens on the Agents tab" "grep -qx 'open -n -a Jarvis Chat --args --view agents' '$FAKE_STATE/misc.log'"
+rm -rf "$HC/Applications"
+
+# Linux: the same cases, with stand-ins for the app, uwsm-app, notify-send and mdview
+FL=$T/fake-launch; HLJ=$T/home-launch; mkdir -p "$FL/new" "$FL/old" "$FL/none" "$HLJ"
+for c in uwsm-app notify-send mdview; do printf '#!/bin/sh\necho "%s $*" >> "$FAKE_STATE/launch.log"\n' "$c" > "$FL/$c"; chmod +x "$FL/$c"; done
+printf '#!/bin/sh\necho "Daily leads  [ok]  (leads)"\n' > "$FL/jarvis-agents"; chmod +x "$FL/jarvis-agents"
+printf '#!/bin/sh\n[ "$1" = --help ] && echo "Usage: jarvis-chat [--view VIEW]"\nexit 0\n' > "$FL/new/jarvis-chat"
+printf '#!/bin/sh\n# its Agents tab runs jarvis-crew\n[ "$1" = --help ] && echo "Usage: jarvis-chat"\nexit 0\n' > "$FL/old/jarvis-chat"
+chmod +x "$FL/new/jarvis-chat" "$FL/old/jarvis-chat"
+LJ() { local d=$1; shift; env -u JARVIS_OS_OVERRIDE HOME="$HLJ" WAYLAND_DISPLAY=wayland-1 PATH="$FL/$d:$FL:$PATH" FAKE_STATE="$FAKE_STATE" bash "$KIT/modules/core/home/.local/bin/jarvis" "$@" < /dev/null; }
+: > "$FAKE_STATE/launch.log"; LJ new agents > /dev/null 2>&1
+check "Linux, a Jarvis Chat that knows --view (its --help says so): opened on the Agents tab" "waitfor \"grep -qx 'uwsm-app -- jarvis-chat --view agents' '$FAKE_STATE/launch.log'\""
+: > "$FAKE_STATE/launch.log"; LJ old agents > /dev/null 2>&1
+check "Linux, a Jarvis Chat from before --view: opened as it is, with a note to open its Agents tab" "waitfor \"grep -qx 'uwsm-app -- jarvis-chat' '$FAKE_STATE/launch.log'\" && grep -q \"notify-send -a Jarvis Your agents Your agents are in Jarvis Chat's Agents tab\" '$FAKE_STATE/launch.log'"
+: > "$FAKE_STATE/launch.log"; LJ none agents > "$T/ja-linux.out" 2>&1
+check "Linux, no Jarvis Chat, from a key or the voice: the list in a reading window" "waitfor \"grep -q 'mdview $HLJ/.local/state/jarvis/agents-list.md' '$FAKE_STATE/launch.log'\" && grep -q 'Daily leads' '$HLJ/.local/state/jarvis/agents-list.md' && [ ! -s '$T/ja-linux.out' ]"
+check "Linux, no desktop (no WAYLAND_DISPLAY): the list is printed" "env -u JARVIS_OS_OVERRIDE -u WAYLAND_DISPLAY HOME='$HLJ' PATH='$FL/none:$FL:$PATH' bash '$KIT/modules/core/home/.local/bin/jarvis' agents < /dev/null | grep -q 'Daily leads'"
+
+# ---- the voice lines for your scheduled agents: each catches what it should, and a request about product agents' work
+# (their pull requests, their code) goes on to Claude. voice-command's own cleaning and loop, first match wins.
+fastcmd() {
+  local lc clean re cmd said
+  lc=$(tr '[:upper:]' '[:lower:]' <<<"$2"); clean="${lc//[^a-z0-9 ]/}"; clean="${clean#hey jarvis }"; clean="${clean#jarvis }"
+  while IFS=$'\t' read -r re cmd said; do
+    [[ -z "$re" || "$re" == \#* ]] && continue
+    if [[ "$clean" =~ $re ]]; then printf '%s\n' "$cmd"; return; fi
+  done < "$1"
+  echo CLAUDE
+}
+PHRASES=$(cat <<'EOF'
+say|How are my agents doing?
+say|Hey Jarvis, how are my scheduled agents doing
+say|Anything new from my agents?
+claude|How are my agents doing on the site pull request?
+open|Show me my agents
+open|Jarvis, open my agents.
+open|open the agents tab
+open|What's the leads agent doing?
+claude|show me my agents pull requests
+claude|What's the site agent doing about the footer bug?
+review|Review my agents
+review|Hey Jarvis, can you review my agents?
+review|please review all my scheduled agents
+review|do you have any suggestions for my agents
+claude|Review my agents' pull requests
+claude|Can you review my agents' code for bugs?
+claude|any suggestions for my agents code
+hud|agents theme HUD
+hud|HUD look for my agents
+plain|plain theme for the agents
+claude|the hud look for my agents is too dark
+open|switch on the leads agent
+open|turn the leads agent back on
+claude|turn on the site agent's notifications for pull requests
+EOF
+)
+for FT in "$KIT/modules/core/home/.config/voice-command/fast.tsv" "$KIT/modules/mac/home/.config/voice-command/fast.tsv"; do
+  bad=""
+  while IFS='|' read -r want phrase; do
+    got=$(fastcmd "$FT" "$phrase")
+    case $want in
+      say) [[ $got == *"jarvis-agents say"* ]] ;; open) [ "$got" = "jarvis agents" ] ;; review) [ "$got" = "jarvis-agents review" ] ;;
+      hud) [ "$got" = "jarvis-agents settings theme hud" ] ;; plain) [ "$got" = "jarvis-agents settings theme plain" ] ;; claude) [ "$got" = CLAUDE ] ;;
+    esac || bad+="[$want] $phrase -> $got; "
+  done <<<"$PHRASES"
+  printf '%s' "$bad" > "$T/voice-bad"
+  check "voice (${FT#"$KIT"/modules/}): the agents lines catch their phrases; product agents' pull requests and code go to Claude" "[ ! -s '$T/voice-bad' ]"
+  [ -n "$bad" ] && echo "    $bad"
+done

@@ -605,15 +605,20 @@ fi
 
 # ---------------------------------------------------------------- files the kit no longer ships
 # A file the kit used to install and no longer does is taken out when the kit put it there (it is in the manifest) and
-# it is still exactly as the kit wrote it (its checksum in installed.sha256); one you changed stays, and is named. A
-# retired timer you had switched on is switched off first, and the one that took its place is switched on instead (on a
-# Mac too: the systemctl stand-in turns units into LaunchAgents). Installs that never had these files see nothing.
-#   <file under $HOME> [<the unit that takes its place>]
+# it is still exactly as the kit wrote it (its checksum in installed.sha256); one you changed stays, and is named.
+# Retired files go in groups: a timer, then its service and the command it runs. The timer comes first. When it is
+# switched on it is switched off, even if you changed it (it can't run once its command is gone), and the timer that
+# took its place is switched on instead (on a Mac too: the systemctl stand-in turns units into LaunchAgents). If the
+# timer has to stay (you changed it, or it couldn't be switched off), its service and command stay with it, so nothing
+# is left switched on that can't run. A command the installed Jarvis Chat still runs stays until that app is updated.
+# Installs that never had these files see nothing. What this step did is written to $KIT_STATE/retired.md (the update
+# report shows it).
+#   one group per line: <timer, or -> <the timer that takes its place, or -> <the files that go with it ...>
 RETIRED=(
-  ".local/bin/jarvis-crew"
-  ".config/systemd/user/jarvis-crew-council.timer jarvis-agents-review.timer"
-  ".config/systemd/user/jarvis-crew-council.service"
+  ".config/systemd/user/jarvis-crew-council.timer jarvis-agents-review.timer .config/systemd/user/jarvis-crew-council.service .local/bin/jarvis-crew"
 )
+# a command the Jarvis Chat of its time runs: kept while the Jarvis Chat installed here still has this text in it
+declare -A RET_APP_USES=([.local/bin/jarvis-crew]=jarvis-crew)
 # systemctl may be used here: a normal install in your own session, or `jarvis-kit update` (which runs this with
 # --no-systemd, in your own session). JARVIS_KIT_UNITS_TEST: the tests, with a stand-in systemctl in a throwaway HOME.
 SYS_OK=0
@@ -623,37 +628,104 @@ unit_on() {   # unit_on UNIT: is it switched on? Asks systemctl when it may; oth
   elif [ "$MAC" = 1 ]; then grep -qxF "$1" "$HOME/.local/state/jarvis/mac/units-enabled" 2>/dev/null
   else compgen -G "$HOME/.config/systemd/user/*.wants/$1" >/dev/null; fi
 }
+RET_FILE=$KIT_STATE/retired.md; [ "$DRY" = 1 ] || rm -f "$RET_FILE"
 ret_head=0; ret_said() { [ "$ret_head" = 1 ] || info "Files the kit no longer ships"; ret_head=1; }
-declare -a SWAP=()
-for entry in "${RETIRED[@]}"; do
-  read -r rel new <<<"$entry"; f=$HOME/$rel; u=""
-  [[ $rel == .config/systemd/user/* ]] && u=${rel##*/}
-  [ -n "${SRC_OF[$rel]:-}" ] && continue                         # the kit still installs it
-  grep -qxF "file $f" "$MANIFEST" 2>/dev/null || continue       # never installed by the kit
-  if [ ! -e "$f" ] && [ ! -L "$f" ]; then manifest_drop "file $f"; continue; fi   # already gone
+ret_note() { [ "$DRY" = 1 ] || printf -- '- %s\n' "$*" >> "$RET_FILE"; }
+ret_ok() { ret_said; ok "$*"; ret_note "$*"; }
+ret_warn() { ret_said; warn "$*"; ret_note "$*"; }
+ret_state() {   # ret_state REL: skip (the kit still installs it, or never did) | gone | changed | same
+  local f=$HOME/$1 was
+  if [ -n "${SRC_OF[$1]:-}" ] || ! grep -qxF "file $f" "$MANIFEST" 2>/dev/null; then echo skip; return; fi
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then echo gone; return; fi
   was=$(awk -v f="$f" 'substr($0, 67) == f { print substr($0, 1, 64); exit }' "$KIT_STATE/installed.sha256" 2>/dev/null) || true
-  if [ -z "$was" ] || [ "$was" != "$(sha256sum < "$f" | cut -c1-64)" ]; then
-    ret_said; warn "kept your ~/$rel: you changed it, and the kit no longer uses it (delete it when you like)"; continue
-  fi
+  if [ -z "$was" ] || [ "$was" != "$(sha256sum < "$f" | cut -c1-64)" ]; then echo changed; else echo same; fi
+}
+ret_forget() { manifest_drop "file $HOME/$1"; [[ $1 == .config/systemd/user/* ]] && manifest_drop "unit ${1##*/}"; return 0; }
+ret_names() {   # ret_names A B C: ~/A, ~/B and ~/C
+  local out="" i n=$#
+  for ((i = 1; i <= n; i++)); do
+    out+="~/${!i}"; if [ "$i" -lt $((n - 1)) ]; then out+=", "; elif [ "$i" = $((n - 1)) ]; then out+=" and "; fi
+  done
+  printf '%s' "$out"
+}
+declare -a SWAP=(); declare -A RET_KEEP_SUM=()   # files you changed that stay keep their old checksum too (below)
+for group in "${RETIRED[@]}"; do
+  read -r lead new rest <<<"$group"; read -ra members <<<"$rest"
+  [ "$lead" = - ] && lead=""; [ "$new" = - ] && new=""
+  unset st; declare -A st=(); here=()
+  for rel in $lead "${members[@]}"; do
+    st[$rel]=$(ret_state "$rel")
+    case ${st[$rel]} in gone) ret_forget "$rel" ;; same|changed) here+=("$rel") ;; esac
+  done
+  [ ${#here[@]} -gt 0 ] || continue
   ret_said
-  if [ -n "$u" ] && unit_on "$u"; then
-    if [ "$DRY" = 1 ]; then say_ "  ${c_dim}[dry-run]${c_off} switch off $u${new:+ and switch on $new in its place}"
-    elif [ "$SYS_OK" != 1 ]; then warn "kept ~/$rel: it is switched on (systemctl --user disable --now $u, then install again)"; continue
-    elif systemctl --user disable --now "$u" >/dev/null 2>&1; then ok "switched off $u"; [ -n "$new" ] && SWAP+=("$new")
-    else warn "couldn't switch off $u, so it was kept (systemctl --user disable --now $u)"; continue; fi
+  keep=""; switched=0; u=""
+  if [ -n "$lead" ] && [[ ${st[$lead]} == same || ${st[$lead]} == changed ]]; then   # the timer first
+    u=${lead##*/}
+    if unit_on "$u"; then
+      if [ "$DRY" = 1 ]; then say_ "  ${c_dim}[dry-run]${c_off} switch off $u${new:+ and switch on $new in its place}"; switched=1
+      elif [ "$SYS_OK" = 1 ] && systemctl --user disable --now "$u" >/dev/null 2>&1; then ret_ok "switched off $u"; switched=1
+      else keep=on; fi
+    fi
+    [ -z "$keep" ] && [ "${st[$lead]}" = changed ] && keep=changed
   fi
-  run rm -f "$f"; manifest_drop "file $f"; [ -n "$u" ] && manifest_drop "unit $u"
-  [ "$DRY" = 1 ] || ok "removed ~/$rel (the kit no longer has it)"
+  if [ -n "$keep" ]; then   # the timer stays, so everything it runs stays with it
+    others=()
+    for rel in "${here[@]}"; do
+      [ "${st[$rel]}" = changed ] && RET_KEEP_SUM[$HOME/$rel]=1
+      [ "$rel" != "$lead" ] && others+=("$rel")
+    done
+    with=""; [ ${#others[@]} -gt 0 ] && with=", and with it $(ret_names "${others[@]}")"
+    if [ "$keep" = on ]; then
+      ret_warn "kept ~/$lead$with: it is still switched on and couldn't be switched off here, so what it runs stays and it keeps working. To finish, run systemctl --user disable --now $u, then update the kit again (jarvis-kit update)."
+    else
+      ret_warn "kept your ~/$lead (you changed it)$with: it is switched off and the kit no longer uses them. Delete them together when you like."
+    fi
+  else
+    if [ -n "$lead" ] && [ "${st[$lead]}" = same ]; then
+      run rm -f "$HOME/$lead"; ret_forget "$lead"; [ "$DRY" = 1 ] || ret_ok "removed ~/$lead (the kit no longer has it)"
+    fi
+    for rel in "${members[@]}"; do
+      f=$HOME/$rel; u=""; [[ $rel == .config/systemd/user/* ]] && u=${rel##*/}
+      case ${st[$rel]} in
+        changed) RET_KEEP_SUM[$f]=1; ret_warn "kept your ~/$rel: you changed it, and the kit no longer uses it (delete it when you like)"; continue ;;
+        same) ;;
+        *) continue ;;
+      esac
+      if [ -n "${RET_APP_USES[$rel]:-}" ] && chat_has "${RET_APP_USES[$rel]}"; then
+        ret_warn "kept ~/$rel for now: the Jarvis Chat on this computer still uses it. Run jarvis-kit apps to get the new Jarvis Chat (then quit and reopen it); a later update takes ~/$rel out."
+        continue
+      elif [ -n "${RET_APP_USES[$rel]:-}" ] && chat_open_older; then
+        ret_warn "kept ~/$rel for now: the Jarvis Chat open on this computer started before the new one was installed, and may still use it. Quit Jarvis Chat and open it again; a later update takes ~/$rel out."
+        continue
+      fi
+      if [ -n "$u" ] && unit_on "$u"; then
+        if [ "$DRY" = 1 ]; then say_ "  ${c_dim}[dry-run]${c_off} switch off $u"
+        elif [ "$SYS_OK" = 1 ] && systemctl --user disable --now "$u" >/dev/null 2>&1; then ret_ok "switched off $u"
+        else ret_warn "kept ~/$rel: it is switched on (systemctl --user disable --now $u, then update the kit again)"; continue; fi
+      fi
+      run rm -f "$f"; ret_forget "$rel"
+      [ "$DRY" = 1 ] || ret_ok "removed ~/$rel (the kit no longer has it)"
+    done
+  fi
+  [ "$switched" = 1 ] && [ -n "$new" ] && [ "$DRY" != 1 ] && SWAP+=("$new")
 done
 if [ ${#SWAP[@]} -gt 0 ]; then
   systemctl --user daemon-reload >/dev/null 2>&1 || true
   for n in "${SWAP[@]}"; do
     if [ -f "$HOME/.config/systemd/user/$n" ] && { systemctl --user enable --now "$n" >/dev/null 2>&1 || systemctl --user is-enabled --quiet "$n" 2>/dev/null; }; then
-      grep -qxF "unit $n" "$MANIFEST" 2>/dev/null || manifest_add unit "$n"; ok "switched on $n in its place"
-    else warn "couldn't switch on $n: run systemctl --user enable --now $n"; fi
+      grep -qxF "unit $n" "$MANIFEST" 2>/dev/null || manifest_add unit "$n"; ret_ok "switched on $n in its place"
+    else ret_warn "couldn't switch on $n: run systemctl --user enable --now $n"; fi
   done
 fi
-unset entry rel new f u was
+# The update that first retires these files is run by the jarvis-kit of the version before, whose report doesn't show
+# this step: tell the person from here. A jarvis-kit that shows it in its own report says so (JARVIS_KIT_REPORTS_RETIRED).
+if [ "$UPDATING" = 1 ] && [ "$DRY" != 1 ] && [ -s "$RET_FILE" ] && [ -z "${JARVIS_KIT_REPORTS_RETIRED:-}" ] \
+   && { [ "$LIVE" = 1 ] || [ -n "${JARVIS_KIT_UNITS_TEST:-}" ]; } && [ -x "$HOME/.local/bin/jarvis-notify" ]; then
+  "$HOME/.local/bin/jarvis-notify" --source jarvis-kit --title "Jarvis update: files the kit no longer ships" --level info \
+    --file "$RET_FILE" "$(sed 's/^- //' "$RET_FILE" | paste -sd ';' - | sed 's/;/; /g')" >/dev/null 2>&1 || true
+fi
+unset group lead new rest members st here keep switched others with rel f u n
 
 # ---------------------------------------------------------------- systemd units
 UNITS=(); for m in $MODULES; do for u in $(module_conf "$m" UNITS_ENABLE); do
@@ -738,7 +810,8 @@ if [ "$DRY" != 1 ]; then
   old_sums=$(cat "$KIT_STATE/installed.sha256" 2>/dev/null || true)
   while IFS= read -r f; do
     [ -f "$f" ] && [ ! -L "$f" ] || continue
-    if [ -n "${JARVIS_KIT_KEEP:-}" ] && grep -qxF "$f" "$JARVIS_KIT_KEEP"; then grep -F "  $f" <<<"$old_sums" | head -1   # still yours next time
+    if { [ -n "${JARVIS_KIT_KEEP:-}" ] && grep -qxF "$f" "$JARVIS_KIT_KEEP"; } || [ -n "${RET_KEEP_SUM[$f]:-}" ]; then
+      grep -F "  $f" <<<"$old_sums" | head -1   # still yours next time
     else sha256sum "$f"; fi
   done <<<"$mf_files" > "$KIT_STATE/installed.sha256.new" && mv "$KIT_STATE/installed.sha256.new" "$KIT_STATE/installed.sha256"
 fi

@@ -2,7 +2,7 @@
 # jarvis — the one command to remember.
 #   jarvis              open Jarvis to talk to: the Jarvis Chat app if it's built, else your Jarvis terminal session
 #   jarvis "text"       a quick one-shot request ("open Safari", "focus for 25 minutes"); prints the answer
-#   jarvis agents       your scheduled agents: Jarvis Chat's Agents tab (without the app: jarvis-agents list)
+#   jarvis agents       your scheduled agents: Jarvis Chat's Agents tab (without the app: their list, in the reading window)
 #   jarvis tips         what to say on day one (docs/FIRST-10-MINUTES-MAC.md)
 #   jarvis setup        the set-up window: what macOS has to allow, the keys, things to try
 #   jarvis mac          the Mac guide: install steps, keys, permissions (docs/MAC.md)
@@ -18,16 +18,31 @@ open_doc() {
   if [ -t 1 ] && command -v glow >/dev/null; then glow -p "$f"
   else ~/.local/bin/mdview "$f" || cat "$f"; fi
 }
+# The Jarvis Chat app, if it's built: in /Applications, or in ~/Applications when that wasn't writable.
+APP=""; for a in "/Applications/Jarvis Chat.app" "$HOME/Applications/Jarvis Chat.app"; do [ -d "$a" ] && { APP=$a; break; }; done
+app_has() { local f; for f in "$APP"/Contents/MacOS/*; do [ -f "$f" ] && grep -qaF -- "$1" "$f" && return 0; done; return 1; }
+# a line for you: in Terminal it's printed; from the menu or your voice (no Terminal to print to) the island shows it
+tell() { if [ -t 1 ]; then echo "$1"; else "$HOME/.local/bin/jarvis-note" "$1" 8; fi; }
+agents_list() {   # agents_list ["a line to add"]: your agents' list, in Terminal or else in the reading window
+  local f=$HOME/.local/state/jarvis/agents-list.md rc
+  if [ -t 1 ]; then "$HOME/.local/bin/jarvis-agents" list; rc=$?; [ -n "${1:-}" ] && echo "$1"; exit $rc; fi
+  mkdir -p "${f%/*}"
+  { echo "# Your Agents"; echo; echo '```'; "$HOME/.local/bin/jarvis-agents" list 2>&1; echo '```'
+    [ -n "${1:-}" ] && { echo; echo "$1"; }; } > "$f"
+  "$HOME/.local/bin/mdview" "$f" "Your Agents" >/dev/null 2>&1 || tell "Your agents' list couldn't be shown. In Terminal, run: jarvis agents"
+}
 case ${1:-} in
   "")
     if [ -d "/Applications/Jarvis Chat.app" ] || [ -d "$HOME/Applications/Jarvis Chat.app" ]; then open -a "Jarvis Chat"
     elif [ -x "$HOME/.local/bin/jarvis-session" ]; then exec "$HOME/.local/bin/jarvis-session"
     elif command -v claude >/dev/null; then cd "$HOME/Work" 2>/dev/null; jarvis-trust -q "$PWD" 2>/dev/null; exec claude
     else echo "Claude Code isn't installed yet. Run: jarvis doctor"; exit 1; fi ;;
-  agents)
-    if [ -d "/Applications/Jarvis Chat.app" ] || [ -d "$HOME/Applications/Jarvis Chat.app" ]; then open -n -a "Jarvis Chat" --args --view agents
-    elif [ -x "$HOME/.local/bin/jarvis-agents" ]; then exec "$HOME/.local/bin/jarvis-agents" list
-    else echo "Your agents' list isn't installed yet. Run: jarvis update"; exit 1; fi ;;
+  agents)   # Jarvis Chat on its Agents tab; an older Jarvis Chat (no --view) opened as it is; no app: the list
+    if [ -n "$APP" ] && app_has --view; then open -n -a "Jarvis Chat" --args --view agents
+    elif [ -n "$APP" ] && app_has jarvis-crew; then
+      open -a "Jarvis Chat"; tell "Your agents are in Jarvis Chat's Agents tab. Run jarvis apps to get the newest Jarvis Chat."
+    elif [ -x "$HOME/.local/bin/jarvis-agents" ]; then agents_list ${APP:+"Run jarvis apps to see them in Jarvis Chat's Agents tab."}
+    else echo "Your agents' list isn't installed yet. Run: jarvis update" >&2; exit 1; fi ;;
   tips|first|day-one) open_doc FIRST-10-MINUTES-MAC.md ;;
   setup|welcome) exec "$HOME/.local/bin/jarvis-mac" welcome ;;
   mac|start|steps|guide) open_doc MAC.md ;;

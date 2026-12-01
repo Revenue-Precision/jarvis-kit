@@ -68,6 +68,11 @@ MI "$HI/.local/bin/jarvis-import" "$T/exp/demo-export.tar.gz" > "$T/import3.txt"
 echo '{"theme": "plain"}' > "$T/av-plain.json"; cp "$T/av-plain.json" "$CJ/agents-view.json"
 MI "$HI/.local/bin/jarvis-import" "$T/exp/demo-export.tar.gz" > "$T/import4.txt" 2>&1
 check "an agents-view.json you have keeps your blocks (gets the HUD look) or your look (gets the blocks)" "grep -q 'the HUD look → ~/.config/jarvis/agents-view.json (kept your own blocks)' '$T/import3.txt' && grep -q \"the Crew app's blocks (Work, Every day) → ~/.config/jarvis/agents-view.json (kept your choice of look)\" '$T/import4.txt' && jq -e '.theme == \"plain\" and (.groups | map(.key)) == [\"work\",\"daily\"]' '$CJ/agents-view.json'"
+check "...and the report's next steps name the look the file really has (Plain kept: not the HUD look)" "grep -q 'Agents tab (Map, Cards or List), with the HUD look and your own blocks' '$T/import3.txt' && grep -q 'Agents tab (Map, Cards or List), with the Plain look and the blocks you had in the Crew app' '$T/import4.txt' && ! grep -q 'with the HUD look' '$T/import4.txt'"
+cp "$CJ/agents-view.json" "$T/av-after4.json"; echo '{"theme": "plain", "groups": [' > "$CJ/agents-view.json"   # one that can't be read: left as it is
+MI "$HI/.local/bin/jarvis-import" "$T/exp/demo-export.tar.gz" > "$T/import5.txt" 2>&1
+check "...one that can't be read is left alone, and the next steps say so (no look claimed)" "[ \"\$(cat '$CJ/agents-view.json')\" = '{\"theme\": \"plain\", \"groups\": [' ] && grep -q \"agents-view.json couldn't be read, so it was left as it is and the Crew app's blocks were not copied in\" '$T/import5.txt' && ! grep -q 'with the HUD look' '$T/import5.txt'"
+cp "$T/av-after4.json" "$CJ/agents-view.json"
 python3 - "$T/exp/evil.tar.gz" <<'PY'
 import io, sys, tarfile
 with tarfile.open(sys.argv[1], "w:gz") as t:

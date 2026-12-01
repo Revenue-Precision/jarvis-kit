@@ -468,7 +468,8 @@ update)
     done > "$KEEP"; fi
   UNITDIR=$HOME/.config/systemd/user; BEFORE=$(ls "$UNITDIR" 2>/dev/null)
   LOG=$KIT_STATE/last-update.log; rm -f "$KIT_STATE/apps/last-run.md"
-  if ! JARVIS_KIT_KEEP=$KEEP "$KIT_REPO/install.sh" --yes --no-systemd --no-plugins --no-live-background \
+  # JARVIS_KIT_REPORTS_RETIRED: this report shows what install.sh did with files the kit no longer ships (retired.md)
+  if ! JARVIS_KIT_KEEP=$KEEP JARVIS_KIT_REPORTS_RETIRED=1 "$KIT_REPO/install.sh" --yes --no-systemd --no-plugins --no-live-background \
         ${KIT_PROFILE_DIR:+--profile "$KIT_PROFILE_DIR"} > "$LOG" 2>&1; then
     g reset --quiet --hard "$OLD"; rm -f "$KEEP"
     tell --title "Jarvis update failed" --level error --file "$LOG" "The kit update didn't apply; nothing changed. The log has why."
@@ -490,12 +491,12 @@ update)
     if [ "$MAC" = 1 ] && [ -s "$KIT_STATE/kit-new.list" ]; then   # Mac: settings files you edited (install.sh kit_new)
       echo; echo "## The kit's new version is next to your settings file"; sort -u "$KIT_STATE/kit-new.list" | sed 's|^'"$HOME"'|- ~|; s|$|.kit-new|'
       echo; echo "Compare each .kit-new with your file, copy over what you want, then delete the .kit-new file."; fi
-    RET=$(sed -n '/^==> Files the kit no longer ships/,/^==>/{/^==>/d;s/^ *[^ ]* /- /;p}' "$LOG")   # install.sh's own step
-    if [ -n "$RET" ]; then echo; echo "## Files the kit no longer ships"; printf '%s\n' "$RET"; fi
+    if [ -s "$KIT_STATE/retired.md" ]; then   # install.sh's own step: what it removed, kept or switched on
+      echo; echo "## Files the kit no longer ships"; cat "$KIT_STATE/retired.md"; fi
     if [ -s "$KIT_STATE/apps/last-run.md" ]; then echo; echo "## Desktop apps"; cat "$KIT_STATE/apps/last-run.md"; fi; } > "$REPORT"
   N=$(wc -l < "$KEEP"); rm -f "$KEEP"
   NN=0; [ "$MAC" = 1 ] && [ -s "$KIT_STATE/kit-new.list" ] && NN=$(sort -u "$KIT_STATE/kit-new.list" | wc -l)
-  tell --title "Jarvis updated" --level ok --file "$REPORT" "$BEHIND new kit change(s) applied$([ "$N" -gt 0 ] && echo ", $N file(s) you edited kept as yours")$([ "$NN" -gt 0 ] && echo "; the kit's version of $NN settings file(s) is next to yours as .kit-new")."
+  tell --title "Jarvis updated" --level ok --file "$REPORT" "$BEHIND new kit change(s) applied$([ "$N" -gt 0 ] && echo ", $N file(s) you edited kept as yours")$([ "$NN" -gt 0 ] && echo "; the kit's version of $NN settings file(s) is next to yours as .kit-new")$([ -s "$KIT_STATE/retired.md" ] && echo "; the report says what happened to files the kit no longer ships")."
   [ "$QUIET" = 1 ] || cat "$REPORT" ;;
 
 apps)

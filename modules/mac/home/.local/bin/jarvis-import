@@ -470,10 +470,11 @@ def crew_groups(app):
 def do_crew(app, plan):
     """The Crew app's blocks (Work, Every day...) and its dark look go into ~/.config/jarvis/agents-view.json, which
     Jarvis Chat's Agents tab reads: {"theme": "hud", "groups": [...]}. Merged into one you already have: your own
-    blocks and your own choice of look are kept."""
+    blocks and your own choice of look are kept. Returns None for an app that isn't Crew, else what the file now holds:
+    {"theme": the look, "blocks": "crew" | "yours"}, or {"unread": True} when the file you have couldn't be read."""
     groups = crew_groups(app)
     if not groups:
-        return False
+        return None
     dst = HOME / ".config/jarvis/agents-view.json"
     view = {}
     if dst.exists() or dst.is_symlink():
@@ -485,7 +486,7 @@ def do_crew(app, plan):
         if not isinstance(view, dict):
             plan.did("Agents view", f"{short(dst)} is there but couldn't be read, so it was left as it is "
                                     "(the Crew app's blocks were not copied into it)")
-            return True
+            return {"unread": True}
     new, kept, what = dict(view), [], []
     if isinstance(view.get("groups"), list) and view["groups"]:
         kept.append("your own blocks")
@@ -497,9 +498,10 @@ def do_crew(app, plan):
     else:
         new["theme"] = "hud"
         what.append("the HUD look")
+    now = {"theme": new.get("theme"), "blocks": "yours" if "your own blocks" in kept else "crew"}
     if not what:
         plan.did("Agents view", f"{short(dst)} already has {' and '.join(kept)}, so it was kept as it is")
-        return True
+        return now
     plan.did("Agents view", f"{' and '.join(what)} → {short(dst)}" + (f" (kept {' and '.join(kept)})" if kept else ""))
     if not plan.dry:
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -507,7 +509,24 @@ def do_crew(app, plan):
         tmp.write_text(json.dumps(new, indent=2) + "\n", encoding="utf-8")
         os.chmod(tmp, 0o600)
         os.replace(tmp, dst)
-    return True
+    return now
+
+
+LOOKS = {"hud": "the HUD look", "plain": "the Plain look"}
+
+
+def crew_next(view, dst):
+    """The Next line for the Agents tab, saying the look and blocks the file really has (what do_crew returned)."""
+    head = "Your scheduled agents are in Jarvis Chat's Agents tab (Map, Cards or List)"
+    tail = f"The Crew app doesn't need to be built on the Mac; its source is in {short(dst)}."
+    if view.get("unread"):
+        return (f"{head}. Your ~/.config/jarvis/agents-view.json couldn't be read, so it was left as it is and the Crew "
+                f"app's blocks were not copied in: fix or delete that file, then run the import again. {tail}")
+    theme = view.get("theme")
+    theme = theme if isinstance(theme, str) else ""   # the tab shows anything else as Plain
+    look = LOOKS.get(theme) or (f"your own look ({theme})" if theme else "the Plain look")
+    blocks = "your own blocks" if view.get("blocks") == "yours" else "the blocks you had in the Crew app"
+    return f"{head}, with {look} and {blocks} (~/.config/jarvis/agents-view.json; the tab has a Plain | HUD switch). {tail}"
 
 
 def do_apps(root, plan, env):
@@ -521,10 +540,9 @@ def do_apps(root, plan, env):
             dst = HOME / f".local/share/jarvis/imported/{STAMP}/apps/{a.name}"
             plan.notes.append(f"{work / a.name} already exists: the app {a.name} went to {short(dst)} instead")
         copy_tree(a, dst, plan, "Apps (source)", None, a.name)
-        if do_crew(a, plan):
-            plan.todo.append("Your scheduled agents are in Jarvis Chat's Agents tab (Map, Cards or List), with the HUD look and "
-                             "your own blocks (~/.config/jarvis/agents-view.json; the tab has a Plain | HUD switch). The Crew app "
-                             f"doesn't need to be built on the Mac; its source is in {short(dst)}.")
+        view = do_crew(a, plan)
+        if view is not None:
+            plan.todo.append(crew_next(view, dst))
             continue
         plan.todo.append(f"The app {a.name} is source code in {short(dst)}. To build it on a Mac: brew install qt, then its own "
                          "build script; its README says what to change for macOS.")
