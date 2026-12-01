@@ -44,8 +44,15 @@ what's on my list / my tasks / what do I need to do → jtask list   (reply: the
 # Delegation (background agents). Reply briefly that you've handed it off, e.g. "On it. I'll report back."
 go and X / look into X / research X / find out X / work out X / can you X (a job that takes more than a few seconds, not a desktop action) → jarvis-do --source voice "X (full request, in @@JARVIS_USER_NAME@@'s words)"
 a code job naming a project in @@JARVIS_WORK_DIR@@ → ls @@JARVIS_WORK_DIR@@ to find the folder, then jarvis-do --source voice --cwd @@JARVIS_WORK_DIR@@/<folder> "X"
-how are my agents doing / any jobs running / what's Jarvis working on → jarvis-jobs say   (reply with that sentence)
+how are my jobs doing / any jobs running / what's Jarvis working on → jarvis-jobs say   (reply with that sentence)
 add X to the night list / tonight work on X → jtask add "X" --for claude [--project ~/Work/<folder>]
+
+# Your scheduled agents (the ones that run on a timer: jarvis-agents; Jarvis Chat's Agents tab shows them). Not the same as product agents (jarvis-agent: one per project, working on branches).
+how are my agents doing / anything from my agents → jarvis-agents say   (reply with that sentence)
+what is the <name> agent doing / show me my agents → jarvis agents   (opens the Agents tab; reply "Here they are.")
+run the <name> agent now → jarvis-agents list, then jarvis-agents run <id>   (reply that it has started)
+review my agents / any suggestions for my agents → jarvis-agents review   (read-only; reply that the suggestions will be in the Agents tab)
+agents theme HUD / agents theme plain → jarvis-agents settings theme hud | jarvis-agents settings theme plain
 
 # YouTube — ALWAYS actually play a video, never just open a search page.
 play something / put something on YouTube (a mood/genre, e.g. "something chill") → jarvis-yt search "<good query for that mood, e.g. chill lofi mix>" 8, pick the best fit (prefer long mixes for background music, varied picks, skip shorts), then jarvis-yt play <id>. Reply with the title in a few words.

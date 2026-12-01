@@ -2,6 +2,7 @@
 # jarvis — the one command to remember.
 #   jarvis              open Jarvis to talk to: the Jarvis Chat window if it's built, else your Jarvis terminal session
 #   jarvis "text"       a quick one-shot request ("open Spotify", "focus for 25 minutes"); prints the answer
+#   jarvis agents       your scheduled agents: Jarvis Chat's Agents tab (in a terminal: jarvis-agents list)
 #   jarvis tips         what to say on day one (docs/FIRST-10-MINUTES.md)
 #   jarvis start        the install steps and what you should see after each (docs/START-HERE.md)
 #   jarvis doctor       check everything and print plain fixes (same as jarvis-kit doctor)
@@ -23,6 +24,10 @@ case ${1:-} in
     elif command -v jarvis-session >/dev/null && [ -n "${WAYLAND_DISPLAY:-}" ]; then exec jarvis-session
     elif command -v claude >/dev/null; then cd "$HOME/Work" 2>/dev/null; jarvis-trust -q "$PWD" 2>/dev/null; exec claude
     else echo "Claude Code isn't installed yet. Run: jarvis doctor"; exit 1; fi ;;
+  agents)
+    if command -v jarvis-chat >/dev/null && [ -n "${WAYLAND_DISPLAY:-}" ]; then (setsid uwsm-app -- jarvis-chat --view agents >/dev/null 2>&1 &)
+    elif command -v jarvis-agents >/dev/null; then exec jarvis-agents list
+    else echo "Your agents' list isn't installed yet. Run: jarvis update"; exit 1; fi ;;
   tips|first|day-one) open_doc FIRST-10-MINUTES.md ;;
   start|steps) open_doc START-HERE.md ;;
   doctor|update|apps|uninstall|status|render|take|version|setup-voice|setup-wake|setup-gestures) exec jarvis-kit "$@" ;;

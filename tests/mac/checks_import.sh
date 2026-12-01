@@ -29,8 +29,8 @@ printf -- '---\nname: demo\n---\nA demo skill.\n' > "$E/claude/skills/demo/SKILL
 printf '# Memory\n- demo note\n' > "$E/claude/memory/MEMORY.md"
 echo '{}' > "$E/plugins/panel/manifest.json"; echo '# Demo app' > "$E/apps/demoapp/README.md"
 printf '%s\n' 'Item {' '    readonly property var blockDefs: [' \
-  '        { key: "sales",   title: qsTr("SALES"),    side: 0, ids: ["outbound", "outbound-acme"] },' \
-  '        { key: "day",     title: qsTr("YOUR DAY"), side: 1, ids: ["eod", "night"] }' '    ]' '}' > "$E/apps/crew/src/CrewMap.qml"
+  '        { key: "work",    title: qsTr("WORK"),      side: 0, ids: ["leads", "leads-acme"] },' \
+  '        { key: "daily",   title: qsTr("EVERY DAY"), side: 1, ids: ["eod", "night"] }' '    ]' '}' > "$E/apps/crew/src/CrewMap.qml"
 tar -czf "$T/exp/demo-export.tar.gz" -C "$T/exp" demo-export
 cp "$HI/.config/jarvis/focus-distractions" "$T/focus.mac"; grep '^JARVIS_MODULES=' "$HI/.config/jarvis/kit.env" > "$T/modules.mac"
 
@@ -56,11 +56,17 @@ check "names.md: the Omarchy tool names become the words you say on a Mac" "grep
 check "agents start fresh conversations on the Mac; their old session ids are kept" "jq -e '.site.omarchy_session == \"abc-123\" and (.site | has(\"session\") | not) and .site.repo == \"$HI/Work/site\"' '$CJ/agents.json'"
 check "briefs, Claude Code agents, skills and memory land where they are used" "grep -q '$HI/Work/briefs/demo/' '$HI/Work/briefs/demo/BRIEF.md' && [ -f '$HI/.claude/agents/demo.md' ] && [ -f '$HI/.claude/skills/demo/SKILL.md' ] && [ -f \"$HI/.claude/projects/\$(printf '%s' '$HI/Work' | sed 's/[^A-Za-z0-9-]/-/g')/memory/MEMORY.md\" ]"
 check "an app's source goes to your work folder; the Omarchy panel stays out" "[ -f '$HI/Work/demoapp/README.md' ] && grep -q 'plugins/' '$T/import.txt' && [ ! -e '$HI/.config/quickshell' ]"
-check "Crew's blocks become your crew.json, for you only, and the report says Crew is in Jarvis Chat now" "jq -e '.groups == [{\"key\":\"sales\",\"title\":\"Sales\",\"side\":0,\"ids\":[\"outbound\",\"outbound-acme\"]},{\"key\":\"day\",\"title\":\"Your day\",\"side\":1,\"ids\":[\"eod\",\"night\"]}]' '$CJ/crew.json' && [ \"\$(stat -c %a '$CJ/crew.json')\" = 600 ] && grep -q 'Crew is part of Jarvis Chat now' '$T/import.txt' && [ -f '$HI/Work/crew/src/CrewMap.qml' ]"
+check "the Crew app's blocks and the HUD look go into agents-view.json, for you only; the report points to the Agents tab" "jq -e '.theme == \"hud\" and .groups == [{\"key\":\"work\",\"title\":\"Work\",\"side\":0,\"ids\":[\"leads\",\"leads-acme\"]},{\"key\":\"daily\",\"title\":\"Every day\",\"side\":1,\"ids\":[\"eod\",\"night\"]}]' '$CJ/agents-view.json' && [ \"\$(stat -c %a '$CJ/agents-view.json')\" = 600 ] && [ ! -e '$CJ/crew.json' ] && grep -q \"Your scheduled agents are in Jarvis Chat's Agents tab\" '$T/import.txt' && grep -q 'with the HUD look' '$T/import.txt' && ! grep -q 'Crew is part of' '$T/import.txt' && [ -f '$HI/Work/crew/src/CrewMap.qml' ]"
 check "the report says what is still to do (the token, secrets) and is kept, for you only" "grep -q '<SET ON MAC>' '$T/import.txt' && grep -q 'secrets.env' '$T/import.txt' && f=\$(ls '$HI'/.local/share/jarvis/imported/*/IMPORT-REPORT.md | head -1) && [ \"\$(stat -c %a \"\$f\")\" = 600 ] && [ \"\$(stat -c %a \"\$(dirname \"\$f\")\")\" = 700 ]"
 cp "$HI/.local/bin/jarvis-demo-agent" "$T/demo-agent.1"
 MI "$HI/.local/bin/jarvis-import" "$T/exp/demo-export.tar.gz" > "$T/import2.txt" 2>&1
-check "running it again changes nothing more" "cmp -s '$HI/.local/bin/jarvis-demo-agent' '$T/demo-agent.1' && grep -q 'persona.md: already the same' '$T/import2.txt' && [ \"\$(ls '$CJ'/persona.md.before-import-* | wc -l)\" = 1 ] && grep -q 'crew.json is already there, so it was kept' '$T/import2.txt'"
+check "running it again changes nothing more" "cmp -s '$HI/.local/bin/jarvis-demo-agent' '$T/demo-agent.1' && grep -q 'persona.md: already the same' '$T/import2.txt' && [ \"\$(ls '$CJ'/persona.md.before-import-* | wc -l)\" = 1 ] && grep -q 'agents-view.json already has your own blocks and your choice of look, so it was kept' '$T/import2.txt'"
+# merged into an agents-view.json you already have: your blocks and your look win, only what is missing is added
+echo '{"groups": [{"key": "mine", "title": "Mine", "side": 0, "ids": ["eod"]}]}' > "$CJ/agents-view.json"
+MI "$HI/.local/bin/jarvis-import" "$T/exp/demo-export.tar.gz" > "$T/import3.txt" 2>&1
+echo '{"theme": "plain"}' > "$T/av-plain.json"; cp "$T/av-plain.json" "$CJ/agents-view.json"
+MI "$HI/.local/bin/jarvis-import" "$T/exp/demo-export.tar.gz" > "$T/import4.txt" 2>&1
+check "an agents-view.json you have keeps your blocks (gets the HUD look) or your look (gets the blocks)" "grep -q 'the HUD look → ~/.config/jarvis/agents-view.json (kept your own blocks)' '$T/import3.txt' && grep -q \"the Crew app's blocks (Work, Every day) → ~/.config/jarvis/agents-view.json (kept your choice of look)\" '$T/import4.txt' && jq -e '.theme == \"plain\" and (.groups | map(.key)) == [\"work\",\"daily\"]' '$CJ/agents-view.json'"
 python3 - "$T/exp/evil.tar.gz" <<'PY'
 import io, sys, tarfile
 with tarfile.open(sys.argv[1], "w:gz") as t:

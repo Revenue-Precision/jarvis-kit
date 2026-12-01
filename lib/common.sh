@@ -25,6 +25,11 @@ manifest_add() {   # manifest_add <kind> <args...>   (kinds: file, backup, unit,
   mkdir -p "$KIT_STATE"; printf '%s\n' "$*" >> "$MANIFEST"
 }
 
+manifest_drop() {   # manifest_drop <line>: forget one manifest line (a file the kit no longer ships)
+  [ "$DRY" = 1 ] && return 0; [ -f "$MANIFEST" ] || return 0
+  grep -vxF -- "$*" "$MANIFEST" > "$MANIFEST.tmp" || true; mv "$MANIFEST.tmp" "$MANIFEST"
+}
+
 # backup_file PATH — copy PATH into this run's backup folder (once) and record it
 backup_file() {
   local p=$1 rel dst

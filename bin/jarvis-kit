@@ -490,6 +490,8 @@ update)
     if [ "$MAC" = 1 ] && [ -s "$KIT_STATE/kit-new.list" ]; then   # Mac: settings files you edited (install.sh kit_new)
       echo; echo "## The kit's new version is next to your settings file"; sort -u "$KIT_STATE/kit-new.list" | sed 's|^'"$HOME"'|- ~|; s|$|.kit-new|'
       echo; echo "Compare each .kit-new with your file, copy over what you want, then delete the .kit-new file."; fi
+    RET=$(sed -n '/^==> Files the kit no longer ships/,/^==>/{/^==>/d;s/^ *[^ ]* /- /;p}' "$LOG")   # install.sh's own step
+    if [ -n "$RET" ]; then echo; echo "## Files the kit no longer ships"; printf '%s\n' "$RET"; fi
     if [ -s "$KIT_STATE/apps/last-run.md" ]; then echo; echo "## Desktop apps"; cat "$KIT_STATE/apps/last-run.md"; fi; } > "$REPORT"
   N=$(wc -l < "$KEEP"); rm -f "$KEEP"
   NN=0; [ "$MAC" = 1 ] && [ -s "$KIT_STATE/kit-new.list" ] && NN=$(sort -u "$KIT_STATE/kit-new.list" | wc -l)

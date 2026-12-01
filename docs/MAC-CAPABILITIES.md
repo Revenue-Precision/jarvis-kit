@@ -73,6 +73,7 @@ it acts. `jarvis-mac help` lists every command; you can just ask in plain words.
 | Approvals | A job asks before anything that sends, buys or deletes (`jarvis-approve`): Approve or Reject in Needs You; it waits up to four hours |
 | Answer Claude Code's permission requests | Needs You shows exactly what a session wants to run: Allow Once, Deny, Open Session. Answer there or in the terminal; the first answer wins. "Allow it" by voice when only one is waiting |
 | Product agents | One long-lived Claude per product repo: Jarvis menu › Agents › an agent › Open Session or Give It a Task… ("have the site agent fix the footer"): it works on a branch and opens a pull request, never merges |
+| Your scheduled agents | Jarvis Chat's Agents tab (Jarvis menu › Agents › Show All Agents…, `jarvis agents`, "show me my agents"): Map, Cards or List, Plain or HUD look. "How are my agents doing?", "run the leads agent now"; the Agents menu says when questions wait. Get Suggestions ("review my agents", `jarvis-agents review`): a read-only review that suggests small improvements, which you approve or skip; optional on weekdays at 12:15 (`jarvis-agents-review.timer`) |
 | Every Claude Code session on the Mac | Jarvis menu › Sessions: what each is doing (working, needs you, finished), including background sessions (`claude --bg`); open one, or send it a message |
 | Recurring work | "every Monday at 9, chase late invoices", "when a file lands in Contracts, summarise it": routines, under Jarvis menu › Routines (run now, pause, delete) |
 | On its own | Morning brief, meeting heads-ups with a Join button, the day wrap, the night shift (work you put on the night list) |
@@ -90,7 +91,7 @@ it acts. `jarvis-mac help` lists every command; you can just ask in plain words.
 | Your own voice commands | `~/.config/voice-command/shortcuts.md` (phrase → command) and `fast.d/*.tsv` (instant, no Claude call) |
 | Rules for Jarvis | "always answer in one sentence": `jarvis-mac persona add …` (and `persona undo`); or edit `persona.md` |
 | The look | Island only, island and full-screen rings, or rings behind the windows (Jarvis menu › Settings › Display) |
-| Your agents, routines, focus list | `agents.json`, routines in a sentence, `focus-distractions` (app names) |
+| Your agents, routines, focus list | `agents.json`, routines in a sentence, `focus-distractions` (app names); your scheduled agents' blocks and look in `agents-view.json` |
 | Updates keep your edits | Your edited files are never overwritten (the kit's new version goes next to them as `.kit-new`); kit.env keeps your comments |
 | Coming from Omarchy | `./install-mac.sh --import <export>` brings your own Jarvis across, for you only (see MAC.md) |
 

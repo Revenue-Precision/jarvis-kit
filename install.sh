@@ -281,6 +281,7 @@ for m in $MODULES; do
         jarvis-gestures.service) q='Hand gestures (webcam, local; needs jarvis-kit setup-gestures)' ;;
         jarvis-power.service) q='Battery saver (pauses gestures while unplugged)' ;;
         jarvis-crashfix.service) q='Crash fixer (Claude diagnoses and fixes crashes; replaces Omarchy crash toasts)' ;;
+        jarvis-agents-review.timer) q='Agents review on weekdays at 12:15: a read-only look at your scheduled agents that suggests small improvements (questions always wait for you)' ;;
         jarvis-autopilot.timer) q='Autopilot (hands backlog items to agents every 10 min)' ;;
         jarvis-report-fixer.timer) q='Daily-report fixer at 09:00 (configure JARVIS_FIXER_* first)' ;;
         jarvis-watch.timer) q='Watcher every 10 min: PR conflicts → agent, merges handled, a comment-only review of new agent PRs, disk guardian' ;;
@@ -597,6 +598,58 @@ if [ "$DO_PLUGINS" = 1 ]; then
     done; done
   else warn "no ~/.config/omarchy/shell.json: enable the plugins later with: omarchy plugin enable jarviskit.hud"; fi
 fi
+
+# ---------------------------------------------------------------- files the kit no longer ships
+# A file the kit used to install and no longer does is taken out when the kit put it there (it is in the manifest) and
+# it is still exactly as the kit wrote it (its checksum in installed.sha256); one you changed stays, and is named. A
+# retired timer you had switched on is switched off first, and the one that took its place is switched on instead (on a
+# Mac too: the systemctl stand-in turns units into LaunchAgents). Installs that never had these files see nothing.
+#   <file under $HOME> [<the unit that takes its place>]
+RETIRED=(
+  ".local/bin/jarvis-crew"
+  ".config/systemd/user/jarvis-crew-council.timer jarvis-agents-review.timer"
+  ".config/systemd/user/jarvis-crew-council.service"
+)
+# systemctl may be used here: a normal install in your own session, or `jarvis-kit update` (which runs this with
+# --no-systemd, in your own session). JARVIS_KIT_UNITS_TEST: the tests, with a stand-in systemctl in a throwaway HOME.
+SYS_OK=0
+[ "$DRY" != 1 ] && { [ "$DO_SYSTEMD" = 1 ] || { [ "$UPDATING" = 1 ] && [ "$LIVE" = 1 ]; } || [ -n "${JARVIS_KIT_UNITS_TEST:-}" ]; } && SYS_OK=1
+unit_on() {   # unit_on UNIT: is it switched on? Asks systemctl when it may; otherwise looks at the files systemctl keeps
+  if [ "$SYS_OK" = 1 ]; then systemctl --user is-enabled --quiet "$1" 2>/dev/null
+  elif [ "$MAC" = 1 ]; then grep -qxF "$1" "$HOME/.local/state/jarvis/mac/units-enabled" 2>/dev/null
+  else compgen -G "$HOME/.config/systemd/user/*.wants/$1" >/dev/null; fi
+}
+ret_head=0; ret_said() { [ "$ret_head" = 1 ] || info "Files the kit no longer ships"; ret_head=1; }
+declare -a SWAP=()
+for entry in "${RETIRED[@]}"; do
+  read -r rel new <<<"$entry"; f=$HOME/$rel; u=""
+  [[ $rel == .config/systemd/user/* ]] && u=${rel##*/}
+  [ -n "${SRC_OF[$rel]:-}" ] && continue                         # the kit still installs it
+  grep -qxF "file $f" "$MANIFEST" 2>/dev/null || continue       # never installed by the kit
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then manifest_drop "file $f"; continue; fi   # already gone
+  was=$(awk -v f="$f" 'substr($0, 67) == f { print substr($0, 1, 64); exit }' "$KIT_STATE/installed.sha256" 2>/dev/null) || true
+  if [ -z "$was" ] || [ "$was" != "$(sha256sum < "$f" | cut -c1-64)" ]; then
+    ret_said; warn "kept your ~/$rel: you changed it, and the kit no longer uses it (delete it when you like)"; continue
+  fi
+  ret_said
+  if [ -n "$u" ] && unit_on "$u"; then
+    if [ "$DRY" = 1 ]; then say_ "  ${c_dim}[dry-run]${c_off} switch off $u${new:+ and switch on $new in its place}"
+    elif [ "$SYS_OK" != 1 ]; then warn "kept ~/$rel: it is switched on (systemctl --user disable --now $u, then install again)"; continue
+    elif systemctl --user disable --now "$u" >/dev/null 2>&1; then ok "switched off $u"; [ -n "$new" ] && SWAP+=("$new")
+    else warn "couldn't switch off $u, so it was kept (systemctl --user disable --now $u)"; continue; fi
+  fi
+  run rm -f "$f"; manifest_drop "file $f"; [ -n "$u" ] && manifest_drop "unit $u"
+  [ "$DRY" = 1 ] || ok "removed ~/$rel (the kit no longer has it)"
+done
+if [ ${#SWAP[@]} -gt 0 ]; then
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
+  for n in "${SWAP[@]}"; do
+    if [ -f "$HOME/.config/systemd/user/$n" ] && { systemctl --user enable --now "$n" >/dev/null 2>&1 || systemctl --user is-enabled --quiet "$n" 2>/dev/null; }; then
+      grep -qxF "unit $n" "$MANIFEST" 2>/dev/null || manifest_add unit "$n"; ok "switched on $n in its place"
+    else warn "couldn't switch on $n: run systemctl --user enable --now $n"; fi
+  done
+fi
+unset entry rel new f u was
 
 # ---------------------------------------------------------------- systemd units
 UNITS=(); for m in $MODULES; do for u in $(module_conf "$m" UNITS_ENABLE); do

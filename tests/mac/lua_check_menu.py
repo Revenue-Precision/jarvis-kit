@@ -4,7 +4,8 @@
   lua_check_menu.py <HOME of a pretend-Mac install>
 
 Jobs: New Job…, and for each job what can be done with it (follow or stop a running one, read or retry a finished one).
-Agents: open, or give one a task. Sessions: open, or send a message. Settings: the switches jarvis-mac setting keeps,
+Agents: Show All Agents… (jarvis agents) and a line for what your scheduled agents wait on you for; a product agent:
+open, or give it a task. Sessions: open, or send a message. Settings: the switches jarvis-mac setting keeps,
 answered at once. This Mac: keep awake, hands off, what Jarvis did, check this Mac. Stop Everything Now."""
 import json, os, sys
 
@@ -82,7 +83,26 @@ n0 = len(ran("jarvis-do")); jobs[0]["fn"]()
 check("...and Cancel starts nothing", len(ran("jarvis-do")) == n0)
 
 print("Lua (menu): agents and sessions")
-agent = item(item(top, "Agents")["menu"], "Acme site")
+arows = item(top, "Agents")["menu"]
+check("Agents starts with Show All Agents…, which runs jarvis agents", arows[0]["title"] == "Show All Agents…" and callable(arows[0]["fn"]), str([a.get("title") for a in arows]))
+n0 = len(ran("jarvis")); arows[0]["fn"]()
+check("...jarvis agents opens Jarvis Chat on the Agents tab", ran("jarvis")[n0:] and ran("jarvis")[-1][1:] == ["agents"], str(ran("jarvis")[n0:]))
+check("nothing waiting: no line for it", not any("from Your Agents" in a.get("title", "") or "for Your Agents" in a.get("title", "") for a in arows))
+stub = os.path.join(HOME, ".local/bin/jarvis-agents"); made = not os.path.exists(stub)
+if made:   # before the kit has it: a stand-in, so the refresh has something to run
+    open(stub, "w").write("#!/bin/sh\necho '{\"items\": []}'\n"); os.chmod(stub, 0o755)
+n0 = len(ran("jarvis-agents")); J.menubar.refresh()
+check("the menu's refresh asks jarvis-agents what waits", ran("jarvis-agents")[n0:] and ran("jarvis-agents")[-1][1:] == ["suggestions", "--json"], str(ran("jarvis-agents")[n0:]))
+if made:
+    os.remove(stub)
+J.menubar.agentsWaiting = to_lua({"items": [{"id": "a", "kind": "question", "status": "pending"}, {"id": "b", "kind": "question"},
+                                           {"id": "c", "kind": "improve", "status": "pending"}, {"id": "d", "kind": "note", "status": "failed"},
+                                           {"id": "e", "kind": "question", "status": "applying"}]})
+arows = item(menu(), "Agents")["menu"]
+check("what waits gets a line each: 2 questions, 1 suggestion (applying and failed ones don't count)",
+      [a.get("title") for a in arows[:3]] == ["Show All Agents…", "2 Questions from Your Agents", "1 Suggestion for Your Agents"] and all(callable(a.get("fn")) for a in arows[:3]),
+      str([a.get("title") for a in arows]))
+agent = item(arows, "Acme site")
 check("an agent can be opened or given a task", agent and [m["title"] for m in agent["menu"]] == ["Open Session", "Give It a Task…"], str(agent))
 lua.execute('hs.dialog.textPrompt = function() return "Start", "fix the footer link" end')
 n0 = len(ran("jarvis-agent")); agent["menu"][1]["fn"]()

@@ -23,3 +23,8 @@ jarvis theme off|theme mode off|turn off (the )?jarvis theme|island mode	jarvis-
 ^toggle dark mode$	jarvis-mac dark toggle	Done.
 ^(turn |switch )?(the )?(sound|volume|speakers?) off$|^turn off (the )?(sound|volume|speakers?)$	jarvis-mac volume mute	Sound off.
 ^(turn |switch )?(the )?(sound|volume|speakers?) (back )?on$|^turn on (the )?(sound|volume|speakers?)$	jarvis-mac volume unmute	Sound on.
+how are my (scheduled )?agents( doing)?|anything (new )?from my agents	t=$(jarvis-agents say); if [ -e ~/.config/say/muted ]; then jarvis-note "$t" 8; else flock ~/.config/say/.lock say "$t"; fi	
+(open|show|see) (me )?(all )?(my |the )?(scheduled )?agents( tab)?$|what ?i?s the [a-z0-9 ]+ agent doing	jarvis agents	Here they are.
+review (all )?my agents|any suggestions for (all )?my agents	jarvis-agents review	Looking over your agents. The suggestions will be in the Agents tab.
+agents? (theme|look) (to )?hud$|hud (theme|look) for (my |the )?agents	jarvis-agents settings theme hud	The HUD look for your agents.
+agents? (theme|look) (to )?plain$|plain (theme|look) for (my |the )?agents	jarvis-agents settings theme plain	The plain look for your agents.

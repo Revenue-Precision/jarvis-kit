@@ -1,0 +1,63 @@
+# shellcheck shell=bash
+# Sourced by tests/mac.sh (section 12): files the kit no longer ships (install.sh). An update takes out the old
+# agents command and its review units when the kit put them there and nobody changed them; a timer that was switched
+# on is switched off and the agents review timer switched on in its place. On a pretend Mac (the systemctl stand-in
+# makes LaunchAgents) and on Linux (a stand-in systemctl that records what it is asked).
+# An "old" kit that still ships the files and a "new" one without them are both made from this kit, so the checks hold
+# whichever of the two this kit is.
+KO=$T/kit-old; KN=$T/kit-new; mkdir -p "$KO" "$KN"
+for d in "$KO" "$KN"; do (cd "$KIT" && tar --exclude=.git --exclude='*/build' -cf - .) | tar -C "$d" -xf -; done
+KB=modules/core/home/.local/bin; KU=modules/core/home/.config/systemd/user
+if [ ! -f "$KO/$KB/jarvis-crew" ]; then   # the old kit: the command and its two units as they were
+  printf '#!/usr/bin/env python3\nprint("your scheduled agents")\n' > "$KO/$KB/jarvis-crew"; chmod +x "$KO/$KB/jarvis-crew"
+  printf '[Unit]\nDescription=Jarvis agents review\n[Service]\nType=oneshot\nExecStart=%%h/.local/bin/jarvis-crew council\n' > "$KO/$KU/jarvis-crew-council.service"
+  printf '[Timer]\nOnCalendar=Mon..Fri 12:15\n[Install]\nWantedBy=timers.target\n' > "$KO/$KU/jarvis-crew-council.timer"
+fi
+rm -f "$KN/$KB/jarvis-crew" "$KN/$KU/jarvis-crew-council.service" "$KN/$KU/jarvis-crew-council.timer"   # the new kit
+if [ ! -f "$KN/$KU/jarvis-agents-review.timer" ]; then
+  printf '[Unit]\nDescription=Jarvis agents review\n[Service]\nType=oneshot\nExecStart=%%h/.local/bin/jarvis-agents review\n' > "$KN/$KU/jarvis-agents-review.service"
+  printf '[Timer]\nOnCalendar=Mon..Fri 12:15\n[Install]\nWantedBy=timers.target\n' > "$KN/$KU/jarvis-agents-review.timer"
+fi
+sed -i 's/jarvis-crew-council\.timer/jarvis-agents-review.timer/' "$KN/modules/core/module.conf"
+: > "$T/kit-keep"   # what `jarvis-kit update` hands install.sh: the files you changed (none here)
+UPD=(--yes --no-systemd --no-plugins --no-live-background --no-setup-voice)
+
+# ---- a Mac that had the review timer switched on
+HK=$T/home-kit; mkdir -p "$HK"
+MK() { env HOME="$HK" JARVIS_OS_OVERRIDE=Darwin PATH="$FAKE:$PATH" JARVIS_HS="$FAKE/hs" FAKE_STATE="$FAKE_STATE" "$@"; }
+SCK() { MK env PATH="$HK/.local/share/jarvis/mac/shims:$FAKE:$PATH" systemctl --user "$@"; }
+MK "$KO/install.sh" --yes --no-setup-voice --name Sam > "$T/install-kit-old.log" 2>&1
+SCK enable --now jarvis-crew-council.timer >/dev/null 2>&1
+check "before: the old kit put the old agents command and its review timer on the Mac, switched on" "[ -f '$HK/.local/bin/jarvis-crew' ] && SCK is-enabled --quiet jarvis-crew-council.timer && [ -f '$HK/Library/LaunchAgents/com.jarvis.jarvis-crew-council.plist' ]"
+MK env JARVIS_KIT_KEEP="$T/kit-keep" JARVIS_KIT_UNITS_TEST=1 "$KN/install.sh" "${UPD[@]}" > "$T/install-kit-new.log" 2>&1
+KS=$HK/.local/share/jarvis-kit
+check "an update takes them out (the kit put them there, nobody changed them) and forgets them" "[ ! -e '$HK/.local/bin/jarvis-crew' ] && [ ! -e '$HK/.config/systemd/user/jarvis-crew-council.timer' ] && [ ! -e '$HK/.config/systemd/user/jarvis-crew-council.service' ] && ! grep -q 'jarvis-crew' '$KS/manifest' && ! grep -q 'jarvis-crew' '$KS/installed.sha256' && grep -q 'removed ~/.local/bin/jarvis-crew (the kit no longer has it)' '$T/install-kit-new.log'"
+check "the switched-on review timer is switched off and the agents review switched on in its place (a LaunchAgent)" "! SCK is-enabled --quiet jarvis-crew-council.timer && SCK is-enabled --quiet jarvis-agents-review.timer && [ ! -e '$HK/Library/LaunchAgents/com.jarvis.jarvis-crew-council.plist' ] && [ -f '$HK/Library/LaunchAgents/com.jarvis.jarvis-agents-review.plist' ] && grep -qx 'unit jarvis-agents-review.timer' '$KS/manifest' && grep -q 'switched on jarvis-agents-review.timer in its place' '$T/install-kit-new.log'"
+MK env JARVIS_KIT_KEEP="$T/kit-keep" JARVIS_KIT_UNITS_TEST=1 "$KN/install.sh" "${UPD[@]}" > "$T/install-kit-new2.log" 2>&1
+check "the next update has nothing more to take out" "! grep -q 'Files the kit no longer ships' '$T/install-kit-new2.log' && SCK is-enabled --quiet jarvis-agents-review.timer"
+
+# ---- a Mac where you changed the old command and never switched the timer on
+HK2=$T/home-kit2; mkdir -p "$HK2"
+MK env HOME="$HK2" "$KO/install.sh" --yes --no-setup-voice --name Sam > "$T/install-kit2-old.log" 2>&1
+echo '# my change' >> "$HK2/.local/bin/jarvis-crew"
+MK env HOME="$HK2" JARVIS_KIT_KEEP="$T/kit-keep" JARVIS_KIT_UNITS_TEST=1 "$KN/install.sh" "${UPD[@]}" > "$T/install-kit2-new.log" 2>&1
+check "a file you changed stays and is named; a timer that was off just goes, and nothing is switched on" "grep -q '# my change' '$HK2/.local/bin/jarvis-crew' && grep -q 'kept your ~/.local/bin/jarvis-crew: you changed it' '$T/install-kit2-new.log' && [ ! -e '$HK2/.config/systemd/user/jarvis-crew-council.timer' ] && ! grep -qx 'jarvis-agents-review.timer' '$HK2/.local/state/jarvis/mac/units-enabled'"
+
+# ---- Linux: the same update, with a stand-in systemctl
+FS=$T/fake-sysd; mkdir -p "$FS"
+cat > "$FS/systemctl" <<'EOF'
+#!/bin/bash
+echo "$*" >> "$FAKE_STATE/kit-systemctl.log"
+case "$*" in *is-enabled*jarvis-crew-council.timer*) [ -e "$FAKE_STATE/kit-council-off" ] && exit 1; exit 0 ;; *is-enabled*) exit 1 ;; esac
+case "$*" in *disable*jarvis-crew-council.timer*) touch "$FAKE_STATE/kit-council-off" ;; esac
+exit 0
+EOF
+chmod +x "$FS/systemctl"; rm -f "$FAKE_STATE/kit-systemctl.log" "$FAKE_STATE/kit-council-off"
+HL=$T/home-kit-linux; mkdir -p "$HL"
+env HOME="$HL" PATH="$FS:$PATH" "$KO/install.sh" --yes --no-setup-voice --name Sam > "$T/install-kitl-old.log" 2>&1
+env HOME="$HL" PATH="$FS:$PATH" JARVIS_KIT_KEEP="$T/kit-keep" JARVIS_KIT_UNITS_TEST=1 "$KN/install.sh" "${UPD[@]}" > "$T/install-kitl-new.log" 2>&1
+check "Linux: the switched-on timer is switched off before its file goes, then the agents review switched on" "[ ! -e '$HL/.local/bin/jarvis-crew' ] && [ ! -e '$HL/.config/systemd/user/jarvis-crew-council.timer' ] && grep -n '' '$FAKE_STATE/kit-systemctl.log' | awk -F: '/disable --now jarvis-crew-council.timer/{d=\$1} /daemon-reload/{if(d)r=\$1} /enable --now jarvis-agents-review.timer/{e=\$1} END{exit !(d && r>d && e>r)}'"
+HL2=$T/home-kit-linux2; mkdir -p "$HL2"; rm -f "$FAKE_STATE/kit-systemctl.log"
+env HOME="$HL2" PATH="$FS:$PATH" "$KN/install.sh" --yes --no-setup-voice --name Sam > "$T/install-kitl-fresh.log" 2>&1
+check "Linux: an install that never had them sees nothing of this" "! grep -q 'Files the kit no longer ships' '$T/install-kitl-fresh.log' && ! grep -q 'jarvis-crew' '$FAKE_STATE/kit-systemctl.log' 2>/dev/null"
+rm -rf "$KO" "$KN"

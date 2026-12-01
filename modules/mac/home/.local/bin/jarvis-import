@@ -20,8 +20,8 @@ What it does, all inside your home folder, readable by you only (folders 700, fi
   - the kit's own scripts are never replaced: the Mac has its own versions. A copy of yours that differs from the
     kit's (your own change, or an older kit) is kept aside for you to look at.
   - /home/<you>/ in your files becomes your Mac home folder.
-  - if your export has Crew (the app that showed your agents at a glance), its blocks become ~/.config/jarvis/crew.json:
-    Jarvis Chat's Agents tab shows your agents the same way.
+  - if your export has the Crew app (it showed your agents at a glance), its blocks and its look come across in
+    ~/.config/jarvis/agents-view.json: Jarvis Chat's Agents tab shows your agents in those blocks, with the HUD look.
 Never: secrets (the export has none: set up secrets.env and tokens on the Mac yourself), anything outside your home
 folder, a schedule switched on, a link followed, a program from the export run.
 Everything it did is written to ~/.local/share/jarvis/imported/<time>/IMPORT-REPORT.md, next to a private copy of
@@ -461,19 +461,43 @@ def crew_groups(app):
 
 
 def do_crew(app, plan):
-    """Your blocks from Crew (Sales, Your day...) become ~/.config/jarvis/crew.json, the file Jarvis Chat's Agents view reads."""
+    """The Crew app's blocks (Work, Every day...) and its dark look go into ~/.config/jarvis/agents-view.json, which
+    Jarvis Chat's Agents tab reads: {"theme": "hud", "groups": [...]}. Merged into one you already have: your own
+    blocks and your own choice of look are kept."""
     groups = crew_groups(app)
     if not groups:
         return False
-    dst = HOME / ".config/jarvis/crew.json"
-    if dst.exists():
-        plan.did("Agents view", f"{short(dst)} is already there, so it was kept as it is (Crew's blocks were not copied over it)")
+    dst = HOME / ".config/jarvis/agents-view.json"
+    view = {}
+    if dst.exists() or dst.is_symlink():
+        text = read_text(dst) if dst.is_file() and not dst.is_symlink() else None
+        try:
+            view = json.loads(text) if text is not None else None
+        except ValueError:
+            view = None
+        if not isinstance(view, dict):
+            plan.did("Agents view", f"{short(dst)} is there but couldn't be read, so it was left as it is "
+                                    "(the Crew app's blocks were not copied into it)")
+            return True
+    new, kept, what = dict(view), [], []
+    if isinstance(view.get("groups"), list) and view["groups"]:
+        kept.append("your own blocks")
+    else:
+        new["groups"] = groups
+        what.append(f"the Crew app's blocks ({', '.join(g['title'] for g in groups)})")
+    if view.get("theme"):
+        kept.append("your choice of look")
+    else:
+        new["theme"] = "hud"
+        what.append("the HUD look")
+    if not what:
+        plan.did("Agents view", f"{short(dst)} already has {' and '.join(kept)}, so it was kept as it is")
         return True
-    plan.did("Agents view", f"Crew's blocks ({', '.join(g['title'] for g in groups)}) → {short(dst)}")
+    plan.did("Agents view", f"{' and '.join(what)} → {short(dst)}" + (f" (kept {' and '.join(kept)})" if kept else ""))
     if not plan.dry:
         dst.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dst.with_name(".crew.json.import-tmp")
-        tmp.write_text(json.dumps({"groups": groups}, indent=2) + "\n", encoding="utf-8")
+        tmp = dst.with_name(".agents-view.json.import-tmp")
+        tmp.write_text(json.dumps(new, indent=2) + "\n", encoding="utf-8")
         os.chmod(tmp, 0o600)
         os.replace(tmp, dst)
     return True
@@ -491,8 +515,9 @@ def do_apps(root, plan, env):
             plan.notes.append(f"{work / a.name} already exists: the app {a.name} went to {short(dst)} instead")
         copy_tree(a, dst, plan, "Apps (source)", None, a.name)
         if do_crew(a, plan):
-            plan.todo.append(f"Crew is part of Jarvis Chat now: its Agents tab shows your agents as a map, as cards or as a list, "
-                             f"with your own blocks (~/.config/jarvis/crew.json). There's no need to build it; its source is in {short(dst)}.")
+            plan.todo.append("Your scheduled agents are in Jarvis Chat's Agents tab (Map, Cards or List), with the HUD look and "
+                             "your own blocks (~/.config/jarvis/agents-view.json; the tab has a Plain | HUD switch). The Crew app "
+                             f"doesn't need to be built on the Mac; its source is in {short(dst)}.")
             continue
         plan.todo.append(f"The app {a.name} is source code in {short(dst)}. To build it on a Mac: brew install qt, then its own "
                          "build script; its README says what to change for macOS.")
@@ -513,7 +538,7 @@ def report(plan, folder, root, readme):
                      "not email or chat), and sign in again where you did on Omarchy (gh auth login, vercel login, gcloud auth login).")
     if (root / "README-FOR-MAC.md").exists():
         where = short(readme) if readme else "README-FOR-MAC.md in the export"
-        plan.todo.append(f"The rest of the port (Crew, voice, which agent runs where) is described in {where}. Open a Jarvis session "
+        plan.todo.append(f"The rest of the port (your scheduled agents, voice, which agent runs where) is described in {where}. Open a Jarvis session "
                          "and say: read that file and carry on with the port, asking me before anything that sends.")
     body.append("\nNext")
     body += [f"  {i}. {t}" for i, t in enumerate(plan.todo, 1)]

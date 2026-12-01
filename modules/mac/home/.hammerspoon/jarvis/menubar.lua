@@ -83,11 +83,30 @@ local function dot(colour)
 end
 
 -- ------------------------------------------------------------------------------------------------ the lists
+-- Your scheduled agents (jarvis-agents) are in Jarvis Chat's Agents tab: Show All Agents… opens it (in a terminal
+-- without the app), and a line says when they wait on you. Below them, the product agents of agents.json.
+local function waiting()
+  local q, s = 0, 0
+  local items = type(B.agentsWaiting) == "table" and B.agentsWaiting.items or nil
+  for _, it in ipairs(type(items) == "table" and items or {}) do
+    if type(it) == "table" and (it.status == nil or it.status == "pending") then
+      if it.kind == "question" then q = q + 1 else s = s + 1 end
+    end
+  end
+  return q, s
+end
 local function agents()
   local list, cfg = {}, U.readJSON(J.config .. "agents.json") or {}
+  list[1] = { title = "Show All Agents…", fn = run("jarvis", "agents"), tooltip = "Your scheduled agents, in Jarvis Chat's Agents tab" }
+  local q, s = waiting()
+  if q > 0 then list[#list + 1] = { title = q .. (q == 1 and " Question" or " Questions") .. " from Your Agents", fn = run("jarvis", "agents"),
+    tooltip = "Answer them in Jarvis Chat's Agents tab" } end
+  if s > 0 then list[#list + 1] = { title = s .. (s == 1 and " Suggestion" or " Suggestions") .. " for Your Agents", fn = run("jarvis", "agents"),
+    tooltip = "Approve or skip them in Jarvis Chat's Agents tab" } end
   local names = {}
   for name in pairs(cfg) do if name ~= "jarvis" then names[#names + 1] = name end end
   table.sort(names)
+  if #names > 0 then list[#list + 1] = { title = "-" } end
   for _, name in ipairs(names) do
     local a = cfg[name]
     local title = a.title or name
@@ -387,6 +406,7 @@ function B.refresh()
   U.runJSON("jarvis-ctl", { "status" }, function(v) if type(v) == "table" then B.status = v end; paint() end)
   U.runJSON("jarvis-sessions", { "--json" }, function(v) if type(v) == "table" then B.sessions = v end end)
   U.runJSON("jarvis-routine", { "list", "--json" }, function(v) if type(v) == "table" then B.routines = v end end)
+  U.runJSON("jarvis-agents", { "suggestions", "--json" }, function(v) if type(v) == "table" then B.agentsWaiting = v end end)
 end
 
 function B.start()

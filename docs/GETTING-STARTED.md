@@ -40,6 +40,24 @@ See what's going on:
 | `jarvis-jobs` | recent background jobs (⏳ running, ✅ done); `jarvis-jobs open <id>` opens a report |
 | The bar panel | jobs running (top line), **Sessions** (one button per agent), **Jobs**, and the work view (PRs to review, backlog items to start) |
 
+### Your scheduled agents
+
+Agents that run on a timer (a systemd user timer named `jarvis-*`, launchd on a Mac) are listed by `jarvis-agents`,
+and shown in Jarvis Chat's **Agents** tab (`jarvis agents` opens it). Its three layouts are **Map** (the agents in
+blocks around the core), **Cards** and **List**, in either look: **Plain** (Jarvis Chat's own colours, light or dark)
+or **HUD** (dark, cyan, monospace). The switch is in the tab, or `jarvis-agents settings theme plain|hud`; your blocks
+and the look are kept in `~/.config/jarvis/agents-view.json`.
+
+| Command | Does |
+|---|---|
+| `jarvis-agents list` | every scheduled agent: running, ok, failed, idle or off; last and next run; the last report in one line |
+| `jarvis-agents ask <id> "…"` | a quick answer from that agent. A reply never acts on its own: the most it can change is the agent's own brief |
+| `jarvis-agents run <id>` | runs it now |
+| `jarvis-agents say` | one sentence about all of them ("how are my agents doing?" by voice) |
+| `jarvis-agents review` | a read-only review of your agents that suggests small improvements (**Get suggestions** in the tab). Approve or skip each in the tab; questions always wait for you |
+
+The review can run by itself on weekdays at 12:15: `systemctl --user enable --now jarvis-agents-review.timer`.
+
 ## 3. Checking your install: `jarvis doctor` and `take`
 
 - `jarvis doctor` (same as `jarvis-kit doctor`) checks packages, your Claude and GitHub logins, the voice, keys,

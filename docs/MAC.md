@@ -180,8 +180,9 @@ shared kit. What it does:
 - **The kit's own scripts are never replaced** (the Mac has its own versions). Your copy of one that differs from the
   kit's is kept aside for you to look at.
 - `/home/<you>/` in your files becomes your Mac home folder; links in the export are left out; nothing from it is run.
-- **Crew**, if you built it (the app that showed your agents at a glance): its blocks (which agent sits in which
-  group) become `~/.config/jarvis/crew.json`, yours only.
+- **The Crew app**, if you built it (it showed your agents at a glance): its blocks (which agent sits in which group)
+  go into `~/.config/jarvis/agents-view.json` with the HUD look, yours only, so Jarvis Chat's Agents tab looks the way
+  the app did. The app itself doesn't need building on the Mac.
 
 The report it prints (also saved under `~/.local/share/jarvis/imported/`) ends with what is still to do: tokens
 marked `<SET ON MAC>`, `secrets.env`, signing in to `gh`, `vercel` or `gcloud` again, and the porting guide for the
@@ -347,6 +348,25 @@ its title.
   never while the session waits on a question.
 - Every Claude session on the Mac reads `~/.config/jarvis/mac-rules.md` (linked from `~/.claude/CLAUDE.md`): the
   `jarvis-mac` tiers, never typing into a terminal, asking with `jarvis-approve` before anything irreversible.
+
+## Your scheduled agents
+
+Agents that run on a schedule (launchd on a Mac, made from their unit files) are in Jarvis Chat's **Agents** tab:
+Jarvis menu › Agents › Show All Agents…, `jarvis agents`, or "show me my agents". Map, Cards or List, in the
+**Plain** look (the app's own colours, light or dark) or the **HUD** look (dark, cyan, monospace): the switch is in the
+tab, or say "agents theme HUD". Click an agent for its last report, its questions, a chat with it, Run Now and
+Talk to Agent.
+
+- **What waits for you:** the Agents menu has a line such as "2 Questions from Your Agents" when there is something.
+  "How are my agents doing?" answers in one sentence (`jarvis-agents say`).
+- **Suggestions:** Get Suggestions in the tab (or "review my agents", `jarvis-agents review`) has Claude read your
+  agents, read-only, and suggest small improvements. Approve one and a background job changes only that agent's own
+  brief; skip it and it isn't suggested again for 30 days. Anything that would send, spend or delete becomes a question
+  for you. On weekdays at 12:15 by itself: `systemctl --user enable --now jarvis-agents-review.timer`.
+- **Chat replies never act on their own:** asking an agent something gets an answer; the most a reply can change is
+  that agent's own brief.
+- Your blocks and the look are kept in `~/.config/jarvis/agents-view.json`; without Jarvis Chat, `jarvis-agents list`
+  shows the same in Terminal.
 
 ## Settings and switches
 
