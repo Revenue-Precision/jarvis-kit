@@ -15,6 +15,14 @@ struct Conversation {
     qint64 created = 0;  // milliseconds since the epoch
     qint64 updated = 0;
     QJsonArray entries;  // what the window shows, see EntryModel
+    // The model and effort picked for this chat ("" = the CLI's own default).
+    // hasModel is false for chats from before the switcher, which then take
+    // the last choice.
+    QString model;
+    QString effort;
+    bool hasModel = false;
+    QString agySessionId;  // Antigravity's conversation, when the chat used Gemini
+    QString lastEngine;    // "claude" or "agy": what answered the last message
 
     QJsonObject toJson() const;
     static Conversation fromJson(const QJsonObject &object);

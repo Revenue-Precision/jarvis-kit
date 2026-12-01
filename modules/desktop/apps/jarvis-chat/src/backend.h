@@ -22,6 +22,7 @@ struct BackendPaths {
     QString claude;         // the Claude Code CLI, empty when it isn't installed
     QString say;            // the kit's ~/.local/bin/say, or macOS's own; empty when there is none
     QString superwhisper;   // empty when Superwhisper's CLI isn't installed (always on macOS)
+    QString agy;            // the Antigravity CLI, for Gemini; empty when it isn't installed
     QString defaultFolder;  // the working folder until one is picked
     QString kitConfig;      // ~/.config/jarvis/kit.env, there when the Jarvis kit is installed
 
@@ -69,6 +70,13 @@ class Backend : public QObject {
     Q_PROPERTY(QString displayDataDirectory READ displayDataDirectory CONSTANT)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QStringList attachments READ attachments NOTIFY attachmentsChanged)
+    // The model switcher: [{id, label, engine}], "" being the CLI's own default.
+    Q_PROPERTY(QVariantList models READ models CONSTANT)
+    Q_PROPERTY(QStringList efforts READ efforts CONSTANT)
+    // This chat's choice (a new chat starts with the last one picked).
+    Q_PROPERTY(QString model READ model WRITE setModel NOTIFY modelChanged)
+    Q_PROPERTY(QString effort READ effort WRITE setEffort NOTIFY modelChanged)
+    Q_PROPERTY(QString modelLabel READ modelLabel NOTIFY modelChanged)
 
 public:
     explicit Backend(const BackendPaths &paths = BackendPaths::defaults(), FilePicker *picker = nullptr,
@@ -103,6 +111,13 @@ public:
     bool busy() const { return m_process != nullptr; }
     QStringList attachments() const { return m_attachments; }
     const Conversation &current() const { return m_current; }
+    QVariantList models() const { return modelChoices(!m_paths.agy.isEmpty()); }
+    QStringList efforts() const { return {"", "low", "medium", "high", "xhigh", "max"}; }
+    QString model() const { return m_model; }
+    void setModel(const QString &model);
+    QString effort() const { return m_effort; }
+    void setEffort(const QString &effort);
+    QString modelLabel() const;
 
     Q_INVOKABLE void newChat();
     Q_INVOKABLE void openConversation(const QString &id);
@@ -146,7 +161,14 @@ public:
     static QVariantList splitMarkdown(const QString &markdown);
     // A reply as plain sentences for reading aloud.
     static QString speakable(const QString &markdown);
-    static QStringList claudeArguments(const QString &sessionId);
+    static QStringList claudeArguments(const QString &sessionId, const QString &model = {},
+                                       const QString &effort = {});
+    // Claude's models, plus Gemini 4 Neon through the Antigravity CLI when it's there.
+    static QVariantList modelChoices(bool withGemini);
+    static bool isAgyModel(const QString &model) { return model.startsWith("gemini"); }
+    // `agy -p` for a Gemini chat. Gemini's effort is part of the model name
+    // (gemini-4-neon-high); max maps to xhigh, its top level.
+    static QStringList agyArguments(const QString &conversationId, const QString &effort, const QString &prompt);
     static QProcessEnvironment claudeEnvironment(const QProcessEnvironment &base);
     // The prompt Claude gets: the message plus the paths of attached files.
     static QString promptFor(const QString &text, const QStringList &attachments);
@@ -167,7 +189,10 @@ public:
     // The program and arguments that resume a session in a terminal:
     // xdg-terminal-exec on Linux, Terminal.app (osascript) on a Mac.
     static QStringList terminalCommand(const QString &claude, const QString &sessionId, const QString &folder,
-                                       bool mac);
+                                       bool mac, const QStringList &extra = {});
+    // The same for a Gemini chat: `agy --conversation <id>`.
+    static QStringList agyTerminalCommand(const QString &agy, const QString &conversationId, const QString &folder,
+                                          bool mac);
 
 signals:
     void conversationsChanged();
@@ -175,6 +200,7 @@ signals:
     void settingsChanged();
     void busyChanged();
     void attachmentsChanged();
+    void modelChanged();
     void dictatingChanged();
     void setupChanged();
     // A reply finished (or failed); used by tests and to read aloud.
@@ -190,6 +216,9 @@ private:
     void saveSettings();
     void speak(const QString &text);
     void pollDictation();
+    // Takes the chat's own model, or the last one picked for a new or older chat.
+    void adoptModel();
+    bool usesAgy() const { return isAgyModel(m_model) && !m_paths.agy.isEmpty(); }
 
     BackendPaths m_paths;
     ConversationStore m_store;
@@ -199,6 +228,11 @@ private:
     QString m_searchQuery;
     QString m_workingFolder;
     bool m_readAloud = false;
+    QString m_model;        // what the next message runs on
+    QString m_effort;
+    QString m_lastModel;    // the last choice, for new chats
+    QString m_lastEffort;
+    bool m_runAgy = false;  // the running message went to agy
     QStringList m_attachments;
 
     QPointer<QProcess> m_process;

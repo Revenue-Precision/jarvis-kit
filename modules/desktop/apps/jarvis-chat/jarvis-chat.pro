@@ -3,7 +3,7 @@ QT += core gui qml quick quickcontrols2
 CONFIG += c++17 release
 TARGET = jarvis-chat
 TEMPLATE = app
-VERSION = 0.4.0
+VERSION = 0.5.0
 
 HEADERS += \
     src/backend.h \

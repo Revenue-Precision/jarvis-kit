@@ -31,7 +31,7 @@ int main(int argc, char *argv[]) {
     for (int i = 1; i < argc; ++i) {
         const QByteArray arg(argv[i]);
         if (arg == "--version") {
-            std::puts("jarvis-chat 0.4.0");
+            std::puts("jarvis-chat 0.5.0");
             return 0;
         }
         if (arg == "--help" || arg == "-h") {
@@ -48,7 +48,7 @@ int main(int argc, char *argv[]) {
     Application app(argc, argv);
     app.setApplicationName("jarvis-chat");
     app.setApplicationDisplayName("Jarvis");
-    app.setApplicationVersion("0.4.0");
+    app.setApplicationVersion("0.5.0");
 
     // Matches the window to jarvis-chat.desktop, so the compositor (Wayland
     // app_id) and the launcher pick up the installed icon.

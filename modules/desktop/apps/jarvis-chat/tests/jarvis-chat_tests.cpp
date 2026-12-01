@@ -180,6 +180,44 @@ private slots:
         QVERIFY(longTitle.endsWith("…"));
     }
 
+    void parserReadsAntigravity()
+    {
+        QFile file(FIXTURES "/agy-tool-use.ndjson");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        StreamParser parser(StreamParser::Agy);
+        QList<ChatEvent> events = parser.feed(file.readAll());
+        events += parser.finish();
+        QCOMPARE(parser.sessionId(), QString("5d1f0c2a-7b3e-4c1d-9a8e-2f6b1c3d4e5f"));
+        QVERIFY(parser.sawResult());
+        QCOMPARE(events.first().kind, ChatEvent::Session);
+
+        QStringList tools, results;
+        QString text;
+        int starts = 0;
+        for (const auto &e : events) {
+            if (e.kind == ChatEvent::ToolStart) tools << e.name + ":" + e.id;
+            if (e.kind == ChatEvent::ToolResult) results << e.id;
+            if (e.kind == ChatEvent::TextDelta) text += e.text;
+            if (e.kind == ChatEvent::TextStart) ++starts;
+        }
+        // The run_command step only arrives as DONE; it still gets its line.
+        QCOMPARE(tools, QStringList({"read_file:agy-step-2", "run_command:agy-step-3"}));
+        QCOMPARE(results, QStringList({"agy-step-2", "agy-step-3"}));
+        QCOMPARE(starts, 1);
+        QCOMPARE(text, QString("a.txt says `hello`.\n"));
+        QCOMPARE(events.last().kind, ChatEvent::Result);
+        QVERIFY(!events.last().failed);
+
+        StreamParser failing(StreamParser::Agy);
+        const auto failed = failing.parseLine(R"({"event":"result","result":{"status":"ERROR","response":""}})");
+        QCOMPARE(failed.size(), 1);
+        QVERIFY(failed.first().failed);
+        QVERIFY(!failed.first().text.isEmpty());
+
+        QCOMPARE(describeTool("read_file", {{"Path", "/srv/w/a.txt"}}, "/srv/w"), QString("Reading a.txt"));
+        QCOMPARE(describeTool("run_command", {{"CommandLine", "ls"}}, "/srv/w"), QString("Running a command: ls"));
+    }
+
     // ---- Session ids ----
 
     void argumentsResumeTheSession()
@@ -240,6 +278,125 @@ private slots:
         reopened.openConversation(reopened.conversations().first().toMap().value("id").toString());
         QCOMPARE(reopened.current().sessionId, kHiSession);
         QCOMPARE(reopened.entries()->count(), 4);
+    }
+
+    void argumentsCarryTheModel()
+    {
+        const QStringList plain = Backend::claudeArguments({});
+        QVERIFY(!plain.contains("--model"));
+        QVERIFY(!plain.contains("--effort"));
+        const QStringList picked = Backend::claudeArguments("abc", "claude-haiku-5-5", "low");
+        QCOMPARE(picked.at(picked.indexOf("--model") + 1), QString("claude-haiku-5-5"));
+        QCOMPARE(picked.at(picked.indexOf("--effort") + 1), QString("low"));
+        QCOMPARE(picked.at(picked.indexOf("--resume") + 1), QString("abc"));
+
+        const QStringList gemini = Backend::agyArguments({}, {}, "-hi");
+        QCOMPARE(gemini.at(gemini.indexOf("--model") + 1), QString("gemini-4-neon-high"));
+        QCOMPARE(gemini.at(gemini.indexOf("--output-format") + 1), QString("stream-json"));
+        QCOMPARE(gemini.last(), QString("--print=-hi"));
+        QVERIFY(!gemini.contains("--conversation"));
+        const QStringList resumed = Backend::agyArguments("conv-1", "max", "hi");
+        QCOMPARE(resumed.at(resumed.indexOf("--model") + 1), QString("gemini-4-neon-xhigh"));
+        QCOMPARE(resumed.at(resumed.indexOf("--conversation") + 1), QString("conv-1"));
+
+        QCOMPARE(Backend::modelChoices(false).size(), 5);
+        QCOMPARE(Backend::modelChoices(true).last().toMap().value("id").toString(), QString("gemini-4-neon"));
+    }
+
+    void backendRemembersTheModelPerChat()
+    {
+        QTemporaryDir dir;
+        const QString argsLog = dir.filePath("args.log");
+        const BackendPaths paths = fakePaths(dir, QString("#!/bin/sh\necho \"$*\" >> '%1'\ncat > /dev/null\ncat '%2'\n")
+            .arg(argsLog, QString(FIXTURES "/say-hi.ndjson")));
+
+        Backend backend(paths);
+        QCOMPARE(backend.model(), QString());  // nothing picked yet: Claude Code's own default
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QVERIFY(backend.send("first"));
+        QVERIFY(finished.wait(5000));
+        const QString first = backend.currentId();
+
+        backend.newChat();
+        backend.setModel("claude-opus-5-5");
+        backend.setEffort("high");
+        backend.setModel("no-such-model");  // ignored
+        QCOMPARE(backend.model(), QString("claude-opus-5-5"));
+        QCOMPARE(backend.modelLabel(), QString("Opus 5.5 · high"));
+        QVERIFY(backend.send("second"));
+        QVERIFY(finished.wait(5000));
+        const QString second = backend.currentId();
+
+        QStringList calls = QString::fromUtf8(readFile(argsLog)).trimmed().split('\n');
+        QVERIFY(!calls[0].contains("--model"));
+        QVERIFY(calls[1].contains("--model claude-opus-5-5"));
+        QVERIFY(calls[1].contains("--effort high"));
+
+        // The first chat keeps its own (the default); the second keeps Opus.
+        backend.openConversation(first);
+        QCOMPARE(backend.model(), QString());
+        backend.setModel("claude-haiku-5-5");
+        QVERIFY(backend.send("third"));
+        QVERIFY(finished.wait(5000));
+        calls = QString::fromUtf8(readFile(argsLog)).trimmed().split('\n');
+        QVERIFY(calls[2].contains("--model claude-haiku-5-5"));
+        QVERIFY(calls[2].contains("--resume " + kHiSession));  // same session, other model
+
+        // A fresh window: chats keep their picks, a new chat takes the last one.
+        Backend reopened(paths);
+        QCOMPARE(reopened.model(), QString("claude-haiku-5-5"));
+        QCOMPARE(reopened.effort(), QString("high"));
+        reopened.openConversation(second);
+        QCOMPARE(reopened.model(), QString("claude-opus-5-5"));
+        reopened.openConversation(first);
+        QCOMPARE(reopened.model(), QString("claude-haiku-5-5"));
+    }
+
+    void backendRunsGeminiThroughAntigravity()
+    {
+        QTemporaryDir dir;
+        const QString claudeLog = dir.filePath("claude.log");
+        const QString agyLog = dir.filePath("agy.log");
+        BackendPaths paths = fakePaths(dir, QString("#!/bin/sh\necho \"$*\" >> '%1'\ncat > /dev/null\ncat '%2'\n")
+            .arg(claudeLog, QString(FIXTURES "/say-hi.ndjson")));
+        paths.agy = dir.filePath("agy");
+        script(paths.agy, QString("#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done >> '%1'\necho --- >> '%1'\ncat '%2'\n")
+            .arg(agyLog, QString(FIXTURES "/agy-tool-use.ndjson")));
+
+        Backend backend(paths);
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QVERIFY(backend.send("hello claude"));
+        QVERIFY(finished.wait(5000));
+
+        backend.setModel("gemini-4-neon");
+        QVERIFY(backend.send("hello gemini"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.last().first().toBool(), true);
+        QCOMPARE(backend.current().agySessionId, QString("5d1f0c2a-7b3e-4c1d-9a8e-2f6b1c3d4e5f"));
+        QCOMPARE(backend.current().sessionId, kHiSession);  // Claude's thread is kept
+        QCOMPARE(backend.entries()->lastReply(), QString("a.txt says `hello`.\n"));
+        bool sawNotice = false;
+        for (int i = 0; i < backend.entries()->count(); ++i)
+            sawNotice = sawNotice || backend.entries()->at(i).value("text").toString().startsWith("Gemini starts fresh");
+        QVERIFY(sawNotice);
+
+        QVERIFY(backend.send("again"));
+        QVERIFY(finished.wait(5000));
+        const QStringList runs = QString::fromUtf8(readFile(agyLog)).split("---\n", Qt::SkipEmptyParts);
+        QCOMPARE(runs.size(), 2);
+        QVERIFY(runs[0].contains("gemini-4-neon-high\n"));
+        QVERIFY(runs[0].contains("--print=hello gemini\n"));
+        QVERIFY(!runs[0].contains("--conversation"));
+        QVERIFY(runs[1].contains("--conversation\n5d1f0c2a-7b3e-4c1d-9a8e-2f6b1c3d4e5f\n"));
+        QCOMPARE(QString::fromUtf8(readFile(claudeLog)).trimmed().split('\n').size(), 1);
+
+        // Without agy, Gemini isn't offered and a Gemini chat falls back to the default.
+        BackendPaths noAgy = paths;
+        noAgy.agy.clear();
+        Backend without(noAgy);
+        QCOMPARE(without.models().size(), 5);
+        without.openConversation(backend.currentId());
+        QCOMPARE(without.model(), QString());
     }
 
     void backendStartsFreshWhenTheSessionIsGone()
@@ -558,6 +715,12 @@ private slots:
         QCOMPARE(mac.first(), QString("/usr/bin/osascript"));
         QVERIFY(mac.last().contains("--resume 'abc'"));
         QVERIFY(mac.last().contains("it'\\\\''s"));  // the folder stays one quoted word
+
+        const QStringList withModel = Backend::terminalCommand("/usr/bin/claude", "abc", "/w", false, {"--model", "claude-opus-5-5"});
+        QCOMPARE(withModel.mid(withModel.size() - 2), QStringList({"--model", "claude-opus-5-5"}));
+        const QStringList gemini = Backend::agyTerminalCommand("/usr/bin/agy", "conv", "/w", false);
+        QCOMPARE(gemini.mid(gemini.indexOf("--") + 1), QStringList({"/usr/bin/agy", "--conversation", "conv"}));
+        QVERIFY(Backend::agyTerminalCommand("/opt/agy", "conv", "/w", true).last().contains("--conversation 'conv'"));
     }
 
     // ---- Theme and language ----

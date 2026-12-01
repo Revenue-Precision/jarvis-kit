@@ -39,6 +39,11 @@ struct ChatEvent {
 // across reads, so feed() buffers until each newline.
 class StreamParser {
 public:
+    // Claude Code's stream-json, or the Antigravity CLI's (`agy -p
+    // --output-format stream-json`), which has its own event shapes.
+    enum Format { Claude, Agy };
+    explicit StreamParser(Format format = Claude) : m_format(format) {}
+
     QList<ChatEvent> feed(const QByteArray &chunk);
     // Parses whatever is left once the process has exited.
     QList<ChatEvent> finish();
@@ -48,12 +53,17 @@ public:
     bool sawResult() const { return m_sawResult; }
 
 private:
+    QList<ChatEvent> parseAgy(const QJsonObject &event);
+
+    Format m_format = Claude;
+    int m_agyTextStep = -1;  // the agy step whose reply text is streaming
     QByteArray m_buffer;
     QString m_sessionId;
     QString m_streamingMessage;
     // Messages whose text already arrived as deltas, so the full copy that
     // follows in the "assistant" event isn't shown twice.
     QSet<QString> m_streamedMessages;
+    QSet<QString> m_agyTools;  // agy tool calls already shown as started
     bool m_sawResult = false;
 };
 

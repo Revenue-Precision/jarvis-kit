@@ -43,6 +43,7 @@ BackendPaths BackendPaths::defaults() {
 #else
     paths.superwhisper = findProgram("superwhisper");
 #endif
+    paths.agy = findProgram("agy");
     paths.kitConfig = QDir::homePath() + "/.config/jarvis/kit.env";
     // A kit installed before kit.env existed still has its control script.
     const QString ctl = QDir::homePath() + "/.local/bin/jarvis-ctl";
@@ -162,6 +163,7 @@ void Backend::newChat() {
     m_current = {};
     m_entries.reset({});
     m_attachments.clear();
+    adoptModel();
     emit attachmentsChanged();
     emit currentChanged();
 }
@@ -176,6 +178,7 @@ void Backend::openConversation(const QString &id) {
     }
     m_current = c;
     m_entries.reset(c.entries);
+    adoptModel();
     emit currentChanged();
 }
 
@@ -211,12 +214,94 @@ QString Backend::promptFor(const QString &text, const QStringList &attachments) 
     return prompt;
 }
 
-QStringList Backend::claudeArguments(const QString &sessionId) {
+QStringList Backend::claudeArguments(const QString &sessionId, const QString &model, const QString &effort) {
     QStringList args{"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                      "--permission-mode", "auto"};
+    if (!model.isEmpty())
+        args << "--model" << model;
+    if (!effort.isEmpty())
+        args << "--effort" << effort;
     if (!sessionId.isEmpty())
         args << "--resume" << sessionId;
     return args;
+}
+
+QStringList Backend::agyArguments(const QString &conversationId, const QString &effort, const QString &prompt) {
+    QString level = effort.isEmpty() ? QStringLiteral("high") : effort;
+    if (level == "max")
+        level = "xhigh";
+    QStringList args{"--model", "gemini-4-neon-" + level, "--output-format", "stream-json"};
+    if (!conversationId.isEmpty())
+        args << "--conversation" << conversationId;
+    // One argument, so a message starting with "-" is never read as a flag.
+    args << "--print=" + prompt;
+    return args;
+}
+
+QVariantList Backend::modelChoices(bool withGemini) {
+    QVariantList list{
+        QVariantMap{{"id", ""}, {"label", tr("Default")}, {"engine", "claude"}},
+        QVariantMap{{"id", "claude-opus-5-5"}, {"label", "Opus 5.5"}, {"engine", "claude"}},
+        QVariantMap{{"id", "claude-sonnet-5-5"}, {"label", "Sonnet 5.5"}, {"engine", "claude"}},
+        QVariantMap{{"id", "claude-haiku-5-5"}, {"label", "Haiku 5.5"}, {"engine", "claude"}},
+        QVariantMap{{"id", "claude-fable-5-2"}, {"label", "Fable 5.2"}, {"engine", "claude"}},
+    };
+    if (withGemini)
+        list.append(QVariantMap{{"id", "gemini-4-neon"}, {"label", "Gemini 4 Neon"}, {"engine", "agy"}});
+    return list;
+}
+
+QString Backend::modelLabel() const {
+    QString label = tr("Default");
+    for (const auto &choice : models())
+        if (choice.toMap().value("id").toString() == m_model)
+            label = choice.toMap().value("label").toString();
+    return m_effort.isEmpty() ? label : label + " · " + m_effort;
+}
+
+void Backend::adoptModel() {
+    const QString model = m_current.hasModel ? m_current.model : m_lastModel;
+    const QString effort = m_current.hasModel ? m_current.effort : m_lastEffort;
+    bool known = false;
+    for (const auto &choice : models())
+        known = known || choice.toMap().value("id").toString() == model;
+    // A chat that used Gemini on a machine without agy falls back to the default.
+    m_model = known ? model : QString();
+    m_effort = efforts().contains(effort) ? effort : QString();
+    emit modelChanged();
+}
+
+void Backend::setModel(const QString &model) {
+    bool known = false;
+    for (const auto &choice : models())
+        known = known || choice.toMap().value("id").toString() == model;
+    if (!known || model == m_model)
+        return;
+    m_model = model;
+    m_lastModel = model;
+    saveSettings();
+    if (!m_current.id.isEmpty()) {
+        m_current.model = m_model;
+        m_current.effort = m_effort;
+        m_current.hasModel = true;
+        save();
+    }
+    emit modelChanged();
+}
+
+void Backend::setEffort(const QString &effort) {
+    if (!efforts().contains(effort) || effort == m_effort)
+        return;
+    m_effort = effort;
+    m_lastEffort = effort;
+    saveSettings();
+    if (!m_current.id.isEmpty()) {
+        m_current.model = m_model;
+        m_current.effort = m_effort;
+        m_current.hasModel = true;
+        save();
+    }
+    emit modelChanged();
 }
 
 // The same environment jarvis-session gives the Jarvis terminal: Claude's own
@@ -242,8 +327,24 @@ bool Backend::send(const QString &rawText) {
         m_current.title = ConversationStore::titleFrom(text.isEmpty() ? fileName(m_attachments.first()) : text);
         m_current.folder = m_workingFolder;
         m_current.created = QDateTime::currentMSecsSinceEpoch();
+        m_current.model = m_model;
+        m_current.effort = m_effort;
+        m_current.hasModel = true;
         emit currentChanged();
     }
+
+    // Claude and Gemini each keep their own thread; say so when the chat
+    // moves from one to the other.
+    const QString engine = usesAgy() ? "agy" : "claude";
+    if (!m_current.lastEngine.isEmpty() && m_current.lastEngine != engine) {
+        const bool fresh = engine == "agy" ? m_current.agySessionId.isEmpty() : m_current.sessionId.isEmpty();
+        m_entries.append({{"kind", "notice"},
+                          {"text", fresh ? tr("%1 starts fresh here: it hasn't seen the earlier messages in this chat.")
+                                               .arg(engine == "agy" ? "Gemini" : "Claude")
+                                         : tr("%1 hasn't seen what the other model wrote in this chat since its last reply.")
+                                               .arg(engine == "agy" ? "Gemini" : "Claude")}});
+    }
+    m_current.lastEngine = engine;
 
     QJsonObject entry{{"kind", "user"}, {"text", text}};
     if (!m_attachments.isEmpty())
@@ -260,7 +361,8 @@ bool Backend::send(const QString &rawText) {
 }
 
 void Backend::startRun(const QString &prompt) {
-    if (m_paths.claude.isEmpty()) {
+    m_runAgy = usesAgy();
+    if (m_paths.claude.isEmpty() && !m_runAgy) {
         m_entries.append({{"kind", "error"},
                           {"text", tr("Claude Code isn't installed, so Jarvis can't answer. "
                                       "Use Install Claude Code on the welcome screen (start a new chat), "
@@ -279,7 +381,7 @@ void Backend::startRun(const QString &prompt) {
     }
 
     m_runPrompt = prompt;
-    m_parser = StreamParser();
+    m_parser = StreamParser(m_runAgy ? StreamParser::Agy : StreamParser::Claude);
     m_stderr.clear();
     m_stopped = false;
     m_retryFresh = false;
@@ -300,27 +402,35 @@ void Backend::startRun(const QString &prompt) {
     connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart)
             return;
-        m_stderr = tr("Couldn't start Claude Code (%1): %2").arg(m_paths.claude, process->errorString()).toUtf8();
+        m_stderr = (m_runAgy ? tr("Couldn't start the Antigravity CLI (%1): %2").arg(m_paths.agy, process->errorString())
+                             : tr("Couldn't start Claude Code (%1): %2").arg(m_paths.claude, process->errorString()))
+                       .toUtf8();
         finishRun();
     });
 
     m_process = process;
     emit busyChanged();
-    process->start(m_paths.claude, claudeArguments(m_current.sessionId));
+    if (m_runAgy)
+        process->start(m_paths.agy, agyArguments(m_current.agySessionId, m_effort, prompt));
+    else
+        process->start(m_paths.claude, claudeArguments(m_current.sessionId, m_model, m_effort));
     if (m_process != process)
         return;  // it failed to start and finishRun() already said so
-    process->write(prompt.toUtf8());
+    if (!m_runAgy)
+        process->write(prompt.toUtf8());
     process->closeWriteChannel();
 }
 
 void Backend::handleEvent(const ChatEvent &event) {
     switch (event.kind) {
-    case ChatEvent::Session:
-        if (event.text != m_current.sessionId) {
-            m_current.sessionId = event.text;
+    case ChatEvent::Session: {
+        QString &session = m_runAgy ? m_current.agySessionId : m_current.sessionId;
+        if (event.text != session) {
+            session = event.text;
             save();
         }
         break;
+    }
     case ChatEvent::TextStart:
         m_entries.appendText({}, true);
         break;
@@ -353,7 +463,7 @@ void Backend::handleEvent(const ChatEvent &event) {
         m_resultText = event.text;
         // A session Claude no longer has (its files were cleaned up) would
         // fail every message; start a fresh one instead, once.
-        if (event.failed && event.text.contains("No conversation found") && !m_retried)
+        if (event.failed && !m_runAgy && event.text.contains("No conversation found") && !m_retried)
             m_retryFresh = true;
         break;
     }
@@ -390,16 +500,21 @@ void Backend::finishRun() {
             message = QString::fromUtf8(m_stderr).trimmed();
         if (message.isEmpty())
             message = m_parser.sawResult() ? tr("Jarvis ran into a problem and couldn't finish.")
+                                           : m_runAgy ? tr("Gemini (agy) stopped unexpectedly (exit code %1).")
+                                                                         .arg(process->exitCode())
                                            : tr("Claude Code stopped unexpectedly (exit code %1).")
                                                  .arg(process->exitCode());
         bool signedOut = false;
         message = friendlyError(message, &signedOut);
-        if (signedOut)
+        if (signedOut && m_runAgy)
+            message = tr("The Antigravity CLI isn't signed in. Run agy in a terminal once to sign in, then send "
+                         "your message again.");
+        else if (signedOut)
             setAuthState("signedOut");
         m_entries.append({{"kind", "error"}, {"text", message}});
     } else {
         ok = true;
-        if (m_authState != "signedIn")
+        if (m_authState != "signedIn" && !m_runAgy)
             setAuthState("signedIn", m_account);
         // Without streamed text (an older CLI), the final result is the reply.
         if (m_entries.lastReply().isEmpty() && !m_resultText.trimmed().isEmpty())
@@ -407,7 +522,7 @@ void Backend::finishRun() {
         if (m_readAloud)
             speak(m_entries.lastReply());
     }
-    if (m_needsPermission && !m_stopped && !m_current.sessionId.isEmpty())
+    if (m_needsPermission && !m_stopped && !m_runAgy && !m_current.sessionId.isEmpty())
         m_entries.append({{"kind", "permission"},
                           {"text", tr("Jarvis needed your OK for a step and can't ask in a chat. "
                                       "Continue this chat in the terminal to approve it there.")}});
@@ -441,12 +556,18 @@ void Backend::loadSettings() {
     if (m_workingFolder.isEmpty() || !QDir(m_workingFolder).exists())
         m_workingFolder = m_paths.defaultFolder;
     m_readAloud = settings.value("readAloud").toBool() && canReadAloud();
+    m_lastModel = settings.value("model").toString();
+    m_lastEffort = settings.value("effort").toString();
+    adoptModel();
 }
 
 void Backend::saveSettings() {
     QDir().mkpath(QFileInfo(m_paths.settingsFile).absolutePath());
     QSaveFile file(m_paths.settingsFile);
-    const QJsonObject settings{{"workingFolder", m_workingFolder}, {"readAloud", m_readAloud}};
+    const QJsonObject settings{{"workingFolder", m_workingFolder},
+                               {"readAloud", m_readAloud},
+                               {"model", m_lastModel},
+                               {"effort", m_lastEffort}};
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(settings).toJson()) < 0 || !file.commit())
         emit problem(tr("Couldn't save settings: %1").arg(file.errorString()));
 }
@@ -817,30 +938,54 @@ bool Backend::needsPermission(const QString &toolResult) {
 }
 
 QStringList Backend::terminalCommand(const QString &claude, const QString &sessionId, const QString &folder,
-                                     bool mac) {
+                                     bool mac, const QStringList &extra) {
     // The same environment and permission mode as the chat and jarvis-session.
     if (mac) {
         auto quote = [](QString s) { return "'" + s.replace("'", "'\\''") + "'"; };
-        const QString shell = QString("cd %1 && env -u CLAUDE_CONFIG_DIR %2 --resume %3 --permission-mode auto")
-                                  .arg(quote(folder), quote(claude), quote(sessionId));
+        QString shell = QString("cd %1 && env -u CLAUDE_CONFIG_DIR %2 --resume %3 --permission-mode auto")
+                            .arg(quote(folder), quote(claude), quote(sessionId));
+        for (const QString &arg : extra)
+            shell += " " + quote(arg);
         QString script = shell;
         script.replace("\\", "\\\\").replace("\"", "\\\"");
         return {"/usr/bin/osascript", "-e", "tell application \"Terminal\" to activate", "-e",
                 "tell application \"Terminal\" to do script \"" + script + "\""};
     }
-    return {"xdg-terminal-exec", "--dir=" + folder, "--", "env", "-u", "CLAUDE_CONFIG_DIR",
-            "OMARCHY_AGENT_CLAUDE_HOME=", claude, "--resume", sessionId, "--permission-mode", "auto"};
+    return QStringList{"xdg-terminal-exec", "--dir=" + folder, "--", "env", "-u", "CLAUDE_CONFIG_DIR",
+                       "OMARCHY_AGENT_CLAUDE_HOME=", claude, "--resume", sessionId, "--permission-mode", "auto"}
+           + extra;
+}
+
+QStringList Backend::agyTerminalCommand(const QString &agy, const QString &conversationId, const QString &folder,
+                                        bool mac) {
+    if (mac) {
+        auto quote = [](QString s) { return "'" + s.replace("'", "'\\''") + "'"; };
+        QString script = QString("cd %1 && %2 --conversation %3").arg(quote(folder), quote(agy), quote(conversationId));
+        script.replace("\\", "\\\\").replace("\"", "\\\"");
+        return {"/usr/bin/osascript", "-e", "tell application \"Terminal\" to activate", "-e",
+                "tell application \"Terminal\" to do script \"" + script + "\""};
+    }
+    return {"xdg-terminal-exec", "--dir=" + folder, "--", agy, "--conversation", conversationId};
 }
 
 void Backend::openInTerminal() {
-    if (m_current.sessionId.isEmpty() || busy() || !canOpenTerminal())
-        return;
 #ifdef Q_OS_MACOS
     const bool mac = true;
 #else
     const bool mac = false;
 #endif
-    QStringList command = terminalCommand(m_paths.claude, m_current.sessionId, currentFolder(), mac);
+    // The thread the chat is on now: Gemini's when it last answered.
+    const bool agy = m_current.lastEngine == "agy" && !m_paths.agy.isEmpty();
+    const QString session = agy ? m_current.agySessionId : m_current.sessionId;
+    if (session.isEmpty() || busy() || !canOpenTerminal())
+        return;
+    QStringList extra;
+    if (!m_model.isEmpty() && !isAgyModel(m_model))
+        extra << "--model" << m_model;
+    if (!m_effort.isEmpty() && !isAgyModel(m_model))
+        extra << "--effort" << m_effort;
+    QStringList command = agy ? agyTerminalCommand(m_paths.agy, session, currentFolder(), mac)
+                              : terminalCommand(m_paths.claude, session, currentFolder(), mac, extra);
     const QString program = command.takeFirst();
     if (!QProcess::startDetached(program, command, currentFolder()))
         emit problem(tr("Couldn't open a terminal."));

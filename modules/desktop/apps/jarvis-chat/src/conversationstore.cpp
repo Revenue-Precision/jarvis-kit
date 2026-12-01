@@ -10,10 +10,19 @@
 #include <algorithm>
 
 QJsonObject Conversation::toJson() const {
-    return {
+    QJsonObject object{
         {"id", id},           {"title", title},     {"sessionId", sessionId}, {"folder", folder},
         {"created", created}, {"updated", updated}, {"entries", entries},
     };
+    if (hasModel) {
+        object.insert("model", model);
+        object.insert("effort", effort);
+    }
+    if (!agySessionId.isEmpty())
+        object.insert("agySessionId", agySessionId);
+    if (!lastEngine.isEmpty())
+        object.insert("lastEngine", lastEngine);
+    return object;
 }
 
 Conversation Conversation::fromJson(const QJsonObject &object) {
@@ -25,6 +34,11 @@ Conversation Conversation::fromJson(const QJsonObject &object) {
     c.created = object.value("created").toInteger();
     c.updated = object.value("updated").toInteger();
     c.entries = object.value("entries").toArray();
+    c.hasModel = object.contains("model");
+    c.model = object.value("model").toString();
+    c.effort = object.value("effort").toString();
+    c.agySessionId = object.value("agySessionId").toString();
+    c.lastEngine = object.value("lastEngine").toString();
     return c;
 }
 

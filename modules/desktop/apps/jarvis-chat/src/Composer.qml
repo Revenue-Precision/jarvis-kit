@@ -117,6 +117,11 @@ Item {
                     }
                 }
 
+                ModelSwitcher {
+                    Layout.alignment: Qt.AlignBottom
+                    Layout.bottomMargin: 4
+                }
+
                 RoundButtonIcon {
                     Layout.alignment: Qt.AlignBottom
                     visible: backend.canDictate
