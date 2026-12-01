@@ -16,8 +16,9 @@ plugins, systemd user units for Jarvis, keybindings the kit installs, or a new t
    trackpad, Cmd-style shortcuts, a different layout, your theme, your apps) goes behind a kit.env setting or a
    profile (`profiles/<name>/`), with today's behaviour as the default. Never change what other people's
    machines do by default, never remove or rewrite someone else's feature, and say in the commit what is opt-in.
-4. Commit with a plain one-line message saying what it does for the user, then
-   `git pull --rebase origin main && git push origin main`.
+4. Commit with a plain one-line message saying what it does for the user, then push to the branch your clone
+   follows (usually main): `git pull --rebase && git push`. If the clone is on another branch (a version being
+   tested), push there, never to main, and never while someone else is still changing the same files.
 5. Add a line to CHANGELOG.md for anything a person would notice.
 6. Tell your person in one line what you pushed.
 
