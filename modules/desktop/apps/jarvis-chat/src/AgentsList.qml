@@ -5,7 +5,7 @@ import QtQuick.Layouts
 // Agent sessions and background jobs. Agents are Claude Code sessions in
 // their own terminals (jarvis-agent open); that's where they ask before a
 // step and where long work carries on. Jobs are the folders jarvis-jobs lists.
-// It is the Agents tab's List, and the whole tab without the kit's jarvis-crew.
+// It is the Agents tab's List, and the whole tab without the kit's jarvis-agents.
 KitPage {
     id: page
     // A line above the list (why the map isn't there), or nothing.
@@ -23,7 +23,7 @@ KitPage {
         visible: page.note.length > 0
         text: page.note
         color: theme.foreground
-        font.pixelSize: 12
+        font.family: theme.font || Qt.application.font.family; font.pixelSize: 12
         wrapMode: Text.Wrap
     }
 
@@ -41,12 +41,12 @@ KitPage {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 2
-                    Text { text: qsTr("Jarvis"); color: theme.strong; font.pixelSize: 13; font.weight: Font.DemiBold }
+                    Text { text: qsTr("Jarvis"); color: theme.strong; font.family: theme.font || Qt.application.font.family; font.pixelSize: 13; font.weight: Font.DemiBold }
                     Text {
                         Layout.fillWidth: true
                         text: qsTr("The main session")
                         color: theme.muted
-                        font.pixelSize: 11
+                        font.family: theme.font || Qt.application.font.family; font.pixelSize: 11
                         wrapMode: Text.Wrap
                     }
                 }
@@ -69,7 +69,7 @@ KitPage {
                             Layout.fillWidth: true
                             text: agent.modelData.title
                             color: theme.strong
-                            font.pixelSize: 13
+                            font.family: theme.font || Qt.application.font.family; font.pixelSize: 13
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
@@ -77,7 +77,7 @@ KitPage {
                             Layout.fillWidth: true
                             text: agent.modelData.seeded ? agent.modelData.repo : qsTr("%1 · no session yet").arg(agent.modelData.repo)
                             color: theme.muted
-                            font.pixelSize: 11
+                            font.family: theme.font || Qt.application.font.family; font.pixelSize: 11
                             elide: Text.ElideMiddle
                         }
                     }
@@ -96,14 +96,14 @@ KitPage {
         Layout.fillWidth: true
         text: qsTr("Work Jarvis does in the background (“go and look into…”), newest first.")
         color: theme.muted
-        font.pixelSize: 12
+        font.family: theme.font || Qt.application.font.family; font.pixelSize: 12
         wrapMode: Text.Wrap
     }
     Text {
         visible: kit.jobs.length === 0
         text: qsTr("No jobs yet.")
         color: theme.muted
-        font.pixelSize: 13
+        font.family: theme.font || Qt.application.font.family; font.pixelSize: 13
     }
     Repeater {
         model: kit.jobs
@@ -129,7 +129,7 @@ KitPage {
                         Layout.fillWidth: true
                         text: job.modelData.task
                         color: theme.strong
-                        font.pixelSize: 13
+                        font.family: theme.font || Qt.application.font.family; font.pixelSize: 13
                         wrapMode: Text.Wrap
                         maximumLineCount: 3
                         elide: Text.ElideRight
@@ -139,7 +139,7 @@ KitPage {
                         visible: job.modelData.spoken.length > 0
                         text: job.modelData.spoken
                         color: theme.foreground
-                        font.pixelSize: 12
+                        font.family: theme.font || Qt.application.font.family; font.pixelSize: 12
                         wrapMode: Text.Wrap
                     }
                     Text {
@@ -148,7 +148,7 @@ KitPage {
                               .arg(new Date(job.modelData.finished || job.modelData.started).toLocaleString(Qt.locale(translator.language), "ddd d MMM, HH:mm"))
                               + (job.modelData.hasReport ? "  ·  " + qsTr("Click to read the report") : "")
                         color: theme.muted
-                        font.pixelSize: 11
+                        font.family: theme.font || Qt.application.font.family; font.pixelSize: 11
                     }
                 }
             }

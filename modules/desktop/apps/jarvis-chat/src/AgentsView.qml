@@ -3,53 +3,98 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// The Agents tab. With the kit's jarvis-crew it opens on your scheduled agents
-// at a glance (the view from Crew): a Map of blocks around the Jarvis core, or
-// Cards, each agent with its status, when it ran and runs next, what it did
-// and the questions it has for you; click one for its panel. List is the tab
-// as it was: agent sessions and background jobs. Without jarvis-crew (no kit,
-// or an older one) the tab is that list, with a line saying why.
+// The Agents tab. With the kit's jarvis-agents it opens on your scheduled
+// agents at a glance: a Map of blocks around the Jarvis core, or Cards, each
+// agent with its status, when it ran and runs next, what it did and the
+// questions it has for you; click one for its panel. List is agent sessions
+// and background jobs. Without jarvis-agents (no kit, or an older one) the tab
+// is that list, with a line saying why.
 //
-// The Map and Cards keep Crew's look (a dark HUD panel, cyan accent, bracketed
-// blocks, the core) in a light window too: it's a panel of its own inside the
-// tab, so it reads the same against either.
+// Two looks, for the whole tab: Plain (the window's own colours and font,
+// light or dark) and HUD (a dark panel, cyan accent, bracketed blocks and a
+// monospace font). jarvis-agents keeps the choice; Plain unless it says HUD.
 FocusScope {
-    id: crew
+    id: tab
     signal readRequested(string title, string markdown)
+    // The window's theme; inside the tab, `theme` is the tab's look (below).
+    property var appTheme
 
-    // ---- Crew's colours ----
-    readonly property color bg: "#050a12"
-    readonly property color plate: "#0a1523"
-    readonly property color line: "#163452"
-    readonly property color cyan: "#5fd8ff"
-    readonly property color inkOnCyan: "#03141c"
-    readonly property color text: "#e6faff"
-    readonly property color dim: "#7aa3b8"
-    readonly property color ok: "#3ddc84"
-    readonly property color bad: "#ff5f57"
-    readonly property color idle: "#4f7286"
-    readonly property color noteColor: "#b79cff"
-    readonly property color askColor: "#ffb020"
-    readonly property color thinkColor: "#ffb547"
-    readonly property color updateColor: "#e8e8ea"
-    // Jarvis's typeface where it's installed (Omarchy), else the system's monospace.
-    readonly property string font: Qt.fontFamilies().indexOf("JetBrainsMono Nerd Font") >= 0 ? "JetBrainsMono Nerd Font" : monoFont
+    // ---- the look ----
+    readonly property bool hud: kit.agentsTheme === "hud"
+    readonly property bool dark: hud || appTheme.dark
+    readonly property color bg: hud ? "#050a12" : appTheme.background
+    readonly property color plate: hud ? "#0a1523" : appTheme.surface
+    readonly property color plateHover: hud ? "#0e1d30" : Qt.tint(appTheme.surface, tint(appTheme.accent, 0.07))
+    readonly property color line: hud ? "#163452" : appTheme.selection
+    readonly property color accent: hud ? "#5fd8ff" : appTheme.accent
+    readonly property color onAccent: hud ? "#03141c" : appTheme.accentForeground
+    readonly property color ink: hud ? "#e6faff" : appTheme.foreground
+    readonly property color strong: hud ? "#e6faff" : appTheme.strong
+    readonly property color dim: hud ? "#7aa3b8" : appTheme.muted
+    readonly property color danger: hud ? "#ff5f57" : appTheme.danger
+    // Status and line colours, readable on a light and a dark window.
+    readonly property color ok: hud ? "#3ddc84" : dark ? "#4cc982" : "#1d8048"
+    readonly property color bad: danger
+    readonly property color idle: hud ? "#4f7286" : appTheme.muted
+    readonly property color noteColor: hud ? "#b79cff" : dark ? "#b79cff" : "#7045c4"
+    readonly property color askColor: hud ? "#ffb020" : dark ? "#f2a93b" : "#a35a00"
+    readonly property color thinkColor: hud ? "#ffb547" : askColor
+    readonly property color updateColor: hud ? "#e8e8ea" : appTheme.foreground
+    readonly property color replyColor: hud ? "#7cf7d4" : dark ? "#74d3b4" : "#17795e"
+    readonly property color youColor: hud ? "#c8c8cc" : appTheme.foreground
+    readonly property color agentColor: hud ? "#9ee6b8" : appTheme.strong
+    readonly property color field: hud ? "#050c15" : appTheme.background
+    readonly property color drawer: hud ? "#060e18" : appTheme.background
+    readonly property color rowColor: hud ? "#091320" : appTheme.surface
+    readonly property color rowLine: hud ? "#132c45" : appTheme.selection
+    readonly property color iconLine: hud ? "#1b3d5c" : appTheme.selection
+    readonly property color iconHover: hud ? "#12304a" : tint(appTheme.accent, 0.12)
+    readonly property color iconInk: hud ? "#8fc6dc" : appTheme.muted
+    readonly property color scrim: hud ? "#b3050a12" : Qt.rgba(0, 0, 0, dark ? 0.45 : 0.22)
+    readonly property int radius: hud ? 4 : appTheme.radius
+    // HUD: Jarvis's typeface where it's installed (Omarchy), else the system's monospace.
+    readonly property string font: hud ? (Qt.fontFamilies().indexOf("JetBrainsMono Nerd Font") >= 0 ? "JetBrainsMono Nerd Font" : monoFont)
+                                       : Qt.application.font.family
     function tint(c, a) { return Qt.rgba(c.r, c.g, c.b, a) }
     function stateColor(s) {
-        return s === "running" ? cyan : s === "failed" ? bad : s === "ok" ? ok : idle
+        return s === "running" ? accent : s === "failed" ? bad : s === "ok" ? ok : idle
+    }
+    // Text for a tooltip, which would read tags as formatting: agents and
+    // suggestions write these, so they're never formatting.
+    function flat(s) { return String(s || "").replace(/</g, "‹") }
+
+    // Everything inside the tab (the List's pages too) reads `theme`: the
+    // window's own in Plain, the HUD's colours in HUD.
+    QtObject {
+        id: theme
+        readonly property color accent: tab.accent
+        readonly property color accentForeground: tab.onAccent
+        readonly property color background: tab.bg
+        readonly property color surface: tab.plate
+        readonly property color sidebar: tab.hud ? tab.bg : tab.appTheme.sidebar
+        readonly property color foreground: tab.ink
+        readonly property color strong: tab.strong
+        readonly property color muted: tab.dim
+        readonly property color selection: tab.line
+        readonly property color danger: tab.danger
+        readonly property bool dark: tab.dark
+        readonly property int radius: tab.radius
+        readonly property string font: tab.font
     }
 
     // ---- state ----
     property string mode: "map"          // map, cards or list
     property bool animate: true
-    property bool keysVisible: false
+    readonly property bool keysVisible: keys.opened
     property string currentId: ""
     property real now: Date.now()
-    readonly property bool crewMode: kit.hasCrew && mode !== "list"
-    readonly property var agents: kit.crew.agents || []
-    readonly property var groups: kit.crew.groups || []
-    readonly property real nextReviewMs: kit.crew.nextReviewMs || 0
-    readonly property string you: kit.crew.you || ""
+    readonly property bool viewMode: kit.hasAgentsView && mode !== "list"
+    readonly property var agents: kit.agentsView.agents || []
+    readonly property var groups: kit.agentsView.groups || []
+    readonly property real nextReviewMs: kit.agentsView.nextReviewMs || 0
+    readonly property string you: kit.agentsView.you || ""
+    // Suggestions that want something from you (not the ones being applied).
+    readonly property var waitingItems: kit.agentSuggestions.filter(function (s) { return s.status !== "applying" })
     // The agents in the order they're drawn: the left blocks, then the right.
     readonly property var ordered: {
         const out = []
@@ -64,9 +109,10 @@ FocusScope {
         return null
     }
 
-    Material.theme: crewMode || theme.dark ? Material.Dark : Material.Light
-    Material.accent: crewMode ? cyan : theme.accent
-    Material.foreground: crewMode ? text : theme.foreground
+    Material.theme: dark ? Material.Dark : Material.Light
+    Material.accent: accent
+    Material.foreground: ink
+    Material.background: bg
 
     // ---- words ----
     // These read `now` and the language, so they move on as time passes.
@@ -112,31 +158,36 @@ FocusScope {
         return (a.lastMs > 0 ? qsTr("Last ran %1").arg(ago(a.lastMs)) : qsTr("Hasn't run yet"))
                + "   ·   " + (a.nextMs > 0 ? qsTr("Next %1").arg(ahead(a.nextMs)) : qsTr("Not scheduled"))
     }
+    // Something there is to open about its last run: a report, or the session that did it.
+    function canExplain(a) { return !!(a.report || a.sessionId) }
     function summaryOf(a) {
-        return a.summary || (a.state === "failed" ? qsTr("The last run failed. Open it to see why.")
-                             : a.state === "off" ? qsTr("Its timer is switched off.")
-                             : a.lastMs > 0 ? qsTr("No report from the last run.") : qsTr("It hasn't run yet."))
+        if (a.summary) return a.summary
+        if (a.state === "failed")
+            return canExplain(a) ? qsTr("The last run failed. Open it to see why.") : qsTr("The last run failed.")
+        return a.state === "off" ? qsTr("Its timer is switched off.")
+             : a.lastMs > 0 ? qsTr("No report from the last run.") : qsTr("It hasn't run yet.")
     }
     function nameOf(id) {
         for (const a of agents) if (a.id === id) return a.name
         return id
     }
     function lastMessage(id) {
-        const chat = kit.crewChats[id] || []
+        const chat = kit.agentChats[id] || []
         return chat.length ? chat[chat.length - 1] : null
     }
-    // Questions first, then the rest the council has about this agent.
+    // Questions first, then the other suggestions about this agent.
     function suggestionsFor(id) {
-        const mine = kit.crewSuggestions.filter(function (s) { return s.agent === id || s.to === id || s.from === id })
+        const mine = kit.agentSuggestions.filter(function (s) { return s.agent === id || s.to === id || s.from === id })
         return mine.filter(function (s) { return s.kind === "question" })
                    .concat(mine.filter(function (s) { return s.kind !== "question" }))
     }
+    function busyWith(s) { return s.status === "applying" || kit.agentPending.indexOf(s.id) >= 0 }
 
     // ---- doing ----
     function refresh() {
         now = Date.now()
-        kit.loadCrew()
-        if (mode === "list" || !kit.hasCrew) { kit.loadAgents(); kit.refresh() }
+        kit.loadAgentsView()
+        if (mode === "list" || !kit.hasAgentsView) { kit.loadAgents(); kit.refresh() }
     }
     function openPanel(id, focusAsk) {
         currentId = id
@@ -144,23 +195,24 @@ FocusScope {
         if (focusAsk) panel.focusAsk()
     }
     function openSuggestions() { suggestions.open() }
-    function talk(id) { if (id) kit.crewTalk(id) }
+    function talk(id) { if (id) kit.agentTalk(id) }
     function resume(id) {
         const a = agents.find(function (x) { return x.id === id })
-        if (a && a.sessionId) kit.crewResume(id)
+        if (a && a.sessionId) kit.agentResume(id)
     }
     function openReport(id) {
         const a = agents.find(function (x) { return x.id === id })
-        if (a && a.report) kit.crewOpen(id)
+        if (a && a.report) kit.agentOpen(id)
     }
     function approveFirst() {
-        for (const s of kit.crewSuggestions)
-            if (s.kind !== "question" && kit.crewPending.indexOf(s.id) < 0) { kit.crewApply(s.id); return }
+        for (const s of kit.agentSuggestions)
+            if (s.kind !== "question" && !busyWith(s)) { kit.suggestionApply(s.id); return }
     }
     function skipFirst() {
-        for (const s of kit.crewSuggestions)
-            if (kit.crewPending.indexOf(s.id) < 0) { kit.crewSkip(s.id); return }
+        for (const s of kit.agentSuggestions)
+            if (!busyWith(s)) { kit.suggestionSkip(s.id); return }
     }
+    function setTheme(name) { if (name !== kit.agentsTheme) kit.setAgentsTheme(name) }
     function move(step) {
         const list = ordered
         if (!list.length) return
@@ -168,19 +220,21 @@ FocusScope {
         i = i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + step))
         currentId = list[i].id
         if (mode === "cards") grid.positionViewAtIndex(i, GridView.Contain)
+        else if (mode === "map") map.ensureVisible(currentId)
     }
     // Esc, from the window: the innermost thing open closes; false when nothing was.
     function closeTop() {
-        if (keysVisible) { keysVisible = false; return true }
+        if (keys.opened) { keys.close(); return true }
         if (panel.opened && panel.askFocused) { panel.leaveAsk(); return true }
         if (panel.opened) { panel.close(); return true }
         if (suggestions.opened) { suggestions.close(); return true }
         return false
     }
-    // "?", from the window: these keys, in the Map and Cards.
+    // "?", from the window: these keys, above whatever is open.
     function toggleKeys() {
-        if (!crewMode) return false
-        keysVisible = !keysVisible
+        if (!viewMode) return false
+        if (keys.opened) keys.close()
+        else keys.open()
         return true
     }
     // The letter keys stand down while a text box has the keyboard.
@@ -189,11 +243,12 @@ FocusScope {
         return !!item && item.cursorPosition !== undefined
     }
     function handleKey(event) {
-        if (!kit.hasCrew || typing() || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)))
+        if (!kit.hasAgentsView || typing() || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)))
             return
         const key = event.key
         let handled = true
         if (key === Qt.Key_R) refresh()
+        else if (key === Qt.Key_H) setTheme(hud ? "plain" : "hud")
         else if (mode === "list") handled = false
         else if (key === Qt.Key_Left) move(-1)
         else if (key === Qt.Key_Right) move(1)
@@ -207,7 +262,7 @@ FocusScope {
         else if (key === Qt.Key_L) resume(currentId)
         else if (key === Qt.Key_O) openReport(currentId)
         else if (key === Qt.Key_U) { if (current) openPanel(currentId, true) }
-        else if (key === Qt.Key_S) kit.crewCouncil(panel.opened && current ? currentId : "")
+        else if (key === Qt.Key_S) kit.agentsReview(panel.opened && current ? currentId : "")
         else if (key === Qt.Key_A) approveFirst()
         else if (key === Qt.Key_X) skipFirst()
         else if (key === Qt.Key_M) mode = mode === "map" ? "cards" : "map"
@@ -217,143 +272,128 @@ FocusScope {
     Keys.onPressed: (event) => handleKey(event)
 
     Component.onCompleted: { refresh(); forceActiveFocus() }
+    // Every 30 seconds while the tab shows; every 5 while a review runs, so
+    // its suggestions show as soon as it's done.
     Timer {
-        interval: 30000
-        running: crew.visible
+        interval: kit.reviewRunning ? 5000 : 30000
+        running: tab.visible
         repeat: true
-        onTriggered: crew.refresh()
+        onTriggered: tab.refresh()
     }
 
     Rectangle {
         anchors.fill: parent
-        color: crew.crewMode ? crew.bg : theme.background
-        TapHandler { onTapped: crew.forceActiveFocus() }
+        color: tab.bg
+        TapHandler { onTapped: tab.forceActiveFocus() }
     }
 
-    // ---- without jarvis-crew: the list, as before ----
+    // ---- without jarvis-agents: the list, as before ----
     Loader {
         anchors.fill: parent
-        active: !kit.hasCrew
+        active: !kit.hasAgentsView
         sourceComponent: AgentsList {
-            note: qsTr("The agents view (your scheduled agents on a map, with their reports and questions) needs the kit's jarvis-crew. Update the kit to get it.")
-            onReadRequested: (title, markdown) => crew.readRequested(title, markdown)
+            note: qsTr("The agents view (your scheduled agents on a map, with their reports and questions) needs a newer kit. Update the kit to get it.")
+            onReadRequested: (title, markdown) => tab.readRequested(title, markdown)
         }
     }
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
-        visible: kit.hasCrew
+        visible: kit.hasAgentsView
 
         // ------------------------------------------------------ header
         Rectangle {
             id: header
             Layout.fillWidth: true
             Layout.preferredHeight: 56
-            color: crew.crewMode ? crew.bg : theme.background
-            readonly property color ink: crew.crewMode ? crew.text : theme.foreground
-            readonly property color accent: crew.crewMode ? crew.cyan : theme.accent
+            color: tab.bg
+            // Under about 680 px (the window at its narrowest) things tighten up.
+            readonly property bool narrow: width < 680
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 20
-                anchors.rightMargin: 12
-                spacing: 10
+                anchors.leftMargin: header.narrow ? 14 : 20
+                anchors.rightMargin: header.narrow ? 8 : 12
+                spacing: header.narrow ? 6 : 10
                 Text {
                     text: qsTr("Agents")
-                    font.family: crew.crewMode ? crew.font : Qt.application.font.family
-                    font.pixelSize: crew.crewMode ? 18 : 15
+                    font.family: tab.font
+                    font.pixelSize: tab.hud ? (header.narrow ? 15 : 18) : 15
                     font.bold: true
-                    font.letterSpacing: crew.crewMode ? 4 : 0
-                    font.capitalization: crew.crewMode ? Font.AllUppercase : Font.MixedCase
-                    color: crew.crewMode ? crew.cyan : theme.strong
+                    font.letterSpacing: tab.hud ? (header.narrow ? 2 : 4) : 0
+                    font.capitalization: tab.hud ? Font.AllUppercase : Font.MixedCase
+                    color: tab.hud ? tab.accent : tab.strong
                 }
+                // How many run and wait; it gives way first when room is short.
                 Text {
-                    visible: kit.crewLoaded && crew.agents.length > 0
-                    text: (kit.crew.running > 0 ? qsTr("%n running", "", kit.crew.running) : qsTr("%n scheduled", "", crew.agents.length))
-                          + (kit.crew.waiting > 0 ? "  ·  " + qsTr("%n waiting", "", kit.crew.waiting) : "")
-                    font.family: crew.crewMode ? crew.font : Qt.application.font.family
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    elide: Text.ElideRight
+                    visible: kit.agentsViewLoaded && tab.agents.length > 0
+                    text: (kit.agentsView.running > 0 ? qsTr("%n running", "", kit.agentsView.running) : qsTr("%n scheduled", "", tab.agents.length))
+                          + (kit.agentsView.waiting > 0 ? "  ·  " + qsTr("%n waiting", "", kit.agentsView.waiting) : "")
+                    font.family: tab.font
                     font.pixelSize: 13
-                    color: kit.crew.waiting > 0 ? (crew.crewMode ? crew.askColor : theme.accent) : header.ink
-                    opacity: kit.crew.waiting > 0 ? 0.9 : 0.55
+                    color: kit.agentsView.waiting > 0 ? (tab.hud ? tab.askColor : tab.accent) : tab.ink
+                    opacity: kit.agentsView.waiting > 0 ? 0.9 : 0.55
                 }
+                Item { Layout.fillWidth: true; visible: !(kit.agentsViewLoaded && tab.agents.length > 0) }
                 // Map | Cards | List
-                Row {
-                    Layout.leftMargin: 6
-                    spacing: 0
-                    Repeater {
-                        model: [["map", qsTr("Map")], ["cards", qsTr("Cards")], ["list", qsTr("List")]]
-                        delegate: Rectangle {
-                            id: choice
-                            required property var modelData
-                            readonly property bool chosen: crew.mode === modelData[0]
-                            implicitWidth: choiceText.implicitWidth + 20
-                            implicitHeight: 28
-                            radius: 3
-                            color: choiceHover.hovered ? crew.tint(header.accent, 0.12) : "transparent"
-                            Text {
-                                id: choiceText
-                                anchors.centerIn: parent
-                                text: choice.modelData[1]
-                                font.family: crew.crewMode ? crew.font : Qt.application.font.family
-                                font.pixelSize: 12
-                                font.bold: choice.chosen
-                                color: choice.chosen ? header.accent : header.ink
-                                opacity: choice.chosen ? 1 : 0.55
-                            }
-                            Rectangle {
-                                anchors.bottom: parent.bottom
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: choiceText.implicitWidth
-                                height: 2
-                                visible: choice.chosen
-                                color: header.accent
-                            }
-                            HoverHandler { id: choiceHover; cursorShape: Qt.PointingHandCursor }
-                            TapHandler { onTapped: { crew.mode = choice.modelData[0]; crew.refresh(); crew.forceActiveFocus() } }
-                        }
-                    }
+                Segmented {
+                    model: [["map", qsTr("Map")], ["cards", qsTr("Cards")], ["list", qsTr("List")]]
+                    current: tab.mode
+                    pad: header.narrow ? 12 : 20
+                    onPicked: (value) => { tab.mode = value; tab.refresh(); tab.forceActiveFocus() }
                 }
-                Item { Layout.fillWidth: true }
+                // Plain | HUD: the tab's look.
+                Segmented {
+                    model: [["plain", qsTr("Plain")], ["hud", qsTr("HUD")]]
+                    current: kit.agentsTheme
+                    pad: header.narrow ? 10 : 14
+                    boxed: true
+                    tip: qsTr("The look of this tab: the window's own colours, or the dark HUD (H)")
+                    onPicked: (value) => { tab.setTheme(value); tab.forceActiveFocus() }
+                }
                 BusyIndicator {
-                    visible: kit.councilRunning
+                    visible: kit.reviewRunning
                     running: visible
                     implicitWidth: 22
                     implicitHeight: 22
                 }
-                CrewButton {
-                    visible: crew.crewMode
-                    bold: kit.crewSuggestions.length > 0
-                    text: kit.crewSuggestions.length > 0 ? qsTr("Suggestions · %1").arg(kit.crewSuggestions.length) : qsTr("Suggestions")
+                AgentButton {
+                    visible: tab.viewMode
+                    bold: tab.waitingItems.length > 0
+                    text: tab.waitingItems.length > 0 ? qsTr("Suggestions · %1").arg(tab.waitingItems.length) : qsTr("Suggestions")
                     tip: qsTr("Improvements, notes between agents and questions for you")
                     onClicked: suggestions.opened ? suggestions.close() : suggestions.open()
                 }
-                CrewButton {
-                    visible: crew.crewMode && header.width > 760
-                    enabled: !kit.councilRunning
-                    tone: crew.cyan
-                    text: kit.councilRunning ? qsTr("Reviewing…") : isMac ? qsTr("Get Suggestions (S)") : qsTr("Get suggestions (S)")
-                    tip: qsTr("Have the council review every agent now (a Claude call; it takes a few minutes)")
-                    onClicked: kit.crewCouncil("")
+                AgentButton {
+                    visible: tab.viewMode && header.width > 860
+                    enabled: !kit.reviewRunning
+                    tone: tab.accent
+                    text: kit.reviewRunning ? qsTr("Reviewing your agents…") : isMac ? qsTr("Get Suggestions (S)") : qsTr("Get suggestions (S)")
+                    tip: qsTr("Review every agent now and suggest small improvements (a Claude call; it takes a few minutes)")
+                    onClicked: kit.agentsReview("")
                 }
                 Rectangle {
                     Layout.preferredWidth: 32
                     Layout.preferredHeight: 32
                     radius: 4
-                    color: refreshHover.hovered ? crew.tint(header.accent, 0.14) : "transparent"
-                    IconGlyph { anchors.centerIn: parent; name: "refresh"; size: 16; color: header.ink }
+                    color: refreshHover.hovered ? tab.tint(tab.accent, 0.14) : "transparent"
+                    IconGlyph { anchors.centerIn: parent; name: "refresh"; size: 16; color: tab.ink }
                     HoverHandler { id: refreshHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: crew.refresh() }
+                    TapHandler { onTapped: tab.refresh() }
                     ToolTip.visible: refreshHover.hovered
                     ToolTip.delay: 500
                     ToolTip.text: qsTr("Refresh (R)")
                 }
                 Text {
-                    visible: crew.crewMode && header.width > 900
+                    visible: tab.viewMode && header.width > 1000
                     text: qsTr("? for keys")
-                    font.family: crew.font
+                    font.family: tab.font
                     font.pixelSize: 12
-                    color: crew.text
+                    color: tab.ink
                     opacity: 0.4
                 }
             }
@@ -361,7 +401,27 @@ FocusScope {
                 anchors.bottom: parent.bottom
                 width: parent.width
                 height: 1
-                color: crew.crewMode ? crew.tint(crew.cyan, 0.12) : theme.selection
+                color: tab.hud ? tab.tint(tab.accent, 0.12) : tab.line
+            }
+        }
+
+        // A refresh that failed while agents are on screen: say the states may be old.
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 26
+            visible: tab.viewMode && kit.agentsViewError.length > 0 && tab.agents.length > 0
+            color: tab.tint(tab.bad, 0.12)
+            Text {
+                anchors.fill: parent
+                anchors.leftMargin: 20
+                anchors.rightMargin: 12
+                verticalAlignment: Text.AlignVCenter
+                text: qsTr("Couldn't refresh: %1").arg(kit.agentsViewError)
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                font.family: tab.font
+                font.pixelSize: 12
+                color: tab.bad
             }
         }
 
@@ -375,118 +435,187 @@ FocusScope {
                 anchors.centerIn: parent
                 width: Math.min(parent.width - 48, 520)
                 spacing: 12
-                visible: crew.crewMode && crew.agents.length === 0
+                visible: tab.viewMode && tab.agents.length === 0
                 Text {
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
-                    text: !kit.crewLoaded ? qsTr("Reading your agents…")
-                          : kit.crewError.length > 0 ? qsTr("Couldn't read your agents: %1").arg(kit.crewError)
+                    text: !kit.agentsViewLoaded ? qsTr("Reading your agents…")
+                          : kit.agentsViewError.length > 0 ? qsTr("Couldn't read your agents: %1").arg(kit.agentsViewError)
                           : qsTr("No scheduled agents yet. Once Jarvis runs agents on a schedule, each shows here with when it ran, what it did and when it runs next.")
-                    font.family: crew.font
+                    textFormat: Text.PlainText
+                    font.family: tab.font
                     font.pixelSize: 13
-                    color: kit.crewError.length > 0 ? crew.bad : crew.text
-                    opacity: kit.crewError.length > 0 ? 1 : 0.6
+                    color: kit.agentsViewError.length > 0 ? tab.bad : tab.ink
+                    opacity: kit.agentsViewError.length > 0 ? 1 : 0.6
                     wrapMode: Text.Wrap
                 }
-                CrewButton {
+                AgentButton {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    visible: kit.crewLoaded
+                    visible: kit.agentsViewLoaded
                     text: isMac ? qsTr("Show the List") : qsTr("Show the list")
-                    tone: crew.cyan
-                    onClicked: crew.mode = "list"
+                    tone: tab.accent
+                    onClicked: tab.mode = "list"
                 }
             }
 
-            CrewMap {
+            AgentsMap {
+                id: map
                 anchors.fill: parent
                 anchors.margins: 12
-                visible: crew.mode === "map" && crew.agents.length > 0
+                visible: tab.mode === "map" && tab.agents.length > 0
             }
 
             GridView {
                 id: grid
                 anchors.fill: parent
                 anchors.margins: 12
-                visible: crew.mode === "cards" && crew.agents.length > 0
+                visible: tab.mode === "cards" && tab.agents.length > 0
                 clip: true
-                model: crew.ordered
+                model: tab.ordered
                 interactive: contentHeight > height
                 boundsBehavior: Flickable.StopAtBounds
                 readonly property int columns: Math.max(1, Math.floor(width / 250))
                 cellWidth: Math.floor(width / columns)
                 cellHeight: 108
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                delegate: CrewCard {
+                delegate: AgentCard {
                     width: grid.cellWidth
                     height: grid.cellHeight
-                    selected: crew.currentId === modelData.id
-                    onActivated: crew.openPanel(modelData.id)
+                    selected: tab.currentId === modelData.id
+                    onActivated: tab.openPanel(modelData.id)
                 }
             }
 
             Loader {
                 anchors.fill: parent
-                active: kit.hasCrew && crew.mode === "list"
+                active: kit.hasAgentsView && tab.mode === "list"
                 sourceComponent: AgentsList {
                     showHeader: false
-                    onReadRequested: (title, markdown) => crew.readRequested(title, markdown)
+                    onReadRequested: (title, markdown) => tab.readRequested(title, markdown)
                 }
             }
         }
     }
 
-    CrewPanel { id: panel }
-    CrewSuggestions { id: suggestions }
+    AgentPanel { id: panel; objectName: "agentPanel" }
+    AgentSuggestions { id: suggestions }
 
     // ------------------------------------------------------- the keys
-    Rectangle {
-        anchors.fill: parent
-        visible: crew.keysVisible
-        color: "#cc050a12"
-        TapHandler { onTapped: crew.keysVisible = false }
-        Rectangle {
-            anchors.centerIn: parent
-            width: keysGrid.implicitWidth + 48
-            height: keysGrid.implicitHeight + 40
-            radius: 4
-            color: crew.plate
-            border.color: crew.line
-            GridLayout {
-                id: keysGrid
-                anchors.centerIn: parent
-                columns: 2
-                columnSpacing: 24
-                rowSpacing: 8
-                Repeater {
-                    model: [
-                        ["← ↑ → ↓", qsTr("Pick an agent")],
-                        [qsTr("Space / Enter"), qsTr("Open the agent: what it did last, in full")],
-                        ["U", qsTr("Ask or tell the agent something")],
-                        ["T", qsTr("Talk to the agent in a terminal and change how it works")],
-                        ["L", qsTr("Resume the session that did its last run")],
-                        ["O", qsTr("Open the full report")],
-                        ["S", qsTr("Get suggestions (for the open agent, or all)")],
-                        ["A", qsTr("Approve the top suggestion")],
-                        ["X", qsTr("Skip the top suggestion")],
-                        ["M", qsTr("Map or cards")],
-                        ["R", qsTr("Refresh now")],
-                        ["Esc", qsTr("Close")],
-                        ["?", qsTr("These keys")]
-                    ]
-                    delegate: RowLayout {
-                        required property var modelData
-                        Layout.columnSpan: 2
-                        spacing: 24
-                        Text {
-                            text: modelData[0]
-                            color: crew.cyan
-                            font.family: crew.font
-                            font.pixelSize: 13
-                            font.bold: true
-                            Layout.preferredWidth: 120
-                        }
-                        Text { text: modelData[1]; color: crew.text; font.family: crew.font; font.pixelSize: 13 }
+    // A popup, so it opens above the agent's panel or the suggestions.
+    Popup {
+        id: keys
+        anchors.centerIn: parent
+        z: 10
+        // As wide as the keys need, but never wider than the tab.
+        width: Math.min(implicitWidth, tab.width - 32)
+        modal: true
+        padding: 24
+        closePolicy: Popup.CloseOnPressOutside
+        Material.theme: tab.dark ? Material.Dark : Material.Light
+        Overlay.modal: Rectangle { color: tab.scrim }
+        background: Rectangle { color: tab.plate; radius: tab.radius; border.color: tab.line }
+        onClosed: tab.forceActiveFocus()
+        contentItem: GridLayout {
+            columns: 2
+            columnSpacing: 24
+            rowSpacing: 8
+            Repeater {
+                model: [
+                    ["← ↑ → ↓", qsTr("Pick an agent")],
+                    [qsTr("Space / Enter"), qsTr("Open the agent: what it did last, in full")],
+                    ["U", qsTr("Ask or tell the agent something")],
+                    ["T", qsTr("Talk to the agent in a terminal and change how it works")],
+                    ["L", qsTr("Resume the session that did its last run")],
+                    ["O", qsTr("Open the full report")],
+                    ["S", qsTr("Get suggestions (for the open agent, or all)")],
+                    ["A", qsTr("Approve the top suggestion")],
+                    ["X", qsTr("Skip the top suggestion")],
+                    ["M", qsTr("Map or cards")],
+                    ["H", qsTr("Plain or HUD look")],
+                    ["R", qsTr("Refresh now")],
+                    ["Esc", qsTr("Close")],
+                    ["?", qsTr("These keys")]
+                ]
+                delegate: RowLayout {
+                    required property var modelData
+                    Layout.columnSpan: 2
+                    spacing: 24
+                    Text {
+                        text: modelData[0]
+                        color: tab.accent
+                        font.family: tab.font
+                        font.pixelSize: 13
+                        font.bold: true
+                        Layout.preferredWidth: 120
+                        Layout.alignment: Qt.AlignTop
                     }
+                    Text {
+                        Layout.fillWidth: true
+                        text: modelData[1]
+                        wrapMode: Text.Wrap
+                        color: tab.ink
+                        font.family: tab.font
+                        font.pixelSize: 13
+                    }
+                }
+            }
+        }
+    }
+
+    // A row of choices, one picked: underlined (Map | Cards | List), or in a
+    // small box (Plain | HUD).
+    component Segmented: Rectangle {
+        id: seg
+        property var model: []
+        property string current
+        property real pad: 20
+        property bool boxed: false
+        property string tip
+        signal picked(string value)
+        implicitWidth: segRow.implicitWidth + (boxed ? 4 : 0)
+        implicitHeight: boxed ? 26 : 28
+        radius: boxed ? Math.min(tab.radius + 2, 6) : 0
+        color: "transparent"
+        border.width: boxed ? 1 : 0
+        border.color: tab.line
+        HoverHandler { id: segHover }
+        ToolTip.visible: segHover.hovered && tip.length > 0
+        ToolTip.delay: 700
+        ToolTip.text: tip
+        Row {
+            id: segRow
+            anchors.centerIn: parent
+            Repeater {
+                model: seg.model
+                delegate: Rectangle {
+                    id: choice
+                    required property var modelData
+                    readonly property bool chosen: seg.current === modelData[0]
+                    implicitWidth: choiceText.implicitWidth + seg.pad
+                    implicitHeight: seg.boxed ? 22 : 28
+                    radius: seg.boxed ? Math.max(0, seg.radius - 2) : 3
+                    color: seg.boxed && chosen ? tab.tint(tab.accent, tab.hud ? 0.22 : 0.16)
+                         : choiceHover.hovered ? tab.tint(tab.accent, 0.10) : "transparent"
+                    Text {
+                        id: choiceText
+                        anchors.centerIn: parent
+                        text: choice.modelData[1]
+                        font.family: tab.font
+                        font.pixelSize: seg.boxed ? 11 : 12
+                        font.bold: choice.chosen
+                        color: choice.chosen ? (seg.boxed && !tab.hud ? tab.strong : tab.accent) : tab.ink
+                        opacity: choice.chosen ? 1 : 0.6
+                    }
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: choiceText.implicitWidth
+                        height: 2
+                        visible: choice.chosen && !seg.boxed
+                        color: tab.accent
+                    }
+                    HoverHandler { id: choiceHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: seg.picked(choice.modelData[0]) }
                 }
             }
         }

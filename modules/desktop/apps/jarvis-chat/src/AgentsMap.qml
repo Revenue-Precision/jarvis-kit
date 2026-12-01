@@ -3,33 +3,35 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Shapes
 
-// The agents as a map, in the Jarvis HUD look (from Crew): the Jarvis CORE in
-// the middle (the council reviews the agents behind it) and the agents in
-// bracketed blocks around it by what they're for, left and right. Which agent
-// goes in which block comes from jarvis-crew (your crew.json, else the kit's
-// defaults). Each block has one tie to the core, and the ties carry what is
-// going on:
-//   improve   core → agent          (cyan)
+// The agents as a map: the Jarvis core in the middle (the review of the
+// agents sits behind it) and the agents in blocks around it by what they're
+// for, left and right. Which agent goes in which block comes from
+// jarvis-agents (your agents-view.json, else the kit's defaults). Each block
+// has one tie to the core, and the ties carry what is going on:
+//   improve   core → agent          (the accent)
 //   note      agent → core → agent  (purple)
-//   update    you → agent           (white: a quick chat waiting for its reply)
+//   update    you → agent           (a quick chat waiting for its reply)
 //   question  agent → core          (amber: a question for you)
 // Dashed with a moving dot while something waits; plain otherwise. The core's
-// rings turn only while something is happening, like the HUD.
+// rings turn only while something is happening. In the HUD look the blocks
+// and cards get corner brackets, a faint grid sits behind and the core is the
+// full reactor; in Plain it is all drawn in the window's own colours.
 Item {
     id: map
 
-    readonly property color tieColor: crew.tint(crew.cyan, 0.16)
-    readonly property color glass: Qt.rgba(0.02, 0.07, 0.11, 0.86)
+    readonly property color tieColor: tab.tint(tab.accent, 0.16)
+    readonly property color glass: tab.hud ? Qt.rgba(0.02, 0.07, 0.11, 0.86) : tab.bg
 
     // ------------------------------------------------------------ blocks
     // Narrow: the blocks one under the other, without the core.
     readonly property bool stacked: width < 700
     readonly property var blocks: {
         const out = []
-        for (const g of crew.groups) {
-            const agents = crew.agents.filter(function (a) { return a.group === g.key })
+        for (const g of tab.groups) {
+            const agents = tab.agents.filter(function (a) { return a.group === g.key })
             if (agents.length)
-                out.push({ key: g.key, title: g.key === "other" ? qsTr("Other") : g.title,
+                // "Other" is translated unless you gave that block a title of your own.
+                out.push({ key: g.key, title: g.key === "other" && (!g.title || g.title === "Other") ? qsTr("Other") : g.title,
                            side: map.stacked ? 0 : g.side, agents: agents })
         }
         return out
@@ -94,7 +96,7 @@ Item {
     function linksForBlock(b) {
         const r = { inbound: "", outbound: "", waiting: false, count: 0, latest: null }
         const ids = b.agents.map(function (a) { return a.id })
-        for (const s of kit.crewSuggestions) {
+        for (const s of kit.agentSuggestions) {
             const toHere = ids.indexOf(s.to) >= 0 || (s.kind !== "note" && ids.indexOf(s.agent) >= 0)
             const fromHere = ids.indexOf(s.from) >= 0
             if (!toHere && !fromHere) continue
@@ -108,21 +110,35 @@ Item {
             r.count++
             if (!r.latest) r.latest = s
         }
-        for (const id of kit.crewAsking)
+        for (const id of kit.agentAsking)
             if (ids.indexOf(id) >= 0) { r.inbound = "update"; r.waiting = true }
         return r
     }
     function kindColor(k) {
-        return k === "note" ? crew.noteColor : k === "question" ? crew.askColor : k === "update" ? crew.updateColor : crew.cyan
+        return k === "note" ? tab.noteColor : k === "question" ? tab.askColor : k === "update" ? tab.updateColor : tab.accent
     }
-    readonly property int questions: kit.crewSuggestions.filter(function (s) { return s.kind === "question" }).length
-    readonly property int waitingCount: kit.crewSuggestions.length
-    readonly property bool anyRunning: crew.agents.some(function (a) { return a.state === "running" })
+    readonly property int questions: kit.agentSuggestions.filter(function (s) { return s.kind === "question" }).length
+    readonly property int waitingCount: kit.agentSuggestions.length
+    readonly property bool anyRunning: tab.agents.some(function (a) { return a.state === "running" })
 
-    // The core's state, in the HUD's colours: amber while the council thinks,
-    // amber-orange when a question waits for you, cyan otherwise.
-    readonly property color coreColor: kit.councilRunning ? crew.thinkColor : questions > 0 ? crew.askColor : crew.cyan
-    readonly property bool motion: (kit.councilRunning || questions > 0 || anyRunning) && map.visible && crew.animate
+    // The core's state: amber while a review runs,
+    // amber-orange when a question waits for you, the accent otherwise.
+    readonly property color coreColor: kit.reviewRunning ? tab.thinkColor : questions > 0 ? tab.askColor : tab.accent
+    readonly property bool motion: (kit.reviewRunning || questions > 0 || anyRunning) && map.visible && tab.animate
+
+    // Keeps an agent's card in view (the arrow keys move past the fold).
+    function ensureVisible(id) {
+        for (const p of placed) {
+            const i = p.block.agents.findIndex(function (a) { return a.id === id })
+            if (i < 0) continue
+            const top = p.y + headH + pad + Math.floor(i / cols) * (tileH + gap)
+            const bottom = top + tileH
+            if (top < flick.contentY) flick.contentY = Math.max(0, top - pad)
+            else if (bottom > flick.contentY + flick.height)
+                flick.contentY = Math.min(flick.contentHeight - flick.height, bottom - flick.height + pad)
+            return
+        }
+    }
 
     Flickable {
         id: flick
@@ -144,13 +160,14 @@ Item {
     Item {
         anchors.fill: parent
         z: -1
+        visible: tab.hud
         Repeater {
             model: Math.ceil(canvas.width / 80)
-            Rectangle { required property int index; x: index * 80; width: 1; height: canvas.height; color: crew.tint(crew.cyan, 0.035) }
+            Rectangle { required property int index; x: index * 80; width: 1; height: canvas.height; color: tab.tint(tab.accent, 0.035) }
         }
         Repeater {
             model: Math.ceil(canvas.height / 80)
-            Rectangle { required property int index; y: index * 80; height: 1; width: canvas.width; color: crew.tint(crew.cyan, 0.035) }
+            Rectangle { required property int index; y: index * 80; height: 1; width: canvas.width; color: tab.tint(tab.accent, 0.035) }
         }
         Shape {
             anchors.fill: parent
@@ -161,7 +178,7 @@ Item {
                     centerX: map.cx; centerY: map.cy
                     centerRadius: Math.max(canvas.width, canvas.height) * 0.7
                     focalX: centerX; focalY: centerY
-                    GradientStop { position: 0.0; color: crew.tint(map.coreColor, 0.06) }
+                    GradientStop { position: 0.0; color: tab.tint(map.coreColor, 0.06) }
                     GradientStop { position: 0.45; color: "transparent" }
                     GradientStop { position: 1.0; color: Qt.rgba(0.0, 0.02, 0.05, 0.6) }
                 }
@@ -205,8 +222,8 @@ Item {
             Rectangle {
                 width: 8; height: 8; radius: 4
                 x: tie.p.x - 4; y: tie.p.y - 4
-                color: crew.bg
-                border.color: tie.active ? tie.tint : crew.tint(crew.cyan, 0.5)
+                color: tab.bg
+                border.color: tie.active ? tie.tint : tab.tint(tab.accent, tab.hud ? 0.5 : 0.6)
                 border.width: 1.5
             }
             Pulse {
@@ -231,7 +248,7 @@ Item {
         visible: map.showCore
         readonly property real design: 300                    // drawn at 300 px, then scaled
         readonly property real k: Math.max(0.45, Math.min(1, 2 * map.coreRoom / design))
-        readonly property real speed: kit.councilRunning ? 0.35 : 1.0  // spins up while the council thinks
+        readonly property real speed: kit.reviewRunning ? 0.35 : 1.0  // spins up while a review runs
         width: design; height: design
         x: map.cx - width / 2
         y: map.cy - height / 2
@@ -241,13 +258,15 @@ Item {
         Rectangle {
             anchors.centerIn: parent
             width: 296; height: 296; radius: 148
-            color: crew.bg
-            opacity: 0.92
+            color: tab.hud ? tab.bg : tab.plate
+            opacity: tab.hud ? 0.92 : 1
+            border.width: tab.hud ? 0 : 1
+            border.color: tab.line
         }
 
         // outer hairline and glow
-        Arc { anchors.centerIn: parent; r: 146; sweep: 360; w: 1; c: crew.tint(crew.cyan, 0.3) }
-        Arc { anchors.centerIn: parent; r: 141; sweep: 360; w: 6; c: crew.tint(map.coreColor, coreHover.hovered ? 0.14 : 0.07) }
+        Arc { anchors.centerIn: parent; r: 146; sweep: 360; w: 1; c: tab.tint(tab.accent, 0.3) }
+        Arc { anchors.centerIn: parent; r: 141; sweep: 360; w: 6; c: tab.tint(map.coreColor, coreHover.hovered ? 0.14 : 0.07) }
 
         // segmented outer ring
         Item {
@@ -259,13 +278,14 @@ Item {
             }
             Repeater {
                 model: 3
-                Arc { required property int index; anchors.centerIn: parent; r: 132; start: index * 120 + 92; sweep: 6; w: 3; c: crew.tint(map.coreColor, 0.5) }
+                Arc { required property int index; anchors.centerIn: parent; r: 132; start: index * 120 + 92; sweep: 6; w: 3; c: tab.tint(map.coreColor, 0.5) }
             }
         }
 
         // tick ring
         Item {
             anchors.fill: parent
+            visible: tab.hud
             RotationAnimation on rotation { from: 360; to: 0; duration: 60000 * core.speed; loops: Animation.Infinite; running: map.motion }
             Repeater {
                 model: 72
@@ -273,7 +293,7 @@ Item {
                     required property int index
                     x: core.design / 2 - width / 2; y: core.design / 2 - 120
                     width: index % 6 === 0 ? 2 : 1; height: index % 6 === 0 ? 10 : 5
-                    color: crew.tint(crew.cyan, index % 6 === 0 ? 0.7 : 0.35)
+                    color: tab.tint(tab.accent, index % 6 === 0 ? 0.7 : 0.35)
                     transform: Rotation { origin.x: width / 2; origin.y: 120; angle: index * 5 }
                 }
             }
@@ -283,15 +303,16 @@ Item {
         Item {
             anchors.fill: parent
             RotationAnimation on rotation { from: 0; to: 360; duration: 9000 * core.speed; loops: Animation.Infinite; running: map.motion }
-            Arc { anchors.centerIn: parent; r: 100; start: 10; sweep: 130; w: 6; c: crew.tint(map.coreColor, 0.75) }
-            Arc { anchors.centerIn: parent; r: 100; start: 190; sweep: 130; w: 6; c: crew.tint(map.coreColor, 0.75) }
+            Arc { anchors.centerIn: parent; r: 100; start: 10; sweep: 130; w: 6; c: tab.tint(map.coreColor, 0.75) }
+            Arc { anchors.centerIn: parent; r: 100; start: 190; sweep: 130; w: 6; c: tab.tint(map.coreColor, 0.75) }
         }
         Item {
             anchors.fill: parent
             RotationAnimation on rotation { from: 360; to: 0; duration: 14000 * core.speed; loops: Animation.Infinite; running: map.motion }
+            visible: tab.hud
             Repeater {
                 model: 24
-                Arc { required property int index; anchors.centerIn: parent; r: 88; start: index * 15; sweep: 9; w: 2; c: crew.tint(crew.cyan, 0.5) }
+                Arc { required property int index; anchors.centerIn: parent; r: 88; start: index * 15; sweep: 9; w: 2; c: tab.tint(tab.accent, 0.5) }
             }
         }
 
@@ -299,8 +320,8 @@ Item {
         Rectangle {
             anchors.centerIn: parent
             width: 150; height: 150; radius: 75
-            color: crew.tint(map.coreColor, 0.10)
-            border.width: 2; border.color: crew.tint(map.coreColor, 0.8)
+            color: tab.tint(map.coreColor, tab.hud ? 0.10 : 0.08)
+            border.width: 2; border.color: tab.tint(map.coreColor, tab.hud ? 0.8 : 0.7)
             SequentialAnimation on scale {
                 running: map.motion; loops: Animation.Infinite
                 NumberAnimation { from: 0.97; to: 1.03; duration: 1400; easing.type: Easing.InOutSine }
@@ -310,6 +331,7 @@ Item {
             Shape {
                 anchors.centerIn: parent
                 width: 104; height: 94
+                visible: tab.hud
                 opacity: 0.35
                 RotationAnimation on rotation { from: 0; to: 360; duration: 20000 * core.speed; loops: Animation.Infinite; running: map.motion }
                 ShapePath {
@@ -328,31 +350,32 @@ Item {
             spacing: 2
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
+                visible: tab.hud
                 text: "J.A.R.V.I.S."
-                font.family: crew.font; font.pixelSize: 10; font.letterSpacing: 3
-                color: crew.cyan; opacity: 0.75
+                font.family: tab.font; font.pixelSize: 10; font.letterSpacing: 3
+                color: tab.accent; opacity: 0.75
             }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "CORE"
-                font.family: crew.font; font.pixelSize: 22; font.bold: true; font.letterSpacing: 6
-                color: map.coreColor
+                text: tab.hud ? "CORE" : "Jarvis"
+                font.family: tab.font; font.pixelSize: tab.hud ? 22 : 24; font.bold: true; font.letterSpacing: tab.hud ? 6 : 0
+                color: tab.hud ? map.coreColor : tab.strong
             }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: kit.councilRunning ? qsTr("reviewing…")
+                text: kit.reviewRunning ? qsTr("reviewing…")
                       : map.questions > 0 ? qsTr("%n for you", "", map.questions)
                       : map.waitingCount > 0 ? qsTr("%n waiting", "", map.waitingCount) : qsTr("standing by")
-                font.family: crew.font; font.pixelSize: 11; font.letterSpacing: 1
-                color: kit.councilRunning || map.waitingCount > 0 ? map.coreColor : crew.dim
+                font.family: tab.font; font.pixelSize: tab.hud ? 11 : 12; font.letterSpacing: tab.hud ? 1 : 0
+                color: kit.reviewRunning || map.waitingCount > 0 ? map.coreColor : tab.dim
             }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                visible: !kit.councilRunning && crew.nextReviewMs > 0
-                text: qsTr("next review %1").arg(crew.aheadShort(crew.nextReviewMs))
-                font.family: crew.font; font.pixelSize: 9
-                color: crew.text
-                opacity: 0.5
+                visible: !kit.reviewRunning && tab.nextReviewMs > 0
+                text: qsTr("next review %1").arg(tab.aheadShort(tab.nextReviewMs))
+                font.family: tab.font; font.pixelSize: tab.hud ? 9 : 10
+                color: tab.ink
+                opacity: tab.hud ? 0.5 : 0.6
             }
         }
 
@@ -364,9 +387,9 @@ Item {
                 function contains(p: point): bool { return Math.hypot(p.x - 148, p.y - 148) <= 148 }
             }
             HoverHandler { id: coreHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: crew.openSuggestions() }
+            TapHandler { onTapped: tab.openSuggestions() }
             ToolTip.visible: coreHover.hovered
-            ToolTip.text: qsTr("The council's suggestions: improvements, notes between agents and questions for you")
+            ToolTip.text: qsTr("Suggestions: improvements, notes between agents and questions for you")
             ToolTip.delay: 400
         }
     }
@@ -387,21 +410,22 @@ Item {
             x: modelData.x; y: modelData.y
             width: modelData.w; height: modelData.h
 
-            // The block's panel: a faint plate with long HUD brackets.
+            // The block's panel: a faint plate (with long brackets in the HUD).
             Rectangle {
                 anchors.fill: parent
-                color: crew.tint(crew.cyan, 0.025)
+                radius: tab.hud ? 0 : Math.max(6, tab.radius)
+                color: tab.hud ? tab.tint(tab.accent, 0.025) : tab.plate
                 border.width: 1
-                border.color: crew.tint(crew.cyan, 0.12)
+                border.color: tab.hud ? tab.tint(tab.accent, 0.12) : tab.line
             }
             Repeater {
-                model: 4
+                model: tab.hud ? 4 : 0
                 Bracket {
                     required property int index
                     corner: index
                     len: 22
                     lineWidth: 2
-                    color: crew.tint(crew.cyan, 0.75)
+                    color: tab.tint(tab.accent, 0.75)
                     x: corner % 2 === 1 ? blockItem.width - len : 0
                     y: corner >= 2 ? blockItem.height - len : 0
                 }
@@ -413,37 +437,39 @@ Item {
                 width: blockItem.width - 2 * map.pad - 12
                 height: map.headH - 8
                 spacing: 8
-                Rectangle { implicitWidth: 3; implicitHeight: 14; color: crew.cyan }
+                Rectangle { implicitWidth: 3; implicitHeight: 14; radius: tab.hud ? 0 : 1.5; color: tab.accent }
                 Text {
                     text: blockItem.block.title
-                    font.family: crew.font; font.pixelSize: 12; font.bold: true; font.letterSpacing: 3
-                    font.capitalization: Font.AllUppercase
-                    color: crew.cyan
+                    textFormat: Text.PlainText
+                    font.family: tab.font; font.pixelSize: tab.hud ? 12 : 13; font.bold: true; font.letterSpacing: tab.hud ? 3 : 0
+                    font.capitalization: tab.hud ? Font.AllUppercase : Font.MixedCase
+                    color: tab.hud ? tab.accent : tab.strong
                 }
                 Text {
                     text: blockItem.block.agents.length
-                    font.family: crew.font; font.pixelSize: 10
-                    color: crew.cyan; opacity: 0.5
+                    font.family: tab.font; font.pixelSize: tab.hud ? 10 : 11
+                    color: tab.hud ? tab.accent : tab.dim; opacity: tab.hud ? 0.5 : 1
                 }
                 Text {
                     visible: blockItem.waiting > 0
                     text: qsTr("%n waiting", "", blockItem.waiting)
-                    font.family: crew.font; font.pixelSize: 10
-                    color: crew.askColor
+                    font.family: tab.font; font.pixelSize: 10
+                    color: tab.askColor
                 }
                 Text {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignRight
                     visible: !!blockItem.links.latest
                     text: blockItem.links.latest ? blockItem.links.latest.title : ""
-                    font.family: crew.font; font.pixelSize: 9; font.letterSpacing: 0.5
-                    color: blockItem.links.latest ? map.kindColor(blockItem.links.latest.kind) : crew.text
+                    textFormat: Text.PlainText
+                    font.family: tab.font; font.pixelSize: tab.hud ? 9 : 10; font.letterSpacing: tab.hud ? 0.5 : 0
+                    color: blockItem.links.latest ? map.kindColor(blockItem.links.latest.kind) : tab.ink
                     opacity: 0.8
                     elide: Text.ElideRight
                     HoverHandler { id: latestHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: crew.openSuggestions() }
+                    TapHandler { onTapped: tab.openSuggestions() }
                     ToolTip.visible: latestHover.hovered && !!blockItem.links.latest
-                    ToolTip.text: blockItem.links.latest ? blockItem.links.latest.title : ""
+                    ToolTip.text: blockItem.links.latest ? tab.flat(blockItem.links.latest.title) : ""
                     ToolTip.delay: 300
                 }
                 Item { Layout.fillWidth: true; visible: !blockItem.links.latest }
@@ -477,14 +503,14 @@ Item {
         anchors.bottomMargin: 6
         visible: map.showCore && map.coreRoom > 80 && map.height > 420
         Repeater {
-            model: [[crew.cyan, qsTr("improve")], [crew.noteColor, qsTr("note between agents")],
-                    [crew.askColor, qsTr("question for you")], [crew.updateColor, qsTr("your message")]]
+            model: [[tab.accent, qsTr("improve")], [tab.noteColor, qsTr("note between agents")],
+                    [tab.askColor, qsTr("question for you")], [tab.updateColor, qsTr("your message")]]
             delegate: Row {
                 required property var modelData
                 spacing: 5
                 height: 14
-                Rectangle { width: 14; height: 2; color: modelData[0]; anchors.verticalCenter: parent.verticalCenter }
-                Text { text: modelData[1]; font.family: crew.font; font.pixelSize: 10; font.letterSpacing: 1; color: crew.cyan; opacity: 0.55 }
+                Rectangle { width: 14; height: tab.hud ? 2 : 3; radius: tab.hud ? 0 : 1.5; color: modelData[0]; anchors.verticalCenter: parent.verticalCenter }
+                Text { text: modelData[1]; font.family: tab.font; font.pixelSize: tab.hud ? 10 : 11; font.letterSpacing: tab.hud ? 1 : 0; color: tab.hud ? tab.accent : tab.ink; opacity: tab.hud ? 0.55 : 0.7 }
             }
         }
     }
@@ -495,7 +521,7 @@ Item {
         property real start: 0
         property real sweep: 90
         property real w: 2
-        property color c: crew.cyan
+        property color c: tab.accent
         width: 2 * (r + w); height: width
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
@@ -509,7 +535,7 @@ Item {
         property int corner: 0
         property real len: 14
         property real lineWidth: 1.5
-        property color color: crew.cyan
+        property color color: tab.accent
         readonly property bool isRight: corner % 2 === 1
         readonly property bool isBottom: corner >= 2
         width: len; height: len
@@ -531,30 +557,33 @@ Item {
         width: 8; height: 8; radius: 4
         x: from.x + (to.x - from.x) * ((t + phase) % 1) - width / 2
         y: from.y + (to.y - from.y) * ((t + phase) % 1) - height / 2
-        NumberAnimation on t { running: pulse.visible && crew.animate; from: 0; to: 1; duration: 1800; loops: Animation.Infinite }
+        NumberAnimation on t { running: pulse.visible && tab.animate; from: 0; to: 1; duration: 1800; loops: Animation.Infinite }
     }
 
     // One agent as a small bracketed glass card.
     component AgentTile: Item {
         id: tile
         property var agent
-        readonly property bool selected: crew.currentId === agent.id
-        readonly property var last: crew.lastMessage(agent.id)
-        readonly property bool busy: kit.crewAsking.indexOf(agent.id) >= 0
-        readonly property color edge: selected ? crew.cyan : nodeHover.hovered ? crew.tint(crew.cyan, 0.7) : crew.tint(crew.cyan, 0.4)
+        readonly property bool selected: tab.currentId === agent.id
+        readonly property var last: tab.lastMessage(agent.id)
+        readonly property bool busy: kit.agentAsking.indexOf(agent.id) >= 0
+        readonly property color edge: selected ? tab.accent : nodeHover.hovered ? tab.tint(tab.accent, 0.7) : tab.tint(tab.accent, 0.4)
+        readonly property bool replied: tile.busy || (!!tile.last && tile.last.who === "agent")
 
         HoverHandler { id: nodeHover; cursorShape: Qt.PointingHandCursor }
-        TapHandler { onTapped: crew.openPanel(tile.agent.id) }
+        TapHandler { onTapped: tab.openPanel(tile.agent.id) }
 
-        // Dark glass plate with HUD corner brackets.
+        // A card: dark glass with corner brackets in the HUD, a quiet box in Plain.
         Rectangle {
             anchors.fill: parent
-            color: map.glass
-            border.width: 1
-            border.color: crew.tint(crew.cyan, tile.selected ? 0.35 : nodeHover.hovered ? 0.2 : 0.1)
+            radius: tab.hud ? 0 : Math.max(4, tab.radius)
+            color: tab.hud ? map.glass : nodeHover.hovered ? tab.plateHover : map.glass
+            border.width: tab.hud || !tile.selected ? 1 : 2
+            border.color: tab.hud ? tab.tint(tab.accent, tile.selected ? 0.35 : nodeHover.hovered ? 0.2 : 0.1)
+                                  : tile.selected ? tab.accent : nodeHover.hovered ? tab.tint(tab.accent, 0.5) : tab.line
         }
         Repeater {
-            model: 4
+            model: tab.hud ? 4 : 0
             Bracket {
                 required property int index
                 corner: index
@@ -575,39 +604,40 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 6
-                CrewDot { status: tile.agent.state }
+                AgentDot { status: tile.agent.state }
                 Text {
                     Layout.fillWidth: true
                     text: tile.agent.name
-                    font.family: crew.font
-                    font.pixelSize: 11
+                    textFormat: Text.PlainText
+                    font.family: tab.font
+                    font.pixelSize: tab.hud ? 11 : 13
                     font.bold: true
-                    font.letterSpacing: 1.5
-                    font.capitalization: Font.AllUppercase
-                    color: tile.selected ? crew.cyan : crew.text
+                    font.letterSpacing: tab.hud ? 1.5 : 0
+                    font.capitalization: tab.hud ? Font.AllUppercase : Font.MixedCase
+                    color: tile.selected && tab.hud ? tab.accent : tab.strong
                     elide: Text.ElideRight
                 }
-                CrewBadge { count: tile.agent.questions }
-                CrewIconButton {
+                AgentBadge { count: tile.agent.questions }
+                AgentIconButton {
                     icon: "chat"
                     tip: qsTr("Ask or tell %1").arg(tile.agent.name)
-                    onClicked: crew.openPanel(tile.agent.id, true)
+                    onClicked: tab.openPanel(tile.agent.id, true)
                 }
-                CrewIconButton {
+                AgentIconButton {
                     icon: "terminal"
                     tip: qsTr("Talk to %1 in a terminal: a Claude session that knows it").arg(tile.agent.name)
-                    onClicked: crew.talk(tile.agent.id)
+                    onClicked: tab.talk(tile.agent.id)
                 }
             }
 
             // When it ran, when it runs next.
             Text {
                 Layout.fillWidth: true
-                text: crew.runLine(tile.agent)
-                font.family: crew.font
-                font.pixelSize: 10
-                color: crew.cyan
-                opacity: 0.6
+                text: tab.runLine(tile.agent)
+                font.family: tab.font
+                font.pixelSize: tab.hud ? 10 : 11
+                color: tab.hud ? tab.accent : tab.dim
+                opacity: tab.hud ? 0.6 : 1
                 elide: Text.ElideRight
             }
 
@@ -617,14 +647,16 @@ Item {
                 Layout.fillHeight: true
                 text: tile.busy ? "↳ " + qsTr("thinking…")
                       : tile.last && tile.last.who === "agent" ? "↳ " + tile.last.text.replace(/\s+/g, " ")
-                      : crew.summaryOf(tile.agent)
+                      : tab.summaryOf(tile.agent)
+                textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 elide: Text.ElideRight
                 maximumLineCount: map.tight ? 1 : 2
-                font.family: crew.font
-                font.pixelSize: 11
-                color: tile.busy || (tile.last && tile.last.who === "agent") ? (tile.last && tile.last.failed ? crew.bad : "#7cf7d4") : crew.text
-                opacity: tile.agent.summary || tile.busy || tile.last ? 0.85 : 0.4
+                font.family: tab.font
+                font.pixelSize: tab.hud ? 11 : 12
+                color: tile.replied ? (tile.last && tile.last.failed ? tab.bad : tab.replyColor)
+                     : tile.agent.state === "failed" && !tile.agent.summary ? tab.bad : tab.ink
+                opacity: tile.agent.summary || tile.replied ? 0.85 : tile.agent.state === "failed" ? 0.9 : 0.5
                 verticalAlignment: Text.AlignTop
             }
         }

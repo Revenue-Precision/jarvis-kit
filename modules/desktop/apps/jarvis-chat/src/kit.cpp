@@ -405,16 +405,17 @@ QString Kit::readFile(const QString &path) const {
     return {};
 }
 
-// ---- the agents view (jarvis-crew) ----
+// ---- the agents view (jarvis-agents) ----
 //
-// jarvis-crew does the work (systemd timers, the jobs folder, reports, the
-// council, the quick chat); the window only shows what it says and runs its
+// jarvis-agents does the work (systemd timers, the jobs folder, reports, the
+// review, the quick chat); the window only shows what it says and runs its
 // actions, each with a fixed argument list and never through a shell.
 
 namespace {
-constexpr int kCrewReport = 256 * 1024;
-constexpr int kCrewMessage = 4000;
-constexpr int kCrewLine = 240;
+constexpr int kAgentReport = 256 * 1024;
+constexpr int kAgentMessage = 4000;
+constexpr int kAgentLine = 240;
+constexpr int kAgentDetail = 3000;
 
 qint64 epochMs(const QJsonValue &value) {
     const double seconds = value.isDouble() ? value.toDouble() : value.isString() ? value.toString().toDouble() : 0;
@@ -422,7 +423,7 @@ qint64 epochMs(const QJsonValue &value) {
 }
 
 QString clipLine(const QString &text) {
-    return text.size() > kCrewLine ? text.left(kCrewLine - 1) + "…" : text;
+    return text.size() > kAgentLine ? text.left(kAgentLine - 1) + "…" : text;
 }
 
 QString firstLine(const QByteArray &out) {
@@ -436,14 +437,17 @@ QString firstLine(const QByteArray &out) {
 
 // A message as an argument: one that starts with a dash would read as an option.
 QString asArgument(const QString &text) { return text.startsWith('-') ? " " + text : text; }
+
+// The tab's look: "hud" only when jarvis-agents says so.
+QString themeName(const QJsonValue &value) { return value.toString() == "hud" ? "hud" : "plain"; }
 }  // namespace
 
-bool Kit::isCrewId(const QString &id) {
+bool Kit::isAgentId(const QString &id) {
     static const QRegularExpression safe("^[A-Za-z0-9][A-Za-z0-9_.@-]{0,79}$");
     return safe.match(id).hasMatch();
 }
 
-QVariantMap Kit::parseCrew(const QByteArray &json) {
+QVariantMap Kit::parseAgentsView(const QByteArray &json) {
     const QJsonDocument doc = QJsonDocument::fromJson(json);
     if (!doc.isObject() || !doc.object().value("agents").isArray())
         return {{"ok", false}};
@@ -476,7 +480,7 @@ QVariantMap Kit::parseCrew(const QByteArray &json) {
     for (const auto &value : all.value("agents").toArray()) {
         const QJsonObject a = value.toObject();
         const QString id = a.value("id").toString();
-        if (!isCrewId(id) || seen.contains(id))
+        if (!isAgentId(id) || seen.contains(id))
             continue;
         seen << id;
         QString group = a.value("group").toString();
@@ -506,6 +510,7 @@ QVariantMap Kit::parseCrew(const QByteArray &json) {
                                   {"nextMs", epochMs(a.value("nextRun"))},
                                   {"schedule", a.value("schedule").toString().simplified()},
                                   {"summary", a.value("summary").toString().simplified()},
+                                  {"detail", a.value("detail").toString().trimmed().left(kAgentDetail)},
                                   {"report", a.value("report").toString()},
                                   {"jobId", a.value("jobId").toString()},
                                   {"sessionId", a.value("sessionId").toString()},
@@ -527,24 +532,30 @@ QVariantMap Kit::parseCrew(const QByteArray &json) {
                        {"running", runningValue.isDouble() ? runningValue.toInt() : running},
                        {"waiting", waitingValue.isDouble() ? waitingValue.toInt() : questions},
                        {"nextReviewMs", epochMs(all.value("nextReview"))},
+                       {"reviewRunning", all.value("reviewRunning").toBool()},
+                       {"theme", themeName(all.value("theme"))},
                        {"you", all.value("you").toString().simplified()}};
 }
 
-QVariantMap Kit::parseCrewSuggestions(const QByteArray &json) {
+QVariantMap Kit::parseAgentSuggestions(const QByteArray &json) {
     const QJsonDocument doc = QJsonDocument::fromJson(json);
     if (!doc.isObject() || !doc.object().value("items").isArray())
         return {{"ok", false}};
     static const QStringList kinds{"improve", "note", "question"};
+    static const QStringList statuses{"pending", "applying", "failed"};
     QVariantList items;
     for (const auto &value : doc.object().value("items").toArray()) {
         const QJsonObject s = value.toObject();
         const QString id = s.value("id").toString();
         const QString title = s.value("title").toString().simplified();
-        if (!isCrewId(id) || title.isEmpty())
+        if (!isAgentId(id) || title.isEmpty())
             continue;
         QString kind = s.value("kind").toString();
         if (!kinds.contains(kind))
             kind = "improve";
+        QString status = s.value("status").toString();
+        if (!statuses.contains(status))
+            status = "pending";
         QStringList answers;
         for (const auto &answer : s.value("answers").toArray())
             if (!answer.toString().simplified().isEmpty())
@@ -553,9 +564,11 @@ QVariantMap Kit::parseCrewSuggestions(const QByteArray &json) {
         QString agent = s.value("agent").toString();
         if (agent.isEmpty())
             agent = !to.isEmpty() ? to : from;
+        const QString error = s.value("error").toString().simplified();
         items.append(QVariantMap{{"id", id}, {"agent", agent}, {"kind", kind}, {"title", title},
                                  {"detail", s.value("detail").toString().trimmed()}, {"answers", answers},
-                                 {"from", from}, {"to", to}});
+                                 {"from", from}, {"to", to}, {"status", status},
+                                 {"error", status == "failed" ? clipLine(error) : QString()}});
     }
     const QJsonObject settings = doc.object().value("settings").toObject();
     return QVariantMap{{"ok", true},
@@ -564,7 +577,7 @@ QVariantMap Kit::parseCrewSuggestions(const QByteArray &json) {
                                                 {"improvementsGoAhead", settings.value("improvementsGoAhead").toBool()}}}};
 }
 
-QVariantList Kit::parseCrewChat(const QByteArray &json) {
+QVariantList Kit::parseAgentChat(const QByteArray &json) {
     QVariantList messages;
     for (const auto &value : QJsonDocument::fromJson(json).object().value("messages").toArray()) {
         const QJsonObject m = value.toObject();
@@ -578,7 +591,7 @@ QVariantList Kit::parseCrewChat(const QByteArray &json) {
     return messages;
 }
 
-QString Kit::crewReason(const QByteArray &out, const QByteArray &err, const QString &fallback) const {
+QString Kit::agentsReason(const QByteArray &out, const QByteArray &err, const QString &fallback) const {
     // The last thing it said on standard error, else on standard output.
     for (const QByteArray &stream : {err, out}) {
         const QStringList lines = QString::fromUtf8(stream).split('\n', Qt::SkipEmptyParts);
@@ -591,78 +604,94 @@ QString Kit::crewReason(const QByteArray &out, const QByteArray &err, const QStr
     return fallback;
 }
 
-void Kit::loadCrew() {
-    if (!hasCrew()) {
-        emit crewChanged();  // so hasCrew is read again
+void Kit::loadAgentsView() {
+    if (!hasAgentsView()) {
+        emit agentsViewChanged();  // so hasAgentsView is read again
         return;
     }
-    if (!m_crewLoading) {
-        m_crewLoading = true;
-        runFull("jarvis-crew", {"list", "--json"}, 30000, [this](const QByteArray &out, const QByteArray &err, bool) {
-            m_crewLoading = false;
-            const QVariantMap parsed = parseCrew(out);
+    // A load asked for while one runs (after an action, say) runs again when
+    // that one ends, so the screen never keeps what was read before the action.
+    if (m_agentsViewLoading) {
+        m_agentsViewReloadAgain = true;
+    } else {
+        m_agentsViewLoading = true;
+        const int themeAsked = m_themeAsked;
+        runFull("jarvis-agents", {"list", "--json"}, 30000,
+                [this, themeAsked](const QByteArray &out, const QByteArray &err, bool) {
+            m_agentsViewLoading = false;
+            const QVariantMap parsed = parseAgentsView(out);
             if (parsed.value("ok").toBool()) {
-                m_crew = parsed;
-                m_crewError.clear();
+                m_agentsView = parsed;
+                m_agentsViewError.clear();
+                // A list read before the person last switched the look still says the old one.
+                if (themeAsked == m_themeAsked && m_themeWrites == 0)
+                    m_agentsTheme = parsed.value("theme").toString();
             } else {
-                m_crewError = crewReason({}, err, tr("jarvis-crew didn't list the agents."));
+                m_agentsViewError = agentsReason({}, err, tr("Couldn't list the agents."));
             }
-            m_crewLoaded = true;
-            emit crewChanged();
+            m_agentsViewLoaded = true;
+            emit agentsViewChanged();
+            if (std::exchange(m_agentsViewReloadAgain, false))
+                loadAgentsView();
         });
     }
-    if (!m_suggestionsLoading) {
+    if (m_suggestionsLoading) {
+        m_suggestionsReloadAgain = true;
+    } else {
         m_suggestionsLoading = true;
-        run("jarvis-crew", {"suggestions", "--json"}, 30000, [this](const QByteArray &out, bool) {
+        run("jarvis-agents", {"suggestions", "--json"}, 30000, [this](const QByteArray &out, bool) {
             m_suggestionsLoading = false;
-            const QVariantMap parsed = parseCrewSuggestions(out);
+            const QVariantMap parsed = parseAgentSuggestions(out);
             if (parsed.value("ok").toBool()) {
-                m_crewSuggestions = parsed.value("items").toList();
-                m_crewSettings = parsed.value("settings").toMap();
-                emit crewChanged();
+                m_agentSuggestions = parsed.value("items").toList();
+                m_agentSettings = parsed.value("settings").toMap();
+                emit agentsViewChanged();
             }
+            if (std::exchange(m_suggestionsReloadAgain, false))
+                loadAgentsView();
         });
     }
 }
 
-void Kit::loadCrewChat(const QString &id) {
-    if (!hasCrew() || !isCrewId(id))
+void Kit::loadAgentChat(const QString &id) {
+    if (!hasAgentsView() || !isAgentId(id))
         return;
-    run("jarvis-crew", {"chat", id, "--json"}, 15000, [this, id](const QByteArray &out, bool) {
-        if (!QJsonDocument::fromJson(out).isObject() || m_crewAsking.contains(id))
+    run("jarvis-agents", {"chat", id, "--json"}, 15000, [this, id](const QByteArray &out, bool) {
+        if (!QJsonDocument::fromJson(out).isObject() || m_agentAsking.contains(id))
             return;  // keep what's on screen (a message still waiting for its reply)
-        const QVariantList chat = parseCrewChat(out);
-        if (chat.isEmpty() && !m_crewChats.value(id).toList().isEmpty())
+        const QVariantList chat = parseAgentChat(out);
+        if (chat.isEmpty() && !m_agentChats.value(id).toList().isEmpty())
             return;  // not written down yet: keep what was said here
-        m_crewChats.insert(id, chat);
-        emit crewChatsChanged();
+        m_agentChats.insert(id, chat);
+        emit agentChatsChanged();
     });
 }
 
-bool Kit::crewAsk(const QString &id, const QString &message) {
-    const QString text = message.trimmed().left(kCrewMessage);
-    if (!hasCrew() || !isCrewId(id) || text.isEmpty() || m_crewAsking.contains(id))
+bool Kit::agentAsk(const QString &id, const QString &message) {
+    const QString text = message.trimmed().left(kAgentMessage);
+    if (!hasAgentsView() || !isAgentId(id) || text.isEmpty() || m_agentAsking.contains(id))
         return false;
-    QVariantList chat = m_crewChats.value(id).toList();
+    QVariantList chat = m_agentChats.value(id).toList();
     chat.append(QVariantMap{{"who", "you"}, {"text", text}, {"atMs", QDateTime::currentMSecsSinceEpoch()}});
-    m_crewChats.insert(id, chat);
-    m_crewAsking.append(id);
-    emit crewChatsChanged();
-    runFull("jarvis-crew", {"ask", id, asArgument(text)}, 300000,
+    m_agentChats.insert(id, chat);
+    m_agentAsking.append(id);
+    emit agentChatsChanged();
+    // jarvis-agents answers within 4 minutes; the window waits 5.
+    runFull("jarvis-agents", {"ask", id, asArgument(text)}, 300000,
             [this, id](const QByteArray &out, const QByteArray &err, bool ok) {
-        m_crewAsking.removeAll(id);
+        m_agentAsking.removeAll(id);
         const QString reply = ok ? QString::fromUtf8(out).trimmed()
-                                 : crewReason(out, err, tr("The agent didn't answer. Try again in a moment."));
-        // The reply as printed for now; the conversation as jarvis-crew keeps it follows.
-        QVariantList chat = m_crewChats.value(id).toList();
+                                 : agentsReason(out, err, tr("The agent didn't answer. Try again in a moment."));
+        // The reply as printed for now; the conversation as jarvis-agents keeps it follows.
+        QVariantList chat = m_agentChats.value(id).toList();
         if (!reply.isEmpty())
             chat.append(QVariantMap{{"who", "agent"}, {"text", reply},
                                     {"atMs", QDateTime::currentMSecsSinceEpoch()}, {"failed", !ok}});
-        m_crewChats.insert(id, chat);
-        emit crewChatsChanged();
+        m_agentChats.insert(id, chat);
+        emit agentChatsChanged();
         if (ok) {
-            loadCrewChat(id);
-            loadCrew();
+            loadAgentChat(id);
+            loadAgentsView();
         } else {
             emit problem(reply);
         }
@@ -670,74 +699,91 @@ bool Kit::crewAsk(const QString &id, const QString &message) {
     return true;
 }
 
-void Kit::crewAction(const QStringList &args, int timeoutMs) {
-    if (!hasCrew()) {
-        emit problem(tr("The agents view needs the kit's jarvis-crew. Update the kit to get it."));
+void Kit::agentsAction(const QStringList &args, int timeoutMs, std::function<void(bool)> after) {
+    if (!hasAgentsView()) {
+        emit problem(tr("The agents view needs a newer kit. Update the kit to get it."));
+        if (after)
+            after(false);
         return;
     }
-    // A suggestion shows as being handled until jarvis-crew has answered.
+    // A suggestion shows as being handled until jarvis-agents has answered.
     const QString pending = QStringList{"apply", "skip", "answer"}.contains(args.value(0)) ? args.value(1) : QString();
     if (!pending.isEmpty()) {
-        m_crewPending.append(pending);
-        emit crewChanged();
+        m_agentPending.append(pending);
+        emit agentsViewChanged();
     }
-    runFull("jarvis-crew", args, timeoutMs, [this, args, pending](const QByteArray &out, const QByteArray &err, bool ok) {
+    runFull("jarvis-agents", args, timeoutMs,
+            [this, args, pending, after](const QByteArray &out, const QByteArray &err, bool ok) {
         if (!pending.isEmpty())
-            m_crewPending.removeAll(pending);
-        if (args.value(0) == "council")
-            m_councilRunning = false;
+            m_agentPending.removeAll(pending);
+        if (after)
+            after(ok);
         if (ok) {
             const QString line = firstLine(out);
             if (!line.isEmpty())
                 emit done(line);
         } else {
-            emit problem(crewReason(out, err, tr("That didn't work (jarvis-crew %1).").arg(args.value(0))));
+            emit problem(agentsReason(out, err, tr("That didn't work. Try again in a moment.")));
         }
-        emit crewChanged();
-        loadCrew();
+        emit agentsViewChanged();
+        loadAgentsView();
     });
 }
 
-void Kit::crewTalk(const QString &id) { if (isCrewId(id)) crewAction({"talk", id}); }
-void Kit::crewResume(const QString &id) { if (isCrewId(id)) crewAction({"resume", id}); }
-void Kit::crewOpen(const QString &id) { if (isCrewId(id)) crewAction({"open", id}); }
-void Kit::crewRun(const QString &id) { if (isCrewId(id)) crewAction({"run", id}, 60000); }
-void Kit::crewApply(const QString &suggestion) { if (isCrewId(suggestion)) crewAction({"apply", suggestion}, 60000); }
-void Kit::crewSkip(const QString &suggestion) { if (isCrewId(suggestion)) crewAction({"skip", suggestion}); }
+void Kit::agentTalk(const QString &id) { if (isAgentId(id)) agentsAction({"talk", id}); }
+void Kit::agentResume(const QString &id) { if (isAgentId(id)) agentsAction({"resume", id}); }
+void Kit::agentOpen(const QString &id) { if (isAgentId(id)) agentsAction({"open", id}); }
+void Kit::agentRun(const QString &id) { if (isAgentId(id)) agentsAction({"run", id}, 60000); }
+void Kit::suggestionApply(const QString &suggestion) { if (isAgentId(suggestion)) agentsAction({"apply", suggestion}, 60000); }
+void Kit::suggestionSkip(const QString &suggestion) { if (isAgentId(suggestion)) agentsAction({"skip", suggestion}); }
 
-void Kit::crewAnswer(const QString &suggestion, const QString &answer) {
-    const QString text = answer.simplified().left(kCrewMessage);
-    if (isCrewId(suggestion) && !text.isEmpty())
-        crewAction({"answer", suggestion, asArgument(text)}, 60000);
+void Kit::suggestionAnswer(const QString &suggestion, const QString &answer) {
+    const QString text = answer.simplified().left(kAgentMessage);
+    if (isAgentId(suggestion) && !text.isEmpty())
+        agentsAction({"answer", suggestion, asArgument(text)}, 60000);
 }
 
-void Kit::crewCouncil(const QString &id) {
-    if (m_councilRunning || !hasCrew() || (!id.isEmpty() && !isCrewId(id)))
+void Kit::agentsReview(const QString &id) {
+    if (reviewRunning() || !hasAgentsView() || (!id.isEmpty() && !isAgentId(id)))
         return;
-    m_councilRunning = true;
-    emit crewChanged();
+    m_reviewStarted = true;
+    emit agentsViewChanged();
     // A Claude review of every agent: minutes, not seconds.
-    crewAction(id.isEmpty() ? QStringList{"council"} : QStringList{"council", id}, 20 * 60 * 1000);
+    agentsAction(id.isEmpty() ? QStringList{"review"} : QStringList{"review", id}, 20 * 60 * 1000,
+                 [this](bool) { m_reviewStarted = false; });
 }
 
-void Kit::crewSetting(const QString &kind, bool on) {
+void Kit::agentsSetting(const QString &kind, bool on) {
     static const QHash<QString, QString> keys{{"notes", "notesGoAhead"}, {"improvements", "improvementsGoAhead"}};
     if (!keys.contains(kind))
         return;
-    m_crewSettings.insert(keys.value(kind), on);  // shown at once, confirmed on reload
-    emit crewChanged();
-    crewAction({"settings", kind, on ? "on" : "off"});
+    m_agentSettings.insert(keys.value(kind), on);  // shown at once, confirmed on reload
+    emit agentsViewChanged();
+    agentsAction({"settings", kind, on ? "on" : "off"});
 }
 
-QString Kit::crewReport(const QString &id) const {
-    for (const auto &value : m_crew.value("agents").toList()) {
+void Kit::setAgentsTheme(const QString &theme) {
+    if ((theme != "plain" && theme != "hud") || !hasAgentsView())
+        return;
+    // The look changes at once; jarvis-agents keeps it for next time.
+    ++m_themeAsked;
+    ++m_themeWrites;
+    if (m_agentsTheme != theme) {
+        m_agentsTheme = theme;
+        emit agentsViewChanged();
+    }
+    agentsAction({"settings", "theme", theme}, 30000, [this](bool) { --m_themeWrites; });
+}
+
+QString Kit::agentReport(const QString &id) const {
+    for (const auto &value : m_agentsView.value("agents").toList()) {
         const QVariantMap agent = value.toMap();
         if (agent.value("id").toString() != id)
             continue;
         QFile file(agent.value("report").toString());
         if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly))
             return {};
-        return QString::fromUtf8(file.read(kCrewReport));
+        return QString::fromUtf8(file.read(kAgentReport));
     }
     return {};
 }

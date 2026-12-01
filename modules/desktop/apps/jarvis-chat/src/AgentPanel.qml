@@ -3,26 +3,32 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// One agent, open (from Crew): when it last ran and runs next, a box to ask
-// or tell it something (a quick chat: a short reply in seconds, small changes
-// made on the spot), the conversation or its last report, its questions with
-// their answers, its schedule, and the ways to work with it.
+// One agent, open: when it last ran and runs next, a box to ask or tell it
+// something (a quick chat: a short reply in seconds, small changes made on the
+// spot), the conversation or its last report, its questions with their
+// answers, its schedule, and the ways to work with it. What agents and models
+// write is shown as plain text, never formatting.
 Popup {
     id: panel
-    readonly property var agent: crew.current
-    readonly property var chat: agent ? (kit.crewChats[agent.id] || []) : []
-    readonly property bool asking: !!agent && kit.crewAsking.indexOf(agent.id) >= 0
-    readonly property string reportText: agent && opened ? kit.crewReport(agent.id) : ""
-    readonly property var suggestions: agent ? crew.suggestionsFor(agent.id) : []
+    readonly property var agent: tab.current
+    readonly property var chat: agent ? (kit.agentChats[agent.id] || []) : []
+    readonly property bool asking: !!agent && kit.agentAsking.indexOf(agent.id) >= 0
+    readonly property string reportText: agent && opened ? kit.agentReport(agent.id) : ""
+    readonly property var suggestions: agent ? tab.suggestionsFor(agent.id) : []
     // "chat" or "report"; the conversation once there is one.
     property string showing: "chat"
     readonly property bool showChat: (showing === "chat" && chat.length > 0) || reportBody.length === 0
-    readonly property string reportBody: reportText.length > 0 ? reportText : agent && agent.summary ? agent.summary : ""
+    // The report file, else the longer text from its last run, else its one line.
+    readonly property string reportBody: reportText.length > 0 ? reportText
+                                         : agent && agent.detail ? agent.detail
+                                         : agent && agent.summary ? agent.summary : ""
 
     function focusAsk() { ask.forceActiveFocus() }
     // Esc in the box: empty it and give the keys back.
     function leaveAsk() { ask.text = ""; ask.focus = false; keyScope.forceActiveFocus() }
     readonly property bool askFocused: ask.activeFocus
+    // The newest line of the conversation in view.
+    function toEnd() { if (showChat) reading.contentY = Math.max(0, reading.contentHeight - reading.height) }
 
     anchors.centerIn: parent
     width: Math.min(parent.width - 40, 780)
@@ -32,21 +38,31 @@ Popup {
     padding: 20
     // Esc is handled by the window (it closes this first), so only a click outside here.
     closePolicy: Popup.CloseOnPressOutside
-    Material.theme: Material.Dark
-    Material.accent: crew.cyan
-    Material.foreground: crew.text
-    Overlay.modal: Rectangle { color: "#b3050a12" }
-    background: Rectangle { color: crew.plate; radius: 4; border.color: crew.line }
+    Material.theme: tab.dark ? Material.Dark : Material.Light
+    Material.accent: tab.accent
+    Material.foreground: tab.ink
+    Overlay.modal: Rectangle { color: tab.scrim }
+    background: Rectangle { color: tab.plate; radius: tab.hud ? 4 : Math.max(6, tab.radius); border.color: tab.line }
     onOpened: {
         showing = "chat"
-        if (agent) kit.loadCrewChat(agent.id)
+        if (agent) kit.loadAgentChat(agent.id)
+        Qt.callLater(toEnd)
     }
-    onClosed: { ask.text = ""; crew.forceActiveFocus() }
+    // Arrow keys move to another agent while this is open: show its
+    // conversation. (Only a different agent: a refresh brings the same one anew.)
+    readonly property string agentId: agent ? agent.id : ""
+    onAgentIdChanged: {
+        if (!opened || !agent) return
+        showing = "chat"
+        kit.loadAgentChat(agent.id)
+        Qt.callLater(toEnd)
+    }
+    onClosed: { ask.text = ""; tab.forceActiveFocus() }
 
     contentItem: FocusScope {
         id: keyScope
         focus: true
-        Keys.onPressed: (event) => crew.handleKey(event)
+        Keys.onPressed: (event) => tab.handleKey(event)
 
         ColumnLayout {
             anchors.fill: parent
@@ -56,44 +72,47 @@ Popup {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
-                CrewDot { status: panel.agent ? panel.agent.state : "idle"; implicitWidth: 10; implicitHeight: 10; radius: 5 }
+                AgentDot { status: panel.agent ? panel.agent.state : "idle"; implicitWidth: 10; implicitHeight: 10; radius: 5 }
                 Text {
                     Layout.fillWidth: true
                     text: panel.agent ? panel.agent.name : ""
-                    font.family: crew.font
+                    textFormat: Text.PlainText
+                    font.family: tab.font
                     font.pixelSize: 18
                     font.bold: true
-                    color: crew.text
+                    color: tab.strong
                     elide: Text.ElideRight
                 }
                 IconGlyph {
                     name: "close"; size: 16
-                    color: closeHover.hovered ? crew.text : crew.dim
+                    color: closeHover.hovered ? tab.ink : tab.dim
                     HoverHandler { id: closeHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: panel.close() }
                 }
             }
             Text {
                 Layout.fillWidth: true
-                text: panel.agent ? crew.panelTimes(panel.agent) : ""
-                font.family: crew.font
+                text: panel.agent ? tab.panelTimes(panel.agent) : ""
+                font.family: tab.font
                 font.pixelSize: 12
-                color: crew.text
+                color: tab.ink
                 opacity: 0.6
                 wrapMode: Text.Wrap
             }
 
-            // The quick chat: Enter sends it to the agent.
+            // The quick chat: Enter sends it to the agent. While it answers the
+            // box stays (read-only) and keeps the keyboard, so Enter can't
+            // reach the tab and close this.
             TextField {
                 id: ask
                 Layout.fillWidth: true
                 implicitHeight: 34
-                enabled: !panel.asking
+                readOnly: panel.asking
                 placeholderText: activeFocus || text !== "" ? ""
                                  : qsTr("Ask or tell %1… (U, then Enter)").arg(panel.agent ? panel.agent.name : "")
-                placeholderTextColor: crew.tint(crew.text, 0.4)
-                color: crew.text
-                font.family: crew.font
+                placeholderTextColor: tab.tint(tab.ink, 0.45)
+                color: tab.ink
+                font.family: tab.font
                 font.pixelSize: 13
                 leftPadding: 10
                 rightPadding: 10
@@ -101,14 +120,15 @@ Popup {
                 bottomPadding: 6
                 selectByMouse: true
                 background: Rectangle {
-                    radius: 3
-                    color: "#050c15"
-                    border.color: ask.activeFocus ? crew.cyan : crew.line
+                    radius: tab.hud ? 3 : Math.max(4, tab.radius)
+                    color: tab.field
+                    border.color: ask.activeFocus ? tab.accent : tab.line
                 }
                 onAccepted: {
-                    if (panel.agent && kit.crewAsk(panel.agent.id, text)) {
+                    if (panel.agent && !panel.asking && kit.agentAsk(panel.agent.id, text)) {
                         text = ""
                         panel.showing = "chat"
+                        Qt.callLater(panel.toEnd)
                     }
                 }
             }
@@ -119,14 +139,14 @@ Popup {
                 visible: panel.chat.length > 0 && panel.reportBody.length > 0
                 spacing: 0
                 Repeater {
-                    model: [["chat", qsTr("Conversation")], ["report", qsTr("Last report")]]
-                    delegate: CrewButton {
+                    model: [["chat", qsTr("Conversation")], ["report", isMac ? qsTr("Last Report") : qsTr("Last report")]]
+                    delegate: AgentButton {
                         required property var modelData
                         small: true
                         text: modelData[1]
                         bold: panel.showing === modelData[0]
                         opacity: panel.showing === modelData[0] ? 1 : 0.55
-                        onClicked: panel.showing = modelData[0]
+                        onClicked: { panel.showing = modelData[0]; Qt.callLater(panel.toEnd) }
                     }
                 }
             }
@@ -139,6 +159,8 @@ Popup {
                 contentHeight: readingColumn.implicitHeight
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                // A new line in the conversation (yours, the reply): follow it.
+                onContentHeightChanged: panel.toEnd()
                 Column {
                     id: readingColumn
                     width: reading.width - 12
@@ -148,9 +170,10 @@ Popup {
                         delegate: Text {
                             required property var modelData
                             width: readingColumn.width
-                            text: (modelData.who === "you" ? qsTr("You") : (panel.agent ? panel.agent.name : "")) + ": " + modelData.text
-                            color: modelData.who === "you" ? "#c8c8cc" : modelData.failed ? crew.bad : "#9ee6b8"
-                            font.family: crew.font
+                            text: (modelData.who === "you" ? (tab.you || qsTr("You")) : (panel.agent ? panel.agent.name : "")) + ": " + modelData.text
+                            color: modelData.who === "you" ? tab.youColor : modelData.failed ? tab.bad : tab.agentColor
+                            opacity: modelData.who === "you" && !tab.hud ? 0.75 : 1
+                            font.family: tab.font
                             font.pixelSize: 13
                             lineHeight: 1.15
                             wrapMode: Text.Wrap
@@ -161,17 +184,18 @@ Popup {
                         width: readingColumn.width
                         visible: panel.showChat && panel.asking
                         text: qsTr("%1 is thinking…").arg(panel.agent ? panel.agent.name : "")
-                        color: crew.updateColor
+                        textFormat: Text.PlainText
+                        color: tab.updateColor
                         opacity: 0.6
-                        font.family: crew.font
+                        font.family: tab.font
                         font.pixelSize: 13
                     }
                     Text {
                         width: readingColumn.width
                         visible: !panel.showChat
                         text: panel.reportBody
-                        color: crew.text
-                        font.family: crew.font
+                        color: tab.ink
+                        font.family: tab.font
                         font.pixelSize: 13
                         lineHeight: 1.2
                         wrapMode: Text.Wrap
@@ -180,17 +204,18 @@ Popup {
                     Text {
                         width: readingColumn.width
                         visible: panel.showChat && panel.chat.length === 0 && !panel.asking
-                        text: panel.agent ? crew.summaryOf(panel.agent) : ""
-                        color: crew.text
-                        opacity: 0.45
-                        font.family: crew.font
+                        text: panel.agent ? tab.summaryOf(panel.agent) : ""
+                        textFormat: Text.PlainText
+                        color: panel.agent && panel.agent.state === "failed" && !panel.agent.summary ? tab.bad : tab.ink
+                        opacity: panel.agent && panel.agent.state === "failed" ? 0.9 : 0.5
+                        font.family: tab.font
                         font.pixelSize: 13
                         wrapMode: Text.Wrap
                     }
                 }
             }
 
-            // Its questions and the council's suggestions about it.
+            // Its questions and the suggestions about it.
             ListView {
                 id: suggestionList
                 Layout.fillWidth: true
@@ -201,56 +226,57 @@ Popup {
                 model: panel.suggestions
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                delegate: CrewSuggestion { width: suggestionList.width - 10 }
+                delegate: AgentSuggestion { width: suggestionList.width - 10 }
             }
 
             Text {
                 Layout.fillWidth: true
                 text: panel.agent ? [panel.agent.schedule, panel.agent.script].filter(function (x) { return !!x }).join("   ·   ") : ""
-                font.family: crew.font
+                textFormat: Text.PlainText
+                font.family: tab.font
                 font.pixelSize: 11
-                color: crew.text
-                opacity: 0.4
+                color: tab.ink
+                opacity: 0.45
                 elide: Text.ElideMiddle
             }
 
             Flow {
                 Layout.fillWidth: true
                 spacing: 6
-                CrewButton {
+                AgentButton {
                     primary: true
                     text: isMac ? qsTr("Talk to Agent (T)") : qsTr("Talk to agent (T)")
                     tip: qsTr("A terminal with a new Claude session that knows this agent's schedule, script, brief and last report, to ask about it or change how it works")
-                    onClicked: crew.talk(panel.agent.id)
+                    onClicked: tab.talk(panel.agent.id)
                 }
-                CrewButton {
+                AgentButton {
                     text: qsTr("Chat (U)")
                     tip: qsTr("Ask or tell it something here: a short reply in seconds, small changes made on the spot")
                     onClicked: panel.focusAsk()
                 }
-                CrewButton {
+                AgentButton {
                     visible: !!(panel.agent && panel.agent.sessionId)
                     text: isMac ? qsTr("Resume Last Run (L)") : qsTr("Resume last run (L)")
                     tip: qsTr("Reopen the Claude session that did the last run, to ask it why")
-                    onClicked: crew.resume(panel.agent.id)
+                    onClicked: tab.resume(panel.agent.id)
                 }
-                CrewButton {
-                    text: kit.councilRunning ? qsTr("Reviewing…") : qsTr("Suggest (S)")
-                    enabled: !kit.councilRunning
-                    tip: qsTr("Have the council look at just this agent now")
-                    onClicked: kit.crewCouncil(panel.agent.id)
+                AgentButton {
+                    text: kit.reviewRunning ? qsTr("Reviewing…") : qsTr("Suggest (S)")
+                    enabled: !kit.reviewRunning
+                    tip: qsTr("Get suggestions for just this agent now")
+                    onClicked: kit.agentsReview(panel.agent.id)
                 }
-                CrewButton {
+                AgentButton {
                     enabled: !!panel.agent && panel.agent.state !== "running"
                     text: isMac ? qsTr("Run Now") : qsTr("Run now")
                     tip: qsTr("Run this agent now instead of waiting for its next turn")
-                    onClicked: kit.crewRun(panel.agent.id)
+                    onClicked: kit.agentRun(panel.agent.id)
                 }
-                CrewButton {
+                AgentButton {
                     visible: !!(panel.agent && panel.agent.report)
                     text: isMac ? qsTr("Full Report (O)") : qsTr("Full report (O)")
                     tip: qsTr("Open the whole report in the reading window")
-                    onClicked: kit.crewOpen(panel.agent.id)
+                    onClicked: kit.agentOpen(panel.agent.id)
                 }
             }
         }

@@ -15,6 +15,7 @@
 #include "kit.h"
 #include "theme.h"
 #include "translator.h"
+#include "viewrequests.h"
 
 #ifdef Q_OS_MACOS
 #include <QApplication>
@@ -35,17 +36,32 @@ int main(int argc, char *argv[]) {
             return 0;
         }
         if (arg == "--help" || arg == "-h") {
-            std::puts("Usage: jarvis-chat\nA chat window over Jarvis (Claude Code). Settings shows where "
-                      "conversations are kept.");
+            std::printf("Usage: jarvis-chat [--view VIEW]\nA chat window over Jarvis (Claude Code). Settings shows "
+                        "where conversations are kept.\n  --view VIEW  open on one of the views (%s); when the "
+                        "window is already open, it comes forward on that view\n",
+                        qPrintable(ViewRequests::views().join(", ")));
             return 0;
         }
     }
+    QStringList arguments;
+    for (int i = 0; i < argc; ++i)
+        arguments << QString::fromLocal8Bit(argv[i]);
+    QString viewError;
+    const QString initialView = ViewRequests::parse(arguments, &viewError);
+    if (!viewError.isEmpty()) {
+        std::fprintf(stderr, "jarvis-chat: %s\n", qPrintable(viewError));
+        return 2;
+    }
+
+    Application app(argc, argv);
+    // Already open: hand it the view and stop here.
+    if (!initialView.isEmpty() && ViewRequests::forward(initialView))
+        return 0;
 
     // Opened from the Finder, the app has a bare PATH; Claude Code and the
     // tools it runs need the person's own.
     BackendPaths::adoptLoginShellPath();
 
-    Application app(argc, argv);
     app.setApplicationName("jarvis-chat");
     app.setApplicationDisplayName("Jarvis");
     app.setApplicationVersion("0.4.0");
@@ -67,6 +83,8 @@ int main(int argc, char *argv[]) {
     Backend backend(BackendPaths::defaults(), &picker);
     Kit kit;
     Connections connections;
+    ViewRequests viewRequests(initialView);
+    viewRequests.listen();
     backend.setSpeechLanguage(translator.language());
     QObject::connect(&translator, &Translator::changed, &backend,
                      [&] { backend.setSpeechLanguage(translator.language()); });
@@ -78,6 +96,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("kit", &kit);
     engine.rootContext()->setContextProperty("connections", &connections);
+    engine.rootContext()->setContextProperty("viewRequests", &viewRequests);
     // Shortcut labels: Qt maps Ctrl to Command on a Mac, so say so.
 #ifdef Q_OS_MACOS
     engine.rootContext()->setContextProperty("mod", QStringLiteral("⌘"));

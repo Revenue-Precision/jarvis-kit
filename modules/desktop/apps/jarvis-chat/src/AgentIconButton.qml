@@ -12,19 +12,20 @@ Rectangle {
     implicitWidth: 22
     implicitHeight: 18
     radius: 3
-    color: hover.hovered ? "#12304a" : "transparent"
-    border.color: hover.hovered ? crew.cyan : "#1b3d5c"
+    color: hover.hovered ? tab.iconHover : "transparent"
+    border.color: hover.hovered ? tab.accent : tab.iconLine
 
     IconGlyph {
         anchors.centerIn: parent
         name: button.icon
         size: 12
         lineWidth: 2.2
-        color: hover.hovered ? crew.cyan : "#8fc6dc"
+        color: hover.hovered ? tab.accent : tab.iconInk
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
-    TapHandler { onTapped: button.clicked() }
+    // Takes the click for itself: the card under it doesn't open as well.
+    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: button.clicked() }
     ToolTip.visible: hover.hovered && button.tip.length > 0
-    ToolTip.text: button.tip
+    ToolTip.text: tab.flat(button.tip)
     ToolTip.delay: 300
 }

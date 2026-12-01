@@ -9,15 +9,15 @@ Rectangle {
     radius: height / 2
     implicitHeight: 15
     implicitWidth: Math.max(15, number.implicitWidth + 8)
-    color: crew.cyan
+    color: tab.accent
     Text {
         id: number
         anchors.centerIn: parent
         text: badge.count
-        font.family: crew.font
+        font.family: tab.font
         font.pixelSize: 10
         font.bold: true
-        color: crew.inkOnCyan
+        color: tab.onAccent
     }
     HoverHandler { id: hover }
     ToolTip.visible: hover.hovered

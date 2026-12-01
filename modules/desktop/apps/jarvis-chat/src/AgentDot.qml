@@ -8,11 +8,11 @@ Rectangle {
     implicitWidth: 8
     implicitHeight: 8
     radius: 4
-    color: crew.stateColor(status)
+    color: tab.stateColor(status)
     border.width: status === "off" ? 1 : 0
-    border.color: crew.idle
+    border.color: tab.idle
     SequentialAnimation on opacity {
-        running: dot.status === "running" && crew.animate
+        running: dot.status === "running" && tab.animate
         loops: Animation.Infinite
         onStopped: dot.opacity = 1
         NumberAnimation { to: 0.3; duration: 700 }

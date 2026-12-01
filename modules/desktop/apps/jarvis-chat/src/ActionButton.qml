@@ -37,7 +37,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             text: root.text
             color: root.primary ? theme.accentForeground : theme.strong
-            font.pixelSize: root.small ? 12 : 13
+            font.family: theme.font || Qt.application.font.family; font.pixelSize: root.small ? 12 : 13
             font.weight: Font.DemiBold
         }
     }

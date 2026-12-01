@@ -1,4 +1,4 @@
-QT += core gui qml quick quickcontrols2
+QT += core gui network qml quick quickcontrols2
 
 CONFIG += c++17 release
 TARGET = jarvis-chat
@@ -14,7 +14,8 @@ HEADERS += \
     src/kit.h \
     src/streamparser.h \
     src/theme.h \
-    src/translator.h
+    src/translator.h \
+    src/viewrequests.h
 
 SOURCES += \
     src/main.cpp \
@@ -25,7 +26,8 @@ SOURCES += \
     src/kit.cpp \
     src/streamparser.cpp \
     src/theme.cpp \
-    src/translator.cpp
+    src/translator.cpp \
+    src/viewrequests.cpp
 
 # File dialogs: the native macOS panel through Qt Widgets there, the desktop
 # portal over D-Bus on Linux.

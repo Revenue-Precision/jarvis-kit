@@ -19,15 +19,15 @@ Item {
         width: 32
         height: 16
         radius: 8
-        color: toggle.value ? crew.tint(crew.cyan, 0.35) : "transparent"
-        border.color: toggle.value ? crew.cyan : crew.line
+        color: toggle.value ? tab.tint(tab.accent, 0.35) : "transparent"
+        border.color: toggle.value ? tab.accent : tab.line
         Rectangle {
             width: 10
             height: 10
             radius: 5
             anchors.verticalCenter: parent.verticalCenter
             x: toggle.value ? parent.width - width - 3 : 3
-            color: toggle.value ? crew.cyan : crew.dim
+            color: toggle.value ? tab.accent : tab.dim
             Behavior on x { NumberAnimation { duration: 120 } }
         }
     }
@@ -37,9 +37,9 @@ Item {
         anchors.leftMargin: 10
         anchors.verticalCenter: parent.verticalCenter
         text: toggle.text
-        font.family: crew.font
+        font.family: tab.font
         font.pixelSize: 12
-        color: crew.text
+        color: tab.ink
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler { onTapped: toggle.toggled(!toggle.value) }

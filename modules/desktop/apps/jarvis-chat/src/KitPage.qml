@@ -10,6 +10,7 @@ Item {
     property string subtitle
     property bool loading: false
     property bool canRefresh: false
+    // (Its texts take theme.font when the Agents tab's HUD look sets one.)
     // Off when the page sits under a header of its own (the Agents tab's List).
     property bool showHeader: true
     signal refreshRequested()
@@ -33,7 +34,7 @@ Item {
                     Layout.fillWidth: true
                     text: page.title
                     color: theme.strong
-                    font.pixelSize: 15
+                    font.family: theme.font || Qt.application.font.family; font.pixelSize: 15
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
@@ -41,7 +42,7 @@ Item {
                     visible: page.loading
                     text: qsTr("Loading…")
                     color: theme.muted
-                    font.pixelSize: 12
+                    font.family: theme.font || Qt.application.font.family; font.pixelSize: 12
                 }
                 Rectangle {
                     visible: page.canRefresh
@@ -81,7 +82,7 @@ Item {
                     visible: page.subtitle.length > 0
                     text: page.subtitle
                     color: theme.muted
-                    font.pixelSize: 13
+                    font.family: theme.font || Qt.application.font.family; font.pixelSize: 13
                     wrapMode: Text.Wrap
                 }
             }

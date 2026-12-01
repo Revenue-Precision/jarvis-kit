@@ -7,6 +7,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <functional>
+#include <utility>
 
 // Where the Jarvis kit keeps things. Tests point every path at a temp
 // directory with fake scripts.
@@ -47,18 +48,20 @@ class Kit : public QObject {
     Q_PROPERTY(QVariantList night READ night NOTIFY nightChanged)
     Q_PROPERTY(QString nightReport READ nightReport NOTIFY nightChanged)
     Q_PROPERTY(QVariantList briefs READ briefs NOTIFY briefsChanged)
-    // The agents view (Crew), from jarvis-crew; hasCrew is false without it
+    // The agents view, from jarvis-agents; hasAgentsView is false without it
     // (no kit, or a kit from before it), and the Agents tab shows the list.
-    Q_PROPERTY(bool hasCrew READ hasCrew NOTIFY crewChanged)
-    Q_PROPERTY(bool crewLoaded READ crewLoaded NOTIFY crewChanged)
-    Q_PROPERTY(QString crewError READ crewError NOTIFY crewChanged)
-    Q_PROPERTY(QVariantMap crew READ crew NOTIFY crewChanged)
-    Q_PROPERTY(QVariantList crewSuggestions READ crewSuggestions NOTIFY crewChanged)
-    Q_PROPERTY(QVariantMap crewSettings READ crewSettings NOTIFY crewChanged)
-    Q_PROPERTY(QVariantMap crewChats READ crewChats NOTIFY crewChatsChanged)
-    Q_PROPERTY(QStringList crewAsking READ crewAsking NOTIFY crewChatsChanged)
-    Q_PROPERTY(bool councilRunning READ councilRunning NOTIFY crewChanged)
-    Q_PROPERTY(QStringList crewPending READ crewPending NOTIFY crewChanged)
+    Q_PROPERTY(bool hasAgentsView READ hasAgentsView NOTIFY agentsViewChanged)
+    Q_PROPERTY(bool agentsViewLoaded READ agentsViewLoaded NOTIFY agentsViewChanged)
+    Q_PROPERTY(QString agentsViewError READ agentsViewError NOTIFY agentsViewChanged)
+    Q_PROPERTY(QVariantMap agentsView READ agentsView NOTIFY agentsViewChanged)
+    Q_PROPERTY(QVariantList agentSuggestions READ agentSuggestions NOTIFY agentsViewChanged)
+    Q_PROPERTY(QVariantMap agentSettings READ agentSettings NOTIFY agentsViewChanged)
+    Q_PROPERTY(QVariantMap agentChats READ agentChats NOTIFY agentChatsChanged)
+    Q_PROPERTY(QStringList agentAsking READ agentAsking NOTIFY agentChatsChanged)
+    Q_PROPERTY(bool reviewRunning READ reviewRunning NOTIFY agentsViewChanged)
+    Q_PROPERTY(QStringList agentPending READ agentPending NOTIFY agentsViewChanged)
+    // "plain" (the app's own look) or "hud"; changes at once when switched.
+    Q_PROPERTY(QString agentsTheme READ agentsTheme NOTIFY agentsViewChanged)
 
 public:
     explicit Kit(const KitPaths &paths = KitPaths::defaults(), QObject *parent = nullptr);
@@ -82,16 +85,18 @@ public:
     QVariantList night() const { return m_night; }
     QString nightReport() const { return m_nightReport; }
     QVariantList briefs() const { return m_briefs; }
-    bool hasCrew() const { return available() && isProgram("jarvis-crew"); }
-    bool crewLoaded() const { return m_crewLoaded; }
-    QString crewError() const { return m_crewError; }
-    QVariantMap crew() const { return m_crew; }
-    QVariantList crewSuggestions() const { return m_crewSuggestions; }
-    QVariantMap crewSettings() const { return m_crewSettings; }
-    QVariantMap crewChats() const { return m_crewChats; }
-    QStringList crewAsking() const { return m_crewAsking; }
-    bool councilRunning() const { return m_councilRunning; }
-    QStringList crewPending() const { return m_crewPending; }
+    bool hasAgentsView() const { return available() && isProgram("jarvis-agents"); }
+    bool agentsViewLoaded() const { return m_agentsViewLoaded; }
+    QString agentsViewError() const { return m_agentsViewError; }
+    QVariantMap agentsView() const { return m_agentsView; }
+    QVariantList agentSuggestions() const { return m_agentSuggestions; }
+    QVariantMap agentSettings() const { return m_agentSettings; }
+    QVariantMap agentChats() const { return m_agentChats; }
+    QStringList agentAsking() const { return m_agentAsking; }
+    // While a review runs, whoever started it (the timer, a terminal, this window).
+    bool reviewRunning() const { return m_reviewStarted || m_agentsView.value("reviewRunning").toBool(); }
+    QString agentsTheme() const { return m_agentsTheme; }
+    QStringList agentPending() const { return m_agentPending; }
 
     // ---- loading (each one is cheap to call again) ----
     Q_INVOKABLE void refresh();          // jarvis-ctl status
@@ -102,21 +107,22 @@ public:
     Q_INVOKABLE void loadNight();        // jtask json (Claude's list) and the latest night report
     Q_INVOKABLE void loadBriefs();       // the briefs folder
 
-    // ---- the agents view: jarvis-crew, always with fixed argument lists ----
-    Q_INVOKABLE void loadCrew();                         // list --json and suggestions --json
-    Q_INVOKABLE void loadCrewChat(const QString &id);    // chat <id> --json
-    Q_INVOKABLE bool crewAsk(const QString &id, const QString &message);  // ask <id> "<message>"
-    Q_INVOKABLE void crewTalk(const QString &id);        // talk: a terminal, a new Claude session primed with the agent
-    Q_INVOKABLE void crewResume(const QString &id);      // resume: the last run's Claude session
-    Q_INVOKABLE void crewOpen(const QString &id);        // open: the full report in the reading window
-    Q_INVOKABLE void crewRun(const QString &id);         // run: the agent now
-    Q_INVOKABLE void crewCouncil(const QString &id);     // council [id]: new suggestions (a Claude call)
-    Q_INVOKABLE void crewApply(const QString &suggestion);
-    Q_INVOKABLE void crewSkip(const QString &suggestion);
-    Q_INVOKABLE void crewAnswer(const QString &suggestion, const QString &answer);
-    Q_INVOKABLE void crewSetting(const QString &kind, bool on);  // notes | improvements
+    // ---- the agents view: jarvis-agents, always with fixed argument lists ----
+    Q_INVOKABLE void loadAgentsView();                         // list --json and suggestions --json
+    Q_INVOKABLE void loadAgentChat(const QString &id);    // chat <id> --json
+    Q_INVOKABLE bool agentAsk(const QString &id, const QString &message);  // ask <id> "<message>"
+    Q_INVOKABLE void agentTalk(const QString &id);        // talk: a terminal, a new Claude session primed with the agent
+    Q_INVOKABLE void agentResume(const QString &id);      // resume: the last run's Claude session
+    Q_INVOKABLE void agentOpen(const QString &id);        // open: the full report in the reading window
+    Q_INVOKABLE void agentRun(const QString &id);         // run: the agent now
+    Q_INVOKABLE void agentsReview(const QString &id);     // review [id]: new suggestions (a Claude call)
+    Q_INVOKABLE void suggestionApply(const QString &suggestion);
+    Q_INVOKABLE void suggestionSkip(const QString &suggestion);
+    Q_INVOKABLE void suggestionAnswer(const QString &suggestion, const QString &answer);
+    Q_INVOKABLE void agentsSetting(const QString &kind, bool on);  // notes | improvements
+    Q_INVOKABLE void setAgentsTheme(const QString &theme);        // settings theme plain|hud
     // The agent's last report, as text (at most 256 KB), or empty.
-    Q_INVOKABLE QString crewReport(const QString &id) const;
+    Q_INVOKABLE QString agentReport(const QString &id) const;
 
     // ---- the panel's switches and buttons ----
     // voice, wake, gestures, saver, theme, nudges (jarvis-ctl set <key> on|off)
@@ -145,13 +151,13 @@ public:
     static QVariantList parseNight(const QByteArray &json);
     static QVariantMap parseJob(const QByteArray &json);
     static QString frontMatterValue(const QString &text, const QString &key);
-    // jarvis-crew's JSON, checked and filled in: list --json (with "ok" false
+    // jarvis-agents' JSON, checked and filled in: list --json (with "ok" false
     // when it isn't the contract's object), suggestions --json, chat <id> --json.
     // Times become milliseconds (lastMs, nextMs, nextReviewMs, atMs; 0 for none).
-    static QVariantMap parseCrew(const QByteArray &json);
-    static QVariantMap parseCrewSuggestions(const QByteArray &json);
-    static QVariantList parseCrewChat(const QByteArray &json);
-    static bool isCrewId(const QString &id);
+    static QVariantMap parseAgentsView(const QByteArray &json);
+    static QVariantMap parseAgentSuggestions(const QByteArray &json);
+    static QVariantList parseAgentChat(const QByteArray &json);
+    static bool isAgentId(const QString &id);
 
 signals:
     void statusChanged();
@@ -160,10 +166,10 @@ signals:
     void agentsChanged();
     void nightChanged();
     void briefsChanged();
-    void crewChanged();
-    void crewChatsChanged();
+    void agentsViewChanged();
+    void agentChatsChanged();
     void problem(const QString &message);
-    // A short confirmation from jarvis-crew ("Opened a terminal for eod.").
+    // A short confirmation from jarvis-agents ("Opened a terminal for eod.").
     void done(const QString &message);
 
 private:
@@ -176,9 +182,10 @@ private:
     // The same, with standard error too (for a plain reason when it fails).
     void runFull(const QString &name, const QStringList &args, int timeoutMs,
                  std::function<void(const QByteArray &, const QByteArray &, bool)> done);
-    // One jarvis-crew action: its line goes to done() or problem(), then the view reloads.
-    void crewAction(const QStringList &args, int timeoutMs = 30000);
-    QString crewReason(const QByteArray &out, const QByteArray &err, const QString &fallback) const;
+    // One jarvis-agents action: its line goes to done() or problem(), then the
+    // view reloads; `after` hears whether it worked before that.
+    void agentsAction(const QStringList &args, int timeoutMs = 30000, std::function<void(bool)> after = {});
+    QString agentsReason(const QByteArray &out, const QByteArray &err, const QString &fallback) const;
     // Fire and forget, then read the switches again shortly after.
     void launch(const QString &name, const QStringList &args);
 
@@ -199,17 +206,22 @@ private:
     QString m_nightReport;
     QVariantList m_briefs;
     bool m_statusLoading = false;
-    bool m_crewLoaded = false;
-    bool m_crewLoading = false;
+    bool m_agentsViewLoaded = false;
+    bool m_agentsViewLoading = false;
     bool m_suggestionsLoading = false;
-    bool m_councilRunning = false;
-    QString m_crewError;
-    QVariantMap m_crew;
-    QVariantList m_crewSuggestions;
-    QVariantMap m_crewSettings;
-    QVariantMap m_crewChats;
-    QStringList m_crewAsking;
-    QStringList m_crewPending;   // suggestions being applied, skipped or answered
+    bool m_agentsViewReloadAgain = false;
+    bool m_suggestionsReloadAgain = false;
+    QString m_agentsTheme = "plain";
+    int m_themeAsked = 0;     // how many times the look was switched here
+    int m_themeWrites = 0;    // settings theme calls still running
+    bool m_reviewStarted = false;
+    QString m_agentsViewError;
+    QVariantMap m_agentsView;
+    QVariantList m_agentSuggestions;
+    QVariantMap m_agentSettings;
+    QVariantMap m_agentChats;
+    QStringList m_agentAsking;
+    QStringList m_agentPending;   // suggestions being applied, skipped or answered
     QTimer m_settle;
     QList<QPointer<QProcess>> m_running;
 };

@@ -12,6 +12,9 @@
 #include "streamparser.h"
 #include "theme.h"
 #include "translator.h"
+#include "viewrequests.h"
+
+#include <thread>
 #include "connections.h"
 
 // The fixtures are real `claude -p --output-format stream-json --verbose
@@ -522,13 +525,13 @@ private slots:
         QTRY_VERIFY(readFile(log).contains("[Tidy the README; rm -rf ~]\n[--for]\n[claude]"));
     }
 
-    // ---- the agents view (jarvis-crew) ----
+    // ---- the agents view (jarvis-agents) ----
 
-    void crewListFollowsTheContract()
+    void agentsListFollowsTheContract()
     {
-        const QVariantMap crew = Kit::parseCrew(fixture("crew/list.json"));
-        QVERIFY(crew.value("ok").toBool());
-        const QVariantList agents = crew.value("agents").toList();
+        const QVariantMap view = Kit::parseAgentsView(fixture("agents/list.json"));
+        QVERIFY(view.value("ok").toBool());
+        const QVariantList agents = view.value("agents").toList();
         // An unsafe id and a second "eod" are dropped.
         QCOMPARE(agents.size(), 6);
         QStringList ids;
@@ -561,7 +564,7 @@ private slots:
         // A block the groups don't have: Other.
         QCOMPARE(agents.at(5).toMap().value("group").toString(), QString("other"));
 
-        const QVariantList groups = crew.value("groups").toList();
+        const QVariantList groups = view.value("groups").toList();
         QStringList keys;
         for (const auto &g : groups)
             keys << g.toMap().value("key").toString();
@@ -572,116 +575,145 @@ private slots:
         // Other goes on the side with fewer agents (three on the left, two on the right).
         QCOMPARE(groups.at(3).toMap().value("side").toInt(), 1);
 
-        QCOMPARE(crew.value("running").toInt(), 1);
-        QCOMPARE(crew.value("waiting").toInt(), 1);
-        QCOMPARE(crew.value("nextReviewMs").toLongLong(), 1796121300000LL);
-        QCOMPARE(crew.value("you").toString(), QString("Sam"));
+        QCOMPARE(view.value("running").toInt(), 1);
+        QCOMPARE(view.value("waiting").toInt(), 1);
+        QCOMPARE(view.value("nextReviewMs").toLongLong(), 1796121300000LL);
+        QCOMPARE(view.value("you").toString(), QString("Sam"));
 
-        QVERIFY(!Kit::parseCrew("not json").value("ok").toBool());
-        QVERIFY(!Kit::parseCrew("[]").value("ok").toBool());
-        QVERIFY(!Kit::parseCrew("{\"agents\": 3}").value("ok").toBool());
-        QVERIFY(Kit::parseCrew("{\"agents\": []}").value("ok").toBool());
+        // Contract v2: the longer text, the review in progress, the look.
+        QCOMPARE(eod.value("detail").toString(),
+                 QString("End-of-day wrap\n\nQuiet Friday, nothing ticked off.\n- The Acme review is still not in the calendar."));
+        QCOMPARE(agents.at(1).toMap().value("detail").toString().count('\n'), 2);
+        QCOMPARE(report.value("detail").toString().size(), 3000);  // never more than the contract allows
+        QVERIFY(update.value("detail").toString().isEmpty());
+        QVERIFY(view.value("reviewRunning").toBool());
+        QCOMPARE(view.value("theme").toString(), QString("hud"));
+        // Plain whenever jarvis-agents doesn't say HUD; no name means "you".
+        const QVariantMap bare = Kit::parseAgentsView("{\"agents\": [], \"theme\": \"neon\", \"you\": \"\"}");
+        QCOMPARE(bare.value("theme").toString(), QString("plain"));
+        QVERIFY(!bare.value("reviewRunning").toBool());
+        QCOMPARE(bare.value("you").toString(), QString());
+        QCOMPARE(Kit::parseAgentsView("{\"agents\": []}").value("theme").toString(), QString("plain"));
+        // A title of the person's own for the Other block is kept.
+        const QVariantMap misc = Kit::parseAgentsView(
+            "{\"agents\": [{\"id\": \"a\", \"group\": \"x\"}], \"groups\": [{\"key\": \"other\", \"title\": \"Misc\", \"side\": 1}]}");
+        QCOMPARE(misc.value("groups").toList().last().toMap().value("title").toString(), QString("Misc"));
+
+        QVERIFY(!Kit::parseAgentsView("not json").value("ok").toBool());
+        QVERIFY(!Kit::parseAgentsView("[]").value("ok").toBool());
+        QVERIFY(!Kit::parseAgentsView("{\"agents\": 3}").value("ok").toBool());
+        QVERIFY(Kit::parseAgentsView("{\"agents\": []}").value("ok").toBool());
     }
 
-    void crewSuggestionsAndChatFollowTheContract()
+    void agentSuggestionsAndChatFollowTheContract()
     {
-        const QVariantMap parsed = Kit::parseCrewSuggestions(fixture("crew/suggestions.json"));
+        const QVariantMap parsed = Kit::parseAgentSuggestions(fixture("agents/suggestions.json"));
         QVERIFY(parsed.value("ok").toBool());
         const QVariantList items = parsed.value("items").toList();
-        QCOMPARE(items.size(), 4);  // the id with a space is dropped
+        QCOMPARE(items.size(), 5);  // the id with a space is dropped
         const QVariantMap question = items.at(0).toMap();
         QCOMPARE(question.value("kind").toString(), QString("question"));
         QCOMPARE(question.value("agent").toString(), QString("eod"));
         QCOMPARE(question.value("answers").toStringList(), QStringList({"Yes, book it", "No"}));
+        QCOMPARE(question.value("status").toString(), QString("pending"));
         const QVariantMap note = items.at(1).toMap();
         QCOMPARE(note.value("from").toString(), QString("meetings-refresh"));
         QCOMPARE(note.value("to").toString(), QString("eod"));
-        const QVariantMap odd = items.at(3).toMap();
+        // Contract v2: being applied, or failed with a plain reason.
+        QCOMPARE(items.at(2).toMap().value("status").toString(), QString("applying"));
+        const QVariantMap failed = items.at(3).toMap();
+        QCOMPARE(failed.value("status").toString(), QString("failed"));
+        QCOMPARE(failed.value("error").toString(),
+                 QString("The job stopped before it finished (it ran for more than 30 minutes)."));
+        const QVariantMap odd = items.at(4).toMap();
         QCOMPARE(odd.value("kind").toString(), QString("improve"));
         QCOMPARE(odd.value("agent").toString(), QString("garden"));  // from "to" when "agent" is missing
+        QCOMPARE(odd.value("status").toString(), QString("pending"));  // an unknown status reads as pending
+        QVERIFY(odd.value("error").toString().isEmpty());              // and only a failed one has a reason
         QCOMPARE(parsed.value("settings").toMap().value("notesGoAhead").toBool(), true);
         QCOMPARE(parsed.value("settings").toMap().value("improvementsGoAhead").toBool(), false);
-        QVERIFY(!Kit::parseCrewSuggestions("{}").value("ok").toBool());
+        QVERIFY(!Kit::parseAgentSuggestions("{}").value("ok").toBool());
 
-        const QVariantList chat = Kit::parseCrewChat(fixture("crew/chat-eod.json"));
+        const QVariantList chat = Kit::parseAgentChat(fixture("agents/chat-eod.json"));
         QCOMPARE(chat.size(), 2);  // the blank one is dropped
         QCOMPARE(chat.at(0).toMap().value("who").toString(), QString("you"));
         QCOMPARE(chat.at(1).toMap().value("who").toString(), QString("agent"));
         QCOMPARE(chat.at(1).toMap().value("atMs").toLongLong(), 1796112615000LL);
 
-        QVERIFY(Kit::isCrewId("meetings-refresh"));
-        QVERIFY(Kit::isCrewId("s-1201-q1"));
-        QVERIFY(!Kit::isCrewId("-rf"));
-        QVERIFY(!Kit::isCrewId("../x"));
-        QVERIFY(!Kit::isCrewId(""));
+        QVERIFY(Kit::isAgentId("meetings-refresh"));
+        QVERIFY(Kit::isAgentId("s-1201-q1"));
+        QVERIFY(!Kit::isAgentId("-rf"));
+        QVERIFY(!Kit::isAgentId("../x"));
+        QVERIFY(!Kit::isAgentId(""));
     }
 
-    void agentsTabFallsBackWithoutJarvisCrew()
+    void agentsTabFallsBackWithoutJarvisAgents()
     {
-        // The kit, but from before jarvis-crew: the Agents tab keeps its list.
+        // The kit, but from before jarvis-agents: the Agents tab keeps its list.
         QTemporaryDir dir;
         const KitPaths paths = kitPaths(dir);
         script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
         Kit kit(paths);
         QVERIFY(kit.available());
-        QVERIFY(!kit.hasCrew());
+        QVERIFY(!kit.hasAgentsView());
         QSignalSpy problems(&kit, &Kit::problem);
-        kit.loadCrew();
-        QVERIFY(!kit.crewLoaded());
-        QVERIFY(kit.crew().isEmpty());
-        QVERIFY(!kit.crewAsk("eod", "hello"));
-        kit.crewTalk("eod");
+        kit.loadAgentsView();
+        QVERIFY(!kit.agentsViewLoaded());
+        QVERIFY(kit.agentsView().isEmpty());
+        QVERIFY(!kit.agentAsk("eod", "hello"));
+        kit.agentTalk("eod");
         QCOMPARE(problems.size(), 1);
-        QVERIFY(problems.first().first().toString().contains("jarvis-crew"));
+        QVERIFY(problems.first().first().toString().contains("newer kit"));
 
         // No kit at all: nothing either.
         QTemporaryDir empty;
         Kit none(kitPaths(empty));
-        QVERIFY(!none.hasCrew());
+        QVERIFY(!none.hasAgentsView());
 
         // Installed later (a kit update): the next load finds it.
-        script(paths.bin + "/jarvis-crew", "#!/bin/sh\n[ \"$1\" = list ] && echo '{\"agents\": [], \"groups\": []}'\nexit 0\n");
-        QVERIFY(kit.hasCrew());
-        kit.loadCrew();
-        QTRY_VERIFY(kit.crewLoaded());
-        QVERIFY(kit.crewError().isEmpty());
+        script(paths.bin + "/jarvis-agents", "#!/bin/sh\n[ \"$1\" = list ] && echo '{\"agents\": [], \"groups\": []}'\nexit 0\n");
+        QVERIFY(kit.hasAgentsView());
+        kit.loadAgentsView();
+        QTRY_VERIFY(kit.agentsViewLoaded());
+        QVERIFY(kit.agentsViewError().isEmpty());
     }
 
-    void crewRunsJarvisCrewWithFixedArguments()
+    void agentsViewRunsJarvisAgentsWithFixedArguments()
     {
         QTemporaryDir dir;
         const KitPaths paths = kitPaths(dir);
-        const QString log = dir.filePath("crew.log");
+        const QString log = dir.filePath("agents.log");
         const QString report = dir.filePath("result.md");
         write(report, "# End-of-day wrap\n\nQuiet Friday.\n");
-        write(dir.filePath("list.json"), fixture("crew/list.json").replace("REPORT_PATH", report.toUtf8()));
+        write(dir.filePath("list.json"), fixture("agents/list.json").replace("REPORT_PATH", report.toUtf8())
+                                             .replace("\"reviewRunning\": true", "\"reviewRunning\": false"));
         script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
-        script(paths.bin + "/jarvis-crew", QString(
+        script(paths.bin + "/jarvis-agents", QString(
             "#!/bin/sh\nline=; for a in \"$@\"; do line=\"$line[$a]\"; done\necho \"$line\" >> '%1'\ncase \"$1\" in\n"
             "list) cat '%2';;\nsuggestions) cat '%3';;\nchat) cat '%4';;\n"
             "ask) echo 'Little was ticked off, so the wrap was short.';;\n"
             "talk) echo \"Opened a terminal for $2.\";;\n"
             "run) echo \"$2 is already running.\" >&2; exit 1;;\n"
             "*) echo ok;;\nesac\n")
-            .arg(log, dir.filePath("list.json"), QString(FIXTURES "/crew/suggestions.json"), QString(FIXTURES "/crew/chat-eod.json")));
+            .arg(log, dir.filePath("list.json"), QString(FIXTURES "/agents/suggestions.json"), QString(FIXTURES "/agents/chat-eod.json")));
         Kit kit(paths);
-        QVERIFY(kit.hasCrew());
-        kit.loadCrew();
-        QTRY_COMPARE(kit.crew().value("agents").toList().size(), 6);
-        QTRY_COMPARE(kit.crewSuggestions().size(), 4);
-        QVERIFY(kit.crewSettings().value("notesGoAhead").toBool());
-        QCOMPARE(kit.crewReport("eod"), QString("# End-of-day wrap\n\nQuiet Friday.\n"));
-        QVERIFY(kit.crewReport("garden").isEmpty());
+        QVERIFY(kit.hasAgentsView());
+        kit.loadAgentsView();
+        QTRY_COMPARE(kit.agentsView().value("agents").toList().size(), 6);
+        QTRY_COMPARE(kit.agentSuggestions().size(), 5);
+        QVERIFY(kit.agentSettings().value("notesGoAhead").toBool());
+        QCOMPARE(kit.agentReport("eod"), QString("# End-of-day wrap\n\nQuiet Friday.\n"));
+        QVERIFY(kit.agentReport("garden").isEmpty());
         QVERIFY(readFile(log).contains("[list][--json]"));
         QVERIFY(readFile(log).contains("[suggestions][--json]"));
 
         // Ask: shown at once, the reply follows, then the conversation as kept.
-        QVERIFY(kit.crewAsk("eod", "-why so short; rm -rf ~"));
-        QVERIFY(kit.crewAsking().contains("eod"));
-        QCOMPARE(kit.crewChats().value("eod").toList().size(), 1);
-        QVERIFY(!kit.crewAsk("eod", "again"));  // one at a time
-        QTRY_VERIFY(kit.crewAsking().isEmpty());
-        QTRY_COMPARE(kit.crewChats().value("eod").toList().first().toMap().value("text").toString(),
+        QVERIFY(kit.agentAsk("eod", "-why so short; rm -rf ~"));
+        QVERIFY(kit.agentAsking().contains("eod"));
+        QCOMPARE(kit.agentChats().value("eod").toList().size(), 1);
+        QVERIFY(!kit.agentAsk("eod", "again"));  // one at a time
+        QTRY_VERIFY(kit.agentAsking().isEmpty());
+        QTRY_COMPARE(kit.agentChats().value("eod").toList().first().toMap().value("text").toString(),
                      QString("Why was Friday's wrap so short?"));
         // One argument, as typed (a leading dash can't read as an option); no shell.
         QVERIFY(readFile(log).contains("[ask][eod][ -why so short; rm -rf ~]"));
@@ -689,33 +721,150 @@ private slots:
 
         QSignalSpy done(&kit, &Kit::done);
         QSignalSpy problems(&kit, &Kit::problem);
-        kit.crewTalk("eod");
+        kit.agentTalk("eod");
         QTRY_COMPARE(done.size(), 1);
         QCOMPARE(done.first().first().toString(), QString("Opened a terminal for eod."));
-        kit.crewRun("eod");
+        kit.agentRun("eod");
         QTRY_COMPARE(problems.size(), 1);
         QCOMPARE(problems.first().first().toString(), QString("eod is already running."));
 
-        kit.crewTalk("../x");
-        kit.crewApply("s-1201-i1");
-        QVERIFY(kit.crewPending().contains("s-1201-i1"));
-        kit.crewAnswer("s-1201-q1", "Yes, book it");
-        kit.crewSkip("s-1201-n1");
-        kit.crewSetting("improvements", true);
-        QVERIFY(kit.crewSettings().value("improvementsGoAhead").toBool());  // shown at once
-        kit.crewSetting("everything", true);
-        kit.crewCouncil("eod");
-        QVERIFY(kit.councilRunning());
-        QTRY_VERIFY(!kit.councilRunning());
-        QTRY_VERIFY(kit.crewPending().isEmpty());
+        kit.agentTalk("../x");
+        kit.suggestionApply("s-1201-i1");
+        QVERIFY(kit.agentPending().contains("s-1201-i1"));
+        kit.suggestionAnswer("s-1201-q1", "Yes, book it");
+        kit.suggestionSkip("s-1201-n1");
+        kit.agentsSetting("improvements", true);
+        QVERIFY(kit.agentSettings().value("improvementsGoAhead").toBool());  // shown at once
+        kit.agentsSetting("everything", true);
+        kit.agentsReview("eod");
+        QVERIFY(kit.reviewRunning());
+        QTRY_VERIFY(!kit.reviewRunning());
+        QTRY_VERIFY(kit.agentPending().isEmpty());
+        QTRY_VERIFY(readFile(log).contains("[settings][improvements][on]"));
         const QByteArray calls = readFile(log);
         QVERIFY(calls.contains("[apply][s-1201-i1]"));
         QVERIFY(calls.contains("[answer][s-1201-q1][Yes, book it]"));
         QVERIFY(calls.contains("[skip][s-1201-n1]"));
         QVERIFY(calls.contains("[settings][improvements][on]"));
-        QVERIFY(calls.contains("[council][eod]"));
+        QVERIFY(calls.contains("[review][eod]"));
         QVERIFY(!calls.contains("../x"));
         QVERIFY(!calls.contains("everything"));
+        QVERIFY(!calls.contains("council"));
+    }
+
+    void agentsThemeSwitchesAtOnceAndIsKept()
+    {
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        const QString log = dir.filePath("agents.log");
+        const QString theme = dir.filePath("theme");
+        write(theme, "hud");
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        // A list that takes a moment, so one is still being read when the look changes.
+        script(paths.bin + "/jarvis-agents", QString(
+            "#!/bin/sh\nline=; for a in \"$@\"; do line=\"$line[$a]\"; done\necho \"$line\" >> '%1'\ncase \"$1\" in\n"
+            "list) t=$(cat '%2'); sleep 0.4; echo \"{\\\"agents\\\": [], \\\"theme\\\": \\\"$t\\\"}\";;\n"
+            "settings) [ \"$2\" = theme ] && printf %s \"$3\" > '%2'; echo \"Agents look: $3.\";;\n"
+            "*) echo '{\"items\": []}';;\nesac\n").arg(log, theme));
+        Kit kit(paths);
+        QCOMPARE(kit.agentsTheme(), QString("plain"));  // until jarvis-agents says otherwise
+        kit.loadAgentsView();
+        QTRY_COMPARE(kit.agentsTheme(), QString("hud"));
+
+        // Switched while a list is being read: the look changes at once and
+        // that list (read before the switch) doesn't change it back.
+        kit.loadAgentsView();
+        QSignalSpy changed(&kit, &Kit::agentsViewChanged);
+        kit.setAgentsTheme("plain");
+        QCOMPARE(kit.agentsTheme(), QString("plain"));
+        QVERIFY(changed.size() >= 1);
+        QTest::qWait(1500);
+        QCOMPARE(kit.agentsTheme(), QString("plain"));
+        QTRY_VERIFY(readFile(log).contains("[settings][theme][plain]"));
+        QCOMPARE(readFile(theme), QByteArray("plain"));
+
+        kit.setAgentsTheme("neon");  // not a look: nothing runs
+        kit.setAgentsTheme("hud");
+        QCOMPARE(kit.agentsTheme(), QString("hud"));
+        QTRY_VERIFY(readFile(log).contains("[settings][theme][hud]"));
+        QVERIFY(!readFile(log).contains("neon"));
+    }
+
+    void reviewRunningFollowsTheListAndReloadsAreNotLost()
+    {
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        const QString log = dir.filePath("agents.log");
+        const QString running = dir.filePath("running");
+        write(running, "true");
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        script(paths.bin + "/jarvis-agents", QString(
+            "#!/bin/sh\necho \"$1\" >> '%1'\ncase \"$1\" in\n"
+            "list) sleep 0.3; echo \"{\\\"agents\\\": [], \\\"reviewRunning\\\": $(cat '%2')}\";;\n"
+            "suggestions) sleep 0.3; echo '{\"items\": []}';;\n"
+            "*) echo ok;;\nesac\n").arg(log, running));
+        Kit kit(paths);
+        // A review someone else started (the timer, a terminal) shows here too,
+        // and this window doesn't start a second one.
+        kit.loadAgentsView();
+        QTRY_VERIFY(kit.reviewRunning());
+        kit.agentsReview("");
+        QTest::qWait(400);
+        QVERIFY(!readFile(log).contains("review"));
+        write(running, "false");
+
+        // Asked again while a load runs: it runs again once that one ends, so
+        // what happened in between (an approve, a run) shows without waiting.
+        const int before = readFile(log).count("list\n");
+        kit.loadAgentsView();
+        kit.loadAgentsView();
+        kit.loadAgentsView();
+        QTRY_COMPARE(readFile(log).count("list\n"), before + 2);
+        QTRY_COMPARE(readFile(log).count("suggestions\n"), before + 2);
+        QTRY_VERIFY(!kit.reviewRunning());
+    }
+
+    void viewArgumentsAreRead()
+    {
+        QString error;
+        QCOMPARE(ViewRequests::parse({"jarvis-chat"}, &error), QString());
+        QVERIFY(error.isEmpty());
+        QCOMPARE(ViewRequests::parse({"jarvis-chat", "--view", "agents"}, &error), QString("agents"));
+        QCOMPARE(ViewRequests::parse({"jarvis-chat", "--view=Usage"}, &error), QString("usage"));
+        for (const char *view : {"today", "work", "night", "controls", "chat"})
+            QCOMPARE(ViewRequests::parse({"jarvis-chat", "--view", view}), QString(view));
+        QCOMPARE(ViewRequests::parse({"jarvis-chat", "--view", "robots"}, &error), QString());
+        QVERIFY(error.contains("robots") && error.contains("agents"));
+        error.clear();
+        QCOMPARE(ViewRequests::parse({"jarvis-chat", "--view"}, &error), QString());
+        QVERIFY(error.contains("needs the name of a view"));
+        // The Mac's `open -a "Jarvis Chat" --args --view agents` adds a -psn argument on older systems.
+        QCOMPARE(ViewRequests::parse({"Jarvis Chat", "-psn_0_12345", "--view", "agents"}), QString("agents"));
+        QVERIFY(ViewRequests::defaultName().startsWith("jarvis-chat-"));
+    }
+
+    void aSecondLaunchHandsItsViewToTheOpenWindow()
+    {
+        const QString name = QStringLiteral("jarvis-chat-test-%1").arg(QCoreApplication::applicationPid());
+        // Nobody listening: the launch opens a window of its own.
+        QVERIFY(!ViewRequests::forward("agents", name, 300));
+
+        ViewRequests first;
+        QVERIFY(first.listen(name));
+        QSignalSpy asked(&first, &ViewRequests::viewRequested);
+        // A second window doesn't take the name over.
+        ViewRequests second;
+        QVERIFY(!second.listen(name));
+
+        bool handed = false;
+        std::thread launch([&] { handed = ViewRequests::forward("agents", name, 3000); });
+        QTRY_COMPARE(asked.size(), 1);
+        launch.join();
+        QVERIFY(handed);
+        QCOMPARE(asked.first().first().toString(), QString("agents"));
+        // Only real views are handed over.
+        QVERIFY(!ViewRequests::forward("rm -rf", name, 300));
+        QCOMPARE(asked.size(), 1);
     }
 
     void slashCommandsAndSkillsAreListed()

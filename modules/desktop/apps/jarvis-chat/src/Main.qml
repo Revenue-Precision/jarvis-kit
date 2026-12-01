@@ -104,6 +104,16 @@ ApplicationWindow {
         function onProblem(message) { toast.show(message) }
         function onDone(message) { toast.show(message, true) }
     }
+    // "jarvis-chat --view agents" while this window is open: come forward on that view.
+    Connections {
+        target: typeof viewRequests !== "undefined" ? viewRequests : null
+        function onViewRequested(view) {
+            win.showView(view)
+            if (win.visibility === Window.Minimized || win.visibility === Window.Hidden) win.showNormal()
+            win.raise()
+            win.requestActivate()
+        }
+    }
 
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
@@ -250,6 +260,7 @@ ApplicationWindow {
     Component {
         id: agentsView
         AgentsView {
+            appTheme: theme
             mode: win.agentsMode
             onModeChanged: win.agentsMode = mode
             onReadRequested: (title, markdown) => reader.show(title, markdown)
@@ -275,5 +286,9 @@ ApplicationWindow {
         onDismissed: { win.helpVisible = false; win.focusComposer() }
     }
 
-    Component.onCompleted: focusComposer()
+    Component.onCompleted: {
+        const asked = typeof viewRequests !== "undefined" ? viewRequests.initialView : ""
+        if (asked) showView(asked)
+        else focusComposer()
+    }
 }
