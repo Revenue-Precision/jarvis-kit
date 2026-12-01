@@ -350,7 +350,7 @@ def stop(base):
 
 # ---------------------------------------------------------------------------------------------- when timers run
 # launchd keeps no record of when a job last ran or runs next, so `systemctl show` and `list-timers --output=json`
-# (what jarvis-crew reads) work it out: next from the timer's own schedule, last from the log launchd writes to.
+# (what jarvis-agents reads) work it out: next from the timer's own schedule, last from the log launchd writes to.
 def next_fire(entries, after):
     """When a list of StartCalendarInterval entries next fires after `after` (epoch seconds, in the Mac's own time)."""
     import datetime as dt

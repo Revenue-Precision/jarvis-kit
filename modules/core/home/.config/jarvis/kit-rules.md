@@ -6,7 +6,7 @@ run this kit, and every Jarvis improves it. Anything you build or change for Jar
 ## When you change anything Jarvis-related
 Jarvis-related = scripts in ~/.local/bin (jarvis-*, say*, voice*), ~/.config/jarvis, the Omarchy bar panel/HUD
 plugins, systemd user units for Jarvis, keybindings the kit installs, or a new tool/app/view built for Jarvis
-(for example "Crew" / "Crew Council").
+(for example a new view in Jarvis Chat).
 
 1. Put it in your jarvis-kit clone (path above): edit the file under `modules/<module>/home/...`
    that mirrors the installed path, or add a new one there. New apps go in `modules/desktop/apps/<name>/`.
