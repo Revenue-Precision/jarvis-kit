@@ -365,13 +365,39 @@ fi
 
 info "Installing files into $HOME"
 n_new=0; n_upd=0; n_kept=0; n_same=0
+# Mac updates (jarvis-kit update): settings files under .config/jarvis and .config/voice-command get the kit's changes
+# when you never edited them; next to one you edited, the kit's version is written as <file>.kit-new and listed in
+# kit-new.list for the update report.
+mac_config() { case $1 in .config/jarvis/*|.config/voice-command/*) return 0 ;; esac; return 1; }
+kit_wrote() {   # kit_wrote FILE: FILE has a checksum line from the last install (the kit wrote it; not one you made)
+  [ -f "$KIT_STATE/installed.sha256" ] && awk -v f="$1" 'substr($0, 67) == f { found = 1 } END { exit !found }' "$KIT_STATE/installed.sha256"
+}
+kit_new() {   # kit_new DST SRC: the kit's version of DST, next to it, when the kit has changed it since it wrote yours
+  local t was; t=$(mktemp "${TMPDIR:-/tmp}/jarvis-kit.XXXXXX")
+  if [[ $2 == *.tmpl ]]; then kitlib render "$KIT_ENV" "$2" "$t"; else cp -p "$2" "$t"; fi
+  [[ $1 == "$HOME"/.config/jarvis/*.sh ]] && mac_shebang "$t"
+  if cmp -s "$t" "$1"; then rm -f "$t"; rm -f "$1.kit-new"; return 0; fi   # yours already says the same
+  was=$(awk -v f="$1" 'substr($0, 67) == f { print substr($0, 1, 64); exit }' "$KIT_STATE/installed.sha256" 2>/dev/null)
+  if [ -n "$was" ] && [ "$(sha256sum < "$t" | cut -c1-64)" = "$was" ]; then rm -f "$t"; return 0; fi   # nothing new from the kit
+  if ! cmp -s "$t" "$1.kit-new" 2>/dev/null; then mv "$t" "$1.kit-new"; else rm -f "$t"; fi
+  echo "$1" >> "$KIT_STATE/kit-new.list"
+}
+[ "$MAC" = 1 ] && [ "$UPDATING" = 1 ] && [ "$DRY" != 1 ] && rm -f "$KIT_STATE/kit-new.list"
 install_one() {   # install_one <target-rel> <src>
   local rel=$1 src=$2 dst=$HOME/$1 tmp
   if [ -n "${JARVIS_KIT_KEEP:-}" ] && [ -e "$dst" ] && grep -qxF "$dst" "$JARVIS_KIT_KEEP" 2>/dev/null; then   # jarvis-kit update: you edited it
-    n_kept=$((n_kept+1)); return 0
+    n_kept=$((n_kept+1))
+    # A Mac: for a settings file you edited, the kit's new version goes next to yours as <file>.kit-new
+    [ "$MAC" = 1 ] && [ "$DRY" != 1 ] && mac_config "$rel" && kit_new "$dst" "$src"
+    return 0
   fi
   if [ -e "$dst" ] && [ "$OVERWRITE_CONFIG" != 1 ] && [ -z "${FROM_PROFILE[$rel]:-}" ] && keep_if_exists "$rel"; then
-    n_kept=$((n_kept+1)); [ "$DRY" = 1 ] && printf '  %s[dry-run]%s keep your %s\n' "$c_dim" "$c_off" "$rel"; return 0
+    # A Mac, during an update: a settings file still exactly as the kit wrote it (its checksum matches, so it isn't in
+    # JARVIS_KIT_KEEP) takes the kit's new version, backed up first. Anything else stays yours.
+    if [ "$MAC" = 1 ] && [ "$UPDATING" = 1 ] && mac_config "$rel" && kit_wrote "$dst"; then
+      # a copy in this run's backups folder (not recorded for uninstall: it is the kit's old version, not yours)
+      [ "$DRY" = 1 ] || { mkdir -p "$(dirname "$BACKUP_DIR/$rel")"; cp -a "$dst" "$BACKUP_DIR/$rel"; }
+    else n_kept=$((n_kept+1)); [ "$DRY" = 1 ] && printf '  %s[dry-run]%s keep your %s\n' "$c_dim" "$c_off" "$rel"; return 0; fi
   fi
   if [ "$DRY" = 1 ]; then
     if [[ $src != *.tmpl ]] && [ -e "$dst" ] && cmp -s "$src" "$dst"; then n_same=$((n_same+1)); return 0; fi

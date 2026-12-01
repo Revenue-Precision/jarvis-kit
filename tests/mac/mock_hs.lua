@@ -448,4 +448,32 @@ do
   -- the field with the keyboard (the To field), for jarvis-mac selection
   TREE.attrs.AXFocusedUIElement = M.ax.to
 end
+
+-- customisation additions (tests/mac/lua_check_customisation.py): the Mac voices, as macOS lists them (an id, and
+-- attributes whose VoiceName is what `say -v` takes)
+M.voices = { ["com.apple.voice.compact.en-GB.Daniel"] = "Daniel", ["com.apple.speech.synthesis.voice.samantha"] = "Samantha",
+  ["com.apple.speech.synthesis.voice.BadNews"] = "Bad News" }
+hs.speech = {
+  availableVoices = function(full)
+    local out = {}
+    for id in pairs(M.voices) do out[#out + 1] = full and id or id:gsub("^com%.apple%.speech%.synthesis%.voice%.", "") end
+    table.sort(out); return out
+  end,
+  attributesForVoice = function(id) local n = M.voices[id]; return n and { VoiceName = n, VoiceIdentifier = id } or nil end,
+}
+-- Lua under lupa has no io.popen, so the hs.fs.dir above always fails. With JARVIS_MOCK_LISTDIRS=1 in the environment
+-- (lua_check_customisation.py sets it, for ~/.config/jarvis/mac.d) folders are listed for real; a missing folder
+-- raises, like the real hs.fs.dir. Without it nothing changes for the other checks.
+local mockDir = hs.fs.dir
+hs.fs.dir = function(p)
+  if os.getenv("JARVIS_MOCK_LISTDIRS") ~= "1" then return mockDir(p) end
+  local tmp = os.tmpname()
+  os.execute('ls -1a "' .. p .. '" > "' .. tmp .. '" 2>/dev/null')
+  local names, i = {}, 0
+  local f = io.open(tmp, "r")
+  if f then for l in f:lines() do names[#names + 1] = l end; f:close() end
+  os.remove(tmp)
+  if #names == 0 then error("cannot open " .. p) end
+  return function() i = i + 1; return names[i] end, nil
+end
 return M

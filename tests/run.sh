@@ -50,6 +50,17 @@ check "render is idempotent" "HOME='$H1' '$H1/.local/bin/jarvis-kit' render > '$
 sed -i 's/^JARVIS_USER_NAME=.*/JARVIS_USER_NAME="Robin"/' "$H1/.config/jarvis/kit.env"
 HOME=$H1 "$H1/.local/bin/jarvis-kit" render > "$T/render2.log" 2>&1
 check "render picks up a kit.env change (and backs up)" "grep -q \"Robin's personal assistant\" '$H1/.config/jarvis/persona.md' && ls '$H1/.local/share/jarvis-kit/backups/' | grep -q render-"
+# your own lines in a template (persona.md) survive render: the kit's version goes next to it as persona.md.kit-new
+echo '- Call me Captain.' >> "$H1/.config/jarvis/persona.md"
+printf '# my own note\n# JARVIS_TRY="later"\n' >> "$H1/.config/jarvis/kit.env"
+sed -i 's/^JARVIS_USER_NAME=.*/JARVIS_USER_NAME="Kim"/' "$H1/.config/jarvis/kit.env"
+HOME=$H1 "$H1/.local/bin/jarvis-kit" render > "$T/render3.log" 2>&1
+check "render keeps a template you edited and writes the kit's version next to it" "grep -q 'Call me Captain' '$H1/.config/jarvis/persona.md' && grep -q \"Kim's personal assistant\" '$H1/.config/jarvis/persona.md.kit-new' && grep -q 'persona.md has your own edits' '$T/render3.log'"
+check "...while a template you never edited follows kit.env (and its checksum is recorded)" "grep -q Kim '$H1/.config/jarvis/names.md' && grep -qF \"\$(sha256sum '$H1/.config/jarvis/names.md')\" '$H1/.local/share/jarvis-kit/installed.sha256'"
+HOME=$H1 "$H1/.local/bin/jarvis-kit" take persona.md > "$T/take-persona.log" 2>&1
+check "take restores a template (filled from kit.env) and clears the .kit-new" "grep -q \"Kim's personal assistant\" '$H1/.config/jarvis/persona.md' && ! grep -q 'Call me Captain' '$H1/.config/jarvis/persona.md' && [ ! -e '$H1/.config/jarvis/persona.md.kit-new' ] && ! grep -q '@@' '$H1/.config/jarvis/persona.md'"
+HOME=$H1 ./install.sh --modules core --yes --no-systemd --no-plugins --name Sam --voice af_heart > "$T/core-again.log" 2>&1
+check "installing again edits kit.env in place: your comments stay, a changed value is rewritten where it was" "grep -qx '# my own note' '$H1/.config/jarvis/kit.env' && grep -qx '# JARVIS_TRY=\"later\"' '$H1/.config/jarvis/kit.env' && grep -qx 'JARVIS_USER_NAME=\"Sam\"' '$H1/.config/jarvis/kit.env' && [ \"\$(grep -c '^JARVIS_USER_NAME=' '$H1/.config/jarvis/kit.env')\" = 1 ] && [ \"\$(tail -1 '$H1/.config/jarvis/kit.env')\" = '# JARVIS_TRY=\"later\"' ]"
 
 check "doctor ends with a numbered list of plain fixes" "grep -qE '^  1\. .+: .+' '$T/core-doctor.log'"
 HOME=$H1 "$H1/.local/bin/jarvis-kit" doctor --summary > "$T/core-doctor-sum.log" 2>&1

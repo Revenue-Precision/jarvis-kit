@@ -108,7 +108,8 @@ run_command() {
       return
     fi
   fi
-  # Instant shortcuts (~/.config/voice-command/fast.tsv): no Claude round-trip
+  # Instant shortcuts (~/.config/voice-command/fast.tsv): no Claude round-trip. Your own, in
+  # ~/.config/voice-command/fast.d/*.tsv (same three columns), are read first, so they win; updates never touch them.
   local clean="${lc//[^a-z0-9 ]/}"; clean="${clean#hey jarvis }"; clean="${clean#jarvis }"
   while IFS=$'\t' read -r re cmd said; do
     [[ -z "$re" || "$re" == \#* ]] && continue
@@ -121,7 +122,10 @@ run_command() {
       else flock "$HOME/.config/say/.lock" "$HOME/.local/bin/say" "$said" & fi
       return
     fi
-  done < "$HOME/.config/voice-command/fast.tsv"
+  done < <(if [ -d "$HOME/.config/voice-command/fast.d" ]; then
+             for f in "$HOME"/.config/voice-command/fast.d/*.tsv; do [ -f "$f" ] && { cat "$f"; echo; }; done
+           fi
+           cat "$HOME/.config/voice-command/fast.tsv" 2>/dev/null)
   notify "“$text”" 30000
   # Short-term memory: the last few exchanges from the past 3 minutes, so "yes" / "the second one" work.
   local CONVO="$STATE/convo.tsv" now ctx input; now=$(date +%s)

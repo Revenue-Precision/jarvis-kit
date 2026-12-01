@@ -1,16 +1,39 @@
 #!/usr/bin/env bash
 # Focus mode.  "Jarvis, focus for an hour on the pricing page"
-#   jarvis-focus start [minutes=60] ["what you're working on"]
+#   jarvis-focus start [minutes] ["what you're working on"]
 #   jarvis-focus stop            end early (restores everything)
 #   jarvis-focus end             timer fired: ask "done, or another round?"
 #   jarvis-focus status
 # During focus: distracting apps are hidden, lo-fi in the background (only if nothing is already playing), the voice
 # and the task nudges quiet, and macOS's own Focus is switched on if you made the two Shortcuts (docs/MAC.md).
-# Distraction list: ~/.config/jarvis/focus-distractions (app names, one regex per line).
+# Distraction list: ~/.config/jarvis/focus-distractions, one app name per line ("Slack"; any case). A line that starts
+# with re: is a pattern instead (re:^Discord hides Discord and Discord PTB). A line that can't be read is skipped and named.
+# How long, and what plays: jarvis-mac setting set focus.minutes 45 · focus.music "rain sounds" (off: no music);
+# or JARVIS_FOCUS_MINUTES / JARVIS_FOCUS_MUSIC in kit.env. Otherwise 60 minutes of lo-fi.
 set -u
 ST=~/.local/state/jarvis; mkdir -p "$ST"; S=$ST/focus.json; FLAG=$ST/focus
 DIST=~/.config/jarvis/focus-distractions; M=~/.local/bin/jarvis-mac
-[ -f "$DIST" ] || printf '%s\n' '# apps to hide during focus (regex on the app name, one per line)' 'Discord' 'Slack' 'Messages' 'WhatsApp' 'Telegram' 'Mail' > "$DIST"
+[ -f "$DIST" ] || printf '%s\n' '# apps to hide during focus: one app name per line (re: at the start for a pattern, like re:^Discord)' 'Discord' 'Slack' 'Messages' 'WhatsApp' 'Telegram' 'Mail' > "$DIST"
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
+setting() { jq -r --arg k "$1" '.[$k] // empty | tostring' ~/.config/jarvis/mac-settings.json 2>/dev/null; }   # jarvis-mac setting set
+FOCUS_MINUTES=$(setting focus.minutes); FOCUS_MINUTES=${FOCUS_MINUTES:-${JARVIS_FOCUS_MINUTES:-60}}
+FOCUS_MUSIC=$(setting focus.music); FOCUS_MUSIC=${FOCUS_MUSIC:-${JARVIS_FOCUS_MUSIC:-lofi hip hop beats to focus}}
+
+# rules: the distraction list as JSON [{"re": false, "pat": "Slack"}, ...]; a pattern jq can't read goes to $SKIPPED
+SKIPPED=""
+rules() {
+  local line out="[]"
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line//$'\r'/}; line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"   # trimmed
+    case $line in ''|'#'*) continue ;; esac
+    if [[ $line == re:* ]]; then
+      local pat=${line#re:}
+      if [ -z "$pat" ] || ! jq -en --arg r "$pat" '"x" | test($r; "i") | . or true' >/dev/null 2>&1; then SKIPPED="$SKIPPED${SKIPPED:+, }$line"; continue; fi
+      out=$(jq -c --arg p "$pat" '. + [{re: true, pat: $p}]' <<<"$out")
+    else out=$(jq -c --arg p "$line" '. + [{re: false, pat: $p}]' <<<"$out"); fi
+  done < "$DIST"
+  RULES=$out
+}
 
 say_force() { [ -e ~/.config/say/muted ] || JARVIS_FORCE=1 flock ~/.config/say/.lock ~/.local/bin/say "$1"; }
 playing() {   # is Music or Spotify playing? (only asks apps that are open, so it never launches one)
@@ -31,18 +54,20 @@ restore() {
 
 case "${1:-status}" in
 start)
-  mins=${2:-60}; [[ "$mins" =~ ^[0-9]+$ ]] || mins=60; what="${3:-}"
+  [[ "$FOCUS_MINUTES" =~ ^[0-9]+$ ]] && [ "$FOCUS_MINUTES" -gt 0 ] || FOCUS_MINUTES=60
+  mins=${2:-$FOCUS_MINUTES}; [[ "$mins" =~ ^[0-9]+$ ]] || mins=$FOCUS_MINUTES; what="${3:-}"
   [ -f "$S" ] && restore
   dnd=$("$M" dnd status 2>/dev/null || echo off)
   nudges=on; [ -e ~/.config/jarvis/nudge-paused ] && nudges=off
   # hide the distractions, remembering which were in view
-  parked=$("$M" apps --json 2>/dev/null | jq -c --rawfile pat "$DIST" '
-    ($pat | split("\n") | map(select(length>0 and (startswith("#")|not))) | join("|")) as $re
-    | [.[] | select($re != "" and (.name | test($re; "i")) and (.hidden | not)) | {app: .name}]' 2>/dev/null)
+  rules
+  parked=$("$M" apps --json 2>/dev/null | jq -c --argjson rules "$RULES" '
+    [.[] | select((.hidden | not) and (.name as $n | any($rules[]; . as $r | if $r.re then ($n | test($r.pat; "i")) else ($n | ascii_downcase) == ($r.pat | ascii_downcase) end)))
+     | {app: .name}]' 2>/dev/null)
   parked=${parked:-[]}
   jq -r '.[].app' <<<"$parked" | while IFS= read -r a; do "$M" hide "$a" >/dev/null 2>&1; done
   music=none
-  if ! playing; then ~/.local/bin/jarvis-yt bg "lofi hip hop beats to focus" >/dev/null 2>&1 && music=started; fi
+  if [ -n "$FOCUS_MUSIC" ] && [ "$FOCUS_MUSIC" != off ] && ! playing; then ~/.local/bin/jarvis-yt bg "$FOCUS_MUSIC" >/dev/null 2>&1 && music=started; fi
   "$M" dnd on >/dev/null 2>&1
   touch ~/.config/jarvis/nudge-paused
   until=$(( $(date +%s) + mins*60 ))
@@ -56,6 +81,7 @@ start)
   ~/.local/bin/jarvis-log focus "$mins"
   case $n in 0) hid="nothing to hide" ;; 1) hid="1 distraction hidden" ;; *) hid="$n distractions hidden" ;; esac
   echo "Focus on${what:+: $what}. ${mins} minutes, ${hid}, Jarvis quiet."
+  [ -z "$SKIPPED" ] || echo "Skipped a line in focus-distractions I couldn't read: $SKIPPED. A pattern starts with re: (like re:^Discord); a plain line is an app's name."
   ;;
 end)
   [ -f "$S" ] || exit 0

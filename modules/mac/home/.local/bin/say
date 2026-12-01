@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # say "text"  |  echo text | say   — speak. Jarvis's own voice (Kokoro, local) once it's downloaded with
 # jarvis-kit setup-voice; until then the Mac's built-in voice, so Jarvis talks from the first minute.
-# VOICE env or ~/.config/say/voice picks the Kokoro voice; JARVIS_MAC_VOICE in kit.env picks the Mac one (say -v '?').
+# VOICE env or ~/.config/say/voice picks the Kokoro voice. The Mac one: ~/.config/say/mac-voice (jarvis-mac setting set
+# voice Daniel writes it), else JARVIS_MAC_VOICE in kit.env. A Mac voice this Mac doesn't have (say -v '?' lists them)
+# is skipped for the Mac's default voice, with a line in ~/.local/state/jarvis/logs/say.log: never silence.
 # macOS has a say of its own, with options. When one is given (say -v Daniel "...", say -o note.aiff "...",
 # say -r 200 "...", say -f file) it was macOS's say that was meant, and it gets the call untouched (so none of the
 # checks below apply: mute, meetings, focus). One argument on its own is always text, even when it starts with a dash.
@@ -23,5 +25,13 @@ if [ -x "$K/venv/bin/python" ] && [ -s "$K/kokoro-v1.0.onnx" ] && command -v sox
   "$K/venv/bin/python" "$K/speak.py" "$VOICE" "$text" 2>/dev/null \
     | sox -q -t raw -r 24000 -c 1 -e floating-point -b 32 - -d 2>/dev/null
 else
-  printf '%s' "$text" | /usr/bin/say ${JARVIS_MAC_VOICE:+-v "$JARVIS_MAC_VOICE"} -f - 2>/dev/null
+  SYS=${JARVIS_MAC_SAY:-/usr/bin/say}   # (JARVIS_MAC_SAY: a stand-in, for the tests)
+  MV=$(head -1 ~/.config/say/mac-voice 2>/dev/null); MV=${MV:-${JARVIS_MAC_VOICE:-}}
+  # the voice names: what say -v '?' prints before the language code ("Daniel   en_GB  # Hello", "Bad News  en_US  # ...")
+  if [ -n "$MV" ] && ! "$SYS" -v '?' 2>/dev/null | sed -E 's/[[:space:]]+[a-z]{2,3}_[A-Za-z0-9]+[[:space:]]+#.*$//' | grep -qxF "$MV"; then
+    mkdir -p ~/.local/state/jarvis/logs
+    echo "$(date '+%F %T') the Mac voice \"$MV\" isn't on this Mac, so the default voice spoke. Pick another: jarvis-mac setting set voice <name>" >> ~/.local/state/jarvis/logs/say.log
+    MV=""
+  fi
+  printf '%s' "$text" | "$SYS" ${MV:+-v "$MV"} -f - 2>/dev/null
 fi

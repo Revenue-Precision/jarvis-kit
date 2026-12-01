@@ -4,7 +4,9 @@
 #   jarvis-kit doctor [--summary]  check prerequisites, accounts, voice, keys, plugins, units; ends with a numbered list
 #                                  of plain fixes (--summary prints only that list)
 #   jarvis-kit setup-stt           (Mac) download the local speech-to-text model for whisper.cpp
-#   jarvis-kit render [--dry-run]  refill the config templates from ~/.config/jarvis/kit.env (changed files are backed up)
+#   jarvis-kit render [--dry-run] [--force]
+#                                  refill the config templates from ~/.config/jarvis/kit.env. A file you edited stays as
+#                                  it is: the kit's version goes next to it as <file>.kit-new (--force replaces it, backed up)
 #   jarvis-kit uninstall [--dry-run] [--yes] [--no-systemd]
 #                                  stop/disable the units it enabled, disable its shell plugins, remove its include from
 #                                  hyprland.lua, delete the files it installed and put back everything it replaced
@@ -12,7 +14,7 @@
 #   jarvis-kit setup-wake          "Hey Jarvis" wake word: venv with openWakeWord in ~/.local/share/jarvis-wake
 #   jarvis-kit setup-gestures      hand gestures: venv with MediaPipe + model in ~/.local/share/jarvis-gestures
 #   jarvis-kit status              modules, profile and manifest summary
-#   jarvis-kit take <name>         replace your edited copy of a kit file (e.g. jarvis-do) with the kit's own
+#   jarvis-kit take <name>         replace your edited copy of a kit file (e.g. jarvis-do, persona.md) with the kit's own
 #   jarvis-kit update [--check]    pull the latest kit from GitHub and apply it. Files you edited yourself are kept
 #                                  (it tells you which). Runs by itself twice a day (jarvis-kit-update.timer). New versions
 #                                  of the desktop apps you have are rebuilt too: installed straight away if sudo needs no
@@ -37,6 +39,14 @@ for a in "$@"; do case $a in --dry-run|-n) DRY=1 ;; --yes|-y) YES=1 ;; --no-syst
 export DRY
 [ "$HOME" != "$(real_home)" ] && NOSYS=1   # never touch the live session from a test HOME
 mf() { [ -f "$MANIFEST" ] && grep "^$1 " "$MANIFEST" | cut -d' ' -f2- | awk '!seen[$0]++'; }
+# installed.sha256 has a "<sha256>  <path>" line for each file as the kit last wrote it
+SUMS=$KIT_STATE/installed.sha256
+sum_of() { [ -f "$SUMS" ] && awk -v f="$1" 'substr($0, 67) == f { print substr($0, 1, 64); exit }' "$SUMS"; }
+sum_is_kits() { local want; want=$(sum_of "$1"); [ -n "$want" ] && [ "$want" = "$(sha256sum "$1" | cut -d' ' -f1)" ]; }   # not edited since
+sum_set() {   # sum_set FILE: FILE is the kit's version now, so updates and render manage it again
+  [ -f "$SUMS" ] && [ -f "$1" ] || return 0
+  { awk -v f="$1" 'substr($0, 67) != f' "$SUMS"; sha256sum "$1"; } > "$SUMS.tmp" && mv "$SUMS.tmp" "$SUMS"
+}
 
 venv_setup() {   # venv_setup <dir> <pip packages...>
   local d=$1; shift
@@ -152,8 +162,13 @@ doctor)
       chk "Accessibility is allowed (moving windows, pressing buttons, typing)" "jq -e .accessibility <<<'$perms'" "$setup. In System Settings it is Privacy & Security › Accessibility › Hammerspoon"
       chk "Screen Recording is allowed (look at this)" "jq -e .screenRecording <<<'$perms'" "$setup. In System Settings it is Privacy & Security › Screen Recording (newer macOS calls it Screen & System Audio Recording) › Hammerspoon; then quit and reopen Hammerspoon"
       chk "Microphone is allowed (hold to talk)" "jq -e .microphone <<<'$perms'" "$setup. In System Settings it is Privacy & Security › Microphone › Hammerspoon"
-      errs=$("$JM" errors 2>/dev/null)
-      [ -z "$errs" ] || [ "$errs" = "[]" ] || fail "part of Jarvis didn't load in Hammerspoon: $errs" "run: jarvis update. If it is still there, ask Jarvis: \"fix the Hammerspoon error\", or send this line to whoever looks after Jarvis for you"
+      errs=$("$JM" errors --json 2>/dev/null)
+      # a mistake in your own settings (mac.lua, mac.d) is yours to fix; anything else is a part that didn't load
+      mine=$(jq -r '.[]? | select(test("^mac[.]lua|^mac[.]d/|^mac-settings"))' <<<"$errs" 2>/dev/null)
+      other=$(jq -r '.[]? | select(test("^mac[.]lua|^mac[.]d/|^mac-settings") | not)' <<<"$errs" 2>/dev/null)
+      [ -z "$errs" ] || jq -e 'type == "array"' <<<"$errs" >/dev/null 2>&1 || other=$errs
+      [ -z "$mine" ] || fail "your Jarvis settings have a mistake: $(paste -sd';' <<<"$mine" | sed 's/;/; /g')" "fix it in ~/.config/jarvis/mac.lua (Jarvis menu › Settings › Edit Settings), then reload: jarvis-mac reload"
+      [ -z "$other" ] || fail "part of Jarvis didn't load in Hammerspoon: $(paste -sd';' <<<"$other" | sed 's/;/; /g')" "run: jarvis update. If it is still there, ask Jarvis: \"fix the Hammerspoon error\", or send this line to whoever looks after Jarvis for you"
       # the keys as they are set: one that couldn't be set, or that another app also answers
       keys=$("$JM" keys --json 2>/dev/null)
       while IFS=$'\t' read -r label why; do [ -n "$label" ] && note "no key for \"$label\": $why"; done \
@@ -169,6 +184,12 @@ doctor)
   info "Voice"
   if [ -s "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] && [ -x "$HOME/.local/share/kokoro/venv/bin/python" ]; then ok "Jarvis's own voice (Kokoro) is downloaded"
   else note "Jarvis speaks with the Mac's built-in voice. For its own voice: jarvis-kit setup-voice (about 340 MB, once)"; fi
+  # the Mac voice you chose (jarvis-mac setting set voice, or JARVIS_MAC_VOICE in kit.env) must be one this Mac has
+  mv=$(head -1 "$HOME/.config/say/mac-voice" 2>/dev/null); mv=${mv:-${JARVIS_MAC_VOICE:-}}
+  sys_say=${JARVIS_MAC_SAY:-/usr/bin/say}
+  if [ -n "$mv" ] && [ -x "$sys_say" ]; then
+    chk "the Mac voice \"$mv\" is on this Mac" "'$sys_say' -v '?' | sed -E 's/[[:space:]]+[a-z]{2,3}_[A-Za-z0-9]+[[:space:]]+#.*\$//' | grep -qxF '$mv'" "choose one it has: jarvis-mac setting set voice Samantha (say -v '?' lists them). Until then Jarvis uses the default voice"
+  fi
   if [ -e "$HOME/.config/say/muted" ]; then   # the keys as they are set on this Mac, when Hammerspoon could be asked
     mk=$(jq -r '[.bound[]? | select(.name == "mute") | .keys][0] // empty' <<<"${keys:-}" 2>/dev/null)
     sk=$(jq -r '[.bound[]? | select(.name == "stop") | .keys][0] // empty' <<<"${keys:-}" 2>/dev/null)
@@ -280,21 +301,35 @@ doctor)
 
 # ------------------------------------------------------------------------------------------------ render
 render)
+  # Refills the config templates from kit.env. A file you edited is never replaced: the kit's version, with your new
+  # settings, goes next to it as <file>.kit-new (--force replaces it anyway, after a backup). "Edited" means its checksum
+  # isn't the one recorded when the kit last wrote it (~/.local/share/jarvis-kit/installed.sha256).
   [ -f "$KIT_ENV" ] || die "no $KIT_ENV (run install.sh first)"
   [ -f "$MANIFEST" ] || die "no manifest: nothing installed"
+  FORCE=0; for a in "$@"; do [ "$a" = --force ] && FORCE=1; done
   BACKUP_DIR=$KIT_STATE/backups/render-$(date +%Y%m%d-%H%M%S)
   info "Refilling templates from $KIT_ENV"
-  mf template | while read -r dst src; do
+  n_mine=0
+  while read -r dst src; do
     [ -f "$KIT_SRC/$src" ] || { warn "template gone: $src"; continue; }
     tmp=$(mktemp); kitlib render "$KIT_ENV" "$KIT_SRC/$src" "$tmp"
     if [ -f "$dst" ] && cmp -s "$tmp" "$dst"; then rm -f "$tmp"; continue; fi
-    if [ "$DRY" = 1 ]; then say_ "  [dry-run] update $dst"; diff -u "$dst" "$tmp" | sed -n '3,12p' | sed 's/^/      /'; rm -f "$tmp"; continue; fi
-    backup_file "$dst"; mv "$tmp" "$dst"; ok "updated $dst (old copy backed up)"
-  done
+    if [ -f "$dst" ] && [ "$FORCE" != 1 ] && ! sum_is_kits "$dst"; then   # yours: leave it, put the kit's next to it
+      n_mine=$((n_mine+1))
+      if [ "$DRY" = 1 ]; then say_ "  [dry-run] keep your $dst, write $dst.kit-new"; rm -f "$tmp"; continue; fi
+      if [ -f "$dst.kit-new" ] && cmp -s "$tmp" "$dst.kit-new"; then rm -f "$tmp"; else mv "$tmp" "$dst.kit-new"; fi
+      warn "${dst/#$HOME/\~} has your own edits, so it stays as it is. The kit's version with your settings is next to it: ${dst/#$HOME/\~}.kit-new"
+      continue
+    fi
+    if [ "$DRY" = 1 ]; then say_ "  [dry-run] update $dst"; [ -f "$dst" ] && diff -u "$dst" "$tmp" | sed -n '3,12p' | sed 's/^/      /'; rm -f "$tmp"; continue; fi
+    backup_file "$dst"; mkdir -p "$(dirname "$dst")"; mv "$tmp" "$dst"; rm -f "$dst.kit-new"; sum_set "$dst"
+    ok "updated $dst (old copy backed up)"
+  done < <(mf template)
+  [ "$n_mine" -gt 0 ] && say_ "  Compare each .kit-new with your file, copy over what you want, then delete it. To take the kit's version whole: jarvis-kit take <name> (or jarvis-kit render --force; yours are backed up first)."
   # the voice file follows JARVIS_VOICE
   v=$(kitlib env-get "$KIT_ENV" JARVIS_VOICE)
   if [ -n "$v" ] && [ "$(cat "$HOME/.config/say/voice" 2>/dev/null)" != "$v" ]; then
-    run sh -c "printf '%s\n' '$v' > '$HOME/.config/say/voice'"; ok "voice → $v"
+    run sh -c "printf '%s\n' '$v' > '$HOME/.config/say/voice'"; [ "$DRY" = 1 ] || sum_set "$HOME/.config/say/voice"; ok "voice → $v"
   fi ;;
 
 # ------------------------------------------------------------------------------------------------ uninstall
@@ -325,7 +360,7 @@ uninstall)
     if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove Jarvis's hooks from $h"
     elif [ -f "$HOME/.local/share/jarvis/mac/claude-hooks.py" ]; then python3 "$HOME/.local/share/jarvis/mac/claude-hooks.py" remove && ok "removed Jarvis's hooks from $h"; fi
   done
-  mf file | while IFS= read -r f; do [ -e "$f" ] || [ -L "$f" ] && run rm -f "$f"; done
+  mf file | while IFS= read -r f; do { [ -e "$f" ] || [ -L "$f" ]; } && run rm -f "$f"; [ -e "$f.kit-new" ] && run rm -f "$f.kit-new"; done
   ok "removed installed files"
   mf backup | while read -r orig bkp; do
     # these two were edited in place and already put back line by line; restoring the old copy would drop your later changes
@@ -389,17 +424,15 @@ take)
   name=${1:-}; [ -n "$name" ] || die "usage: jarvis-kit take <file name, e.g. jarvis-do>"
   dst=$(mf file | awk -v n="$name" '{ k=$0; sub(/.*\//,"",k); if (k==n) print $0 }' | head -1)
   [ -n "$dst" ] || die "no installed kit file called $name"
-  rel=${dst#"$HOME"/}; src=$(ls "$KIT_SRC"/modules/*/home/"$rel" 2>/dev/null | head -1)
-  if [ "$MAC" = 1 ]; then m=$(ls "$KIT_SRC"/modules/mac/home*/"$rel" 2>/dev/null | head -1); [ -n "$m" ] && src=$m; fi   # the Mac version wins
+  rel=${dst#"$HOME"/}; src=$(ls "$KIT_SRC"/modules/*/home/"$rel" "$KIT_SRC"/modules/*/home/"$rel.tmpl" 2>/dev/null | head -1)
+  if [ "$MAC" = 1 ]; then m=$(ls "$KIT_SRC"/modules/mac/home*/"$rel" "$KIT_SRC"/modules/mac/home*/"$rel.tmpl" 2>/dev/null | head -1); [ -n "$m" ] && src=$m; fi   # the Mac version wins
   [ -n "$src" ] || die "the kit has no source for $rel (run: jarvis-kit update)"
   bk=$KIT_STATE/backups/take-$(date +%Y%m%d-%H%M%S); mkdir -p "$bk"; cp -p "$dst" "$bk/" 2>/dev/null || true
-  cp "$src" "$dst" && chmod --reference="$src" "$dst"
+  if [[ $src == *.tmpl ]]; then kitlib render "$KIT_ENV" "$src" "$dst"   # a template: filled from kit.env, as install does
+  else cp "$src" "$dst" && chmod --reference="$src" "$dst"; fi
+  rm -f "$dst.kit-new"
   [ "$MAC" = 1 ] && [[ $rel == .local/bin/* || $rel == .config/jarvis/*.sh ]] && mac_shebang "$dst"
-  # record the kit's checksum so updates manage this file again
-  if [ -f "$KIT_STATE/installed.sha256" ]; then
-    grep -v "  $dst\$" "$KIT_STATE/installed.sha256" > "$KIT_STATE/installed.sha256.tmp"
-    sha256sum "$dst" >> "$KIT_STATE/installed.sha256.tmp" && mv "$KIT_STATE/installed.sha256.tmp" "$KIT_STATE/installed.sha256"
-  fi
+  sum_set "$dst"   # record the kit's checksum so updates manage this file again
   ok "$name is the kit's version again (yours is in $bk)" ;;
 
 update)
@@ -449,9 +482,13 @@ update)
   { echo "# Jarvis kit updated ($(date '+%-d %b %H:%M'))"; echo; echo "## What changed"; [ "$BEHIND" = 0 ] && echo "- Nothing new on GitHub; this run switched on automatic updates." || g log --format='- %s' "$OLD..HEAD"
     if [ -s "$KEEP" ]; then echo; echo "## Kept your version of these (you'd edited them)"; sed 's|^'"$HOME"'|- ~|' "$KEEP"
       echo; echo "The kit's new version of each is under $KIT_REPO/modules/<module>/home/ if you want to compare or copy it over."; fi
+    if [ "$MAC" = 1 ] && [ -s "$KIT_STATE/kit-new.list" ]; then   # Mac: settings files you edited (install.sh kit_new)
+      echo; echo "## The kit's new version is next to your settings file"; sort -u "$KIT_STATE/kit-new.list" | sed 's|^'"$HOME"'|- ~|; s|$|.kit-new|'
+      echo; echo "Compare each .kit-new with your file, copy over what you want, then delete the .kit-new file."; fi
     if [ -s "$KIT_STATE/apps/last-run.md" ]; then echo; echo "## Desktop apps"; cat "$KIT_STATE/apps/last-run.md"; fi; } > "$REPORT"
   N=$(wc -l < "$KEEP"); rm -f "$KEEP"
-  tell --title "Jarvis updated" --level ok --file "$REPORT" "$BEHIND new kit change(s) applied$([ "$N" -gt 0 ] && echo ", $N file(s) you edited kept as yours")."
+  NN=0; [ "$MAC" = 1 ] && [ -s "$KIT_STATE/kit-new.list" ] && NN=$(sort -u "$KIT_STATE/kit-new.list" | wc -l)
+  tell --title "Jarvis updated" --level ok --file "$REPORT" "$BEHIND new kit change(s) applied$([ "$N" -gt 0 ] && echo ", $N file(s) you edited kept as yours")$([ "$NN" -gt 0 ] && echo "; the kit's version of $NN settings file(s) is next to yours as .kit-new")."
   [ "$QUIET" = 1 ] || cat "$REPORT" ;;
 
 apps)

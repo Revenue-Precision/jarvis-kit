@@ -1,4 +1,5 @@
-# apps to hide during focus (regex on the app name, one per line)
+# Apps to hide during focus: one app name per line, in any case ("Slack").
+# A line that starts with re: is a pattern instead: re:^Discord hides Discord and Discord PTB.
 Discord
 Slack
 Messages

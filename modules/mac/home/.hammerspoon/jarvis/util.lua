@@ -239,24 +239,159 @@ U.defaults = {
   ghostCursor = true,               -- show where Jarvis clicks or presses
   autoLaunch = true,                -- start Hammerspoon (and so Jarvis) when you log in
   welcome = true,                   -- show the set-up window the first time, and when macOS hasn't allowed something Jarvis needs
+  commands = {},                    -- your own keys: { { key = "k", run = "open -a Slack", label = "Slack" }, ... }
 }
-local function merge(base, over)
-  for k, v in pairs(over) do
-    if type(v) == "table" and type(base[k]) == "table" and #v == 0 then merge(base[k], v) else base[k] = v end
+
+-- getPath(t, "hud.chips") → t.hud.chips;  setPath(t, "hud.chips", false) sets it, making the tables on the way
+function U.getPath(t, path)
+  for part in tostring(path):gmatch("[^.]+") do
+    if type(t) ~= "table" then return nil end
+    t = t[part]
   end
-  return base
+  return t
 end
+function U.setPath(t, path, v)
+  local parts = {}
+  for part in tostring(path):gmatch("[^.]+") do parts[#parts + 1] = part end
+  for i = 1, #parts - 1 do
+    if type(t[parts[i]]) ~= "table" then t[parts[i]] = {} end
+    t = t[parts[i]]
+  end
+  t[parts[#parts]] = v
+end
+
 local function copy(t)
   if type(t) ~= "table" then return t end
   local o = {}; for k, v in pairs(t) do o[k] = copy(v) end; return o
 end
+U.copy = copy
+-- merge(base, over): over laid on base. A key under keys is replaced whole: { mute = { key = "u" } } means ⌃⌥U, not
+-- the default's ⌃⌥⇧U with another letter. A list (mod, commands) is replaced whole too.
+local function merge(base, over, path)
+  for k, v in pairs(over) do
+    if path ~= "keys" and type(v) == "table" and type(base[k]) == "table" and #v == 0 and #base[k] == 0 then
+      merge(base[k], v, (path and (path .. ".") or "") .. tostring(k))
+    else base[k] = copy(v) end
+  end
+  return base
+end
+
+-- ------------------------------------------------------------------------------------------------ checking mac.lua
+-- A name Jarvis doesn't know, or a value of the wrong kind, would otherwise be ignored without a word (or break the
+-- island later). Each one is listed with the other load errors (Jarvis menu, jarvis-mac errors, jarvis doctor) and
+-- left out, so Jarvis carries on with its own value for it.
+local function distance(a, b)   -- how many letters apart two names are (for "did you mean")
+  local prev, prev2 = {}, {}
+  for j = 0, #b do prev[j] = j end
+  for i = 1, #a do
+    local cur = { [0] = i }
+    for j = 1, #b do
+      cur[j] = math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + ((a:sub(i, i) == b:sub(j, j)) and 0 or 1))
+      if i > 1 and j > 1 and a:sub(i, i) == b:sub(j - 1, j - 1) and a:sub(i - 1, i - 1) == b:sub(j, j) then   -- two letters swapped
+        cur[j] = math.min(cur[j], (prev2[j - 2] or 0) + 1)
+      end
+    end
+    prev2, prev = prev, cur
+  end
+  return prev[#b]
+end
+local function near(name, known)
+  local best, bestD = nil, 3
+  for k in pairs(known) do
+    local d = distance(tostring(name):lower(), tostring(k):lower())
+    if d < bestD or (d == bestD and best and tostring(k) < tostring(best)) then best, bestD = k, d end
+  end
+  return best
+end
+local function isList(v) return type(v) == "table" and (#v > 0 or next(v) == nil) end
+local function keySpec(v)   -- what a Jarvis key may be: "x", a key code, false, or { key = ..., shift = ..., mods = {...} }
+  local t = type(v)
+  if t == "string" or t == "number" or v == false then return true end
+  return t == "table" and (type(v.key) == "string" or type(v.key) == "number") and (v.mods == nil or isList(v.mods))
+end
+local SHAPE = {   -- the kind of value each setting holds (the default's own type when it isn't listed here)
+  mod = function(v) return isList(v) end,
+  holdKey = function(v) return v == false or type(v) == "string" end,
+  timeline = function(v) return v == "auto" or type(v) == "boolean" end,
+  commands = function(v)
+    if not isList(v) then return false end
+    for _, c in ipairs(v) do if type(c) ~= "table" then return false end end
+    return true   -- each one is checked where it is bound (keys.lua), and one that can't be set is listed with why
+  end,
+}
+local WANT = { mod = 'a list of modifiers, like { "ctrl", "alt" }', holdKey = '"rightalt", "rightcmd", "rightctrl", "fn" or false',
+  timeline = '"auto", true or false', commands = 'a list like { { key = "k", run = "open -a Slack", label = "Slack" } }',
+  boolean = "true or false", number = "a number", string = "some text in quotes", table = "a table { ... }" }
+
+-- clean(user, source): the settings in `user` that Jarvis can use; each mistake goes into J.errors as "<source>: ..."
+function U.cleanConfig(user, source)
+  local out = {}
+  local function complain(msg) table.insert(J.errors, source .. ": " .. msg) end
+  for k, v in pairs(user) do
+    local d = U.defaults[k]
+    if d == nil then
+      local guess = near(k, U.defaults)
+      complain("'" .. tostring(k) .. "' isn't a setting Jarvis knows" .. (guess and (" (did you mean " .. guess .. "?)") or "") .. ". Jarvis left it out.")
+    elseif SHAPE[k] then
+      if SHAPE[k](v) then out[k] = v else complain(k .. " should be " .. WANT[k] .. ". Jarvis uses its own value for now.") end
+    elseif k == "keys" then
+      if type(v) ~= "table" then complain("keys should be a table { talk = \"v\", ... }. Jarvis uses its own keys for now.")
+      else
+        out.keys = {}
+        for name, spec in pairs(v) do
+          if d[name] == nil then
+            local guess = near(name, d)
+            complain("keys." .. tostring(name) .. " isn't one of Jarvis's keys" .. (guess and (" (did you mean " .. guess .. "?)") or "")
+              .. ". For a key of your own, use commands = { ... }.")
+          elseif not keySpec(spec) then complain("keys." .. tostring(name) .. ' should be "x", false or { key = "x" }. Jarvis uses its own key for now.')
+          else out.keys[name] = spec end
+        end
+      end
+    elseif type(d) == "table" then   -- hud, tray: a few named switches
+      if type(v) ~= "table" then complain(k .. " should be " .. WANT.table .. ". Jarvis uses its own value for now.")
+      else
+        out[k] = {}
+        for name, x in pairs(v) do
+          if d[name] == nil then complain(k .. "." .. tostring(name) .. " isn't a setting Jarvis knows. Jarvis left it out.")
+          elseif type(x) ~= type(d[name]) then complain(k .. "." .. tostring(name) .. " should be " .. WANT[type(d[name])] .. ". Jarvis uses its own value for now.")
+          else out[k][name] = x end
+        end
+      end
+    elseif type(v) ~= type(d) then complain(k .. " should be " .. WANT[type(d)] .. ". Jarvis uses its own value for now.")
+    else out[k] = v end
+  end
+  return out
+end
+
+-- Settings: the defaults above; then what was chosen without an editor (jarvis-mac setting set, the Jarvis menu), kept in
+-- ~/.config/jarvis/mac-settings.json as { "hud.chips": false, ... }; then ~/.config/jarvis/mac.lua, your own file,
+-- which wins. U.user and U.saved keep what each one said, so `jarvis-mac setting list` can tell where a value comes from.
+U.settingsFile = function() return J.config .. "mac-settings.json" end
 function U.loadConfig()
   local cfg = copy(U.defaults)
+  U.saved, U.user = {}, {}
+  local saved = U.readJSON(U.settingsFile())
+  if type(saved) == "table" then
+    for name, v in pairs(saved) do
+      local top = tostring(name):match("^[^.]+")
+      -- names that aren't in mac.lua (voice, focus.*, saver) belong to settings.lua and are kept, not applied here
+      if U.getPath(U.defaults, name) ~= nil or top == "keys" then
+        local wrapped = v
+        if name ~= top then wrapped = {}; U.setPath(wrapped, name:sub(#top + 2), v) end
+        local one = U.cleanConfig({ [top] = wrapped }, "mac-settings.json")
+        local ok = U.getPath(one, name)
+        if ok ~= nil then U.setPath(cfg, name, copy(ok)); U.saved[name] = ok end
+      else U.saved[name] = v end
+    end
+  elseif U.exists(U.settingsFile()) and U.trim(U.read(U.settingsFile()) or "") ~= "" then
+    table.insert(J.errors, "mac-settings.json couldn't be read, so the settings in it are left out. jarvis-mac setting reset all starts it again.")
+  end
   local path = J.config .. "mac.lua"
   if U.exists(path) then
     local ok, user = pcall(dofile, path)
-    if ok and type(user) == "table" then merge(cfg, user)
-    elseif not ok then table.insert(J.errors, "mac.lua: " .. tostring(user)) end
+    if ok and type(user) == "table" then U.user = U.cleanConfig(user, "mac.lua"); merge(cfg, U.user)
+    elseif not ok then table.insert(J.errors, "mac.lua: " .. tostring(user))
+    else table.insert(J.errors, "mac.lua should end with return { ... }. Jarvis uses its own settings for now.") end
   end
   return cfg
 end

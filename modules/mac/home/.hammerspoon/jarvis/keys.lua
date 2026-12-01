@@ -49,21 +49,57 @@ function K.write(mods, key)
 end
 
 -- "v" → Jarvis modifier + v;  { shift = true, key = "m" } → modifier + shift + m;  { mods = {...}, key = "x" } → exactly that
+-- → mods (normalised), key; or nil, key, why (a modifier Hammerspoon doesn't know, or a key with no modifier)
+local CHANGE = "Choose another key: Jarvis menu › Settings › Edit Settings."
+
+-- normMods({ "ctrl", "opt" }) → { "ctrl", "alt" }: Hammerspoon's own names, in the order ⌃⌥⇧⌘, each once. Hammerspoon
+-- quietly drops a name it doesn't know (so { "ctrl", "opt" } would be ⌃ alone, and { "hyper" } no modifier at all):
+-- here an unknown name is a reason instead, and the key isn't set.
+local function normMods(list)
+  if type(list) ~= "table" then return nil, 'The modifiers should be a list, like { "ctrl", "alt" }.' end
+  local set = {}
+  for _, m in ipairs(list) do
+    local name = MODS[tostring(m):lower()]
+    if not name then return nil, '"' .. tostring(m) .. '" isn\'t a modifier: use ctrl, alt, shift or cmd.' end
+    set[name] = true
+  end
+  local out = {}
+  for _, m in ipairs(SHOWN) do if set[m] then out[#out + 1] = m end end
+  return out
+end
+K.normMods = normMods
+
+-- A letter, digit or sign with no modifier would be taken from your typing in every app (typing "v" would start the
+-- microphone). Only f1 to f20 may stand alone.
+local function bareOK(mods, key)
+  if #mods > 0 then return true end
+  local name = type(key) == "number" and hs.keycodes.map[key] or key
+  local n = tostring(name or ""):lower():match("^f(%d%d?)$")
+  return n ~= nil and tonumber(n) >= 1 and tonumber(n) <= 20
+end
+local function bareWhy(key)
+  return '"' .. tostring(key) .. '" on its own would be taken from your typing in every app. Give it a modifier (ctrl, alt, shift or cmd), or use f1 to f20. ' .. CHANGE
+end
+
 local function resolve(spec)
   if not spec then return nil end
-  local mods, key = {}, nil
-  if type(spec) == "string" then
-    for _, m in ipairs(J.cfg.mod) do mods[#mods + 1] = m end; key = spec
+  local raw, key = {}, nil
+  if type(spec) == "string" or type(spec) == "number" then
+    for _, m in ipairs(J.cfg.mod or {}) do raw[#raw + 1] = m end; key = spec
   elseif type(spec) == "table" then
-    if spec.mods then mods = spec.mods else
-      for _, m in ipairs(J.cfg.mod) do mods[#mods + 1] = m end
-      if spec.shift then mods[#mods + 1] = "shift" end
+    if spec.mods then raw = spec.mods else
+      for _, m in ipairs(J.cfg.mod or {}) do raw[#raw + 1] = m end
+      if spec.shift then raw[#raw + 1] = "shift" end
     end
     key = spec.key
   end
   if not key then return nil end
+  local mods, why = normMods(raw)
+  if not mods then return nil, key, why .. " " .. CHANGE end
+  if not bareOK(mods, key) then return nil, key, bareWhy(key) end
   return mods, key
 end
+K.resolve = resolve
 
 -- ------------------------------------------------------------------------------------------------ who else has the key
 -- Hammerspoon's own name for a combination (what hs.hotkey.getHotkeys() lists), built the way Hammerspoon builds it:
@@ -104,7 +140,6 @@ end
 -- set(entry, mods, key, pressed, released): make the key Jarvis's, or say why not.
 -- Your own Hammerspoon keys come first (Jarvis would take them over without a word). Whether macOS lets the key go is
 -- asked with hs.hotkey.assignable, which tries it; the list of system shortcuts alone is not a reliable guide.
-local CHANGE = "Choose another key: Jarvis menu › Settings › Edit Settings."
 local function set(entry, mods, key, pressed, released)
   if type(key) ~= "number" and hs.keycodes.map[tostring(key):lower()] == nil then
     entry.why = '"' .. tostring(key) .. '" isn\'t a key name Jarvis knows. Use a letter, a digit, space, return or f1 to f12. ' .. CHANGE
@@ -118,6 +153,7 @@ local function set(entry, mods, key, pressed, released)
       local ok, hk = pcall(hs.hotkey.bind, mods, key, pressed, released)
       if ok and hk then
         entry.hotkey = hk
+        entry.combo = hsName(mods, key)     -- "⌃⌥V" the way Hammerspoon names it: how two settings are found to clash
         entry.shared = tiler(mods, key)     -- "Rectangle": both would answer the key
         K.bound[#K.bound + 1] = entry
         return true
@@ -129,16 +165,22 @@ local function set(entry, mods, key, pressed, released)
   return false
 end
 
-local function bind(name, pressed, released)
-  local mods, key = resolve(J.cfg.keys[name])
+-- bindSpec(name, label, spec, pressed, released): a key as the settings write it ("v", { shift = true, key = "m" }, ...)
+local function bindSpec(name, label, spec, pressed, released)
+  local mods, key, why = resolve(spec)
   if not key then return end
   local shown = key
   if type(key) == "number" then   -- a key code: show the key it is on this keyboard
     local known = hs.keycodes.map[key]
     shown = type(known) == "string" and known or ("key " .. key)
   end
-  local signs, text, spoken = K.write(mods, shown)
-  set({ name = name, keys = text, spoken = spoken, signs = signs, label = LABELS[name] or name }, mods, key, pressed, released)
+  local signs, text, spoken = K.write(mods or (type(spec) == "table" and spec.mods) or J.cfg.mod, shown)
+  local entry = { name = name, keys = text, spoken = spoken, signs = signs, label = label }
+  if why then entry.why = why; K.skipped[#K.skipped + 1] = entry; return false end
+  return set(entry, mods, key, pressed, released), entry
+end
+local function bind(name, pressed, released)
+  return bindSpec(name, LABELS[name] or name, J.cfg.keys[name], pressed, released)
 end
 
 -- ------------------------------------------------------------------------------------------------ what's set
@@ -300,13 +342,68 @@ function K.start()
   bind("tray", function() if J.tray then J.tray.toggle() end end)
   bind("chat", function() U.run("jarvis") end)
   if J.cfg.holdKey then holdKey(J.cfg.holdKey) end
-  if J.cfg.windows then
+  if J.cfg.windows then   -- the Jarvis modifier + an arrow, checked like every other key
     for _, pair in ipairs({ { "left", "left" }, { "right", "right" }, { "up", "max" }, { "down", "center" } }) do
       local key, where = pair[1], pair[2]
-      local signs, text, spoken = K.write(J.cfg.mod, key)
-      set({ name = "window-" .. where, keys = text, spoken = spoken, signs = signs, label = SNAP_LABEL[where] }, J.cfg.mod, key, snap(where))
+      bindSpec("window-" .. where, SNAP_LABEL[where], key, snap(where))
     end
   end
+  -- Your own keys (commands = { { key = "k", run = "open -a Slack", label = "Slack" } } in mac.lua). A key is written as
+  -- the others are: key alone = the Jarvis modifier + it; shift = true adds Shift; mods = { ... } sets them exactly.
+  -- The command runs as you, with /bin/sh, like a line in Terminal; its output goes nowhere.
+  for i, c in ipairs(J.cfg.commands or {}) do
+    local name, label = "command-" .. i, U.trim(type(c.label) == "string" and c.label or (type(c.run) == "string" and c.run or ""))
+    if label == "" then label = "Your command " .. i end
+    if type(c.run) ~= "string" or U.trim(c.run) == "" or c.key == nil then
+      local signs, text, spoken = K.write(c.mods or J.cfg.mod, c.key or "?")
+      K.skipped[#K.skipped + 1] = { name = name, keys = text, spoken = spoken, signs = signs, label = label,
+        why = 'Each of your commands needs a key and something to run, like { key = "k", run = "open -a Slack" }. Jarvis menu › Settings › Edit Settings.' }
+    else
+      local run = c.run
+      local ok, entry = bindSpec(name, label, c, function() U.run("/bin/sh", { "-c", run }) end)
+      if ok and entry then entry.run = run end
+    end
+  end
+end
+
+-- stop(): let go of every Jarvis key (and the hold key), so start() can set them again with new settings
+function K.stop()
+  for _, b in ipairs(K.bound) do if b.hotkey then pcall(function() b.hotkey:delete() end) end end
+  if K.holdTap then pcall(function() K.holdTap:stop() end) end
+  if K.holdArm then K.holdArm:stop() end
+  K.bound, K.skipped, K.holdTap, K.holdName, K.holdArm, K.holdActive = {}, {}, nil, nil, nil, false
+end
+-- combo(spec) → Hammerspoon's name for the key a setting would give ("⌃⌥J"), or nil and why it can't be a key
+function K.combo(spec)
+  local mods, key, why = resolve(spec)
+  if not mods then return nil, why end
+  return hsName(mods, key)
+end
+-- restart(): the keys again, as the settings are now (jarvis-mac setting set keys.talk f5 uses it: no reload needed)
+function K.restart() K.stop(); K.start(); return K.describe() end
+
+-- parse("cmd+shift+space" | "f5" | "v" | "off") → a key as the settings write it, or nil and why. A letter on its own
+-- means the Jarvis modifier + that letter, as in mac.lua; f1 to f20 on their own are just that key; "off" means no key.
+function K.parse(text)
+  text = U.trim(text):lower()
+  if text == "" then return nil, "Say which key, like f5, v (the Jarvis modifier + V) or cmd+shift+space." end
+  if text == "off" or text == "none" or text == "false" then return false end
+  local parts = {}
+  for p in (text .. "+"):gmatch("(.-)%+") do parts[#parts + 1] = U.trim(p) end
+  if text:sub(-1) == "+" then parts[#parts] = nil; parts[#parts] = "+" end   -- "ctrl++" is ctrl and the + key
+  local key = table.remove(parts)
+  if not key or key == "" then return nil, "Say which key, like f5 or cmd+shift+space." end
+  if hs.keycodes.map[key] == nil then return nil, '"' .. key .. '" isn\'t a key name Jarvis knows. Use a letter, a digit, space, return or f1 to f20.' end
+  local spec = key
+  if #parts == 0 and key:match("^f%d%d?$") then spec = { mods = U.list({}), key = key } end   -- f5 is F5 alone, as people mean it
+  if #parts > 0 then
+    local mods, why = normMods(parts)
+    if not mods then return nil, why end
+    spec = { mods = mods, key = key }
+  end
+  local mods, _, why = resolve(spec)
+  if not mods then return nil, (why:gsub(" " .. CHANGE:gsub("%p", "%%%0") .. "$", "")) end
+  return spec
 end
 
 return K
