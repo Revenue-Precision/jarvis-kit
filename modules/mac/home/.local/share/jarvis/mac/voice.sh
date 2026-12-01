@@ -8,6 +8,8 @@
 
 # Started from Hammerspoon, a script's stdin is an open pipe; `claude -p` would wait on it forever. Nothing here reads stdin.
 exec < /dev/null
+# jarvis-mac keeps each caller's numbered listings apart (jarvis-mac ui / press <number>): this is the voice
+export JARVIS_CALLER=voice
 
 # On a Mac the island shows each step of a command: listening, your words, the answer. A notification for every step
 # would slide in four times a command and pile up in Notification Centre. So a step goes to the island, and becomes a

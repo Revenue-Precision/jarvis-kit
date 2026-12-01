@@ -22,28 +22,54 @@ local function winInfo(w)
   }
 end
 
--- findWindow("123" | "Safari" | "part of a title") → a window, front-most match first
-function A.findWindow(target)
+-- findWindow(target, strict) → a window, or nil
+--   nothing / "front"   the window in front
+--   "123"               the window with that id (jarvis-mac windows lists them)
+--   "Safari"            the running app with that name or bundle id (or the one app whose name contains it): its own
+--                       window, never another app's. An app that is running with no window gives nil.
+--   "title:Quarterly"   a window whose title contains "Quarterly", in any app
+--   anything else       when no running app has that name: a window whose title contains it, unless strict.
+-- strict is for what changes something (press, set, close): a name is only ever an app there, so "press Send in Mail"
+-- can't press Send in a browser tab called "Inbox - Gmail" while Mail is closed.
+function A.findWindow(target, strict)
   if target == nil or target == "" or target == "front" then return hs.window.focusedWindow() end
-  local id = tonumber(target)
-  if id then
-    local w = hs.window.get(id); if w then return w end
+  local s = tostring(target)
+  if s:match("^%d+$") then return hs.window.get(tonumber(s)) end
+  local byTitle = s:match("^[Tt]itle:%s*(.-)%s*$")
+  if not byTitle then
+    local app = A.findApp(s)
+    if app then
+      local w = app:focusedWindow() or app:mainWindow()
+      if w then return w end
+      for _, x in ipairs(app:allWindows() or {}) do if x:isStandard() then return x end end
+      return (app:allWindows() or {})[1]
+    end
+    if strict then return nil end
+    byTitle = s
   end
-  local t = tostring(target):lower()
-  local wins = hs.window.orderedWindows()
-  for _, w in ipairs(wins) do
-    local app = w:application()
-    if app and (app:name() or ""):lower() == t then return w end
-  end
-  for _, w in ipairs(wins) do
-    local app = w:application()
-    if (w:title() or ""):lower():find(t, 1, true) or (app and (app:name() or ""):lower():find(t, 1, true)) then return w end
-  end
+  local t = byTitle:lower()
+  if t == "" then return nil end
+  for _, w in ipairs(hs.window.orderedWindows()) do if (w:title() or ""):lower():find(t, 1, true) then return w end end
   for _, w in ipairs(hs.window.allWindows()) do   -- minimised and hidden windows too (this Space only: macOS shows no others)
-    local app = w:application()
-    if (w:title() or ""):lower():find(t, 1, true) or (app and (app:name() or ""):lower():find(t, 1, true)) then return w end
+    if (w:title() or ""):lower():find(t, 1, true) then return w end
   end
   return nil
+end
+
+-- needWindow(target, strict): the same, or a plain reason why not
+function A.needWindow(target, strict)
+  local w = A.findWindow(target, strict)
+  if w then return w end
+  if target == nil or target == "" or target == "front" then fail("no window is in front") end
+  local s = tostring(target)
+  if not s:match("^[Tt]itle:") and not s:match("^%d+$") then
+    local app = A.findApp(s)
+    if app then fail("'" .. (app:name() or s) .. "' is open but has no window") end
+    if strict then
+      fail("'" .. s .. "' isn't open (jarvis-mac apps lists what is). To pick a window by its title instead, write title:" .. s)
+    end
+  end
+  fail("no window matches '" .. s .. "' (jarvis-mac windows lists them)")
 end
 
 -- findApp("Safari" | "com.apple.Safari" | part of a name) → a running app. The exact name (or bundle id) wins; failing
@@ -122,7 +148,7 @@ local units = {
 }
 -- tile <where> [window]: left right top bottom max center left-third ... (halves and thirds of the window's screen)
 function V.tile(where, target)
-  local w = A.findWindow(target); if not w then fail("no such window") end
+  local w = A.needWindow(target)
   where = (where or "max"):lower()
   if where == "center" or where == "centre" then w:centerOnScreen(nil, true, 0); return winInfo(w) end
   local u = units[where]; if not u then fail("tile: left, right, top, bottom, max, center, left-third, middle-third, right-third, top-left, ...") end
@@ -132,31 +158,31 @@ function V.tile(where, target)
 end
 
 function V.move(x, y, target)
-  local w = A.findWindow(target); if not w then fail("no such window") end
+  local w = A.needWindow(target)
   w:setTopLeft({ x = tonumber(x) or 0, y = tonumber(y) or 0 }); return winInfo(w)
 end
 
 function V.resize(wd, ht, target)
-  local w = A.findWindow(target); if not w then fail("no such window") end
+  local w = A.needWindow(target)
   w:setSize({ w = tonumber(wd) or 800, h = tonumber(ht) or 600 }); return winInfo(w)
 end
 
 function V.fullscreen(mode, target)
-  local w = A.findWindow(target); if not w then fail("no such window") end
+  local w = A.needWindow(target)
   if mode == "on" then w:setFullScreen(true) elseif mode == "off" then w:setFullScreen(false) else w:toggleFullScreen() end
   return "ok"
 end
 
-function V.minimize(target) local w = A.findWindow(target); if not w then fail("no such window") end; w:minimize(); return "ok" end
+function V.minimize(target) local w = A.needWindow(target); w:minimize(); return "ok" end
 function V.close(target)
-  local w = A.findWindow(target); if not w then fail("no such window") end
+  local w = A.needWindow(target, true)   -- strict: closing is not something to do to a look-alike
   if w:close() == false then fail("that window has no close button") end
   return "ok"
 end
 
 -- screen next|prev [window]: move a window to the other display
 function V.screen(dir, target)
-  local w = A.findWindow(target); if not w then fail("no such window") end
+  local w = A.needWindow(target)
   local s = w:screen()
   w:moveToScreen((dir == "prev" or dir == "previous") and s:previous() or s:next(), false, true, 0)
   return winInfo(w)
@@ -282,21 +308,26 @@ function V.screenshot(file, what, target)
       fail("macOS hasn't allowed Screen Recording for Hammerspoon yet, so Jarvis can't see the screen. Jarvis menu › Set Up Jarvis… has the button; then quit and reopen Hammerspoon if macOS asks.")
     end
   end
-  local img, title = nil, ""
-  if what ~= "screen" then
-    local w = A.findWindow(target)
+  local img, title, whole = nil, "", false
+  if what ~= "screen" and target and target ~= "" then
+    -- a named window: that window or nothing (a picture of whatever else is in front would be the wrong picture)
+    local w = A.needWindow(target)
+    img = w:snapshot(); title = w:title() or ""
+    if not img then fail("'" .. title .. "' can't be photographed: it is minimised or on another Space") end
+  elseif what ~= "screen" then
+    local w = hs.window.focusedWindow()
     if w then img = w:snapshot(); title = w:title() or "" end
   end
-  if not img then
+  if not img then   -- the whole screen: asked for, or nothing in front to photograph
     local w = hs.window.focusedWindow()
-    img = (w and w:screen() or hs.screen.mainScreen()):snapshot()
+    img = (w and w:screen() or hs.screen.mainScreen()):snapshot(); whole = true
   end
   if not img then fail("couldn't capture the screen") end
   -- true: one pixel in the file per pixel captured (without it a Retina picture is saved at twice the size each way);
   -- the kind of file follows its name
   local kind = SHOT_TYPES[(tostring(file):match("%.(%w+)$") or "png"):lower()] or "PNG"
   if not img:saveToFile(file, true, kind) then fail("couldn't write " .. file) end
-  return { file = file, title = title }
+  return { file = file, title = title, screen = whole }
 end
 
 function V.clipboard(what, ...)
@@ -444,6 +475,17 @@ function V.help()
 end
 
 -- ------------------------------------------------------------------------------------------------ dispatcher
+-- add(name, fn, help): a verb from another part of Jarvis, or from your own Lua in ~/.config/jarvis/mac.d/*.lua.
+-- fn gets the arguments as strings and returns a value (shown as JSON) or raises error({ jarvis = "why" }, 0).
+-- A verb Jarvis already has can't be replaced this way.
+A.verbs, A.helps = V, {}
+function A.add(name, fn, help)
+  if type(name) ~= "string" or not name:match("^[%a][%w%-]*$") or type(fn) ~= "function" then error("add(name, fn): a plain name and a function") end
+  if V[name] and not A.helps[name] then error("'" .. name .. "' is one of Jarvis's own verbs") end
+  V[name] = fn; A.helps[name] = help or ""
+  return true
+end
+
 function A.call(verb, args)
   local fn = V[verb]
   if not fn then return { ok = false, error = "unknown verb '" .. tostring(verb) .. "' (try: jarvis-mac help)" } end
@@ -457,10 +499,15 @@ function A.call(verb, args)
 end
 
 -- cli(base64 of {"verb":..., "args":[...]}) → a JSON string. This is the one function the `hs` tool calls.
+-- caller: who is asking (JARVIS_CALLER: "voice", "job:<id>", "agent:<name>"; the person otherwise), so that what one of
+-- them listed (jarvis-mac ui) is not what another one presses by number.
 function A.cli(b64)
   local ok, req = pcall(function() return hs.json.decode(hs.base64.decode(b64)) end)
   if not ok or type(req) ~= "table" then return U.json({ ok = false, error = "bad request" }) end
-  return U.json(A.call(req.verb, req.args))
+  A.caller = (type(req.caller) == "string" and req.caller ~= "") and req.caller or "person"
+  local res = A.call(req.verb, req.args)
+  A.caller = nil
+  return U.json(res)
 end
 
 return A

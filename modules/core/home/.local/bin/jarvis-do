@@ -116,6 +116,7 @@ DIRS=(); for d in "${ADD[@]}"; do DIRS+=(--add-dir "$d"); done
 
 (
   ok=1
+  export JARVIS_CALLER="job:$ID"   # on a Mac, jarvis-mac keeps this job's numbered listings apart from everyone else's
   if [[ -n "$BRANCH" ]]; then   # one job per checkout at a time (agents and fixers use it too)
     if ! { co_lock "$REPO" 14400 && co_save "$REPO" "jarvis-do-$ID" && git -C "$REPO" switch -q -c "$BRANCH" HEAD; } 2>>"$J/log.txt"; then
       ok=0; co_restore 2>>"$J/log.txt"

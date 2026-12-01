@@ -161,7 +161,11 @@ local function app(name, bundle, pid)
   local a = { _name = name, _hidden = false }
   a.name = function() return name end; a.bundleID = function() return bundle end; a.pid = function() return pid end
   a.kind = function() return 1 end; a.isHidden = function(self) return self._hidden end; a.isFrontmost = function() return name == "Safari" end
-  a.allWindows = function() return {} end; a.kill = function() rec("kill", name) end
+  -- its windows, from the fake desktop (like hs.application:allWindows / focusedWindow / mainWindow)
+  a.allWindows = function() local out = {}; for _, w in ipairs(M.wins or {}) do if w:application() == a then out[#out + 1] = w end end; return out end
+  a.focusedWindow = function() for _, w in ipairs(M.wins or {}) do if w:application() == a then return w end end end
+  a.mainWindow = a.focusedWindow
+  a.kill = function() rec("kill", name) end
   a.hide = function(self) self._hidden = true; rec("hide", name) end; a.unhide = function(self) self._hidden = false; rec("unhide", name) end
   a.selectMenuItem = function(self, path) rec("menu", name, type(path) == "table" and table.concat(path, ">") or path); return type(path) ~= "table" or path[1] ~= "Nope" end
   return a
@@ -192,6 +196,7 @@ hs.window = { focusedWindow = function() return M.focused end, orderedWindows = 
 -- name is enough, then window titles, and then what comes back is a window, not an app.
 M.running = { SAFARI, NOTES }
 M.app = app
+M.win = win
 local function loose(n)
   n = tostring(n):lower()
   for _, a in ipairs(M.running) do if a.name():lower():find(n, 1, true) then return a end end
@@ -275,6 +280,7 @@ local function el(role, attrs, kids, actions)
     return all
   end
   e.pid = function(self) return self.ownerPid or 501 end
+  e.isValid = function(self) return not self.gone end   -- a test sets gone when the window has changed under it
   return e
 end
 M.ax = {

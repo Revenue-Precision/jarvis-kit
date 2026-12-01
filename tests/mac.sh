@@ -242,7 +242,10 @@ check "a unit that isn't installed is an error" "! SC enable --now jarvis-crashf
 
 # ---------------------------------------------------------------- 5. sessions, Needs you, approvals
 echo "5. Claude Code sessions, Needs you, approvals"
-hook() { jq -cn --arg e "$1" --arg s "${3:-sess-1}" --argjson x "${2:-{\}}" '{session_id:$s, hook_event_name:$e, cwd:"/tmp/acme-site", transcript_path:"/nonexistent.jsonl"} + $x' | M "$B/jarvis-session-hook"; }
+# a stand-in for the interactive claude process the hook belongs to (Claude Code tells its hooks its pid in CLAUDE_PID)
+( sleep 3000 >/dev/null 2>&1 & echo $! > "$T/claude-standin.pid" )   # not a job of this shell: a bare `wait` below must not wait for it
+CLP=$(cat "$T/claude-standin.pid"); trap 'kill $CLP 2>/dev/null; [ -n "${JARVIS_TEST_KEEP:-}" ] && echo "kept: $T" || rm -rf "${T:?}"' EXIT
+hook() { jq -cn --arg e "$1" --arg s "${3:-sess-1}" --argjson x "${2:-{\}}" '{session_id:$s, hook_event_name:$e, cwd:"/tmp/acme-site", transcript_path:"/nonexistent.jsonl"} + $x' | M env CLAUDE_PID="$CLP" "$B/jarvis-session-hook"; }
 hook SessionStart '{"session_title":"Billing agent"}'; hook UserPromptSubmit '{"prompt":"fix the invoice total"}'
 check "a session shows as working after a prompt" "[ \"\$(jq -r .state '$ST/sessions/sess-1.json')\" = working ] && M '$B/jarvis-sessions' --json | jq -e '.[0] | .live and .title == \"Billing agent\" and .state == \"working\"'"
 hook PermissionRequest '{"tool_name":"Bash","tool_input":{"command":"rm -rf node_modules","description":"Remove node_modules"}}'
@@ -455,6 +458,16 @@ if python3 -c 'import lupa' 2>/dev/null; then
   grep -E '^  FAIL|^SKIP|^Traceback|Error' "$T/lua.log" | head -20
   lp=$(grep -c '^  PASS' "$T/lua.log"); lf=$(grep -c '^  FAIL' "$T/lua.log")
   check "the Lua loads and behaves under a mock Hammerspoon ($lp checks)" "[ $lrc = 0 ] && [ $lf = 0 ] && [ $lp -gt 150 ]"
+  # more checks, one file per area (tests/mac/lua_check_<area>.py), each on a fresh copy of the same install
+  for f in "$KIT"/tests/mac/lua_check_*.py; do
+    [ -e "$f" ] || continue
+    area=$(basename "$f" .py); area=${area#lua_check_}
+    rm -rf "$T/home-$area"; M env HOME="$T/home-$area" "$KIT/install.sh" --yes --no-setup-voice --name Sam > "$T/install-$area.log" 2>&1
+    env PATH="$FAKE:$PATH" FAKE_STATE="$FAKE_STATE" python3 "$f" "$T/home-$area" > "$T/lua-$area.log" 2>&1; xrc=$?
+    grep -E '^  FAIL|^Traceback|Error' "$T/lua-$area.log" | head -10
+    xp=$(grep -c '^  PASS' "$T/lua-$area.log"); xf=$(grep -c '^  FAIL' "$T/lua-$area.log")
+    check "the Lua for $area under the mock ($xp checks)" "[ $xrc = 0 ] && [ $xf = 0 ] && [ $xp -gt 0 ]"
+  done
   if [ -n "${HAMMERSPOON_SRC:-}" ] && [ -d "$HAMMERSPOON_SRC/extensions" ]; then
     H3=$T/home3; mkdir -p "$H3"
     M env HOME="$H3" "$KIT/install.sh" --yes --no-setup-voice --name Sam > "$T/install3.log" 2>&1
@@ -504,6 +517,15 @@ check "...the lock check is hyprlock's" "grep -q 'pgrep -x hyprlock' '$HL/.local
 check "...and the usage tips are asked for in the same Linux words as before" "grep -q 'assistant on their Linux desktop' '$FAKE_STATE/claude.log' && grep -q 'push-to-talk SUPER+ALT+V), typing (SUPER+ALT+J or the bar panel), instant' '$FAKE_STATE/claude.log' && grep -q 'Discord replies and \"what did X say?\", tasks, morning brief and end-of-day wrap,' '$FAKE_STATE/claude.log' && grep -qx 'hand gestures (camera).' '$FAKE_STATE/claude.log'"
 check "the mac module can't be picked on Linux" "! env HOME='$T/linux2' '$KIT/install.sh' --yes --dry-run --modules core,mac > '$T/linux2.log' 2>&1 && grep -q \"can't be installed on Linux\" '$T/linux2.log'"
 check "on a Mac the desktop and server modules are refused" "! M env HOME='$T/mac3' '$KIT/install.sh' --yes --dry-run --modules core,desktop > '$T/mac3.log' 2>&1 && grep -q \"isn't for a Mac\" '$T/mac3.log'"
+
+# ---------------------------------------------------------------- 12. more checks, one file per area
+# tests/mac/checks_<area>.sh: sourced here, with everything above available (check, M, SC, B, H, ST, T, FAKE_STATE ...)
+for f in "$KIT"/tests/mac/checks_*.sh; do
+  [ -e "$f" ] || continue
+  echo "12. $(basename "$f" .sh | sed 's/^checks_//')"
+  # shellcheck disable=SC1090
+  . "$f"
+done
 
 echo
 echo "RESULT: $pass passed, $fail failed"

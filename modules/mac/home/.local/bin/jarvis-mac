@@ -5,6 +5,8 @@ Windows and apps
   jarvis-mac windows [--all]            open windows as JSON (id, app, title, position, screen)
   jarvis-mac active                     the focused window
   jarvis-mac focus <id|app|title>       bring a window forward (opens the app if it isn't running)
+                                        [window] below: a window id, an app's name (its own window, never another
+                                        app's), or title:<words> for a window by its title
   jarvis-mac tile <left|right|top|bottom|max|center|left-third|...> [window]
   jarvis-mac move X Y [window] · resize W H [window] · fullscreen [on|off] [window] · minimize · close · screen next
   jarvis-mac apps · launch <App> · quit <App> · hide <App> · unhide <App>
@@ -119,7 +121,9 @@ def hs_eval(code):
 
 
 def call(verb, args):
-    req = base64.b64encode(json.dumps({"verb": verb, "args": args}).encode()).decode()
+    # who is asking: each of them (the person, the voice, a job, an agent) gets its own numbered listings in ui / press
+    who = os.environ.get("JARVIS_CALLER") or "person"
+    req = base64.b64encode(json.dumps({"verb": verb, "args": args, "caller": who}).encode()).decode()
     out, err = hs_eval(f"return require('jarvis.api').cli('{req}')")
     if err:
         return None, err

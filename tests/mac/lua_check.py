@@ -40,8 +40,10 @@ for part in ("api", "ax", "cursor", "notify", "reader", "hud", "tray", "prompt",
     check(f"part: {part}", bool(J.loaded[part]))
 
 
-def cli(verb, *args):
-    req = base64.b64encode(json.dumps({"verb": verb, "args": list(args)}).encode()).decode()
+def cli(verb, *args, caller=None):
+    body = {"verb": verb, "args": list(args)}
+    if caller: body["caller"] = caller
+    req = base64.b64encode(json.dumps(body).encode()).decode()
     return json.loads(J.api.cli(req))
 
 
@@ -87,6 +89,39 @@ check("press something that isn't there says so", "no control" in cli("press", "
 r = cli("set", "To", "sam@example.com")
 check("set fills the field", r["ok"] and MOCK.ax.to.attrs.AXValue == "sam@example.com", str(r))
 check("read returns the window's text", "Quote for Acme" in cli("read")["result"])
+
+print("Lua: acting on the right window, and only there")
+gmail = MOCK.win(13, MOCK.running[1], "Inbox (3) - Gmail")   # a Safari tab whose title contains "mail"
+MOCK.wins = to_lua(list(MOCK.wins.values()) + [gmail])
+n0 = len(calls("axpress"))
+r = cli("press", "Send", "Mail")
+check("an app that isn't open is not matched by another app's window title: press Send in Mail with Mail closed refuses",
+      not r["ok"] and "isn't open" in r.get("error", "") and len(calls("axpress")) == n0, str(r))
+r = cli("close", "Mail")
+check("...and so does closing it (Gmail's Safari window stays open)", not r["ok"] and [13] not in calls("close"), str(r))
+check("a window by its title is still there when asked for in so many words (title:)", cli("close", "title:Gmail")["ok"] and [13] in calls("close"))
+check("moving a window may still go by its title (nothing is pressed or lost)", cli("tile", "left", "Gmail")["ok"] and [13, 0, 0, 0.5, 1] in calls("moveToUnit"))
+check("an app's name means its own window, even when another window is in front", cli("tile", "right", "Notes")["ok"] and [12, 0.5, 0, 0.5, 1] in calls("moveToUnit"))
+cal = MOCK.app("Calendar", "com.apple.iCal", 503); MOCK.running = to_lua(list(MOCK.running.values()) + [cal])
+r = cli("tile", "left", "Calendar")
+check("an app that is open with no window says so", not r["ok"] and "has no window" in r.get("error", ""), str(r))
+MOCK.running = to_lua(list(MOCK.running.values())[:2]); MOCK.wins = to_lua(list(MOCK.wins.values())[:2])
+r = cli("screenshot", os.path.join(HOME, "nope.png"), "window", "Numbers")
+check("a screenshot of a window that isn't there fails (it used to save the whole screen and say ok)", not r["ok"] and not os.path.exists(os.path.join(HOME, "nope.png")), str(r))
+cli("ui")                                     # the person lists the Safari window
+r = cli("press", "2", "Notes")
+check("a number from one app's listing is not pressed in another app", not r["ok"] and "listing of Safari" in r.get("error", ""), str(r))
+r = cli("press", "2", caller="job:0101-1")
+check("each caller has its own numbers: a job that listed nothing can't press the person's control 2", not r["ok"] and "no listing" in r.get("error", ""), str(r))
+cli("ui", caller="job:0101-1")
+check("...and once it has listed, its own numbers work", cli("press", "2", caller="job:0101-1")["ok"])
+J.ax.lists["person"].at = J.ax.lists["person"].at - 400
+r = cli("press", "2")
+check("a listing more than five minutes old is not trusted for numbers", not r["ok"] and "minutes old" in r.get("error", ""), str(r))
+cli("ui"); MOCK.ax.send.gone = True
+r = cli("press", "2")
+check("a control that has gone since the listing is not pressed", not r["ok"] and "has gone" in r.get("error", ""), str(r))
+MOCK.ax.send.gone = False
 
 print("Lua: island")
 ST = os.path.join(HOME, ".local/state/jarvis")

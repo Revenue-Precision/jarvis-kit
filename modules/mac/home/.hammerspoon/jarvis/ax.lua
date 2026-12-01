@@ -10,7 +10,7 @@
 -- limit (3 s) as well as a size limit; "truncated": true in the answer means the window was too big to list in time.
 local J = require("jarvis")
 local U = J.util
-local X = { last = {} }
+local X = { last = {}, lists = {} }
 
 local function fail(msg) error({ jarvis = msg }, 0) end
 local ax = hs.axuielement
@@ -49,11 +49,11 @@ local function short(v, n)
   return U.clip((tostring(v):gsub("%s+", " ")), n or 80)
 end
 
-local function root(appName)
+-- root(appName, strict): the window to work in. strict (press, set): a name is only ever an app, or title:<words>.
+local function root(appName, strict)
   local win
   if appName and appName ~= "" then
-    win = J.api.findWindow(appName)
-    if not win then fail("no window matches '" .. appName .. "'") end
+    win = J.api.needWindow(appName, strict)
   else
     win = hs.window.focusedWindow()
   end
@@ -105,21 +105,35 @@ function X.tree(...)
     return true
   end, 0, b)
   if b.cut then out.truncated = true end   -- too big to list in 3 s: name the control instead (jarvis-mac press "Label")
+  -- each caller (the person, the voice, each job and agent) has its own numbers: one listing never answers for another
+  X.lists[(J.api and J.api.caller) or "person"] = { items = items, win = win and win:id() or nil, app = name, at = os.time() }
   X.last = items
   return out
 end
 
 -- An element by its number from the last `ui`, or by (part of) its label in the front or named window.
+local AGE = 300   -- a listing older than this (seconds) is not trusted for numbers: the window has likely changed
 local function find(target, appName, wantRoles)
-  local n = tonumber(target)
+  local n = tostring(target or ""):match("^%d+$") and tonumber(target)
   if n then
-    local el = X.last[n]
+    local list = X.lists[(J.api and J.api.caller) or "person"]
+    if not list then fail("no listing to take control " .. n .. " from: run jarvis-mac ui" .. (appName and (" " .. appName) or "") .. " first") end
+    if appName and appName ~= "" then   -- the number must come from the listing of the app (or window) named now
+      local w = J.api.findWindow(appName, true)
+      if not w or w:id() ~= list.win then
+        fail("the numbers come from the listing of " .. ((list.app ~= "" and list.app) or "another window") .. ": run jarvis-mac ui " .. appName .. " first")
+      end
+    end
+    if os.time() - (list.at or 0) > AGE then fail("that listing is more than " .. (AGE // 60) .. " minutes old: run jarvis-mac ui again") end
+    local el = list.items[n]
     if not el then fail("no control " .. n .. " (run jarvis-mac ui again: the numbers come from the last listing)") end
+    local okV, valid = pcall(function() return el:isValid() end)
+    if okV and valid == false then fail("control " .. n .. " has gone (the window changed): run jarvis-mac ui again") end
     return el
   end
   local t = tostring(target or ""):lower()
   if t == "" then fail("which control? Give its number from jarvis-mac ui, or its label") end
-  local top = root(appName)
+  local top = root(appName, true)
   local exact, partial
   local b = budget(6000)
   walk(top, function(el, _, all)

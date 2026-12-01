@@ -22,7 +22,15 @@ def ps(pid, what):
 
 
 def claude_process():
-    """(pid, tty, headless) of the claude process this hook belongs to: walk up from our parent."""
+    """(pid, tty, headless) of the claude process this hook belongs to. Claude Code tells its child processes its pid
+    in CLAUDE_PID; without it (an older Claude Code), walk up from our parent."""
+    named = os.environ.get("CLAUDE_PID", "")
+    if named.isdigit() and int(named) > 1:
+        args = ps(int(named), "args")
+        if args:
+            words = args.split()
+            tty = ps(int(named), "tty")
+            return int(named), ("" if tty in ("", "?", "??") else tty), ("-p" in words or "--print" in words)
     pid = os.getppid()
     for _ in range(5):
         args = ps(pid, "args")
