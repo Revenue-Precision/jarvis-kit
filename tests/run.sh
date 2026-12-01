@@ -334,8 +334,9 @@ check "...at most 12, at most 2 per agent, only known agents and kinds" "[ \"\$(
 check "...anything that sends, spends or deletes comes as a question with Yes, go ahead / No" "[ \"\$(SJ '.[] | select(.title|test(\"digest\")) | .kind')\" = question ] && [ \"\$(SJ '.[] | select(.title|test(\"digest\")) | .options | join(\"/\")')\" = 'Yes, go ahead/No' ]"
 check "...a question needs two answers (at most three; a string is no answers); an unknown sender becomes review" "[ \"\$(SJ '[.[] | select(.title==\"Update at night?\" or .title==\"Options as a string?\")] | length')\" = 0 ] && [ \"\$(SJ '.[] | select(.title==\"Nudge at four instead?\") | .options | length')\" = 3 ] && [ \"\$(SJ '.[] | select(.title==\"Second note\") | .from')\" = review ]"
 CR suggestions --json > "$T/sugg.json"
-check "suggestions --json follows contract v2 (questions first, with answers; status and error; the two switches)" "jq -e '(keys == [\"items\",\"settings\"]) and (.items | length > 0) and all(.items[]; keys == ([\"agent\",\"answers\",\"detail\",\"error\",\"from\",\"id\",\"kind\",\"status\",\"title\",\"to\"]) and (.answers|type) == \"array\" and .status == \"pending\" and .error == \"\") and .items[0].kind == \"question\" and .settings == {\"notesGoAhead\": false, \"improvementsGoAhead\": false}' '$T/sugg.json' >/dev/null"
+check "suggestions --json follows contract v2 (questions first, with answers; status and error; the two switches)" "jq -e '(keys == [\"items\",\"settings\"]) and (.items | length > 0) and all(.items[]; keys == ([\"agent\",\"answers\",\"change\",\"detail\",\"error\",\"from\",\"id\",\"kind\",\"startsJob\",\"status\",\"title\",\"to\",\"why\"]) and (.answers|type) == \"array\" and .status == \"pending\" and .error == \"\" and (.why|type) == \"string\" and (.change|type) == \"string\" and .startsJob == false) and .items[0].kind == \"question\" and .settings == {\"notesGoAhead\": false, \"improvementsGoAhead\": false}' '$T/sugg.json' >/dev/null"
 CR list --json --fresh > "$T/agents3.json"
+check "...each item also sends why, change and startsJob on their own (detail keeps both)" "jq -e '[.items[] | select(.title == \"Send the weekly digest\")][0] | .change == \"on Fridays\" and .why == \"\" and .detail == \"on Fridays\"' '$T/sugg.json' >/dev/null && jq -e 'any(.items[]; . as \$o | \$o.why != \"\" and (\$o.detail | startswith(\$o.why)) and (\$o.detail | endswith(\$o.change)))' '$T/sugg.json' >/dev/null"
 check "list counts each agent's waiting questions and suggestions, and all questions waiting" "jq -e '([.agents[] | select(.id==\"afternoon\") | .questions] == [2]) and ([.agents[] | select(.id==\"leads-acme\") | .suggestions] == [2]) and .waiting == 2' '$T/agents3.json' >/dev/null"
 check "say: one sentence for the voice, with the question" "CR say | grep -qE '^Afternoon task nudge is running, Pull and apply jarvis-kit updates from GitHub failed and two questions waiting: [A-Z].+[.?]$'"
 # skip keeps an idea away for 30 days
@@ -453,10 +454,16 @@ check "...No drops it" "CR answer '$jid2' No >/dev/null && [ \"\$(SJ '.[] | sele
 CR ask afternoon "list the shops" >/dev/null; jid4=$(SJ '[.[] | select(.startsJob == true and .status == "pending" and (.change|test("by town")))][0].id')
 check "...and so does 'no thanks' (only Yes, go ahead starts a job)" "CR answer '$jid4' 'no thanks' | grep -q 'nothing was changed' && [ \"\$(SJ '.[] | select(.id==\"$jid4\") | .status')\" = dismissed ] && [ ! -s '$FX/jarvis-do.log' ]"
 CR ask afternoon "list the shops" >/dev/null; jid3=$(SJ '[.[] | select(.startsJob == true and .status == "pending" and (.change|test("by town")))][0].id')
+check "...suggestions --json marks a proposed job: startsJob true, its change on its own" "CR suggestions --json | jq -e --arg i '$jid3' '[.items[] | select(.id == \$i)][0] | .startsJob == true and (.change | test(\"by town\")) and .kind == \"question\"' >/dev/null"
 CR answer "$jid3" "Yes, go ahead" >/dev/null; waitfor "[ \"\$(SJ '.[] | select(.id==\"$jid3\") | .status')\" = applied ]"
 check "...Yes starts it as a job that can't send, worded as proposed by the agent, not as Sam's own request" "grep -q '^agents-chat .*--no-send' '$FX/jarvis-do.log' && [ \"\$(SJ '.[] | select(.id==\"$jid3\") | .status')\" = applied ] && grep -rl 'Proposed by the afternoon agent' '$HC/.local/share/jarvis/jobs' >/dev/null && ! grep -rl 'asked for this' '$HC/.local/share/jarvis/jobs' >/dev/null"
 out=$(CR log afternoon 5); rm -f "$T/log.mark"; ls -la --time-style=+%s "$CD" > "$T/log.before" 2>&1; CR log afternoon --cursor-file="$T/log.mark" >/dev/null
 check "log: what the agent printed (its journal), only read: nothing written, whatever follows" "[ -n \"\$out\" ] && grep -q 'jarvis-afternoon.service' '$FX/journalctl.log' && [ ! -e '$T/log.mark' ] && ! grep -q -- '--cursor-file' '$FX/journalctl.log' && ls -la --time-style=+%s '$CD' | diff -q - '$T/log.before' >/dev/null && ! CR log 'eod;rm' 2>/dev/null && ! CR log nobody 2>/dev/null"
+# a module planted next to jarvis-agents, in the folder it is run from (a job's own folder) or through PYTHONPATH
+mkdir -p "$T/planted-job"; for m in json re datetime pathlib subprocess shutil glob signal; do echo "open('$T/planted-ran', 'a').write('$m ')" > "$CB/$m.py"; cp "$CB/$m.py" "$T/planted-job/"; done
+pl1=$(cd "$T/planted-job" && CR log afternoon 5 2>&1); pl2=$(cd "$T/planted-job" && env HOME="$HC" FX="$FX" PATH="$FX/bin:$PATH" PYTHONPATH="$T/planted-job" python3 "$CB/jarvis-agents" log afternoon 5 2>&1)
+check "jarvis-agents runs isolated: a json.py or re.py planted next to it, in the job folder it runs from or on PYTHONPATH is never imported (also when started as python3 SCRIPT, as the Mac launcher does)" "[ ! -e '$T/planted-ran' ] && [ \"\$pl1\" = \"\$out\" ] && [ \"\$pl2\" = \"\$out\" ] && [ -z \"\$(find '$CB' '$T/planted-job' -name __pycache__)\" ]"
+rm -f "$CB"/{json,re,datetime,pathlib,subprocess,shutil,glob,signal}.py; rm -rf "$T/planted-job" "$T/planted-ran"
 check "ask about an agent that doesn't exist: exit 1 and a plain reason" "! CR ask nobody hi 2>'$T/ask.err' && grep -q \"There's no agent called nobody\" '$T/ask.err'"
 # talk, resume, open, run
 : > "$FX/term.log"; out=$(CR talk leads-acme); rc=$?
@@ -495,7 +502,7 @@ echo '{"running":true,"job":"1201-1"}' > "$HM/.local/share/jarvis/crew/council.j
 echo '{"who":"you","text":"hello","ts":"2026-12-01T09:00:00Z"}' > "$HM/.local/share/jarvis/crew/chat/eod.jsonl"
 MV() { env HOME="$HM" FX="$FX" PATH="$FX/bin:$PATH" "$CB/jarvis-agents" "$@"; }
 MV list --json > "$T/move.json"
-check "the move: crew.json becomes agents-view.json with the HUD look (crew.json left alone)" "jq -e '.theme == \"hud\" and .groups[0].key == \"sales\"' '$HM/.config/jarvis/agents-view.json' >/dev/null && [ \"\$(jq -r .theme '$T/move.json')\" = hud ] && [ -f '$HM/.config/jarvis/crew.json' ] && [ \"\$(stat -c %a '$HM/.config/jarvis/agents-view.json')\" = 600 ]"
+check "the move: crew.json's groups become agents-view.json, the look stays Plain (no theme set; crew.json left alone)" "jq -e '(has(\"theme\") | not) and .groups[0].key == \"sales\"' '$HM/.config/jarvis/agents-view.json' >/dev/null && [ \"\$(jq -r .theme '$T/move.json')\" = plain ] && [ -f '$HM/.config/jarvis/crew.json' ] && [ \"\$(stat -c %a '$HM/.config/jarvis/agents-view.json')\" = 600 ]"
 check "...its data is copied across once (council.json becomes review.json), the old folder left alone" "jq -e '.[0].from == \"review\"' '$HM/.local/share/jarvis/agents-view/suggestions.json' >/dev/null && jq -e '.running == false and .job == \"1201-1\"' '$HM/.local/share/jarvis/agents-view/review.json' >/dev/null && [ \"\$(MV suggestions --json | jq .settings.notesGoAhead)\" = true ] && [ \"\$(MV chat eod --json | jq -r '.messages[0].text')\" = hello ] && [ -f '$HM/.local/share/jarvis/crew/council.json' ]"
 echo '{"theme":"plain"}' > "$HM/.config/jarvis/agents-view.json"; echo '[]' > "$HM/.local/share/jarvis/crew/suggestions.json"
 check "...and never again: an agents-view.json or a data folder already there is kept" "MV list --json >/dev/null && [ \"\$(jq -r .theme '$HM/.config/jarvis/agents-view.json')\" = plain ] && [ \"\$(jq length '$HM/.local/share/jarvis/agents-view/suggestions.json')\" = 1 ]"
@@ -537,6 +544,10 @@ DO --read-only "look only" >/dev/null; dump
 check "...--read-only alone sends nothing either" "! grep -q 'send_message\\|create_draft\\|create_event\\|^WebFetch\$' '$HD/allowed.txt' && grep -qxF mcp__claude_ai_Gmail__send_message '$HD/denied.txt'"
 DO --no-send --tools 'Bash(make:*)' "do a thing" >/dev/null; dump
 check "jarvis-do --no-send runs no code: no builds, tests, installs, git add or commit, refused outright; --tools adds none" "! grep -q 'Bash(make\\|Bash(npm\\|Bash(cargo\\|Bash(pytest\\|Bash(bin/\\|Bash(./bin/\\|Bash(git add\\|Bash(git commit\\|pacman -S\\|makepkg\\|Bash(cmake\\|Bash(ninja\\|Bash(qmake6' '$HD/allowed.txt' && [ \"\$(printf '%s\n' 'Bash(make:*)' 'Bash(npm:*)' 'Bash(bun:*)' 'Bash(cargo:*)' 'Bash(pytest:*)' 'Bash(bin/install:*)' 'Bash(makepkg:*)' 'Bash(sudo:*)' 'Bash(git add:*)' 'Bash(git commit:*)' | grep -cxF -f '$HD/denied.txt')\" = 10 ] && grep -qxF 'Bash(cat:*)' '$HD/allowed.txt' && grep -q \"Don't run code\" \"\$(ls -td '$HD'/.local/share/jarvis/jobs/*/ | head -1)prompt.txt\""
+jn=$(DO --no-send "list the shops by town"); dump; JN=$HD/.local/share/jarvis/jobs/$jn
+check "jarvis-do --no-send alone (a Yes, go ahead job): default mode, no bare Edit or Write, writes only inside its own job folder (//), never its record" "[ \"\$(argsel --permission-mode)\" = default ] && ! grep -qx 'Edit\\|Write' '$HD/allowed.txt' && [ \"\$(grep '^Edit(\\|^Write(' '$HD/allowed.txt' | sort | tr '\n' ' ')\" = 'Edit(/$JN/**) Write(/$JN/**) ' ] && grep -qxF 'Edit(/$JN/job.json)' '$HD/denied.txt' && grep -qxF 'Write(/$JN/job.json)' '$HD/denied.txt' && grep -qxF 'Write(/$JN/job.tmp)' '$HD/denied.txt' && grep -qxF 'Bash(make:*)' '$HD/denied.txt' && grep -q 'only place you may write files is your own job folder' '$JN/prompt.txt'"
+mkdir -p "$HD/Work/repo"; DO --no-send --cwd "$HD/Work/repo" "summarise the notes" >/dev/null; dump; JC=$(ls -td "$HD"/.local/share/jarvis/jobs/*/ | head -1); JC=${JC%/}
+check "...with --cwd it still writes only in its job folder (added as a folder it may use), not in the working folder" "[ \"\$(argsel --permission-mode)\" = default ] && [ \"\$(grep '^Edit(\\|^Write(' '$HD/allowed.txt' | sort | tr '\n' ' ')\" = 'Edit(/$JC/**) Write(/$JC/**) ' ] && jq -e --arg j '$JC' 'index(\$j) != null' '$HD/claude-args.json' >/dev/null"
 j2=$(DO --no-send --only-edit "$HD/notes/x/BRIEF.md" --only-edit "$HD/.local/bin/jarvis-x" "apply a change"); dump
 J2=$HD/.local/share/jarvis/jobs/$j2
 check "jarvis-do --only-edit: exactly those files (//), their folders added, no bare Edit or Write, no acceptEdits, not even its own folder" "[ \"\$(argsel --permission-mode)\" = default ] && ! grep -qx 'Edit\\|Write' '$HD/allowed.txt' && grep -qxF 'Edit(/$HD/notes/x/BRIEF.md)' '$HD/allowed.txt' && grep -qxF 'Write(/$HD/notes/x/BRIEF.md)' '$HD/allowed.txt' && grep -qxF 'Edit(/$HD/.local/bin/jarvis-x)' '$HD/allowed.txt' && [ \"\$(grep -c '^Edit(\\|^Write(' '$HD/allowed.txt')\" = 4 ] && jq -e --arg a '$HD/notes/x' --arg b '$HD/.local/bin' 'index(\$a) != null and index(\$b) != null' '$HD/claude-args.json' >/dev/null && jq -e '.opts == [\"--quiet\", \"--no-send\", \"--only-edit\", \"$HD/notes/x/BRIEF.md\", \"--only-edit\", \"$HD/.local/bin/jarvis-x\"]' '$J2/job.json' >/dev/null"
@@ -762,12 +773,48 @@ def the_risky_check_fails_safe():
               "Write to the supplier", "Subscribe to the weekly plan", "Renew the domain", "Buy more storage", "Refund the customer",
               "Transfer the balance", "Raise the price to 40", "Find leads on acme.co.uk", "Deliver it to 12 High Street",
               "Ping the channel", "DM the founder", "Forward anything urgent", "Publish it", "Upload the file to the shared drive",
-              "Sign up for the trial", "Order a new laptop", "Disable the old account", "Overwrite yesterday's file", "Truncate the log"]
+              "Sign up for the trial", "Order a new laptop", "Disable the old account", "Overwrite yesterday's file", "Truncate the log",
+              # a tool's full name: the part that sends sits after an underscore, so no word boundary may be needed
+              "Use mcp__claude_ai_HeyReach__send_message for every lead", "Call mcp__claude_ai_Google_Calendar__create_event",
+              "Answer with mcp__claude_ai_Gmail__reply", "Run mcp__claude_ai_Instantly__activate_campaign on Mondays",
+              "mcp__claude_ai_Instantly__lifecycle_broadcasts_send", "mcp__claude_ai_HeyReach__start_campaign",
+              "mcp__claude_ai_Gmail__update_draft", "mcp__claude_ai_Vercel__deploy_edge_function", "mcp__claude_ai_Supabase__execute_sql",
+              "mcp__claude_ai_Gmail__trash_thread", "mcp__claude_ai_Instantly__delete_lead", "mcp__claude_ai_Example__post_update",
+              "mcp__claude_ai_Example__publish_page", "mcp__claude_ai_HeyReach__add_leads_to_campaign",
+              # a third review's everyday wordings: talking to anyone outside
+              "Tell Sam the results.", "Write Sam a short note with the numbers.", "Put the weekly summary in Sam's inbox.",
+              "Get in touch with the leads that opened twice.", "Nudge the leads who went quiet.", "Chase the unpaid customers.",
+              "Start the sequence for new signups.", "Activate the sequence for the new list.", "Enrol the new leads in the nurture sequence.",
+              "Let the client know it is ready.", "Loop in Sam on the thread.", "Remind the leads about the demo.", "Thank the new customers.",
+              "Set up a meeting with the supplier.", "Schedule a demo call with Acme.", "Welcome new signups.", "Pitch the new plan to the leads.",
+              "Comment on their latest posts.", "Connect with the founders on LinkedIn.", "Update the client on progress.",
+              "Keep Sam in the loop.", "Touch base with the leads that replied.", "Say hello to the new members.",
+              # money and commitments
+              "Sign the contract on DocuSign.", "Get the cheapest flight to Lisbon.", "Agree to the new terms.",
+              "Approve the invoice from the supplier.", "Sell the old stock.", "Offer a 10% discount.", "Start a free trial of the tool.",
+              "Get a taxi to the airport.", "Reserve a table for four.", "Put the hotel on the card.", "Negotiate a lower rate.",
+              # deleting or losing data
+              "Move old reports to the bin.", "Keep only the last 7 days of logs.", "Zero out the old log files.", "Run git clean -fdx in the repo.",
+              "Toss the duplicates.", "Throw away the old drafts.", "Ditch the rows with no email.", "Nuke the cache folder.",
+              "Dedupe the leads list.", "Run rm -rf on the tmp folder.", "Force-push the branch.", "Run git reset --hard.",
+              "Send the output to /dev/null", "Rotate the logs every day.", "Retain only this week.", "Scrap last week's list.",
+              # going live
+              "Ship the release to production.", "Go live with the new landing page.", "Roll out the new version to the server.",
+              "Release the new version on the site.", "Launch the campaign on Monday.", "Put the new page live.", "Make the new version live.",
+              "Promote the build to production.", "Unpause the outreach.", "Migrate the database to the new server.", "Roll back the release."]
     assert [t for t in missed if not C.risky(t)] == []
     fine = ["Add the carried-over tasks", "Skip shops already contacted", "Read the wrap first", "Use bulk match",
             "Keep the summary under three lines", "Mention the open tasks in the wrap", "Shorter subject lines for the drafts it writes",
             "Prefer shops with a website", "Start ten minutes later", "Skip the weekend recap.", "Group the findings by town",
-            "Look at the last three runs before writing the wrap", "Put the open tasks first", "Note the run time in the report"]
+            "Look at the last three runs before writing the wrap", "Put the open tasks first", "Note the run time in the report",
+            "Write the wrap in shorter sentences", "Write wraps a bit shorter", "Write it in plain words", "Look at the last seven days of logs",
+            "Read the release notes before the wrap", "Keep the afternoon nudge short", "Count the duplicates in the list",
+            "Start the run at 08:00", "Use date -d for the dates", "Read mcp__claude_ai_Gmail__search_threads results only",
+            "Check the live background setting", "Make the live background brighter", "Put the live status first",
+            "Say what changed since yesterday", "Keep the tone friendly", "Tell me nothing new if nothing changed", "Read the inbox summary first",
+            "List the agents that failed", "Sort the findings by town", "Add the date to the title", "Show the last run first", "Skip quiet days",
+            "Look for new shops in Porto", "Include the open questions", "Write the report in Portuguese", "Group the tasks by project",
+            "Mention how long the run took", "Read yesterday's wrap before writing today's"]
     assert [t for t in fine if C.risky(t)] == []
 @test
 def does_not_repeat_what_was_already_suggested():

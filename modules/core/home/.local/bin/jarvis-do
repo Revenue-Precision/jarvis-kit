@@ -7,7 +7,8 @@
 #   jarvis-do --add-dir ~/.config ...   extra folder it may edit;  --tools "Bash(x:*)" extra tools
 #   jarvis-do --quiet ...   no voice;  --wait  block until finished (batch use)
 #   jarvis-do --no-send ...     nothing leaves the machine: no sending, replying, drafting, calendar changes or web
-#                               fetches, and no command that runs code (no builds, tests, installs, git add or commit)
+#                               fetches, no command that runs code (no builds, tests, installs, git add or commit),
+#                               and it writes files only inside its own job folder (never its record, job.json)
 #   jarvis-do --only-edit FILE  may edit exactly that file (repeatable) and nothing else; runs no code either
 #   jarvis-do --read-only ...   only looks: reads files, a few commands that can only read (ls, cat, head, tail, wc,
 #                               grep, jq, jarvis-agents log), sends nothing, and writes one file: <job>/answer.json
@@ -81,7 +82,7 @@ while [[ $# -gt 0 ]]; do case "$1" in
   --only-edit) case "$2" in /*) ;; *) echo "jarvis-do: --only-edit needs an absolute path" >&2; exit 2;; esac
                ONLY+=("$2"); OPTS+=("$1" "$2"); shift 2;;
   *) break;; esac; done
-TASK="$*"; [[ -z "$TASK" ]] && { sed -n '2,21p' "$0"; exit 1; }
+TASK="$*"; [[ -z "$TASK" ]] && { sed -n '2,22p' "$0"; exit 1; }
 [[ $READONLY = 1 ]] && { APPROVE_RULE=""; NOSEND=1; }   # it asks for nothing and sends nothing: it only looks
 NARROW=0; [[ $READONLY = 1 || $NOSEND = 1 || ${#ONLY[@]} -gt 0 ]] && NARROW=1
 ID=$(date +%m%d-%H%M%S)-$RANDOM; J="$JOBS/$ID"; mkdir -p "$J"
@@ -123,6 +124,7 @@ EOF
   [[ $NOSEND = 1 ]] && echo "Nothing may leave this machine in $ME's name: no email, message, reply, draft, calendar change or web fetch. If the job needs one, say so in the report."
   [[ $NARROW = 1 && $READONLY = 0 ]] && echo "Don't run code: no builds, tests, installs, scripts, git add or commit. If the job needs one, say so in the report."
   [[ ${#ONLY[@]} -gt 0 ]] && echo "The only files you may edit: ${ONLY[*]}."
+  [[ $NOSEND = 1 && $READONLY = 0 && ${#ONLY[@]} -eq 0 ]] && echo "The only place you may write files is your own job folder, $J (not job.json there)."
   cat <<EOF
 Finish with a report in exactly this shape:
 SPOKEN: <one or two sentences for $VN to say aloud: the outcome, in persona>
@@ -168,13 +170,16 @@ if [[ $NARROW = 1 ]]; then
   TOOLS=("${KEEP[@]}" "${SAFE_BASH[@]}")
   NOTOOLS+=("${RUNNERS[@]}")
 fi
-if [[ $READONLY = 1 || ${#ONLY[@]} -gt 0 ]]; then
-  # No bare Edit or Write, and no acceptEdits (it would accept any edit in the working folders): only the --only-edit
-  # files, or a read-only job's answer file, each by its own rule ("//" is an absolute path in Claude Code's rules).
+if [[ $NARROW = 1 ]]; then
+  # No bare Edit or Write, and no acceptEdits (it would accept any edit in the working folders, and a file it planted
+  # there could be run later by a command it may use): each file it may write has its own rule ("//" is an absolute
+  # path in Claude Code's rules). --only-edit: exactly those files. --read-only: its answer file. --no-send alone:
+  # only inside its own job folder (its record, job.json and job.tmp, is refused below).
   MODE=default; KEEP=()
   for t in "${TOOLS[@]}"; do case "$t" in Edit|Write) ;; *) KEEP+=("$t");; esac; done
   TOOLS=("${KEEP[@]}")
-  [[ $READONLY = 1 ]] && TOOLS+=("Edit(/$J/answer.json)" "Write(/$J/answer.json)")
+  if [[ $READONLY = 1 ]]; then TOOLS+=("Edit(/$J/answer.json)" "Write(/$J/answer.json)")
+  elif [[ ${#ONLY[@]} -eq 0 ]]; then TOOLS+=("Edit(/$J/**)" "Write(/$J/**)"); [[ $WORKDIR = "$J" ]] || ADD+=("$J"); fi
   for f in "${ONLY[@]}"; do TOOLS+=("Edit(/$f)" "Write(/$f)"); ADD+=("$(dirname "$f")"); done
 fi
 if [[ $READONLY = 1 ]]; then   # it reads: nothing that searches with a helper program, writes or runs a debugger

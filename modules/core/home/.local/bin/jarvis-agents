@@ -59,6 +59,14 @@ Everything kept is in ~/.local/share/jarvis/agents-view/ (suggestions.json, sett
 chat/<id>.jsonl).
 """
 # Grew out of Crew, a separate app that showed scheduled agents; its files are moved across once (migrate()).
+import sys
+# Run isolated (python3 -I), before importing anything else: no module planted next to this script, in the folder it is
+# run from (a background job's own folder) or through PYTHONPATH can stand in for the standard library. Done here, not
+# in the first line, because the kit's Mac launcher (jrun-py) replaces "#!/usr/bin/env python3" and runs the script by
+# name. sys and posix are built into Python: no file can stand in for them.
+if __name__ == "__main__" and not sys.flags.isolated and sys.executable:
+    import posix
+    posix.execv(sys.executable, [sys.executable, "-I"] + (["-B"] if sys.flags.dont_write_bytecode else []) + sys.argv)
 import datetime as dt
 import fcntl
 import glob
@@ -70,7 +78,6 @@ import shlex
 import shutil
 import signal
 import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -122,37 +129,81 @@ DEFAULT_GROUPS = [
 # Areas the kit writes as "Jarvis <area>: <what>": the name is what comes after the colon.
 AREAS = {"server", "self-tracking", "personal", "routine"}
 # A step only the person may decide on: it is always a question, never an improve or a note. It fails safe: whole
-# categories of words, each matched on its own (no list of words that must follow), on every line. A false alarm only
-# turns a suggestion into a question.
+# categories of words (talking to anyone outside, money and commitments, deleting or losing data, going live), on every
+# line; a word that is also everyday ("tell", "nudge", "release") counts when someone or something follows it. A false
+# alarm only turns a suggestion into a question.
+# someone or something a step acts on: "the", "them", a name (a capital letter, whatever the case of the rest)
+_WHO = r"(?:the|them|him|her|us|every\w*|all|each|any|some|our|my|your|their|these|those|new|old|(?-i:[A-Z])\w*)"
 RISKY_WORDS = [
     # talking to anyone outside: email, messages, posts, replies, calls, invitations, outreach
     r"(auto-?)?(re)?send\w*", r"sent", r"forward\w*", r"e-?mail\w*", r"mail(s|ed|er|ers|ing|out|outs)?", r"newsletters?",
     r"messag\w*", r"text(s|ed|ing)?", r"dms?", r"sms", r"imessage", r"whats-?app", r"telegram", r"slack\w*", r"signal\s+(it|them|the)",
     r"repl(y|ies|ied|ying)", r"respond\w*", r"answer(s|ed|ing)?", r"writ(e|es|ing)\s+(to|back)", r"wrote\s+(to|back)",
-    r"post(s|ed|ing)?", r"publish\w*", r"tweet\w*", r"linkedin", r"share[sd]?", r"sharing", r"upload\w*", r"broadcast\w*",
+    r"writ(e|es|ing)\s+(?!(?:down|up|out|in|into|on|it|this|that|the|a|an)\b)[\w'’]+\s+(a|an)\b(?!\s+(bit|little|lot|few|couple)\b)",
+    r"(in|into|to)\s+[\w'’]+\s+(inbox|mailbox)\w*", r"voice-?mails?",
+    r"post(s|ed|ing)?", r"publish\w*", r"unpublish\w*", r"tweet\w*", r"retweet\w*", r"repost\w*", r"linkedin", r"share[sd]?",
+    r"sharing", r"upload\w*", r"broadcast\w*", r"comment(s|ed|ing)?\s+on",
     r"announc\w*", r"notif\w*", r"alert\s+(the|them|him|her|every|all|each|our|my|your|their)", r"invit\w*", r"rsvp\w*",
     r"accept\w*", r"declin\w*", r"call(s|ed|ing)?", r"phon\w*", r"ring\s+(them|him|her|the|every)", r"ping\w*",
     r"(?<!already )(?<!been )contact\w*", r"reach(es|ed|ing)?\s+out", r"outreach", r"campaign\w*", r"follow[- ]?ups?",
-    r"submit\w*", r"sign(s|ed|ing)?\s+up", r"regist\w*", r"introduc\w*", r"cc", r"bcc",
-    # money: paying, buying, booking, subscriptions, prices, any amount
+    r"submit\w*", r"sign(s|ed|ing)?\s+up", r"signups?", r"regist\w*", r"introduc\w*", r"cc", r"bcc",
+    r"tell(s|ing)?\s+" + _WHO, r"told\s+" + _WHO, r"let\s+[\w'’]+(\s+[\w'’]+)?\s+know", r"(get|gets|got|getting|keep|stay|be)\s+in\s+touch",
+    r"touch(es|ed|ing)?\s+base", r"loop(s|ed|ing)?\s+in", r"in\s+the\s+loop", r"nudg(e|es|ed|ing)\s+" + _WHO,
+    r"chas(e|es|ed|ing)\s+" + _WHO, r"remind(s|ed|ing)?\s+" + _WHO, r"thank(s|ed|ing)?\s+" + _WHO, r"greet\w*",
+    r"welcom(e|es|ed|ing)\s+" + _WHO, r"congratulat\w*", r"apologi[sz]\w*", r"pitch\w*", r"connect(s|ed|ing)?\s+with",
+    r"connection\s+requests?", r"(say|says|said|saying)\s+(hi|hello|thanks)", r"sequenc\w*", r"enrol\w*", r"drips?", r"nurtur\w*",
+    r"updat(e|es|ed|ing)\s+(the\s+)?(clients?|customers?|team|investors?|board|partners?|suppliers?|everyone|people)",
+    r"(book|schedul\w*|arrang\w*|set\s+up|sets\s+up|organi[sz]\w*)\s+(a|an|the)\s+([\w-]+\s+)?(meeting|demo|appointment|call|chat|interview)",
+    r"meetings?\s+with", r"appointments?",
+    # money and commitments: paying, buying, booking, subscriptions, prices, any amount, contracts and signatures
     r"spend\w*", r"spent", r"pay", r"pays", r"paid", r"paying", r"payments?", r"payout\w*", r"buy\w*", r"bought",
     r"purchas\w*", r"order(s|ed|ing)?", r"checkout", r"subscri\w*", r"unsubscri\w*", r"renew\w*", r"upgrad\w*",
     r"downgrad\w*", r"charg(e|es|ed|ing)", r"invoic\w*", r"bill(s|ed|ing)?", r"refund\w*", r"transfer\w*",
     r"top[- ]?ups?", r"budget\w*", r"pric\w*", r"fees?", r"costs?\s+(of|up\s+to|at\s+most)", r"cancel\w*",
     r"credits?", r"book(s|ed|ing|ings)?", r"reserv\w*", r"hir(e|es|ed|ing)", r"rent\w*", r"leas(e|es|ed|ing)",
     r"donat\w*", r"tip(s|ped|ping)?\s+(the|them|him|her)", r"trad(e|es|ed|ing)", r"bid(s|ding)?", r"usd", r"eur", r"gbp",
-    r"dollars?", r"euros?", r"pounds?", r"quid", r"bucks",
-    # deleting or losing data, and changing what is live
+    r"dollars?", r"euros?", r"pounds?", r"quid", r"bucks", r"money", r"cash", r"funds?", r"funding", r"loans?", r"invest\w*",
+    r"sell\w*", r"sold", r"resell\w*", r"upsell\w*", r"auction\w*", r"discount\w*", r"coupons?", r"vouchers?", r"trials?",
+    r"cheap\w*", r"flights?", r"hotels?", r"tickets?", r"fares?", r"taxis?", r"ubers?", r"airbnb\w*", r"stripe", r"paypal",
+    r"revolut", r"venmo", r"iban", r"mb\s?way", r"multibanco", r"contracts?", r"agreements?", r"ndas?", r"docusign",
+    r"e-?sign\w*", r"signatur\w*", r"sign(s|ed|ing)?\s+(the|a|an|this|that|it|off|for|on\s+behalf)", r"countersign\w*",
+    r"agree(s|d|ing)?\s+to", r"commitments?", r"negotiat\w*", r"quot(e|es|ed|ing)\s+(a|an|the|them|him|her)\s+(price|rate|fee)",
+    r"approv(e|es|ed|ing)\s+(the|a|an|this|that|it|all|every)\s+(invoice|payment|order|quote|contract|expense|refund|purchase)\w*",
+    # deleting or losing data
     r"delet\w*", r"remov\w*", r"eras\w*", r"purg\w*", r"wip(e|es|ed|ing)", r"drop(s|ped|ping)?", r"truncat\w*",
-    r"overwrit\w*", r"archiv\w*", r"trash\w*", r"bin\s+(it|them|the)", r"clean(s|ed|ing)?\s*-?\s*up", r"cleanups?",
+    r"overwrit\w*", r"archiv\w*", r"trash\w*", r"bin\s+(it|them|the)", r"bin(s|ned|ning)", r"clean(s|ed|ing)?\s*-?\s*up", r"cleanups?",
     r"reset\w*", r"rm", r"rmdir", r"shred\w*", r"unlink\w*", r"empt(y|ies|ied|ying)", r"destroy\w*", r"clear(s|ed|ing)?",
     r"discard\w*", r"prun(e|es|ed|ing)", r"get\s+rid", r"revok\w*", r"uninstall\w*", r"deactivat\w*", r"disabl\w*",
+    r"(to|in|into)\s+(the\s+)?(bin|trash|recycl\w*|rubbish|garbage|waste\w*)", r"rubbish", r"garbage",
+    r"toss\w*", r"ditch\w*", r"scrap(s|ped|ping)?", r"junk\w*", r"chuck\w*", r"nuk(e|es|ed|ing)", r"expung\w*", r"obliterat\w*",
+    r"throw(s|n|ing)?\s+(\w+\s+)?(away|out)", r"threw\s+(\w+\s+)?(away|out)", r"(zero|blank|null)(s|es|ed|ing)?\s+out",
+    r"(keep|keeps|keeping|kept|retain\w*)\s+(only|just)", r"only\s+(keep|retain)\w*", r"retention", r"rotat(e|es|ed|ing)\s+(the\s+)?logs?",
+    r"de-?dup\w*", r"de-?duplicat\w*", r"squash\w*", r"rewrit\w*\s+(the\s+)?history", r"force[- ]push\w*",
+    r"git\s+(clean|reset|restore|checkout|rm|push|rebase|gc|prune|filter-\w+|branch\s+-[dD]|stash\s+(drop|clear)|tag\s+-d)",
+    # changing what is live: deploys, releases, launches, going live
     r"deploy\w*", r"push(es|ed|ing)?", r"merg(e|es|ed|ing)", r"replac(e|es|ed|ing)\s+(all|every|the\s+whole)",
+    r"ship(s|ped|ping)?\s+(the|it|this|that|them|a|an|to|out|v?\d|new)", r"production", r"prod",
+    r"(go|goes|going|went|gone)\s+live", r"go-live", r"(make|makes|made|put|puts|set|sets)\s+([\w'’-]+\s+){0,3}live(?=\s*($|[.,;:!?)]|(on|with|for|today|now|tomorrow|next|this|at|in)\b))",
+    r"live\s+(site|website|server|store|shop|page|app|database|db|data|version|system)",
+    r"roll(s|ed|ing)?\s*-?\s*(out|back)", r"rollouts?", r"rollbacks?", r"launch\w*", r"activat\w*", r"un-?paus\w*",
+    r"releas(e|es|ed|ing)\s+(the|a|an|it|this|that|v?\d|new|version|to|on)", r"promot(e|es|ed|ing)\s+(the|it|this|that|to)",
+    r"migrat(e|es|ed|ing)\s+(the\s+)?(database|db|data|users|customers|site|server)", r"dns", r"domains?\s+records?",
     # tool names that send or change a calendar
     r"send_message", r"create_event", r"update_event", r"create_draft",
 ]
+# Tool names are matched anywhere, also inside a full name such as mcp__claude_ai_Gmail__send_message (an underscore
+# is part of a word, so a word boundary would miss them), and any MCP tool whose name says it sends, replies, creates,
+# changes, deletes, posts, publishes or runs a campaign.
+RISKY_TOOLS = [
+    r"send_\w*", r"\w*_send\b", r"reply_\w*", r"\w*_reply\b", r"forward_\w*", r"create_event", r"update_event", r"delete_event",
+    r"create_draft", r"update_draft", r"\w*campaign\w*", r"activate_\w*", r"broadcasts?_send\w*",
+    r"mcp__[\w-]*?__(?:send|reply|create_|update_|delete|activate|post|publish|forward|trash|share|start_|resume_|"
+    r"add_leads|buy|pay|purchase|book|cancel|transfer|refund|invite|respond|remove|bulk_|merge|deploy|execute|apply_)[\w-]*",
+]
 RISKY = re.compile(
     r"\b(?:" + "|".join(RISKY_WORDS) + r")\b"
+    r"|(?:" + "|".join(RISKY_TOOLS) + r")"
+    r"|(?<![\w-])(?:-[a-z]*(?:rf|fr)[a-z]*|-(?:fdx?|dfx?|xfd|xdf|fxd|dxf)|--force|--hard)\b|/dev/null"   # rm -rf, git clean -fdx, --force
     r"|[$€£¥]\s?\d|\d\s?[$€£¥]"                                     # an amount of money
     r"|[\w.+-]+@[\w-]+\.[\w.-]+"                                     # an email address
     r"|\bhttps?://|\bwww\.|\b[\w-]+\.(com|net|org|io|co|uk|pt|de|fr|es|eu|app|dev|ai|me|biz|info|shop|store)\b"   # a web address
@@ -265,19 +316,21 @@ def new_id():
 # ---------------------------------------------------------------------------------------------------- the move
 def migrate():
     """Once: the in-between version kept its settings in ~/.config/jarvis/crew.json and its data in
-    ~/.local/share/jarvis/crew/. Only someone who had that view has those files, so their look stays the dark one.
-    The old files are left as they are, and a mark says the move is done: deleting agents-view.json or the data
-    folder later starts afresh, it doesn't bring the old ones back."""
+    ~/.local/share/jarvis/crew/. Their groups and data come across; the look does not: everyone starts on Plain,
+    the app's own look, and HUD is one click away (kept once chosen). The old files are left as they are, and a mark
+    says the move is done: deleting agents-view.json or the data folder later starts afresh, it doesn't bring the old
+    ones back."""
     if MOVED.exists() or not (OLD_CONFIG.is_file() or OLD_DATA.is_dir()):
         return
     done = True
     if not CONFIG.exists() and OLD_CONFIG.is_file():
         old = read_json(OLD_CONFIG, {})
-        new = {"theme": "hud"}
+        new = {}   # the groups move; the look stays the app's own (Plain) until the person picks HUD
         if isinstance(old.get("groups"), list):
             new["groups"] = old["groups"]
         try:
-            write_atomically(CONFIG, json.dumps(new, indent=2, ensure_ascii=False) + "\n", 0o600)
+            if new:
+                write_atomically(CONFIG, json.dumps(new, indent=2, ensure_ascii=False) + "\n", 0o600)
         except OSError:
             done = False
     if not DATA.exists() and OLD_DATA.is_dir():
@@ -1355,7 +1408,10 @@ def suggestion_json(o):
     return {"id": o.get("id", ""), "agent": o.get("to", ""), "kind": o.get("kind", ""), "title": o.get("title", ""),
             "detail": detail, "answers": list(o.get("options") or []) if o.get("kind") == "question" else [],
             "from": o.get("from", ""), "to": o.get("to", ""), "status": st,
-            "error": (str(o.get("error") or o.get("result") or "The change wasn't made.") if st == "failed" else "")}
+            "error": (str(o.get("error") or o.get("result") or "The change wasn't made.") if st == "failed" else ""),
+            # added to contract v2: the evidence and the change on their own (detail keeps both), and whether a yes
+            # starts a background job
+            "why": str(o.get("why") or ""), "change": str(o.get("change") or ""), "startsJob": bool(o.get("startsJob"))}
 
 
 def visible_suggestions(items, at=None):
