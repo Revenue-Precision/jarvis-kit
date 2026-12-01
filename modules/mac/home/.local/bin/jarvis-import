@@ -21,8 +21,9 @@ What it does, all inside your home folder, readable by you only (folders 700, fi
   - the kit's own scripts are never replaced: the Mac has its own versions. A copy of yours that differs from the
     kit's (your own change, or an older kit) is kept aside for you to look at.
   - /home/<you>/ in your files becomes your Mac home folder.
-  - if your export has the Crew app (it showed your agents at a glance), its blocks and its look come across in
-    ~/.config/jarvis/agents-view.json: Jarvis Chat's Agents tab shows your agents in those blocks, with the HUD look.
+  - if your export has the Crew app (it showed your agents at a glance), its blocks come across in
+    ~/.config/jarvis/agents-view.json: Jarvis Chat's Agents tab shows your agents in those blocks. The tab starts in
+    its Plain look; the Crew app's dark look is HUD, one click away in the tab's Plain | HUD switch.
 Never: secrets (the export has none: set up secrets.env and tokens on the Mac yourself), anything outside your home
 folder, a schedule switched on, a link followed, a program from the export run.
 Everything it did is written to ~/.local/share/jarvis/imported/<time>/IMPORT-REPORT.md, next to a private copy of
@@ -468,10 +469,11 @@ def crew_groups(app):
 
 
 def do_crew(app, plan):
-    """The Crew app's blocks (Work, Every day...) and its dark look go into ~/.config/jarvis/agents-view.json, which
-    Jarvis Chat's Agents tab reads: {"theme": "hud", "groups": [...]}. Merged into one you already have: your own
-    blocks and your own choice of look are kept. Returns None for an app that isn't Crew, else what the file now holds:
-    {"theme": the look, "blocks": "crew" | "yours"}, or {"unread": True} when the file you have couldn't be read."""
+    """The Crew app's blocks (Work, Every day...) go into ~/.config/jarvis/agents-view.json, which Jarvis Chat's Agents
+    tab reads: {"groups": [...]}. Merged into one you already have: your own blocks are kept. The look is never set
+    here: the tab starts in Plain, and HUD (the Crew app's dark look) is the person's own choice, in the tab. Returns
+    None for an app that isn't Crew, else what the file now holds: {"theme": the look you chose, or None,
+    "blocks": "crew" | "yours"}, or {"unread": True} when the file you have couldn't be read."""
     groups = crew_groups(app)
     if not groups:
         return None
@@ -487,46 +489,35 @@ def do_crew(app, plan):
             plan.did("Agents view", f"{short(dst)} is there but couldn't be read, so it was left as it is "
                                     "(the Crew app's blocks were not copied into it)")
             return {"unread": True}
-    new, kept, what = dict(view), [], []
+    theme = view.get("theme") if isinstance(view.get("theme"), str) else None
     if isinstance(view.get("groups"), list) and view["groups"]:
-        kept.append("your own blocks")
-    else:
-        new["groups"] = groups
-        what.append(f"the Crew app's blocks ({', '.join(g['title'] for g in groups)})")
-    if view.get("theme"):
-        kept.append("your choice of look")
-    else:
-        new["theme"] = "hud"
-        what.append("the HUD look")
-    now = {"theme": new.get("theme"), "blocks": "yours" if "your own blocks" in kept else "crew"}
-    if not what:
-        plan.did("Agents view", f"{short(dst)} already has {' and '.join(kept)}, so it was kept as it is")
-        return now
-    plan.did("Agents view", f"{' and '.join(what)} → {short(dst)}" + (f" (kept {' and '.join(kept)})" if kept else ""))
+        plan.did("Agents view", f"{short(dst)} already has your own blocks, so it was kept as it is")
+        return {"theme": theme, "blocks": "yours"}
+    new = dict(view, groups=groups)
+    plan.did("Agents view", f"the Crew app's blocks ({', '.join(g['title'] for g in groups)}) came across → {short(dst)}")
     if not plan.dry:
         dst.parent.mkdir(parents=True, exist_ok=True)
         tmp = dst.with_name(".agents-view.json.import-tmp")
         tmp.write_text(json.dumps(new, indent=2) + "\n", encoding="utf-8")
         os.chmod(tmp, 0o600)
         os.replace(tmp, dst)
-    return now
-
-
-LOOKS = {"hud": "the HUD look", "plain": "the Plain look"}
+    return {"theme": theme, "blocks": "crew"}
 
 
 def crew_next(view, dst):
-    """The Next line for the Agents tab, saying the look and blocks the file really has (what do_crew returned)."""
+    """The Next line for the Agents tab: the blocks the file really has (what do_crew returned), and where HUD is."""
     head = "Your scheduled agents are in Jarvis Chat's Agents tab (Map, Cards or List)"
     tail = f"The Crew app doesn't need to be built on the Mac; its source is in {short(dst)}."
     if view.get("unread"):
         return (f"{head}. Your ~/.config/jarvis/agents-view.json couldn't be read, so it was left as it is and the Crew "
                 f"app's blocks were not copied in: fix or delete that file, then run the import again. {tail}")
-    theme = view.get("theme")
-    theme = theme if isinstance(theme, str) else ""   # the tab shows anything else as Plain
-    look = LOOKS.get(theme) or (f"your own look ({theme})" if theme else "the Plain look")
     blocks = "your own blocks" if view.get("blocks") == "yours" else "the blocks you had in the Crew app"
-    return f"{head}, with {look} and {blocks} (~/.config/jarvis/agents-view.json; the tab has a Plain | HUD switch). {tail}"
+    if view.get("theme") == "hud":
+        look = "It keeps the HUD look you picked; the tab's Plain | HUD switch changes it."
+    else:
+        look = ("It starts in the Plain look. The Crew app's dark look is HUD: pick it in the tab's Plain | HUD switch "
+                "(it stays once picked).")
+    return f"{head}, in {blocks} (~/.config/jarvis/agents-view.json). {look} {tail}"
 
 
 def do_apps(root, plan, env):

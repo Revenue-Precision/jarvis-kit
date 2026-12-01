@@ -27,7 +27,8 @@ agents_list() {   # agents_list ["a line to add"]: your agents' list, in Termina
   local f=$HOME/.local/state/jarvis/agents-list.md rc
   if [ -t 1 ]; then "$HOME/.local/bin/jarvis-agents" list; rc=$?; [ -n "${1:-}" ] && echo "$1"; exit $rc; fi
   mkdir -p "${f%/*}"
-  { echo "# Your Agents"; echo; echo '```'; "$HOME/.local/bin/jarvis-agents" list 2>&1; echo '```'
+  # an indented code block: nothing in the list (a line of backticks, <, &) can end it or turn into HTML
+  { echo "# Your Agents"; echo; "$HOME/.local/bin/jarvis-agents" list 2>&1 | sed 's/^/    /'
     [ -n "${1:-}" ] && { echo; echo "$1"; }; } > "$f"
   "$HOME/.local/bin/mdview" "$f" "Your Agents" >/dev/null 2>&1 || tell "Your agents' list couldn't be shown. In Terminal, run: jarvis agents"
 }

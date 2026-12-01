@@ -45,8 +45,13 @@ See what's going on:
 Agents that run on a timer (a systemd user timer named `jarvis-*`, launchd on a Mac) are listed by `jarvis-agents`,
 and shown in Jarvis Chat's **Agents** tab (`jarvis agents` opens it). Its three layouts are **Map** (the agents in
 blocks around the core), **Cards** and **List**, in either look: **Plain** (Jarvis Chat's own colours, light or dark)
-or **HUD** (dark, cyan, monospace). The switch is in the tab, or `jarvis-agents settings theme plain|hud`; your blocks
-and the look are kept in `~/.config/jarvis/agents-view.json`.
+or **HUD** (dark, cyan, monospace). Plain is the look everyone starts with, and nothing switches you to HUD by itself;
+once you pick HUD, it stays. The switch is in the tab, or `jarvis-agents settings theme plain|hud`; your blocks and
+the look are kept in `~/.config/jarvis/agents-view.json`.
+
+These are not the product agents (one Claude per product repo, which work on a branch and open pull requests:
+`jarvis-agent list`, `jarvis-agent run <name> "task"`). "My agents" usually means the scheduled ones, and every
+Jarvis session knows the difference.
 
 | Command | Does |
 |---|---|
@@ -55,6 +60,7 @@ and the look are kept in `~/.config/jarvis/agents-view.json`.
 | `jarvis-agents run <id>` | runs it now |
 | `jarvis-agents enable <id>` / `disable <id>` | switches it on or off on this computer (**Switch on** / **Switch off** in its panel). Moving an agent to another computer: switch it off here first, then on there; anything that sends must run on one machine |
 | `jarvis-agents say` | one sentence about all of them ("how are my agents doing?" by voice) |
+| `jarvis-agents log <id>` | what that agent printed on its last runs (its journal; on a Mac its log file). Only reads |
 | `jarvis-agents review` | a read-only review of your agents that suggests small improvements (**Get suggestions** in the tab). Approve or skip each in the tab; questions always wait for you, and only **Yes, go ahead** (or the answer you pick) lets one happen. An approved change runs no code and may edit only that agent's brief, and its own script only for an improvement you approved when nothing else runs that script |
 
 The review can run by itself on weekdays at 12:15: `systemctl --user enable --now jarvis-agents-review.timer`.

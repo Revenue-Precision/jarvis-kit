@@ -95,8 +95,10 @@ doctor. The Jarvis window opens at the end.
 `./install-mac.sh --check` only lists what is missing; `./install.sh --dry-run` shows everything the installer would do.
 
 **You should see:** "Done." and a short "Next" list. Your own shell, bash and tools are left as they are; the
-installer only adds one marked line to `~/.zprofile` so Terminal finds Jarvis's commands (`jarvis`, `jarvis-mac`,
-`jarvis doctor`, `systemctl`). Open a new Terminal window to use them.
+installer only adds one marked line to `~/.zprofile`, and to the file bash reads when Terminal opens (the first of
+`~/.bash_profile`, `~/.bash_login`, `~/.profile`), so Terminal finds Jarvis's commands (`jarvis`, `jarvis-mac`,
+`jarvis doctor`, `jarvis-agents`, `systemctl`) whichever of the two shells it runs. Open a new Terminal window to use
+them.
 
 **You will also see:** macOS saying "Background Items Added" a few times, with names like `jarvis-night`,
 `brief-watch` or Hammerspoon. That is Jarvis's schedule: the morning brief, the nudges, the night run. Leave them on.
@@ -179,8 +181,9 @@ shared kit. What it does:
   kit's is kept aside for you to look at.
 - `/home/<you>/` in your files becomes your Mac home folder; links in the export are left out; nothing from it is run.
 - **The Crew app**, if you built it (it showed your agents at a glance): its blocks (which agent sits in which group)
-  go into `~/.config/jarvis/agents-view.json` with the HUD look, yours only, so Jarvis Chat's Agents tab looks the way
-  the app did. The app itself doesn't need building on the Mac.
+  go into `~/.config/jarvis/agents-view.json`, yours only, so Jarvis Chat's Agents tab groups your agents the way the
+  app did. The look isn't changed: the tab starts in Plain, and the app's dark look is HUD, one click away in the tab's
+  Plain | HUD switch. The app itself doesn't need building on the Mac.
 
 The report it prints (also saved under `~/.local/share/jarvis/imported/`) ends with what is still to do: tokens
 marked `<SET ON MAC>`, `secrets.env`, signing in to `gh`, `vercel` or `gcloud` again, and the porting guide for the
@@ -359,13 +362,21 @@ its title.
 Agents that run on a schedule (launchd on a Mac, made from their unit files) are in Jarvis Chat's **Agents** tab:
 Jarvis menu › Agents › Show All Agents…, `jarvis agents`, or "show me my agents". Map, Cards or List, in the
 **Plain** look (the app's own colours, light or dark) or the **HUD** look (dark, cyan, monospace): the switch is in the
-tab, or say "agents theme HUD". Click an agent for its last report, its questions, a chat with it, Run Now,
+tab, or say "agents theme HUD". Plain is the look everyone starts with, and nothing switches you to HUD by itself (not
+an update, not `jarvis-import`); once you pick HUD, it stays. Click an agent for its last report, its questions, a chat with it, Run Now,
 Talk to Agent and Switch Off.
 
 - **Switched off:** an agent that is installed but not running on its schedule here (one you brought from Omarchy,
   say) shows as switched off, with a **Switch On** button and a reminder to switch it off on the other computer first.
   Switch On makes its LaunchAgent; Switch Off (or "switch off the leads agent") removes it and the agent stays in the
   tab, switched off. Switching on is never done by voice: "switch on the leads agent" opens the tab.
+- **Scheduled outside Jarvis's list:** an agent launchd runs from its LaunchAgent (loaded, on schedule) shows as on
+  even when Jarvis's own list (`~/.local/state/jarvis/mac/units-enabled`) doesn't have it, with its next run from that
+  LaunchAgent's schedule. `jarvis doctor` names such agents, with the command that hands them over to Jarvis without
+  running anything (`systemctl --user enable <unit>`), so kit updates to their schedule reach them.
+- **What an agent printed:** `jarvis-agents log <id>` (the log launchd writes, in `~/.local/state/jarvis/logs`).
+- **Not the product agents:** those are one Claude per product repo (`jarvis-agent`, Jarvis menu › Agents › an
+  agent). "My agents" usually means the scheduled ones, and every Claude session on the Mac knows the difference.
 
 - **What waits for you:** the Agents menu has a line such as "2 Questions from Your Agents" when there is something.
   "How are my agents doing?" answers in one sentence (`jarvis-agents say`).
@@ -379,7 +390,8 @@ Talk to Agent and Switch Off.
 - **Chat replies never start anything on their own:** asking an agent something gets an answer. On its own a reply
   may change only that agent's brief; a job or a bigger change it proposes waits for your Yes, and so does a note for
   another agent unless you let notes go ahead (then a note that can't send, spend or delete is made at once).
-- **Talk and Resume** open Claude in Terminal in its default mode: it asks you before it changes or runs anything.
+- **Talk and Resume** open Claude in Terminal in its default permission mode, never auto: it asks you before it changes
+  or runs anything. The quick chat runs in that mode too.
 - Your blocks and the look are kept in `~/.config/jarvis/agents-view.json`; without Jarvis Chat, `jarvis-agents list`
   shows the same in Terminal.
 
@@ -460,6 +472,12 @@ tail -50 ~/.local/state/voice-command/log.txt     # what the voice heard and did
   start with your Terminal's PATH. Open Terminal, go to the kit (`cd ~/Work/jarvis-kit`) and run `./install-mac.sh`
   again: it remembers where your tools are.
 - **Nothing shows over a full-screen app.** Hammerspoon's Dock icon is on (`jarvis doctor` says how to switch it off).
+- **Terminal says "systemctl: command not found" or "jarvis-agents: command not found".** The PATH line isn't in a
+  file your shell reads. `jarvis doctor` says which file (run it as `~/.local/bin/jarvis doctor`); running
+  `./install.sh` again from `~/Work/jarvis-kit` adds the line to `~/.zprofile` and to bash's login file. Then open a new
+  Terminal window.
+- **The parity check fails with "needs python3-yaml (PyYAML)".** Run `brew install pyyaml` (`jarvis doctor` asks for
+  it once the check is set up).
 
 The Hammerspoon console (Hammerspoon's menu bar icon › Console) shows errors as they happen. Paste any of it into a Jarvis chat
 and ask it to fix it: it can edit its own Lua and scripts, and the kit's rules have it push the fix back.

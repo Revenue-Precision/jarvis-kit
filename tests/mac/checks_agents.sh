@@ -9,6 +9,7 @@ cat > "$FAKEC/launchctl" <<'EOF'
 echo "$*" >> "$FAKE_STATE/agents-launchctl.log"
 case $1 in
   print) lab=${2##*/}; s=$FAKE_STATE/agents-print/$lab
+         [ -f "$FAKE_STATE/agents-unloaded/$lab" ] && exit 113   # written, but launchd hasn't loaded it
          if [ -f "$s" ]; then cat "$s"; exit 0; fi
          [ -f "$HOME/Library/LaunchAgents/$lab.plist" ] || exit 113
          printf '\tstate = not running\n\truns = 0\n\tlast exit code = (never exited)\n' ;;
@@ -99,6 +100,49 @@ out=$(MC "$CBM/jarvis-agents" enable watch 2>&1); rc=$?
 check "Mac: enable makes the agent's LaunchAgent, and it then shows as switched on, with its next run" "[ $rc = 0 ] && grep -Eq '^Switched on Watch: next run (today|tomorrow) at [0-9]{2}:[0-9]{2}\\.\$' <<<\"\$out\" && [ -f '$HC/Library/LaunchAgents/com.jarvis.jarvis-watch.plist' ] && SCC is-enabled --quiet jarvis-watch.timer && MC '$CBM/jarvis-agents' list --json | jq -e '.agents[] | select(.id==\"watch\") | .state != \"off\" and .nextRun != null' >/dev/null"
 out=$(MC "$CBM/jarvis-agents" disable watch 2>&1); rc=$?
 check "Mac: disable removes the LaunchAgent, and the agent shows as off again" "[ $rc = 0 ] && [ \"\$out\" = 'Switched off Watch.' ] && [ ! -e '$HC/Library/LaunchAgents/com.jarvis.jarvis-watch.plist' ] && ! SCC is-enabled --quiet jarvis-watch.timer && [ \"\$(MC '$CBM/jarvis-agents' list --json | jq -r '.agents[] | select(.id==\"watch\") | .state')\" = off ]"
+# an agent launchd runs from its LaunchAgent although it is missing from the stand-in's list (an older Jarvis wrote it,
+# or the list was lost): it shows as on, with the next run from the LaunchAgent's own schedule, and Switch Off removes it
+printf '[Unit]\nDescription=Jarvis tidy-up\n[Service]\nType=oneshot\nExecStart=%%h/.local/bin/jarvis-tidy\n' > "$CUM/jarvis-tidy.service"
+printf '[Timer]\nOnCalendar=Mon..Fri 09:30\n[Install]\nWantedBy=timers.target\n' > "$CUM/jarvis-tidy.timer"
+python3 - "$HC/Library/LaunchAgents/com.jarvis.jarvis-tidy.plist" "$CLOG/jarvis-tidy.log" <<'PY'
+import plistlib, sys
+plistlib.dump({"Label": "com.jarvis.jarvis-tidy", "ProgramArguments": ["/bin/true"], "StandardOutPath": sys.argv[2],
+               "StartCalendarInterval": [{"Hour": 7, "Minute": 15}, {"Hour": 19, "Minute": 45}]}, open(sys.argv[1], "wb"))
+PY
+printf 'tidied 3 files\n' > "$CLOG/jarvis-tidy.log"; touch -d "@$((NOWC-120))" "$CLOG/jarvis-tidy.log"
+NOWO=$(date +%s)
+NEXTO=$(python3 -c "
+import datetime as dt
+t = dt.datetime.fromtimestamp($NOWO).replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
+while (t.hour, t.minute) not in ((7, 15), (19, 45)): t += dt.timedelta(minutes=1)
+print(int(t.timestamp()))")
+MC "$CBM/jarvis-agents" list --json --fresh > "$T/agents-outside.json" 2>&1
+check "Mac: an agent launchd runs from outside the stand-in's list shows as on, with its next run from its LaunchAgent's schedule" "! grep -qx 'jarvis-tidy.timer' '$HC/.local/state/jarvis/mac/units-enabled' && jq -e --argjson n $NEXTO '.agents[] | select(.id==\"tidy\") | .state == \"ok\" and (.nextRun - \$n | fabs) <= 60 and .lastRun == $((NOWC-120))' '$T/agents-outside.json' >/dev/null"
+check "...the stand-in's read-only views count it as switched on" "SCC is-enabled --quiet jarvis-tidy.timer && SCC is-active --quiet jarvis-tidy.timer && SCC show -p UnitFileState,ActiveState jarvis-tidy.timer | grep -qx 'UnitFileState=enabled' && SCC list-timers --all --output=json | jq -e 'any(.[]; .unit == \"jarvis-tidy.timer\" and .next > 0)' >/dev/null && SCC list-timers | grep -q '^jarvis-tidy.timer'"
+check "...daemon-reload leaves its LaunchAgent as it is (only the list's agents are rewritten)" "SCC daemon-reload && python3 -c \"import plistlib; d = plistlib.load(open('$HC/Library/LaunchAgents/com.jarvis.jarvis-tidy.plist', 'rb')); assert d['ProgramArguments'] == ['/bin/true']\""
+mkdir -p "$FAKE_STATE/agents-unloaded"; : > "$FAKE_STATE/agents-unloaded/com.jarvis.jarvis-tidy"
+check "...a LaunchAgent launchd hasn't loaded doesn't count: off" "! SCC is-enabled --quiet jarvis-tidy.timer && [ \"\$(MC '$CBM/jarvis-agents' list --json --fresh | jq -r '.agents[] | select(.id==\"tidy\") | .state')\" = off ]"
+rm -f "$FAKE_STATE/agents-unloaded/com.jarvis.jarvis-tidy"
+out=$(MC "$CBM/jarvis-agents" disable tidy 2>&1); rc=$?
+check "...Switch Off removes its LaunchAgent, and it shows as off" "[ $rc = 0 ] && [ \"\$out\" = 'Switched off Tidy-up.' ] && [ ! -e '$HC/Library/LaunchAgents/com.jarvis.jarvis-tidy.plist' ] && ! SCC is-enabled --quiet jarvis-tidy.timer && [ \"\$(MC '$CBM/jarvis-agents' list --json --fresh | jq -r '.agents[] | select(.id==\"tidy\") | .state')\" = off ]"
+python3 - "$HC/Library/LaunchAgents/com.jarvis.jarvis-tidy.plist" <<'PY'
+import plistlib, sys
+plistlib.dump({"Label": "com.jarvis.jarvis-tidy", "ProgramArguments": ["/bin/true"], "StartInterval": 3600}, open(sys.argv[1], "wb"))
+PY
+MC "$CBM/jarvis-kit" doctor > "$T/doctor-outside.log" 2>&1
+check "doctor names an agent scheduled outside Jarvis's list, and the command that hands it over without running it" "grep -q \"1 agent(s) run on a schedule outside Jarvis's list.*: jarvis-tidy.timer\" '$T/doctor-outside.log' && grep -q 'hand them over to Jarvis (this runs nothing): systemctl --user enable jarvis-tidy.timer\$' '$T/doctor-outside.log'"
+# the parity check (work) needs PyYAML: the installer lists it as optional, and doctor asks for it once it is in use
+printf '#!/bin/sh\n[ "$2" = "import yaml" ] && exit 1\nexec python3 "$@"\n' > "$T/py-noyaml"; chmod +x "$T/py-noyaml"
+MC env JARVIS_PYTHON="$T/py-noyaml" "$CBM/jarvis-kit" doctor > "$T/doctor-yaml0.log" 2>&1
+echo '{}' > "$HC/.config/jarvis/parity.json"
+MC env JARVIS_PYTHON="$T/py-noyaml" "$CBM/jarvis-kit" doctor > "$T/doctor-yaml1.log" 2>&1
+MC "$CBM/jarvis-kit" doctor > "$T/doctor-yaml2.log" 2>&1; rm -f "$HC/.config/jarvis/parity.json"
+check "Mac: PyYAML is optional for the work module; doctor asks for it (brew install pyyaml) once the parity check is set up" "grep -q 'optional, not installed: pyyaml (work)' '$T/doctor-yaml0.log' && ! grep -q 'parity check' '$T/doctor-yaml0.log' && grep -q 'the parity check (jarvis-parity-daily) can read YAML (PyYAML): brew install pyyaml' '$T/doctor-yaml1.log' && { ! python3 -c 'import yaml' || { grep -q '✓ the parity check (jarvis-parity-daily) can read YAML' '$T/doctor-yaml2.log' && ! grep -q 'not installed: pyyaml' '$T/doctor-yaml2.log'; }; }"
+check "...and Linux's work module is as it was (no pyyaml in its own lists)" "! grep -E '^(DEPS|OPTDEPS)=' '$KIT/modules/work/module.conf' | grep -q pyyaml"
+: > "$FAKE_STATE/agents-launchctl.log"
+SCC enable jarvis-tidy.timer > /dev/null 2>&1
+check "...and that command puts it on the list and rewrites its LaunchAgent from the unit file, running nothing" "grep -qx 'jarvis-tidy.timer' '$HC/.local/state/jarvis/mac/units-enabled' && python3 -c \"import plistlib; d = plistlib.load(open('$HC/Library/LaunchAgents/com.jarvis.jarvis-tidy.plist', 'rb')); assert d['ProgramArguments'] == ['$CBM/jarvis-tidy'] and d['StartCalendarInterval'][0]['Hour'] == 9\" && ! grep -Eq 'kickstart|bootstrap' '$FAKE_STATE/agents-launchctl.log'"
+SCC disable jarvis-tidy.timer > /dev/null 2>&1; rm -f "$CUM/jarvis-tidy.service" "$CUM/jarvis-tidy.timer" "$CLOG/jarvis-tidy.log"
 : > "$FAKE_STATE/misc.log"; rm -rf "$HC/.local/state/jarvis/term"
 check "talk opens a terminal (jarvis-term) with a new Claude session primed with the agent, its title kept, in Claude's default permission mode" "MC '$CBM/jarvis-agents' talk leads >/dev/null && grep -q 'open -a Terminal .*\\.command' '$FAKE_STATE/misc.log' && grep -q 'CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 claude -n Daily\\\\ leads\\\\ agent --permission-mode default' \"\$(ls '$HC'/.local/state/jarvis/term/*.command | head -1)\""
 check "...never in auto mode (the agent's report is material to read, not instructions)" "! grep -q 'permission-mode auto' \"\$(ls '$HC'/.local/state/jarvis/term/*.command | head -1)\""
@@ -146,6 +190,25 @@ check "Linux, a Jarvis Chat that knows --view (its --help says so): opened on th
 check "Linux, a Jarvis Chat from before --view: opened as it is, with a note to open its Agents tab" "waitfor \"grep -qx 'uwsm-app -- jarvis-chat' '$FAKE_STATE/launch.log'\" && grep -q \"notify-send -a Jarvis Your agents Your agents are in Jarvis Chat's Agents tab\" '$FAKE_STATE/launch.log'"
 : > "$FAKE_STATE/launch.log"; LJ none agents > "$T/ja-linux.out" 2>&1
 check "Linux, no Jarvis Chat, from a key or the voice: the list in a reading window" "waitfor \"grep -q 'mdview $HLJ/.local/state/jarvis/agents-list.md' '$FAKE_STATE/launch.log'\" && grep -q 'Daily leads' '$HLJ/.local/state/jarvis/agents-list.md' && [ ! -s '$T/ja-linux.out' ]"
+# a summary line of only backticks, or with < and &, stays text: the list is an indented code block (mdview renders
+# with cmark-gfm --unsafe, so a fence it closes early would let the rest through as HTML)
+odd_list() { printf '#!/bin/sh\nprintf "Daily leads  [ok]  (leads)\\n\\140\\140\\140\\n<img src=x onerror=alert(1)> & more\\n\\n  last line\\n"\n' > "$1"; chmod +x "$1"; }
+fenced_ok() { python3 - "$1" "$2" <<'PY'
+import sys
+lines = open(sys.argv[1]).read().split("\n")
+assert lines[0] == sys.argv[2] and lines[1] == "", lines[:2]
+body = lines[2:]
+while body and body[-1] == "": body.pop()
+assert body == ["    Daily leads  [ok]  (leads)", "    ```", "    <img src=x onerror=alert(1)> & more", "    ", "      last line"], body
+PY
+}
+mkdir -p "$FL/odd"; odd_list "$FL/odd/jarvis-agents"; rm -f "$HLJ/.local/state/jarvis/agents-list.md"
+LJ odd agents > /dev/null 2>&1
+check "Linux: the list window shows the list as an indented code block, so backticks, < and & in it stay text" "waitfor \"[ -s '$HLJ/.local/state/jarvis/agents-list.md' ]\" && fenced_ok '$HLJ/.local/state/jarvis/agents-list.md' '# Your agents'"
+HMJ=$T/home-mlaunch; mkdir -p "$HMJ/.local/bin"; odd_list "$HMJ/.local/bin/jarvis-agents"
+printf '#!/bin/sh\necho "mdview $*" >> "$FAKE_STATE/launch.log"\n' > "$HMJ/.local/bin/mdview"; chmod +x "$HMJ/.local/bin/mdview"
+env HOME="$HMJ" JARVIS_OS_OVERRIDE=Darwin FAKE_STATE="$FAKE_STATE" bash "$KIT/modules/mac/home/.local/bin/jarvis" agents < /dev/null > /dev/null 2>&1
+check "Mac: the same for the reading window" "fenced_ok '$HMJ/.local/state/jarvis/agents-list.md' '# Your Agents'"
 check "Linux, no desktop (no WAYLAND_DISPLAY): the list is printed" "env -u JARVIS_OS_OVERRIDE -u WAYLAND_DISPLAY HOME='$HLJ' PATH='$FL/none:$FL:$PATH' bash '$KIT/modules/core/home/.local/bin/jarvis' agents < /dev/null | grep -q 'Daily leads'"
 
 # ---- the voice lines for your scheduled agents: each catches what it should, and a request about product agents' work

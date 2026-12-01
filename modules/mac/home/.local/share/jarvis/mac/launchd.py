@@ -10,6 +10,8 @@ triggers of whichever of them are enabled.
 
   launchd.py plist <unit>...        print the plist for a unit's base name (what enable would install)
   launchd.py calendar "<OnCalendar>" print the StartCalendarInterval entries for one expression (tests)
+  launchd.py outside                 the timers and watched folders launchd runs although they aren't on the enabled
+                                     list (jarvis-kit doctor names them: systemctl --user enable <unit> hands them over)
 """
 import json, os, plistlib, re, shlex, subprocess, sys, time
 from pathlib import Path
@@ -428,6 +430,86 @@ def timer_times(base, now=None):
     return (min(cands) if cands else None), last
 
 
+# ---------------------------------------------------------------------------------------------- agents outside the list
+# An agent can be scheduled by launchd without being on the enabled list: its LaunchAgent written by an older Jarvis,
+# or by hand, or the list lost. It runs all the same, so the read-only views (is-enabled, is-active, show, list-timers)
+# count it as switched on. Nothing rewrites it: daemon-reload and install() go by the list only. `enable` puts it on
+# the list (and rewrites its LaunchAgent from the unit files); `disable` removes it, as for any other.
+TRIGGER_KEYS = {".timer": ("StartCalendarInterval", "StartInterval"), ".path": ("WatchPaths", "QueueDirectories")}
+
+
+def agent_plist(base):
+    """The LaunchAgent written for a base name, as a dict (None when there is none, or it can't be read)."""
+    try:
+        d = plistlib.loads((AGENTS / f"{PREFIX}{base}.plist").read_bytes())
+    except Exception:
+        return None
+    return d if isinstance(d, dict) and d.get("Label", PREFIX + base) == PREFIX + base else None
+
+
+def outside(unit, enabled=None):
+    """Is this timer or watched folder scheduled by launchd although it isn't on the enabled list? (Its unit file is
+    here, its LaunchAgent has that kind of trigger, and launchd has it loaded.)"""
+    kind = unit[unit.rfind("."):]
+    if kind not in TRIGGER_KEYS or unit in (read_enabled() if enabled is None else enabled):
+        return False
+    if not (UNITS / unit).is_file():
+        return False
+    d = agent_plist(base_of(unit))
+    return bool(d) and any(d.get(k) for k in TRIGGER_KEYS[kind]) and loaded(base_of(unit))
+
+
+def outside_units(enabled=None):
+    """Every timer and watched folder launchd schedules from outside the enabled list."""
+    en = read_enabled() if enabled is None else enabled
+    out = []
+    for f in sorted(AGENTS.glob(f"{PREFIX}*.plist")) if AGENTS.is_dir() else []:
+        base = f.name[len(PREFIX):-len(".plist")]
+        out += [u for u in (f"{base}.timer", f"{base}.path") if outside(u, en)]
+    return out
+
+
+def is_enabled(unit, enabled=None):
+    en = read_enabled() if enabled is None else enabled
+    return unit in en or outside(unit, en)
+
+
+def switched_on():
+    """The enabled list, plus what launchd schedules from outside it (what the read-only views show)."""
+    en = read_enabled()
+    return en + [u for u in outside_units(en) if u not in en]
+
+
+def plist_times(base, now=None):
+    """(next, last) run from the LaunchAgent's own schedule (StartCalendarInterval, StartInterval), for an agent
+    scheduled outside the list: its unit file may say something else, but this is what launchd runs."""
+    now = int(now or time.time())
+    d = agent_plist(base) or {}
+    last = last_run(base)
+    if last is None and d.get("StandardOutPath"):   # an older LaunchAgent may log somewhere else
+        try:
+            st = Path(d["StandardOutPath"]).stat()
+            last = int(st.st_mtime) if st.st_size else None
+        except OSError:
+            pass
+    cands = []
+    cal = d.get("StartCalendarInterval")
+    cal = [cal] if isinstance(cal, dict) else cal if isinstance(cal, list) else []
+    cal = [e for e in cal if isinstance(e, dict)]
+    if cal:
+        n = next_fire(cal, now)
+        if n:
+            cands.append(n)
+    every = d.get("StartInterval")
+    if isinstance(every, int) and every > 0:
+        secs = max(10, every)
+        n = (last or loaded_at(base) or now) + secs
+        if n <= now:
+            n += ((now - n) // secs + 1) * secs
+        cands.append(n)
+    return (min(cands) if cands else None), last
+
+
 def job_state(base):
     """{"running", "exit" (the last exit code, None when it never exited; -1 when a signal ended it), "signal",
     "loaded"} from launchctl print."""
@@ -475,6 +557,9 @@ def main(a):
         sys.stdout.buffer.write(plist_bytes(build(base_of(a[1]), a[1:])))
     elif a[:1] == ["calendar"] and len(a) == 2:
         print(json.dumps(calendar(a[1])))
+    elif a == ["outside"]:
+        for u in outside_units():
+            print(u)
     else:
         print(__doc__); return 2
     return 0

@@ -251,8 +251,8 @@ fi
 info "Checking dependencies"
 missing=(); optmissing=()
 for m in $MODULES; do
-  for d in $(module_deps "$m" DEPS); do command -v "$d" >/dev/null 2>&1 || missing+=("$d ($m)"); done
-  for d in $(module_deps "$m" OPTDEPS); do command -v "$d" >/dev/null 2>&1 || optmissing+=("$d ($m)"); done
+  for d in $(module_deps "$m" DEPS); do have_dep "$d" || missing+=("$d ($m)"); done
+  for d in $(module_deps "$m" OPTDEPS); do have_dep "$d" || optmissing+=("$d ($m)"); done
 done
 if [ ${#missing[@]} -gt 0 ]; then
   warn "missing: ${missing[*]}"
@@ -467,14 +467,16 @@ if [ "$MAC" = 1 ]; then
     mkdir -p "$HOME/.hammerspoon"; [ -f "$HS" ] && backup_file "$HS"
     printf '\n%s\n' "$HS_INCLUDE" >> "$HS"; manifest_add hsinclude "$HS"; ok "loaded from ~/.hammerspoon/init.lua (backed up first)"
   fi
-  # Your own Terminal finds Jarvis's commands (jarvis, jarvis-mac, jarvis doctor, and Claude Code, which also lives in
-  # ~/.local/bin) and the Mac's stand-in for systemctl that the guides use: one marked line in the login file of zsh
-  # (the Mac's shell), and of bash when that is your shell. Added once; uninstall takes it out again.
-  PATH_LINE='export PATH="$HOME/.local/bin:$HOME/.local/share/jarvis/mac/shims:$PATH"   # added by jarvis-kit'
-  for rc in "$HOME/.zprofile" $([ "${SHELL##*/}" = bash ] && echo "$HOME/.bash_profile"); do
+  # Your own Terminal finds Jarvis's commands (jarvis, jarvis-mac, jarvis doctor, jarvis-agents, and Claude Code, which
+  # also lives in ~/.local/bin) and the Mac's stand-in for systemctl that the guides use: one marked line in the login
+  # file of zsh (the Mac's shell) and in the one bash reads (see mac_login_file), whatever $SHELL says now: this may be
+  # run from another shell than the one Terminal opens. Added once, on updates too; uninstall takes it out again (and
+  # removes a file it had to create, when nothing else was added to it).
+  for rc in "$(mac_login_file zsh)" "$(mac_login_file bash)"; do
     grep -qF '# added by jarvis-kit' "$rc" 2>/dev/null && continue
     if [ "$DRY" = 1 ]; then say_ "  [dry-run] add Jarvis's folders to PATH in $rc"; continue; fi
-    printf '\n%s\n' "$PATH_LINE" >> "$rc"; manifest_add pathline "$rc"
+    [ -e "$rc" ] || manifest_add pathnew "$rc"
+    printf '\n%s\n' "$MAC_PATH_LINE" >> "$rc"; manifest_add pathline "$rc"
     ok "Terminal finds Jarvis's commands (one line in ${rc/#$HOME/\~}): open a new Terminal window to use them"
   done
   [ "${SHELL##*/}" = fish ] && warn "your shell is fish: run  fish_add_path ~/.local/bin ~/.local/share/jarvis/mac/shims  so Terminal finds Jarvis's commands"

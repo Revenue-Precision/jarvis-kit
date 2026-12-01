@@ -10,7 +10,9 @@
   systemctl --user daemon-reload                       reload enabled agents whose unit file changed
   systemctl --user status UNIT
   systemctl suspend                                    put the Mac to sleep
-Units are the kit's own files in ~/.config/systemd/user; this is not a general systemd."""
+Units are the kit's own files in ~/.config/systemd/user; this is not a general systemd.
+A timer or watched folder launchd has loaded from its LaunchAgent counts as switched on even when it is missing from
+the enabled list (~/.local/state/jarvis/mac/units-enabled): it runs. enable adds it to the list; disable removes it."""
 import fnmatch, json, os, signal, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import launchd as L
@@ -54,7 +56,9 @@ def usec(t):
 
 def show(unit):
     """The properties jarvis-agents reads, the way systemd prints them (one Key=Value per line)."""
-    base, f, en = L.base_of(unit), L.UNITS / unit, unit in L.read_enabled()
+    base, f = L.base_of(unit), L.UNITS / unit
+    out = L.outside(unit)   # scheduled by launchd from outside the enabled list: it runs, so it is on
+    en = out or unit in L.read_enabled()
     P = L.parse_unit(f)
     d = {"Id": unit, "LoadState": "loaded" if f.exists() else "not-found", "UnitFileState": "enabled" if en else "disabled",
          "FragmentPath": str(f) if f.exists() else "", "Description": (P.get("Unit", {}).get("Description") or [""])[-1]}
@@ -63,7 +67,7 @@ def show(unit):
         d["ActiveState"] = "active" if en and L.loaded(base) else "inactive"
         d["TimersCalendar"] = " ".join(f"{{ OnCalendar={x} ; }}" for x in T.get("OnCalendar", []))
         d["TimersMonotonic"] = " ".join(f"{{ OnUnitActiveUSec={x} ; }}" for x in T.get("OnUnitActiveSec", []))
-        nxt, last = L.timer_times(base)
+        nxt, last = L.plist_times(base) if out else L.timer_times(base)
         d["NextElapseUSecRealtime"], d["LastTriggerUSec"] = usec(nxt if en else None), usec(last)
     elif unit.endswith(".path"):   # a watched folder: active while it is switched on
         d["ActiveState"] = "active" if en and L.loaded(base) else "inactive"
@@ -87,7 +91,7 @@ def active(unit):
         return True
     base = L.base_of(unit)
     if unit.endswith((".timer", ".path")):
-        return unit in L.read_enabled() and L.loaded(base)
+        return L.is_enabled(unit) and L.loaded(base)
     return L.running(base)
 
 
@@ -130,7 +134,7 @@ try:
             for s in states: print("active" if s else "inactive")
         rc = 0 if states and all(states) else 3
     elif cmd == "is-enabled":
-        en = L.read_enabled(); states = [u in en for u in units]
+        en = L.read_enabled(); states = [L.is_enabled(u, en) for u in units]
         if not quiet:
             for s in states: print("enabled" if s else "disabled")
         rc = 0 if states and all(states) else 1
@@ -143,21 +147,22 @@ try:
     elif cmd == "list-timers" and as_json:   # what systemd prints: microseconds since the epoch, 0 for none
         pats = [a for a in args[1:] if not a.startswith("-")] or ["*"]
         rows, t = [], int(time.time())
-        for u in sorted(L.read_enabled()):
+        en = L.read_enabled()
+        for u in sorted(L.switched_on()):
             if not u.endswith(".timer") or not any(fnmatch.fnmatch(u, p) for p in pats): continue
-            nxt, last = L.timer_times(L.base_of(u), t)
+            nxt, last = L.timer_times(L.base_of(u), t) if u in en else L.plist_times(L.base_of(u), t)
             rows.append({"next": usec(nxt), "left": usec(nxt - t) if nxt else 0, "last": usec(last),
                          "passed": usec(t - last) if last else 0, "unit": u, "activates": L.base_of(u) + ".service"})
         print(json.dumps(rows))
     elif cmd == "list-timers":
-        for u in sorted(L.read_enabled()):
+        for u in sorted(L.switched_on()):
             if not u.endswith(".timer"): continue
             T = L.parse_unit(L.UNITS / u).get("Timer", {})
             when = "; ".join(T.get("OnCalendar", []) + [f"every {x}" for x in T.get("OnUnitActiveSec", [])])
             print(f"{u:<36} {when}")
     elif cmd == "status":
         for u in units:
-            en = "enabled" if u in L.read_enabled() else "disabled"
+            en = "enabled" if L.is_enabled(u) else "disabled"
             print(f"{u}: {'active' if active(u) else 'inactive'} ({en}); log: {L.LOGS / (L.base_of(u) + '.log')}")
             rc = rc or (0 if active(u) else 3)
     elif cmd == "suspend":

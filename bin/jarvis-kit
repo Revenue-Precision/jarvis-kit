@@ -113,8 +113,8 @@ doctor)
   [[ ${JARVIS_USER_CONTEXT:-} == "not told yet"* ]] && note "Jarvis doesn't know what you do yet. Tell it: \"Remember that I'm a partner and handle sales\" (or set JARVIS_USER_CONTEXT in kit.env)"
   info "Commands"
   for m in $MODULES; do
-    for d in $(module_deps "$m" DEPS); do chk "$d ($m)" "command -v '$d'" "$(fix_of "$d")"; done
-    for d in $(module_deps "$m" OPTDEPS); do command -v "$d" >/dev/null || say_ "  ${c_dim}-${c_off} optional, not installed: $d ($m)"; done
+    for d in $(module_deps "$m" DEPS); do chk "$d ($m)" "have_dep '$d'" "$(fix_of "$d")"; done
+    for d in $(module_deps "$m" OPTDEPS); do have_dep "$d" || say_ "  ${c_dim}-${c_off} optional, not installed: $d ($m)"; done
   done
   info "Files"
   n=0; miss=0
@@ -204,6 +204,26 @@ doctor)
   info "Agents"
   chk "Jarvis sees your Claude Code sessions (hooks in ~/.claude/settings.json)" "grep -q jarvis-session-hook '$HOME/.claude/settings.json'" "run: python3 ~/.local/share/jarvis/mac/claude-hooks.py install"
   [ -d "/Applications/Jarvis Chat.app" ] || [ -d "$HOME/Applications/Jarvis Chat.app" ] || note "the Jarvis Chat window isn't built yet (optional): jarvis-kit apps"
+  # agents launchd runs from a LaunchAgent although they aren't on Jarvis's list (an older Jarvis wrote them, or the list
+  # was lost): they run and show as on, but kit updates to their schedule don't reach them. `enable` without --now puts
+  # them on the list and rewrites their LaunchAgent from the unit file; it runs nothing.
+  if [ -f "$HOME/.local/share/jarvis/mac/launchd.py" ]; then   # (only reads: launchctl print)
+    outside=$(python3 "$HOME/.local/share/jarvis/mac/launchd.py" outside 2>/dev/null | paste -sd' ')
+    [ -n "$outside" ] && fail "$(wc -w <<<"$outside" | tr -d ' ') agent(s) run on a schedule outside Jarvis's list, so kit updates to their schedule don't reach them: $outside" "hand them over to Jarvis (this runs nothing): systemctl --user enable $outside"
+  fi
+  # the parity check (work) reads features.yml with PyYAML, which the Mac's python3 doesn't have by itself
+  if [ -f "$HOME/.local/bin/jarvis-parity-daily" ] && { [ -f "$HOME/.config/jarvis/parity.json" ] || grep -qx 'jarvis-parity-daily.timer' "$HOME/.local/state/jarvis/mac/units-enabled" 2>/dev/null; }; then
+    chk "the parity check (jarvis-parity-daily) can read YAML (PyYAML)" "have_dep pyyaml" "brew install pyyaml"
+  fi
+  # a new Terminal window must find Jarvis's commands: the installer's PATH line has to be in a file the shell reads
+  tmo_=""; command -v timeout >/dev/null && tmo_="timeout 10"   # (a login file that waits for input)
+  for sh_ in bash zsh; do
+    command -v "$sh_" >/dev/null || continue
+    rc_=$(mac_login_file "$sh_")
+    if ! ${tmo_:-} env -i HOME="$HOME" USER="${USER:-}" TERM=dumb PATH=/usr/bin:/bin:/usr/sbin:/sbin "$sh_" -lc 'command -v jarvis-agents' </dev/null >/dev/null 2>&1; then
+      fail "a new Terminal window running $sh_ wouldn't find Jarvis's commands (jarvis-agents, systemctl)" "run ./install.sh again from ~/Work/jarvis-kit (it adds one line to ${rc_/#$HOME/\~}), or add this line to ${rc_/#$HOME/\~} yourself: $MAC_PATH_LINE"
+    fi
+  done
   else
   info "Accounts"
   chk "Omarchy" "command -v omarchy" "Jarvis needs an Omarchy laptop (https://omarchy.org); run omarchy update if it's an old one"
@@ -356,10 +376,13 @@ uninstall)
     if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove the Jarvis line from $h"
     else sed -i '/require, "jarvis")/d' "$h"; sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$h"; ok "removed Jarvis from $h"; fi
   done
-  for h in $(mf pathline); do   # Mac: the PATH line in ~/.zprofile (or ~/.bash_profile); the rest of the file stays
+  for h in $(mf pathline); do   # Mac: the PATH line in ~/.zprofile and bash's login file; the rest of the file stays
     [ -f "$h" ] || continue
-    if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove Jarvis's PATH line from $h"
-    else sed -i '/# added by jarvis-kit$/d' "$h"; ok "removed Jarvis's PATH line from $h"; fi
+    if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove Jarvis's PATH line from $h"; continue; fi
+    sed -i --follow-symlinks '/# added by jarvis-kit$/d' "$h"; ok "removed Jarvis's PATH line from $h"
+    # a login file the installer had to create goes again when nothing else was put in it (an empty ~/.bash_profile
+    # would hide a ~/.profile made later)
+    if grep -qxF "pathnew $h" "$MANIFEST" && ! grep -q '[^[:space:]]' "$h"; then rm -f "$h"; ok "removed $h (the installer made it)"; fi
   done
   for h in $(mf claudehooks); do   # Mac: Jarvis's hooks in ~/.claude/settings.json (everything else in it stays)
     if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove Jarvis's hooks from $h"

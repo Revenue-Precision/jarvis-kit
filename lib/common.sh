@@ -87,6 +87,21 @@ real_home() {
   [ -n "$h" ] || h=$(python3 -c 'import os,pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null) || true
   printf '%s' "${h:-$HOME}"
 }
+# On a Mac, the one marked line that lets a Terminal find Jarvis's commands (~/.local/bin) and the stand-ins for the
+# Linux commands the guides use (systemctl ...). install.sh adds it; uninstall removes every line with the mark.
+# shellcheck disable=SC2016
+MAC_PATH_LINE='export PATH="$HOME/.local/bin:$HOME/.local/share/jarvis/mac/shims:$PATH"   # added by jarvis-kit'
+# mac_login_file zsh|bash — the file a new Terminal window (a login shell) of that shell reads: ~/.zprofile for zsh;
+# for bash the first that exists of ~/.bash_profile, ~/.bash_login, ~/.profile (bash reads only that one), else
+# ~/.bash_profile (a new one: never one that would hide an existing ~/.profile)
+mac_login_file() {
+  local f
+  if [ "$1" = zsh ]; then printf '%s\n' "$HOME/.zprofile"; return 0; fi
+  for f in .bash_profile .bash_login .profile; do
+    if [ -e "$HOME/$f" ]; then printf '%s\n' "$HOME/$f"; return 0; fi
+  done
+  printf '%s\n' "$HOME/.bash_profile"
+}
 # mac_shebang FILE — on a Mac, kit scripts start through jrun so they get the kit PATH (GNU tools, stand-ins for the
 # Linux commands) and Homebrew's bash, wherever they're started from. Only line 1 changes.
 mac_shebang() {
@@ -142,6 +157,16 @@ pkg_cmd() {   # how to install a package on this machine
   elif command -v omarchy-pkg-add >/dev/null 2>&1; then echo "omarchy pkg add"
   elif command -v pacman >/dev/null 2>&1; then echo "sudo pacman -S --needed"
   else echo "sudo apt install"; fi
+}
+
+# have_dep NAME — is one of a module's DEPS / OPTDEPS here? A command, by name; pyyaml is the Python library (what
+# jarvis-parity-daily imports), asked of the python3 the kit's Python scripts run with (jrun-py: JARVIS_PYTHON, else
+# the first python3 on the kit's PATH, Homebrew's on a Mac)
+have_dep() {
+  case $1 in
+    pyyaml) "${JARVIS_PYTHON:-python3}" -c 'import yaml' ;;
+    *) command -v "$1" ;;
+  esac >/dev/null 2>&1
 }
 
 module_conf() {   # module_conf <module> <VAR>
