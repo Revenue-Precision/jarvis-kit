@@ -74,6 +74,8 @@ QList<ChatEvent> StreamParser::parseLine(const QByteArray &line) {
     const QJsonObject event = QJsonDocument::fromJson(trimmed).object();
     if (event.isEmpty())
         return events;
+    if (m_format == Agy)
+        return parseAgy(event);
 
     // A helper agent's own steps carry the id of the call that started it.
     // The window shows that call, not everything inside it.
@@ -140,6 +142,85 @@ QList<ChatEvent> StreamParser::parseLine(const QByteArray &line) {
     return events;
 }
 
+// agy's events: {"event":"init"} with the conversation id, "step_update"s
+// for reply text (text_delta), tool calls (ACTIVE, then DONE with output),
+// and a final {"event":"result"}.
+QList<ChatEvent> StreamParser::parseAgy(const QJsonObject &event) {
+    QList<ChatEvent> events;
+    const QString kind = event.value("event").toString();
+    if (kind == "init") {
+        m_sessionId = event.value("conversation_id").toString();
+        if (!m_sessionId.isEmpty())
+            events.append(ChatEvent::make(ChatEvent::Session, m_sessionId));
+    } else if (kind == "step_update") {
+        const QJsonObject step = event.value("step_update").toObject();
+        const QString type = step.value("step_type").toString();
+        const int index = step.value("step_index").toInt(-1);
+        const QString state = step.value("state").toString();
+        if (type == "agent_response") {
+            const QString delta = step.value("text_delta").toString();
+            if (delta.isEmpty())
+                return events;
+            if (index != m_agyTextStep) {
+                m_agyTextStep = index;
+                m_streamedMessages.insert(QString::number(index));
+                events.append(ChatEvent::make(ChatEvent::TextStart));
+            }
+            events.append(ChatEvent::make(ChatEvent::TextDelta, delta));
+        } else if (type == "tool") {
+            const QJsonObject info = step.value("tool_info").toObject();
+            const QString id = "agy-step-" + QString::number(index);
+            QString name = info.value("name").toString();
+            if (name.isEmpty())
+                name = step.value("tool_name").toString();
+            if (state == "ACTIVE") {
+                ChatEvent tool = ChatEvent::make(ChatEvent::ToolStart, {}, id, name);
+                tool.input = info.value("parameters").toObject();
+                events.append(tool);
+            } else if (state == "DONE" || state == "ERROR" || state == "FAILED" || state == "CANCELED") {
+                // A call that finished between two updates still gets its line.
+                if (!m_agyTools.contains(id)) {
+                    ChatEvent tool = ChatEvent::make(ChatEvent::ToolStart, {}, id, name);
+                    tool.input = info.value("parameters").toObject();
+                    events.append(tool);
+                }
+                ChatEvent result = ChatEvent::make(ChatEvent::ToolResult, info.value("output").toString(), id);
+                result.failed = state != "DONE";
+                events.append(result);
+            }
+            if (state == "ACTIVE")
+                m_agyTools.insert(id);
+        }
+    } else if (kind == "result") {
+        m_sawResult = true;
+        const QJsonObject result = event.value("result").toObject();
+        if (m_sessionId.isEmpty())
+            m_sessionId = result.value("conversation_id").toString();
+        ChatEvent done = ChatEvent::make(ChatEvent::Result, result.value("response").toString());
+        const QString status = result.value("status").toString();
+        done.failed = status != "SUCCESS";
+        if (done.failed) {
+            const QString error = result.value("error").toString();
+            if (!error.isEmpty())
+                done.text = error;
+            else if (done.text.trimmed().isEmpty())
+                done.text = QCoreApplication::translate("Tools", "Gemini stopped (%1).").arg(status.toLower());
+        }
+        events.append(done);
+    } else if (kind == "error") {
+        // Shape not documented; take whatever message there is.
+        const QJsonValue error = event.value("error");
+        QString text = error.isObject() ? error.toObject().value("message").toString() : error.toString();
+        if (text.isEmpty())
+            text = event.value("message").toString();
+        m_sawResult = true;
+        ChatEvent done = ChatEvent::make(ChatEvent::Result, text);
+        done.failed = true;
+        events.append(done);
+    }
+    return events;
+}
+
 QString describeTool(const QString &name, const QJsonObject &input, const QString &workingFolder) {
     const auto path = [&](const char *key) { return shortPath(input.value(key).toString(), workingFolder); };
     if (name == "Read")
@@ -174,6 +255,26 @@ QString describeTool(const QString &name, const QJsonObject &input, const QStrin
         return tr("Using the %1 skill").arg(input.value("skill").toString());
     if (name == "ToolSearch")
         return tr("Looking for the right tool…");
+    // The Antigravity CLI's tools (Gemini chats).
+    if (name == "read_file" || name == "view_file")
+        return tr("Reading %1").arg(path(input.contains("Path") ? "Path" : "AbsolutePath"));
+    if (name == "write_to_file")
+        return tr("Writing %1").arg(path(input.contains("TargetFile") ? "TargetFile" : "Path"));
+    if (name == "replace_file_content" || name == "multi_replace_file_content" || name == "sed_file")
+        return tr("Editing %1").arg(path(input.contains("TargetFile") ? "TargetFile" : "Path"));
+    if (name == "run_command") {
+        const QString command = input.value("CommandLine").toString().simplified();
+        return command.isEmpty() ? tr("Running a command…")
+                                 : tr("Running a command: %1").arg(command.size() > 60 ? command.left(60) + "…" : command);
+    }
+    if (name == "grep_search" || name == "find_by_name" || name == "list_dir")
+        return tr("Searching files…");
+    if (name == "search_web") {
+        const QString query = input.value("query").toString();
+        return query.isEmpty() ? tr("Searching the web…") : tr("Searching the web for “%1”").arg(query);
+    }
+    if (name == "read_url_content")
+        return tr("Reading a web page…");
     if (name.startsWith("mcp__")) {
         const QStringList parts = name.mid(5).split("__");
         const QString service = words(parts.value(0));

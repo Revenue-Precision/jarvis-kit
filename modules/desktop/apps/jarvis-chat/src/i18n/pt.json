@@ -595,5 +595,22 @@
   "Your day": "O seu dia",
   "Reports": "Relatórios",
   "System": "Sistema",
-  "suggestions: %1": "sugestões: %1"
+  "suggestions: %1": "sugestões: %1",
+  "Default": "Predefinido",
+  "Extra high": "Muito alto",
+  "Low": "Baixo",
+  "Medium": "Médio",
+  "High": "Alto",
+  "Max": "Máximo",
+  "Model and effort for this chat": "Modelo e esforço para esta conversa",
+  "Model": "Modelo",
+  "Effort": "Esforço",
+  "Default (Claude Code's setting)": "Predefinido (definição do Claude Code)",
+  "via Antigravity": "via Antigravity",
+  "%1 starts fresh here: it hasn't seen the earlier messages in this chat.": "O %1 começa do zero aqui: não viu as mensagens anteriores desta conversa.",
+  "%1 hasn't seen what the other model wrote in this chat since its last reply.": "O %1 não viu o que o outro modelo escreveu nesta conversa desde a sua última resposta.",
+  "Couldn't start the Antigravity CLI (%1): %2": "Não foi possível iniciar o Antigravity CLI (%1): %2",
+  "Gemini (agy) stopped unexpectedly (exit code %1).": "O Gemini (agy) parou inesperadamente (código de saída %1).",
+  "The Antigravity CLI isn't signed in. Run agy in a terminal once to sign in, then send your message again.": "O Antigravity CLI não tem sessão iniciada. Execute agy num terminal uma vez para iniciar sessão e depois envie a mensagem de novo.",
+  "Gemini stopped (%1).": "O Gemini parou (%1)."
 }

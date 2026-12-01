@@ -6,6 +6,7 @@
         <file alias="ChatHeader.qml">ChatHeader.qml</file>
         <file alias="CodeBlock.qml">CodeBlock.qml</file>
         <file alias="Composer.qml">Composer.qml</file>
+        <file alias="ModelSwitcher.qml">ModelSwitcher.qml</file>
         <file alias="ConfirmDelete.qml">ConfirmDelete.qml</file>
         <file alias="ConversationSidebar.qml">ConversationSidebar.qml</file>
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>

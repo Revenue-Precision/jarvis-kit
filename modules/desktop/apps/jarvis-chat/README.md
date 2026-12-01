@@ -160,13 +160,28 @@ Each message runs
 ```sh
 env -u CLAUDE_CONFIG_DIR OMARCHY_AGENT_CLAUDE_HOME= \
   claude -p --output-format stream-json --verbose --include-partial-messages \
-         --permission-mode auto [--resume <session id>]
+         --permission-mode auto [--model <id>] [--effort <level>] [--resume <session id>]
 ```
 
 in the chat's working folder (default `~/Work`, changed in Settings), the same way `jarvis-session` starts the Jarvis
 terminal. The message goes in on stdin. The first reply's `init` event gives the session id, which is saved with the
 chat and resumed for every later message. If Claude no longer has that session, the app says so and starts a fresh
 one.
+
+**Model and effort.** The pill next to the microphone picks the model (Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2,
+or Default, which passes no `--model` and leaves Claude Code's own setting) and the effort (Default, low, medium,
+high, xhigh, max). Each chat keeps its own pick; a new chat starts with the last one. Changing the model mid-chat
+keeps the same Claude session.
+
+**Gemini 4 Neon** appears in the list only when the Antigravity CLI (`agy`) is installed. Those messages run
+
+```sh
+agy --model gemini-4-neon-<effort> --output-format stream-json [--conversation <id>] --print=<message>
+```
+
+(effort high when left on Default, max maps to xhigh). agy keeps its own conversation, saved beside Claude's
+session, so switching between Claude and Gemini in one chat shows a note that the other model hasn't seen those
+messages. The terminal button resumes whichever one answered last.
 
 Chats are kept in `~/.local/share/jarvis-chat/conversations/` (one JSON file each, written atomically), pasted
 images in `~/.local/share/jarvis-chat/attachments/`, settings in `~/.config/jarvis-chat/settings.json`, and a

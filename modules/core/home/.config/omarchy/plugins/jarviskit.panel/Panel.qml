@@ -16,7 +16,7 @@ Panel {
   readonly property string home: Quickshell.env("HOME")
   readonly property string ctl: home + "/.local/bin/jarvis-ctl"
   property var s: ({ voice: true, wake: false, gestures: false, saver: false, saverHolding: false, onBattery: false,
-                     theme: false, motion: "auto", nudges: true, speaking: false, focus: "", agents: 0 })
+                     theme: false, motion: "auto", nudges: true, speaking: false, focus: "", agents: 0, antigravity: false })
 
   readonly property bool privacy: !s.wake && !s.gestures
   readonly property string statusLine: s.speaking ? "Speaking"
@@ -514,6 +514,12 @@ Panel {
           Act { width: parent.cell; iconText: "󰈙"; text: "Brief"; tooltipText: "Today's morning brief (latest if none today)"; onClicked: { root.close(); root.runBin("jarvis-brief", ["today"]) } }
           Act { width: parent.cell; iconText: "󰄀"; text: "Look"; tooltipText: "Look at the screen"; onClicked: { root.close(); root.runBin("jarvis-look") } }
           Act { width: parent.cell; iconText: "󰒓"; text: "Jobs"; onClicked: { root.close(); Quickshell.execDetached(["omarchy", "launch", "floating", "terminal", "with", "presentation", root.home + "/.local/bin/jarvis-jobs"]) } }
+        }
+        // Opt-in: JARVIS_PANEL_ANTIGRAVITY=1 in kit.env and the agy CLI on PATH (jarvis-ctl status reports both as "antigravity").
+        Act {
+          width: parent.width; visible: root.s.antigravity === true
+          iconText: "󰚩"; text: "Antigravity"; tooltipText: "Open the Antigravity CLI (agy), or focus it if it's already open"
+          onClicked: { root.close(); Quickshell.execDetached(["omarchy-launch-or-focus-tui", "agy"]) }
         }
         // One button per agent in ~/.config/jarvis/agents.json (agents module); hidden when there are none.
         PanelSectionHeader { visible: root.agents.length > 0; text: "Sessions"; foreground: root.bar.foreground; fontFamily: root.bar.fontFamily }
