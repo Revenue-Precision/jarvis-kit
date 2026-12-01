@@ -1,0 +1,7 @@
+[Unit]
+Description=Install the Mac doctor's fixes at the end of the working day, weekdays 18:30 (opt-in: systemctl --user enable jarvis-mac-apply.timer)
+[Timer]
+OnCalendar=Mon..Fri 18:30
+Persistent=true
+[Install]
+WantedBy=timers.target
