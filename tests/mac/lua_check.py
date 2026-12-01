@@ -201,6 +201,16 @@ MOCK.hold = None; MOCK.release()
 ran = [c[1] for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
 check("...it follows the moment start has come back, so no recording is left running", ran == ["start", "stop"], str(ran))
 hud("idle")
+# ...and when start never comes back at all, stop is sent anyway after three seconds (once)
+MOCK.hold = "voice-command start"
+n0 = len(calls("task")); talk.pressed(); talk.released()
+[t for t in MOCK.timers.values() if isinstance(t.after, int) and not isinstance(t.after, bool) and t.after == 3 and t._stop is not True][-1].fn()
+ran = [c[1] for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
+check("a start that never comes back doesn't hold stop back for good", ran == ["start", "stop"], str(ran))
+MOCK.hold = None; MOCK.release()
+ran = [c[1] for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
+check("...and when it does come back late, stop is not sent a second time", ran == ["start", "stop"], str(ran))
+hud("idle")
 keys = {b["name"]: b["keys"] for b in d["bound"]}
 check("the keys are written the Mac way", keys == {"talk": "⌃⌥V", "prompt": "⌃⌥H", "look": "⌃⌥L", "tray": "⌃⌥N", "stop": "⌃⌥.", "mute": "⌃⌥⇧M", "privacy": "⌃⌥⇧P"}, str(keys))
 spoken = {b["name"]: b["spoken"] for b in d["bound"]}

@@ -228,7 +228,10 @@ local function talkStop()
 end
 local function talkCancel()   -- it was typing or a shortcut, not talking: throw the recording away
   talking = false
-  if starting then dismissWanted = true else U.run("jarvis-dismiss") end
+  if not starting then U.run("jarvis-dismiss"); return end
+  dismissWanted = true           -- as with stop: once start has come back, or after 3 s if it never does
+  local mine = press
+  U.after(3, function() if dismissWanted and mine == press then dismissWanted, starting = false, false; U.run("jarvis-dismiss") end end)
 end
 
 -- Hold one key on its own to talk (holdKey = "rightalt" | "rightcmd" | "rightctrl" | "fn" in mac.lua).
