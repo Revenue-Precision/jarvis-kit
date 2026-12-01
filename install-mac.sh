@@ -3,6 +3,8 @@
 #
 #   ./install-mac.sh                 installs what's missing with Homebrew, then runs ./install.sh
 #   ./install-mac.sh --check         only say what's missing
+#   ./install-mac.sh --import EXPORT  also bring in your Jarvis from Omarchy (the folder or .tar.gz it exported for the
+#                                    Mac), for you only: see jarvis-import --help
 #   ./install-mac.sh <options>       anything else is passed on to ./install.sh (--yes, --custom, --name Sam, ...)
 #
 # It installs: Homebrew's bash and GNU tools (the kit's scripts are written for them; macOS's own bash is from 2007),
@@ -12,8 +14,15 @@
 # This file is written for macOS's bash 3.2. See docs/MAC.md for the whole walk-through.
 set -u
 KIT=$(cd "$(dirname "$0")" && pwd)
-CHECK=0; ARGS=()
-for a in "$@"; do if [ "$a" = --check ]; then CHECK=1; else ARGS[${#ARGS[@]}]=$a; fi; done
+CHECK=0; ARGS=(); IMPORT=""; next_is_import=0
+for a in "$@"; do
+  if [ $next_is_import = 1 ]; then IMPORT=$a; next_is_import=0
+  elif [ "$a" = --check ]; then CHECK=1
+  elif [ "$a" = --import ]; then next_is_import=1
+  else ARGS[${#ARGS[@]}]=$a; fi
+done
+[ $next_is_import = 1 ] && { printf '%s\n' "--import needs the export: ./install-mac.sh --import ~/Downloads/jarvis-mac-export.tar.gz"; exit 1; }
+if [ -n "$IMPORT" ] && [ ! -e "$IMPORT" ]; then printf '%s\n' "There is no $IMPORT. Give the folder or .tar.gz your Omarchy Jarvis exported."; exit 1; fi
 say_() { printf '%s\n' "$*"; }
 [ "$(uname -s)" = Darwin ] || { say_ "install-mac.sh is for a Mac. On Omarchy or a server, run ./install.sh"; exit 1; }
 case $(sw_vers -productVersion 2>/dev/null) in 1[0-2].*) say_ "Jarvis needs macOS 13 (Ventura) or newer; this is $(sw_vers -productVersion)."; exit 1 ;; esac
@@ -51,4 +60,8 @@ if [ -n "$cask" ]; then
   "$BREW" install --cask hammerspoon || say_ "Hammerspoon didn't install: get it from https://www.hammerspoon.org and run this again."
 fi
 say_ ""
-exec "$PREFIX/bin/bash" "$KIT/install.sh" ${ARGS[@]+"${ARGS[@]}"}
+if [ -z "$IMPORT" ]; then exec "$PREFIX/bin/bash" "$KIT/install.sh" ${ARGS[@]+"${ARGS[@]}"}; fi
+"$PREFIX/bin/bash" "$KIT/install.sh" ${ARGS[@]+"${ARGS[@]}"} || { say_ "The install didn't finish, so your export wasn't brought in. Fix what it says, then run this again."; exit 1; }
+say_ ""
+say_ "Bringing in your Jarvis from Omarchy (for you only: everything stays in your home folder)"
+"$HOME/.local/bin/jarvis-import" "$IMPORT"

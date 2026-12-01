@@ -148,6 +148,40 @@ jarvis doctor
 
 **You should see:** "All good.", or a numbered list of plain fixes.
 
+## Coming from Omarchy: bring your own Jarvis, for you only
+
+If your Jarvis ran on an Omarchy laptop, ask it there to export itself for the Mac: it writes one folder (or a
+`.tar.gz` of it) with your own agents' scripts and schedules, your settings, persona and names, your agents' briefs,
+your Claude Code subagents, skills and memory notes, and a `README-FOR-MAC.md` that explains the rest. Secrets are
+left out. Copy the file to the Mac yourself (a USB stick, or `scp` over your own network), not by email or chat.
+Then install and bring it in, in one go:
+
+```sh
+./install-mac.sh --import ~/Downloads/jarvis-mac-export.tar.gz
+```
+
+Or, on a Mac that already has Jarvis: `jarvis-import ~/Downloads/jarvis-mac-export.tar.gz`. Start with
+`jarvis-import --dry-run …` to see what it would do.
+
+It stays yours: everything goes into your own home folder, readable by you only, and nothing of it goes into the
+shared kit. What it does:
+
+- **Settings:** your `kit.env` values are merged in (the Mac keeps its own modules and Mac paths, and your comments
+  stay); persona, names, agents, backlog, release and MCP settings are copied. A file the Mac has its own version of
+  (such as `focus-distractions`, with Mac app names) stays the Mac's, with yours beside it as `<file>.omarchy`.
+  Anything it replaces is kept as `<file>.before-import-<time>`.
+- **Your agents:** their briefs go to your briefs folder; your own scripts go to `~/.local/bin`, set up to run on a
+  Mac; your own schedules go in place but are **not switched on**. Anything that sends email, posts or merges code
+  must run on one machine only: switch it off on Omarchy first, then on here with
+  `systemctl --user enable --now <name>.timer`.
+- **The kit's own scripts are never replaced** (the Mac has its own versions). Your copy of one that differs from the
+  kit's is kept aside for you to look at.
+- `/home/<you>/` in your files becomes your Mac home folder; links in the export are left out; nothing from it is run.
+
+The report it prints (also saved under `~/.local/share/jarvis/imported/`) ends with what is still to do: tokens
+marked `<SET ON MAC>`, `secrets.env`, signing in to `gh`, `vercel` or `gcloud` again, and the porting guide for the
+rest (open a Jarvis session and ask it to carry on from `README-FOR-MAC.md`).
+
 ## First-run checklist
 
 Do these once, in order. Each line says what should happen.
