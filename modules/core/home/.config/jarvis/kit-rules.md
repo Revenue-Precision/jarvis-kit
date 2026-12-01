@@ -24,6 +24,17 @@ plugins, systemd user units for Jarvis, keybindings the kit installs, or a new t
 Do this the same day, without being asked. If you made changes in the past that never reached the kit
 (the update notice lists "Kept your version of these", or `git status` in the clone isn't clean), port them now.
 
+## The person's agents
+"My agents" usually means the scheduled agents: the jobs that run on their own (systemd user timers named jarvis-*,
+LaunchAgents on a Mac), such as the day wrap, the night shift and the person's own agents.
+- `jarvis-agents list` shows each one: on or switched off, last and next run, what its last run said.
+  `jarvis-agents say` gives one sentence, `jarvis-agents run <id>` runs one now, and Jarvis Chat's Agents tab
+  (`jarvis agents`) shows them on a map.
+- Agents brought over from another computer arrive switched off. Before switching one on (`jarvis-agents enable <id>`),
+  ask the person to switch it off on the other computer first: anything that sends must run on one machine.
+- Product agents are something else: one long-lived Claude Code session per product repo (`jarvis-agent list`,
+  `jarvis-agent run <name> "task"`). An empty `jarvis-agent list` says nothing about the scheduled agents.
+
 ## Never
 - Never leave Jarvis changes only on this machine: a kit update can't apply while the clone has local edits.
 - Never push secrets or anything from ~/.config/jarvis/kit.env or secrets files.

@@ -42,7 +42,10 @@ Don't press Allow or Approve for them.
 - A background job: `jarvis-do "task"` (code work: `jarvis-do --cwd <repo> "task"`, which runs on its own branch).
   It reports back by voice. Follow it with `jarvis-jobs list`, `jarvis-jobs log <id>`; stop it with
   `jarvis-jobs stop <id>`; run a failed or stopped one again with `jarvis-jobs retry <id>`.
-- A product agent: `jarvis-agent list`, then `jarvis-agent run <name> "task"`. If the person has that agent's session
+- The person's scheduled agents (what "my agents" usually means): `jarvis-agents list`, `jarvis-agents say`,
+  `jarvis-agents run <id>`. Before switching one on, ask: it may still run on their other computer.
+- A product agent (one Claude session per product repo, a different thing): `jarvis-agent list`, then
+  `jarvis-agent run <name> "task"`. If the person has that agent's session
   open, the run works on a copy of it.
 - The person's Claude sessions: `jarvis-sessions` (which are working, which need the person), `jarvis-sessions open <id>`.
 - The main Jarvis session: `jarvis-session send "text"` (it copies the text and opens the session when it can't
