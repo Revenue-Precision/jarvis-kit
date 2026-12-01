@@ -76,10 +76,12 @@ case "${1:-list}" in
   retry)
     job "${2:-}"; id=$2; st=$(field "$id" status)
     case $st in failed|stopped|skipped) ;; running) echo "That job is still running." >&2; exit 1 ;; *) echo "That job finished; nothing to try again." >&2; exit 1 ;; esac
-    ag=$(field "$id" agent)
-    if [ -n "$ag" ]; then exec ~/.local/bin/jarvis-agent run "$ag" "$(field "$id" brief)"; fi
-    opts=(); while IFS= read -r -d '' o; do opts+=("$o"); done < <(jq -j '(.opts // [])[] | . + "\u0000"' "$JOBS/$id/job.json")
+    # what jarvis-do started it with, kept where the job couldn't write; only an older job (or an agent's) has none
+    from=~/.local/share/jarvis/job-starts/$id.json; [ -f "$from" ] || from=$JOBS/$id/job.json
+    ag=$(jq -r '.agent // empty' "$from" 2>/dev/null)
+    if [ -n "$ag" ]; then exec ~/.local/bin/jarvis-agent run "$ag" "$(jq -r '.brief // empty' "$from")"; fi
+    opts=(); while IFS= read -r -d '' o; do opts+=("$o"); done < <(jq -j '(.opts // [])[] | . + "\u0000"' "$from")
     note="This is a retry of an earlier job that $st. Its report, if any, is at $JOBS/$id/result.md: read it first and do not repeat anything it already sent, bought or changed."
-    exec ~/.local/bin/jarvis-do --source "retry:$id" "${opts[@]}" "$note The job: $(field "$id" task)" ;;
+    exec ~/.local/bin/jarvis-do --source "retry:$id" "${opts[@]}" "$note The job: $(jq -r '.task // empty' "$from")" ;;
   *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

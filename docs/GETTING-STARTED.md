@@ -51,11 +51,11 @@ and the look are kept in `~/.config/jarvis/agents-view.json`.
 | Command | Does |
 |---|---|
 | `jarvis-agents list` | every scheduled agent: running, ok, failed, idle or off; last and next run; the last report in one line |
-| `jarvis-agents ask <id> "…"` | a quick answer from that agent. A reply never acts on its own: the most it can change is the agent's own brief |
+| `jarvis-agents ask <id> "…"` | a quick answer from that agent. On its own a reply may change only that agent's brief; a job or a bigger change it proposes waits for your **Yes, go ahead**, and so does a note for another agent unless you let notes go ahead (`jarvis-agents settings notes on`) |
 | `jarvis-agents run <id>` | runs it now |
 | `jarvis-agents enable <id>` / `disable <id>` | switches it on or off on this computer (**Switch on** / **Switch off** in its panel). Moving an agent to another computer: switch it off here first, then on there; anything that sends must run on one machine |
 | `jarvis-agents say` | one sentence about all of them ("how are my agents doing?" by voice) |
-| `jarvis-agents review` | a read-only review of your agents that suggests small improvements (**Get suggestions** in the tab). Approve or skip each in the tab; questions always wait for you |
+| `jarvis-agents review` | a read-only review of your agents that suggests small improvements (**Get suggestions** in the tab). Approve or skip each in the tab; questions always wait for you, and only **Yes, go ahead** (or the answer you pick) lets one happen. An approved change runs no code and may edit only that agent's brief, and its own script only for an improvement you approved when nothing else runs that script |
 
 The review can run by itself on weekdays at 12:15: `systemctl --user enable --now jarvis-agents-review.timer`.
 

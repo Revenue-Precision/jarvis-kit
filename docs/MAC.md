@@ -370,11 +370,16 @@ Talk to Agent and Switch Off.
 - **What waits for you:** the Agents menu has a line such as "2 Questions from Your Agents" when there is something.
   "How are my agents doing?" answers in one sentence (`jarvis-agents say`).
 - **Suggestions:** Get Suggestions in the tab (or "review my agents", `jarvis-agents review`) has Claude read your
-  agents, read-only, and suggest small improvements. Approve one and a background job changes only that agent's own
-  brief; skip it and it isn't suggested again for 30 days. Anything that would send, spend or delete becomes a question
-  for you. On weekdays at 12:15 by itself: `systemctl --user enable --now jarvis-agents-review.timer`.
-- **Chat replies never act on their own:** asking an agent something gets an answer; the most a reply can change is
-  that agent's own brief.
+  agents, read-only (it runs no code and writes only its answer), and suggest small improvements. Approve one and a
+  background job that runs no code and can't send changes only that agent's own brief (and its own script, for an
+  improvement you approve yourself, when nothing else runs that script); skip it and it isn't suggested again for
+  30 days. Anything that would send or message anyone, spend, delete, or names an address, a phone number or a web
+  address becomes a question for you, and only Yes, Go Ahead (or the answer you pick) lets it happen. On weekdays at
+  12:15 by itself: `systemctl --user enable --now jarvis-agents-review.timer`.
+- **Chat replies never start anything on their own:** asking an agent something gets an answer. On its own a reply
+  may change only that agent's brief; a job or a bigger change it proposes waits for your Yes, and so does a note for
+  another agent unless you let notes go ahead (then a note that can't send, spend or delete is made at once).
+- **Talk and Resume** open Claude in Terminal in its default mode: it asks you before it changes or runs anything.
 - Your blocks and the look are kept in `~/.config/jarvis/agents-view.json`; without Jarvis Chat, `jarvis-agents list`
   shows the same in Terminal.
 
