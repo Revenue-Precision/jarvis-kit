@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# jarvis-theme island|overlay|on|off|toggle — how much of the screen Jarvis's HUD takes on a Mac.
-#   island   (default) only the pill under the notch
-#   overlay  the pill, plus the full-screen reactor while Jarvis is listening, thinking or speaking
-#   on       ("theme") the reactor lives BEHIND your windows, always there
-#   off      back to the island
-#   motion auto|off|on: kept for the Omarchy commands; on a Mac the HUD only animates while Jarvis is active
+# jarvis-theme island|overlay|on|off|toggle — how much of the screen Jarvis takes on a Mac.
+#   island   (default) only the island under the notch
+#   overlay  the island, plus rings over the whole screen while Jarvis is listening, thinking or speaking
+#   on       ("theme") the rings stay behind your windows all the time
+#   off      back to the island only
+#   motion auto|off|on: accepted so the same commands work as on Linux; on a Mac the rings only move while Jarvis is busy
 set -u
 C=~/.config/jarvis; mkdir -p "$C"; M=$C/hud-mode
 if [ "${1:-}" = motion ]; then
-  case "${2:-}" in auto|off|on) echo "$2" > "$C/hud-motion"; echo "HUD motion: $2" ;;
-    *) echo "HUD motion: $(cat "$C/hud-motion" 2>/dev/null || echo auto)" ;; esac
+  case "${2:-}" in auto|off|on) echo "$2" > "$C/hud-motion"; echo "Ring motion: $2" ;;
+    *) echo "Ring motion: $(cat "$C/hud-motion" 2>/dev/null || echo auto)" ;; esac
   exit 0
 fi
 cur=$(cat "$M" 2>/dev/null || echo island)
@@ -23,4 +23,4 @@ case $want in
 esac
 echo "$want" > "$M"
 ~/.local/bin/jarvis-mac hud >/dev/null 2>&1 || true   # Hammerspoon also notices the file by itself
-echo "Jarvis theme: $want"
+case $want in island) echo "Island only." ;; overlay) echo "Island and full-screen rings." ;; theme) echo "Rings behind the windows." ;; esac

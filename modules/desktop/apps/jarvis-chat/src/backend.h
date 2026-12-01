@@ -168,6 +168,9 @@ public:
     // xdg-terminal-exec on Linux, Terminal.app (osascript) on a Mac.
     static QStringList terminalCommand(const QString &claude, const QString &sessionId, const QString &folder,
                                        bool mac);
+    // With the kit on a Mac, jarvis-term opens the terminal the rest of Jarvis
+    // uses (Ghostty, iTerm or Terminal): these are its arguments.
+    static QStringList kitTerminalArguments(const QString &claude, const QString &sessionId, const QString &folder);
 
 signals:
     void conversationsChanged();

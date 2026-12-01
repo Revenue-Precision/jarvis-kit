@@ -21,7 +21,7 @@ What's on it:
   job        a background job that finished, with its report
 
 The tray under the notch (⌃⌥N) shows this list; so does `jarvis-needs`. Nothing here decides for you."""
-import json, os, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 from pathlib import Path
 
 HOME = Path.home()
@@ -33,6 +33,10 @@ BIN = HOME / ".local/bin"
 SEEN = NEEDS / "seen.json"
 PRS = NEEDS / "prs.json"
 ORDER = {"approval": 0, "notify": 1, "decision": 2, "session": 3, "failed": 4, "pr": 5, "job": 6, "info": 7}
+
+
+# a title's leading arrow, symbol or emoji (the shared scripts add them; the list draws its own icons)
+PICT = re.compile("^[\\s\u2190-\u21ff\u2300-\u27bf\u2b00-\u2bff\ufe0f\u200d\U0001F000-\U0001FAFF]+")
 
 
 def now():
@@ -128,8 +132,8 @@ def from_queue():
         acts = [{"key": a["key"], "label": a.get("label") or a["key"], "primary": i == 0, "danger": a["key"] in ("reject", "no", "cancel")}
                 for i, a in enumerate(it.get("actions") or [])]
         if not it.get("wait"):
-            if it.get("agent"): acts.insert(0, {"key": "session", "label": "Open session", "primary": True, "hide": True})
-            if it.get("file"): acts.append({"key": "read", "label": "Read report", "primary": not it.get("agent"), "hide": True})
+            if it.get("agent"): acts.insert(0, {"key": "session", "label": "Open Session", "primary": True, "hide": True})
+            if it.get("file"): acts.append({"key": "read", "label": "Read Report", "primary": not it.get("agent"), "hide": True})
             acts.append({"key": "dismiss", "label": "Dismiss"})
         out.append({"id": f"need:{it['id']}", "kind": it.get("kind", "info"), "title": it.get("title", ""),
                     "detail": it.get("detail", ""), "source": it.get("source", ""), "ts": it.get("ts", now()),
@@ -155,13 +159,13 @@ def from_sessions(sn):
             if key in sn: continue
             out.append({"id": f"session:{sid}", "kind": "session", "title": f"{r['title']} needs you", "detail": r.get("message", ""),
                         "source": r.get("folder", ""), "ts": r.get("needs_since") or r.get("ts", now()), "seenkey": key,
-                        "actions": [{"key": "open", "label": "Open session", "primary": True, "hide": True}, {"key": "dismiss", "label": "Dismiss"}]})
+                        "actions": [{"key": "open", "label": "Open Session", "primary": True, "hide": True}, {"key": "dismiss", "label": "Dismiss"}]})
         elif r["state"] == "done" and r.get("turn_secs", 0) >= 120:   # it worked for a while and is finished
             key = f"session:{sid}:{r.get('done_at', 0)}"
             if key in sn or r.get("done_at", 0) < sn.get("_since", 0): continue
             out.append({"id": f"session:{sid}", "kind": "session", "title": f"{r['title']} has finished", "detail": r.get("message", ""),
                         "source": r.get("folder", ""), "ts": r.get("done_at") or r.get("ts", now()), "seenkey": key,
-                        "actions": [{"key": "open", "label": "Open session", "primary": True, "hide": True}, {"key": "dismiss", "label": "Dismiss"}]})
+                        "actions": [{"key": "open", "label": "Open Session", "primary": True, "hide": True}, {"key": "dismiss", "label": "Dismiss"}]})
     return out
 
 
@@ -185,7 +189,7 @@ def from_jobs(sn):
         failed = j["status"] == "failed"
         out.append({"id": key, "kind": "failed" if failed else "job", "title": str(j.get("task", ""))[:110],
                     "detail": j.get("spoken", ""), "source": str(j.get("source", "")), "ts": int(jf.stat().st_mtime), "seenkey": key,
-                    "actions": [{"key": "read", "label": "Read report", "primary": True, "hide": True}, {"key": "dismiss", "label": "Dismiss"}]})
+                    "actions": [{"key": "read", "label": "Read Report", "primary": True, "hide": True}, {"key": "dismiss", "label": "Dismiss"}]})
     return out
 
 
@@ -273,7 +277,7 @@ def add(a):
     wait = 0; i = 0
     while i < len(a):
         o = a[i]; v = a[i + 1] if i + 1 < len(a) else ""
-        if o == "--title": it["title"] = v; i += 2
+        if o == "--title": it["title"] = PICT.sub("", v) or v; i += 2
         elif o == "--detail": it["detail"] = v[:2000]; i += 2
         elif o == "--kind": it["kind"] = v; i += 2
         elif o == "--source": it["source"] = v; i += 2

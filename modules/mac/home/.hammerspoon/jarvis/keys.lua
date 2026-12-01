@@ -66,11 +66,15 @@ local function resolve(spec)
 end
 
 -- ------------------------------------------------------------------------------------------------ who else has the key
--- Hammerspoon's own name for a combination (what hs.hotkey.getHotkeys() lists): ⌘⌃⌥⇧ then the key in capitals.
+-- Hammerspoon's own name for a combination (what hs.hotkey.getHotkeys() lists), built the way Hammerspoon builds it:
+-- the signs in the order ⌘⌃⌥⇧ (one ✧ when it is all four, the "Hyper" key), then the key's name in capitals.
 local function hsName(mods, key)
-  local set, out = modSet(mods), ""
-  for _, m in ipairs({ "cmd", "ctrl", "alt", "shift" }) do if set[m] then out = out .. SIGN[m] end end
-  return out .. tostring(key):upper()
+  local set, out, n = modSet(mods), "", 0
+  for _, m in ipairs({ "cmd", "ctrl", "alt", "shift" }) do if set[m] then out = out .. SIGN[m]; n = n + 1 end end
+  if n == 4 then out = "✧" end
+  local code = type(key) == "number" and key or hs.keycodes.map[tostring(key):lower()]
+  local name = code and hs.keycodes.map[code]
+  return out .. ((type(name) == "string" and name:upper()) or (code and ("[#" .. tostring(code) .. "]")) or tostring(key):upper())
 end
 
 local function ownedByYou(mods, key)   -- a hotkey your own ~/.hammerspoon/init.lua made before Jarvis loaded
@@ -100,16 +104,16 @@ end
 -- set(entry, mods, key, pressed, released): make the key Jarvis's, or say why not.
 -- Your own Hammerspoon keys come first (Jarvis would take them over without a word). Whether macOS lets the key go is
 -- asked with hs.hotkey.assignable, which tries it; the list of system shortcuts alone is not a reliable guide.
-local CHANGE = "choose another in Jarvis menu › Settings › Edit Settings…"
+local CHANGE = "Choose another key: Jarvis menu › Settings › Edit Settings."
 local function set(entry, mods, key, pressed, released)
   if type(key) ~= "number" and hs.keycodes.map[tostring(key):lower()] == nil then
-    entry.why = '"' .. tostring(key) .. '" isn\'t a key Hammerspoon knows by that name (a letter, a digit, space, return, f1 ...): ' .. CHANGE
+    entry.why = '"' .. tostring(key) .. '" isn\'t a key name Jarvis knows. Use a letter, a digit, space, return or f1 to f12. ' .. CHANGE
   elseif ownedByYou(mods, key) then
-    entry.why = "your own Hammerspoon setup already uses " .. entry.keys
+    entry.why = "Your own Hammerspoon setup already uses " .. entry.keys .. ". " .. CHANGE
   else
     local asked, can = pcall(hs.hotkey.assignable, mods, key)
     if asked and can == false then
-      entry.why = "macOS already uses " .. entry.keys .. " (System Settings › Keyboard › Keyboard Shortcuts…), or " .. CHANGE
+      entry.why = "macOS already uses " .. entry.keys .. ". Turn that off in System Settings › Keyboard › Keyboard Shortcuts, or choose another key: Jarvis menu › Settings › Edit Settings."
     else
       local ok, hk = pcall(hs.hotkey.bind, mods, key, pressed, released)
       if ok and hk then
@@ -118,7 +122,7 @@ local function set(entry, mods, key, pressed, released)
         K.bound[#K.bound + 1] = entry
         return true
       end
-      entry.why = "something else already uses " .. entry.keys .. ": " .. CHANGE
+      entry.why = "Another app already uses " .. entry.keys .. ". " .. CHANGE
     end
   end
   K.skipped[#K.skipped + 1] = entry
@@ -128,7 +132,12 @@ end
 local function bind(name, pressed, released)
   local mods, key = resolve(J.cfg.keys[name])
   if not key then return end
-  local signs, text, spoken = K.write(mods, key)
+  local shown = key
+  if type(key) == "number" then   -- a key code: show the key it is on this keyboard
+    local known = hs.keycodes.map[key]
+    shown = type(known) == "string" and known or ("key " .. key)
+  end
+  local signs, text, spoken = K.write(mods, shown)
   set({ name = name, keys = text, spoken = spoken, signs = signs, label = LABELS[name] or name }, mods, key, pressed, released)
 end
 
@@ -171,19 +180,11 @@ function K.list()
 end
 
 -- ------------------------------------------------------------------------------------------------ talking
-local talking = false
-local function talkStart()
-  if talking then return end
-  talking = true
-  -- say so at once: people start speaking the moment the key is down, before the script has had time to report
-  if J.hud and J.hud.show then J.hud.show("listening") end
-  U.run("voice-command", { "start" }, function(code)
-    if code ~= 0 and J.hud then J.hud.readState() end   -- it didn't start: show what is really going on
-  end)
-end
-local function talkStop()
-  if not talking then return end
-  talking = false
+-- `voice-command stop` looks for the recording that `voice-command start` began. Each is its own script, so a very
+-- short press could let stop get there first: it would find nothing, and the recording would then start with nothing
+-- left to end it. So stop is held back until start has come back.
+local talking, starting, stopWanted, dismissWanted, press = false, false, false, false, 0
+local function doStop()
   U.run("voice-command", { "stop" }, function()
     -- voice-command stop only comes back when it has dealt with what was said. If the island still says "Listening…"
     -- then nothing was being recorded: the microphone isn't allowed, or the recorder (sox) didn't start. Say so,
@@ -198,6 +199,37 @@ local function talkStop()
     end
   end)
 end
+local function talkStart()
+  if talking then return end
+  press = press + 1
+  local mine = press
+  talking, starting, stopWanted, dismissWanted = true, true, false, false
+  -- say so at once: people start speaking the moment the key is down, before the script has had time to report
+  if J.hud and J.hud.show then J.hud.show("listening") end
+  local started = U.run("voice-command", { "start" }, function(code)
+    if mine ~= press then return end   -- the keys have been pressed again since: that press decides
+    starting = false
+    if code ~= 0 and J.hud then J.hud.readState() end   -- it didn't start: show what is really going on
+    if dismissWanted then dismissWanted, stopWanted = false, false; U.run("jarvis-dismiss")
+    elseif stopWanted then stopWanted = false; doStop() end
+  end)
+  if not started then starting = false end
+end
+local function talkStop()
+  if not talking then return end
+  talking = false
+  if starting then   -- start hasn't come back yet: stop as soon as it has (or after 3 s, if it never does)
+    stopWanted = true
+    local mine = press
+    U.after(3, function() if stopWanted and mine == press then stopWanted, starting = false, false; doStop() end end)
+    return
+  end
+  doStop()
+end
+local function talkCancel()   -- it was typing or a shortcut, not talking: throw the recording away
+  talking = false
+  if starting then dismissWanted = true else U.run("jarvis-dismiss") end
+end
 
 -- Hold one key on its own to talk (holdKey = "rightalt" | "rightcmd" | "rightctrl" | "fn" in mac.lua).
 -- It starts once the key has been down for a moment with nothing else pressed, so Option-E for an accent or a
@@ -210,7 +242,7 @@ local function holdCancel(wasTyping)
   if K.holdArm then K.holdArm:stop(); K.holdArm = nil end
   if K.holdActive then
     K.holdActive = false
-    if wasTyping then talking = false; U.run("jarvis-dismiss") else talkStop() end
+    if wasTyping then talkCancel() else talkStop() end
   end
 end
 local function holdKey(which)
@@ -219,7 +251,8 @@ local function holdKey(which)
   local code = spec and hs.keycodes.map[which]
   local mask = spec and hs.eventtap.event.rawFlagMasks and hs.eventtap.event.rawFlagMasks[spec[2]]
   if not code or not mask then
-    entry.why = 'holdKey is "rightalt", "rightcmd", "rightctrl" or "fn"'; K.skipped[#K.skipped + 1] = entry; return
+    entry.why = '"' .. tostring(which) .. '" can\'t be the hold key. Use "rightalt", "rightcmd", "rightctrl" or "fn": Jarvis menu › Settings › Edit Settings.'
+    K.skipped[#K.skipped + 1] = entry; return
   end
   local types = hs.eventtap.event.types
   K.holdTap = hs.eventtap.new({ types.flagsChanged, types.keyDown }, function(e)
@@ -247,13 +280,8 @@ local function holdKey(which)
   -- macOS only lets a key tap run once Accessibility is allowed (welcome.lua restarts Hammerspoon when it is)
   local asked, on = pcall(function() return K.holdTap:isEnabled() end)
   if asked and on == false then
-    entry.why = "it starts once macOS allows Accessibility: Jarvis menu › Set Up Jarvis…"; K.skipped[#K.skipped + 1] = entry
+    entry.why = "It starts once macOS allows Accessibility: Jarvis menu › Set Up Jarvis…"; K.skipped[#K.skipped + 1] = entry
   end
-end
-
--- rearm(): macOS only lets a key tap run once Accessibility is allowed; called when that changes
-function K.rearm()
-  if K.holdTap then pcall(function() K.holdTap:stop(); K.holdTap:start() end) end
 end
 
 local function snap(where) return function() if J.api then J.api.call("tile", { where }) end end end

@@ -409,12 +409,12 @@ function V.notify(json)
 end
 function V.alert(...) U.say(table.concat({ ... }, " "), 4); return "ok" end
 function V.prompt() if not J.prompt then fail("the prompt didn't load") end; J.prompt.toggle(); return "ok" end
-function V.tray(what) if not J.tray then fail("the tray didn't load") end
+function V.tray(what) if not J.tray then fail("Needs you didn't load") end
   if what == "refresh" then J.tray.refresh() else J.tray.toggle() end; return "ok" end
 -- hud [island|overlay|theme]: the mode.  hud say "text" [seconds]: a short line in the island (fails when the island is off,
 -- so the caller can send a notification instead)
 function V.hud(what, text, seconds)
-  if not J.hud then fail("the HUD didn't load") end
+  if not J.hud then fail("the island didn't load") end
   if what == "say" then
     if not J.hud.flash(text or "", tonumber(seconds) or 4) then fail("the island is switched off") end
     return "ok"

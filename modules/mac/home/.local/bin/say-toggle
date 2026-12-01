@@ -4,4 +4,4 @@
 ~/.local/bin/say-stop
 F=~/.config/say/muted; mkdir -p ~/.config/say
 if [ -e "$F" ]; then rm -f "$F"; ~/.local/bin/jarvis-note "Unmuted." 3; { ~/.local/bin/say "I'm back."; ~/.local/bin/jarvis-brief catchup; } &
-else touch "$F"; ~/.local/bin/jarvis-note "Muted. Answers show here instead." 4; fi
+else touch "$F"; ~/.local/bin/jarvis-note "Muted. Answers show here instead." 4 "Muted."; fi

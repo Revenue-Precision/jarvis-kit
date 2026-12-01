@@ -9,8 +9,8 @@ Rectangle {
 
     // Ctrl is Command on a Mac (mod says which); dictation only where there is one.
     readonly property var shortcuts: [
-        ["Enter", qsTr("Send the message")],
-        ["Shift+Enter", qsTr("New line in the message")],
+        [isMac ? "Return" : "Enter", qsTr("Send the message")],
+        [isMac ? "Shift+Return" : "Shift+Enter", qsTr("New line in the message")],
         ["Esc", qsTr("Stop Jarvis / close this")],
         [mod + "N", qsTr("New chat")],
         [mod + "K", qsTr("Search chats")],

@@ -433,7 +433,7 @@ if [ "$MAC" = 1 ]; then
   # terminal's folders, so claude, node or gh installed outside Homebrew (nvm, /usr/local/bin ...) are found there too.
   # env.sh reads the file. Only from a terminal: an update started by launchd has nothing worth remembering.
   if [ "$DRY" != 1 ] && { [ -t 0 ] || [ -n "${JARVIS_TERMINAL_PATH:-}" ]; }; then
-    mp=""; IFS=: read -ra _mp <<<"${JARVIS_TERMINAL_PATH:-${JARVIS_PATH_BEFORE:-$PATH}}"
+    mp=""; IFS=: read -ra _mp <<<"${JARVIS_TERMINAL_PATH:-$PATH}"
     for _p in "${_mp[@]}"; do
       case $_p in /*) ;; *) continue ;; esac                                             # real folders only
       case $_p in "$HOME/.local/share/jarvis/mac/shims"|*/libexec/gnubin) continue ;; esac   # the kit's own, added by env.sh
@@ -443,11 +443,15 @@ if [ "$MAC" = 1 ]; then
     grep -qxF "file $HOME/.config/jarvis/mac-path" "$MANIFEST" 2>/dev/null || manifest_add file "$HOME/.config/jarvis/mac-path"
     unset mp _mp _p
   fi
-  if [ "$LIVE" = 1 ] && [ "$DRY" != 1 ]; then
+  # Starting Hammerspoon brings up the Jarvis window, in front of this terminal. An update does it at once. A first
+  # install waits until the downloads are done and the last question is answered (see "Starting Jarvis" further down).
+  mac_start_hammerspoon() {
+    [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] || return 0
     if [ -d /Applications/Hammerspoon.app ] || [ -d "$HOME/Applications/Hammerspoon.app" ]; then
       "$HOME/.local/bin/jarvis-mac" reload >/dev/null 2>&1 || open -ga Hammerspoon 2>/dev/null || true
     else warn "Hammerspoon isn't installed: brew install --cask hammerspoon   (Jarvis's keys, island and tray live there)"; fi
-  fi
+  }
+  [ "$UPDATING" = 1 ] && mac_start_hammerspoon
   if [ "$DO_CLAUDE_HOOKS" = 1 ]; then
     info "Claude Code hooks (which sessions are waiting for you)"
     CH=$HOME/.local/share/jarvis/mac/claude-hooks.py
@@ -569,6 +573,10 @@ if [ "$DO_SYSTEMD" = 1 ]; then
   for u in "${UNITS[@]}"; do
     if run systemctl --user enable --now "$u" >/dev/null 2>&1; then
       grep -qxF "unit $u" "$MANIFEST" 2>/dev/null || manifest_add unit "$u"; ok "enabled $u"
+    elif [ "$MAC" = 1 ] && systemctl --user is-enabled --quiet "$u" 2>/dev/null; then
+      # written and enabled, but launchd wouldn't load it now (no desktop session, as over ssh, or switched off under Login Items)
+      grep -qxF "unit $u" "$MANIFEST" 2>/dev/null || manifest_add unit "$u"
+      warn "$u is set up, but macOS didn't start it now. It starts at your next login; if you switched it off, turn it back on in System Settings › General › Login Items."
     else warn "couldn't enable $u (see: systemctl --user status $u)"; fi
   done
 else
@@ -649,6 +657,16 @@ if [ "$DRY" != 1 ] && [ "$SERVER" = 1 ]; then
   say_ "        jarvis-server repos sync && jarvis-server seed"
   say_ "        jarvis-status                what it's doing (docs/server-setup.md has the first-run smoke test)"
 elif [ "$DRY" != 1 ]; then
+  if [ "$MAC" = 1 ] && [ "$UPDATING" = 0 ] && [ "$LIVE" = 1 ]; then
+    info "Starting Jarvis"
+    say_ "  If macOS asks whether to open Hammerspoon (an app downloaded from the Internet), click Open: Jarvis lives in it."
+    mac_start_hammerspoon
+    # the first start can take a moment (and waits for that question): give it up to 40 seconds before the check below
+    if [ -d /Applications/Hammerspoon.app ] || [ -d "$HOME/Applications/Hammerspoon.app" ]; then
+      _t0=$SECONDS
+      until "$HOME/.local/bin/jarvis-mac" ping >/dev/null 2>&1 || [ $((SECONDS - _t0)) -ge 40 ]; do sleep 2; done
+    fi
+  fi
   if [ "$UPDATING" = 0 ] && [ "$LIVE" = 1 ]; then
     info "Checking your install"
     "$HOME/.local/bin/jarvis-kit" doctor --summary || true
@@ -660,7 +678,9 @@ elif [ "$DRY" != 1 ]; then
     compgen -G "$HOME/.local/share/jarvis/whisper/ggml-*.bin" >/dev/null || command -v superwhisper >/dev/null 2>&1 || say_ "    - So it can hear you (150 MB): the Download button in the Jarvis window, or jarvis-kit setup-stt"
   elif [ ! -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] && has_module core; then say_ "    - Give Jarvis a voice: jarvis-kit setup-voice"; fi
   if [ "$MAC" = 1 ]; then
-    say_ "    - A window called Jarvis has opened (if not: jarvis-mac welcome). Allow the three things it lists; it has the keys to try."
+    say_ "    - A window called Jarvis has opened (if not: jarvis setup). Allow the three things it lists; it has the keys to try."
+    command -v claude >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude" ] || [ -x "$HOME/.claude/local/claude" ] \
+      || say_ "    - Claude Code isn't installed yet: click Install… beside Claude in the Jarvis window (or run: jarvis-claude-login)"
     say_ "    - macOS may say \"Background Items Added\" a few times: that is Jarvis's schedule (the morning brief, the nudges, the night run). Leave them on."
     say_ "    - Quick commands: hold ⌃⌥V (Control-Option-V) and speak, or ⌃⌥H to type. What needs you: ⌃⌥N. Everything else: the ringed J in the menu bar."
     say_ "    - Open Jarvis: run jarvis   (Jarvis Chat if it's built, else a chat in this terminal)"

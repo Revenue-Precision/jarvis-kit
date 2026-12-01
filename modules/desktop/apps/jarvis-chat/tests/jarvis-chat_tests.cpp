@@ -558,6 +558,13 @@ private slots:
         QCOMPARE(mac.first(), QString("/usr/bin/osascript"));
         QVERIFY(mac.last().contains("--resume 'abc'"));
         QVERIFY(mac.last().contains("it'\\\\''s"));  // the folder stays one quoted word
+
+        // With the kit on a Mac the chat hands over to jarvis-term, which opens the person's own terminal app.
+        const QStringList kit = Backend::kitTerminalArguments("/opt/claude", "abc", "/Users/x/Work");
+        QCOMPARE(kit.mid(0, 3), QStringList({"run", "Jarvis Chat", "/Users/x/Work"}));
+        QCOMPARE(kit.at(kit.indexOf("-u") + 1), QString("CLAUDE_CONFIG_DIR"));
+        QCOMPARE(kit.mid(kit.indexOf("/opt/claude"), 5),
+                 QStringList({"/opt/claude", "--resume", "abc", "--permission-mode", "auto"}));
     }
 
     // ---- Theme and language ----

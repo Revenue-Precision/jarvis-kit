@@ -67,6 +67,6 @@ end)
 
 if #M.errors > 0 then
   print("Jarvis: some parts didn't load:\n  " .. table.concat(M.errors, "\n  "))
-  pcall(M.util.say, (#M.errors == 1 and "One part of Jarvis didn't load." or (#M.errors .. " parts of Jarvis didn't load.")) .. " Jarvis menu › Check Jarvis…", 6)
+  pcall(M.util.say, (#M.errors == 1 and "One part of Jarvis didn't load." or (#M.errors .. " parts of Jarvis didn't load.")) .. " Jarvis menu › Check Jarvis", 6)
 end
 return M

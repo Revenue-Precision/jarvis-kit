@@ -1,6 +1,6 @@
 -- "Welcome to Jarvis": the set-up window. It opens by itself the first time Jarvis loads, and again whenever macOS
 -- hasn't allowed Accessibility (without it Jarvis can't move a window or press a button). Later: Jarvis menu ›
--- Set Up Jarvis…, or `jarvis-mac welcome`.
+-- Set Up Jarvis…, `jarvis setup`, or `jarvis-mac welcome`.
 --
 -- It shows the three things macOS has to allow, each with a button and a tick that appears the moment it is allowed;
 -- whether Claude is signed in, the speech model is there and which voice Jarvis has; and four things to try with the
@@ -10,7 +10,9 @@
 local J = require("jarvis")
 local U = J.util
 local W = { ready = {}, asked = {}, busy = nil }
-local FLAG = J.state .. "welcomed"
+local FLAG = J.state .. "welcomed"            -- it has been shown once: after that it only opens when asked for
+local AGAIN = J.state .. "welcome-again"      -- written just before Jarvis restarts Hammerspoon: open once more, with the tick
+local ASKED = J.state .. "welcome-asked.json" -- which permissions macOS has already been asked for (it only asks once)
 
 -- Where each switch lives in System Settings (the same addresses work on macOS 13, 14 and 15).
 local PANES = {
@@ -29,11 +31,13 @@ function W.state()
   local shown = (J.keys and J.keys.shown) or function() return nil end
   local look = U.display()
   local r = W.ready or {}
+  local p = permissions()
+  local function asked(which) return W.asked[which] == true and p[which] ~= true end   -- what is allowed needs no asking
   return {
     name = U.kitEnv().JARVIS_USER_NAME or "",
     keys = { talk = shown("talk") or U.null, prompt = shown("prompt") or U.null, tray = shown("tray") or U.null, stop = shown("stop") or U.null },
-    permissions = permissions(),
-    asked = { accessibility = W.asked.accessibility == true, microphone = W.asked.microphone == true, screenRecording = W.asked.screenRecording == true },
+    permissions = p,
+    asked = { accessibility = asked("accessibility"), microphone = asked("microphone"), screenRecording = asked("screenRecording") },
     claude = r.claude or "unknown",
     stt = r.stt == true,
     voice = r.voice or "mac",
@@ -54,12 +58,18 @@ local function push()   -- hand the open page what is true now
   if W.view then pcall(function() W.view:evaluateJavaScript("update(" .. U.json(W.state()) .. ")") end) end
 end
 
--- What only a script can tell: is Claude Code signed in, is the speech model there, which voice.
+-- What only a script can tell: is Claude Code signed in, is the speech model there, which voice. It is asked when the
+-- window opens, when it gets the keyboard back (you have been in Terminal or the browser), and now and then while
+-- something is still to do.
 function W.refresh()
-  U.runJSON("jarvis-mac", { "ready" }, function(v)
+  if W.checking then push(); return end
+  W.checking = true
+  local started = U.runJSON("jarvis-mac", { "ready" }, function(v)
+    W.checking = false
     if type(v) == "table" then W.ready = v end
     push()
   end)
+  if not started then W.checking = false end
   push()
 end
 
@@ -68,8 +78,10 @@ local function openPane(which)
   if url then pcall(hs.urlevent.openURL, url) end
 end
 
--- The first click brings up macOS's own question (it asks only once). After that, or when macOS has already been
--- told no, the switch can only be flipped in System Settings, so the next click opens the right page there.
+-- The first click brings up macOS's own question. macOS asks only once, ever, so what has been asked is remembered
+-- across restarts: after that (or when macOS was told no) the switch can only be flipped in System Settings, and the
+-- button opens the right list there.
+local function remember() U.write(ASKED, U.json(W.asked)) end
 local function ask(which)
   local fn = STATE[which]
   if type(fn) ~= "function" then openPane(which); return end
@@ -79,6 +91,7 @@ local function ask(which)
     local ok, allowed = pcall(fn, true)
     if not ok then openPane(which) end
     if ok and allowed == true then W.asked[which] = nil end
+    remember()
   end
   push()
   U.after(1.5, push)
@@ -101,13 +114,13 @@ local function run(what)
   elseif what == "claude-login" then
     -- signing in is Claude's own flow, in a terminal window: it opens the browser and comes back
     U.run("jarvis-term", { "run", "Sign in to Claude", J.home, J.bin .. "jarvis-claude-login" })
+    W.watch = os.time() + 600   -- keep looking for the tick for ten minutes
   end
 end
 
-function W.done()
-  U.write(FLAG, os.date("%Y-%m-%d %H:%M") .. "\n")
-  W.close()
-end
+local function seen() if not U.exists(FLAG) then U.write(FLAG, os.date("%Y-%m-%d %H:%M") .. "\n") end end
+
+function W.done() seen(); W.close() end
 
 function W.close()
   if W.timer then W.timer:stop(); W.timer = nil end
@@ -119,6 +132,25 @@ local function frame(h)
   local w = 640
   h = math.max(360, math.min(s.h - 40, h))
   return { x = s.x + (s.w - w) / 2, y = s.y + math.max(12, (s.h - h) / 3), w = w, h = h }
+end
+
+-- When Accessibility has just been allowed, Hammerspoon has to start afresh before it may watch keys and windows (its
+-- own documentation says so), so Jarvis restarts it: nobody should have to know that. Hammerspoon stops everything it
+-- started when it quits, so the restart waits for a download that is running.
+local had = false   -- was Accessibility allowed the last time we looked
+local function restart()
+  if W.busy then W.restart = U.after(3, restart); return end
+  if type(hs.relaunch) == "function" then hs.relaunch() else hs.reload() end
+end
+function W.axChanged()
+  local now = hs.accessibilityState() == true
+  if now and not had and not W.restart then
+    if W.view then U.write(AGAIN, "1\n") end   -- this window comes back after the restart, with the tick
+    U.say(W.busy and "Accessibility is allowed. Hammerspoon restarts when the download has finished."
+      or "Accessibility is allowed. One moment while Hammerspoon restarts…", 4)
+    W.restart = U.after(1.5, restart)
+  end
+  had = now
 end
 
 function W.show()
@@ -135,11 +167,12 @@ function W.show()
     elseif b.run then run(b.run)
     elseif b.try == "prompt" then if J.prompt then J.prompt.toggle() end
     elseif b.try == "tray" then if J.tray then J.tray.toggle() end
-    elseif b.open == "guide" then U.run("jarvis", { "mac" })
+    elseif b.open == "guide" then U.run("jarvis", { "tips" })   -- what to say on day one
     elseif b.done then W.done()
     elseif b.close then W.close()
     elseif b.height and W.view then
-      -- the window is as tall as the page, up to what the screen has room for (then it scrolls)
+      -- the window is as tall as its content, up to what the screen has room for (then the page scrolls, with its
+      -- buttons kept in view); the 28 is the title bar
       local want = frame(math.floor(tonumber(b.height) or 640) + 28)
       local now = W.view:frame()
       if math.abs(want.h - now.h) > 2 then W.view:frame({ x = now.x, y = math.min(now.y, want.y), w = now.w, h = want.h }) end
@@ -152,42 +185,53 @@ function W.show()
   U.opt(v, "allowNewWindows", false)
   U.opt(v, "deleteOnClose", true)
   U.opt(v, "darkMode", U.dark())
-  U.opt(v, "windowCallback", function(action)
+  U.opt(v, "windowCallback", function(action, _, state)
     if action == "closing" then
       W.view = nil
       if W.timer then W.timer:stop(); W.timer = nil end
+    elseif action == "focusChange" and state == true then
+      W.refresh()   -- back from Terminal or the browser: has Claude been signed in?
     end
   end)
   U.opt(v, "shadow", true)
   v:html(html)
   v:show(); pcall(hs.focus)   -- an ordinary window: in front now, behind other windows when you click them
   W.view = v
-  W.timer = U.every(2, push)   -- the ticks follow System Settings while the window is open
+  -- the ticks follow System Settings while the window is open; Claude and the downloads are looked up less often
+  local n = 0
+  W.timer = U.every(2, function()
+    n = n + 1
+    W.axChanged()
+    local waiting = (W.watch and os.time() <= W.watch) or W.ready.claude ~= "ok" or W.ready.stt ~= true
+    if (W.ready or {}).claude == "ok" then W.watch = nil end
+    if n % (W.watch and 5 or 10) == 0 and waiting and not W.busy then W.refresh() else push() end
+  end)
   W.refresh()
   return "shown"
 end
 
 function W.start()
-  -- macOS tells Hammerspoon the moment Accessibility changes. When it has just been allowed, Hammerspoon has to start
-  -- afresh before it may watch keys and windows (its own documentation says so), so Jarvis restarts it: nobody should
-  -- have to know that. This window comes back by itself, with the tick. A function your own Hammerspoon setup put
-  -- there keeps running.
-  local had = hs.accessibilityState() == true
+  local saved = U.readJSON(ASKED)
+  if type(saved) == "table" then W.asked = saved end
+  had = hs.accessibilityState() == true
+  -- macOS tells Hammerspoon when Accessibility changes (for any app, so axChanged looks for itself, and looks again a
+  -- moment later in case macOS answers late). A function your own Hammerspoon setup put there keeps running.
   local before = hs.accessibilityStateCallback
   hs.accessibilityStateCallback = function(...)
     if type(before) == "function" then pcall(before, ...) end
-    local now = hs.accessibilityState() == true
-    push()
-    if now and not had then
-      U.say("Accessibility is allowed. One moment while Hammerspoon restarts…", 3)
-      W.restart = U.after(1.5, function() if type(hs.relaunch) == "function" then hs.relaunch() else hs.reload() end end)
-    end
-    had = now
+    push(); W.axChanged(); U.after(2, W.axChanged)
   end
   if J.cfg.welcome == false then return end
+  local again = U.exists(AGAIN)
+  if again then os.remove(AGAIN) end
   local first = not U.exists(FLAG)
-  if first or not had then
-    W.opener = U.after(1.5, function() W.opener = nil; pcall(W.show) end)
+  if first or again or not had then
+    W.opener = U.after(1.5, function()
+      W.opener = nil
+      -- without Accessibility Hammerspoon opens its own Preferences window for the same reason: one window is enough
+      if not had and type(hs.closePreferences) == "function" then pcall(hs.closePreferences) end
+      if pcall(W.show) then seen() end   -- shown once: closing it any way you like counts
+    end)
   end
 end
 

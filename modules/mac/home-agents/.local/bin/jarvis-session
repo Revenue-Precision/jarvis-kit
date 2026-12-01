@@ -25,7 +25,7 @@ if [ "${1:-}" = send ]; then
   printf '%s' "$text" | pbcopy 2>/dev/null
   if live; then "$B/jarvis-sessions" open "$id" >/dev/null 2>&1
   else JARVIS_SESSION_NEW=$NEW "$0" >/dev/null 2>&1 </dev/null & disown; fi
-  echo "That's one for the Jarvis terminal: I've opened it and copied your message, paste it in."; exit 0
+  echo "That's one for the Jarvis terminal. I've opened it and copied your message: press Command-V there, then Return."; exit 0
 fi
 if live; then exec "$B/jarvis-sessions" open "$id"; fi
 [ "$NEW" = 1 ] && open=(--session-id "$id") || open=(--resume "$id")

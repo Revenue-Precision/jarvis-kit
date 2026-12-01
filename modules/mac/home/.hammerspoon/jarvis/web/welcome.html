@@ -53,7 +53,7 @@ kbd{display:inline-block;min-width:21px;text-align:center;font:600 12px/1 -apple
 .keys{flex:none;white-space:nowrap;min-width:104px}
 .keys.none{color:var(--faint);font-size:11.5px;white-space:normal;max-width:104px}
 .say{font-weight:600;color:var(--fg)}
-footer{display:flex;align-items:center;gap:9px;margin-top:16px}
+footer{position:sticky;bottom:0;display:flex;align-items:center;gap:9px;margin:10px -22px -16px;padding:10px 22px 12px;background:var(--bg);border-top:1px solid var(--line)}
 footer .grow{flex:1;color:var(--faint);font-size:11.5px}
 </style></head>
 <body>
@@ -84,9 +84,9 @@ footer .grow{flex:1;color:var(--faint);font-size:11.5px}
       <div class="state"><span class="tick"><i></i>Allowed</span><button class="need" data-ask="screenRecording">Allow…</button></div>
     </div>
   </div>
-  <p class="note">macOS lists these under <b>Hammerspoon</b>, the app Jarvis runs in. If it asks to quit and reopen Hammerspoon, say yes: Jarvis comes back by itself.</p>
+  <p class="note">macOS lists these under <b>Hammerspoon</b>, the app Jarvis runs in (the small hammer in the menu bar). If it asks to quit and reopen Hammerspoon, say yes: Jarvis comes back by itself.</p>
 
-  <h2 id="h-ready">Hearing and speaking</h2>
+  <h2 id="h-ready">Thinking, hearing and speaking</h2>
   <div class="group" role="list" aria-labelledby="h-ready">
     <div class="row" role="listitem" id="s-claude">
       <div class="ic" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3v14M3.9 6.5l12.2 7M16.1 6.5l-12.2 7"/></svg></div>
@@ -114,19 +114,19 @@ footer .grow{flex:1;color:var(--faint);font-size:11.5px}
   </div>
 
   <footer>
-    <span class="grow">Everything else is in the Jarvis menu, the ringed J in the menu bar. This window is there too: Set Up Jarvis…</span>
-    <button data-open="guide">Open the Guide</button>
+    <span class="grow">Everything else is in the Jarvis menu, the ringed J in the menu bar. Set Up Jarvis… there opens this window again.</span>
+    <button data-open="guide">What to Say First</button>
     <button id="done" data-done="1">Done</button>
   </footer>
 </main>
 <script>
 let STATE = /*DATA*/null;
-let NEXT = null;   // the next thing macOS has to allow, if any: Return does it
+let NEXT = null;   // the next thing macOS has to allow, if any
 function send(m){ try { window.webkit.messageHandlers.jarvis.postMessage(m); } catch (e) { window.__sent = (window.__sent || []).concat([m]); } }
 // keys(el, {signs:["⌃","⌥","V"], spoken:"Control-Option-V"}): key caps; a key that isn't set says so
 function keys(el, k){
   el.textContent = ""; el.classList.toggle("none", !k);
-  if (!k){ el.textContent = "Not set: see Settings › Keyboard Shortcuts"; el.removeAttribute("aria-label"); return; }
+  if (!k){ el.textContent = "No key yet. Jarvis menu › Settings shows why."; el.removeAttribute("aria-label"); return; }
   for (const s of (k.signs || [])){ const b = document.createElement("kbd"); b.textContent = s; b.setAttribute("aria-hidden", "true"); el.appendChild(b); }
   el.setAttribute("role", "img"); el.setAttribute("aria-label", k.spoken || (k.signs || []).join(" "));
 }
@@ -141,21 +141,24 @@ function update(s){
     const row = document.getElementById("p-" + k), b = row.querySelector("button");
     row.classList.toggle("ok", !!p[k]); if (!p[k]) missing++;
     // the first click brings up macOS's own question; after that the switch is in System Settings
-    b.textContent = asked[k] ? "Open Settings…" : "Allow…";
+    b.textContent = asked[k] ? "Open System Settings" : "Allow…";
     // one blue button at a time: the next thing to do
     b.classList.toggle("primary", !p[k] && !NEXT); if (!p[k] && !NEXT) NEXT = k;
   }
-  document.getElementById("done").classList.toggle("primary", !NEXT);
   const claude = STATE.claude || "unknown";
   document.getElementById("s-claude").classList.toggle("ok", claude === "ok");
   document.getElementById("claude-text").textContent = claude === "missing"
     ? "Jarvis thinks with Claude Code, which isn't installed yet."
-    : (claude === "signed-out" ? "Sign in with your Claude account: type /login in the window that opens." : "Jarvis thinks with Claude Code, on your own Claude account.");
+    : (claude === "signed-out" ? "Sign in with your Claude account. A terminal window opens, then your browser." : "Jarvis thinks with Claude Code, on your own Claude account.");
   document.querySelector("#s-claude button").textContent = claude === "missing" ? "Install…" : "Sign In…";
   document.querySelector("#s-claude button").style.visibility = claude === "unknown" ? "hidden" : "";
   const stt = document.getElementById("s-stt"), voice = document.getElementById("s-voice");
-  stt.classList.toggle("ok", !!STATE.stt); stt.classList.toggle("busy", STATE.busy === "setup-stt");
-  voice.classList.toggle("ok", STATE.voice === "kokoro"); voice.classList.toggle("busy", STATE.busy === "setup-voice");
+  // one download at a time: while either runs, both buttons wait
+  const busy = STATE.busy;
+  stt.classList.toggle("ok", !!STATE.stt); stt.classList.toggle("busy", !!busy);
+  voice.classList.toggle("ok", STATE.voice === "kokoro"); voice.classList.toggle("busy", !!busy);
+  stt.querySelector("button").title = busy === "setup-voice" ? "When the other download has finished" : "";
+  voice.querySelector("button").title = busy === "setup-stt" ? "When the other download has finished" : "";
   stt.querySelector("button").textContent = STATE.busy === "setup-stt" ? "Downloading…" : "Download";
   voice.querySelector("button").textContent = STATE.busy === "setup-voice" ? "Downloading…" : "Download";
   document.getElementById("voice-text").textContent = STATE.voice === "kokoro"
@@ -168,11 +171,21 @@ function update(s){
   keys(document.getElementById("k-talk"), k.talk); keys(document.getElementById("k-prompt"), k.prompt);
   keys(document.getElementById("k-tray"), k.tray); keys(document.getElementById("k-stop"), k.stop);
   const name = STATE.name ? ", " + STATE.name : "";
-  document.getElementById("title").textContent = missing ? "Welcome to Jarvis" + name : "Jarvis is ready" + name;
+  // "ready" means ready: allowed by macOS, Claude signed in, and able to turn speech into text
+  const todo = [];
+  if (claude === "missing") todo.push("install Claude"); else if (claude === "signed-out") todo.push("sign in to Claude");
+  if (!STATE.stt) todo.push("download speech to text");
+  document.getElementById("title").textContent = (missing ? "Welcome to Jarvis" : (todo.length ? "Nearly there" : "Jarvis is ready")) + name;
   document.getElementById("lede").textContent = missing
     ? (missing === 3 ? "Allow three things, then try it. It takes about two minutes." : (missing === 1 ? "One more thing to allow, then try it." : "Two more things to allow, then try it."))
-    : "macOS has allowed everything it needs. Try it below.";
-  requestAnimationFrame(() => send({height: document.documentElement.scrollHeight}));
+    : (todo.length ? "macOS has allowed everything. Still to do: " + todo.join(" and ") + "." : "Everything is set. Try it below.");
+  // one blue button at a time, top to bottom: a permission, then Claude, then the speech download, then Done
+  const claudeNext = !NEXT && (claude === "missing" || claude === "signed-out");
+  document.querySelector("#s-claude button").classList.toggle("primary", claudeNext);
+  stt.querySelector("button").classList.toggle("primary", !NEXT && !claudeNext && !STATE.stt && !busy);
+  document.getElementById("done").classList.toggle("primary", !NEXT && !todo.length);
+  // the height of the content (not of the window, which could then never shrink)
+  requestAnimationFrame(() => send({height: document.querySelector("main").offsetHeight}));
 }
 document.addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
@@ -186,7 +199,7 @@ document.addEventListener("click", e => {
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") send({close: true});
   // as in any Mac window: Return is the blue button, wherever the keyboard focus is (Space presses the focused one)
-  if (e.key === "Enter"){ e.preventDefault(); send(NEXT ? {ask: NEXT} : {done: true}); }
+  if (e.key === "Enter"){ e.preventDefault(); const b = document.querySelector("button.primary"); if (b && !e.repeat) b.click(); }
 });
 update(STATE);
 </script>

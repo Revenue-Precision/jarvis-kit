@@ -10,6 +10,22 @@ render() {
   local body
   if command -v cmark-gfm >/dev/null; then
     body="$(cmark-gfm --unsafe -e table -e strikethrough -e autolink -e tasklist "$f" | sed -E 's#<li><input type="checkbox"#<li class="task"><input type="checkbox"#g')"
+    # The page is written to a cache folder, so a picture named by a path beside the Markdown file would not be found
+    # there: put each one inside the page. A link to another file of the kit can't open in this window: keep its words.
+    body="$(printf '%s' "$body" | python3 -c '
+import base64, mimetypes, os, re, sys
+d = sys.argv[1]
+def img(m):
+    src = m.group(2)
+    p = src if src.startswith("/") else os.path.join(d, src)
+    if re.match(r"[a-z][a-z0-9+.-]*:", src) or not os.path.isfile(p) or os.path.getsize(p) > 4000000:
+        return m.group(0)
+    kind = mimetypes.guess_type(p)[0] or "image/png"
+    return m.group(1) + "data:" + kind + ";base64," + base64.b64encode(open(p, "rb").read()).decode() + m.group(3)
+def link(m):
+    return m.group(0) if re.match(r"([a-z][a-z0-9+.-]*:|#|/)", m.group(1)) else m.group(2)
+html = re.sub(r"(<img[^>]*?\ssrc=\")([^\"]+)(\")", img, sys.stdin.read())
+sys.stdout.write(re.sub(r"<a href=\"([^\"]*)\"[^>]*>(.*?)</a>", link, html, flags=re.S))' "$(dirname "$f")" 2>/dev/null || printf '%s' "$body")"
   else   # no Markdown renderer installed (brew install cmark-gfm): plain text, still readable
     body="<pre style=\"white-space:pre-wrap\">$(sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' "$f")</pre>"
   fi

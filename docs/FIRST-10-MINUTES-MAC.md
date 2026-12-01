@@ -9,7 +9,8 @@ button. Two minutes.
 ## 1. Tell it who you are
 
 Open Jarvis to talk to: click the J and choose **Open Jarvis Chat** (or run `jarvis` in Terminal). Type to it like
-you'd message a smart colleague. Plain sentences are fine.
+you'd message a smart colleague. Plain sentences are fine. (If the Jarvis Chat app isn't built on this Mac, the item
+says **Open Jarvis** and opens Jarvis in a terminal window instead; `jarvis apps` builds the app.)
 
 > Add to my Jarvis persona (~/.config/jarvis/persona.md): I'm a partner. I handle sales, proposals and client calls. Keep answers short. I'm not a
 > developer, so explain tech things in plain words.
@@ -30,6 +31,7 @@ answer. Try:
 - "focus for 25 minutes"
 - "remind me to call the accountant tomorrow"
 - "what's on my list?"
+- "dark mode", "sound off"
 
 **Rather type? ⌃⌥H** opens a box. Type the same things and press Return.
 
@@ -102,11 +104,11 @@ Turn any of these off by asking: "turn off the day wrap".
 | ⌃⌥⇧P | Camera and mic listening off or on |
 
 - **Your keys may differ** if you changed them: the Jarvis menu lists them under Settings › Keyboard Shortcuts, and
-  Settings › Edit Settings… is where you change one.
+  Settings › Edit Settings is where you change one.
 - **It acts, not just answers.** It can open apps, press buttons, edit files and run commands. Ask for what you want done.
 - **It sends emails or messages only when you say "send"**, or when you click Approve in *Needs you*.
 - **Stop it:** ⌃⌥. stops it talking; say "mute" or press ⌃⌥⇧M to keep it quiet. **Pause Jarvis** in the menu stops
   every Claude call until you choose Resume.
-- **Something off?** Click the J and choose **Check Jarvis…**. It ends with a numbered list of fixes.
+- **Something off?** Click the J and choose **Check Jarvis**. It ends with a numbered list of fixes.
 - **More:** the Jarvis menu's **Jarvis Guide** (docs/MAC.md) has the install steps, the permissions and what differs
   from the Omarchy version.

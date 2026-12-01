@@ -20,9 +20,9 @@ const ITEMS = [
   { id: 'need:1', kind: 'approval', title: 'Send the quote to Acme (3 seats, 1,200 a year)?', detail: 'Hi Dana,\nHere is the quote we discussed: 3 seats on the Team plan...', source: 'routine: renewals', age: '2m',
     actions: [{ key: 'approve', label: 'Approve', primary: true }, { key: 'reject', label: 'Reject', danger: true }] },
   { id: 'session:abc', kind: 'session', title: 'Billing agent needs you', detail: 'Wants to use Bash: Remove node_modules', source: 'billing-api', age: 'now',
-    actions: [{ key: 'open', label: 'Open session', primary: true, hide: true }, { key: 'dismiss', label: 'Dismiss' }] },
+    actions: [{ key: 'open', label: 'Open Session', primary: true, hide: true }, { key: 'dismiss', label: 'Dismiss' }] },
   { id: 'job:1130', kind: 'failed', title: 'Reconcile the November payouts', detail: 'That job hit a snag. The log has the details.', source: 'voice', age: '14m',
-    actions: [{ key: 'read', label: 'Read report', primary: true, hide: true }, { key: 'dismiss', label: 'Dismiss' }] },
+    actions: [{ key: 'read', label: 'Read Report', primary: true, hide: true }, { key: 'dismiss', label: 'Dismiss' }] },
   { id: 'pr:https://github.example/x/1', kind: 'pr', title: 'acme-site#41  Fix the VAT total on invoices', detail: 'checks: passing', source: 'acme-site', age: 'now',
     actions: [{ key: 'open', label: 'Open on GitHub', primary: true, hide: true }, { key: 'dismiss', label: 'Dismiss' }] },
 ];
@@ -96,21 +96,43 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
   check('Return does the blue button', JSON.stringify((await sent(page)).filter(m => m.ask || m.done)) === '[{"ask":"accessibility"}]');
   check('the keys are shown as key caps, with a name a screen reader can say', (await page.locator('#k-talk kbd').allTextContents()).join('') === '⌃⌥V'
     && (await page.locator('#k-talk').getAttribute('aria-label')) === 'Control-Option-V' && (await page.locator('#k-stop').getAttribute('aria-label')) === 'Control-Option-Period');
-  check('it fits a laptop screen without scrolling', (await sent(page)).concat(await page.evaluate(() => [{ height: document.documentElement.scrollHeight }])).every(m => !m.height || m.height < 880));
+  // a 13-inch laptop has room for about 700 points of page: the window scrolls there, with its last row kept in view
+  check('on a small screen Done stays in view (the last row sticks to the bottom of the window)',
+    await page.evaluate(() => document.getElementById('done').getBoundingClientRect().bottom <= window.innerHeight
+      && document.querySelector('[data-open=guide]').getBoundingClientRect().bottom <= window.innerHeight));
+  await forget(page);
+  await page.evaluate(() => new Promise(done => { update(STATE); requestAnimationFrame(() => requestAnimationFrame(done)); }));
+  const heights = (await sent(page)).filter(m => m.height).map(m => m.height);
+  const content = await page.evaluate(() => document.querySelector('main').offsetHeight);
+  check('it tells Hammerspoon the height of its content, not of the window (so the window can shrink as well as grow)',
+    heights.length >= 1 && heights[heights.length - 1] === content && content > 700, JSON.stringify(heights) + ' / ' + content);
   await page.evaluate(s => update(s), Object.assign({}, FRESH, { permissions: { accessibility: true, microphone: false, screenRecording: false }, asked: { microphone: true }, busy: 'setup-voice', keys: Object.assign({}, KEYS, { prompt: null }) }));
   check('a tick appears the moment something is allowed, and the blue button moves on', (await page.locator('#p-accessibility .tick').isVisible())
     && !(await page.locator('#p-accessibility button').isVisible()) && (await page.locator('#p-microphone button').getAttribute('class')).includes('primary')
     && (await page.locator('#lede').textContent()) === 'Two more things to allow, then try it.');
-  check('once macOS has been asked, the button opens System Settings instead', (await page.locator('#p-microphone button').textContent()) === 'Open Settings…'
+  check('once macOS has been asked, the button opens System Settings instead', (await page.locator('#p-microphone button').textContent()) === 'Open System Settings'
     && (await page.locator('#p-screenRecording button').textContent()) === 'Allow…');
   check('a download in progress says so and can\'t be started twice', (await page.locator('#s-voice button').textContent()) === 'Downloading…'
     && (await page.locator('#s-voice').getAttribute('class')).includes('busy'));
-  check('a key that isn\'t set says where to set it', (await page.locator('#k-prompt').textContent()).startsWith('Not set'));
+  check('a key that isn\'t set says so, and where the reason is', (await page.locator('#k-prompt').textContent()) === 'No key yet. Jarvis menu › Settings shows why.');
+  check('while one download runs the other waits, and says why', (await page.locator('#s-stt').getAttribute('class')).includes('busy')
+    && (await page.locator('#s-stt button').getAttribute('title')) === 'When the other download has finished' && (await page.locator('#s-voice button').getAttribute('title')) === '');
   await page.evaluate(s => update(s), Object.assign({}, FRESH, { claude: 'missing' }));
   check('without Claude Code the button installs it', (await page.locator('#s-claude button').textContent()) === 'Install…');
   await forget(page); await page.locator('#s-stt button').click(); await page.locator('button[data-try=tray]').click(); await page.locator('button[data-open=guide]').click();
-  check('Download, Open and Open the Guide each tell Hammerspoon what to do',
+  check('the guide button names what it opens', (await page.locator('button[data-open=guide]').textContent()) === 'What to Say First');
+  check('Download, Open and What to Say First each tell Hammerspoon what to do',
     JSON.stringify((await sent(page)).filter(m => !m.height)) === '[{"run":"setup-stt"},{"try":"tray"},{"open":"guide"}]', JSON.stringify(await sent(page)));
+  // macOS has allowed everything, but Jarvis can't think or hear yet: that is not "ready"
+  await page.evaluate(s => update(s), Object.assign({}, READY, { claude: 'signed-out', stt: false, voice: 'mac' }));
+  check('allowed by macOS but not signed in to Claude: Nearly there, and what is still to do', (await page.locator('#title').textContent()) === 'Nearly there, Sam'
+    && (await page.locator('#lede').textContent()) === 'macOS has allowed everything. Still to do: sign in to Claude and download speech to text.');
+  check('...the blue button is Sign In, not Done', (await page.locator('button.primary').count()) === 1
+    && (await page.locator('#s-claude button').getAttribute('class')).includes('primary') && !(await page.locator('#done').getAttribute('class') || '').includes('primary'));
+  await page.evaluate(s => update(s), Object.assign({}, READY, { stt: false, voice: 'mac' }));
+  await forget(page); await page.keyboard.press('Enter');
+  check('signed in, no speech model yet: the blue button (and Return) is its Download', (await page.locator('#s-stt button').getAttribute('class')).includes('primary')
+    && JSON.stringify((await sent(page)).filter(m => !m.height)) === '[{"run":"setup-stt"}]', JSON.stringify(await sent(page)));
   await page.evaluate(s => update(s), Object.assign({ dark: true }, READY));
   check('everything allowed: it says Jarvis is ready, and Done is the blue button', (await page.locator('#title').textContent()) === 'Jarvis is ready, Sam'
     && (await page.locator('button.primary').count()) === 1 && (await page.locator('#done').getAttribute('class')).includes('primary')
@@ -134,7 +156,10 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
       await p.close();
       p = await browser.newPage({ viewport: { width: 640, height: 700 }, deviceScaleFactor: 2, colorScheme: dark ? 'dark' : 'light' });
       await p.setContent(fill(welcome, Object.assign({ dark }, FRESH, { permissions: { accessibility: true, microphone: false, screenRecording: false }, claude: 'ok', stt: true })));
-      await p.screenshot({ path: path.join(OUT, `welcome${suffix}.png`), fullPage: true });
+      // as on a Mac with room for it: the window is as tall as its content, with the last row at the bottom
+      const tall = await p.evaluate(() => document.querySelector('main').offsetHeight);
+      await p.setViewportSize({ width: 640, height: tall });
+      await p.screenshot({ path: path.join(OUT, `welcome${suffix}.png`), clip: { x: 0, y: 0, width: 640, height: tall } });
       await p.close();
     }
   }

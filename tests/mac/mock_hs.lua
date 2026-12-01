@@ -43,11 +43,20 @@ hs.task = { new = function(path, cb, args)
     for i, a in ipairs(args) do   -- the real hs.task.new refuses anything but strings
       if type(a) ~= "string" then error("hs.task.new: argument " .. i .. " is a " .. type(a) .. ", not a string") end
     end
+    local name
     if path == "/bin/sh" and args[3] == "jarvis-run" then
       M.wrapped = M.wrapped + 1
       rec("task", table.unpack(args, 6))
+      name = table.concat({ table.unpack(args, 6) }, " ")
     else
       rec("task", path, table.unpack(args))
+      name = path .. " " .. table.concat(args, " ")
+    end
+    -- A real script takes its time. MOCK.hold = "voice-command start" keeps a matching script from finishing (and its
+    -- callback from running) until MOCK.release(): what happens meanwhile is what the test is about.
+    if M.hold and name:find(M.hold, 1, true) then
+      M.held[#M.held + 1] = function() local code, out, err = PY_RUN(path, args); if cb then cb(code, out, err) end end
+      return self
     end
     local code, out, err = PY_RUN(path, args)
     if cb then cb(code, out, err) end
@@ -55,6 +64,8 @@ hs.task = { new = function(path, cb, args)
   end)
   return t
 end }
+M.held = {}
+M.release = function() local held = M.held; M.held = {}; for _, finish in ipairs(held) do finish() end end
 hs.timer = {
   doEvery = function(n, fn) local t = obj("timer"); t.every = n; t.fn = fn; M.timers[#M.timers + 1] = t; return t end,
   doAfter = function(n, fn) local t = obj("timer"); t.after = n; t.fn = fn; M.timers[#M.timers + 1] = t; return t end,
@@ -218,10 +229,18 @@ M.alertStyles = {}
 hs.alert = { show = function(s, style, screen, seconds) M.alerts[#M.alerts + 1] = tostring(s); M.alertStyles[#M.alertStyles + 1] = style or false end }
 hs.reload = function() rec("reload") end
 hs.relaunch = function() rec("relaunch") end
+hs.closePreferences = function() rec("closePreferences") end
 hs.dockicon = { visible = function() return M.dockIcon == true end }
--- key names → key codes: every name is known except "nokey" (a typing mistake in mac.lua) and "capslock" as a hold key
-hs.keycodes = { map = setmetatable({ rightalt = 61, rightcmd = 54, rightctrl = 62, fn = 63, alt = 58, v = 9, h = 4 },
-  { __index = function(_, name) if name == "nokey" or name == "capslock" then return nil end; return 1 end }) }
+-- Like the real one, the map goes both ways: a name gives its key code, a code gives its name. Every name is known
+-- except "nokey" (a typing mistake in mac.lua) and "capslock" as a hold key; a name not listed here is key code 1.
+local CODES = { rightalt = 61, rightcmd = 54, rightctrl = 62, fn = 63, alt = 58, v = 9, h = 4, j = 38, l = 37, n = 45, m = 46, p = 35, o = 31, ["."] = 47 }
+local NAMES = {}
+for name, code in pairs(CODES) do NAMES[code] = name end
+hs.keycodes = { map = setmetatable({}, { __index = function(_, k)
+  if type(k) == "number" then return NAMES[k] end
+  if k == "nokey" or k == "capslock" then return nil end
+  return CODES[k] or 1
+end }) }
 hs.focus = function() end
 hs.dialog = { textPrompt = function() return "Cancel", "" end }
 M.autoLaunch = false
@@ -302,7 +321,9 @@ hs.screen.accessibilitySettings = function() return M.display end
 hs.spaces = { watcher = { new = function(fn) local w = obj("spacewatcher"); w.fn = fn; M.spaces = w; return w end } }
 M.apps = {}                                   -- bundle id → path, for apps that are "installed"
 hs.application.pathForBundleID = function(id) return M.apps[id] end
-M.userHotkeys = {}                            -- what the person's own Hammerspoon config bound: { { idx = "⌃⌥H", msg = "⌃⌥H" } }
+-- What the person's own Hammerspoon config bound: { { idx = "⌃⌥H", msg = "⌃⌥H" } }. Hammerspoon writes idx as the signs
+-- in the order ⌘⌃⌥⇧ (one ✧ for all four), then the key's name in capitals, or [#code] for a key without a name.
+M.userHotkeys = {}
 hs.hotkey.getHotkeys = function() return M.userHotkeys end
 M.opened = {}
 hs.urlevent = { openURL = function(url) M.opened[#M.opened + 1] = url; rec("openURL", url); return true end }

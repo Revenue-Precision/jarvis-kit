@@ -169,6 +169,7 @@ KitPage {
         Layout.topMargin: 8
         color: theme.muted
         font.pixelSize: 12
-        text: qsTr("Something off? Ask Jarvis “what's wrong with my setup?”, or run jarvis doctor in a terminal.")
+        text: isMac ? qsTr("Something off? Ask Jarvis “what's wrong with my setup?”, or choose Check Jarvis in the Jarvis menu (the J in the menu bar).")
+                    : qsTr("Something off? Ask Jarvis “what's wrong with my setup?”, or run jarvis doctor in a terminal.")
     }
 }

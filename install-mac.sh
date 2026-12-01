@@ -40,7 +40,7 @@ else
   [ -n "$need" ] && say_ "To install with Homebrew:$need"
   [ -n "$cask" ] && say_ "To install: Hammerspoon (the app Jarvis's keys, island and tray live in)"
 fi
-[ $have_claude = 1 ] || say_ "Claude Code isn't installed yet: curl -fsSL https://claude.ai/install.sh | bash   (then run: claude, and log in)"
+[ $have_claude = 1 ] || say_ "Claude Code isn't installed yet. That's fine: the Jarvis window that opens at the end has an Install… button for it."
 [ $CHECK = 1 ] && exit 0
 
 if [ -n "$need" ]; then
@@ -49,13 +49,6 @@ if [ -n "$need" ]; then
 fi
 if [ -n "$cask" ]; then
   "$BREW" install --cask hammerspoon || say_ "Hammerspoon didn't install: get it from https://www.hammerspoon.org and run this again."
-fi
-if [ $have_claude = 0 ]; then
-  say_ ""
-  say_ "Next, install Claude Code and log in, then run ./install-mac.sh again:"
-  say_ "  curl -fsSL https://claude.ai/install.sh | bash"
-  say_ "  claude        (type /login, log in with your Claude account, then /exit)"
-  exit 1
 fi
 say_ ""
 exec "$PREFIX/bin/bash" "$KIT/install.sh" ${ARGS[@]+"${ARGS[@]}"}

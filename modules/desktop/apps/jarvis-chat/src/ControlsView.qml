@@ -22,14 +22,15 @@ KitPage {
     }
     SwitchRow {
         title: qsTr("Wake word")
-        description: qsTr("Listen for “Hey Jarvis” on the mic")
+        description: isMac ? qsTr("Listen for “Hey Jarvis” on the mic (experimental on a Mac)") : qsTr("Listen for “Hey Jarvis” on the mic")
         value: !!page.s.wake
         onToggled: (checked) => kit.setSwitch("wake", checked)
     }
     SwitchRow {
         title: qsTr("Hand gestures")
         description: page.s.saverHolding ? qsTr("Paused by battery saver until you plug in")
-                                         : qsTr("The camera watches for swipes, palm and thumbs")
+                   : isMac ? qsTr("The camera watches for swipes, palm and thumbs (experimental on a Mac)")
+                           : qsTr("The camera watches for swipes, palm and thumbs")
         value: !!page.s.gestures
         onToggled: (checked) => kit.setSwitch("gestures", checked)
     }
@@ -41,14 +42,25 @@ KitPage {
         onToggled: (checked) => kit.setSwitch("saver", checked)
     }
 
-    SectionTitle { text: qsTr("HUD") }
+    // On a Mac the same switch is the Jarvis menu's "Rings Behind the Windows"; off is the island only.
+    SectionTitle { text: isMac ? qsTr("Island and rings") : qsTr("HUD") }
     SwitchRow {
-        title: qsTr("Theme mode")
-        description: qsTr("Jarvis behind see-through windows")
+        title: isMac ? qsTr("Rings behind the windows") : qsTr("Theme mode")
+        description: isMac ? qsTr("The Jarvis rings on the desktop, behind your windows. Off: only the island at the top of the screen")
+                           : qsTr("Jarvis behind see-through windows")
         value: !!page.s.theme
         onToggled: (checked) => kit.setSwitch("theme", checked)
     }
+    Text {   // a Mac has its own switch for animation, and Jarvis follows it
+        visible: isMac
+        Layout.fillWidth: true
+        text: qsTr("Animation follows your Mac: System Settings › Accessibility › Reduce Motion.")
+        color: theme.muted
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+    }
     RowLayout {
+        visible: !isMac
         Layout.fillWidth: true
         spacing: 12
         ColumnLayout {

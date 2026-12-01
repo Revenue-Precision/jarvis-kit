@@ -19,6 +19,9 @@ notify() {   # message [timeout-ms]
     "Listening…"|"“"*"”") return 0 ;;                                         # jarvis-hud shows these as they happen
     "Transcribing…") "$HOME/.local/bin/jarvis-hud" thinking ""; return 0 ;;   # the key is up: Jarvis is working on it
     "👀 Looking…") msg="Looking…" ;;
+    "Muted."|"Unmuted.") return 0 ;;                                           # say-mute has just said so, in its own words
+    "Didn't catch that.")                                                      # the island already says why: keep that line
+      [[ -e "$STATE/no-stt" ]] && { rm -f "$STATE/no-stt"; return 0; } ;;
   esac
   "$HOME/.local/bin/jarvis-mac" hud say "$msg" "$(( (ms + 999) / 1000 ))" >/dev/null 2>&1 && return 0
   id=$(cat "$NOTIFY_ID_FILE" 2>/dev/null || echo 0)
@@ -65,7 +68,12 @@ transcribe() {
     return 1
   fi
   echo "[$(date '+%F %T')] no speech-to-text: run jarvis-kit setup-stt (and brew install whisper-cpp)" >> "$LOG"
+  : > "$STATE/no-stt"   # a file, because this runs in a subshell: voice-command's "Didn't catch that." must not replace the reason
   notify "Jarvis can't turn speech into text yet. Jarvis menu › Set Up Jarvis… has the download." 8000
+  # bring up the window that has the Download button (once an hour at most, so it never nags)
+  if [[ -z $(find "$STATE/no-stt-shown" -mmin -60 2>/dev/null) ]]; then
+    : > "$STATE/no-stt-shown"; "$HOME/.local/bin/jarvis-mac" welcome >/dev/null 2>&1 &
+  fi
   return 1
 }
 
@@ -79,7 +87,7 @@ Act immediately, using as few commands as possible (ideally one):
 - shortcuts run \"<name>\" for one of the user's Shortcuts.
 Follow the shortcut syntax below exactly. Prefer the apps in the shortcuts list over browser tabs.
 Never delete, install, purchase, shut down, restart or send anything; if asked, refuse.
-Anything that needs more than one quick lookup (research, finding leads or clients, lists, comparisons, writing or making a document, code) is a job: hand it straight to jarvis-do with the full request and reply that it's started. Sending or drafting emails, calendar changes and anything in Gmail are jobs too: jarvis-do has those tools. A job that should repeat (\"every Monday…\", \"whenever a file lands in…\") is a routine: jarvis-routine add \"<the sentence>\". Never tell the user to open Claude Code, restart it or reconnect anything: hand the request to jarvis-do instead. If you cannot check a fact (a keybinding, a setting), hand it to jarvis-do rather than guess. Never do that work yourself; you cannot write files. Do not send notifications yourself; your reply is shown as one. Reply in ONE short sentence under 12 words. No markdown."
+Anything that needs more than one quick lookup (research, finding leads or clients, lists, comparisons, writing or making a document, code) is a job: hand it straight to jarvis-do with the full request and reply that it's started. Sending or drafting emails, calendar changes and anything in Gmail are jobs too: jarvis-do has those tools. A job that should repeat (\"every Monday…\", \"whenever a file lands in…\") is a routine: jarvis-routine add \"<the sentence>\". Never tell the user to open Claude Code, restart it or reconnect anything: hand the request to jarvis-do instead. If you cannot check a fact (a keybinding, a setting), hand it to jarvis-do rather than guess. Never do that work yourself; you cannot write files. Do not send notifications yourself; your reply is shown in the island and spoken. Reply in ONE short sentence under 12 words. No markdown."
 
 ALLOW=("Bash(jarvis-mac:*)" "Bash(open:*)" "Bash(osascript:*)" "Bash(shortcuts run:*)" "Bash(shortcuts list)" "Bash(sleep:*)" "Bash(pgrep:*)"
   "Bash(ls:*)" "Bash(grep:*)" "Bash(mdfind:*)" "Bash(jtask:*)" "Bash(jarvis-do:*)" "Bash(jarvis-jobs:*)" "Bash(jarvis-yt:*)"

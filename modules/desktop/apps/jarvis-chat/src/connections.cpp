@@ -265,7 +265,11 @@ QVariantList Connections::services() const {
         gh.insert("detail", tr("Waiting for you to finish in the browser…"));
     } else if (m_ghState == "missing") {
         gh.insert("state", "missing");
+#ifdef Q_OS_MACOS
+        gh.insert("detail", tr("The GitHub command line isn't installed. In Terminal: brew install gh"));
+#else
         gh.insert("detail", tr("The GitHub command line isn't installed. In a terminal: omarchy pkg add github-cli"));
+#endif
     } else if (m_ghState == "ok") {
         gh.insert("state", "ok");
         gh.insert("detail", m_ghAccount.isEmpty() ? tr("Signed in") : tr("Signed in as %1").arg(m_ghAccount));

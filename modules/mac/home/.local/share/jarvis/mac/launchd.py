@@ -273,14 +273,19 @@ def unload(base):
             time.sleep(0.1)
 
 
+class NotLoaded(Unsupported):
+    """The agent is written and enabled, but launchd wouldn't load it just now."""
+
+
 def bootstrap(base, dst):
     """Load an agent into launchd, and say so when launchd refuses (switched off under Login Items, no desktop session
     as over ssh, a plist it won't take): a job that looks enabled but never runs is the worst outcome."""
     r = launchctl("bootstrap", domain(), str(dst))
     if r.returncode != 0 and not loaded(base):
         why = (r.stderr or r.stdout or "").strip() or f"launchctl exit {r.returncode}"
-        raise Unsupported(f"launchd didn't load {PREFIX}{base} ({why}). If you switched it off, turn it back on under "
-                          "System Settings › General › Login Items & Extensions.")
+        raise NotLoaded(f"launchd didn't load {PREFIX}{base} ({why}). It is set up and starts at your next login. If you "
+                        "switched it off, turn it back on in System Settings › General › Login Items (Login Items & "
+                        "Extensions on macOS 15).")
 
 
 def install(base, now=True):

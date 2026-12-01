@@ -177,7 +177,7 @@ def add(a):
         res = sh(str(BIN / "jarvis-claude"), "routine", "-p", PROMPT + sentence, "--model", "claude-haiku-5-5", "--tools", "",
                  "--no-session-persistence", timeout=120)
         if res.returncode == 75:
-            print("Jarvis is paused or at its usage limit: try again later (jarvis-ctl paused)."); return 75
+            print("Jarvis is paused, or has used up its Claude allowance for now. Resume it from the Jarvis menu, or try again later."); return 75
         m = re.search(r"\{.*\}", res.stdout, re.S)
         try:
             spec = json.loads(m.group(0)) if m else {}
@@ -192,7 +192,8 @@ def add(a):
     trig = write_units(r)
     systemctl("daemon-reload")
     if not systemctl("enable", "--now", trig):
-        print(f"Saved \"{r['name']}\", but its schedule didn't start. Try: systemctl --user enable --now {trig}"); return 1
+        log("routine-trigger-failed", trig)
+        print(f"Saved \"{r['name']}\", but its schedule didn't start. Jarvis menu › Check Jarvis shows what is wrong."); return 1
     log("routine-add", f"{r['id']}: {r['when']}")
     print(f"Routine added: {r['name']}, {r['when']}." + ("" if r["weekends"] or r["type"] != "calendar" else " Weekdays only."))
     return 0

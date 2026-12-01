@@ -832,10 +832,23 @@ QStringList Backend::terminalCommand(const QString &claude, const QString &sessi
             "OMARCHY_AGENT_CLAUDE_HOME=", claude, "--resume", sessionId, "--permission-mode", "auto"};
 }
 
+QStringList Backend::kitTerminalArguments(const QString &claude, const QString &sessionId, const QString &folder) {
+    // jarvis-term run "<window title>" <folder> <command> [arguments...]
+    return {"run", "Jarvis Chat", folder, "env", "-u", "CLAUDE_CONFIG_DIR", claude, "--resume", sessionId,
+            "--permission-mode", "auto"};
+}
+
 void Backend::openInTerminal() {
     if (m_current.sessionId.isEmpty() || busy() || !canOpenTerminal())
         return;
 #ifdef Q_OS_MACOS
+    // With the kit, the same terminal app as the agents and the main session.
+    const QString kitTerminal = QDir::homePath() + "/.local/bin/jarvis-term";
+    if (QFileInfo(kitTerminal).isExecutable()
+        && QProcess::startDetached(kitTerminal,
+                                   kitTerminalArguments(m_paths.claude, m_current.sessionId, currentFolder()),
+                                   currentFolder()))
+        return;
     const bool mac = true;
 #else
     const bool mac = false;

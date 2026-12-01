@@ -74,12 +74,17 @@ end
 -- parts(): what the island says now, as pieces { text, color, bold }
 local function parts()
   local out, words = {}, ""
-  if H.active() then
+  local line = note()
+  -- A short line that arrives while Jarvis is "thinking" is newer than the thinking (the answer, when nothing will be
+  -- spoken: muted, in a call, in focus time; or "Still working on the last command."): show it.
+  if H.active() and not (line and H.state == "thinking") then
     if H.state == "listening" then words = (H.text ~= "" and H.text) or "Listening…"
-    elseif H.state == "thinking" then words = (H.text ~= "" and ("“" .. H.text .. "”")) or "Thinking…"
+    elseif H.state == "thinking" then
+      -- your own words go in quotation marks; a status line from Jarvis ("Looking at Safari…") does not
+      words = (H.text == "" and "Thinking…") or (H.text:sub(-3) == "…" and H.text) or ("“" .. H.text .. "”")
     else words = H.text end
   else
-    words = note() or ""
+    words = line or ""
   end
   words = words:gsub("%s+", " ")
   if words ~= "" then out[#out + 1] = { text = words, color = TEXT } end
@@ -336,6 +341,8 @@ function H.renderReactor()
   if not H.reactorShown then
     for _, name in ipairs({ "dim", "reactor", "words" }) do U.opt(H[name], "alpha", 1); H[name]:show(still and 0 or 0.22) end
     H.reactorShown = true
+    -- within one level the canvas shown last is in front: put the island back above the dimming
+    if H.pill and H.visible and not theme then U.opt(H.pill, "orderAbove") end
   end
 end
 

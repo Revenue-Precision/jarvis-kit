@@ -129,16 +129,16 @@ doctor)
   elif [ "$MAC" = 1 ]; then   # Jarvis for Mac: Hammerspoon instead of Hyprland + the Omarchy shell (docs/MAC.md)
   JM=$HOME/.local/bin/jarvis-mac
   info "Accounts"
-  chk "Claude Code is installed" "command -v claude" "$(fix_of claude)"
+  chk "Claude Code is installed" "command -v claude" "Jarvis menu › Set Up Jarvis… has an Install button (or run: jarvis-claude-login)"
   if command -v claude >/dev/null && [ "$NOSYS" = 0 ]; then
-    chk "Claude Code is logged in" "timeout 25 claude auth status --json 2>/dev/null | grep -Eq '\"loggedIn\": *true'" "open Terminal, run claude, type /login and log in with your Claude account"
+    chk "Claude is signed in" "timeout 25 claude auth status --json 2>/dev/null | grep -Eq '\"loggedIn\": *true'" "Jarvis menu › Set Up Jarvis… has a Sign In button (or run: jarvis-claude-login)"
   fi
   if command -v claude >/dev/null; then
     # The keys (Hammerspoon) and background jobs (launchd) don't start with a terminal's PATH: can they find claude too?
     chk "the Jarvis keys and background jobs can find Claude Code too" "env -i HOME='$HOME' ${JARVIS_OS_OVERRIDE:+JARVIS_OS_OVERRIDE=$JARVIS_OS_OVERRIDE} PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash -c '. \"\$HOME/.local/share/jarvis/mac/env.sh\"; command -v claude'" "they don't start with your Terminal's PATH. Run ./install.sh again from Terminal (it remembers where your tools are)"
   fi
   if [[ " $MODULES " == *" agents "* || " $MODULES " == *" work "* ]] && command -v gh >/dev/null; then
-    chk "GitHub is logged in (agents open pull requests)" "gh auth status" "run gh auth login (pick GitHub.com, HTTPS, and log in with the browser)"
+    chk "GitHub is signed in (agents open pull requests)" "gh auth status" "run gh auth login (pick GitHub.com, HTTPS, and sign in with the browser)"
   fi
   [[ " $MODULES " == *" work "* ]] && note "the work brief and meeting alerts read Gmail and Google Calendar: connect both at claude.ai, Settings, Connectors (once)"
   info "Hammerspoon (keys, island, Needs-you tray, menu bar, app control)"
@@ -150,26 +150,30 @@ doctor)
       perms=$("$JM" permissions 2>/dev/null)
       setup="Jarvis menu › Set Up Jarvis… has the button (or run: jarvis-mac welcome)"
       chk "Accessibility is allowed (moving windows, pressing buttons, typing)" "jq -e .accessibility <<<'$perms'" "$setup. In System Settings it is Privacy & Security › Accessibility › Hammerspoon"
-      chk "Screen Recording is allowed (look at this)" "jq -e .screenRecording <<<'$perms'" "$setup. In System Settings it is Privacy & Security › Screen Recording (Screen & System Audio Recording on macOS 15) › Hammerspoon; then quit and reopen Hammerspoon"
+      chk "Screen Recording is allowed (look at this)" "jq -e .screenRecording <<<'$perms'" "$setup. In System Settings it is Privacy & Security › Screen Recording (newer macOS calls it Screen & System Audio Recording) › Hammerspoon; then quit and reopen Hammerspoon"
       chk "Microphone is allowed (hold to talk)" "jq -e .microphone <<<'$perms'" "$setup. In System Settings it is Privacy & Security › Microphone › Hammerspoon"
       errs=$("$JM" errors 2>/dev/null)
-      [ -z "$errs" ] || [ "$errs" = "[]" ] || fail "part of Jarvis didn't load in Hammerspoon: $errs" "ask Jarvis: \"fix the Hammerspoon error\", or open the Hammerspoon console"
+      [ -z "$errs" ] || [ "$errs" = "[]" ] || fail "part of Jarvis didn't load in Hammerspoon: $errs" "run: jarvis update. If it is still there, ask Jarvis: \"fix the Hammerspoon error\", or send this line to whoever looks after Jarvis for you"
       # the keys as they are set: one that couldn't be set, or that another app also answers
       keys=$("$JM" keys --json 2>/dev/null)
       while IFS=$'\t' read -r label why; do [ -n "$label" ] && note "no key for \"$label\": $why"; done \
         < <(jq -r '.skipped[]? | [.label, .why] | @tsv' <<<"$keys" 2>/dev/null)
-      while IFS=$'\t' read -r k label app; do [ -n "$k" ] && note "$k ($label) is also one of $app's keys: both will answer. Change one of them (Jarvis menu › Settings › Edit Settings…)"; done \
+      while IFS=$'\t' read -r k label app; do [ -n "$k" ] && note "$k ($label) is also one of $app's keys: both will answer. Change one of them (Jarvis menu › Settings › Edit Settings)"; done \
         < <(jq -r '.bound[]? | select(.shared != null) | [.keys, .label, .shared] | @tsv' <<<"$keys" 2>/dev/null)
       hsst=$("$JM" status --json 2>/dev/null)
       [ "$(jq -r '.openAtLogin' <<<"$hsst" 2>/dev/null)" = false ] && note "Hammerspoon doesn't open at login, so Jarvis starts only when you open Hammerspoon. To change it: Hammerspoon's menu bar icon › Preferences › Launch Hammerspoon at login"
       [ "$(jq -r '.dockIcon' <<<"$hsst" 2>/dev/null)" = true ] && note "Hammerspoon's Dock icon is showing, so the island and the tray can't appear over full-screen apps. Hammerspoon's menu bar icon › Preferences › untick Show dock icon"
-      note "buttons on Jarvis's notifications (Approve, Reject) only show when Hammerspoon's notifications are set to Alerts: System Settings › Notifications › Hammerspoon. Needs you ($(jq -r '[.bound[]? | select(.name == "tray") | .keys][0] // "the Jarvis menu"' <<<"$keys" 2>/dev/null)) always has them"
+      note "buttons on Jarvis's notifications (Approve, Reject) only show when Hammerspoon's notifications stay on screen: System Settings › Notifications › Hammerspoon › Alerts (Persistent on macOS 15). Needs you ($(jq -r '[.bound[]? | select(.name == "tray") | .keys][0] // "the Jarvis menu"' <<<"$keys" 2>/dev/null)) always has them"
     else fail "Hammerspoon isn't running (or Jarvis didn't load in it)" "open Hammerspoon from Applications (it has no window: it lives in the menu bar)"; fi
   fi
   info "Voice"
   if [ -s "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] && [ -x "$HOME/.local/share/kokoro/venv/bin/python" ]; then ok "Jarvis's own voice (Kokoro) is downloaded"
   else note "Jarvis speaks with the Mac's built-in voice. For its own voice: jarvis-kit setup-voice (about 340 MB, once)"; fi
-  [ -e "$HOME/.config/say/muted" ] && note "Jarvis is muted: say \"talk to me\", press the mute key (⌃⌥⇧M) or switch on Voice Replies in the Jarvis menu (⌃⌥. only stops it talking)"
+  if [ -e "$HOME/.config/say/muted" ]; then   # the keys as they are set on this Mac, when Hammerspoon could be asked
+    mk=$(jq -r '[.bound[]? | select(.name == "mute") | .keys][0] // empty' <<<"${keys:-}" 2>/dev/null)
+    sk=$(jq -r '[.bound[]? | select(.name == "stop") | .keys][0] // empty' <<<"${keys:-}" 2>/dev/null)
+    note "Jarvis is muted: say \"talk to me\", press the mute key${mk:+ ($mk)} or switch on Voice Replies in the Jarvis menu${sk:+ ($sk only stops it talking)}"
+  fi
   chk "sox (records your voice, plays Jarvis's)" "command -v sox" "brew install sox"
   if command -v superwhisper >/dev/null; then ok "speech to text: superwhisper"
   else

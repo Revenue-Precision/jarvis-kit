@@ -28,8 +28,9 @@ Screen, clipboard, system
 Jarvis itself
   jarvis-mac welcome                    the set-up window (what macOS has to allow, things to try)
   jarvis-mac tray · prompt · keys · permissions [ask] · ready · errors · reload · ping
-  jarvis-mac hud [island|overlay|theme] the look; hud say "text" [seconds] puts a short line in the island
-  jarvis-mac hs '<lua>'                 run Lua in Hammerspoon and print the result
+  jarvis-mac hud [island|overlay|theme] island only, island and full-screen rings, or rings behind the windows;
+                                        hud say "text" [seconds] puts a short line in the island
+  jarvis-mac hs '<lua>'                 run Lua in Hammerspoon; shows what it returns (use return, not print)
 
 press and set answer with "confirmed": false when the app took the press but didn't confirm in time (a button that
 opens a dialog does this): look again with jarvis-mac ui before you repeat it. "truncated": true from ui means the
@@ -84,24 +85,35 @@ def hs_run(hs, code):
     return sh(hs, "-a", "-q", "-t", str(HS_WAIT), "-c", code, timeout=HS_WAIT + 7)
 
 
+# Hammerspoon got the request and is still at it: saying "failed" would have the caller do it a second time
+BUSY = f"jarvis:Hammerspoon is still busy with that (no answer after {HS_WAIT} s). Check what happened before you try again."
+
+
+def busy(r):
+    return r.returncode == 124 or "timeout" in (r.stderr or "").lower()
+
+
 def hs_eval(code):
     hs = find_hs()
     if not hs:
         return None, "Hammerspoon isn't installed (brew install --cask hammerspoon)"
     r = hs_run(hs, code)
     if r.returncode != 0 and not r.stdout.strip():
-        if r.returncode == 124 or "timeout" in (r.stderr or "").lower():
-            # Hammerspoon got the request and is still at it: saying "failed" would have the caller do it twice
-            return None, f"jarvis:Hammerspoon is still busy with that (no answer after {HS_WAIT} s). Check what happened before you try again."
+        if busy(r):
+            return None, BUSY
         # not running yet? start it once, quietly, and try again
         if sh("pgrep", "-x", "Hammerspoon").returncode != 0 and not os.environ.get("JARVIS_HS"):
             sh("open", "-ga", "Hammerspoon")
             for _ in range(20):
                 time.sleep(0.5)
                 r = hs_run(hs, code)
-                if r.returncode == 0 or r.stdout.strip():
+                if r.returncode == 0 or r.stdout.strip() or busy(r):   # busy: it has the request now, don't send it again
                     break
         if r.returncode != 0 and not r.stdout.strip():
+            if busy(r):
+                return None, BUSY
+            if "message port" in (r.stderr or ""):
+                return None, "Hammerspoon is running, but Jarvis can't reach it just now (it may be reloading). Try again in a moment; if it stays like this, run: jarvis doctor"
             return None, (r.stderr.strip() or "Hammerspoon didn't answer (is it running? does its console show an error?)")
     return r.stdout.strip(), None
 
@@ -149,7 +161,7 @@ def without_hammerspoon(verb, a):
         import re
         m = re.search(r"(\d+)%", t)
         return True, {"percent": int(m.group(1)) if m else 0, "charging": "AC Power" in t, "source": "AC Power" if "AC Power" in t else "Battery Power"}, None
-    if verb == "screenshot" and a:
+    if verb == "screenshot" and a and (len(a) == 1 or a[1] == "screen"):   # the whole screen only: a window needs Hammerspoon
         r = sh("screencapture", "-x", a[0]); return True, {"file": a[0], "title": ""}, (r.stderr.strip() if r.returncode else None)
     if verb == "locked":
         return True, (HOME / ".local/state/jarvis/locked").exists(), None
@@ -195,7 +207,9 @@ def main(a):
     if verb == "ready":
         show(ready(), raw); return 0
     if verb == "hs":
-        out, err = hs_eval(" ".join(args))
+        code = " ".join(args)
+        m = re.fullmatch(r"\s*print\((.*)\)\s*;?\s*", code, re.S)   # print(x) shows nothing through hs -q: return it instead
+        out, err = hs_eval(f"return {m.group(1)}" if m else code)
         if err:
             print(f"jarvis-mac: {err}", file=sys.stderr); return 1
         print(out); return 0

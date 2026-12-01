@@ -54,7 +54,8 @@ start)
   systemd-run --user --quiet --unit=jarvis-focus-end --on-active="${mins}m" "$HOME/.local/bin/jarvis-focus" end
   n=$(jq length <<<"$parked")
   ~/.local/bin/jarvis-log focus "$mins"
-  echo "Focus on${what:+: $what}. ${mins} minutes, ${n} distraction(s) hidden, Jarvis quiet."
+  case $n in 0) hid="nothing to hide" ;; 1) hid="1 distraction hidden" ;; *) hid="$n distractions hidden" ;; esac
+  echo "Focus on${what:+: $what}. ${mins} minutes, ${hid}, Jarvis quiet."
   ;;
 end)
   [ -f "$S" ] || exit 0

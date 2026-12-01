@@ -63,7 +63,8 @@ try:
             else:
                 en = [x for x in en if x != u]
             L.write_enabled(en)
-            L.install(L.base_of(u), now=now or cmd == "disable")
+            try: L.install(L.base_of(u), now=now or cmd == "disable")
+            except L.NotLoaded as e: print(f"systemctl: {e}", file=sys.stderr); rc = 1   # this one; the others still get their turn
             if cmd == "disable" and now:
                 kill_transient(u)
     elif cmd in ("start", "restart"):
@@ -72,7 +73,9 @@ try:
                 L.stop(L.base_of(u))
                 if u in L.read_enabled() or any(L.base_of(x) == L.base_of(u) for x in L.read_enabled()):
                     L.install(L.base_of(u))
-            if not L.start(L.base_of(u)): rc = 1
+            try:
+                if not L.start(L.base_of(u)): rc = 1
+            except L.NotLoaded as e: print(f"systemctl: {e}", file=sys.stderr); rc = 1
     elif cmd == "stop":
         for u in units:
             if not kill_transient(u):

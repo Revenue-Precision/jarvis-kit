@@ -429,6 +429,18 @@
   "Name, e.g. docs": "Nome, p. ex. docs",
   "Not on this Mac yet (optional: it adds calendar, email, agents and the voice keys). To add it, run ./install-mac.sh in the jarvis-kit folder.": "Ainda não está neste Mac (opcional: acrescenta calendário, email, agentes e as teclas de voz). Para o instalar, corra ./install-mac.sh na pasta jarvis-kit.",
   "Anywhere on your Mac: hold ⌃⌥V (Control-Option-V) and speak, or press ⌃⌥H to type (one-liners like “open Safari”). ⌃⌥N opens Needs you, the list of what is waiting for you. Voice replies and the “Hey Jarvis” wake word are switched in Controls.": "Em qualquer sítio do Mac: mantenha ⌃⌥V (Control-Option-V) premido e fale, ou prima ⌃⌥H para escrever (pedidos curtos como “abre o Safari”). ⌃⌥N abre “Needs you”, a lista do que está à sua espera. As respostas por voz e a palavra de ativação “Hey Jarvis” ligam-se em Controlos.",
-  "⌃⌥. stops it talking; ⌃⌥⇧M keeps it quiet. ⌃⌥⇧P turns camera and mic listening off (wake word and hand gestures are in Controls too). Pause Jarvis in the Jarvis menu (the J in the menu bar) stops every Claude call until you resume.": "⌃⌥. fá-lo parar de falar; ⌃⌥⇧M mantém-no calado. ⌃⌥⇧P desliga a escuta da câmara e do microfone (a palavra de ativação e os gestos também estão em Controlos). “Pause Jarvis” no menu do Jarvis (o J na barra de menus) para todas as chamadas ao Claude até retomar.",
-  "Jarvis talks back (⌃⌥. stops it)": "O Jarvis responde em voz alta (⌃⌥. para)"
+  "⌃⌥. stops it talking; ⌃⌥⇧M keeps it quiet. ⌃⌥⇧P turns camera and mic listening off (wake word and hand gestures are in Controls too). Pause Jarvis in the Jarvis menu (the J in the menu bar) stops every Claude call until you resume.": "⌃⌥. fá-lo parar de falar; ⌃⌥⇧M mantém-no calado. ⌃⌥⇧P desliga a escuta da câmara e do microfone (a palavra de ativação e os gestos também estão em Controlos). “Pause Jarvis” no menu do Jarvis (o J na barra de menus) interrompe todas as chamadas ao Claude até escolher “Resume Jarvis”.",
+  "Jarvis talks back (⌃⌥. stops it)": "O Jarvis responde em voz alta (⌃⌥. para)",
+  "Listen for “Hey Jarvis” on the mic (experimental on a Mac)": "Ouvir “Hey Jarvis” no microfone (experimental no Mac)",
+  "The camera watches for swipes, palm and thumbs (experimental on a Mac)": "A câmara procura deslizes, palma da mão e polegares (experimental no Mac)",
+  "Island and rings": "Ilha e anéis",
+  "Rings behind the windows": "Anéis por trás das janelas",
+  "The Jarvis rings on the desktop, behind your windows. Off: only the island at the top of the screen": "Os anéis do Jarvis na secretária, por trás das janelas. Desligado: só a ilha no cimo do ecrã",
+  "Animation follows your Mac: System Settings › Accessibility › Reduce Motion.": "A animação segue o Mac: Definições do Sistema › Acessibilidade › Reduzir movimento.",
+  "Your Mac": "O seu Mac",
+  "Open Safari": "Abre o Safari",
+  "Put this window on the left half": "Põe esta janela na metade esquerda",
+  "Turn the volume down": "Baixa o volume",
+  "Something off? Ask Jarvis “what's wrong with my setup?”, or choose Check Jarvis in the Jarvis menu (the J in the menu bar).": "Alguma coisa não está bem? Pergunte ao Jarvis “o que se passa com a minha configuração?”, ou escolha Check Jarvis no menu do Jarvis (o J na barra de menus).",
+  "The GitHub command line isn't installed. In Terminal: brew install gh": "A linha de comandos do GitHub não está instalada. No Terminal: brew install gh"
 }

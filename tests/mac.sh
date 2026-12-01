@@ -20,6 +20,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-mac-test.XXXXXX"); H=$T/home; FAKE=$T/fake
 trap '[ -n "${JARVIS_TEST_KEEP:-}" ] && echo "kept: $T" || rm -rf "${T:?}"' EXIT
 pass=0; fail=0
 check() { if eval "$2" >/dev/null 2>&1; then pass=$((pass+1)); echo "  PASS $1"; else fail=$((fail+1)); echo "  FAIL $1"; fi; }
+waitfor() { local _i; for _i in $(seq 40); do eval "$1" >/dev/null 2>&1 && return 0; sleep 0.15; done; return 1; }   # for what happens in the background: up to 6 s
 B=$H/.local/bin; MS=$H/.local/share/jarvis/mac; ST=$H/.local/state/jarvis
 
 # ---------------------------------------------------------------- fakes for Mac-only commands
@@ -179,6 +180,12 @@ s0=$(date +%s%N); env HOME="$H" JARVIS_OS_OVERRIDE=Darwin PATH="$T/slowbin:$FAKE
 check "hold-to-talk: starting to record hands back at once, with nothing left holding the caller's output (${took} ms)" "[ $took -lt 2000 ]"
 M "$B/jarvis-dismiss" >/dev/null 2>&1; pkill -f "$T/slowbin/sox" 2>/dev/null
 check "macOS's own say keeps its options (say -v Daniel ...): Jarvis's say steps aside" "M env JARVIS_SYSTEM_SAY='$FAKE/sys-say' '$B/say' -v Daniel 'Build finished' && grep -qx 'sys-say -v Daniel Build finished' '$FAKE_STATE/misc.log'"
+: > "$FAKE_STATE/misc.log"; M env JARVIS_SYSTEM_SAY="$FAKE/sys-say" "$B/say" "-- done --" >/dev/null 2>&1
+check "...but one sentence that happens to start with a dash is Jarvis's to say (macOS's say would say nothing)" "! grep -q '^sys-say' '$FAKE_STATE/misc.log'"
+mkdir -p "$ST"; M "$B/jarvis-hud" thinking "focus for 25 minutes"; touch "$ST/focus"; M "$B/say" "Focus on. 25 minutes."
+check "in focus time or a call nothing is spoken, and the island stops saying thinking so the answer can show there" "[ \"\$(jq -r .state '$ST/hud.json')\" = idle ]"
+rm -f "$ST/focus"
+check "a title's leading emoji or arrow is dropped on a Mac (the notification has its icon already)" "[ \"\$(M env JARVIS_NOTIFY_SHIM_DRY=1 '$S/notify-send' '🤖 Research desks' started 2>&1)\" = '[notify-send] Research desks: started []' ] && M env JARVIS_NOTIFY_SHIM_DRY=1 '$S/notify-send' '5 → 6 done' x 2>&1 | grep -q '\] 5 → 6 done: x'"
 check "grim -g is screencapture -R" "M '$S/grim' -g '10,20 300x400' '$T/s.png'; grep -q 'screencapture -x -R 10,20,300,400 $T/s.png' '$FAKE_STATE/misc.log'"
 
 # ---------------------------------------------------------------- 4. launchd
@@ -219,7 +226,8 @@ assert b['ProcessType'] == 'Interactive' and 'ProcessType' not in e
 assert b['EnvironmentVariables']['LC_CTYPE'] == 'en_US.UTF-8' == e['EnvironmentVariables']['LC_CTYPE']\""
 touch "$FAKE_STATE/launchd-refuses"
 check "when launchd refuses a job, enabling it fails and says why (not a silent \"enabled\")" "! SC enable --now jarvis-night.timer 2>'$T/refused' && grep -q \"launchd didn't load com.jarvis.jarvis-night\" '$T/refused' && grep -q 'Login Items' '$T/refused'"
-rm -f "$FAKE_STATE/launchd-refuses"; SC disable jarvis-night.timer >/dev/null 2>&1
+check "...and the other jobs named in the same command are still set up (one refusal used to drop the rest)" "! SC enable --now jarvis-night.timer jarvis-afternoon.timer 2>/dev/null && SC is-enabled --quiet jarvis-night.timer && SC is-enabled --quiet jarvis-afternoon.timer && [ -f '$P/com.jarvis.jarvis-afternoon.plist' ]"
+rm -f "$FAKE_STATE/launchd-refuses"; SC disable jarvis-night.timer jarvis-afternoon.timer >/dev/null 2>&1
 check "is-enabled / is-active agree" "SC is-enabled --quiet jarvis-eod.timer && SC is-active --quiet jarvis-eod.timer && ! SC is-enabled --quiet jarvis-night.timer"
 check "list-timers shows the schedule" "SC list-timers | grep -q 'jarvis-eod.timer.*Mon..Fri 18:00'"
 SC start jarvis-wake 2>/dev/null   # no suffix = .service, as jarvis-ctl and jarvis-privacy call it
@@ -240,6 +248,7 @@ check "a session shows as working after a prompt" "[ \"\$(jq -r .state '$ST/sess
 hook PermissionRequest '{"tool_name":"Bash","tool_input":{"command":"rm -rf node_modules","description":"Remove node_modules"}}'
 check "a permission request puts it on the Needs-you list with what it wants" "M '$B/jarvis-needs' list --json | jq -e '.items[] | select(.kind==\"session\") | .title == \"Billing agent needs you\" and (.detail | test(\"Wants to use Bash: Remove node_modules\"))'"
 check "the voice sentence names it" "M '$B/jarvis-needs' say | grep -q 'Billing agent needs you'"
+check "its button is written the Mac way (Open Session)" "M '$B/jarvis-needs' list --json | jq -e '.items[] | select(.kind==\"session\") | .actions[0].label == \"Open Session\"'"
 hook PreToolUse '{"tool_name":"Bash"}'
 check "once it carries on, it's off the list" "[ \"\$(M '$B/jarvis-needs' list --json | jq '[.items[] | select(.kind==\"session\")] | length')\" = 0 ]"
 hook Stop '{"last_assistant_message":"Fixed: the total now includes VAT."}'
@@ -307,6 +316,19 @@ sleep 1.5   # voice-command takes one command at a time: let the spoken reply to
 : > "$FAKE_STATE/claude.log"; : > "$FAKE_STATE/hs.log"
 M "$B/jarvis-ask" "next song" >/dev/null; sleep 1.5
 check "an instant command needs no Claude call" "! grep -q ARGS '$FAKE_STATE/claude.log' && grep -q 'fast: jarvis-mac media next' '$H/.local/state/voice-command/log.txt'"
+: > "$FAKE_STATE/hs.verbs"; M "$B/jarvis-ask" "dark mode" >/dev/null; waitfor "grep -qx '\[\"dark\",\"on\"\]' '$FAKE_STATE/hs.verbs'"; sleep 1.5
+check "\"dark mode\" switches dark mode on (it used to toggle: said in dark mode, it turned the Mac light)" "grep -qx '\[\"dark\",\"on\"\]' '$FAKE_STATE/hs.verbs'"
+: > "$FAKE_STATE/hs.verbs"; M "$B/jarvis-ask" "Light mode, please." >/dev/null; waitfor "grep -qx '\[\"dark\",\"off\"\]' '$FAKE_STATE/hs.verbs'"; sleep 1.5
+check "...and \"light mode\" switches it off" "grep -qx '\[\"dark\",\"off\"\]' '$FAKE_STATE/hs.verbs'"
+: > "$FAKE_STATE/hs.verbs"; : > "$FAKE_STATE/claude.log"; M "$B/jarvis-ask" "does this look better in dark mode" >/dev/null; sleep 1.5
+check "...and a sentence that only mentions dark mode flips nothing by itself" "! grep -q '^\[\"dark\"' '$FAKE_STATE/hs.verbs' && grep -q ARGS '$FAKE_STATE/claude.log'"
+: > "$FAKE_STATE/hs.verbs"; M "$B/jarvis-ask" "turn the sound off" >/dev/null; waitfor "grep -qx '\[\"volume\",\"mute\"\]' '$FAKE_STATE/hs.verbs'"; sleep 1.5
+check "\"turn the sound off\" mutes the Mac (\"mute\" on its own is Jarvis's voice)" "grep -qx '\[\"volume\",\"mute\"\]' '$FAKE_STATE/hs.verbs'"
+# no speech-to-text yet (its download hasn't been made): the island must say that, not "Didn't catch that."
+printf 'RIFF' > "$T/nostt.wav"; : > "$FAKE_STATE/hs.verbs"
+M "$B/voice-command" file "$T/nostt.wav" >/dev/null 2>&1; waitfor "grep -qx '\[\"welcome\"\]' '$FAKE_STATE/hs.verbs'"
+check "without the speech model the island says so, once, and is not overwritten by \"Didn't catch that.\"" "[ \"\$(grep -c '^\[\"hud\",\"say\"' '$FAKE_STATE/hs.verbs')\" = 1 ] && grep -q 'turn speech into text' '$FAKE_STATE/hs.verbs' && ! grep -q 'catch that' '$FAKE_STATE/hs.verbs'"
+check "...and the set-up window, which has the Download button, comes up" "grep -qx '\[\"welcome\"\]' '$FAKE_STATE/hs.verbs'"
 mkdir -p "$H/.local/share/jarvis/whisper"; echo model > "$H/.local/share/jarvis/whisper/ggml-base.bin"; printf 'RIFF' > "$T/cmd.wav"
 sleep 1; : > "$FAKE_STATE/claude.log"
 M "$B/voice-command" file "$T/cmd.wav" >/dev/null 2>&1; sleep 0.5
@@ -324,15 +346,25 @@ check "a short line from Jarvis goes to the island" "grep -qx '\[\"hud\",\"say\"
 touch "$FAKE_STATE/no-island"; : > "$FAKE_STATE/hs.verbs"; M "$B/jarvis-note" "Muted." 3
 check "...and is a notification when the island is switched off" "grep -q '^\[\"notify\"' '$FAKE_STATE/hs.verbs'"
 rm -f "$FAKE_STATE/no-island"
+sleep 1; : > "$FAKE_STATE/hs.verbs"; M "$B/jarvis-ask" "mute" >/dev/null; sleep 1
+check "saying mute shows one line in the island, not one that is replaced at once by another" "[ \"\$(grep -c '^\[\"hud\",\"say\"' '$FAKE_STATE/hs.verbs')\" = 1 ] && grep -q 'Muted. Answers show here instead.' '$FAKE_STATE/hs.verbs'"
+M "$B/say-mute" off >/dev/null 2>&1
+: > "$FAKE_STATE/claude.log"; M "$B/jarvis-insights" --refresh week >/dev/null 2>&1
+check "the usage tips are asked for in a Mac's words: its keys and menu, no SUPER keys, bar panel or Discord" "grep -q 'assistant on their Mac' '$FAKE_STATE/claude.log' && grep -q 'Type to Jarvis in the Jarvis menu' '$FAKE_STATE/claude.log' && ! grep -q 'SUPER\|Linux desktop\|Discord\|bar panel\|hand gestures' '$FAKE_STATE/claude.log'"
 # the privacy key: off, then back on with only what was on; never on for the first time
 PV() { env HOME="$H" JARVIS_OS_OVERRIDE=Darwin PATH="$PATHM" FAKE_STATE="$FAKE_STATE" JARVIS_HS="$FAKE/hs" "$B/jarvis-privacy"; }
 : > "$FAKE_STATE/hs.verbs"; PV
 check "the privacy key with nothing listening switches nothing on (it used to start the camera)" "! SC is-active --quiet jarvis-wake && ! SC is-active --quiet jarvis-gestures && grep -q 'Nothing to switch off' '$FAKE_STATE/hs.verbs'"
-SC start jarvis-wake 2>/dev/null; : > "$FAKE_STATE/hs.verbs"; PV
+SC enable --now jarvis-wake.service 2>/dev/null; : > "$FAKE_STATE/hs.verbs"; PV
 check "with the wake word on: off, and it says which key brings it back" "! SC is-active --quiet jarvis-wake && [ -e '$ST/privacy' ] && grep -q 'listening are off. ⌃⌥⇧P turns them back on' '$FAKE_STATE/hs.verbs'"
 : > "$FAKE_STATE/hs.verbs"; PV
 check "pressed again: the wake word is back, and only that" "SC is-active --quiet jarvis-wake && ! SC is-active --quiet jarvis-gestures && [ ! -e '$ST/privacy' ] && grep -q 'On again: the wake word' '$FAKE_STATE/hs.verbs'"
-SC stop jarvis-wake.service 2>/dev/null
+# both on, the key switches both off, then you switch hand gestures off yourself: the key must not bring the camera back
+env HOME="$H" JARVIS_OS_OVERRIDE=Darwin PATH="$PATHM" FAKE_STATE="$FAKE_STATE" "$B/jarvis-ctl" set gestures on; PV
+env HOME="$H" JARVIS_OS_OVERRIDE=Darwin PATH="$PATHM" FAKE_STATE="$FAKE_STATE" "$B/jarvis-ctl" set gestures off
+: > "$FAKE_STATE/hs.verbs"; PV
+check "what you switched off yourself in the meantime stays off (the key used to switch the camera back on)" "SC is-active --quiet jarvis-wake && ! SC is-active --quiet jarvis-gestures && ! SC is-enabled --quiet jarvis-gestures.service && grep -q 'On again: the wake word' '$FAKE_STATE/hs.verbs' && ! grep -q 'hand gestures' '$FAKE_STATE/hs.verbs'"
+SC disable --now jarvis-wake.service 2>/dev/null; rm -f "$ST/privacy" "$ST/privacy-was"
 # terminal windows: the generated launcher, run with different login shells
 for sh_ in zsh fish; do printf '#!/bin/bash\nprintf "%%s|" "$@" > "%s"\n' "$T/shell.$sh_.args" > "$T/$sh_"; chmod +x "$T/$sh_"; done
 M env JARVIS_TERMINAL=terminal "$B/jarvis-term" run "Billing agent" "$H" echo "it's here"
@@ -342,10 +374,32 @@ check "a terminal window runs the command in your login shell (zsh, bash)" "[ \"
 check "...and for fish, in fish's own words" "[ \"\$(cat '$T/shell.fish.args')\" = '-ilc|exec \$argv[2..-1]|jarvis|echo|it'\"'\"'s here|' ]"
 check "jarvis tips opens the Mac day-one guide, and jarvis setup the set-up window" "grep -q 'FIRST-10-MINUTES-MAC.md' '$B/jarvis' && [ -f '$H/.local/share/jarvis-kit/kit/docs/FIRST-10-MINUTES-MAC.md' ] && : > '$FAKE_STATE/hs.verbs' && M '$B/jarvis' setup && grep -qx '\[\"welcome\"\]' '$FAKE_STATE/hs.verbs'"
 check "jarvis-mac: without Hammerspoon, plain things still work (launch → open -a)" "env HOME='$H' PATH='$FAKE:$PATH' JARVIS_HS=/nonexistent FAKE_STATE='$FAKE_STATE' '$B/jarvis-mac' launch Safari && grep -q 'open -a Safari' '$FAKE_STATE/misc.log'"
+check "...but not a picture of one window: the whole screen would be the wrong picture, so it says no" "! env HOME='$H' PATH='$FAKE:$PATH' JARVIS_HS=/nonexistent FAKE_STATE='$FAKE_STATE' '$B/jarvis-mac' screenshot '$T/w.png' window 2>/dev/null"
 check "jarvis-hud info is valid JSON with the system numbers" "M '$B/jarvis-hud' info | jq -e '(.cpu|type)==\"number\" and (.mem|type)==\"number\" and (.bat|type)==\"number\" and (.agents|type)==\"number\"'"
 check "jarvis-ctl status is valid JSON" "M '$B/jarvis-ctl' status | jq -e 'has(\"voice\") and has(\"wake\") and has(\"onBattery\")'"
 M "$B/jarvis-theme" overlay >/dev/null
-check "jarvis-theme sets the HUD mode" "grep -qx overlay '$H/.config/jarvis/hud-mode' && M '$B/jarvis-theme' off | grep -q island"
+check "jarvis-theme sets the look, and says which in the menu's words" "grep -qx overlay '$H/.config/jarvis/hud-mode' && M '$B/jarvis-theme' on | grep -qx 'Rings behind the windows.' && M '$B/jarvis-theme' off | grep -qx 'Island only.' && grep -qx island '$H/.config/jarvis/hud-mode'"
+check "names.md is the Mac one: the speech model is primed with words a Mac user says" "grep -q 'Jarvis, Claude, Hammerspoon' '$H/.config/jarvis/names.md' && ! grep -q 'Hyprland' '$H/.config/jarvis/names.md'"
+check "what a Mac user reads or hears names no Linux command and no \"(s)\"" "! grep -n 'print(.*systemctl --user\|print(.*jarvis-ctl paused' '$B/jarvis-routine' && ! grep -q 'distraction(s)' '$B/jarvis-focus'"
+# the reading window: a guide's pictures, and its links to other files of the kit
+mkdir -p "$T/md/img" "$T/mdbin"; printf 'PNG' > "$T/md/img/a.png"; printf '# Guide\n' > "$T/md/guide.md"
+printf '%s\n' '#!/bin/bash' "echo '<p><img src=\"img/a.png\" alt=\"a picture\" /> <a href=\"OTHER.md\">the other page</a> <a href=\"https://example.com/\">the web</a></p>'" > "$T/mdbin/cmark-gfm"
+chmod +x "$T/mdbin/cmark-gfm"
+M env PATH="$T/mdbin:$FAKE:$PATH" "$B/mdview" "$T/md/guide.md" >/dev/null 2>&1; pkill -f "mdview $T/md/guide.md" 2>/dev/null
+page=$(ls -t "$H"/Library/Caches/jarvis-mdview/*.html 2>/dev/null | head -1)
+check "a guide's pictures are put inside the page (the reading window can't reach the kit's folder)" "grep -q 'src=\"data:image/png;base64,UE5H\"' '$page' && ! grep -q 'src=\"img/' '$page'"
+check "...and a link to another file of the kit becomes plain words, while a web link stays a link" "! grep -q 'OTHER.md' '$page' && grep -q 'the other page' '$page' && grep -q 'href=\"https://example.com/\"' '$page'"
+# Sign In: Claude's own browser sign-in; a download that failed is not reported as an install
+if ! env -i PATH=/usr/bin:/bin sh -c 'command -v claude' >/dev/null 2>&1; then   # (not on a machine with a system-wide claude)
+  mkdir -p "$T/nocl" "$T/nohome"; printf '#!/bin/bash\nexit 22\n' > "$T/nocl/curl"; chmod +x "$T/nocl/curl"
+  env -i HOME="$T/nohome" PATH="$T/nocl:/usr/bin:/bin" bash "$B/jarvis-claude-login" > "$T/login1.out" 2>&1 </dev/null; lrc1=$?
+  check "Sign In without Claude Code: when the download fails it says so (it used to say \"installed\")" "[ $lrc1 != 0 ] && grep -q \"Couldn't download Claude Code\" '$T/login1.out' && ! grep -qi 'is installed\|was installed' '$T/login1.out'"
+  printf '#!/bin/bash\necho "$*" >> "%s"\ncase "$*" in "auth status"*) echo "{\\"loggedIn\\": false}" ;; esac\nexit 0\n' "$T/cl.log" > "$T/nocl/claude"; chmod +x "$T/nocl/claude"
+  env -i HOME="$T/nohome" PATH="$T/nocl:/usr/bin:/bin" bash "$B/jarvis-claude-login" > "$T/login2.out" 2>&1 </dev/null
+  check "Sign In uses Claude's own browser sign-in: nothing to type" "grep -qx 'auth login' '$T/cl.log' && grep -q 'Signed in' '$T/login2.out' && ! grep -q '/login' '$T/login2.out'"
+fi
+check "a first install starts Hammerspoon (and so the Jarvis window) only after its last question" "awk '/Build Jarvis Chat now/{q=NR} /^    mac_start_hammerspoon\$/{s=NR} END{exit !(q && s && s>q)}' '$KIT/install.sh'"
+check "install-mac.sh carries on without Claude Code: the Jarvis window has the button that installs it" "! grep -q 'install Claude Code and log in' '$KIT/install-mac.sh' && grep -q 'has an Install… button' '$KIT/install-mac.sh'"
 check "jarvis-locked follows Hammerspoon's flag" "! M '$B/jarvis-locked' && touch '$ST/locked' && M '$B/jarvis-locked' && rm '$ST/locked'"
 M "$B/jarvis-kit" doctor > "$T/doctor.log" 2>&1
 check "doctor has a Mac section with plain fixes" "grep -q 'Hammerspoon (keys, island' '$T/doctor.log' && grep -q 'brew install --cask hammerspoon' '$T/doctor.log' && ! grep -q 'Omarchy laptop' '$T/doctor.log'"
@@ -355,6 +409,7 @@ if ! env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin sh -c 'command -v 
   check "...and says so, with the fix, when they can't" "grep -q '! the Jarvis keys and background jobs can find Claude Code too' '$T/doctor2.log' && grep -q 'Run ./install.sh again from Terminal' '$T/doctor2.log'"
 fi
 check "doctor points at the set-up window, not at commands, and writes keys the Mac way" "! grep -q 'CTRL+OPTION' '$T/doctor.log' && ! grep -q 'permissions ask' '$T/doctor.log'"
+check "doctor says sign in, the Mac's word, as the set-up window does" "! grep -qi 'logged in\|log in ' '$T/doctor.log' && ! sed -n '/Jarvis for Mac: Hammerspoon instead of Hyprland/,/info \"Agents\"/p' '$KIT/bin/jarvis-kit' | grep -qi 'logged in\|log in '"
 check "nothing in the Mac's own files spells keys the Linux way" "! grep -rIn 'CTRL+OPTION\|Control+Option\|SUPER+' '$KIT/modules/mac'"
 emoji=$(python3 - "$KIT/modules/mac/home/.local/bin" <<'PY'
 import os, re, sys
@@ -445,6 +500,8 @@ check "a Linux core install still works" "[ $rc = 0 ] && [ -x '$HL/.local/bin/sa
 check "...with nothing from the mac module" "[ ! -e '$HL/.hammerspoon' ] && [ ! -e '$HL/.local/share/jarvis/mac' ] && [ ! -e '$HL/.local/bin/jarvis-mac' ] && [ ! -e '$HL/.local/bin/jarvis-needs' ] && ! grep -q JARVIS_OS '$HL/.config/jarvis/kit.env'"
 check "...scripts keep their own first line and are byte-identical to the kit" "cmp -s '$HL/.local/bin/jarvis-do' '$KIT/modules/core/home/.local/bin/jarvis-do' && cmp -s '$HL/.local/bin/say' '$KIT/modules/core/home/.local/bin/say'"
 check "...the lock check is hyprlock's" "grep -q 'pgrep -x hyprlock' '$HL/.local/bin/jarvis-locked'"
+: > "$FAKE_STATE/claude.log"; env HOME="$HL" PATH="$FAKE:$PATH" "$HL/.local/bin/jarvis-insights" --refresh week >/dev/null 2>&1
+check "...and the usage tips are asked for in the same Linux words as before" "grep -q 'assistant on their Linux desktop' '$FAKE_STATE/claude.log' && grep -q 'push-to-talk SUPER+ALT+V), typing (SUPER+ALT+J or the bar panel), instant' '$FAKE_STATE/claude.log' && grep -q 'Discord replies and \"what did X say?\", tasks, morning brief and end-of-day wrap,' '$FAKE_STATE/claude.log' && grep -qx 'hand gestures (camera).' '$FAKE_STATE/claude.log'"
 check "the mac module can't be picked on Linux" "! env HOME='$T/linux2' '$KIT/install.sh' --yes --dry-run --modules core,mac > '$T/linux2.log' 2>&1 && grep -q \"can't be installed on Linux\" '$T/linux2.log'"
 check "on a Mac the desktop and server modules are refused" "! M env HOME='$T/mac3' '$KIT/install.sh' --yes --dry-run --modules core,desktop > '$T/mac3.log' 2>&1 && grep -q \"isn't for a Mac\" '$T/mac3.log'"
 
