@@ -99,6 +99,7 @@ templates (persona, names, shortcuts, MCP config) are filled in from it, so afte
 | `JARVIS_OPS_CONTACT` | who agents tell you to ask when they need a key or a billing change |
 | `JARVIS_DISCORD_CONTACT`, `JARVIS_DISCORD_SELF_NAME`, `JARVIS_STYLE_DIR` | Discord: who you DM most, your display name, an optional folder with `style-profile.md` and `archive/typed.jsonl` so replies sound like you |
 | `JARVIS_SESSION_TITLE` | regex for the window title of your main Jarvis Claude session (`jarvis-session`) |
+| `JARVIS_PANEL_ANTIGRAVITY` | `1` adds an **Antigravity** button to the bar panel that opens the `agy` CLI in a terminal (or focuses it); shown only when `agy` is on PATH. Off (`0`) by default |
 | `JARVIS_PLAYWRIGHT_MCP`, `JARVIS_CHROMIUM` | browser tools for agents (filled in by the installer) |
 | `JARVIS_FIXER_*` | the daily-report fixer, below |
 

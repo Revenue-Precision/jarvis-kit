@@ -4,7 +4,7 @@
   "name": "Jarvis",
   "version": "1.0.0",
   "author": "jarvis-kit",
-  "description": "Jarvis controls: voice, wake word, gestures, battery saver, theme, HUD animation, nudges, focus, and tips on what to say.",
+  "description": "Jarvis controls: voice, wake word, gestures, battery saver, theme, HUD animation, nudges, focus, tips on what to say, and an optional Antigravity (agy) button.",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "Panel.qml" },
   "barWidget": {

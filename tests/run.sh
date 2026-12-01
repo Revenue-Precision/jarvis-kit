@@ -56,6 +56,13 @@ HOME=$H1 "$H1/.local/bin/jarvis-kit" doctor --summary > "$T/core-doctor-sum.log"
 check "doctor --summary prints only the fix list" "! grep -q 'Settings' '$T/core-doctor-sum.log' && grep -q 'to fix, in this order' '$T/core-doctor-sum.log'"
 check "the jarvis command is installed and helps" "[ -x '$H1/.local/bin/jarvis' ] && HOME='$H1' '$H1/.local/bin/jarvis' help | grep -q 'jarvis doctor'"
 check "setup and day-one guides ship with the installed kit" "[ -f '$H1/.local/share/jarvis-kit/kit/docs/START-HERE.md' ] && [ -f '$H1/.local/share/jarvis-kit/kit/docs/FIRST-10-MINUTES.md' ]"
+# opt-in panel button: JARVIS_PANEL_ANTIGRAVITY is off by default; on, it shows only when agy is on PATH
+ctl_ag() { HOME=$H1 PATH=$1 "$H1/.local/bin/jarvis-ctl" status 2>/dev/null | jq -r .antigravity; }
+mkdir -p "$T/fake-agy"; printf '#!/bin/sh\n' > "$T/fake-agy/agy"; chmod +x "$T/fake-agy/agy"
+check "Antigravity panel button off by default" "grep -q '^JARVIS_PANEL_ANTIGRAVITY=\"0\"' '$H1/.config/jarvis/kit.env' && [ \"\$(ctl_ag '$T/fake-agy:/usr/bin:/bin')\" = false ]"
+sed -i 's/^JARVIS_PANEL_ANTIGRAVITY=.*/JARVIS_PANEL_ANTIGRAVITY="1"/' "$H1/.config/jarvis/kit.env"
+check "Antigravity button on: only when agy is on PATH" "[ \"\$(ctl_ag /usr/bin:/bin)\" = false ] && [ \"\$(ctl_ag '$T/fake-agy:/usr/bin:/bin')\" = true ]"
+sed -i 's/^JARVIS_PANEL_ANTIGRAVITY=.*/JARVIS_PANEL_ANTIGRAVITY="0"/' "$H1/.config/jarvis/kit.env"
 
 echo "== 2b. interactive first install: two questions, then the recommended setup"
 if command -v script >/dev/null; then
@@ -141,6 +148,7 @@ check "profile persona installed" "grep -q 'CTO at' '$H3/.config/jarvis/persona.
 check "profile keybindings (exact)" "grep -q 'Screenshot' '$H3/.config/hypr/jarvis-kit.lua' && ! grep -q 'jarvis-kit: skipped' '$H3/.config/hypr/jarvis-kit.lua'"
 check "agents.json has no session ids" "! grep -q session\\\" '$H3/.config/jarvis/agents.json'"
 check "report fixer configured via kit.env" "grep -q '^JARVIS_FIXER_ID=\"emily-fixer\"' '$H3/.config/jarvis/kit.env'"
+check "profile switches opt-in settings on (Antigravity panel button)" "grep -q '^JARVIS_PANEL_ANTIGRAVITY=\"1\"' '$H3/.config/jarvis/kit.env'"
 check "mcp config rendered with this HOME" "grep -q '$H3/.local/share/jarvis/browser' '$H3/.config/jarvis/mcp-browser.json'"
 check "self module files present" "[ -x '$H3/.local/bin/jarvis-self-timeline' ] && [ -f '$H3/.config/jarvis/self-idle/shell.qml' ] && [ -x '$H3/.local/bin/jarvis-personal' ] && [ -f '$H3/.config/systemd/user/jarvis-personal.timer' ]"
 l=$(leftovers "$H3"); check "no author paths / placeholders / secrets left" "[ -z \"\$l\" ]" || echo "$l" | sed 's/^/      /'

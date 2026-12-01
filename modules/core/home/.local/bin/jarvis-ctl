@@ -22,6 +22,8 @@ on_battery() {
   done; return 0
 }
 active() { systemctl --user is-active --quiet "$1"; }
+# Panel's Antigravity button: opt-in (JARVIS_PANEL_ANTIGRAVITY=1 in kit.env) and only when the agy CLI is installed.
+has_antigravity() { [ "${JARVIS_PANEL_ANTIGRAVITY:-0}" = 1 ] && PATH="$PATH:$HOME/.local/bin" command -v agy >/dev/null 2>&1; }
 b() { "$@" && echo true || echo false; }
 
 case "${1:-status}" in
@@ -60,8 +62,9 @@ status)
     --argjson nudges "$(b test ! -e $C/nudge-paused)" \
     --argjson speaking "$(b pgrep --quiet -f "^$HOME/.local/share/kokoro/venv/bin/python")" \
     --arg focus "$focus" --argjson agents "${agents:-0}" \
+    --argjson antigravity "$(b has_antigravity)" \
     '{voice:$voice, wake:$wake, gestures:$gestures, saver:$saver, saverHolding:$saverHolding, onBattery:$onBattery,
-      theme:$theme, motion:$motion, nudges:$nudges, speaking:$speaking, focus:$focus, agents:$agents}' ;;
+      theme:$theme, motion:$motion, nudges:$nudges, speaking:$speaking, focus:$focus, agents:$agents, antigravity:$antigravity}' ;;
 set)
   k=${2:-}; v=${3:-}; [[ "$v" =~ ^(on|off)$ ]] || { echo "usage: jarvis-ctl set <key> on|off" >&2; exit 2; }
   case "$k" in

@@ -3,6 +3,7 @@
 ## [Unreleased] - 2026-11-16
 
 ### Added
+- **Antigravity button in the bar panel** (core, opt-in, off by default): set `JARVIS_PANEL_ANTIGRAVITY=1` in kit.env and, when the `agy` CLI is on PATH, the panel shows an Antigravity button that opens it in a terminal or focuses the one already open (`omarchy-launch-or-focus-tui agy`). `jarvis-ctl status` reports it as `antigravity`. Nothing changes for anyone who leaves it off.
 - **Every Jarvis pushes its changes back to the kit** (core, `~/.config/jarvis/kit-rules.md`): the install/update adds one import line to `~/.claude/CLAUDE.md` (once, backup first, rest of the file untouched), so each person's Jarvis knows to port anything Jarvis-related it builds (scripts, panel views, apps such as Crew) into the jarvis-kit clone, scrub and test it, and push the same day, including older local changes an update reported as "kept your version". The "update waiting" notice now says to ask Jarvis to push local changes instead of undoing them.
 - **Weekends off for background agents** (`WEEKDAYS_ONLY` in `jarvis-agent run` and `jarvis-autopilot`): no product-agent runs on Saturday or Sunday unless asked (`JARVIS_WEEKEND=1`).
 
