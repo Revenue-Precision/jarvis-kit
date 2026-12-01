@@ -329,6 +329,81 @@ def stop(base):
     (TRANSIENT / f"{PREFIX}{base}.plist").unlink(missing_ok=True)
 
 
+# ---------------------------------------------------------------------------------------------- when timers run
+# launchd keeps no record of when a job last ran or runs next, so `systemctl show` and `list-timers --output=json`
+# (what jarvis-crew reads) work it out: next from the timer's own schedule, last from the log launchd writes to.
+def next_fire(entries, after):
+    """When a list of StartCalendarInterval entries next fires after `after` (epoch seconds, in the Mac's own time)."""
+    import datetime as dt
+    start = dt.datetime.fromtimestamp(after).replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
+    best = None
+    for e in entries:
+        hours = [e["Hour"]] if "Hour" in e else range(24)
+        mins = [e["Minute"]] if "Minute" in e else range(60)
+        days = 367 if best is None else (best.date() - start.date()).days + 1
+        for d in range(days):
+            day = start.date() + dt.timedelta(days=d)
+            if "Month" in e and day.month != e["Month"]:
+                continue
+            if "Day" in e and day.day != e["Day"]:
+                continue
+            if "Weekday" in e and day.isoweekday() % 7 != e["Weekday"] % 7:
+                continue
+            hit = next((t for t in (dt.datetime(day.year, day.month, day.day, h, m) for h in hours for m in mins)
+                        if t >= start), None)
+            if hit:
+                best = hit if best is None or hit < best else best
+                break
+    return int(best.timestamp()) if best else None
+
+
+def last_run(base):
+    """When the job last ran: the last time launchd wrote to its log (None when it never has)."""
+    try:
+        st = (LOGS / f"{base}.log").stat()
+    except OSError:
+        return None
+    return int(st.st_mtime) if st.st_size else None
+
+
+def timer_times(base, now=None):
+    """(next, last) run of <base>.timer, epoch seconds or None."""
+    now = int(now or time.time())
+    T = parse_unit(UNITS / f"{base}.timer").get("Timer", {})
+    last = last_run(base)
+    cands, cal = [], []
+    for expr in T.get("OnCalendar", []):
+        try:
+            cal += calendar(expr)
+        except Unsupported:
+            pass
+    if cal:
+        n = next_fire(cal, now)
+        if n:
+            cands.append(n)
+    every = T.get("OnUnitActiveSec") or T.get("OnUnitInactiveSec")
+    if every:
+        try:
+            secs = max(10, seconds(every[-1]))
+            n = (last or now) + secs
+            if n <= now:
+                n += ((now - n) // secs + 1) * secs
+            cands.append(n)
+        except Unsupported:
+            pass
+    return (min(cands) if cands else None), last
+
+
+def job_state(base):
+    """{"running", "exit" (the last exit code, None when it never exited), "loaded"} from launchctl print."""
+    r = launchctl("print", f"{domain()}/{PREFIX}{base}")
+    if r.returncode != 0:
+        return {"running": False, "exit": None, "loaded": False}
+    m = re.search(r"^\s*last exit code = (-?\d+)", r.stdout, re.M)
+    return {"running": re.search(r"^\s*state = running", r.stdout, re.M) is not None,
+            "exit": int(m.group(1)) if m else None, "loaded": True}
+
+
 # ---------------------------------------------------------------------------------------------- transient units
 def pid_alive(pid):
     try:

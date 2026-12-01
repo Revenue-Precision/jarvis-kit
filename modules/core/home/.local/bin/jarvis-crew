@@ -1,0 +1,1460 @@
+#!/usr/bin/env python3
+"""jarvis-crew — your scheduled Jarvis agents at a glance, and the council that helps them get better.
+
+  jarvis-crew list [--json] [--fresh]   every scheduled agent: running, ok, failed, idle (never ran) or off
+  jarvis-crew suggestions [--json]      what the council suggests, and the questions waiting for you
+  jarvis-crew chat <id> [--json]        your quick chat with one agent
+  jarvis-crew ask <id> "<message>"      a quick reply from that agent (small changes to its own brief made on the spot)
+  jarvis-crew talk <id>                 a terminal with a new Claude session that knows the agent
+  jarvis-crew resume <id>               the Claude session of the agent's last run, in a terminal
+  jarvis-crew open <id>                 the agent's last report in the reading window
+  jarvis-crew run <id>                  run the agent now
+  jarvis-crew council [id] [--wait]     a read-only review of every agent (or one) that adds suggestions
+  jarvis-crew apply <sid> [--wait]      carry out a suggestion (a background Jarvis job makes the smallest change)
+  jarvis-crew skip <sid>                not now: the idea is not suggested again for 30 days
+  jarvis-crew answer <sid> "<answer>"   answer a question; the agent acts on it from its next run
+  jarvis-crew settings notes|improvements on|off   let notes or improvements go ahead without asking
+  jarvis-crew say                       one sentence for the voice: what is running, what is waiting
+
+An agent is a systemd user timer named jarvis-* (on a Mac, the same unit files run by launchd). Its id is the unit
+name without "jarvis-" (jarvis-eod is eod). What it did last comes from its Jarvis job folder (the spoken line and
+result.md), a report file it writes in your briefs folder, or what it printed (the journal; on a Mac its log in
+~/.local/state/jarvis/logs). The view is kept for 30 seconds, or until a new job appears (--fresh reads it all again).
+
+Blocks: the agents are grouped in blocks around the core. Put your own in ~/.config/jarvis/crew.json:
+  {"groups": [{"key": "sales", "title": "Sales", "side": 0, "ids": ["leads", "follow-ups"]},
+              {"key": "home",  "title": "Home",  "side": 1, "ids": ["eod", "night"]}]}
+side 0 is left of the core, 1 is right. Without the file the kit's own agents are grouped as Your day, Reports and
+System. An agent no block names goes under Other.
+
+The council: up to 12 short suggestions, at most 2 per agent. Improve (a change to one agent), Note (something one
+agent passes to another) or a question that asks you. Anything that would send, spend or delete is always a question.
+Approving starts a background Jarvis job; questions always wait for you. It runs on weekdays at 12:15 once you
+switch it on: systemctl --user enable --now jarvis-crew-council.timer
+
+Everything Crew keeps is in ~/.local/share/jarvis/crew/ (suggestions.json, settings.json, council.json, chat/<id>.jsonl).
+"""
+import datetime as dt
+import fcntl
+import glob
+import json
+import os
+import random
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+CREW = HOME / ".local/share/jarvis/crew"
+JOBS = HOME / ".local/share/jarvis/jobs"
+UNITS = HOME / ".config/systemd/user"
+LOGS = HOME / ".local/state/jarvis/logs"
+BIN = HOME / ".local/bin"
+PREFIX = "jarvis-"
+COUNCIL_UNIT = "jarvis-crew-council"
+FRESH_SECONDS = 30
+MAX_TOTAL, MAX_PER_AGENT = 12, 2
+FORGET_DAYS = 30
+KINDS = ("improve", "note", "question")
+UUID = re.compile(r"^[0-9a-fA-F-]{36}$")
+# Kit defaults for the kit's own agents; ~/.config/jarvis/crew.json replaces them.
+DEFAULT_GROUPS = [
+    {"key": "day", "title": "Your day", "side": 0, "ids": ["meetings-refresh", "afternoon", "eod", "night", "personal"]},
+    {"key": "reports", "title": "Reports", "side": 0, "ids": ["self-report", "autonomy-report", "metrics-review"]},
+    {"key": "system", "title": "System", "side": 1,
+     "ids": ["kit-update", "release", "watch", "autopilot", "report-fixer", "trust", "seo-daily", "parity-daily"]},
+]
+# Words that mark a step only the person may decide on: it is always a question, never an improve or a note.
+RISKY = re.compile(r"\b(send|sends|sending)\b[^.]{0,40}\b(e-?mails?|messages?|mail|newsletters?|invoices?|dms?|texts?|sms|"
+                   r"posts?|repl(y|ies)|pitch(es)?|outreach)\b|\be-?mail(s|ing)?\s+(it|them|the|to|every|all|each)\b|"
+                   r"\b(spend|spends|spending|pay|pays|paying|payment|buy|buys|buying|purchas\w*|charg(e|es|ing))\b|"
+                   r"\b(delet\w*|wip(e|es|ing)|purg\w*)\b|"
+                   r"\bremov\w*\s+(the\s+|old\s+|all\s+)?(data|files?|records?|contacts?|accounts?|drafts?|e-?mails?|messages?)\b", re.I)
+
+
+# ---------------------------------------------------------------------------------------------------- basics
+def kit_env():
+    """KEY=value pairs of ~/.config/jarvis/kit.env, with $HOME and ~ expanded."""
+    out = {}
+    try:
+        text = (HOME / ".config/jarvis/kit.env").read_text(encoding="utf-8")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        m = re.match(r"""^\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)=["']?([^"'\n]*)["']?\s*$""", line)
+        if m:
+            v = m.group(2).replace("${HOME}", str(HOME)).replace("$HOME", str(HOME))
+            out[m.group(1)] = re.sub(r"^~(?=/|$)", str(HOME), v)
+    return out
+
+
+ENV = kit_env()
+ME = ENV.get("JARVIS_USER_NAME") or "you"
+BRIEFS = Path(ENV.get("JARVIS_BRIEFS_DIR") or HOME / "Work/briefs")
+
+
+def is_mac():
+    return (os.environ.get("JARVIS_OS_OVERRIDE") or os.uname().sysname) == "Darwin" or ENV.get("JARVIS_OS") == "mac"
+
+
+def run(argv, timeout=10):
+    """stdout of a command, or "" when it is missing, fails or hangs."""
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return r.stdout if r.returncode == 0 else ""
+
+
+def now():
+    return int(time.time())
+
+
+def iso(ts=None):
+    return dt.datetime.fromtimestamp(ts if ts is not None else time.time(), dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def from_iso(s):
+    """ISO time → epoch seconds (0 when missing or unreadable)."""
+    if not s or not isinstance(s, str):
+        return 0
+    try:
+        t = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return 0
+    if t.tzinfo is None:
+        t = t.astimezone()
+    return int(t.timestamp())
+
+
+def read_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            if os.fstat(f.fileno()).st_size > 4 * 1024 * 1024:
+                return default
+            v = json.load(f)
+        return v if isinstance(v, type(default)) else default
+    except (OSError, ValueError):
+        return default
+
+
+def write_atomically(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(data, encoding="utf-8")
+    tmp.replace(path)
+
+
+def say_err(msg, code=1):
+    print(msg, file=sys.stderr)
+    return code
+
+
+def clip(s, n):
+    t = " ".join(str(s or "").split())
+    return t if len(t) <= n else t[:n - 1].rstrip() + "…"
+
+
+def new_id():
+    return "s-" + time.strftime("%m%d-%H%M%S") + "-" + str(random.randint(10000, 99999))
+
+
+# ---------------------------------------------------------------------------------------------------- systemd text
+def parse_timers(text, prefix=PREFIX):
+    """`systemctl --user list-timers --all --output=json` → [{timer, service, next, last}] (epoch seconds, 0 = none)."""
+    try:
+        rows = json.loads(text or "[]")
+    except ValueError:
+        return []
+    out = []
+    for o in rows if isinstance(rows, list) else []:
+        unit = str(o.get("unit") or "")
+        if not unit.startswith(prefix) or not unit.endswith(".timer"):
+            continue
+        # systemd counts microseconds since the epoch; 0 or null is "never"
+        out.append({"timer": unit, "service": str(o.get("activates") or unit[:-6] + ".service"),
+                    "next": int(o.get("next") or 0) // 1000000, "last": int(o.get("last") or 0) // 1000000})
+    return out
+
+
+def parse_show(text):
+    """`systemctl show -p A,B unit...`: one block of Key=Value lines per unit, separated by blank lines."""
+    units, cur = {}, {}
+    for line in (text or "").split("\n") + [""]:
+        if not line.strip():
+            if "Id" in cur:
+                units[cur["Id"]] = cur
+            cur = {}
+            continue
+        k, sep, v = line.partition("=")
+        if sep and k:
+            cur[k] = v
+    return units
+
+
+def exec_command(exec_start):
+    """'{ path=/bin/x ; argv[]=/bin/x a b ; … }' → '/bin/x a b'."""
+    m = re.search(r"argv\[\]=([^;]*)", exec_start or "")
+    return (m.group(1) if m else (exec_start or "")).strip()
+
+
+def calendar_schedule(timers):
+    """'{ OnCalendar=Mon..Fri *-*-* 09:30:00 ; next_elapse=… }' → 'Mon..Fri *-*-* 09:30:00'."""
+    return ", ".join(x.strip() for x in re.findall(r"(?:OnCalendar|OnUnitActiveUSec|OnBootUSec|OnActiveUSec)=([^;]*)", timers or ""))
+
+
+def parse_unit(path):
+    """{section: {key: [values]}} of a unit file."""
+    out, sec = {}, None
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        line = line.strip()
+        if not line or line[0] in "#;":
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            sec = line[1:-1]
+            out.setdefault(sec, {})
+        elif sec and "=" in line:
+            k, v = line.split("=", 1)
+            out[sec].setdefault(k.strip(), []).append(v.strip())
+    return out
+
+
+def written_schedule(timer_file):
+    """The timer's schedule as written in its file: OnCalendar as it is, OnUnitActiveSec as "every 30min"."""
+    T = parse_unit(timer_file).get("Timer", {})
+    parts = list(T.get("OnCalendar", []))
+    parts += [f"every {x}" for k in ("OnUnitActiveSec", "OnUnitInactiveSec") for x in T.get(k, [])]
+    return ", ".join(parts)
+
+
+def source_for(service):
+    """'jarvis-eod.service' → 'eod' (a template unit's @ becomes -): the agent's id, and the source its jobs carry."""
+    s = re.sub(r"\.(service|timer)$", "", service)
+    s = re.sub(r"^jarvis-", "", s)
+    return s.replace("@", "-")
+
+
+def display_name(description, service):
+    """'Jarvis daily outbound (pr)' → 'Outbound (pr)'; 'Jarvis end-of-day wrap' → 'End-of-day wrap'."""
+    name = (description or "").strip()
+    name = re.sub(r"^Jarvis\s*[:—-]?\s*", "", name, flags=re.I)
+    name = re.sub(r"\s*\([^)]{12,}\)\s*$", "", name)   # a long description keeps its first clause
+    name = re.sub(r":.*$", "", name)
+    name = re.sub(r"^(Daily|Weekly|Hourly)\s+(?=\S+\s*\()", "", name, flags=re.I)   # the schedule already says how often
+    name = name.strip() or source_for(service)
+    return name[0].upper() + name[1:]
+
+
+# ---------------------------------------------------------------------------------------------------- what agents did
+def summarize_markdown(text, max_chars=320, sep=" "):
+    """The opening prose of a Markdown report, without headings, tables or markup."""
+    parts, length = [], 0
+    for line in (text or "").split("\n"):
+        line = line.strip()
+        if (not line or line.startswith(("#", "|", "---", "```", ">"))
+                or (len(line) > 2 and line.startswith("_") and line.endswith("_"))):
+            continue
+        line = re.sub(r"^([-*+]|\d+\.)\s+(\[[ x~]\]\s+)?", "", line)
+        line = re.sub(r"\*\*|__|`", "", line)
+        line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line)
+        line = line.strip()
+        if not line:
+            continue
+        parts.append(line)
+        length += len(line) + 1
+        if length >= max_chars:
+            break
+    out = sep.join(parts)
+    return out if len(out) <= max_chars else out[:max_chars - 1].rstrip() + "…"
+
+
+def head(path, n=64 * 1024):
+    try:
+        with open(path, "rb") as f:
+            return f.read(n).decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def pid_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except (PermissionError, ValueError, TypeError, OverflowError):
+        return True
+
+
+def claude_project_folder(projects, cwd):
+    """Claude Code keeps a folder's sessions in ~/.claude/projects/<the path with / and . as ->."""
+    return Path(projects) / re.sub(r"[/.]", "-", str(cwd))
+
+
+def latest_jobs(jobs_dir=JOBS, projects=HOME / ".claude/projects"):
+    """{source: the newest job of that source}."""
+    latest = {}
+    try:
+        entries = [e for e in os.scandir(jobs_dir) if e.is_dir()]
+    except OSError:
+        return latest
+    for e in entries:
+        f = Path(e.path) / "job.json"
+        try:
+            if f.stat().st_size > 1024 * 1024:
+                continue
+        except OSError:
+            continue
+        o = read_json(f, {})
+        src = str(o.get("source") or "")
+        if not src:
+            continue
+        status = str(o.get("status") or "")
+        if status == "running" and o.get("pid") and not o.get("finished") and not pid_alive(o["pid"]):
+            status = "failed"   # its process is gone: the machine slept or it was killed
+        j = {"id": str(o.get("id") or e.name), "source": src, "status": status, "spoken": str(o.get("spoken") or "").strip(),
+             "task": str(o.get("task") or ""), "started": from_iso(o.get("started")), "finished": from_iso(o.get("finished")),
+             "dir": e.path, "cwd": str(o.get("cwd") or e.path), "session": str(o.get("session") or ""), "result": ""}
+        if (Path(e.path) / "result.md").is_file():
+            j["result"] = str(Path(e.path) / "result.md")
+        cur = latest.get(src)
+        if cur is None or j["started"] > cur["started"]:
+            latest[src] = j
+    for j in latest.values():
+        # jarvis-do records its Claude session; for older jobs the newest session file of the job's folder is the run
+        if not UUID.match(j["session"]):
+            j["session"] = ""
+            try:
+                files = sorted(claude_project_folder(projects, j["cwd"]).glob("*.jsonl"), key=lambda p: p.stat().st_mtime)
+            except OSError:
+                files = []
+            if files and UUID.match(files[-1].stem):
+                j["session"] = files[-1].stem
+    return latest
+
+
+def parse_journal(text, service):
+    """The time of the last "Starting …" systemd logged for the unit, and what the service printed after it."""
+    last, output = 0, []
+    for raw in (text or "").split("\n"):
+        if not raw.strip():
+            continue
+        try:
+            o = json.loads(raw)
+        except ValueError:
+            continue
+        msg = str(o.get("MESSAGE") or "").strip() if not isinstance(o.get("MESSAGE"), list) else ""
+        ts = int(o.get("__REALTIME_TIMESTAMP") or 0) // 1000000
+        if o.get("USER_UNIT") == service:
+            if msg.startswith("Starting "):
+                last, output = ts, []
+        elif o.get("_SYSTEMD_USER_UNIT") == service and msg:
+            output.append(msg)
+    return {"last": last, "output": output}
+
+
+def log_tail(base, n=40):
+    """What the unit printed, from its log file (a Mac, or Linux without a journal): the last lines and when."""
+    f = LOGS / f"{base}.log"
+    try:
+        st = f.stat()
+        with open(f, "rb") as fh:
+            fh.seek(max(0, st.st_size - 32 * 1024))
+            lines = [l.strip() for l in fh.read().decode("utf-8", "replace").split("\n") if l.strip()]
+    except OSError:
+        return {"last": 0, "output": []}
+    return {"last": int(st.st_mtime) if st.st_size else 0, "output": lines[-n:]}
+
+
+def report_globs():
+    """Kit agents that write a report file instead of a job: id → path glob (the newest match counts)."""
+    return {"eod": str(BRIEFS / "*-eod.md"), "night": str(HOME / ".local/share/jarvis/night/*.md"),
+            "autonomy-report": str(BRIEFS / "jarvis/*-autonomy.md"), "self-report": str(BRIEFS / "self-*.md")}
+
+
+def latest_report(pattern):
+    files = [f for f in glob.glob(pattern) if os.path.isfile(f) and not f.endswith(".spoken.txt")]
+    if not files:
+        return None
+    f = max(files, key=os.path.getmtime)
+    text = head(f)
+    spoken = os.path.splitext(f)[0] + ".spoken.txt"
+    r = {"path": f, "modified": int(os.path.getmtime(f)), "detail": summarize_markdown(text, 3000, "\n"), "spoken": False}
+    if os.path.isfile(spoken) and os.path.getsize(spoken) < 64 * 1024:
+        r["summary"], r["spoken"] = " ".join(head(spoken).split()), True
+    else:
+        r["summary"] = summarize_markdown(text)
+    return r
+
+
+def find_brief(aid, script):
+    """The brief or skill the agent follows: <briefs>/<id>/BRIEF.md, ~/.claude/skills/<id>/SKILL.md, or a BRIEF.md or
+    SKILL.md its script names."""
+    for p in (BRIEFS / aid / "BRIEF.md", HOME / ".claude/skills" / aid / "SKILL.md",
+              HOME / ".claude/skills" / f"jarvis-{aid}" / "SKILL.md"):
+        if p.is_file():
+            return str(p)
+    if script and os.path.isfile(script):
+        text = head(script, 256 * 1024)
+        for m in re.findall(r"""[~$A-Za-z0-9_{}./-]*(?:BRIEF|SKILL|brief)\.md""", text):
+            p = m.replace("${HOME}", str(HOME)).replace("$HOME", str(HOME)).replace("${JARVIS_BRIEFS_DIR}", str(BRIEFS))
+            p = p.replace("$JARVIS_BRIEFS_DIR", str(BRIEFS)).replace("$BRIEFS", str(BRIEFS))
+            p = re.sub(r"^~(?=/)", str(HOME), p)
+            if p.startswith("/") and os.path.isfile(p):
+                return p
+    return ""
+
+
+def merge(timer, show, job, journal, report=None):
+    """One agent from what systemd, the jobs, the journal and a report file say. Crew's rules."""
+    active, result = show.get("ActiveState", ""), show.get("Result", "")
+    last = max(timer.get("last") or 0, journal.get("last") or 0)
+    # a job is this agent's latest run when it started around or after the service's last start
+    job_latest = bool(job) and (last == 0 or job["started"] >= last - 300)
+    if job_latest:
+        last = max(last, job["started"])
+    if active in ("active", "activating", "reloading", "deactivating") or (job_latest and job["status"] == "running"):
+        state = "running"
+    elif result and result != "success":
+        state = "failed"
+    elif job_latest and job["status"] and job["status"] not in ("done", "skipped"):
+        state = "failed"
+    elif last > 0:
+        state = "ok"
+    else:
+        state = "idle"
+    if not timer.get("enabled", True) and state != "running":
+        state = "off"
+    summary, detail, path = "", "", ""
+    if job_latest:
+        summary = job["spoken"]
+        detail = "\n\n".join(x for x in (job["spoken"], summarize_markdown(head(job["result"]), 3000, "\n") if job["result"] else "") if x.strip()) or job["task"]
+        path = job["result"]
+    # a report file written during the latest run (or the last one found when there is no record of a run)
+    if not summary and report and (last == 0 or report["modified"] >= last - 300):
+        summary = report["summary"]
+        detail = "\n\n".join(x for x in (report["summary"] if report["spoken"] else "", report["detail"]) if x.strip())
+        path = report["path"]
+    if not summary and journal.get("output"):
+        out = journal["output"]
+        summary = " ".join(out[-2:])   # the last couple of lines are usually the conclusion
+        detail = "\n".join(out[-40:])
+    return {"state": state, "running": state == "running", "lastRun": last or None, "summary": summary, "detail": detail,
+            "report": path, "jobId": job["id"] if job_latest else "", "sessionId": job["session"] if job_latest else "",
+            "jobDir": job["dir"] if job_latest else "", "jobCwd": job["cwd"] if job_latest else "", "result": result}
+
+
+# ---------------------------------------------------------------------------------------------------- collect
+def collect():
+    """Every scheduled agent, from systemd (or its stand-in on a Mac), the job folders, reports and the journal."""
+    sysctl = shutil.which("systemctl") or "systemctl"
+    timers = parse_timers(run([sysctl, "--user", "list-timers", "--all", "--output=json", "--no-pager"]))
+    seen = {t["timer"] for t in timers}
+    for t in timers:
+        t["enabled"] = True
+    # timers that are installed but not switched on still show, as off
+    for f in sorted(UNITS.glob(f"{PREFIX}*.timer")) if UNITS.is_dir() else []:
+        if f.name not in seen and (UNITS / (f.name[:-6] + ".service")).is_file():
+            timers.append({"timer": f.name, "service": f.name[:-6] + ".service", "next": 0, "last": 0, "enabled": False})
+    timers = [t for t in timers if re.sub(r"\.service$", "", t["service"]) != COUNCIL_UNIT]
+    if not timers:
+        return []
+    services = [t["service"] for t in timers]
+    tunits = [t["timer"] for t in timers]
+    show = parse_show(run([sysctl, "--user", "show", "-p", "Id,Description,ActiveState,Result,FragmentPath,ExecStart", "--"] + services))
+    tshow = parse_show(run([sysctl, "--user", "show", "-p", "Id,ActiveState,TimersCalendar,TimersMonotonic,FragmentPath", "--"] + tunits))
+    jobs = latest_jobs()
+    reports = report_globs()
+    journalctl = None if is_mac() else shutil.which("journalctl")
+    agents = []
+    for t in timers:
+        svc, base = t["service"], re.sub(r"\.service$", "", t["service"])
+        s = dict(show.get(svc, {}))
+        unitfile = parse_unit(s.get("FragmentPath") or UNITS / svc)
+        if not s.get("Description"):
+            s["Description"] = (unitfile.get("Unit", {}).get("Description") or [""])[-1]
+        command = exec_command(s.get("ExecStart", "")) or (unitfile.get("Service", {}).get("ExecStart") or [""])[-1].lstrip("-@+!")
+        command = command.replace("%h", str(HOME))
+        ts = tshow.get(t["timer"], {})
+        if t["enabled"] and ts.get("ActiveState", "active") not in ("active", "activating", "reloading", ""):
+            t["enabled"], t["next"] = False, 0   # listed (loaded) but stopped: switched off
+        tfile = ts.get("FragmentPath") or str(UNITS / t["timer"])
+        schedule = written_schedule(tfile) or calendar_schedule(ts.get("TimersCalendar", "") + " " + ts.get("TimersMonotonic", ""))
+        aid = source_for(svc)
+        journal = {"last": 0, "output": []}
+        if journalctl:
+            journal = parse_journal(run([journalctl, "--user", "-u", svc, "-n", "60", "-o", "json", "--no-pager"]), svc)
+        if not journal["output"]:
+            lt = log_tail(base)   # a Mac has no journal: what launchd wrote to the unit's log
+            journal = {"last": max(journal["last"], lt["last"]), "output": lt["output"]}
+        report = latest_report(reports[aid]) if aid in reports else None
+        m = merge(t, s, jobs.get(aid), journal, report)
+        try:
+            script = shlex.split(command)[0] if command else ""
+        except ValueError:
+            script = command.split()[0] if command else ""
+        a = {"id": aid, "unit": base, "name": display_name(s.get("Description", ""), svc), "schedule": schedule,
+             "nextRun": t["next"] or None, "script": script, "command": command, "brief": find_brief(aid, script),
+             "timer": t["timer"], "timerPath": tfile if os.path.isfile(tfile) else "",
+             "servicePath": s.get("FragmentPath") or (str(UNITS / svc) if (UNITS / svc).is_file() else "")}
+        a.update(m)
+        agents.append(a)
+    # running first, then whatever runs soonest
+    agents.sort(key=lambda a: (not a["running"], a["nextRun"] is None, a["nextRun"] or 0))
+    return agents
+
+
+def newest_change():
+    """When the job folders last changed (a new job, or a job.json flipping to done), to know a cached view is stale."""
+    newest = 0.0
+    for p in (JOBS, UNITS):
+        try:
+            newest = max(newest, p.stat().st_mtime)
+        except OSError:
+            pass
+    try:
+        dirs = sorted((e for e in os.scandir(JOBS) if e.is_dir()), key=lambda e: e.stat().st_mtime, reverse=True)[:10]
+        for e in dirs:
+            try:
+                newest = max(newest, os.stat(os.path.join(e.path, "job.json")).st_mtime)
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return newest
+
+
+def agents_view(fresh=False):
+    """The agents, read again at most every 30 seconds (or as soon as a job appears or finishes)."""
+    cache = CREW / "view.json"
+    if not fresh:
+        v = read_json(cache, {})
+        at = v.get("at") or 0
+        if v.get("home") == str(HOME) and 0 <= time.time() - at < FRESH_SECONDS and newest_change() < at:
+            return v.get("agents") or []
+    agents = collect()
+    try:
+        write_atomically(cache, json.dumps({"at": time.time(), "home": str(HOME), "agents": agents}))
+    except OSError:
+        pass
+    return agents
+
+
+def forget_view():
+    try:
+        (CREW / "view.json").unlink()
+    except OSError:
+        pass
+
+
+def agent_by_id(agents, aid):
+    return next((a for a in agents if a["id"] == aid), None)
+
+
+# ---------------------------------------------------------------------------------------------------- groups
+def group_defs():
+    """The person's blocks (~/.config/jarvis/crew.json) or the kit's."""
+    f = HOME / ".config/jarvis/crew.json"
+    if f.exists():
+        mine = read_json(f, {}).get("groups")
+        if isinstance(mine, list):
+            out = []
+            for g in mine:
+                if isinstance(g, dict) and str(g.get("key") or "").strip():
+                    ids = g.get("ids") if isinstance(g.get("ids"), list) else []
+                    out.append({"key": str(g["key"]).strip(), "title": str(g.get("title") or g["key"]).strip(),
+                                "side": 1 if g.get("side") in (1, "1", "right") else 0, "ids": [str(i) for i in ids]})
+            return out
+        print("jarvis-crew: ~/.config/jarvis/crew.json isn't readable; using the kit's blocks", file=sys.stderr)
+    return [dict(g) for g in DEFAULT_GROUPS]
+
+
+def place(agents):
+    """Gives each agent its block; returns the blocks that have agents, "other" last."""
+    defs = [g for g in group_defs() if g["key"] != "other"]
+    where = {}
+    for g in defs:
+        for i in g["ids"]:
+            where.setdefault(i, g["key"])
+    used = set()
+    for a in agents:
+        a["group"] = where.get(a["id"], "other")
+        used.add(a["group"])
+    out = [{"key": g["key"], "title": g["title"], "side": g["side"]} for g in defs if g["key"] in used]
+    if "other" in used:
+        mine = next((g for g in group_defs() if g["key"] == "other"), None)
+        sides = [g["side"] for g in out]
+        out.append({"key": "other", "title": mine["title"] if mine else "Other",
+                    "side": mine["side"] if mine else (1 if sides.count(0) > sides.count(1) else 0)})
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------- suggestions store
+class Store:
+    """suggestions.json, settings.json and council.json, always changed under a lock and written atomically."""
+
+    def __init__(self, directory=CREW):
+        self.dir = Path(directory)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.path = self.dir / "suggestions.json"
+
+    def load(self):
+        return read_json(self.path, [])
+
+    def update(self, change):
+        with open(self.dir / "suggestions.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            items = self.load()
+            if change(items) is not False:
+                write_atomically(self.path, json.dumps(items, indent=2, ensure_ascii=False))
+        return True
+
+    def find(self, sid):
+        return next((o for o in self.load() if o.get("id") == sid), None)
+
+    def set_fields(self, sid, **fields):
+        hit = []
+
+        def change(items):
+            for o in items:
+                if o.get("id") == sid:
+                    o.update(fields)
+                    hit.append(o)
+                    return True
+            return False
+        self.update(change)
+        return bool(hit)
+
+    def settings(self):
+        return read_json(self.dir / "settings.json", {})
+
+    def go_ahead(self, kind):
+        if kind == "question":
+            return False   # only the person answers questions
+        return bool((self.settings().get("autoApprove") or {}).get(kind, False))
+
+    def set_go_ahead(self, kind, on):
+        if kind not in ("note", "improve"):
+            return False
+        with open(self.dir / "settings.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            s = self.settings()
+            s.setdefault("autoApprove", {})[kind] = bool(on)
+            write_atomically(self.dir / "settings.json", json.dumps(s, indent=2))
+        return True
+
+    def council(self):
+        return read_json(self.dir / "council.json", {})
+
+    def set_council(self, state):
+        write_atomically(self.dir / "council.json", json.dumps(state, indent=2, ensure_ascii=False))
+
+
+def _key(o):
+    return f'{o.get("to", "")}|{o.get("kind", "")}|{" ".join(str(o.get("title", "")).lower().split())}'
+
+
+def accept(incoming, existing, known, at=None, max_total=MAX_TOTAL, max_per_agent=MAX_PER_AGENT):
+    """Checks and trims what the council wrote: known agents only, at most 12 and 2 per agent, no repeat of anything
+    already suggested (an idea skipped stays away for 30 days), and anything that would send, spend or delete becomes
+    a question. Gives each new one an id."""
+    at = at or now()
+    seen, per = set(), {}
+    for o in existing:
+        if o.get("status") == "dismissed":
+            when = from_iso(o.get("decided")) or from_iso(o.get("created"))
+            if when and at - when > FORGET_DAYS * 86400:
+                continue
+        seen.add(_key(o))
+    for o in existing:
+        if o.get("status") == "pending":
+            per[o.get("to")] = per.get(o.get("to"), 0) + 1
+    out = []
+    for raw in incoming if isinstance(incoming, list) else []:
+        if len(out) >= max_total:
+            break
+        if not isinstance(raw, dict):
+            continue
+        kind = str(raw.get("kind") or "").strip().lower()
+        to = str(raw.get("to") or "").strip()
+        frm = str(raw.get("from") or "").strip()
+        if kind not in KINDS or to not in known:
+            continue
+        if frm not in known:
+            frm = "crew"
+        title, change = clip(raw.get("title"), 90), clip(raw.get("change"), 1500)
+        if not title or not change:
+            continue
+        options = [clip(x, 40) for x in (raw.get("options") or []) if isinstance(x, str) and x.strip()][:3]
+        if kind != "question" and RISKY.search(title + " " + change):
+            kind, options = "question", options if len(options) >= 2 else ["Yes, go ahead", "No"]
+        if kind == "question" and len(options) < 2:
+            continue
+        o = {"kind": kind, "to": to, "from": frm, "title": title, "why": clip(raw.get("why"), 240), "change": change}
+        if kind == "question":
+            o["options"] = options
+        if _key(o) in seen or per.get(to, 0) >= max_per_agent:
+            continue
+        seen.add(_key(o))
+        per[to] = per.get(to, 0) + 1
+        o.update(id=new_id(), created=iso(at), status="pending")
+        out.append(o)
+    return out
+
+
+def describe_agent(a):
+    def when(ts):
+        return time.strftime("%a %-d %b %H:%M", time.localtime(ts)) if ts else "never"
+    lines = [f'### {a.get("name", "")} (id: {a.get("id", "")})',
+             f'- schedule: {a.get("schedule", "")}; next run {when(a.get("nextRun"))}',
+             f'- runs: {a.get("command", "")} (unit {a.get("unit", "")})',
+             f'- last run: {when(a.get("lastRun"))}, state {a.get("state", "")}']
+    if a.get("brief"):
+        lines.append(f'- brief: {a["brief"]}')
+    if a.get("summary"):
+        lines.append(f'- it said: {a["summary"]}')
+    if a.get("report"):
+        lines.append(f'- last report: {a["report"]}')
+    if a.get("jobDir"):
+        lines.append(f'- last run\'s folder: {a["jobDir"]}')
+    return "\n".join(lines)
+
+
+def council_prompt(agents, existing, focus=""):
+    p = [f"You are the Crew council for {ME}'s scheduled Jarvis agents. Your job: help each agent get better, help the "
+         f"agents learn from each other, and bring {ME} only the decisions that need them. {ME} doesn't want to be the "
+         "blocker, so make every suggestion specific enough to carry out without asking anything else.",
+         "",
+         "This is a read-only review. Do not change, run or send anything. The only file you write is suggestions.json "
+         "in your working directory.",
+         "", "## The agents"]
+    for a in agents:
+        p += [describe_agent(a), ""]
+    p.append(f"For each agent, read the script it runs, the brief, skill or prompt files that script points to, its last "
+             f"report, and its recent runs (job folders in {JOBS} whose job.json has a matching \"source\"; reports in "
+             f"{BRIEFS}). Look for what keeps going wrong, what costs {ME} time, and what one agent knows that another "
+             "could use.")
+    if focus:
+        p += ["", f'Focus on the agent with id "{focus}" this time; suggest for others only through notes it should send them.']
+    p += ["", f'## Already suggested (do not repeat these; "dismissed" means {ME} said no)']
+    listed = [o for o in reversed(existing)][:60]
+    p += [f'- [{o.get("status")}, {o.get("kind")}] to {o.get("to")}: {o.get("title")}' for o in listed] or ["- nothing yet"]
+    p += ["", "## What to write",
+          f"suggestions.json: a JSON array with at most {MAX_TOTAL} items and at most {MAX_PER_AGENT} per agent. Only "
+          f"include what is worth {ME}'s attention; an empty array is fine. Each item:",
+          '{"kind": "improve" | "note" | "question",\n "to": "<id of the agent this is for>",\n'
+          ' "from": "<id of the agent whose run led to it, or crew>",\n'
+          ' "title": "<at most 70 characters: imperative and specific>",\n'
+          ' "why": "<at most 160 characters: the evidence, from a report or run>",\n'
+          ' "change": "<exactly what to do: which file, and what to add or change. For a note, the message the \'to\' agent '
+          'should get. For a question, what happens for each answer.>",\n'
+          ' "options": ["<questions only: 2 or 3 short answers>"]}',
+          f"- improve: a concrete change to that agent's instructions or script that makes its runs better (fewer "
+          f"failures, better results, less of {ME}'s time).",
+          "- note: something one agent learned that another should know or do (a source that works, a rule, a contact "
+          "to avoid). This is how the agents talk to each other.",
+          f"- question: a decision only {ME} can make that is holding an agent back, such as a held send. Give the "
+          "options. Anything that would send email or messages, spend money or delete data on its own must be a "
+          "question, never an improve or a note.",
+          "", "End with the usual report; the SPOKEN line says how many suggestions you made and the most important one."]
+    return "\n".join(p)
+
+
+def apply_prompt(s, agent, from_name):
+    date = time.strftime("%-d %b %Y")
+    kind = s.get("kind")
+    p = [f'Carry out this change to {ME}\'s scheduled Jarvis agent "{agent.get("name")}" (id {agent.get("id")}). '
+         f"{ME} approved it in Crew on {date}." if not s.get("autoApproved") else
+         f'Carry out this change to {ME}\'s scheduled Jarvis agent "{agent.get("name")}" (id {agent.get("id")}). '
+         f"{ME} lets this kind of change go ahead without asking.",
+         "", f"Kind: {kind}", f"From: {from_name}", f'Title: {s.get("title")}']
+    if s.get("why"):
+        p.append(f'Why: {s["why"]}')
+    p.append(f'Change: {s.get("change")}')
+    if kind == "question":
+        p.append(f'{ME}\'s answer: "{s.get("answer", "")}"')
+    p += ["", "The agent:", describe_agent(agent), "",
+          "Make the smallest edit that carries this out, in the place the agent actually reads on its next run: prefer "
+          "its brief, skill or prompt files; edit its script in ~/.local/bin only when the change can't live anywhere "
+          "else (then say that jarvis-kit update keeps that version from now on)."]
+    if kind == "note":
+        p.append(f'This is a note from another agent: add it where this agent will read it, marked "From the {from_name} '
+                 f'agent, {date}:".')
+    if kind == "question":
+        p.append(f'Record {ME}\'s decision where this agent will act on it on its next run, marked "{ME} decided on {date}:".')
+    p += ["Do not run the agent, do not send anything, and do not change any other agent. In the report, say which file "
+          "you changed and quote the lines you added or changed.",
+          f'If you could not make all of the change (a file was blocked, something needs {ME}), start the SPOKEN line '
+          'with "NOT DONE:" and say what is left, so Crew shows it as not done.']
+    return "\n".join(p)
+
+
+def talk_prompt(a):
+    def when(ts):
+        return time.strftime("%a %-d %b %H:%M", time.localtime(ts)) if ts else "never"
+    lines = [f'I want to talk about my scheduled Jarvis agent "{a.get("name")}" and maybe improve it.', "", "What it is:",
+             f'- Schedule: {a.get("schedule") or "see the timer"} (timer {a.get("timer")}'
+             f'{", " + a["timerPath"] if a.get("timerPath") else ""})',
+             f'- Service: {a.get("unit")}.service{" (" + a["servicePath"] + ")" if a.get("servicePath") else ""}']
+    if a.get("command"):
+        lines.append(f'- It runs: {a["command"]}')
+    if a.get("brief"):
+        lines.append(f'- Its brief: {a["brief"]}')
+    lines.append(f'- Last run: {when(a.get("lastRun"))}, state {a.get("state")}. Next run: {when(a.get("nextRun"))}.')
+    if a.get("summary"):
+        lines.append(f'- What it said last time: {a["summary"]}')
+    if a.get("report"):
+        lines.append(f'- Last report: {a["report"]}')
+    if a.get("jobDir"):
+        lines.append(f'- Folder of the last run: {a["jobDir"]} (prompt.txt is exactly what the agent was told, log.txt its log)')
+    lines += ["", "Read the script it runs and the brief, skill or prompt files that script points to, and the last report, "
+              "so you know how this agent works. Then tell me in two or three lines how it works and how the last run went, "
+              "and wait for what I want to change. Don't change anything until I ask. If you edit a Jarvis kit script in "
+              "~/.local/bin, mention that jarvis-kit update will keep my version from then on."]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------------------------------- notify, jobs
+def tell_jarvis(title, message, level="info", speak=False, file=""):
+    notify = BIN / "jarvis-notify"
+    if not os.access(notify, os.X_OK):
+        return
+    args = [str(notify), "--title", title, "--level", level, "--source", "crew"]
+    if speak:
+        args.append("--speak")
+    if file:
+        args += ["--file", file, "--action", "editor"]
+    try:
+        subprocess.run(args + [message], timeout=30, capture_output=True, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def read_job(jid):
+    return read_json(JOBS / str(jid) / "job.json", {}) if jid else {}
+
+
+def run_job(args, started):
+    """Runs jarvis-do to the end; `started` gets the job id as soon as jarvis-do prints it. Returns (id, error)."""
+    jdo = BIN / "jarvis-do"
+    if not os.access(jdo, os.X_OK):
+        return "", f"jarvis-do isn't installed ({jdo})"
+    try:
+        p = subprocess.Popen([str(jdo), "--wait", "--quiet"] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             stdin=subprocess.DEVNULL, text=True, cwd=str(HOME))
+    except OSError as e:
+        return "", f"couldn't start jarvis-do: {e}"
+    jid = (p.stdout.readline() or "").strip()
+    if jid:
+        started(jid)
+    _, err = p.communicate()
+    if not jid:
+        return "", "jarvis-do didn't start a job: " + (err or "").strip()[:300]
+    return jid, ""
+
+
+def detach(*args):
+    """Runs jarvis-crew again in the background, so the work finishes even if whoever asked goes away."""
+    me = os.path.abspath(sys.argv[0])
+    try:
+        subprocess.Popen([me, *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True, cwd=str(HOME))
+        return True
+    except OSError:
+        return False
+
+
+def edit_dirs():
+    return [d for d in (BRIEFS, HOME / ".claude/skills", BIN) if d.exists()]
+
+
+# ---------------------------------------------------------------------------------------------------- commands
+def cmd_list(argv):
+    agents = agents_view(fresh="--fresh" in argv)
+    if "--json" in argv:
+        print(json.dumps(list_json(agents), indent=2, ensure_ascii=False))
+        return 0
+    if not agents:
+        return say_err("No scheduled agents found. Crew looks for timers named jarvis-*.")
+
+    def when(ts):
+        return time.strftime("%a %-d %b %H:%M", time.localtime(ts)) if ts else "-"
+    pend = Store().load()
+    for a in agents:
+        q = sum(1 for o in pend if o.get("status") == "pending" and o.get("kind") == "question" and o.get("to") == a["id"])
+        print(f'{a["name"]}  [{a["state"]}]  ({a["id"]})')
+        print(f'  last: {when(a["lastRun"])}   next: {when(a["nextRun"])}' + (f"   {q} question{'s' if q > 1 else ''} waiting" if q else ""))
+        if a["summary"]:
+            print("  " + clip(a["summary"], 240))
+    return 0
+
+
+def list_json(agents):
+    items = Store().load()
+    pending = [o for o in items if o.get("status") == "pending"]
+    groups = place(agents)
+    out = []
+    for a in agents:
+        out.append({"id": a["id"], "unit": a["unit"], "name": a["name"], "group": a["group"], "state": a["state"],
+                    "running": a["running"], "lastRun": a["lastRun"], "nextRun": a["nextRun"], "schedule": a["schedule"],
+                    "summary": clip(a["summary"], 300), "report": a["report"], "jobId": a["jobId"],
+                    "sessionId": a["sessionId"], "script": a["script"], "brief": a["brief"],
+                    "questions": sum(1 for o in pending if o.get("to") == a["id"] and o.get("kind") == "question"),
+                    "suggestions": sum(1 for o in pending if o.get("to") == a["id"] and o.get("kind") != "question")})
+    ids = {a["id"] for a in agents}
+    return {"agents": out, "groups": groups, "running": sum(1 for a in agents if a["running"]),
+            "waiting": sum(1 for o in pending if o.get("kind") == "question" and o.get("to") in ids),
+            "nextReview": council_next(), "you": ENV.get("JARVIS_USER_NAME") or "You"}
+
+
+def council_next():
+    sysctl = shutil.which("systemctl") or "systemctl"
+    for t in parse_timers(run([sysctl, "--user", "list-timers", "--all", "--output=json", "--no-pager"])):
+        if t["timer"] == COUNCIL_UNIT + ".timer":
+            return t["next"] or None
+    return None
+
+
+def suggestion_json(o):
+    detail = o.get("change", "")
+    if o.get("why"):
+        detail = o["why"] + "\n\n" + detail
+    return {"id": o.get("id", ""), "agent": o.get("to", ""), "kind": o.get("kind", ""), "title": o.get("title", ""),
+            "detail": detail, "answers": list(o.get("options") or []) if o.get("kind") == "question" else [],
+            "from": o.get("from", ""), "to": o.get("to", "")}
+
+
+def cmd_suggestions(argv):
+    store = Store()
+    pending = [o for o in store.load() if o.get("status") == "pending" and o.get("kind") in KINDS]
+    pending.sort(key=lambda o: o.get("kind") != "question")   # questions first
+    if "--json" in argv:
+        print(json.dumps({"items": [suggestion_json(o) for o in pending],
+                          "settings": {"notesGoAhead": store.go_ahead("note"), "improvementsGoAhead": store.go_ahead("improve")}},
+                         indent=2, ensure_ascii=False))
+        return 0
+    if not pending:
+        print("Nothing waiting.")
+    for o in pending:
+        label = {"improve": "Improve", "note": "Note", "question": "Asks you"}[o["kind"]]
+        print(f'{o["id"]}  [{label}] {o.get("from")} -> {o.get("to")}: {o.get("title")}')
+        if o.get("kind") == "question":
+            print("    answers: " + " / ".join(o.get("options") or []))
+    return 0
+
+
+def chat_path(aid):
+    return CREW / "chat" / f"{re.sub(r'[^A-Za-z0-9_-]', '-', aid)}.jsonl"
+
+
+def chat_lines(aid, n=50):
+    try:
+        raw = chat_path(aid).read_bytes()[-256 * 1024:].decode("utf-8", "replace").split("\n")
+    except OSError:
+        return []
+    out = []
+    for line in raw:
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(o, dict) and o.get("text"):
+            out.append(o)
+    return out[-n:]
+
+
+def append_chat(aid, line):
+    p = chat_path(aid)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "a", encoding="utf-8") as f:
+        f.write(json.dumps(line, ensure_ascii=False) + "\n")
+
+
+def cmd_chat(argv):
+    if not argv or argv[0].startswith("-"):
+        return say_err('usage: jarvis-crew chat <id> [--json]')
+    msgs = [{"who": "you" if o.get("who") == "you" else "agent", "text": str(o.get("text", "")),
+             "at": int(o["at"]) if isinstance(o.get("at"), (int, float)) else from_iso(o.get("ts")) or None}
+            for o in chat_lines(argv[0])]
+    if "--json" in argv:
+        print(json.dumps({"messages": msgs}, indent=2, ensure_ascii=False))
+    else:
+        for m in msgs:
+            print(f'{ME if m["who"] == "you" else argv[0]}: {m["text"]}')
+    return 0
+
+
+def need_agent(aid, fresh=False):
+    agents = agents_view(fresh=fresh)
+    a = agent_by_id(agents, aid or "")
+    if not a and not fresh:
+        agents = agents_view(fresh=True)
+        a = agent_by_id(agents, aid or "")
+    return a, agents
+
+
+def cmd_ask(argv):
+    if len(argv) < 2:
+        return say_err('usage: jarvis-crew ask <id> "<message>"')
+    aid, message = argv[0], " ".join(argv[1:]).strip()[:2000]
+    if not message:
+        return say_err("Nothing to send.")
+    agent, agents = need_agent(aid)
+    if not agent:
+        return say_err(f"There's no agent called {aid}.")
+    history = [f'{ME if o.get("who") == "you" else "You"}: {o.get("text")}' for o in chat_lines(aid, 8)]
+    append_chat(aid, {"who": "you", "text": message, "ts": iso()})
+    brief = agent.get("brief") or ""
+    p = []
+    try:
+        persona = (HOME / ".config/jarvis/persona.md").read_text(encoding="utf-8")[:6000]
+        p += [f"{ME}'s rules for Jarvis (follow them):", persona, ""]
+    except OSError:
+        pass
+    p += [f'You are {ME}\'s scheduled Jarvis agent "{agent["name"]}". {ME} sent you a quick message from Crew, the way '
+          "you'd use a quick chat box: answer fast and keep it short.", ""]
+    p += talk_prompt(agent).split("\n")[2:-2]   # what the agent is, without the talk-session framing
+    if history:
+        p += ["", f"Your recent chat with {ME}:"] + history
+    p += ["", f"{ME}: {message}", "",
+          f"Your files are the truth: they may have changed since your last report ({ME} approves changes in Crew), so read "
+          "them before answering and don't repeat anything from the report that they now contradict.", "",
+          "If it's a question, answer it from your script, brief or skill files and your last report."]
+    if brief:
+        p.append(f"If it asks for a small change to how you work, make it now in your brief ({brief}) and say what you "
+                 "changed. You can't change any other file.")
+    else:
+        p.append("You have no brief file to change, so don't change anything; route a change instead (below).")
+    p.append("Never send email or messages, never run yourself, never spend money or delete data.")
+    others = ", ".join(f'{a["id"]} ({a["name"]})' for a in agents if a["id"] != aid)
+    p += ["", f"{ME} uses whichever agent's box is nearest, so the message may not be about you. Never just refuse: route "
+          "it by ending your reply with exactly one of these lines, and Crew carries it out:",
+          "HANDOFF: <agent id> | <the instruction for that agent>   (a small change or note for another agent)",
+          "JOB: <the task, complete and self-contained>   (work outside the agents; a background Jarvis job does it and reports back)",
+          "PROPOSE: <agent id> | <short title> | <exactly what to change>   (a big change such as merging, splitting, creating "
+          f"or deleting agents, or a bigger change to your script, or anything that sends email or spends money: it waits for {ME}'s approval in Crew)",
+          f"Other agents: {others or 'none'}.",
+          "Reply in plain text, at most three short sentences, no preamble; say in the reply what you did or where you sent it."]
+    tools = ["Read", "Glob", "Grep"] + ([f"Edit({brief})"] if brief else [])
+    args = [str(BIN / "jarvis-claude"), "crew-chat", "-p", "\n".join(p), "--model", "claude-haiku-5-5", "--allowedTools", *tools]
+    for d in {os.path.dirname(x) for x in (brief, agent.get("script") or "") if x} | {str(d) for d in edit_dirs() if d != BIN}:
+        if os.path.isdir(d):
+            args += ["--add-dir", d]
+    reply, rc = "", 1
+    if os.access(BIN / "jarvis-claude", os.X_OK):
+        try:
+            r = subprocess.run(args, capture_output=True, text=True, timeout=600, cwd=str(HOME), stdin=subprocess.DEVNULL)
+            reply, rc = r.stdout.strip(), r.returncode
+        except (OSError, subprocess.TimeoutExpired):
+            reply, rc = "", 1
+    ok = rc == 0 and bool(reply)
+    route = ""
+    if ok:
+        kept = []
+        for line in reply.split("\n"):
+            t = line.strip()
+            if not route and t.startswith(("HANDOFF:", "JOB:", "PROPOSE:")):
+                route = t
+            else:
+                kept.append(line)
+        reply = "\n".join(kept).strip() or "On it."
+    else:
+        reply = ("Jarvis is paused or at its usage limit, so I can't answer right now." if rc == 75
+                 else "I couldn't answer that just now.")
+    append_chat(aid, {"who": "agent", "text": reply[:1500], "ok": ok, "ts": iso()})
+    print(reply)
+    if route:
+        carry_out(aid, agents, route, message)
+    return 0 if ok else 1
+
+
+def carry_out(from_id, agents, route, original):
+    """What a chat reply routed elsewhere: a note to another agent, a Jarvis job, or a proposal that waits."""
+    store = Store()
+    body = route.split(":", 1)[1].strip()
+    sid = new_id()
+    if route.startswith("HANDOFF:"):
+        to, _, instruction = (x.strip() for x in body.partition("|"))
+        if not agent_by_id(agents, to) or not instruction:
+            return
+        # the person's message is the approval, so the note goes straight through
+        store.update(lambda items: items.append({"id": sid, "kind": "note", "from": from_id, "to": to,
+                                                 "title": clip(instruction, 90), "why": f"{ME} in chat: {clip(original, 160)}",
+                                                 "change": instruction, "status": "pending", "created": iso()}))
+        detach("apply", "--wait", sid)
+    elif route.startswith("PROPOSE:"):
+        parts = [x.strip() for x in body.split("|", 2)]
+        to = parts[0] if agent_by_id(agents, parts[0]) else from_id
+        title = parts[1] if len(parts) > 1 and parts[1] else original
+        change = parts[2] if len(parts) > 2 and parts[2] else original
+        kind = "question" if RISKY.search(title + " " + change) else "improve"
+        o = {"id": sid, "kind": kind, "from": from_id, "to": to, "title": clip(title, 90),
+             "why": f"{ME} in chat: {clip(original, 160)}", "change": change, "status": "pending", "created": iso()}
+        if kind == "question":
+            o["options"] = ["Yes, go ahead", "No"]
+        store.update(lambda items: items.append(o))
+    elif route.startswith("JOB:") and body and os.access(BIN / "jarvis-do", os.X_OK):
+        try:
+            subprocess.Popen([str(BIN / "jarvis-do"), "--source", "crew-chat",
+                              f'{body}\n\n({ME} asked for this in a quick chat in Crew: "{original}")'],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True, cwd=str(HOME))
+        except OSError:
+            pass
+
+
+def terminal(title, cwd, claude_args, wclass):
+    """Opens claude in a terminal window, once per agent: if that window is open already, it is brought forward.
+    Returns "" or a plain reason."""
+    claude_env = ["env", "-u", "CLAUDE_CONFIG_DIR", "-u", "CLAUDECODE", "-u", "CLAUDE_CODE_CHILD_SESSION", "-u",
+                  "CLAUDE_CODE_SESSION_ID", "-u", "CLAUDE_PID", "-u", "CLAUDE_CODE_ENTRYPOINT"]
+    trust = BIN / "jarvis-trust"
+    if os.access(trust, os.X_OK):
+        run([str(trust), "-q", cwd], timeout=10)   # no "Do you trust this folder?" question
+    if is_mac():
+        term = BIN / "jarvis-term"
+        if not os.access(term, os.X_OK):
+            return "jarvis-term isn't installed, so there's no terminal to open."
+        if subprocess.run([str(term), "focus", title], capture_output=True, stdin=subprocess.DEVNULL).returncode == 0:
+            return ""
+        r = subprocess.run([str(term), "run", title, cwd, *claude_env, "claude", *claude_args], capture_output=True,
+                           text=True, stdin=subprocess.DEVNULL)
+        return "" if r.returncode == 0 else "Couldn't open a terminal: " + (r.stderr or "").strip()[:200]
+    if os.environ.get("JARVIS_HEADLESS") == "1" or ENV.get("JARVIS_HEADLESS") == "1" or not shutil.which("hyprctl"):
+        return f"No desktop here to open a terminal in. Run it yourself: cd {shlex.quote(cwd)} && {shlex.join(['claude', *claude_args[:2]])} ..."
+    try:
+        clients = json.loads(run(["hyprctl", "clients", "-j"], timeout=3) or "[]")
+    except ValueError:
+        clients = []
+    addr = next((c.get("address") for c in clients if isinstance(c, dict) and c.get("class") == wclass), None)
+    if addr:
+        run(["hyprctl", "dispatch", f'hl.dsp.focus({{ window = "address:{addr}" }})'], timeout=3)
+        return ""
+    if not shutil.which("ghostty"):
+        return "Ghostty isn't installed, so there's no terminal to open the agent in."
+    try:
+        subprocess.Popen(["ghostty", "--gtk-single-instance=false", f"--class={wclass}", "-e", *claude_env,
+                          "OMARCHY_AGENT_CLAUDE_HOME=", "claude", *claude_args], cwd=cwd, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as e:
+        return f"Couldn't start the terminal: {e}"
+    return ""
+
+
+def slug(a):
+    return re.sub(r"[^A-Za-z0-9_-]", "-", a["id"])
+
+
+def cmd_talk(argv):
+    agent, _ = need_agent(argv[0] if argv else "")
+    if not agent:
+        return say_err(f"There's no agent called {argv[0] if argv else '(none given)'}.")
+    title = f'{agent["name"]} agent'
+    err = terminal(title, str(HOME), ["-n", title, "--permission-mode", "auto", talk_prompt(agent)], f"org.omarchy.crew.{slug(agent)}")
+    if err:
+        return say_err(err)
+    print(f"Opened a Claude session about {agent['name']}.")
+    return 0
+
+
+def cmd_resume(argv):
+    agent, _ = need_agent(argv[0] if argv else "")
+    if not agent:
+        return say_err(f"There's no agent called {argv[0] if argv else '(none given)'}.")
+    sid, cwd = agent.get("sessionId") or "", agent.get("jobCwd") or agent.get("jobDir") or ""
+    if not sid or not cwd:
+        return say_err("There's no saved session for this agent's last run.")
+    if not UUID.match(sid):
+        return say_err("The last run's session id looks wrong.")
+    if not os.path.isdir(cwd):
+        cwd = agent.get("jobDir") or str(HOME)
+    title = f'{agent["name"]}: last run'
+    err = terminal(title, cwd, ["--resume", sid, "--permission-mode", "auto"], f"org.omarchy.crew.run.{slug(agent)}")
+    if err:
+        return say_err(err)
+    print(f"Opened the last run of {agent['name']}.")
+    return 0
+
+
+def cmd_open(argv):
+    agent, _ = need_agent(argv[0] if argv else "")
+    if not agent:
+        return say_err(f"There's no agent called {argv[0] if argv else '(none given)'}.")
+    path = agent.get("report") or ""
+    if not path or not os.path.isfile(path):
+        return say_err(f"{agent['name']} has no report to open yet.")
+    real = os.path.realpath(path)
+    roots = [str(JOBS)] + [os.path.dirname(g) for g in report_globs().values()]
+    if not any(real.startswith(os.path.realpath(r) + "/") for r in roots):
+        return say_err("That report isn't in a folder agents write to, so Crew won't open it.")
+    mdview = BIN / "mdview"
+    if os.access(mdview, os.X_OK) and (is_mac() or shutil.which("cmark-gfm")):
+        cmd = [str(mdview), real] + ([f'{agent["name"]}: last report'] if is_mac() else [])
+    elif shutil.which("xdg-open"):
+        cmd = ["xdg-open", real]
+    elif os.environ.get("EDITOR"):
+        cmd = [*shlex.split(os.environ["EDITOR"]), real]
+    else:
+        return say_err(f"There's no reading window here. The report is {real}")
+    try:
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as e:
+        return say_err(f"Couldn't open the report: {e}")
+    print(f"Opened the last report of {agent['name']}.")
+    return 0
+
+
+def cmd_run(argv):
+    agent, _ = need_agent(argv[0] if argv else "")
+    if not agent:
+        return say_err(f"There's no agent called {argv[0] if argv else '(none given)'}.")
+    if agent["running"]:
+        print(f"{agent['name']} is running already.")
+        return 0
+    sysctl = shutil.which("systemctl") or "systemctl"
+    args = [sysctl, "--user", "start"] + ([] if is_mac() else ["--no-block"]) + [agent["unit"] + ".service"]
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return say_err(f"Couldn't start {agent['name']}: {e}")
+    if r.returncode != 0:
+        return say_err(f"Couldn't start {agent['name']}: {(r.stderr or r.stdout).strip()[:200] or 'systemctl refused'}")
+    forget_view()
+    print(f"Started {agent['name']}.")
+    return 0
+
+
+def cmd_council(argv):
+    wait = "--wait" in argv
+    focus = next((a for a in argv if not a.startswith("-")), "")
+    store = Store()
+    state = store.council()
+    if state.get("running") and read_job(state.get("job")).get("status") == "running":
+        print("The council is already reviewing your agents.")
+        return 0
+    if not wait:
+        store.set_council({"running": True, "started": iso(), "focus": focus})
+        if not detach("council", "--wait", *([focus] if focus else [])):
+            store.set_council({"running": False, "finished": iso(), "error": "couldn't start"})
+            return say_err("Couldn't start the council.")
+        print("The council is reviewing your agents; suggestions come in a few minutes.")
+        return 0
+    agents = [a for a in agents_view(fresh=True)]
+    if not agents:
+        store.set_council({"running": False, "finished": iso(), "error": "no agents found"})
+        return say_err("No scheduled agents to review.")
+    if focus and not agent_by_id(agents, focus):
+        store.set_council({"running": False, "finished": iso(), "error": f"no agent called {focus}"})
+        return say_err(f"There's no agent called {focus}.")
+    started = iso()
+    store.set_council({"running": True, "started": started, "focus": focus})
+    jid, err = run_job(["--source", "crew-council", council_prompt(agents, store.load(), focus)],
+                       lambda j: store.set_council({"running": True, "started": started, "focus": focus, "job": j}))
+    if not jid:
+        store.set_council({"running": False, "finished": iso(), "error": err})
+        return say_err(err)
+    job = read_job(jid)
+    incoming = read_json(JOBS / jid / "suggestions.json", [])
+    added = []
+
+    def change(items):
+        added.extend(accept(incoming, items, [a["id"] for a in agents]))
+        items.extend(added)
+        return bool(added)
+    store.update(change)
+    pending = [o for o in store.load() if o.get("status") == "pending"]
+    questions = sum(1 for o in pending if o.get("kind") == "question")
+    message = str(job.get("spoken") or "").strip()
+    if questions:
+        message += f" {words(questions).capitalize()} question{'s' if questions != 1 else ''} wait{'s' if questions == 1 else ''} for your answer."
+    elif pending:
+        message += f" {words(len(pending)).capitalize()} suggestion{'s' if len(pending) != 1 else ''} waiting."
+    ok = job.get("status") == "done"
+    store.set_council({"running": False, "job": jid, "started": started, "finished": iso(), "added": len(added),
+                       "spoken": job.get("spoken", ""), "notified": message.strip(), "waiting": len(pending),
+                       "questions": questions, "error": "" if ok else "the council's run failed"})
+    print(f"{words(len(added)).capitalize()} new suggestion{'s' if len(added) != 1 else ''}.")
+    if added or questions:
+        tell_jarvis("Crew council", message.strip(), "decision" if questions else "info", bool(questions),
+                    str(JOBS / jid / "result.md"))
+    failed = 0
+    for o in added:   # what the person lets go ahead without asking goes ahead now
+        if store.go_ahead(o["kind"]):
+            store.set_fields(o["id"], autoApproved=True)
+            failed += apply_now(o["id"])
+    return 0 if ok and not failed else 1
+
+
+def apply_now(sid, started=False):
+    store = Store()
+    s = store.find(sid)
+    if not s:
+        return say_err(f"There's no suggestion {sid}.")
+    if s.get("status") == "applied" or (s.get("status") == "applying" and not (started and not s.get("job"))):
+        print(f"That one is {s['status']} already.")
+        return 0
+    if s.get("kind") == "question" and not s.get("answer"):
+        return say_err("That's a question: answer it first.")
+    agents = agents_view(fresh=True)
+    agent = agent_by_id(agents, s.get("to", ""))
+    if not agent:
+        store.set_fields(sid, status="failed", result="That agent no longer exists.")
+        return say_err(f"There's no agent called {s.get('to')}.")
+    frm = s.get("from", "")
+    src = agent_by_id(agents, frm)
+    from_name = ME if frm == "you" else src["name"] if src else "Crew council"
+    store.set_fields(sid, status="applying", decided=iso())
+    args = ["--source", "crew-apply"]
+    for d in edit_dirs():
+        args += ["--add-dir", str(d)]
+    jid, err = run_job(args + [apply_prompt(s, agent, from_name)], lambda j: store.set_fields(sid, job=j))
+    if not jid:
+        store.set_fields(sid, status="failed", result=err)
+        return say_err(err)
+    done = read_job(jid)
+    spoken = str(done.get("spoken") or "").strip()
+    ok = done.get("status") == "done" and not spoken.upper().startswith("NOT DONE")
+    store.set_fields(sid, status="applied" if ok else "failed", result=spoken, finished=iso())
+    print(("Applied: " if ok else "Not done: ") + (spoken or s.get("title", "")))
+    tell_jarvis(f"Crew: {agent['name']} updated" if ok else "Crew: a change wasn't made", f"{s.get('title')}. {spoken}",
+                "ok" if ok else "warn", False, str(JOBS / jid / "result.md"))
+    c = store.council()
+    c["notified"] = ("Applied: " if ok else "Not done: ") + s.get("title", "")
+    store.set_council(c)
+    return 0 if ok else 1
+
+
+def cmd_apply(argv):
+    sid = next((a for a in argv if not a.startswith("-")), "")
+    if not sid:
+        return say_err("usage: jarvis-crew apply <suggestion id>")
+    if "--wait" in argv:
+        return apply_now(sid, started="--started" in argv)
+    s = Store().find(sid)
+    if not s:
+        return say_err(f"There's no suggestion {sid}.")
+    if s.get("status") in ("applying", "applied"):
+        print(f"That one is {s['status']} already.")
+        return 0
+    if s.get("kind") == "question" and not s.get("answer"):
+        return say_err("That's a question: answer it first.")
+    Store().set_fields(sid, status="applying", decided=iso())
+    if not detach("apply", "--wait", "--started", sid):
+        Store().set_fields(sid, status="pending")
+        return say_err("Couldn't start the change.")
+    print(f"Started: {s.get('title')}")
+    return 0
+
+
+def cmd_skip(argv):
+    sid = argv[0] if argv else ""
+    s = Store().find(sid) if sid else None
+    if not s:
+        return say_err(f"There's no suggestion {sid or '(none given)'}.")
+    Store().set_fields(sid, status="dismissed", decided=iso())
+    print(f"Skipped. It won't be suggested again for {FORGET_DAYS} days.")
+    return 0
+
+
+def cmd_answer(argv):
+    if len(argv) < 2 or not " ".join(argv[1:]).strip():
+        return say_err('usage: jarvis-crew answer <suggestion id> "<answer>"')
+    sid, ans = argv[0], clip(" ".join(argv[1:]), 200)
+    store = Store()
+    s = store.find(sid)
+    if not s:
+        return say_err(f"There's no suggestion {sid}.")
+    if s.get("status") != "pending":
+        return say_err(f"That one is {s.get('status')} already.")
+    store.set_fields(sid, answer=ans)
+    return cmd_apply([sid])   # the agent records the decision where it acts on it, whatever the answer
+
+
+def cmd_settings(argv):
+    if len(argv) != 2 or argv[0] not in ("notes", "improvements") or argv[1] not in ("on", "off"):
+        return say_err("usage: jarvis-crew settings notes|improvements on|off")
+    kind = "note" if argv[0] == "notes" else "improve"
+    Store().set_go_ahead(kind, argv[1] == "on")
+    what = "Notes" if kind == "note" else "Improvements"
+    print(f"{what} go ahead without asking." if argv[1] == "on" else f"{what} wait for you again.")
+    return 0
+
+
+NUMBERS = "no one two three four five six seven eight nine ten eleven twelve".split()
+
+
+def words(n):
+    return NUMBERS[n] if 0 <= n < len(NUMBERS) else str(n)
+
+
+def plural(n, one, many=None):
+    return f"{words(n)} {one if n == 1 else (many or one + 's')}"
+
+
+def cmd_say(argv):
+    agents = agents_view()
+    if not agents:
+        print("You have no scheduled agents yet.")
+        return 0
+    pend = [o for o in Store().load() if o.get("status") == "pending" and o.get("kind") == "question"]
+    running = [a for a in agents if a["running"]]
+    failed = [a for a in agents if a["state"] == "failed"]
+    parts = []
+    if running:
+        parts.append(plural(len(running), "agent") + " running" if len(running) > 1 else f"{running[0]['name']} is running")
+    if failed:
+        parts.append(f"{failed[0]['name']} failed" if len(failed) == 1 else plural(len(failed), "agent") + " failed")
+    if pend:
+        parts.append(plural(len(pend), "question") + " waiting")
+    if not parts:
+        nxt = next((a for a in sorted(agents, key=lambda a: a["nextRun"] or 1e12) if a["nextRun"]), None)
+        s = "All quiet: nothing running and nothing waiting for you."
+        if nxt:
+            mins = max(1, (nxt["nextRun"] - now()) // 60)
+            s += f" Next is {nxt['name']}, in {plural(mins, 'minute') if mins < 90 else plural(round(mins / 60), 'hour')}."
+        print(s)
+        return 0
+    s = ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1]
+    s = s[0].upper() + s[1:]
+    if pend:
+        s += f": {pend[0].get('title', '').rstrip('?.')}?" if pend[0].get("title", "").endswith("?") else f": {pend[0].get('title', '')}."
+    else:
+        s += "."
+    print(s)
+    return 0
+
+
+COMMANDS = {"list": cmd_list, "suggestions": cmd_suggestions, "chat": cmd_chat, "ask": cmd_ask, "talk": cmd_talk,
+            "resume": cmd_resume, "open": cmd_open, "run": cmd_run, "council": cmd_council, "apply": cmd_apply,
+            "skip": cmd_skip, "answer": cmd_answer, "settings": cmd_settings, "say": cmd_say}
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    cmd = COMMANDS.get(argv[0])
+    if not cmd:
+        return say_err(f"jarvis-crew: no command '{argv[0]}' (jarvis-crew --help lists them)", 2)
+    rc = cmd(argv[1:])
+    if argv[0] in ("ask", "apply", "skip", "answer", "settings", "council"):
+        forget_view()
+    return rc
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except BrokenPipeError:
+        sys.exit(0)

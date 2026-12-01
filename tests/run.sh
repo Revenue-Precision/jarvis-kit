@@ -127,6 +127,432 @@ check "explicit folders (cwd / --add-dir): the folder itself and its repo root" 
 check "launch scripts call it before starting claude" "grep -q 'jarvis-trust' '$H1/.local/bin/jarvis-claude' && grep -q 'jarvis-trust' modules/agents/home/.local/bin/jarvis-agent && grep -q 'jarvis-trust' modules/agents/home/.local/bin/jarvis-session"
 rm -rf "$H1/Work" "$H1/extra" "$H1/.claude.json" "$H1/.local/state/jarvis/claude-json-backups" "$H1/.local/share/jarvis/agents/app"
 
+echo "== 2e. jarvis-crew: the agents at a glance, the council, quick chat (fake systemctl, journalctl, claude, jarvis-do)"
+AT=@; HC=$T/home-crew; FX=$T/crew-fx; CB=$HC/.local/bin; CU=$HC/.config/systemd/user; CD=$HC/.local/share/jarvis/crew
+mkdir -p "$CB" "$CU" "$FX/bin" "$HC/.config/jarvis" "$HC/notes" "$HC/.local/share/jarvis/jobs"
+cp "$KIT/modules/core/home/.local/bin/jarvis-crew" "$KIT/modules/core/home/.local/bin/jarvis-claude" "$CB/"
+printf 'JARVIS_USER_NAME="Sam"\nJARVIS_BRIEFS_DIR="$HOME/notes"\n' > "$HC/.config/jarvis/kit.env"
+printf -- "- Sam's rule: keep replies short.\n" > "$HC/.config/jarvis/persona.md"
+for u in jarvis-eod jarvis-afternoon jarvis-kit-update jarvis-crew-council; do cp "$KIT"/modules/core/home/.config/systemd/user/$u.{service,timer} "$CU/"; done
+cp "$KIT"/modules/work/home/.config/systemd/user/jarvis-night.{service,timer} "$CU/"
+printf '[Unit]\nDescription=Jarvis daily leads (acme)\n[Service]\nType=oneshot\nExecStart=%%h/.local/bin/jarvis-leads\n' > "$CU/jarvis-leads${AT}acme.service"
+printf '[Timer]\nOnCalendar=Mon..Fri 09:30\n[Install]\nWantedBy=timers.target\n' > "$CU/jarvis-leads${AT}acme.timer"
+mkdir -p "$HC/notes/leads-acme"; echo '# Leads brief: find shops at example.com' > "$HC/notes/leads-acme/BRIEF.md"
+printf '#!/bin/bash\necho "brief: $HOME/notes/leads-acme/BRIEF.md"\n' > "$CB/jarvis-leads"; chmod +x "$CB/jarvis-leads"
+NOW=$(date +%s); us() { echo "$(( $1 * 1000000 ))"; }
+# what systemd says: eod ran an hour ago, the afternoon nudge is running, kit-update failed, the leads agent ran this
+# morning; night is installed but not switched on; the council's own timer is on
+cat > "$FX/timers.json" <<EOF
+[{"next":$(us $((NOW+1440))),"last":$(us $((NOW-3600))),"unit":"jarvis-eod.timer","activates":"jarvis-eod.service"},
+ {"next":$(us $((NOW+86000))),"last":$(us $((NOW-60))),"unit":"jarvis-afternoon.timer","activates":"jarvis-afternoon.service"},
+ {"next":$(us $((NOW+7200))),"last":$(us $((NOW-7200))),"unit":"jarvis-kit-update.timer","activates":"jarvis-kit-update.service"},
+ {"next":$(us $((NOW+600))),"last":$(us $((NOW-9000))),"unit":"jarvis-leads${AT}acme.timer","activates":"jarvis-leads${AT}acme.service"},
+ {"next":$(us $((NOW+5000))),"last":0,"unit":"jarvis-crew-council.timer","activates":"jarvis-crew-council.service"},
+ {"next":$(us $((NOW+50))),"last":0,"unit":"fstrim.timer","activates":"fstrim.service"}]
+EOF
+cat > "$FX/show.txt" <<EOF
+Id=jarvis-eod.service
+Description=Jarvis end-of-day wrap
+ActiveState=inactive
+Result=success
+FragmentPath=$CU/jarvis-eod.service
+ExecStart={ path=$CB/jarvis-eod ; argv[]=$CB/jarvis-eod ; ignore_errors=no }
+
+Id=jarvis-afternoon.service
+Description=Jarvis afternoon task nudge
+ActiveState=activating
+Result=success
+
+Id=jarvis-kit-update.service
+Description=Pull and apply jarvis-kit updates from GitHub (keeps files you edited)
+ActiveState=failed
+Result=exit-code
+
+Id=jarvis-leads${AT}acme.service
+Description=Jarvis daily leads (acme)
+ActiveState=inactive
+Result=success
+ExecStart={ path=$CB/jarvis-leads ; argv[]=$CB/jarvis-leads ; ignore_errors=no }
+
+Id=jarvis-eod.timer
+TimersCalendar={ OnCalendar=Mon..Fri *-*-* 18:00:00 ; next_elapse=x }
+EOF
+cat > "$FX/bin/systemctl" <<'EOF'
+#!/bin/bash
+echo "$*" >> "$FX/systemctl.log"
+case " $* " in
+  *" list-timers "*) cat "$FX/timers.json" ;;
+  *" show "*) cat "$FX/show.txt" ;;
+  *" start "*) exit 0 ;;
+esac
+EOF
+cat > "$FX/bin/journalctl" <<'EOF'
+#!/bin/bash
+for a; do case $a in *.service) f=$FX/journal-$a.jsonl; [ -f "$f" ] && cat "$f" ;; esac; done; exit 0
+EOF
+cat > "$FX/bin/claude" <<'EOF'
+#!/bin/bash
+jq -cn '$ARGS.positional' --args -- "$@" >> "$FX/claude.log"
+res="I added that to my brief."; case "$*" in *"Sam: please skip the weekend"*) res=$'Passed it on.\nHANDOFF: eod | Skip the weekend recap.' ;; esac
+jq -cn --arg r "$res" '{type:"result", subtype:"success", is_error:false, result:$r, total_cost_usd:0, duration_ms:5, usage:{input_tokens:1, output_tokens:1}, modelUsage:{"claude-haiku-5-5":{}}}'
+EOF
+# jarvis-do: a job folder that is done at once; the council's job writes the suggestions it was given in council.json
+cat > "$CB/jarvis-do" <<'EOF'
+#!/bin/bash
+src=manual; while [ $# -gt 0 ]; do case $1 in --source) src=$2; shift 2;; --add-dir|--cwd) shift 2;; --*) shift;; *) break;; esac; done
+id=$(date +%m%d-%H%M%S)-$RANDOM; J=$HOME/.local/share/jarvis/jobs/$id; mkdir -p "$J"; printf '%s' "$*" > "$J/prompt.txt"
+echo "$src $id" >> "$FX/jarvis-do.log"
+sp="Done: added one line to the brief."; [ "$src" = crew-council ] && { cp "$FX/council.json" "$J/suggestions.json"; sp="I made some suggestions."; }
+jq -n --arg id "$id" --arg s "$src" --arg sp "$sp" '{id:$id, source:$s, status:"done", spoken:$sp, started:(now|todate), finished:(now|todate)}' > "$J/job.json"
+echo "$id"
+EOF
+for f in hyprctl ghostty xdg-open; do printf '#!/bin/bash\necho "%s $*" >> "$FX/term.log"\n[ "$1 $2" = "clients -j" ] && echo "[]"\nexit 0\n' "$f" > "$FX/bin/$f"; done
+chmod +x "$FX"/bin/* "$CB/jarvis-do"
+CR() { env HOME="$HC" FX="$FX" PATH="$FX/bin:$PATH" "$CB/jarvis-crew" "$@"; }
+# the last runs: eod wrote its wrap (with a spoken line) after its start; the leads agent left a job; afternoon only printed
+printf '# Wrap\n\nQuiet Friday, nothing ticked off.\n' > "$HC/notes/2026-11-27-eod.md"; echo "Quiet Friday, nothing ticked off." > "$HC/notes/2026-11-27-eod.spoken.txt"
+touch -d "@$((NOW-3500))" "$HC/notes/2026-11-27-eod.md"
+LJ=$HC/.local/share/jarvis/jobs/1130-093000-1; mkdir -p "$LJ"; printf '# Leads\nFound three shops.\n' > "$LJ/result.md"
+jq -n --arg s "$(date -u -d "@$((NOW-8990))" +%FT%TZ)" '{id:"1130-093000-1", source:"leads-acme", status:"done", spoken:"Found three new shops at example.com.", started:$s, session:"113ae169-9e77-455b-adfd-3d48e25a0c7f", cwd:"/tmp"}' > "$LJ/job.json"
+OJ=$HC/.local/share/jarvis/jobs/1101-1; mkdir -p "$OJ"; echo '{"id":"1101-1","source":"afternoon","status":"done","spoken":"old news","started":"2026-11-01T15:00:00Z"}' > "$OJ/job.json"
+{ echo "{\"USER_UNIT\":\"jarvis-afternoon.service\",\"MESSAGE\":\"Starting Jarvis afternoon task nudge...\",\"__REALTIME_TIMESTAMP\":\"$(us $((NOW-60)))\"}"
+  echo "{\"_SYSTEMD_USER_UNIT\":\"jarvis-afternoon.service\",\"MESSAGE\":\"two tasks open\",\"__REALTIME_TIMESTAMP\":\"$(us $((NOW-59)))\"}"
+  echo "{\"_SYSTEMD_USER_UNIT\":\"jarvis-afternoon.service\",\"MESSAGE\":\"nudged Sam\",\"__REALTIME_TIMESTAMP\":\"$(us $((NOW-58)))\"}"; } > "$FX/journal-jarvis-afternoon.service.jsonl"
+
+CR list --json > "$T/crew.json"; rc=$?
+check "jarvis-crew list --json exits 0 and is JSON" "[ $rc = 0 ] && jq -e . '$T/crew.json' >/dev/null"
+check "list --json has exactly the contract's keys and types" "python3 - '$T/crew.json' <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+S, I, B, N = str, int, bool, type(None)
+top = {'agents': list, 'groups': list, 'running': I, 'waiting': I, 'nextReview': (I, N), 'you': S}
+agent = {'id': S, 'unit': S, 'name': S, 'group': S, 'state': S, 'running': B, 'lastRun': (I, N), 'nextRun': (I, N),
+         'schedule': S, 'summary': S, 'report': S, 'jobId': S, 'sessionId': S, 'script': S, 'brief': S, 'questions': I, 'suggestions': I}
+group = {'key': S, 'title': S, 'side': I}
+def same(o, spec):
+    return set(o) == set(spec) and all(isinstance(o[k], t) and not (t is I and isinstance(o[k], bool)) for k, t in spec.items())
+assert same(d, top), d.keys()
+assert d['agents'] and all(same(a, agent) for a in d['agents'])
+assert all(same(g, group) and g['side'] in (0, 1) for g in d['groups'])
+assert all(a['state'] in ('running', 'ok', 'failed', 'idle', 'off') for a in d['agents'])
+keys = [g['key'] for g in d['groups']]; assert all(a['group'] in keys for a in d['agents'])
+PY"
+A() { jq -r --arg id "$1" ".agents[] | select(.id==\$id) | $2" "$T/crew.json"; }
+check "every jarvis-* timer is an agent, once (none lost); others and the council's own timer are not" "[ \"\$(jq -r '[.agents[].id] | sort | join(\" \")' '$T/crew.json')\" = 'afternoon eod kit-update leads-acme night' ]"
+check "ids, units and names follow Crew's rules" "[ \"\$(A leads-acme .unit)\" = jarvis-leads${AT}acme ] && [ \"\$(A leads-acme .name)\" = 'Leads (acme)' ] && [ \"\$(A eod .name)\" = 'End-of-day wrap' ] && [ \"\$(A kit-update .name)\" = 'Pull and apply jarvis-kit updates from GitHub' ]"
+check "a running unit is running; a failed one failed; a timer not switched on is off" "[ \"\$(A afternoon .state)\" = running ] && [ \"\$(A afternoon .running)\" = true ] && [ \"\$(A kit-update .state)\" = failed ] && [ \"\$(A night .state)\" = off ] && [ \"\$(A night .nextRun)\" = null ] && [ \"\$(A eod .state)\" = ok ] && [ \"\$(jq .running '$T/crew.json')\" = 1 ]"
+check "next and last run come from systemd (and the leads job that started after the timer)" "[ \"\$(A eod .nextRun)\" = $((NOW+1440)) ] && [ \"\$(A eod .lastRun)\" = $((NOW-3600)) ] && [ \"\$(A leads-acme .lastRun)\" = $((NOW-8990)) ] && [ \"\$(A leads-acme .nextRun)\" = $((NOW+600)) ]"
+check "the schedule is the timer's own line, as written" "[ \"\$(A eod .schedule)\" = 'Mon..Fri 18:00' ] && [ \"\$(A leads-acme .schedule)\" = 'Mon..Fri 09:30' ]"
+check "summary: the job's spoken line, the report's spoken line, or the last lines printed (an older job doesn't count)" "[ \"\$(A leads-acme .summary)\" = 'Found three new shops at example.com.' ] && [ \"\$(A eod .summary)\" = 'Quiet Friday, nothing ticked off.' ] && [ \"\$(A afternoon .summary)\" = 'two tasks open nudged Sam' ] && [ \"\$(A eod .report)\" = '$HC/notes/2026-11-27-eod.md' ]"
+check "the last run's job, its Claude session, the script and the brief" "[ \"\$(A leads-acme .jobId)\" = 1130-093000-1 ] && [ \"\$(A leads-acme .sessionId)\" = 113ae169-9e77-455b-adfd-3d48e25a0c7f ] && [ \"\$(A leads-acme .script)\" = '$CB/jarvis-leads' ] && [ \"\$(A leads-acme .brief)\" = '$HC/notes/leads-acme/BRIEF.md' ] && [ \"\$(A leads-acme .report)\" = '$LJ/result.md' ]"
+check "the kit's blocks: Your day, System, then Other for an agent no block names; the council's next run; your name" "[ \"\$(A eod .group)\" = day ] && [ \"\$(A kit-update .group)\" = system ] && [ \"\$(A leads-acme .group)\" = other ] && [ \"\$(jq -r '[.groups[].key] | join(\" \")' '$T/crew.json')\" = 'day system other' ] && [ \"\$(jq .nextReview '$T/crew.json')\" = $((NOW+5000)) ] && [ \"\$(jq -r .you '$T/crew.json')\" = Sam ]"
+echo '{"groups":[{"key":"sales","title":"Sales","side":1,"ids":["leads-acme"]},{"key":"empty","title":"Nobody","side":0,"ids":["nope"]}]}' > "$HC/.config/jarvis/crew.json"
+CR list --json > "$T/crew2.json"
+check "your own crew.json wins; empty blocks are left out; the rest go to Other" "jq -e '([.groups[].key] == [\"sales\",\"other\"]) and ([.agents[] | select(.id==\"leads-acme\") | .group] == [\"sales\"]) and ([.agents[] | select(.group==\"other\")] | length) == 4 and (.groups[0].title == \"Sales\") and (.groups[0].side == 1)' '$T/crew2.json' >/dev/null"
+rm "$HC/.config/jarvis/crew.json"
+# the 30-second view: a change systemd reports shows up only after 30 s, a new job at once, and --fresh always
+sed -i '/^Id=jarvis-kit-update.service/,/^$/ { s/ActiveState=failed/ActiveState=inactive/; s/Result=exit-code/Result=success/; }' "$FX/show.txt"
+check "the view is kept for 30 seconds" "[ \"\$(CR list --json | jq -r '.agents[] | select(.id==\"kit-update\") | .state')\" = failed ]"
+check "...--fresh reads it all again" "[ \"\$(CR list --json --fresh | jq -r '.agents[] | select(.id==\"kit-update\") | .state')\" = ok ]"
+sed -i '/^Id=jarvis-kit-update.service/,/^$/ s/Result=success/Result=exit-code/' "$FX/show.txt"; mkdir -p "$HC/.local/share/jarvis/jobs/1201-2"; echo '{"id":"1201-2","source":"x","status":"done","started":"2026-12-01T09:00:00Z"}' > "$HC/.local/share/jarvis/jobs/1201-2/job.json"
+check "...and a new job folder refreshes it at once" "[ \"\$(CR list --json | jq -r '.agents[] | select(.id==\"kit-update\") | .state')\" = failed ]"
+CR list > "$T/crew.txt"
+check "list (text) shows each agent with its state, last and next run" "grep -q '^End-of-day wrap  \[ok\]' '$T/crew.txt' && grep -q 'Quiet Friday' '$T/crew.txt' && grep -q 'last: .* next: ' '$T/crew.txt'"
+sed -i 's/^Id=jarvis-eod.timer$/Id=jarvis-eod.timer\nActiveState=inactive/' "$FX/show.txt"
+check "a timer systemd still lists but that was stopped is off" "CR list --json --fresh | jq -e '.agents[] | select(.id==\"eod\") | .state == \"off\" and .nextRun == null' >/dev/null"
+sed -i '/^Id=jarvis-eod.timer$/{n;/^ActiveState=inactive$/d}' "$FX/show.txt"; CR list --fresh >/dev/null
+
+# the council: 15 suggestions come back, 3 of them for one agent, one for an agent that doesn't exist, one that sends
+python3 - "$FX/council.json" <<'PY'
+import json, sys
+s = [{"kind": "improve", "to": "eod", "from": "crew", "title": "Add the carried-over tasks", "why": "w", "change": "edit the brief"},
+     {"kind": "note", "to": "leads-acme", "from": "eod", "title": "Skip shops already contacted", "change": "add to its brief"},
+     {"kind": "note", "to": "leads-acme", "from": "nobody", "title": "Second note", "change": "x"},
+     {"kind": "note", "to": "leads-acme", "from": "crew", "title": "Third for the same agent", "change": "x"},
+     {"kind": "improve", "to": "afternoon", "title": "Send the weekly digest email to every lead", "change": "send it on Fridays"},
+     {"kind": "question", "to": "kit-update", "title": "Update at night?", "change": "x", "options": ["Yes"]},
+     {"kind": "delete-everything", "to": "eod", "title": "t", "change": "c"},
+     {"kind": "improve", "to": "no-such-agent", "title": "t", "change": "c"},
+     {"kind": "improve", "to": "eod", "title": "", "change": "c"}]
+s += [{"kind": "improve", "to": a, "title": f"Idea {i} for {a}", "change": "c"} for i in range(2) for a in ("night", "kit-update")]
+s += [{"kind": "question", "to": "afternoon", "title": "Nudge at four instead?", "change": "x", "options": ["At four", "Keep three", "Ask later", "Extra"]}]
+s += [{"kind": "improve", "to": a, "title": f"More for {a}", "change": "c"} for a in ("eod", "night", "kit-update", "afternoon")]
+json.dump(s, open(sys.argv[1], "w"))
+PY
+CR council --wait > "$T/council.out" 2>&1; rc=$?
+SJ() { jq -r "$1" "$CD/suggestions.json"; }
+check "council: a jarvis-do job with the council's brief (generic, your name), read back as suggestions" "[ $rc = 0 ] && grep -q '^crew-council ' '$FX/jarvis-do.log' && grep -q \"Crew council for Sam's scheduled Jarvis agents\" \"\$(ls -d $HC/.local/share/jarvis/jobs/*/ | while read d; do [ -f \$d/suggestions.json ] && echo \$d/prompt.txt; done | head -1)\" && grep -q 'new suggestion' '$T/council.out'"
+check "...at most 12, at most 2 per agent, only known agents and kinds" "[ \"\$(SJ length)\" -le 12 ] && [ \"\$(SJ '[group_by(.to)[] | length] | max')\" -le 2 ] && [ \"\$(SJ '[.[] | select(.to==\"no-such-agent\" or .kind==\"delete-everything\" or .title==\"\")] | length')\" = 0 ]"
+check "...anything that sends, spends or deletes comes as a question with answers" "[ \"\$(SJ '.[] | select(.title|test(\"digest\")) | .kind')\" = question ] && [ \"\$(SJ '.[] | select(.title|test(\"digest\")) | .options | length')\" = 2 ]"
+check "...a question needs two answers (at most three); an unknown sender becomes crew" "[ \"\$(SJ '[.[] | select(.title==\"Update at night?\")] | length')\" = 0 ] && [ \"\$(SJ '.[] | select(.title==\"Nudge at four instead?\") | .options | length')\" = 3 ] && [ \"\$(SJ '.[] | select(.title==\"Second note\") | .from')\" = crew ]"
+CR suggestions --json > "$T/sugg.json"
+check "suggestions --json follows the contract (questions first, with answers; the two switches)" "jq -e '(keys == [\"items\",\"settings\"]) and (.items | length > 0) and all(.items[]; keys == ([\"agent\",\"answers\",\"detail\",\"from\",\"id\",\"kind\",\"title\",\"to\"]) and (.answers|type) == \"array\") and .items[0].kind == \"question\" and .settings == {\"notesGoAhead\": false, \"improvementsGoAhead\": false}' '$T/sugg.json' >/dev/null"
+CR list --json --fresh > "$T/crew3.json"
+check "list counts each agent's waiting questions and suggestions, and all questions waiting" "jq -e '([.agents[] | select(.id==\"afternoon\") | .questions] == [2]) and ([.agents[] | select(.id==\"leads-acme\") | .suggestions] == [2]) and .waiting == 2' '$T/crew3.json' >/dev/null"
+check "say: one sentence for the voice, with the question" "CR say | grep -qE '^Afternoon task nudge is running, Pull and apply jarvis-kit updates from GitHub failed and two questions waiting: [A-Z].+[.?]$'"
+# skip keeps an idea away for 30 days
+sid=$(SJ '.[] | select(.title=="Add the carried-over tasks") | .id')
+check "skip: not now" "CR skip '$sid' | grep -q '30 days' && [ \"\$(SJ '.[] | select(.id==\"$sid\") | .status')\" = dismissed ]"
+CR council --wait >/dev/null 2>&1
+check "...the next council doesn't suggest it again" "[ \"\$(SJ '[.[] | select(.title==\"Add the carried-over tasks\")] | length')\" = 1 ]"
+jq --arg id "$sid" --arg d "$(date -u -d '-31 days' +%FT%TZ)" 'map(if .id == $id then .decided = $d | .created = $d else . end)' "$CD/suggestions.json" > "$T/s.tmp" && mv "$T/s.tmp" "$CD/suggestions.json"
+jq 'map(if .to == "eod" and .status == "pending" then .status = "applied" else . end)' "$CD/suggestions.json" > "$T/s.tmp" && mv "$T/s.tmp" "$CD/suggestions.json"
+CR council --wait >/dev/null 2>&1
+check "...after 30 days it may come back" "[ \"\$(SJ '[.[] | select(.title==\"Add the carried-over tasks\" and .status==\"pending\")] | length')\" = 1 ]"
+# apply: a background Jarvis job makes the change
+: > "$FX/jarvis-do.log"; nid=$(SJ '[.[] | select(.kind=="note" and .status=="pending")][0].id')
+out=$(CR apply "$nid"); rc=$?
+waitfor() { local i; for i in $(seq 40); do eval "$1" >/dev/null 2>&1 && return 0; sleep 0.15; done; return 1; }
+waitfor "[ \"\$(SJ '.[] | select(.id==\"$nid\") | .status')\" = applied ]"
+check "apply starts a background jarvis-do job (crew-apply) and says so in one line" "[ $rc = 0 ] && [ \"\$(echo \"\$out\" | wc -l)\" = 1 ] && grep -q '^Started: ' <<<\"\$out\" && grep -q '^crew-apply ' '$FX/jarvis-do.log' && [ \"\$(SJ '.[] | select(.id==\"$nid\") | .status')\" = applied ]"
+jid=$(SJ ".[] | select(.id==\"$nid\") | .job")
+check "...its brief: the note, the smallest edit, never send or run anything" "grep -q 'From the End-of-day wrap agent' '$HC/.local/share/jarvis/jobs/$jid/prompt.txt' && grep -q 'smallest edit' '$HC/.local/share/jarvis/jobs/$jid/prompt.txt' && grep -q 'do not send anything' '$HC/.local/share/jarvis/jobs/$jid/prompt.txt'"
+qid=$(SJ '[.[] | select(.kind=="question" and .status=="pending")][0].id')
+check "a question can't be approved without an answer" "! CR apply '$qid' 2>/dev/null && [ \"\$(SJ '.[] | select(.id==\"$qid\") | .status')\" = pending ]"
+CR answer "$qid" "At four" >/dev/null; waitfor "[ \"\$(SJ '.[] | select(.id==\"$qid\") | .status')\" = applied ]"
+qjid=$(SJ ".[] | select(.id==\"$qid\") | .job")
+check "...answering it records Sam's decision through a job" "[ \"\$(SJ '.[] | select(.id==\"$qid\") | .status')\" = applied ] && grep -q \"Sam's answer: \\\"At four\\\"\" '$HC/.local/share/jarvis/jobs/$qjid/prompt.txt'"
+check "settings: notes and improvements can go ahead without asking; questions never" "CR settings notes on >/dev/null && [ \"\$(CR suggestions --json | jq .settings.notesGoAhead)\" = true ] && ! CR settings questions on 2>/dev/null && [ \"\$(jq -r '.autoApprove | keys | join(\" \")' '$CD/settings.json')\" = note ]"
+jq 'map(if .status == "pending" then .status = "applied" else . end)' "$CD/suggestions.json" > "$T/s.tmp" && mv "$T/s.tmp" "$CD/suggestions.json"
+echo '[{"kind":"note","to":"night","from":"eod","title":"Read the wrap first","change":"add a line"},{"kind":"question","to":"night","title":"Work on weekends too?","change":"x","options":["Yes","No"]}]' > "$FX/council.json"
+: > "$FX/jarvis-do.log"; CR council --wait >/dev/null 2>&1
+check "...with notes going ahead, the council's note is applied at once; its question still waits" "[ \"\$(grep -c '^crew-apply ' '$FX/jarvis-do.log')\" = 1 ] && [ \"\$(SJ '.[] | select(.title==\"Read the wrap first\") | .status')\" = applied ] && [ \"\$(SJ '.[] | select(.title==\"Work on weekends too?\") | .status')\" = pending ]"
+# ask: a quick reply; the conversation is kept
+: > "$FX/claude.log"
+out=$(CR ask leads-acme "Skip shops in the north this week"); rc=$?
+check "ask: a quick reply through jarvis-claude with a small model, allowed to edit only its own brief" "[ $rc = 0 ] && [ \"\$out\" = 'I added that to my brief.' ] && grep -q 'claude-haiku-5-5' '$FX/claude.log' && grep -q 'Edit($HC/notes/leads-acme/BRIEF.md)' '$FX/claude.log' && ! grep -q 'acceptEdits' '$FX/claude.log' && grep -q \"Sam's rule: keep replies short\" '$FX/claude.log'"
+CR ask leads-acme "And thanks" >/dev/null
+check "...the conversation is kept and the next ask sees it" "[ \"\$(CR chat leads-acme --json | jq '.messages | length')\" = 4 ] && CR chat leads-acme --json | jq -e '.messages[0] == (.messages[0] | {who, text, at}) and .messages[0].who == \"you\" and .messages[1].who == \"agent\" and (.messages[0].at|type) == \"number\"' >/dev/null && tail -1 '$FX/claude.log' | grep -q 'Sam: Skip shops in the north this week'"
+check "...an agent without a brief may change nothing" "CR ask afternoon 'hello' >/dev/null && tail -1 '$FX/claude.log' | grep -q 'You have no brief file to change' && ! tail -1 '$FX/claude.log' | grep -q 'Edit('"
+: > "$FX/jarvis-do.log"; CR ask night "please skip the weekend recap" >/dev/null
+waitfor "grep -q '^crew-apply ' '$FX/jarvis-do.log'"
+check "...a message for another agent is handed over as a note and applied" "[ \"\$(SJ '[.[] | select(.title==\"Skip the weekend recap.\" and .to==\"eod\" and .from==\"night\")] | length')\" = 1 ] && grep -q '^crew-apply ' '$FX/jarvis-do.log'"
+check "ask about an agent that doesn't exist: exit 1 and a plain reason" "! CR ask nobody hi 2>'$T/ask.err' && grep -q \"There's no agent called nobody\" '$T/ask.err'"
+# talk, resume, open, run
+: > "$FX/term.log"; out=$(CR talk leads-acme); rc=$?
+check "talk opens a terminal with a new Claude session primed with the agent" "[ $rc = 0 ] && grep -q 'ghostty --gtk-single-instance=false --class=org.omarchy.crew.leads-acme' '$FX/term.log' && grep -q 'Leads (acme) agent --permission-mode auto I want to talk about my scheduled Jarvis agent' '$FX/term.log' && grep -q 'Its brief: $HC/notes/leads-acme/BRIEF.md' '$FX/term.log'"
+: > "$FX/term.log"; CR resume leads-acme >/dev/null
+check "resume opens the last run's own Claude session" "grep -q 'claude --resume 113ae169-9e77-455b-adfd-3d48e25a0c7f --permission-mode auto' '$FX/term.log'"
+check "resume without a saved session: exit 1 and a plain reason" "! CR resume eod 2>'$T/res.err' && grep -q \"There's no saved session\" '$T/res.err'"
+check "talk with no desktop: exit 1 and how to do it yourself" "! env HOME='$HC' FX='$FX' PATH='$FX/bin:$PATH' JARVIS_HEADLESS=1 '$CB/jarvis-crew' talk eod 2>'$T/talk.err' && grep -q 'No desktop here' '$T/talk.err'"
+: > "$FX/term.log"; CR open leads-acme >/dev/null
+check "open shows the full report" "waitfor \"grep -q 'xdg-open $LJ/result.md' '$FX/term.log'\""
+: > "$FX/systemctl.log"
+check "run starts the agent now, without waiting" "CR run leads-acme | grep -q '^Started Leads (acme)' && grep -q 'start --no-block jarvis-leads${AT}acme.service' '$FX/systemctl.log'"
+check "help documents crew.json" "CR --help | grep -q 'config/jarvis/crew.json'"
+check "core installs jarvis-crew and the council's units; the council stays off until switched on" "[ -x '$H1/.local/bin/jarvis-crew' ] && [ -f '$H1/.config/systemd/user/jarvis-crew-council.timer' ] && grep -q 'UNITS_OPTIONAL=.*jarvis-crew-council.timer' '$KIT/modules/core/module.conf' && ! grep -q 'UNITS_ENABLE=.*crew' '$KIT/modules/core/module.conf'"
+# Crew's own rules, one check each (what Crew's tests guaranteed), against jarvis-crew's functions
+mkdir -p "$T/crew-unit"
+cat > "$T/crew-unit/rules.py" <<'PY'
+import importlib.machinery, importlib.util, json, os, sys, tempfile, time
+from pathlib import Path
+spec = importlib.util.spec_from_loader("crew", importlib.machinery.SourceFileLoader("crew", sys.argv[1]))
+C = importlib.util.module_from_spec(spec); spec.loader.exec_module(C)
+def write(p, s):
+    Path(p).parent.mkdir(parents=True, exist_ok=True); Path(p).write_text(s)
+def job(root, i, o):
+    write(f"{root}/{i}/job.json", json.dumps(o))
+T = {}
+def test(f): T[f.__name__] = f; return f
+
+@test
+def parses_only_prefixed_timers():
+    t = C.parse_timers(json.dumps([
+        {"next": 1795179900000000, "last": 1795176313359941, "unit": "jarvis-night.timer", "activates": "jarvis-night.service"},
+        {"next": 1795179900000000, "last": 0, "unit": "fstrim.timer", "activates": "fstrim.service"},
+        {"next": None, "last": None, "unit": "jarvis-eod.timer", "activates": "jarvis-eod.service"}]))
+    assert len(t) == 2 and t[0]["service"] == "jarvis-night.service" and t[0]["next"] == 1795179900 and t[0]["last"] == 1795176313
+    assert t[1]["next"] == 0 and t[1]["last"] == 0
+@test
+def parses_systemctl_show():
+    u = C.parse_show("Id=a.service\nDescription=Jarvis A\nResult=success\n\nId=b.service\nDescription=Jarvis: B = two\nResult=exit-code\n")
+    assert len(u) == 2 and u["b.service"]["Description"] == "Jarvis: B = two" and u["b.service"]["Result"] == "exit-code"
+@test
+def maps_services_to_job_sources():
+    assert C.source_for("jarvis-leads\x40acme.service") == "leads-acme" and C.source_for("jarvis-night.service") == "night"
+@test
+def names_agents_from_descriptions():
+    assert C.display_name("Jarvis daily leads (acme)", "x") == "Leads (acme)"
+    assert C.display_name("Jarvis weekly autonomy report", "x") == "Weekly autonomy report"
+    assert C.display_name("Jarvis night shift (works through jtask --for claude)", "x") == "Night shift"
+    assert C.display_name("Jarvis: refresh today's calendar", "x") == "Refresh today's calendar"
+    assert C.display_name("", "jarvis-eod.service") == "Eod"
+@test
+def picks_the_latest_job_per_source():
+    d = tempfile.mkdtemp()
+    job(d, "1", {"source": "leads-acme", "status": "done", "started": "2026-11-19T11:30:00Z", "spoken": "old"})
+    job(d, "2", {"source": "leads-acme", "status": "done", "started": "2026-11-20T11:30:00Z", "spoken": "new"})
+    write(f"{d}/2/result.md", "# report")
+    job(d, "3", {"source": "voice", "status": "running", "started": "2026-11-20T12:00:00Z"})
+    j = C.latest_jobs(d, d + "/none")
+    assert len(j) == 2 and j["leads-acme"]["spoken"] == "new" and j["leads-acme"]["result"].endswith("/2/result.md")
+@test
+def keeps_only_the_latest_runs_output():
+    lines = "\n".join(json.dumps(o) for o in [
+        {"USER_UNIT": "x.service", "MESSAGE": "Starting X...", "__REALTIME_TIMESTAMP": "1000000"},
+        {"_SYSTEMD_USER_UNIT": "x.service", "MESSAGE": "first run", "__REALTIME_TIMESTAMP": "1100000"},
+        {"USER_UNIT": "x.service", "MESSAGE": "Starting X...", "__REALTIME_TIMESTAMP": "5000000"},
+        {"_SYSTEMD_USER_UNIT": "x.service", "MESSAGE": "did a thing", "__REALTIME_TIMESTAMP": "5100000"},
+        {"USER_UNIT": "x.service", "MESSAGE": "Finished X.", "__REALTIME_TIMESTAMP": "5200000"}])
+    j = C.parse_journal(lines, "x.service")
+    assert j["last"] == 5 and j["output"] == ["did a thing"]
+def J(**k):
+    base = {"id": "1", "source": "s", "status": "done", "spoken": "", "task": "", "started": 0, "finished": 0, "dir": "/j/1",
+            "cwd": "/j/1", "session": "", "result": ""}
+    base.update(k); return base
+@test
+def prefers_the_jobs_spoken_summary():
+    a = C.merge({"next": 2000, "last": 1000}, {"Result": "success", "ActiveState": "inactive"},
+                J(spoken="Sent five pitches.", started=1001), {"last": 0, "output": ["noise"]})
+    assert a["summary"] == "Sent five pitches." and a["state"] == "ok"
+@test
+def ignores_a_job_from_an_earlier_run():
+    a = C.merge({"next": 0, "last": 36000}, {"Result": "success"}, J(spoken="yesterday's news", started=1),
+                {"last": 0, "output": ["line one", "line two", "line three"]})
+    assert a["summary"] == "line two line three" and a["jobId"] == ""
+@test
+def reports_running_failed_idle_and_off():
+    t = {"next": 0, "last": 1}
+    assert C.merge(t, {"ActiveState": "activating", "Result": "success"}, None, {"last": 0, "output": []})["state"] == "running"
+    assert C.merge(t, {"ActiveState": "failed", "Result": "exit-code"}, None, {"last": 0, "output": []})["state"] == "failed"
+    assert C.merge({"next": 5, "last": 0}, {"Result": "success"}, None, {"last": 0, "output": []})["state"] == "idle"
+    assert C.merge({"next": 0, "last": 0, "enabled": False}, {"Result": "success"}, None, {"last": 0, "output": []})["state"] == "off"
+    assert C.merge(t, {"Result": "success"}, J(status="running", started=2), {"last": 0, "output": []})["state"] == "running"
+    assert C.merge(t, {"Result": "success"}, J(status="failed", started=2), {"last": 0, "output": []})["state"] == "failed"
+@test
+def reads_report_files_and_spoken_summaries():
+    d = tempfile.mkdtemp()
+    write(f"{d}/2026-11-18-eod.md", "# Wrap\n\nOld day."); os.utime(f"{d}/2026-11-18-eod.md", (1, 1))
+    write(f"{d}/2026-11-19-eod.md", "# Wrap\n\n_Local only._\n\n- **Shipped** the [panel](http://x) fix\n| a | b |\n")
+    r = C.latest_report(f"{d}/*-eod.md")
+    assert r["path"].endswith("2026-11-19-eod.md") and r["summary"] == "Shipped the panel fix"
+    write(f"{d}/2026-11-19-eod.spoken.txt", "Day wrapped.\n")
+    assert C.latest_report(f"{d}/*-eod.md")["summary"] == "Day wrapped."
+@test
+def uses_a_report_only_from_the_latest_run():
+    t = {"next": 0, "last": 36000}
+    stale = {"path": "/x/old.md", "summary": "stale", "detail": "", "modified": 1, "spoken": False}
+    assert C.merge(t, {"Result": "success"}, None, {"last": 0, "output": []}, stale)["summary"] == ""
+    fresh = dict(stale, path="/x/new.md", summary="fresh", modified=36060)
+    a = C.merge(t, {"Result": "success"}, None, {"last": 0, "output": []}, fresh)
+    assert a["summary"] == "fresh" and a["report"] == "/x/new.md"
+@test
+def reads_the_briefs_folder_from_kit_env():
+    h = tempfile.mkdtemp(); write(f"{h}/.config/jarvis/kit.env", 'JARVIS_BRIEFS_DIR="$HOME/notes"\nJARVIS_USER_NAME="Sam"\n')
+    C.HOME = Path(h); env = C.kit_env()
+    assert env["JARVIS_BRIEFS_DIR"] == f"{h}/notes" and env["JARVIS_USER_NAME"] == "Sam"
+    C.BRIEFS = Path(env["JARVIS_BRIEFS_DIR"]); assert C.report_globs()["eod"] == f"{h}/notes/*-eod.md"
+@test
+def reads_systemd_command_and_schedule():
+    assert C.exec_command("{ path=/bin/x ; argv[]=/bin/x pr --n 5 ; ignore_errors=no ; pid=0 }") == "/bin/x pr --n 5"
+    assert C.calendar_schedule("{ OnCalendar=Mon..Fri *-*-* 11:30:00 ; next_elapse=Mon 2026-11-23 }") == "Mon..Fri *-*-* 11:30:00"
+    assert C.calendar_schedule("{ OnCalendar=a ; x=1 } { OnCalendar=b ; x=2 }") == "a, b"
+    d = tempfile.mkdtemp(); write(f"{d}/x.timer", "[Timer]\nOnCalendar=Mon..Fri 18:00\nOnUnitActiveSec=30min\n")
+    assert C.written_schedule(f"{d}/x.timer") == "Mon..Fri 18:00, every 30min"
+@test
+def finds_the_session_of_the_last_run():
+    jobs, projects = tempfile.mkdtemp(), tempfile.mkdtemp()
+    job(jobs, "7", {"source": "night", "status": "done", "started": "2026-11-20T02:00:00Z", "cwd": f"{jobs}/7"})
+    folder = C.claude_project_folder(projects, f"{jobs}/7")
+    assert "/" not in str(folder)[len(projects) + 1:]
+    write(f"{folder}/113ae169-9e77-455b-adfd-3d48e25a0c7f.jsonl", "{}")
+    f = C.latest_jobs(jobs, projects)
+    assert f["night"]["session"] == "113ae169-9e77-455b-adfd-3d48e25a0c7f" and f["night"]["dir"] == f"{jobs}/7"
+    job(jobs, "8", {"source": "eod", "status": "done", "started": "2026-11-20T02:00:00Z", "session": "0ae0f000-1111-2222-3333-444455556666"})
+    assert C.latest_jobs(jobs, projects)["eod"]["session"] == "0ae0f000-1111-2222-3333-444455556666"   # what jarvis-do recorded
+@test
+def talk_prompt_carries_what_the_agent_is():
+    p = C.talk_prompt({"name": "Leads (acme)", "timer": "jarvis-leads\x40acme.timer", "schedule": "Mon..Fri 11:30",
+                       "unit": "jarvis-leads\x40acme", "command": "/opt/x/.local/bin/jarvis-leads acme", "report": "/j/1/result.md",
+                       "jobDir": "/j/1", "summary": "No shops found.", "state": "ok", "brief": "/b/BRIEF.md"})
+    for s in ('"Leads (acme)"', "Mon..Fri 11:30", "/opt/x/.local/bin/jarvis-leads acme", "/j/1/result.md", "prompt.txt",
+              "/b/BRIEF.md", "Don't change anything until I ask"):
+        assert s in p, s
+AG = ["leads-acme", "leads-north", "eod"]
+NOW = C.from_iso("2026-11-21T12:00:00Z")
+@test
+def accepts_only_well_formed_suggestions():
+    inc = [{"kind": "improve", "to": "eod", "from": "crew", "title": "Add the lead results", "why": "w", "change": "edit jarvis-eod"},
+           {"kind": "note", "to": "leads-acme", "from": "leads-north", "title": "Use bulk match", "change": "add to brief"},
+           {"kind": "note", "to": "leads-acme", "from": "nobody", "title": "Second note", "change": "x"},
+           {"kind": "note", "to": "leads-acme", "from": "crew", "title": "Third for acme", "change": "x"},
+           {"kind": "question", "to": "leads-acme", "title": "Go?", "change": "x", "options": ["Yes"]},
+           {"kind": "delete-everything", "to": "eod", "title": "t", "change": "c"},
+           {"kind": "improve", "to": "unknown-agent", "title": "t", "change": "c"},
+           {"kind": "improve", "to": "eod", "title": "", "change": "c"}]
+    out = C.accept(inc, [], AG, NOW)
+    assert len(out) == 3 and out[0]["status"] == "pending" and out[2]["from"] == "crew" and out[0]["id"]
+@test
+def at_most_twelve():
+    inc = [{"kind": "improve", "to": f"a{i}", "title": f"t{i}", "change": "c"} for i in range(20)]
+    assert len(C.accept(inc, [], [f"a{i}" for i in range(20)], NOW)) == 12
+    assert len(C.accept(inc[:3], [{"to": "a0", "status": "pending", "kind": "note", "title": "x"}] * 2, ["a0", "a1", "a2"], NOW)) == 2
+@test
+def sends_spends_or_deletes_is_a_question():
+    out = C.accept([{"kind": "improve", "to": "eod", "title": "Email the wrap to the team", "change": "send it to sam@example.com every day"},
+                    {"kind": "note", "to": "eod", "title": "Delete old drafts", "change": "remove them"}], [], AG, NOW)
+    assert [o["kind"] for o in out] == ["question", "question"] and all(len(o["options"]) == 2 for o in out)
+@test
+def does_not_repeat_what_was_already_suggested():
+    ex = [{"kind": "improve", "to": "eod", "title": "Add the lead results", "status": "dismissed", "created": "2026-11-20T12:00:00Z"},
+          {"kind": "improve", "to": "eod", "title": "Old idea", "status": "dismissed", "created": "2026-09-01T12:00:00Z"},
+          {"kind": "improve", "to": "eod", "title": "Skipped late", "status": "dismissed", "created": "2026-09-01T12:00:00Z", "decided": "2026-11-15T12:00:00Z"}]
+    inc = [{"kind": "improve", "to": "eod", "title": "add the lead  results", "change": "c"},
+           {"kind": "improve", "to": "eod", "title": "Old idea", "change": "c"},
+           {"kind": "improve", "to": "eod", "title": "Skipped late", "change": "c"}]
+    out = C.accept(inc, ex, ["eod"], NOW)
+    assert [o["title"] for o in out] == ["Old idea"]
+@test
+def questions_need_two_options_and_never_go_ahead():
+    out = C.accept([{"kind": "question", "to": "a", "title": "Go ahead?", "change": "c", "options": ["Yes", "Hold", "Ask later", "Extra"]}], [], ["a"], NOW)
+    assert len(out) == 1 and len(out[0]["options"]) == 3
+    s = C.Store(tempfile.mkdtemp())
+    assert not s.set_go_ahead("question", True) and not s.go_ahead("question")
+    assert s.set_go_ahead("note", True) and s.go_ahead("note") and not s.go_ahead("improve")
+@test
+def store_updates_fields():
+    s = C.Store(tempfile.mkdtemp())
+    s.update(lambda items: items.append({"id": "x", "status": "pending"}))
+    assert s.set_fields("x", status="applying", job="1121-1")
+    assert s.find("x")["status"] == "applying" and s.find("x")["job"] == "1121-1" and s.find("missing") is None
+@test
+def prompts_carry_the_agents_and_the_decision():
+    C.ME = "Sam"
+    agents = [{"id": "leads-acme", "name": "Leads (acme)", "command": "/x/jarvis-leads acme"}]
+    council = C.council_prompt(agents, [{"status": "dismissed", "kind": "improve", "to": "leads-acme", "title": "Stop looking"}])
+    for s in ("id: leads-acme", "/x/jarvis-leads acme", "[dismissed, improve] to leads-acme: Stop looking", "suggestions.json",
+              "Sam's scheduled Jarvis agents", "at most 12 items and at most 2 per agent"):
+        assert s in council, s
+    ap = C.apply_prompt({"kind": "question", "title": "Go?", "change": "Yes sends on the next run", "answer": "Send it"}, agents[0], "Crew council")
+    assert "Sam's answer: \"Send it\"" in ap and "Do not run the agent, do not send anything" in ap
+@test
+def next_run_on_a_mac_from_the_calendar():
+    sys.path.insert(0, sys.argv[2]); import launchd as L
+    t0 = int(time.mktime((2026, 11, 27, 17, 0, 0, 0, 0, -1)))   # a Friday, 17:00
+    assert L.next_fire(L.calendar("Mon..Fri 18:00"), t0) == int(time.mktime((2026, 11, 27, 18, 0, 0, 0, 0, -1)))
+    t1 = int(time.mktime((2026, 11, 27, 18, 30, 0, 0, 0, -1)))   # after it: Monday
+    assert L.next_fire(L.calendar("Mon..Fri 18:00"), t1) == int(time.mktime((2026, 11, 30, 18, 0, 0, 0, 0, -1)))
+    assert L.next_fire(L.calendar("*:0/5"), t0) == t0 + 300
+    assert L.next_fire(L.calendar("Mon..Fri 07..19:05"), t0) == int(time.mktime((2026, 11, 27, 17, 5, 0, 0, 0, -1)))
+    assert L.next_fire(L.calendar("*-*-01 03:00"), t0) == int(time.mktime((2026, 12, 1, 3, 0, 0, 0, 0, -1)))
+
+for name, f in T.items():
+    try:
+        f(); print("ok", name)
+    except Exception as e:
+        print("FAILED", name, repr(e))
+PY
+HOME="$T/crew-unit" PYTHONDONTWRITEBYTECODE=1 python3 -B "$T/crew-unit/rules.py" "$KIT/modules/core/home/.local/bin/jarvis-crew" "$KIT/modules/mac/home/.local/share/jarvis/mac" > "$T/crew-unit/out.txt" 2>&1
+for n in parses_only_prefixed_timers parses_systemctl_show maps_services_to_job_sources names_agents_from_descriptions \
+         picks_the_latest_job_per_source keeps_only_the_latest_runs_output prefers_the_jobs_spoken_summary ignores_a_job_from_an_earlier_run \
+         reports_running_failed_idle_and_off reads_report_files_and_spoken_summaries uses_a_report_only_from_the_latest_run \
+         reads_the_briefs_folder_from_kit_env reads_systemd_command_and_schedule finds_the_session_of_the_last_run \
+         talk_prompt_carries_what_the_agent_is accepts_only_well_formed_suggestions at_most_twelve sends_spends_or_deletes_is_a_question \
+         does_not_repeat_what_was_already_suggested questions_need_two_options_and_never_go_ahead store_updates_fields \
+         prompts_carry_the_agents_and_the_decision next_run_on_a_mac_from_the_calendar; do
+  check "crew rule: ${n//_/ }" "grep -qx 'ok $n' '$T/crew-unit/out.txt'" || grep "FAILED $n" "$T/crew-unit/out.txt" | sed 's/^/      /'
+done
+
 echo "== 3. uninstall from that HOME restores it"
 mkdir -p "$T/home-pre/.config/jarvis"; H2=$T/home-pre; echo "my own persona" > "$H2/.config/jarvis/persona.md"
 mkdir -p "$H2/.config/hypr"; printf 'require("hypr.bindings")\n' > "$H2/.config/hypr/hyprland.lua"; cp "$H2/.config/hypr/hyprland.lua" "$T/hyprland.orig"
