@@ -4,7 +4,7 @@
 HI=$T/home-import; mkdir -p "$HI"
 M env HOME="$HI" "$KIT/install.sh" --yes --no-setup-voice --name Sam > "$T/install-import.log" 2>&1
 MI() { env HOME="$HI" JARVIS_OS_OVERRIDE=Darwin PATH="$FAKE:$PATH" JARVIS_HS="$FAKE/hs" FAKE_STATE="$FAKE_STATE" "$@"; }
-E=$T/exp/demo-export; mkdir -p "$E"/{bin,systemd,config,briefs/demo,claude/agents,claude/skills/demo,claude/memory,plugins/panel,apps/demoapp}
+E=$T/exp/demo-export; mkdir -p "$E"/{bin,systemd,config,briefs/demo,claude/agents,claude/skills/demo,claude/memory,plugins/panel,apps/demoapp,apps/crew/src}
 OLD=/home/olduser
 printf '# Jarvis -> Mac: export\nFor the Claude Code session on the Mac.\n' > "$E/README-FOR-MAC.md"
 printf '#!/usr/bin/env bash\n# my own agent\ncd %s/Work/site && echo "brief: %s/Work/briefs/demo/BRIEF.md"\n' "$OLD" "$OLD" > "$E/bin/jarvis-demo-agent"
@@ -28,6 +28,9 @@ printf -- '---\nname: demo\n---\nA demo subagent.\n' > "$E/claude/agents/demo.md
 printf -- '---\nname: demo\n---\nA demo skill.\n' > "$E/claude/skills/demo/SKILL.md"
 printf '# Memory\n- demo note\n' > "$E/claude/memory/MEMORY.md"
 echo '{}' > "$E/plugins/panel/manifest.json"; echo '# Demo app' > "$E/apps/demoapp/README.md"
+printf '%s\n' 'Item {' '    readonly property var blockDefs: [' \
+  '        { key: "sales",   title: qsTr("SALES"),    side: 0, ids: ["outbound", "outbound-acme"] },' \
+  '        { key: "day",     title: qsTr("YOUR DAY"), side: 1, ids: ["eod", "night"] }' '    ]' '}' > "$E/apps/crew/src/CrewMap.qml"
 tar -czf "$T/exp/demo-export.tar.gz" -C "$T/exp" demo-export
 cp "$HI/.config/jarvis/focus-distractions" "$T/focus.mac"; grep '^JARVIS_MODULES=' "$HI/.config/jarvis/kit.env" > "$T/modules.mac"
 
@@ -53,10 +56,11 @@ check "names.md: the Omarchy tool names become the words you say on a Mac" "grep
 check "agents start fresh conversations on the Mac; their old session ids are kept" "jq -e '.site.omarchy_session == \"abc-123\" and (.site | has(\"session\") | not) and .site.repo == \"$HI/Work/site\"' '$CJ/agents.json'"
 check "briefs, Claude Code agents, skills and memory land where they are used" "grep -q '$HI/Work/briefs/demo/' '$HI/Work/briefs/demo/BRIEF.md' && [ -f '$HI/.claude/agents/demo.md' ] && [ -f '$HI/.claude/skills/demo/SKILL.md' ] && [ -f \"$HI/.claude/projects/\$(printf '%s' '$HI/Work' | sed 's/[^A-Za-z0-9-]/-/g')/memory/MEMORY.md\" ]"
 check "an app's source goes to your work folder; the Omarchy panel stays out" "[ -f '$HI/Work/demoapp/README.md' ] && grep -q 'plugins/' '$T/import.txt' && [ ! -e '$HI/.config/quickshell' ]"
+check "Crew's blocks become your crew.json, for you only, and the report says Crew is in Jarvis Chat now" "jq -e '.groups == [{\"key\":\"sales\",\"title\":\"Sales\",\"side\":0,\"ids\":[\"outbound\",\"outbound-acme\"]},{\"key\":\"day\",\"title\":\"Your day\",\"side\":1,\"ids\":[\"eod\",\"night\"]}]' '$CJ/crew.json' && [ \"\$(stat -c %a '$CJ/crew.json')\" = 600 ] && grep -q 'Crew is part of Jarvis Chat now' '$T/import.txt' && [ -f '$HI/Work/crew/src/CrewMap.qml' ]"
 check "the report says what is still to do (the token, secrets) and is kept, for you only" "grep -q '<SET ON MAC>' '$T/import.txt' && grep -q 'secrets.env' '$T/import.txt' && f=\$(ls '$HI'/.local/share/jarvis/imported/*/IMPORT-REPORT.md | head -1) && [ \"\$(stat -c %a \"\$f\")\" = 600 ] && [ \"\$(stat -c %a \"\$(dirname \"\$f\")\")\" = 700 ]"
 cp "$HI/.local/bin/jarvis-demo-agent" "$T/demo-agent.1"
 MI "$HI/.local/bin/jarvis-import" "$T/exp/demo-export.tar.gz" > "$T/import2.txt" 2>&1
-check "running it again changes nothing more" "cmp -s '$HI/.local/bin/jarvis-demo-agent' '$T/demo-agent.1' && grep -q 'persona.md: already the same' '$T/import2.txt' && [ \"\$(ls '$CJ'/persona.md.before-import-* | wc -l)\" = 1 ]"
+check "running it again changes nothing more" "cmp -s '$HI/.local/bin/jarvis-demo-agent' '$T/demo-agent.1' && grep -q 'persona.md: already the same' '$T/import2.txt' && [ \"\$(ls '$CJ'/persona.md.before-import-* | wc -l)\" = 1 ] && grep -q 'crew.json is already there, so it was kept' '$T/import2.txt'"
 python3 - "$T/exp/evil.tar.gz" <<'PY'
 import io, sys, tarfile
 with tarfile.open(sys.argv[1], "w:gz") as t:

@@ -180,6 +180,8 @@ shared kit. What it does:
 - **The kit's own scripts are never replaced** (the Mac has its own versions). Your copy of one that differs from the
   kit's is kept aside for you to look at.
 - `/home/<you>/` in your files becomes your Mac home folder; links in the export are left out; nothing from it is run.
+- **Crew**, if you built it (the app that showed your agents at a glance): its blocks (which agent sits in which
+  group) become `~/.config/jarvis/crew.json`, yours only.
 
 The report it prints (also saved under `~/.local/share/jarvis/imported/`) ends with what is still to do: tokens
 marked `<SET ON MAC>`, `secrets.env`, signing in to `gh`, `vercel` or `gcloud` again, and the porting guide for the
