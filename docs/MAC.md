@@ -94,7 +94,9 @@ line about you, installs, downloads the voice and the speech model, offers to bu
 doctor. The Jarvis window opens at the end.
 `./install-mac.sh --check` only lists what is missing; `./install.sh --dry-run` shows everything the installer would do.
 
-**You should see:** "Done." and a short "Next" list. Your own shell, bash and tools are left as they are.
+**You should see:** "Done." and a short "Next" list. Your own shell, bash and tools are left as they are; the
+installer only adds one marked line to `~/.zprofile` so Terminal finds Jarvis's commands (`jarvis`, `jarvis-mac`,
+`jarvis doctor`, `systemctl`). Open a new Terminal window to use them.
 
 **You will also see:** macOS saying "Background Items Added" a few times, with names like `jarvis-night`,
 `brief-watch` or Hammerspoon. That is Jarvis's schedule: the morning brief, the nudges, the night run. Leave them on.

@@ -356,6 +356,11 @@ uninstall)
     if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove the Jarvis line from $h"
     else sed -i '/require, "jarvis")/d' "$h"; sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$h"; ok "removed Jarvis from $h"; fi
   done
+  for h in $(mf pathline); do   # Mac: the PATH line in ~/.zprofile (or ~/.bash_profile); the rest of the file stays
+    [ -f "$h" ] || continue
+    if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove Jarvis's PATH line from $h"
+    else sed -i '/# added by jarvis-kit$/d' "$h"; ok "removed Jarvis's PATH line from $h"; fi
+  done
   for h in $(mf claudehooks); do   # Mac: Jarvis's hooks in ~/.claude/settings.json (everything else in it stays)
     if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove Jarvis's hooks from $h"
     elif [ -f "$HOME/.local/share/jarvis/mac/claude-hooks.py" ]; then python3 "$HOME/.local/share/jarvis/mac/claude-hooks.py" remove && ok "removed Jarvis's hooks from $h"; fi

@@ -462,6 +462,17 @@ if [ "$MAC" = 1 ]; then
     mkdir -p "$HOME/.hammerspoon"; [ -f "$HS" ] && backup_file "$HS"
     printf '\n%s\n' "$HS_INCLUDE" >> "$HS"; manifest_add hsinclude "$HS"; ok "loaded from ~/.hammerspoon/init.lua (backed up first)"
   fi
+  # Your own Terminal finds Jarvis's commands (jarvis, jarvis-mac, jarvis doctor, and Claude Code, which also lives in
+  # ~/.local/bin) and the Mac's stand-in for systemctl that the guides use: one marked line in the login file of zsh
+  # (the Mac's shell), and of bash when that is your shell. Added once; uninstall takes it out again.
+  PATH_LINE='export PATH="$HOME/.local/bin:$HOME/.local/share/jarvis/mac/shims:$PATH"   # added by jarvis-kit'
+  for rc in "$HOME/.zprofile" $([ "${SHELL##*/}" = bash ] && echo "$HOME/.bash_profile"); do
+    grep -qF '# added by jarvis-kit' "$rc" 2>/dev/null && continue
+    if [ "$DRY" = 1 ]; then say_ "  [dry-run] add Jarvis's folders to PATH in $rc"; continue; fi
+    printf '\n%s\n' "$PATH_LINE" >> "$rc"; manifest_add pathline "$rc"
+    ok "Terminal finds Jarvis's commands (one line in ${rc/#$HOME/\~}): open a new Terminal window to use them"
+  done
+  [ "${SHELL##*/}" = fish ] && warn "your shell is fish: run  fish_add_path ~/.local/bin ~/.local/share/jarvis/mac/shims  so Terminal finds Jarvis's commands"
   # The Jarvis keys (Hammerspoon) and the background jobs (launchd) don't start with a terminal's PATH. Remember this
   # terminal's folders, so claude, node or gh installed outside Homebrew (nvm, /usr/local/bin ...) are found there too.
   # env.sh reads the file. Only from a terminal: an update started by launchd has nothing worth remembering.
