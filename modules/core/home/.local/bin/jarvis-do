@@ -12,8 +12,10 @@
 #   jarvis-do --only-edit FILE  may edit exactly that file (repeatable) and nothing else; runs no code either
 #   jarvis-do --read-only ...   only looks: reads files, a few commands that can only read (ls, cat, head, tail, wc,
 #                               grep, jq, jarvis-agents log), sends nothing, and writes one file: <job>/answer.json
-#   In these narrow modes --tools adds no commands. A job never changes its own record (job.json): retry runs what
-#   jarvis-do started with, kept where the job can't write (~/.local/share/jarvis/job-starts/<id>.json).
+#   In these narrow modes --tools adds no commands, no MCP tool is allowed (all are refused), and the person's own
+#   Claude settings (~/.claude/settings.json and a project's) are not loaded, so their allow rules can't widen it.
+#   A job never changes its own record (job.json): retry runs what jarvis-do started with, kept where the job can't
+#   write (~/.local/share/jarvis/job-starts/<id>.json).
 #
 # Limits: edits only inside --cwd / --add-dir folders; code goes on a new branch
 # jarvis/<id>, committed, never pushed/merged/deployed; email & calendar read-only;
@@ -82,7 +84,7 @@ while [[ $# -gt 0 ]]; do case "$1" in
   --only-edit) case "$2" in /*) ;; *) echo "jarvis-do: --only-edit needs an absolute path" >&2; exit 2;; esac
                ONLY+=("$2"); OPTS+=("$1" "$2"); shift 2;;
   *) break;; esac; done
-TASK="$*"; [[ -z "$TASK" ]] && { sed -n '2,22p' "$0"; exit 1; }
+TASK="$*"; [[ -z "$TASK" ]] && { sed -n '2,24p' "$0"; exit 1; }
 [[ $READONLY = 1 ]] && { APPROVE_RULE=""; NOSEND=1; }   # it asks for nothing and sends nothing: it only looks
 NARROW=0; [[ $READONLY = 1 || $NOSEND = 1 || ${#ONLY[@]} -gt 0 ]] && NARROW=1
 ID=$(date +%m%d-%H%M%S)-$RANDOM; J="$JOBS/$ID"; mkdir -p "$J"
@@ -144,7 +146,7 @@ TOOLS=(Read Glob Grep Edit Write WebSearch WebFetch ToolSearch TodoWrite
   mcp__claude_ai_Google_Calendar__create_event mcp__claude_ai_Google_Calendar__update_event
   mcp__claude_ai_Google_Calendar__list_events mcp__claude_ai_Google_Calendar__search_events mcp__claude_ai_Google_Calendar__get_event
   "${MACTOOLS[@]}" "${EXTRA[@]}")
-MODE=acceptEdits; NOTOOLS=()
+MODE=acceptEdits; NOTOOLS=(); SRC=()
 # Bash rules that are safe whatever flags follow (Claude Code matches a prefix rule with no look at the flags): none of
 # these can run another program or write a file. rg (--pre), find (-exec, -delete, -fprint), git (--output, external
 # diff), file (-C), journalctl (--cursor-file) and the like are not on it; jarvis-agents log reads an agent's journal.
@@ -166,9 +168,15 @@ if [[ $NARROW = 1 ]]; then
     "Bash(jarvis-mac "*|"Bash(mdfind:*)") KEEP+=("$t");;   # on a Mac: the verbs that only look
     "Bash(jarvis-approve:*)") [[ $READONLY = 1 ]] || KEEP+=("$t");;   # asks the person; a read-only job asks nothing
     Bash\(*) ;;   # no other command: --tools adds none to a narrow job
+    mcp__*) ;;   # no connector tool at all (mail, calendar, outreach...): every one is refused below
     *) KEEP+=("$t");; esac; done
   TOOLS=("${KEEP[@]}" "${SAFE_BASH[@]}")
-  NOTOOLS+=("${RUNNERS[@]}")
+  NOTOOLS+=("${RUNNERS[@]}" "mcp__*")   # "mcp__*": every MCP tool, whichever server (Claude Code's own spelling)
+  # Only these rules count, never the person's own: Claude Code adds the allow rules in their ~/.claude/settings.json
+  # (and a project's .claude/settings*.json) to --allowedTools, so a bare Edit, an extra Bash rule or an outreach
+  # tool they allowed for themselves would reach this job too. --setting-sources "" loads none of those files (only
+  # the command line and any company-managed policy); signing in still works, as the login is kept apart from them.
+  SRC=(--setting-sources "")
 fi
 if [[ $NARROW = 1 ]]; then
   # No bare Edit or Write, and no acceptEdits (it would accept any edit in the working folders, and a file it planted
@@ -224,7 +232,7 @@ DENY=(); [ ${#DENYT[@]} -gt 0 ] && DENY=(--disallowedTools "${DENYT[@]}")
   fi
   cd "$WORKDIR"
   if [[ $ok = 1 ]]; then
-    ~/.local/bin/jarvis-claude "do:${SOURCE:-voice}" -p "$(cat "$J/prompt.txt")" --model claude-opus-5-5 --permission-mode "$MODE" "${DIRS[@]}" \
+    ~/.local/bin/jarvis-claude "do:${SOURCE:-voice}" -p "$(cat "$J/prompt.txt")" --model claude-opus-5-5 --permission-mode "$MODE" "${SRC[@]}" "${DIRS[@]}" \
       "${SESS[@]}" --allowedTools "${TOOLS[@]}" "${DENY[@]}" < /dev/null 8>&- > "$J/raw.txt" 2>>"$J/log.txt"
     rc=$?
   else rc=1; fi

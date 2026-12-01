@@ -39,8 +39,9 @@ Groups and the look: ~/.config/jarvis/agents-view.json (both keys optional)
   {"theme": "plain",
    "groups": [{"key": "sales", "title": "Sales", "side": 0, "ids": ["leads", "follow-ups"]},
               {"key": "home",  "title": "Home",  "side": 1, "ids": ["eod", "night"]}]}
-theme is "plain" (the default) or "hud". side 0 is left of the core, 1 is right. Without groups the kit's own agents
-are grouped as Your day, Reports and System. An agent no group names goes under Other.
+theme is "plain" (the default) or "hud"; settings theme also writes "themeChosen" (when you chose it), so the kit
+never takes your choice back. side 0 is left of the core, 1 is right. Without groups the kit's own agents are
+grouped as Your day, Reports and System. An agent no group names goes under Other.
 
 The review: up to 12 short suggestions, at most 2 per agent. Improve (a change to one agent), Note (something one
 agent passes to another) or a question that asks you. Anything that could send, post, message, spend, delete, or
@@ -48,7 +49,9 @@ that names an address, a phone number or a web address, is always a question. Th
 --read-only job: it runs no code and writes only its answer file). A change you approve is made by a background
 Jarvis job (--no-send --only-edit) that runs no code, can't send anything and may edit only that agent's brief, and
 its script only for an improvement you approved yourself when nothing else runs that script (never a kit script
-several agents share). Questions always wait for you. It runs on weekdays at 12:15 once you switch it on:
+several agents share). If that job adds lines that could send, spend or delete and you didn't say yes to that, they
+are taken out again and the change becomes a Yes / No question. Questions always wait for you. It runs on weekdays
+at 12:15 once you switch it on:
   systemctl --user enable --now jarvis-agents-review.timer
 
 A quick chat never starts anything on its own. On its own a reply may change only that agent's brief. A job it
@@ -68,6 +71,7 @@ if __name__ == "__main__" and not sys.flags.isolated and sys.executable:
     import posix
     posix.execv(sys.executable, [sys.executable, "-I"] + (["-B"] if sys.flags.dont_write_bytecode else []) + sys.argv)
 import datetime as dt
+import difflib
 import fcntl
 import glob
 import json
@@ -87,6 +91,7 @@ CONFIG = HOME / ".config/jarvis/agents-view.json"
 OLD_DATA = HOME / ".local/share/jarvis/crew"
 OLD_CONFIG = HOME / ".config/jarvis/crew.json"
 MOVED = HOME / ".local/share/jarvis/.agents-view-moved"   # the one-time move is done
+PLAIN_MARK = HOME / ".local/share/jarvis/.agents-view-plain"   # the one-time step back to Plain is done
 JOBS = HOME / ".local/share/jarvis/jobs"
 STARTS = HOME / ".local/share/jarvis/job-starts"   # what jarvis-do started each job with, where the job can't write
 UNITS = HOME / ".config/systemd/user"
@@ -103,8 +108,9 @@ SHOW_FAILED_HOURS = 48
 APPLY_STALE = 30 * 60
 ASK_SECONDS = 240   # Jarvis Chat waits 5 minutes for a reply
 ASK_DIR = DATA / "chat-run"   # where a quick reply's Claude runs
-# what a quick reply may never use, whatever the person's own settings allow: it reads, and edits only its brief
-ASK_DENIED = ["Bash", "Write", "NotebookEdit", "WebFetch", "Agent", "Task",
+# what a quick reply may never use, whatever the person's own settings allow: it reads, and edits only its brief.
+# "mcp__*" is every MCP tool, whichever server (mail, calendar, outreach...): a quick reply needs none.
+ASK_DENIED = ["Bash", "Write", "NotebookEdit", "WebFetch", "Agent", "Task", "mcp__*",
               "mcp__claude_ai_Gmail__send_message", "mcp__claude_ai_Gmail__reply", "mcp__claude_ai_Gmail__create_draft",
               "mcp__claude_ai_Gmail__update_draft", "mcp__claude_ai_Google_Calendar__create_event",
               "mcp__claude_ai_Google_Calendar__update_event"]
@@ -151,7 +157,9 @@ RISKY_WORDS = [
     r"touch(es|ed|ing)?\s+base", r"loop(s|ed|ing)?\s+in", r"in\s+the\s+loop", r"nudg(e|es|ed|ing)\s+" + _WHO,
     r"chas(e|es|ed|ing)\s+" + _WHO, r"remind(s|ed|ing)?\s+" + _WHO, r"thank(s|ed|ing)?\s+" + _WHO, r"greet\w*",
     r"welcom(e|es|ed|ing)\s+" + _WHO, r"congratulat\w*", r"apologi[sz]\w*", r"pitch\w*", r"connect(s|ed|ing)?\s+with",
-    r"connection\s+requests?", r"(say|says|said|saying)\s+(hi|hello|thanks)", r"sequenc\w*", r"enrol\w*", r"drips?", r"nurtur\w*",
+    r"connection\s+requests?", r"heads?[- ]?ups?",
+    r"cop(y|ies|ied|ying)\s+(in\s+)?(the\s+)?(them|him|her|us|everyone|everybody|team|clients?|customers?|boss|manager|"
+    r"founders?|suppliers?|partners?|(?-i:[A-Z])[\w'’]*)(\s+(in|on|into)\b|\s*$|(?=[.,;:!?]))", r"(say|says|said|saying)\s+(hi|hello|thanks)", r"sequenc\w*", r"enrol\w*", r"drips?", r"nurtur\w*",
     r"updat(e|es|ed|ing)\s+(the\s+)?(clients?|customers?|team|investors?|board|partners?|suppliers?|everyone|people)",
     r"(book|schedul\w*|arrang\w*|set\s+up|sets\s+up|organi[sz]\w*)\s+(a|an|the)\s+([\w-]+\s+)?(meeting|demo|appointment|call|chat|interview)",
     r"meetings?\s+with", r"appointments?",
@@ -159,7 +167,9 @@ RISKY_WORDS = [
     r"spend\w*", r"spent", r"pay", r"pays", r"paid", r"paying", r"payments?", r"payout\w*", r"buy\w*", r"bought",
     r"purchas\w*", r"order(s|ed|ing)?", r"checkout", r"subscri\w*", r"unsubscri\w*", r"renew\w*", r"upgrad\w*",
     r"downgrad\w*", r"charg(e|es|ed|ing)", r"invoic\w*", r"bill(s|ed|ing)?", r"refund\w*", r"transfer\w*",
-    r"top[- ]?ups?", r"budget\w*", r"pric\w*", r"fees?", r"costs?\s+(of|up\s+to|at\s+most)", r"cancel\w*",
+    r"top[- ]?ups?", r"top(s|ped|ping)?\s+([\w'’]+\s+){1,3}up", r"wire\s+transfers?",
+    r"wir(e|es|ed|ing)\s+(?!(?:up|together|in|into)\b)([\w'’]+\s+){0,3}?(money|funds?|cash|payments?|deposits?|amounts?|balance|\d+)",
+    r"wir(e|es|ed|ing)\s+(them|him|her|us|(?-i:[A-Z])[\w'’]*)", r"budget\w*", r"pric\w*", r"fees?", r"costs?\s+(of|up\s+to|at\s+most)", r"cancel\w*",
     r"credits?", r"book(s|ed|ing|ings)?", r"reserv\w*", r"hir(e|es|ed|ing)", r"rent\w*", r"leas(e|es|ed|ing)",
     r"donat\w*", r"tip(s|ped|ping)?\s+(the|them|him|her)", r"trad(e|es|ed|ing)", r"bid(s|ding)?", r"usd", r"eur", r"gbp",
     r"dollars?", r"euros?", r"pounds?", r"quid", r"bucks", r"money", r"cash", r"funds?", r"funding", r"loans?", r"invest\w*",
@@ -173,7 +183,8 @@ RISKY_WORDS = [
     r"delet\w*", r"remov\w*", r"eras\w*", r"purg\w*", r"wip(e|es|ed|ing)", r"drop(s|ped|ping)?", r"truncat\w*",
     r"overwrit\w*", r"archiv\w*", r"trash\w*", r"bin\s+(it|them|the)", r"bin(s|ned|ning)", r"clean(s|ed|ing)?\s*-?\s*up", r"cleanups?",
     r"reset\w*", r"rm", r"rmdir", r"shred\w*", r"unlink\w*", r"empt(y|ies|ied|ying)", r"destroy\w*", r"clear(s|ed|ing)?",
-    r"discard\w*", r"prun(e|es|ed|ing)", r"get\s+rid", r"revok\w*", r"uninstall\w*", r"deactivat\w*", r"disabl\w*",
+    r"discard\w*", r"prun(e|es|ed|ing)", r"get\s+rid", r"thin(s|ned|ning)?\s+([\w'’]+\s+){0,3}?out",
+    r"(do|does|did|doing|done)\s+away\s+with", r"off\s+(the\s+|my\s+|this\s+|that\s+)?(disk|drive|server|machine|computer|laptop|mac|repo)", r"revok\w*", r"uninstall\w*", r"deactivat\w*", r"disabl\w*",
     r"(to|in|into)\s+(the\s+)?(bin|trash|recycl\w*|rubbish|garbage|waste\w*)", r"rubbish", r"garbage",
     r"toss\w*", r"ditch\w*", r"scrap(s|ped|ping)?", r"junk\w*", r"chuck\w*", r"nuk(e|es|ed|ing)", r"expung\w*", r"obliterat\w*",
     r"throw(s|n|ing)?\s+(\w+\s+)?(away|out)", r"threw\s+(\w+\s+)?(away|out)", r"(zero|blank|null)(s|es|ed|ing)?\s+out",
@@ -191,14 +202,19 @@ RISKY_WORDS = [
     # tool names that send or change a calendar
     r"send_message", r"create_event", r"update_event", r"create_draft",
 ]
+# An MCP tool (mcp__<server>__<tool>) is risky when its tool part holds one of these anywhere: at the start, in the
+# middle or at the end (leads_bulk_delete, subsequences_resume, apollo_contacts_bulk_create, ...).
+MCP_VERBS = ["send", "reply", "create", "update", "delete", "activate", "post", "publish", "forward", "trash", "share",
+             "start", "resume", "merge", "purchase", "buy", "pay", "book", "cancel", "transfer", "refund", "invite",
+             "respond", "remove", "bulk", "deploy", "execute", "apply", "promote", "pause", "restore", "put", "edit",
+             "complete", "launch", "schedule", "upload", "import", "export", "move", "archive", "enrich"]
 # Tool names are matched anywhere, also inside a full name such as mcp__claude_ai_Gmail__send_message (an underscore
 # is part of a word, so a word boundary would miss them), and any MCP tool whose name says it sends, replies, creates,
 # changes, deletes, posts, publishes or runs a campaign.
 RISKY_TOOLS = [
     r"send_\w*", r"\w*_send\b", r"reply_\w*", r"\w*_reply\b", r"forward_\w*", r"create_event", r"update_event", r"delete_event",
     r"create_draft", r"update_draft", r"\w*campaign\w*", r"activate_\w*", r"broadcasts?_send\w*",
-    r"mcp__[\w-]*?__(?:send|reply|create_|update_|delete|activate|post|publish|forward|trash|share|start_|resume_|"
-    r"add_leads|buy|pay|purchase|book|cancel|transfer|refund|invite|respond|remove|bulk_|merge|deploy|execute|apply_)[\w-]*",
+    r"mcp__[\w-]*?__[\w-]*?(?:" + "|".join(MCP_VERBS) + r"|add_leads)[\w-]*",
 ]
 RISKY = re.compile(
     r"\b(?:" + "|".join(RISKY_WORDS) + r")\b"
@@ -386,7 +402,14 @@ def theme():
     return t if t in THEMES else "plain"
 
 
+def _write_config(cfg):
+    write_atomically(CONFIG, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n",
+                     (CONFIG.stat().st_mode & 0o777) if CONFIG.exists() else 0o600)
+
+
 def set_theme(value):
+    """The person's choice (jarvis-agents settings theme, the tab's switch): kept with the time it was made
+    (themeChosen), so nothing the kit does later mistakes it for the kit's own."""
     DATA.mkdir(parents=True, exist_ok=True)
     with open(DATA / "config.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -394,9 +417,32 @@ def set_theme(value):
         if cfg is None:
             return False   # not readable: don't write over the person's groups
         cfg["theme"] = value
-        write_atomically(CONFIG, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n",
-                         (CONFIG.stat().st_mode & 0o777) if CONFIG.exists() else 0o600)
+        cfg["themeChosen"] = iso()
+        _write_config(cfg)
     return True
+
+
+def plain_once():
+    """Once: the in-between version's move and the old jarvis-import wrote {"theme": "hud"} on their own, so some
+    people are on HUD though Plain is now the start look. A "hud" with no themeChosen was written before choices were
+    recorded, by the kit: it goes, and the tab starts in Plain. A theme the person chose (themeChosen) is never
+    touched, and after this runs once (a mark) nothing here changes the file again."""
+    if PLAIN_MARK.exists():
+        return
+    try:
+        DATA.mkdir(parents=True, exist_ok=True)
+        with open(DATA / "config.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            cfg = read_config()
+            if cfg is None:
+                return   # not readable: left as it is, and tried again next time
+            if cfg.get("theme") == "hud" and not cfg.get("themeChosen"):
+                del cfg["theme"]
+                _write_config(cfg)
+        write_atomically(PLAIN_MARK, f"Checked on {iso()}: Plain is the start look; a HUD look the kit had set (not one "
+                                     "you chose), if any, was taken off.\n")
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------------------------------------------- systemd text
@@ -1151,7 +1197,9 @@ def accept(incoming, existing, known, at=None, max_total=MAX_TOTAL, max_per_agen
     return out
 
 
-def describe_agent(a):
+def describe_agent(a, said=True):
+    """What the agent is, for a prompt. said=False leaves out what the agent itself wrote last time (it may have read
+    outside mail or pages): a prompt that changes the agent never carries it."""
     def when(ts):
         return time.strftime("%a %-d %b %H:%M", time.localtime(ts)) if ts else "never"
     lines = [f'### {a.get("name", "")} (id: {a.get("id", "")})',
@@ -1160,7 +1208,7 @@ def describe_agent(a):
              f'- last run: {when(a.get("lastRun"))}, state {a.get("state", "")}']
     if a.get("brief"):
         lines.append(f'- brief: {a["brief"]}')
-    if a.get("summary"):
+    if said and a.get("summary"):
         lines.append(f'- it said: {a["summary"]}')
     if a.get("report"):
         lines.append(f'- last report: {a["report"]}')
@@ -1225,7 +1273,7 @@ def apply_prompt(s, agent, from_name, files):
     p.append(f'Change: {s.get("change")}')
     if kind == "question":
         p.append(f'{ME}\'s answer: "{s.get("answer", "")}"')
-    p += ["", "The agent:", describe_agent(agent), ""]
+    p += ["", "The agent:", describe_agent(agent, said=False), ""]
     if files:
         p.append("Make the smallest edit that carries this out, in the place the agent actually reads on its next run. "
                  f"You may edit only: {', '.join(files)}. Prefer the brief; edit a script in ~/.local/bin only when the "
@@ -1567,10 +1615,12 @@ def cmd_ask(argv):
           f"Reply in plain text, at most three short sentences, no preamble; say in the reply what you did, or that you've asked {ME}."]
     # "//" is an absolute path in Claude Code's permission rules (a single "/" would be relative to the folder it runs in).
     # The default permission mode always, whatever the person's own defaultMode: an edit is allowed only by the rule
-    # for its brief, and nothing that runs, writes or sends is, whatever their settings allow.
+    # for its brief, and nothing that runs, writes or sends is. Only these rules count: --setting-sources "" loads none
+    # of the person's own Claude settings files (~/.claude/settings.json, a project's), whose allow rules Claude Code
+    # would otherwise add to these; signing in doesn't need them.
     tools = ["Read", "Glob", "Grep"] + ([f"Edit(/{brief})"] if brief else [])
     args = [str(BIN / "jarvis-claude"), "agents-chat", "-p", "\n".join(p), "--model", "claude-haiku-5-5",
-            "--permission-mode", "default", "--allowedTools", *tools, "--disallowedTools", *ASK_DENIED]
+            "--permission-mode", "default", "--setting-sources", "", "--allowedTools", *tools, "--disallowedTools", *ASK_DENIED]
     for d in sorted({str(d) for d in (BRIEFS, HOME / ".claude/skills") if d.is_dir()}):   # to read briefs and skills
         args += ["--add-dir", d]
     reply, rc = "", 1
@@ -1929,6 +1979,73 @@ def decision(s):
     return "go" if ans in opts else "noted"
 
 
+def snapshot(files):
+    """{file: its bytes (None when it can't be read)}, taken before a change job runs."""
+    out = {}
+    for f in files:
+        try:
+            out[f] = Path(f).read_bytes()
+        except OSError:
+            out[f] = None
+    return out
+
+
+def changed_lines(old, new):
+    """The lines new adds or changes, compared with old."""
+    a, b = old.splitlines(), new.splitlines()
+    out = []
+    for tag, _, _, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag in ("replace", "insert"):
+            out += b[j1:j2]
+    return [l for l in out if l.strip()]
+
+
+def risk_approved(s):
+    """The person said yes to something that could send, spend or delete itself (a question whose own words are
+    risky, such as one held back before): risky lines are what they approved."""
+    return s.get("kind") == "question" and decision(s) == "go" and risky(s.get("title"), s.get("why"), s.get("change"),
+                                                                          s.get("answer"))
+
+
+def held_back(s, before):
+    """After a change job: the lines it added or changed in each file it could edit. If they could send, spend or
+    delete and the person didn't approve that, every file goes back to what it was before. Returns those lines
+    ([] when nothing was held back)."""
+    if risk_approved(s):
+        return []
+    added = []
+    for f, old in before.items():
+        try:
+            new = Path(f).read_bytes()
+        except OSError:
+            new = None
+        if old is None or new == old:
+            continue
+        lines = changed_lines(old.decode("utf-8", "replace"), (new or b"").decode("utf-8", "replace"))
+        if new is None or risky(*lines):
+            added += lines or ["(the file was removed)"]
+    if not added:
+        return []
+    for f, old in before.items():
+        if old is None:
+            continue
+        p = Path(f)
+        try:
+            if p.read_bytes() == old:
+                continue
+        except OSError:
+            pass
+        try:
+            mode = p.stat().st_mode & 0o777 if p.exists() else 0o644
+            tmp = p.with_name(f".{p.name}.{os.getpid()}.restore")
+            tmp.write_bytes(old)
+            os.chmod(tmp, mode)
+            tmp.replace(p)
+        except OSError:
+            pass
+    return added
+
+
 def apply_now(sid, started=False):
     store = Store()
     store.update(recover)
@@ -1988,7 +2105,21 @@ def apply_now(sid, started=False):
         args += ["--only-edit", f]
     if not files:
         args += ["--read-only"]
+    before = snapshot(files)
     jid, err = run_job(args + [apply_prompt(s, agent, from_name, files)], lambda j: store.set_fields(sid, job=j))
+    held = held_back(s, before)   # risky lines the change added that nobody approved: taken out again
+    if held:
+        reason = ("The change added lines that could send, spend or delete, which nobody approved, so they were taken "
+                  "out again and the brief is as it was.")
+        shown = clip_text("\n".join(held), 900)
+        store.set_fields(sid, kind="question", options=list(YES_NO), status="pending", answer="", autoApproved=False,
+                         why=reason, error=reason, finished=iso(),
+                         change=clip_text(f"{s.get('change', '')}\n\nThe lines it wanted to add:\n{shown}\n\n"
+                                          "Yes, go ahead lets the change add them; No leaves it as it is.", 2500))
+        print(f"Not done: {reason} It waits for your yes.")
+        tell_jarvis("A change to an agent waits for your yes", f"{s.get('title')}. {reason}", "decision", False,
+                    str(JOBS / jid / "result.md") if jid else "")
+        return 1
     if not jid:
         store.set_fields(sid, status="failed", error=err, finished=iso())
         return say_err(err)
@@ -2169,6 +2300,7 @@ def main(argv):
     if cmd is cmd_log:   # only reads
         return cmd_log(argv[1:])
     migrate()
+    plain_once()
     DATA.mkdir(parents=True, exist_ok=True)
     rc = cmd(argv[1:])
     if argv[0] in ("ask", "apply", "skip", "answer", "settings", "review", "enable", "disable"):
