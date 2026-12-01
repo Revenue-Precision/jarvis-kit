@@ -102,7 +102,9 @@ end
 -- asked with hs.hotkey.assignable, which tries it; the list of system shortcuts alone is not a reliable guide.
 local CHANGE = "choose another in Jarvis menu › Settings › Edit Settings…"
 local function set(entry, mods, key, pressed, released)
-  if ownedByYou(mods, key) then
+  if type(key) ~= "number" and hs.keycodes.map[tostring(key):lower()] == nil then
+    entry.why = '"' .. tostring(key) .. '" isn\'t a key Hammerspoon knows by that name (a letter, a digit, space, return, f1 ...): ' .. CHANGE
+  elseif ownedByYou(mods, key) then
     entry.why = "your own Hammerspoon setup already uses " .. entry.keys
   else
     local asked, can = pcall(hs.hotkey.assignable, mods, key)
@@ -179,7 +181,23 @@ local function talkStart()
     if code ~= 0 and J.hud then J.hud.readState() end   -- it didn't start: show what is really going on
   end)
 end
-local function talkStop() if talking then talking = false; U.run("voice-command", { "stop" }) end end
+local function talkStop()
+  if not talking then return end
+  talking = false
+  U.run("voice-command", { "stop" }, function()
+    -- voice-command stop only comes back when it has dealt with what was said. If the island still says "Listening…"
+    -- then nothing was being recorded: the microphone isn't allowed, or the recorder (sox) didn't start. Say so,
+    -- rather than leave "Listening…" up with nothing happening.
+    if talking then return end   -- the keys are down again: that is a new recording
+    local st = U.readJSON(J.state .. "hud.json") or {}
+    if st.state == "listening" then
+      U.run("jarvis-hud", { "idle" }, function()
+        if J.hud then J.hud.readState() end   -- now, not when the file watcher gets round to it
+        U.say("Jarvis couldn't record that. Is the microphone allowed? Jarvis menu › Set Up Jarvis…", 7)
+      end)
+    end
+  end)
+end
 
 -- Hold one key on its own to talk (holdKey = "rightalt" | "rightcmd" | "rightctrl" | "fn" in mac.lua).
 -- It starts once the key has been down for a moment with nothing else pressed, so Option-E for an accent or a

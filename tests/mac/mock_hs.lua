@@ -219,7 +219,9 @@ hs.alert = { show = function(s, style, screen, seconds) M.alerts[#M.alerts + 1] 
 hs.reload = function() rec("reload") end
 hs.relaunch = function() rec("relaunch") end
 hs.dockicon = { visible = function() return M.dockIcon == true end }
-hs.keycodes = { map = { rightalt = 61, rightcmd = 54, rightctrl = 62, fn = 63, alt = 58, v = 9, h = 4 } }
+-- key names → key codes: every name is known except "nokey" (a typing mistake in mac.lua) and "capslock" as a hold key
+hs.keycodes = { map = setmetatable({ rightalt = 61, rightcmd = 54, rightctrl = 62, fn = 63, alt = 58, v = 9, h = 4 },
+  { __index = function(_, name) if name == "nokey" or name == "capslock" then return nil end; return 1 end }) }
 hs.focus = function() end
 hs.dialog = { textPrompt = function() return "Cancel", "" end }
 M.autoLaunch = false

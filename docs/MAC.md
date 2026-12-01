@@ -12,7 +12,7 @@ This page is the install guide and the reference for what is different on a Mac.
 
 **Status: new, and built without a Mac to hand.** Everything that can be checked off a Mac is tested
 (`tests/mac.sh`: the installer, every script, the schedule, the hooks, and the Hammerspoon code against a mock and
-against Hammerspoon's own source). What a real Mac draws and allows has not been tried yet; the pictures on this page
+against the source of Hammerspoon 1.1.1, the version Homebrew installs). What a real Mac draws and allows has not been tried yet; the pictures on this page
 are drawn from the code, not photographed. [The first-run checklist](#first-run-checklist) below is that test:
 if a step doesn't do what it says, tell Jarvis ("the island didn't appear, fix it") or paste the line into a Jarvis
 chat. Fixes go back into the kit for everyone.

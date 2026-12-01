@@ -179,6 +179,8 @@ check("the island says Listening the moment the key goes down", pill._shown and 
 talk.released()
 ran = [c for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
 check("press starts recording, release sends it", [c[1] for c in ran] == ["start", "stop"], str(ran))
+# here the recorder never ran (no microphone on this machine): the island must not be left saying "Listening…"
+check("when nothing could be recorded, the island says so instead of staying on Listening", "couldn't record" in words() and "Listening" not in words(), words())
 hud("idle")
 keys = {b["name"]: b["keys"] for b in d["bound"]}
 check("the keys are written the Mac way", keys == {"talk": "⌃⌥V", "prompt": "⌃⌥H", "look": "⌃⌥L", "tray": "⌃⌥N", "stop": "⌃⌥.", "mute": "⌃⌥⇧M", "privacy": "⌃⌥⇧P"}, str(keys))
@@ -220,6 +222,9 @@ check("a key macOS keeps for itself is left alone, with where to look", "macOS a
 d = rebind(keys={"chat": "busy"})
 why = {x["name"]: x["why"] for x in d["skipped"]}
 check("a key that can't be set for another reason says so", "something else already uses" in why.get("chat", ""), str(why))
+d = rebind(keys={"chat": "nokey"})
+why = {x["name"]: x["why"] for x in d["skipped"]}
+check("a key name Hammerspoon doesn't know (a typing mistake in the settings) is explained", "isn't a key Hammerspoon knows" in why.get("chat", ""), str(why))
 J.cfg["keys"]["chat"] = False
 d = rebind(holdKey="rightalt")
 check("holdKey sets up the one-key talk", K.holdTap is not None and d["hold"] == "rightalt" and K.holdName == "Right Option")
