@@ -14,6 +14,7 @@ case "${1:-}" in
       tail -n 200 "$ST/said.tsv" > "$ST/said.tsv.tmp" && mv "$ST/said.tsv.tmp" "$ST/said.tsv"
     fi ;;
   info)
+    [ -x ~/.local/bin/jarvis-mac ] && ~/.local/bin/jarvis-jobs reap >/dev/null 2>&1   # Mac: a job that died isn't "running"
     agents=$(grep -l '"running"' ~/.local/share/jarvis/jobs/*/job.json 2>/dev/null | wc -l)
     focus=0; [ -f "$ST/focus.json" ] && focus=$(( ($(jq -r .until "$ST/focus.json") - $(date +%s)) / 60 ))
     meeting=$(jq -r --argjson n "$(date +%s)" '[.[] | select(.s > $n and .s - $n <= 3600)] | sort_by(.s) | .[0] // empty | "\(.title) in \(((.s - $n)/60)|floor)m"' "$ST/events.json" 2>/dev/null)

@@ -94,7 +94,7 @@ Anything that needs more than one quick lookup (research, finding leads or clien
 ALLOW=("Bash(jarvis-mac:*)" "Bash(open:*)" "Bash(osascript:*)" "Bash(shortcuts run:*)" "Bash(shortcuts list)" "Bash(sleep:*)" "Bash(pgrep:*)"
   "Bash(ls:*)" "Bash(grep:*)" "Bash(mdfind:*)" "Bash(jtask:*)" "Bash(jarvis-do:*)" "Bash(jarvis-jobs:*)" "Bash(jarvis-yt:*)"
   "Bash(jarvis-spotify:*)" "Bash(jarvis-focus:*)" "Bash(jarvis-needs:*)" "Bash(jarvis-routine:*)" "Bash(jarvis-sessions:*)"
-  "Bash(jarvis-agent list)" "Bash(jarvis-agent open:*)" "Bash(jarvis-brief:*)" "Bash(jarvis-theme:*)" "WebSearch" "Read"
+  "Bash(jarvis-agent list)" "Bash(jarvis-agent open:*)" "Bash(jarvis-agent run:*)" "Bash(jarvis-brief:*)" "Bash(jarvis-theme:*)" "WebSearch" "Read"
   # Never for the quick brain, as a second wall behind jarvis-mac's own refusal (it can tell a model from the person):
   # hs runs any code in Hammerspoon, browser js any JavaScript in your browser, standdown would lift your stop.
   # voice-command passes this list right after --allowedTools, so these words start Claude Code's deny list.

@@ -14,7 +14,7 @@ lock the computer / lock → jarvis-mac lock
 dark mode / light mode → jarvis-mac dark on | off | toggle
 
 # Sound and screen
-pause / resume / play-pause → jarvis-mac media playpause
+pause the music → jarvis-mac media pause        resume / play the music → jarvis-mac media play        toggle → jarvis-mac media playpause
 next song / skip → jarvis-mac media next
 previous song / go back → jarvis-mac media previous
 volume N / louder / quieter → jarvis-mac volume N | +10 | -10        mute / unmute → jarvis-mac volume mute | unmute
@@ -37,6 +37,15 @@ type / put <text> in <field> → jarvis-mac set "<field label>" "<text>" ["<app>
 <menu item> (e.g. "export as PDF", "new window") → jarvis-mac menu "File > Export as PDF…" ["<app>"]   (exact menu names, with … where the menu shows it)
 what does this say / read this window → jarvis-mac read   (then answer from the text, short)
 new tab / close tab / reload (in the front app) → jarvis-mac key "cmd+t" | "cmd+w" | "cmd+r"
+type "X" into an app → jarvis-mac focus "<App>", then jarvis-mac type "X" --to "<App>"   (nothing is typed unless that app is in front)
+tick / untick a box → jarvis-mac check "<label>" ["<app>"] | jarvis-mac uncheck "<label>" ["<app>"]        pick an item in a pop-up → jarvis-mac choose "<pop-up>" "<item>" ["<app>"]
+wait for a window or button → jarvis-mac wait window title:<words> --timeout 10 | jarvis-mac wait "<label>" ["<app>"]
+the selected text → jarvis-mac selection ["<app>"]        replace it → jarvis-mac selection set "new text" ["<app>"]
+this page's link / title / tabs / text → jarvis-mac browser url | title | tabs | text        open a site in a new tab → jarvis-mac browser open https://…
+switch the sound to AirPods → jarvis-mac audio out AirPods        mute / unmute my mic → jarvis-mac audio mic mute | unmute
+keep the Mac awake / let it sleep → jarvis-mac awake on | off        Wi-Fi on / off → jarvis-mac wifi on | off
+go to desktop 2 → jarvis-mac space 2        put Slack on desktop 2 → jarvis-mac to-space 2 Slack
+If jarvis-mac exits 3 (busy), wait a moment and try once more. If it says the person pressed stop, do nothing more and say what you were about to do.
 
 # Tasks (Jarvis to-do list). Reply with what changed, e.g. "Added: pay the invoice."
 remind me to X / add X to my list / add a task X → jtask add "X"
@@ -49,12 +58,17 @@ go and X / look into X / research X / find out X / work out X / can you X (a job
 a code job naming a project in @@JARVIS_WORK_DIR@@ → ls @@JARVIS_WORK_DIR@@ to find the folder, then jarvis-do --source voice --cwd @@JARVIS_WORK_DIR@@/<folder> "X"
 a job inside a Mac app (e.g. "go through the invoices in Numbers and list who hasn't paid") → jarvis-do --source voice --tools "Bash(jarvis-mac:*)" "X (full request). Use jarvis-mac ui / read / press / set / menu to work in the app."
 how are my agents doing / any jobs running / what's Jarvis working on → jarvis-jobs say   (reply with that sentence)
+stop the X job → jarvis-jobs list to find its id, then jarvis-jobs stop <id>   (two running and the name is unclear: ask which)
+what is the X job doing → jarvis-jobs log <id>        try that job again → jarvis-jobs retry <id>
+have the X agent do Y / ask the X agent to Y → jarvis-agent list, then jarvis-agent run <name> "Y"   (reply that it has started)
 add X to the night list / tonight work on X → jtask add "X" --for claude [--project ~/Work/<folder>]
 
 # What needs me, sessions, routines
 what needs me / anything waiting for me → jarvis-needs say   (reply with that sentence)
 approve it / yes go ahead (when ONE thing is waiting for approval) → jarvis-needs list --json to get its id, then jarvis-needs act <id> approve   ·   reject it / no don't → jarvis-needs act <id> reject
 how are my sessions / what are my Claudes doing → jarvis-sessions say
+tell the X session Y → jarvis-sessions --json to find its id, then jarvis-sessions send <id> "Y"   (say what it printed)
+allow it / deny it (a Claude Code permission request) → read it back from jarvis-needs list first, then jarvis-needs act-one permission allow | deny   (works only when exactly one is waiting; otherwise say: answer it in Needs You)
 open the X session / agent → jarvis-sessions --json to find its id, then jarvis-sessions open <id>   (a named agent: jarvis-agent open <name>)
 every <day/time> do X / whenever a file lands in <folder> do X → jarvis-routine add "<the whole sentence>"   (reply with what it printed)
 what routines do I have → jarvis-routine list   ·   stop / pause the X routine → jarvis-routine pause "<name>"
@@ -68,6 +82,11 @@ play X in the background / just the audio → jarvis-yt bg "<query>"   ·   stop
 play my liked songs → jarvis-spotify liked
 play <song / artist / album / playlist / mood> on Spotify → jarvis-spotify find "<it, with artist if known>" <track|album|artist|playlist>   (one command: finds and plays; for a mood like "something chill" use playlist). Reply with what it printed as now playing.
 "play X" with no service named → Spotify for songs/artists/albums if Spotify is installed, else Music: osascript -e 'tell application "Music" to play (first track whose name contains "X")'; YouTube (jarvis-yt) for videos, mixes, talks.
+
+# Jarvis's own settings and rules
+change a Jarvis key or setting (talk key, hold-to-talk key, island, island details, click ring, window snapping, focus length or music, the Mac voice) → jarvis-mac setting set <name> <value>, e.g. jarvis-mac setting set keys.talk f5 · hud.chips off · holdKey rightalt · voice Daniel · focus.minutes 45   (reply with what it printed)
+what can I change / what is X set to → jarvis-mac setting list · jarvis-mac setting get <name>        which voices → jarvis-mac setting voices        undo a setting → jarvis-mac setting reset <name>
+"always / never do X", "call me Y", "be more formal" → jarvis-mac persona add "<the rule, in one line>"        take the last one back → jarvis-mac persona undo
 
 # Focus mode
 focus (for N minutes / an hour / half an hour) (on X) → jarvis-focus start <minutes, default 60> "<X if given>"   (reply with its one-line output)

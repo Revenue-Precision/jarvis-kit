@@ -5,7 +5,8 @@ Mac, runs background jobs that report back by voice, gives you a morning brief a
 list and runs long-lived Claude agents for your product repos. On a Mac it also gives you one place for everything
 that is waiting on you, and recurring jobs you set up in a sentence.
 
-This page is the install guide and the reference for what is different on a Mac. What to say on day one is in
+This page is the install guide and the reference for what is different on a Mac. Everything Jarvis for Mac can do,
+with who may use each thing and how it is checked, is in [MAC-CAPABILITIES.md](MAC-CAPABILITIES.md). What to say on day one is in
 [FIRST-10-MINUTES-MAC.md](FIRST-10-MINUTES-MAC.md): Jarvis menu › **Your First 10 Minutes**, or `jarvis tips`.
 
 ![The island under the notch, showing what needs you, a job running and the next meeting](img/mac/island.png)
@@ -285,25 +286,79 @@ jarvis-mac windows                      # what's open
 jarvis-mac focus "Safari"               # bring a window forward
 jarvis-mac tile left                    # left half (right, max, center, left-third, top-left, ...)
 jarvis-mac ui                           # the front window's buttons and fields, numbered
-jarvis-mac press "Send"                 # press one, without moving your pointer
+jarvis-mac press "Send" Mail            # press one, without moving your pointer
 jarvis-mac set "Subject" "Quote"        # fill a field
+jarvis-mac check "Wi-Fi" "System Settings"   # tick a box (uncheck, choose "Format" "PDF", select role:Row#3)
 jarvis-mac menu "File > Export as PDF…"
-jarvis-mac read                         # the text in the window
-jarvis-mac volume 30 · brightness +15 · dark toggle · media next · lock
+jarvis-mac wait window title:Export --timeout 10
+jarvis-mac read                         # the text in the window; selection [set "text"] for what's selected
+jarvis-mac type "Hello" --to Slack      # typed only if Slack is in front (--background sends it to Slack anyway)
+jarvis-mac browser url | tabs | text | open https://example.com
+jarvis-mac volume 30 · brightness +15 · dark toggle · media pause · audio out AirPods · awake on · wifi off · lock
+jarvis-mac selftest                     # try each of these on this Mac, harmlessly, and say what works
 ```
 
 `press`, `set`, `menu` and `read` go through macOS Accessibility, so your mouse and keyboard stay yours while Jarvis
 works in an app; a small blue ring shows where it is acting. Apps that draw their own controls don't expose much:
-there Jarvis falls back to `jarvis-mac click X Y` and `jarvis-mac type`, which do use the pointer and keyboard for a
-moment. There is no second cursor. Jarvis never types into a field that doesn't have the keyboard, and a window too
-big to list in three seconds comes back marked `"truncated": true` rather than holding everything up.
+there Jarvis falls back to `click`, `drag`, `scroll` and `type`, which do use the pointer and keyboard for a moment
+(`screenshot` gives the window's frame and scale, and `click --in <window> X Y` clicks a point of that picture). There
+is no second cursor. `type` and `key` with `--to <app>` refuse unless that app is in front, and a window too big to
+list in three seconds comes back marked `"truncated": true` rather than holding everything up. An app is named by its
+exact name for anything that changes something (`quit Code` never quits Xcode); `title:<words>` picks a window by
+its title.
+
+### Who may do what on your Mac
+
+- `jarvis-mac` tells a model (the voice's quick brain, a background job, an agent, any Claude Code session) from you by
+  its parent processes: a `claude` among them. Claude Code's own permission rules are the hard limit for the voice and
+  for jobs; this is the second line.
+- A model can't run `jarvis-mac hs` (Lua inside Hammerspoon), `browser js` or `standdown`, can't type, press keys or
+  paste into a terminal, and needs your OK in Needs You to force-quit an app.
+- Everything a model changes shows a line in the island ("Job 0101: pressing Send in Mail") and is logged in
+  `~/.local/state/jarvis/logs/mac-actions.log` (Jarvis menu › This Mac › What Jarvis Did on the Mac).
+- One model drives windows and keys at a time: another one gets exit code 3 ("try again in a moment"), and so does one
+  that would type or click while you are typing or moving the pointer.
+- The stop key (`⌃⌥.`) keeps models' hands off the Mac for a minute; Jarvis menu › This Mac › Hands Off the Mac for a
+  Minute, or `jarvis-mac standdown [seconds|off]`, does it by hand.
+
+## Jobs, agents and sessions
+
+- **Jobs** (background work, started by voice, by a routine or from Jarvis menu › Jobs › New Job…): each one in the
+  menu can be followed (Show Progress, `jarvis-jobs log <id>`), stopped (Stop This Job, `jarvis-jobs stop <id>`: its
+  repository is put back as it was) or tried again (Try Again, `jarvis-jobs retry <id>`). A job that was running when
+  the Mac restarted shows as stopped. Stop Everything Now pauses Jarvis and stops the running jobs; a job refused while
+  Jarvis is paused is "skipped", not failed.
+- **Answering Claude Code from Needs You:** when a session asks to run something, Needs You shows exactly what will run,
+  with Allow Once, Deny and Open Session. Answer there or in the terminal: the first answer wins, and a late answer
+  never overrides yours. Allow is for this one time only. Background jobs aren't asked this way unless you turn on
+  Jarvis menu › Settings › Answer Permissions in Needs You › for Background Jobs Too
+  (`jarvis-ctl set tray-permissions-jobs on`). The voice can answer only when exactly one request is waiting.
+- **Approvals:** a job that must ask you first (`jarvis-approve`) waits up to four hours; it checks in every nine
+  minutes so Claude Code doesn't cut it off, and the question keeps its place in Needs You.
+- **Agents:** Jarvis menu › Agents › an agent › Give It a Task… (or "have the site agent fix the footer"). If you have
+  the agent's own session open, a background run works on a copy of it. On a Mac an agent can ask you through Needs You.
+- **Sessions:** Jarvis menu › Sessions lists every Claude Code session on the Mac, including background ones
+  (`claude --bg`). Send a Message… reaches Terminal and iTerm sessions in their own tab without bringing them forward;
+  other terminals only when that session's own window is in front (otherwise the message goes on the clipboard), and
+  never while the session waits on a question.
+- Every Claude session on the Mac reads `~/.config/jarvis/mac-rules.md` (linked from `~/.claude/CLAUDE.md`): the
+  `jarvis-mac` tiers, never typing into a terminal, asking with `jarvis-approve` before anything irreversible.
 
 ## Settings and switches
 
+Most settings can be changed without an editor: in Jarvis menu › Settings, by asking ("turn the island details off",
+"make the talk key F5", "use the Daniel voice"), or with `jarvis-mac setting list | get | set | reset`. Choices are
+kept in `~/.config/jarvis/mac-settings.json`. Keys, the island and the click ring change at once (a key that can't be
+set keeps the old one, and the reply says why). `~/.config/jarvis/mac.lua` is your own file and wins: a setting it sets
+can only be changed there. `jarvis-mac persona add "always answer in one sentence"` adds a rule for Jarvis.
+
 | What | Where |
 |---|---|
-| Your name, voice, work settings | `~/.config/jarvis/kit.env`, then `jarvis-kit render` |
-| Keys, hold-to-talk key, window snapping, the island | Jarvis menu › Settings › Edit Settings (`~/.config/jarvis/mac.lua`), then Settings › Reload Jarvis |
+| Your name, voice, work settings | `~/.config/jarvis/kit.env`, then `jarvis-kit render` (it refills the files you haven't edited; next to one you edited it writes `<file>.kit-new`; kit.env keeps your comments) |
+| Keys, hold-to-talk key, window snapping, the island, the click ring, focus length and music, the Mac voice | Jarvis menu › Settings, or `jarvis-mac setting set <name> <value>`; by hand: Settings › Edit Settings (`~/.config/jarvis/mac.lua`), then Settings › Reload Jarvis |
+| Your own keys | `commands = { { key = "k", run = "open -a Slack", label = "Open Slack" } }` in mac.lua |
+| Your own Lua | `~/.config/jarvis/mac.d/*.lua`: loads after Jarvis, and can add a `jarvis-mac` verb with `require("jarvis").api.add(...)` |
+| Your own instant voice commands | `~/.config/voice-command/fast.d/*.tsv` (pattern, command, reply), read before `fast.tsv`; updates never touch them |
 | Jarvis's personality and rules | `~/.config/jarvis/persona.md` |
 | Voice shortcuts ("open X" → command) | `~/.config/voice-command/shortcuts.md` and `fast.tsv` |
 | Which terminal agents open in | `JARVIS_TERMINAL="ghostty"` (or `iterm`, `terminal`) in kit.env; unset = Ghostty if installed, else iTerm, else Terminal |
@@ -317,8 +372,15 @@ big to list in three seconds comes back marked `"truncated": true` rather than h
 apps and keeps Jarvis quiet by itself; to have it switch macOS's Focus too, make two Shortcuts in the Shortcuts app,
 each with the single action "Set Focus": **Jarvis Focus On** (turn Do Not Disturb on) and **Jarvis Focus Off**.
 
-**Safety switches.** Pause Jarvis in the menu (`jarvis-ctl pause`) stops every Claude call Jarvis makes; `jarvis-ctl
-pause --stop` also stops the jobs that are running. `⌃⌥.` stops it talking. `⌃⌥⇧P` turns the wake word and gestures
+mac.lua is checked when Jarvis loads: a misspelt name, an unknown modifier or a value of the wrong kind is listed under
+Check Jarvis (and by `jarvis-mac errors` and `jarvis doctor`), and Jarvis keeps its own value. Modifiers are ctrl, alt
+(Option), shift and cmd; a letter, digit or sign needs at least one (only f1 to f20 can stand alone); a key you write
+replaces Jarvis's whole key (`mute = { key = "u" }` is ⌃⌥U). On a Mac an update brings the kit's changes to settings
+files you never edited, and puts `<file>.kit-new` next to ones you did.
+
+**Safety switches.** Pause Jarvis in the menu (`jarvis-ctl pause`) stops every Claude call Jarvis makes; Stop
+Everything Now (`jarvis-ctl pause --stop`) also stops the jobs that are running. `⌃⌥.` stops it talking and keeps
+Claude's hands off the Mac for a minute. `⌃⌥⇧P` turns the wake word and gestures
 off, and later brings back only what was on. `jarvis-kit uninstall` removes the kit, takes its line out of
 `~/.hammerspoon/init.lua` and its hooks out of `~/.claude/settings.json`, and restores what it replaced.
 

@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""The Jarvis menu's ways into jobs, agents, sessions, settings and the Mac itself, under the mock `hs` (see lua_check.py).
+
+  lua_check_menu.py <HOME of a pretend-Mac install>
+
+Jobs: New Job…, and for each job what can be done with it (follow or stop a running one, read or retry a finished one).
+Agents: open, or give one a task. Sessions: open, or send a message. Settings: the switches jarvis-mac setting keeps,
+answered at once. This Mac: keep awake, hands off, what Jarvis did, check this Mac. Stop Everything Now."""
+import json, os, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import luaenv
+except ImportError:
+    print("SKIP lua: the lupa package isn't installed (pip install lupa)"); sys.exit(0)
+
+HOME = os.path.abspath(sys.argv[1])
+passed = failed = 0
+
+
+def check(name, ok, detail=""):
+    global passed, failed
+    if ok:
+        passed += 1; print(f"  PASS {name}")
+    else:
+        failed += 1; print(f"  FAIL {name}" + (f"  ({detail})" if detail else ""))
+
+
+# a running job, a failed one and a finished one; one agent
+JOBS = os.path.join(HOME, ".local/share/jarvis/jobs")
+for jid, status, task in (("1201-090000-1", "done", "Summarise the board"), ("1201-091000-2", "failed", "Chase the invoices"),
+                          ("1201-092000-3", "running", "Research standing desks")):
+    os.makedirs(os.path.join(JOBS, jid), exist_ok=True)
+    json.dump({"id": jid, "task": task, "status": status}, open(os.path.join(JOBS, jid, "job.json"), "w"))
+json.dump({"site": {"title": "Acme site", "repo": "~/Work/site", "session": "abc"}}, open(os.path.join(HOME, ".config/jarvis/agents.json"), "w"))
+
+print("Lua (menu): load")
+os.environ["JARVIS_MOCK_LISTDIRS"] = "1"   # the mock lists real folders (the jobs folder) only when asked to
+env = luaenv.boot(HOME)
+lua, lupa, MOCK, J, err, to_lua, from_lua = env.lua, env.lupa, env.MOCK, env.J, env.error, env.to_lua, env.from_lua
+check("~/.hammerspoon/jarvis loads with the new menu", J is not None and not (from_lua(J.errors) or []), err or str(from_lua(J.errors)))
+if J is None:
+    print(f"RESULT: {passed} passed, {failed} failed"); sys.exit(1)
+
+
+def calls(name):
+    return [from_lua(c.args) for c in MOCK.calls.values() if c.name == name]
+
+
+def ran(script):
+    return [c for c in calls("task") if str(c[0]).endswith("/" + script)]
+
+
+def menu():
+    return from_lua(J.menubar.menu())
+
+
+def item(items, title):
+    for m in items:
+        if m.get("title", "").startswith(title):
+            return m
+    return None
+
+
+print("Lua (menu): jobs")
+top = menu()
+jobs = item(top, "Jobs")["menu"]
+check("Jobs starts with New Job…", jobs[0]["title"] == "New Job…" and callable(jobs[0]["fn"]), str([j.get("title") for j in jobs[:3]]))
+running = item(jobs, "Research standing desks"); failedrow = item(jobs, "Chase the invoices"); donerow = item(jobs, "Summarise the board")
+check("a running job can be followed or stopped", running and [m["title"] for m in running["menu"]] == ["Show Progress", "Stop This Job"], str(running))
+check("a failed job can be read or tried again", failedrow and [m["title"] for m in failedrow["menu"]] == ["Read the Report", "Try Again"], str(failedrow))
+check("a finished job can be read (nothing to retry)", donerow and [m["title"] for m in donerow["menu"]] == ["Read the Report"], str(donerow))
+n0 = len(ran("jarvis-jobs")); running["menu"][1]["fn"]()
+check("Stop This Job runs jarvis-jobs stop with that job", ran("jarvis-jobs")[n0:] and ran("jarvis-jobs")[-1][1:3] == ["stop", "1201-092000-3"], str(ran("jarvis-jobs")[n0:]))
+n0 = len(ran("jarvis-jobs")); failedrow["menu"][1]["fn"]()
+check("Try Again runs jarvis-jobs retry with that job", ran("jarvis-jobs")[n0:] and ran("jarvis-jobs")[-1][1:3] == ["retry", "1201-091000-2"])
+lua.execute('hs.dialog.textPrompt = function() return "Start", "  find the cheapest flights to Lisbon  " end')
+n0 = len(ran("jarvis-do")); jobs[0]["fn"]()
+check("New Job… hands what you typed to jarvis-do, from the menu", ran("jarvis-do")[n0:] and ran("jarvis-do")[-1][1:] == ["--source", "menu", "find the cheapest flights to Lisbon"], str(ran("jarvis-do")[n0:]))
+lua.execute('hs.dialog.textPrompt = function() return "Cancel", "" end')
+n0 = len(ran("jarvis-do")); jobs[0]["fn"]()
+check("...and Cancel starts nothing", len(ran("jarvis-do")) == n0)
+
+print("Lua (menu): agents and sessions")
+agent = item(item(top, "Agents")["menu"], "Acme site")
+check("an agent can be opened or given a task", agent and [m["title"] for m in agent["menu"]] == ["Open Session", "Give It a Task…"], str(agent))
+lua.execute('hs.dialog.textPrompt = function() return "Start", "fix the footer link" end')
+n0 = len(ran("jarvis-agent")); agent["menu"][1]["fn"]()
+check("Give It a Task… runs jarvis-agent run with that agent and the task", ran("jarvis-agent")[n0:] and ran("jarvis-agent")[-1][1:] == ["run", "site", "fix the footer link"], str(ran("jarvis-agent")[n0:]))
+lua.execute('hs.dialog.textPrompt = function() return "Cancel", "" end')
+J.menubar.sessions = to_lua([{"id": "s1", "title": "Billing agent", "state": "working", "live": True, "ago": "now"},
+                              {"id": "s2", "title": "Old chat", "state": "closed", "live": False, "ago": "2d"}])
+sess = item(menu(), "Sessions")["menu"]
+live, closed = item(sess, "Billing agent"), item(sess, "Old chat")
+check("a live session can be opened or sent a message", live and [m["title"] for m in live["menu"]] == ["Open", "Send a Message…"], str(live))
+check("a closed one opens again with a click", closed and callable(closed.get("fn")) and not closed.get("menu"), str(closed))
+J.menubar.sessions = to_lua([{"id": "s1", "title": "Billing agent", "state": "needs-you", "live": True}])
+waiting = item(item(menu(), "Sessions")["menu"], "Billing agent")
+check("...but not while it waits on a question (that is answered in Needs You)", waiting["menu"][1].get("disabled") is True)
+
+print("Lua (menu): settings and the Mac")
+top = menu()
+settings = item(top, "Settings")["menu"]
+for want in ("Island", "Island Details", "Show Where Jarvis Clicks", "Window Snapping with ⌃⌥ Arrows", "Hold a Key to Talk", "Mac Voice",
+             "Answer Permissions in Needs You", "…for Background Jobs Too", "Reset All Settings"):
+    check(f"Settings has: {want}", item(settings, want) is not None)
+chips = item(settings, "Island Details")
+before = bool(J.cfg.hud.chips)
+chips["fn"]()
+check("Island Details switches the island's details at once (through jarvis-mac setting)", bool(J.cfg.hud.chips) != before, str(J.cfg.hud.chips))
+item(item(menu(), "Settings")["menu"], "Island Details")["fn"]()
+check("...and back", bool(J.cfg.hud.chips) == before)
+hold = item(settings, "Hold a Key to Talk")["menu"]
+check("Hold a Key to Talk offers the right-hand keys and fn, with Off ticked", [m["title"] for m in hold] == ["Off", "Right Option", "Right Command", "Right Control", "fn"] and hold[0].get("checked") is True, str(hold))
+voices = item(settings, "Mac Voice")["menu"]
+check("Mac Voice lists the Mac's voices, Mac Default first", voices[0]["title"] == "Mac Default" and len(voices) >= 3, str([v.get("title") for v in voices]))
+mac = item(top, "This Mac")["menu"]
+check("This Mac: keep awake, hands off, what Jarvis did, check this Mac", [m["title"] for m in mac] == ["Keep Mac Awake", "Hands Off the Mac for a Minute", "What Jarvis Did on the Mac", "Check This Mac…"], str([m.get("title") for m in mac]))
+n0 = len(ran("jarvis-mac")); mac[1]["fn"]()
+check("Hands Off runs jarvis-mac standdown 60", ran("jarvis-mac")[n0:] and ran("jarvis-mac")[-1][1:] == ["standdown", "60"], str(ran("jarvis-mac")[n0:]))
+stop = item(top, "Stop Everything Now")
+n0 = len(ran("jarvis-ctl")); stop["fn"]()
+check("Stop Everything Now pauses Jarvis and stops the running jobs", any(c[1:3] == ["pause", "--stop"] for c in ran("jarvis-ctl")[n0:]), str(ran("jarvis-ctl")[n0:]))
+
+
+def every(items):
+    out = []
+    for m in items:
+        out.append(m)
+        if isinstance(m.get("menu"), list):
+            out += every(m["menu"])
+    return out
+
+
+allm = every(menu())
+check("every entry is something to click, a submenu, a note or a line", all(m.get("title") == "-" or callable(m.get("fn")) or m.get("menu") or m.get("disabled") is not None for m in allm),
+      str([m.get("title") for m in allm if not (m.get("title") == "-" or callable(m.get("fn")) or m.get("menu") or m.get("disabled") is not None)][:5]))
+print(f"RESULT: {passed} passed, {failed} failed")
+sys.exit(1 if failed else 0)

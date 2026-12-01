@@ -20,7 +20,10 @@ ME=${JARVIS_USER_NAME:-the user}; VN=${JARVIS_VOICE_NAME:-Jarvis}; WORKCTX=${JAR
 MACTOOLS=(); APPROVE_RULE=""
 if [ -x ~/.local/bin/jarvis-mac ]; then   # Jarvis for Mac
   SUDO_RULE="Never use sudo. The only install allowed is a missing command-line tool with Homebrew: brew install <formula> (never brew upgrade, never uninstall, never casks). Homebrew's GNU tools are installed on this Mac. If sed -i, date -d or stat -c fail, the macOS versions came first on PATH: call the GNU ones by name as gsed, gdate, gstat, ggrep, gfind and gawk."
-  MACTOOLS=("Bash(brew install:*)" "Bash(brew list:*)" "Bash(mdfind:*)" "Bash(jarvis-mac windows:*)" "Bash(jarvis-mac active:*)" "Bash(jarvis-mac ui:*)" "Bash(jarvis-mac read:*)" "Bash(jarvis-mac screenshot:*)")
+  MACTOOLS=("Bash(brew install:*)" "Bash(brew list:*)" "Bash(mdfind:*)" "Bash(jarvis-mac windows:*)" "Bash(jarvis-mac active:*)" "Bash(jarvis-mac ui:*)" "Bash(jarvis-mac read:*)" "Bash(jarvis-mac screenshot:*)"
+    "Bash(jarvis-mac exists:*)" "Bash(jarvis-mac wait:*)" "Bash(jarvis-mac value:*)" "Bash(jarvis-mac menus:*)" "Bash(jarvis-mac at:*)"
+    "Bash(jarvis-mac apps)" "Bash(jarvis-mac running:*)" "Bash(jarvis-mac spaces)" "Bash(jarvis-mac lease)" "Bash(jarvis-mac whoami)"
+    "Bash(jarvis-mac browser url)" "Bash(jarvis-mac browser title)" "Bash(jarvis-mac browser tabs)" "Bash(jarvis-mac browser text)")
 fi
 if [ -x ~/.local/bin/jarvis-approve ]; then
   MACTOOLS+=("Bash(jarvis-approve:*)")
@@ -119,7 +122,7 @@ TOOLS=(Read Glob Grep Edit Write WebSearch WebFetch ToolSearch TodoWrite
 DIRS=(); for d in "${ADD[@]}"; do DIRS+=(--add-dir "$d"); done
 SESS=(); [ -n "$SID" ] && SESS=(--session-id "$SID")
 DENY=()   # on a Mac a job never runs Lua inside Hammerspoon, whatever --tools allows
-[ -x ~/.local/bin/jarvis-mac ] && DENY=(--disallowedTools "Bash(jarvis-mac hs:*)")
+[ -x ~/.local/bin/jarvis-mac ] && DENY=(--disallowedTools "Bash(jarvis-mac hs:*)" "Bash(jarvis-mac hs)" "Bash(jarvis-mac browser js:*)" "Bash(jarvis-mac standdown:*)")
 
 (
   ok=1

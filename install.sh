@@ -443,6 +443,13 @@ elif ! grep -qxF "$RULES_IMPORT" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
   mkdir -p "$HOME/.claude"; [ -f "$HOME/.claude/CLAUDE.md" ] && cp -p "$HOME/.claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md.bak.$(date +%s)"
   printf '\n# Jarvis kit rules (added by jarvis-kit)\n%s\n' "$RULES_IMPORT" >> "$HOME/.claude/CLAUDE.md" && ok "kit rules linked in ~/.claude/CLAUDE.md"
 fi
+# On a Mac, also what every Claude session there should know (jarvis-mac, who may do what, asking before anything
+# irreversible): ~/.config/jarvis/mac-rules.md, one more import line.
+MAC_RULES_IMPORT="@~/.config/jarvis/mac-rules.md"
+if [ "$MAC" = 1 ] && [ "$DRY" != 1 ] && ! grep -qxF "$MAC_RULES_IMPORT" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
+  mkdir -p "$HOME/.claude"
+  printf '\n# Jarvis for Mac rules (added by jarvis-kit)\n%s\n' "$MAC_RULES_IMPORT" >> "$HOME/.claude/CLAUDE.md" && ok "Mac rules linked in ~/.claude/CLAUDE.md"
+fi
 
 # ---------------------------------------------------------------- Mac: Hammerspoon (keys, HUD, tray, menu bar), Claude Code hooks
 if [ "$MAC" = 1 ]; then

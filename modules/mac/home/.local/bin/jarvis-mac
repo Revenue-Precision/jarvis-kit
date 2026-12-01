@@ -68,6 +68,9 @@ Who may do what
 Jarvis itself
   jarvis-mac welcome                    the set-up window (what macOS has to allow, things to try)
   jarvis-mac selftest [--quick]         check on this Mac what works (--quick: no app is opened or driven)
+  jarvis-mac setting [list] · get <name> · set <name> <value> · reset <name|all> · voices
+                                        Jarvis's settings without an editor (mac.lua, your own file, wins)
+  jarvis-mac persona add "a rule" · undo · show   a rule for Jarvis, in ~/.config/jarvis/persona.md
   jarvis-mac tray · prompt · keys · permissions [ask] · ready · errors · reload · ping
   jarvis-mac hud [island|overlay|theme] island only, island and full-screen rings, or rings behind the windows;
                                         hud say "text" [seconds] puts a short line in the island

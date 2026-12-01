@@ -5,6 +5,7 @@
 local J = require("jarvis")
 local U = J.util
 local B = { status = {}, sessions = {}, routines = {}, count = 0 }
+local ask, toggle, holdKeys, voices, thisMac   -- defined further down
 
 local function run(name, ...)
   local args = { ... }
@@ -89,15 +90,37 @@ local function agents()
   table.sort(names)
   for _, name in ipairs(names) do
     local a = cfg[name]
-    list[#list + 1] = { title = (a.title or name) .. (a.session and "" or " (not set up yet)"), fn = run("jarvis-agent", "open", name) }
+    local title = a.title or name
+    list[#list + 1] = { title = title .. (a.session and "" or " (not set up yet)"), menu = {
+      { title = "Open Session", fn = run("jarvis-agent", "open", name) },
+      { title = "Give It a Task…", fn = function()
+        local btn, text = ask(title .. " agent", "What should it do? It works on a branch and opens a pull request.", "Start")
+        if btn then U.run("jarvis-agent", { "run", name, text }, function(_, out, err) U.say(U.trim(out ~= "" and out or (err ~= "" and err or "Started.")), 6); B.refresh() end) end
+      end },
+    } }
   end
   return list
 end
 
+-- what each job is doing, in the reading window
+local function progress(id)
+  U.run("jarvis-jobs", { "log", id, "40" }, function(_, out, err)
+    local f = J.state .. "job-progress.md"
+    U.write(f, "# What the job is doing\n\n```\n" .. U.trim(out ~= "" and out or err) .. "\n```\n")
+    U.run("mdview", { f, "Job progress" })
+  end)
+end
+local JOB = { running = { "yellow", "Running" }, failed = { "red", "Failed" }, stopped = { "grey", "Stopped" },
+  skipped = { "grey", "Skipped: Jarvis was paused" }, done = { "green", "Finished" } }
 local function jobs()
   local dir, rows = J.share .. "jobs", {}
+  rows[1] = { title = "New Job…", fn = function()
+    local btn, text = ask("New Job", "What should Jarvis do? It works in the background and reports back.", "Start")
+    if btn then U.run("jarvis-do", { "--source", "menu", text }, function() B.refresh() end); U.say("On it. I'll report back.", 4) end
+  end }
+  rows[2] = { title = "-" }
   local ok, iter, state = pcall(hs.fs.dir, dir)
-  if not ok or not iter then return rows end
+  if not ok or not iter then rows[3] = { title = "No Jobs Yet", disabled = true }; return rows end
   local ids = {}
   for name in iter, state do if name:sub(1, 1) ~= "." then ids[#ids + 1] = name end end
   table.sort(ids, function(a, b) return a > b end)
@@ -105,12 +128,25 @@ local function jobs()
     local j = U.readJSON(dir .. "/" .. ids[i] .. "/job.json")
     if j then
       local id = ids[i]
-      local what = (j.status == "running" and "Running") or (j.status == "failed" and "Failed") or "Finished"
-      rows[#rows + 1] = { title = U.clip((tostring(j.task or id):gsub("%s+", " ")), 60),
-        image = dot((j.status == "running" and "yellow") or (j.status == "failed" and "red") or "green"),
-        tooltip = what .. ". Click to read it.", fn = function() U.run("jarvis-jobs", { "open", id }) end }
+      local look = JOB[j.status] or JOB.done
+      local items
+      if j.status == "running" then
+        items = { { title = "Show Progress", fn = function() progress(id) end },
+          { title = "Stop This Job", fn = function()
+            U.run("jarvis-jobs", { "stop", id }, function(_, out, err) U.say(U.trim(out ~= "" and out or err), 5); B.refresh() end)
+          end } }
+      else
+        items = { { title = "Read the Report", fn = function() U.run("jarvis-jobs", { "open", id }) end } }
+        if j.status ~= "done" then
+          items[#items + 1] = { title = "Try Again", fn = function()
+            U.run("jarvis-jobs", { "retry", id }, function(_, out, err) U.say(U.trim(out ~= "" and out or err), 5); B.refresh() end)
+          end }
+        end
+      end
+      rows[#rows + 1] = { title = U.clip((tostring(j.task or id):gsub("%s+", " ")), 60), image = dot(look[1]), tooltip = look[2], menu = items }
     end
   end
+  if #rows == 2 then rows[3] = { title = "No Jobs Yet", disabled = true } end
   return rows
 end
 
@@ -120,8 +156,18 @@ local function sessions()
   for _, s in ipairs(B.sessions or {}) do
     local id = s.id
     local look = SESSION[s.state] or SESSION.idle
-    rows[#rows + 1] = { title = U.clip(s.title or s.folder or id, 48) .. (s.ago and ("  ·  " .. s.ago) or ""),
-      image = dot(look[1]), tooltip = look[2] .. ". Click to open it.", fn = function() U.run("jarvis-sessions", { "open", id }) end }
+    local row = { title = U.clip(s.title or s.folder or id, 48) .. (s.ago and ("  ·  " .. s.ago) or ""), image = dot(look[1]), tooltip = look[2] }
+    if s.live then
+      row.menu = { { title = "Open", fn = function() U.run("jarvis-sessions", { "open", id }) end },
+        { title = "Send a Message…", disabled = s.state == "needs-you", fn = function()
+          local btn, text = ask(U.clip(s.title or "Session", 40), "What should it be told? It arrives as your next message there.", "Send")
+          if btn then U.run("jarvis-sessions", { "send", id, text }, function(_, out, err) U.say(U.trim(out ~= "" and out or err), 6) end) end
+        end } }
+    else
+      row.tooltip = look[2] .. ". Click to open it again."
+      row.fn = function() U.run("jarvis-sessions", { "open", id }) end
+    end
+    rows[#rows + 1] = row
   end
   return rows
 end
@@ -150,6 +196,14 @@ local function routines()
   return rows
 end
 
+-- ask(title, question, button) → true, the text (or nil when cancelled or empty)
+ask = function(title, question, button)
+  pcall(hs.focus)
+  local btn, text = hs.dialog.textPrompt(title, question, "", button, "Cancel")
+  if btn == button and U.trim(text) ~= "" then return true, U.trim(text) end
+  return nil
+end
+
 local function sub(title, rows, empty)
   if #rows == 0 then rows = { { title = empty, disabled = true } } end
   return { title = title, menu = rows }
@@ -165,7 +219,8 @@ local function shortcuts()
   }
   for _, b in ipairs(K.list()) do
     rows[#rows + 1] = { title = b.keys .. "   " .. b.label .. (b.shared and ("  (" .. b.shared .. " uses it too)") or ""),
-      fn = ACT[b.name], disabled = ACT[b.name] == nil, tooltip = b.spoken }
+      fn = ACT[b.name] or (b.run and function() U.run("/bin/sh", { "-c", b.run }) end),
+      disabled = ACT[b.name] == nil and not b.run, tooltip = b.spoken }
   end
   local held = K.holdName ~= nil   -- the hold key is listed with the others only when it works
   for _, s in ipairs(K.skipped) do if s.name == "hold" then held = false end end
@@ -180,6 +235,52 @@ local function shortcuts()
   rows[#rows + 1] = { title = "-" }
   rows[#rows + 1] = { title = "Change the Keys in Settings", fn = B.settings }
   return rows
+end
+
+-- ------------------------------------------------------------------------------------------------ settings, the Mac
+-- jarvis-mac setting, from the menu. A setting your own mac.lua sets can only be changed there: shown, not clickable.
+local function setting(name) local r = J.api and J.api.call("setting", { "get", name }) or {}; return r.ok and r.result end
+local function yours(name) return U.getPath ~= nil and U.user ~= nil and U.getPath(U.user, name) ~= nil end
+local function change(name, value)
+  local r = J.api.call("setting", { "set", name, value })
+  U.say(r.ok and tostring(r.result) or r.error, 5)
+end
+toggle = function(title, name)
+  local on = setting(name); on = (on == true or on == "on")
+  return { title = title, checked = on, disabled = yours(name), tooltip = yours(name) and "Set in your mac.lua" or nil,
+    fn = function() change(name, on and "off" or "on") end }
+end
+holdKeys = function()
+  local now = J.cfg.holdKey or false
+  local rows = {}
+  for _, k in ipairs({ { false, "Off" }, { "rightalt", "Right Option" }, { "rightcmd", "Right Command" }, { "rightctrl", "Right Control" }, { "fn", "fn" } }) do
+    rows[#rows + 1] = { title = k[2], checked = (now == k[1]), disabled = yours("holdKey"), fn = function() change("holdKey", k[1] or "off") end }
+  end
+  return rows
+end
+voices = function()
+  local r = J.api and J.api.call("setting", { "voices" }) or {}
+  local now = setting("voice")
+  local rows = { { title = "Mac Default", checked = (now == nil or now == U.null or now == ""), fn = function() change("voice", "default") end }, { title = "-" } }
+  for _, v in ipairs((r.ok and r.result) or {}) do
+    local name = type(v) == "table" and (v.name or v[1]) or v
+    if type(name) == "string" then rows[#rows + 1] = { title = name, checked = (now == name), fn = function() change("voice", name) end } end
+  end
+  if #rows == 2 then rows[3] = { title = "No other voices found", disabled = true } end
+  return rows
+end
+thisMac = function()
+  local awake = U.exists(J.state .. "awake")
+  local off = J.api and J.api.standdown and J.api.standdown() > 0
+  return {
+    { title = "Keep Mac Awake", checked = awake, fn = run("jarvis-mac", "awake", awake and "off" or "on") },
+    { title = off and "Let Jarvis Use the Mac Again" or "Hands Off the Mac for a Minute", fn = run("jarvis-mac", "standdown", off and "off" or "60"),
+      tooltip = "While it is on, no Claude session or job may press, type or click on this Mac" },
+    { title = "What Jarvis Did on the Mac", fn = function() U.run("/usr/bin/open", { "-a", "Console", J.state .. "logs/mac-actions.log" }) end,
+      tooltip = "Every change a Claude session or job made on this Mac, with the time" },
+    { title = "Check This Mac…", fn = function() U.run("jarvis-term", { "run", "Jarvis self-test", J.home, J.bin .. "jarvis-mac", "selftest" }) end,
+      tooltip = "Tries each thing Jarvis can do here, harmlessly, and says what works" },
+  }
 end
 
 -- Settings live in one small file. It opens in your text editor; the lines explain themselves.
@@ -235,7 +336,10 @@ function B.menu()
     { title = "-" },
     paused and { title = "Resume Jarvis", fn = run("jarvis-ctl", "resume") }
       or { title = "Pause Jarvis", fn = run("jarvis-ctl", "pause", "paused from the menu"), tooltip = "Jarvis stops asking Claude until you resume" },
-    { title = "Stop Talking", fn = run("jarvis-dismiss"), tooltip = tip("stop", "Jarvis goes quiet at once") },
+    { title = "Stop Everything Now", fn = run("jarvis-ctl", "pause", "--stop", "stopped from the menu"),
+      tooltip = "Pause Jarvis and stop the jobs that are running (their repositories are put back)" },
+    { title = "Stop Talking", fn = run("jarvis-dismiss"), tooltip = tip("stop", "Jarvis goes quiet at once, and keeps its hands off the Mac for a minute") },
+    { title = "This Mac", menu = thisMac() },
     { title = "-" },
     { title = "Set Up Jarvis…", fn = function() if J.welcome then J.welcome.show() end end, tooltip = "What macOS has to allow, and four things to try" },
     { title = "Settings", menu = {
@@ -243,6 +347,22 @@ function B.menu()
       { title = "Display", menu = { hud("island"), hud("overlay"), hud("theme") } },
       { title = "Hand Gestures (Experimental)", checked = s.gestures == true, fn = set("gestures") },
       { title = "-" },
+      toggle("Island", "hud.island"),
+      toggle("Island Details", "hud.chips"),
+      toggle("Show Where Jarvis Clicks", "ghostCursor"),
+      toggle("Window Snapping with ⌃⌥ Arrows", "windows"),
+      { title = "Hold a Key to Talk", menu = holdKeys() },
+      { title = "Mac Voice", menu = voices() },
+      { title = "-" },
+      { title = "Answer Permissions in Needs You", checked = s.trayPermissions ~= false,
+        fn = run("jarvis-ctl", "set", "tray-permissions", s.trayPermissions ~= false and "off" or "on"),
+        tooltip = "A Claude Code session that asks to run something shows it in Needs You, with Allow Once and Deny" },
+      { title = "…for Background Jobs Too", checked = s.trayPermissionsJobs == true, indent = 1,
+        fn = run("jarvis-ctl", "set", "tray-permissions-jobs", s.trayPermissionsJobs == true and "off" or "on"),
+        tooltip = "A background job waits for your answer instead of being refused" },
+      { title = "-" },
+      { title = "Reset All Settings", fn = function() local r = J.api.call("setting", { "reset", "all" }); U.say(r.ok and tostring(r.result) or r.error, 5) end,
+        tooltip = "Back to Jarvis's own settings (your mac.lua stays as it is)" },
       { title = "Edit Settings", fn = B.settings, tooltip = "~/.config/jarvis/mac.lua, in your text editor" },
       { title = "Reload Jarvis", fn = function() hs.reload() end, tooltip = "After you change a setting" },
     } },
