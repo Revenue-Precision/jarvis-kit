@@ -6,7 +6,7 @@
   systemctl --user is-active|is-enabled [--quiet] UNIT...
   systemctl --user list-units [PATTERN...]             running background jobs started with systemd-run
   systemctl --user list-timers [--output=json]         the enabled timers and their schedules (json: next and last run)
-  systemctl --user show [-p A,B] UNIT...               the properties jarvis-crew reads (state, last result, schedule)
+  systemctl --user show [-p A,B] UNIT...               the properties jarvis-agents reads (state, last result, schedule)
   systemctl --user daemon-reload                       reload enabled agents whose unit file changed
   systemctl --user status UNIT
   systemctl suspend                                    put the Mac to sleep
@@ -53,7 +53,7 @@ def usec(t):
 
 
 def show(unit):
-    """The properties jarvis-crew reads, the way systemd prints them (one Key=Value per line)."""
+    """The properties jarvis-agents reads, the way systemd prints them (one Key=Value per line)."""
     base, f, en = L.base_of(unit), L.UNITS / unit, unit in L.read_enabled()
     P = L.parse_unit(f)
     d = {"Id": unit, "LoadState": "loaded" if f.exists() else "not-found", "UnitFileState": "enabled" if en else "disabled",
@@ -65,13 +65,16 @@ def show(unit):
         d["TimersMonotonic"] = " ".join(f"{{ OnUnitActiveUSec={x} ; }}" for x in T.get("OnUnitActiveSec", []))
         nxt, last = L.timer_times(base)
         d["NextElapseUSecRealtime"], d["LastTriggerUSec"] = usec(nxt if en else None), usec(last)
+    elif unit.endswith(".path"):   # a watched folder: active while it is switched on
+        d["ActiveState"] = "active" if en and L.loaded(base) else "inactive"
+        d["LastTriggerUSec"] = usec(L.last_run(base))
     else:
         st = L.job_state(base)
         run_ = st["running"] or bool(L.transient(unit))
         failed = not run_ and st["exit"] not in (None, 0)
         d["ActiveState"] = "active" if run_ else "failed" if failed else "inactive"
         d["SubState"] = "running" if run_ else "failed" if failed else "dead"
-        d["Result"] = "exit-code" if failed else "success"
+        d["Result"] = ("signal" if st.get("signal") else "exit-code") if failed else "success"
         ex = (P.get("Service", {}).get("ExecStart") or [""])[-1].lstrip("-@+!")
         if ex:
             argv = L.expand(ex)

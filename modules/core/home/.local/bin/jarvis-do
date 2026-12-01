@@ -6,6 +6,9 @@
 #   jarvis-do --image shot.png --cwd DIR "fix what's on screen"     with a screenshot
 #   jarvis-do --add-dir ~/.config ...   extra folder it may edit;  --tools "Bash(x:*)" extra tools
 #   jarvis-do --quiet ...   no voice;  --wait  block until finished (batch use)
+#   jarvis-do --read-only ...   look, don't change: no edits outside its own job folder, only read-only commands
+#   jarvis-do --no-send ...     no sending, replying, drafting or calendar changes, and no web fetches
+#   jarvis-do --only-edit FILE  may edit exactly that file (repeatable) and nothing else outside its job folder
 #
 # Limits: edits only inside --cwd / --add-dir folders; code goes on a new branch
 # jarvis/<id>, committed, never pushed/merged/deployed; email & calendar read-only;
@@ -66,11 +69,16 @@ co_restore() {   # idempotent; returns 1 (and says why on stderr) if the checkou
 # --- end shared checkout ---
 JOBS=~/.local/share/jarvis/jobs; mkdir -p "$JOBS"
 CWD=""; IMG=""; QUIET=0; WAIT=0; SOURCE="manual"; ADD=(); EXTRA=(); OPTS=()   # OPTS: the options again, for jarvis-jobs retry
+READONLY=0; NOSEND=0; ONLY=()
 while [[ $# -gt 0 ]]; do case "$1" in
   --cwd) CWD="$2"; OPTS+=("$1" "$2"); shift 2;; --image) IMG="$2"; OPTS+=("$1" "$2"); shift 2;; --quiet) QUIET=1; OPTS+=("$1"); shift;; --wait) WAIT=1; shift;;
   --source) SOURCE="$2"; shift 2;; --add-dir) ADD+=("$2"); OPTS+=("$1" "$2"); shift 2;; --tools) EXTRA+=("$2"); OPTS+=("$1" "$2"); shift 2;;
+  --read-only) READONLY=1; OPTS+=("$1"); shift;; --no-send) NOSEND=1; OPTS+=("$1"); shift;;
+  --only-edit) case "$2" in /*) ;; *) echo "jarvis-do: --only-edit needs an absolute path" >&2; exit 2;; esac
+               ONLY+=("$2"); OPTS+=("$1" "$2"); shift 2;;
   *) break;; esac; done
-TASK="$*"; [[ -z "$TASK" ]] && { sed -n '2,12p' "$0"; exit 1; }
+TASK="$*"; [[ -z "$TASK" ]] && { sed -n '2,15p' "$0"; exit 1; }
+[[ $READONLY = 1 ]] && APPROVE_RULE=""   # it asks for nothing: it only looks
 ID=$(date +%m%d-%H%M%S)-$RANDOM; J="$JOBS/$ID"; mkdir -p "$J"
 [[ -n "$IMG" ]] && cp "$IMG" "$J/screen.png"
 WORKDIR=$(cd "${CWD:-$J}" 2>/dev/null && pwd) || WORKDIR="$J"
@@ -101,6 +109,11 @@ EOF
   [[ -n "$BRANCH" ]] && echo "This is $REPO, switched to a fresh branch '$BRANCH' based on the last commit (any uncommitted work there was set aside and comes back when you finish). Make the change, build and run the tests (bin/build, bin/test, make, npm test etc.), and COMMIT on this branch. Never push, merge, deploy, switch branches, stash, or create git worktrees or clones."
   cat <<EOF
 Rules: send emails or messages only when $ME's request explicitly asks you to send them; that request is the approval, so don't ask again or read drafts back first. Otherwise never send. Never buy anything, never delete user data, never deploy.$APPROVE_RULE $SUDO_RULE If the real fix needs something you are not allowed to do (sudo, a package install, a purchase, a decision), do everything up to that point and say exactly what $ME needs to do.
+EOF
+  [[ $READONLY = 1 ]] && echo "This job only looks: change nothing outside your working directory, run only commands that read, and don't install, build, commit or ask for approvals."
+  [[ $NOSEND = 1 ]] && echo "Nothing may leave this machine in $ME's name: no email, message, reply, draft, calendar change or web fetch. If the job needs one, say so in the report."
+  [[ ${#ONLY[@]} -gt 0 ]] && echo "Outside your working directory you may edit only: ${ONLY[*]}."
+  cat <<EOF
 Finish with a report in exactly this shape:
 SPOKEN: <one or two sentences for $VN to say aloud: the outcome, in persona>
 ---
@@ -119,10 +132,38 @@ TOOLS=(Read Glob Grep Edit Write WebSearch WebFetch ToolSearch TodoWrite
   mcp__claude_ai_Google_Calendar__create_event mcp__claude_ai_Google_Calendar__update_event
   mcp__claude_ai_Google_Calendar__list_events mcp__claude_ai_Google_Calendar__search_events mcp__claude_ai_Google_Calendar__get_event
   "${MACTOOLS[@]}" "${EXTRA[@]}")
+MODE=acceptEdits; NOTOOLS=()
+if [[ $READONLY = 1 || ${#ONLY[@]} -gt 0 ]]; then
+  # No bare Edit or Write, and no acceptEdits (it would accept any edit in the working folders): edits only in the
+  # job's own folder and in the --only-edit files, each by its own rule ("//" is an absolute path in Claude Code's rules).
+  MODE=default; KEEP=()
+  for t in "${TOOLS[@]}"; do case "$t" in Edit|Write) ;; *) KEEP+=("$t");; esac; done
+  TOOLS=("${KEEP[@]}" "Edit(/$J/**)" "Write(/$J/**)")
+  for f in "${ONLY[@]}"; do TOOLS+=("Edit(/$f)" "Write(/$f)"); ADD+=("$(dirname "$f")"); done
+fi
+if [[ $READONLY = 1 ]]; then   # only commands that look: no installs, builds, commits or approvals
+  KEEP=()
+  for t in "${TOOLS[@]}"; do case "$t" in
+    "Bash(ls:*)"|"Bash(cat:*)"|"Bash(head:*)"|"Bash(tail:*)"|"Bash(wc:*)"|"Bash(find:*)"|"Bash(grep:*)"|"Bash(rg:*)"|"Bash(jq:*)"|"Bash(file:*)") KEEP+=("$t");;
+    "Bash(git status:*)"|"Bash(git diff:*)"|"Bash(git log:*)"|"Bash(git show:*)"|"Bash(journalctl:*)"|"Bash(coredumpctl:*)") KEEP+=("$t");;
+    "Bash(jarvis-mac lease)") ;;
+    "Bash(mdfind:*)"|"Bash(brew list:*)"|"Bash(jarvis-mac "*) KEEP+=("$t");;   # on a Mac: the jarvis-mac verbs that only look
+    Bash\(*) ;;
+    *) KEEP+=("$t");; esac; done
+  TOOLS=("${KEEP[@]}")
+fi
+if [[ $NOSEND = 1 ]]; then   # nothing leaves the machine in its name
+  NOTOOLS=(mcp__claude_ai_Gmail__send_message mcp__claude_ai_Gmail__reply mcp__claude_ai_Gmail__create_draft mcp__claude_ai_Gmail__update_draft
+    mcp__claude_ai_Google_Calendar__create_event mcp__claude_ai_Google_Calendar__update_event WebFetch)
+  KEEP=()
+  for t in "${TOOLS[@]}"; do case " ${NOTOOLS[*]} " in *" $t "*) ;; *) KEEP+=("$t");; esac; done
+  TOOLS=("${KEEP[@]}")
+fi
 DIRS=(); for d in "${ADD[@]}"; do DIRS+=(--add-dir "$d"); done
 SESS=(); [ -n "$SID" ] && SESS=(--session-id "$SID")
-DENY=()   # on a Mac a job never runs Lua inside Hammerspoon, whatever --tools allows
-[ -x ~/.local/bin/jarvis-mac ] && DENY=(--disallowedTools "Bash(jarvis-mac hs:*)" "Bash(jarvis-mac hs)" "Bash(jarvis-mac browser js:*)" "Bash(jarvis-mac standdown:*)")
+DENYT=("${NOTOOLS[@]}")   # on a Mac a job never runs Lua inside Hammerspoon, whatever --tools allows
+[ -x ~/.local/bin/jarvis-mac ] && DENYT+=("Bash(jarvis-mac hs:*)" "Bash(jarvis-mac hs)" "Bash(jarvis-mac browser js:*)" "Bash(jarvis-mac standdown:*)")
+DENY=(); [ ${#DENYT[@]} -gt 0 ] && DENY=(--disallowedTools "${DENYT[@]}")
 
 (
   ok=1
@@ -139,7 +180,7 @@ DENY=()   # on a Mac a job never runs Lua inside Hammerspoon, whatever --tools a
   fi
   cd "$WORKDIR"
   if [[ $ok = 1 ]]; then
-    ~/.local/bin/jarvis-claude "do:${SOURCE:-voice}" -p "$(cat "$J/prompt.txt")" --model claude-opus-5-5 --permission-mode acceptEdits "${DIRS[@]}" \
+    ~/.local/bin/jarvis-claude "do:${SOURCE:-voice}" -p "$(cat "$J/prompt.txt")" --model claude-opus-5-5 --permission-mode "$MODE" "${DIRS[@]}" \
       "${SESS[@]}" --allowedTools "${TOOLS[@]}" "${DENY[@]}" < /dev/null 8>&- > "$J/raw.txt" 2>>"$J/log.txt"
     rc=$?
   else rc=1; fi

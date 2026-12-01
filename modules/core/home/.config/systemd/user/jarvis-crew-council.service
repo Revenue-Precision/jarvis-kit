@@ -1,6 +1,0 @@
-[Unit]
-Description=Jarvis Crew council: a read-only review of your scheduled agents that suggests improvements
-[Service]
-Type=oneshot
-ExecStart=%h/.local/bin/jarvis-crew council --wait
-TimeoutStartSec=1h

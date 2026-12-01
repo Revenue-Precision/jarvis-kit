@@ -22,6 +22,8 @@ AGENTS = HOME / "Library/LaunchAgents"       # enabled units: loaded at every lo
 TRANSIENT = STATE / "launchd"                # started but not enabled: this login only
 RUN = STATE / "run"                          # <unit>.pid for systemd-run stand-ins
 LOGS = HOME / ".local/state/jarvis/logs"
+RAN = HOME / ".local/state/jarvis/ran"       # <base>: touched each time launchd starts the job (see RAN_SH)
+RAN_SH = STATE / "ran.sh"                    # BASH_ENV of every job: the start stamp, for the Agents view
 PREFIX = "com.jarvis."
 DAYS = {"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6}
 
@@ -191,7 +193,9 @@ def build(base, triggers=None, path=None):
     S = svc["Service"]
     argv = shlex.split(expand(S["ExecStart"][-1].lstrip("-@+!")))
     # launchd gives a job no locale; without one pbcopy and Python mangle anything that isn't plain ASCII
-    env = {"PATH": path or kit_path(), "HOME": str(HOME), "LC_CTYPE": "en_US.UTF-8"}
+    env = {"PATH": path or kit_path(), "HOME": str(HOME), "LC_CTYPE": "en_US.UTF-8",
+           # launchd keeps no record of when a job started: bash reads BASH_ENV first, and ran.sh notes the time
+           "BASH_ENV": str(RAN_SH), "JARVIS_RAN": str(RAN / base)}
     for e in S.get("Environment", []):
         for kv in shlex.split(expand(e)):
             if "=" in kv:
@@ -240,6 +244,20 @@ def build(base, triggers=None, path=None):
 
 def plist_bytes(d):
     return plistlib.dumps(d, sort_keys=True)
+
+
+def write_ran_sh():
+    """The few lines every job's bash reads first (BASH_ENV): touch the job's start stamp, then forget both names so
+    nothing the job starts touches it again. A job that isn't a bash script (none of the kit's) leaves no stamp."""
+    text = ('# Jarvis for Mac (launchd.py): note when launchd started this job, for the Agents view\n'
+            'if [ -n "${JARVIS_RAN:-}" ]; then mkdir -p "${JARVIS_RAN%/*}" 2>/dev/null && : > "$JARVIS_RAN" 2>/dev/null; fi\n'
+            'unset JARVIS_RAN BASH_ENV\n')
+    try:
+        if not RAN_SH.is_file() or RAN_SH.read_text() != text:
+            STATE.mkdir(parents=True, exist_ok=True)
+            tmp = RAN_SH.with_suffix(".tmp"); tmp.write_text(text); tmp.replace(RAN_SH)
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------------------------------------- launchctl
@@ -296,7 +314,7 @@ def install(base, now=True):
     if not enabled:
         unload(base); dst.unlink(missing_ok=True); return None
     data = plist_bytes(build(base, enabled))
-    AGENTS.mkdir(parents=True, exist_ok=True); LOGS.mkdir(parents=True, exist_ok=True)
+    AGENTS.mkdir(parents=True, exist_ok=True); LOGS.mkdir(parents=True, exist_ok=True); write_ran_sh()
     changed = not dst.exists() or dst.read_bytes() != data
     if changed:
         tmp = dst.with_suffix(".tmp"); tmp.write_bytes(data); tmp.replace(dst)
@@ -311,6 +329,7 @@ def install(base, now=True):
 
 def start(base):
     """systemctl start: run it now. A unit that isn't enabled is loaded for this login only."""
+    write_ran_sh()
     if not loaded(base):
         dst = AGENTS / f"{PREFIX}{base}.plist"
         if not dst.exists():
@@ -358,12 +377,27 @@ def next_fire(entries, after):
 
 
 def last_run(base):
-    """When the job last ran: the last time launchd wrote to its log (None when it never has)."""
+    """When the job last started: its start stamp (ran.sh), else the last time launchd wrote to its log (None when
+    there is neither)."""
+    try:
+        return int((RAN / base).stat().st_mtime)
+    except OSError:
+        pass
     try:
         st = (LOGS / f"{base}.log").stat()
     except OSError:
         return None
     return int(st.st_mtime) if st.st_size else None
+
+
+def loaded_at(base):
+    """When the agent was last written for launchd (StartInterval counts from its load), or None."""
+    for d in (AGENTS, TRANSIENT):
+        try:
+            return int((d / f"{PREFIX}{base}.plist").stat().st_mtime)
+        except OSError:
+            pass
+    return None
 
 
 def timer_times(base, now=None):
@@ -385,7 +419,7 @@ def timer_times(base, now=None):
     if every:
         try:
             secs = max(10, seconds(every[-1]))
-            n = (last or now) + secs
+            n = (last or loaded_at(base) or now) + secs
             if n <= now:
                 n += ((now - n) // secs + 1) * secs
             cands.append(n)
@@ -395,13 +429,16 @@ def timer_times(base, now=None):
 
 
 def job_state(base):
-    """{"running", "exit" (the last exit code, None when it never exited), "loaded"} from launchctl print."""
+    """{"running", "exit" (the last exit code, None when it never exited; -1 when a signal ended it), "signal",
+    "loaded"} from launchctl print."""
     r = launchctl("print", f"{domain()}/{PREFIX}{base}")
     if r.returncode != 0:
-        return {"running": False, "exit": None, "loaded": False}
+        return {"running": False, "exit": None, "signal": False, "loaded": False}
     m = re.search(r"^\s*last exit code = (-?\d+)", r.stdout, re.M)
+    sig = re.search(r"^\s*last terminating signal = ", r.stdout, re.M) is not None
+    code = int(m.group(1)) if m else (-1 if sig else None)
     return {"running": re.search(r"^\s*state = running", r.stdout, re.M) is not None,
-            "exit": int(m.group(1)) if m else None, "loaded": True}
+            "exit": code, "signal": sig and not m, "loaded": True}
 
 
 # ---------------------------------------------------------------------------------------------- transient units
