@@ -1,9 +1,13 @@
 #include "viewrequests.h"
 
+#include <QDir>
+#include <QFile>
 #include <QLocalSocket>
+#include <QLockFile>
 #include <QTimer>
 
 #ifdef Q_OS_UNIX
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -40,16 +44,52 @@ QString ViewRequests::parse(const QStringList &args, QString *error) {
     return view;
 }
 
+#ifdef Q_OS_UNIX
+namespace {
+// A real folder (not a link), owned by this user, that nobody else can write to.
+bool isPrivateFolder(const QString &path) {
+    struct stat st;
+    return !path.isEmpty() && ::lstat(QFile::encodeName(path).constData(), &st) == 0 && S_ISDIR(st.st_mode)
+           && st.st_uid == ::getuid() && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0;
+}
+}  // namespace
+#endif
+
+QString ViewRequests::socketDirectory() {
+#ifdef Q_OS_UNIX
+#ifdef Q_OS_MACOS
+    // A Mac's temporary folder ($TMPDIR, /var/folders/…/T) is already this user's own.
+    const QString own = QDir::tempPath();
+#else
+    const QString own = qEnvironmentVariable("XDG_RUNTIME_DIR");
+#endif
+    if (isPrivateFolder(own))
+        return QDir::cleanPath(own);
+    // Else a folder of its own under the temporary folder, made private. If
+    // someone else made that name first it isn't ours, and nothing is used.
+    const QString mine = QDir::cleanPath(QDir::tempPath()) + QStringLiteral("/jarvis-chat-run-%1").arg(uint(::getuid()));
+    ::mkdir(QFile::encodeName(mine).constData(), 0700);  // fails harmlessly when it's there already
+    if (isPrivateFolder(mine)) {
+        ::chmod(QFile::encodeName(mine).constData(), 0700);
+        return mine;
+    }
+    return {};
+#else
+    return {};
+#endif
+}
+
 QString ViewRequests::defaultName() {
 #ifdef Q_OS_UNIX
-    return QStringLiteral("jarvis-chat-%1").arg(uint(getuid()));
+    const QString folder = socketDirectory();
+    return folder.isEmpty() ? QString() : folder + QStringLiteral("/jarvis-chat.sock");
 #else
     return QStringLiteral("jarvis-chat-%1").arg(qEnvironmentVariable("USERNAME"));
 #endif
 }
 
 bool ViewRequests::forward(const QString &view, const QString &name, int timeoutMs) {
-    if (!views().contains(view))
+    if (!views().contains(view) || name.isEmpty())
         return false;
     QLocalSocket socket;
     socket.connectToServer(name);
@@ -81,6 +121,8 @@ ViewRequests::ViewRequests(const QString &initialView, QObject *parent)
 }
 
 bool ViewRequests::listen(const QString &name) {
+    if (name.isEmpty())
+        return false;
     // Someone answers there: another window, which keeps the name.
     QLocalSocket probe;
     probe.connectToServer(name);
@@ -92,6 +134,19 @@ bool ViewRequests::listen(const QString &name) {
     QLocalServer::removeServer(name);
     m_server.setSocketOptions(QLocalServer::UserAccessOption);
     return m_server.listen(name);
+}
+
+ViewRequests::Start ViewRequests::start(const QString &name) {
+    if (name.isEmpty())
+        return Alone;
+    // One launch at a time from here to listening. A lock left by a launch
+    // that crashed is taken over; after 20 seconds this goes on without it.
+    QLockFile lock(name + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    lock.tryLock(20000);
+    if (!m_initialView.isEmpty() && forward(m_initialView, name))
+        return HandedOver;
+    return listen(name) ? Listening : Alone;
 }
 
 void ViewRequests::readFrom(QLocalSocket *socket) {

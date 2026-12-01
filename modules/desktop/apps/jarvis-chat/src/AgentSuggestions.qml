@@ -27,7 +27,17 @@ Popup {
         border.width: tab.hud ? 1 : 0
         Rectangle { visible: !tab.hud; width: 1; height: parent.height; color: tab.line }
     }
-    onClosed: tab.forceActiveFocus()
+    onOpened: tab.selectedSuggestion = ""
+    onClosed: { tab.selectedSuggestion = ""; tab.forceActiveFocus() }
+    // The suggestion picked with the arrows (A and X act on it): in view.
+    Connections {
+        target: tab
+        function onSelectedSuggestionChanged() {
+            if (!drawer.opened) return
+            const i = kit.agentSuggestions.findIndex(function (s) { return s.id === tab.selectedSuggestion })
+            if (i >= 0) list.positionViewAtIndex(i, ListView.Contain)
+        }
+    }
 
     contentItem: FocusScope {
         focus: true
@@ -41,7 +51,7 @@ Popup {
                 Layout.fillWidth: true
                 Text {
                     Layout.fillWidth: true
-                    text: tab.waitingItems.length > 0 ? qsTr("Suggestions: %1 waiting").arg(tab.waitingItems.length)
+                    text: tab.waitingItems.length > 0 ? qsTr("Suggestions · %1").arg(tab.waitingItems.length)
                                                       : qsTr("Suggestions")
                     font.family: tab.font
                     font.pixelSize: 15

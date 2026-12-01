@@ -25,14 +25,21 @@ Item {
     // ------------------------------------------------------------ blocks
     // Narrow: the blocks one under the other, without the core.
     readonly property bool stacked: width < 700
+    // The kit's own block titles read in your language; a title you gave a
+    // block (in agents-view.json) shows as you wrote it.
+    function blockTitle(g) {
+        void translator.language
+        const own = { day: ["Your day", qsTr("Your day")], reports: ["Reports", qsTr("Reports")],
+                      system: ["System", qsTr("System")], other: ["Other", qsTr("Other")] }[g.key]
+        if (own && (!g.title || g.title === own[0])) return own[1]
+        return g.title || g.key
+    }
     readonly property var blocks: {
         const out = []
         for (const g of tab.groups) {
             const agents = tab.agents.filter(function (a) { return a.group === g.key })
             if (agents.length)
-                // "Other" is translated unless you gave that block a title of your own.
-                out.push({ key: g.key, title: g.key === "other" && (!g.title || g.title === "Other") ? qsTr("Other") : g.title,
-                           side: map.stacked ? 0 : g.side, agents: agents })
+                out.push({ key: g.key, title: blockTitle(g), side: map.stacked ? 0 : g.side, agents: agents })
         }
         return out
     }
@@ -117,8 +124,10 @@ Item {
     function kindColor(k) {
         return k === "note" ? tab.noteColor : k === "question" ? tab.askColor : k === "update" ? tab.updateColor : tab.improveColor
     }
-    readonly property int questions: kit.agentSuggestions.filter(function (s) { return s.kind === "question" }).length
-    readonly property int waitingCount: kit.agentSuggestions.length
+    // The same counts as the header and the Suggestions button: questions
+    // waiting for you, and everything that wants something from you.
+    readonly property int questions: tab.questionsWaiting.length
+    readonly property int waitingCount: tab.waitingItems.length
     readonly property bool anyRunning: tab.agents.some(function (a) { return a.state === "running" })
 
     // The core's state: amber while a review runs,
@@ -365,7 +374,7 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: kit.reviewRunning ? qsTr("reviewing…")
                       : map.questions > 0 ? qsTr("%n for you", "", map.questions)
-                      : map.waitingCount > 0 ? qsTr("%n waiting", "", map.waitingCount) : qsTr("standing by")
+                      : map.waitingCount > 0 ? qsTr("suggestions: %1").arg(map.waitingCount) : qsTr("standing by")
                 font.family: tab.font; font.pixelSize: tab.hud ? 11 : 12; font.letterSpacing: tab.hud ? 1 : 0
                 color: kit.reviewRunning || map.waitingCount > 0 ? map.coreColor : tab.dim
             }
@@ -402,10 +411,10 @@ Item {
             required property var modelData
             readonly property var block: modelData.block
             readonly property var links: map.linksForBlock(block)
+            // Questions waiting for you here: the header's count, block by block.
             readonly property int waiting: {
-                let n = 0
-                for (const a of block.agents) n += a.questions
-                return n
+                const ids = block.agents.map(function (a) { return a.id })
+                return ids.reduce(function (n, id) { return n + tab.questionsFor(id) }, 0)
             }
             x: modelData.x; y: modelData.y
             width: modelData.w; height: modelData.h
@@ -617,7 +626,7 @@ Item {
                     color: tile.selected && tab.hud ? tab.accent : tab.strong
                     elide: Text.ElideRight
                 }
-                AgentBadge { count: tile.agent.questions }
+                AgentBadge { count: tab.questionsFor(tile.agent.id) }
                 AgentIconButton {
                     icon: "chat"
                     tip: qsTr("Ask or tell %1").arg(tile.agent.name)

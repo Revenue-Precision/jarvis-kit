@@ -7,7 +7,9 @@ import QtQuick.Layouts
 // something (a quick chat: a short reply in seconds, small changes made on the
 // spot), the conversation or its last report, its questions with their
 // answers, its schedule, and the ways to work with it. What agents and models
-// write is shown as plain text, never formatting.
+// write is shown as plain text, never formatting. However small the window,
+// the ways to work with it stay at the bottom, in view: the middle (the
+// conversation, the suggestions, the schedule) scrolls when it has to.
 Popup {
     id: panel
     readonly property var agent: tab.current
@@ -53,12 +55,26 @@ Popup {
     // conversation. (Only a different agent: a refresh brings the same one anew.)
     readonly property string agentId: agent ? agent.id : ""
     onAgentIdChanged: {
+        tab.selectedSuggestion = ""
         if (!opened || !agent) return
         showing = "chat"
         kit.loadAgentChat(agent.id)
         Qt.callLater(toEnd)
     }
-    onClosed: { ask.text = ""; tab.forceActiveFocus() }
+    onClosed: { ask.text = ""; tab.selectedSuggestion = ""; tab.forceActiveFocus() }
+    // The suggestion picked with the arrows (A and X act on it): in view.
+    Connections {
+        target: tab
+        function onSelectedSuggestionChanged() {
+            if (!panel.opened) return
+            const i = panel.suggestions.findIndex(function (s) { return s.id === tab.selectedSuggestion })
+            if (i < 0) return
+            suggestionList.positionViewAtIndex(i, ListView.Contain)
+            const top = suggestionList.y, bottom = top + suggestionList.height
+            if (bottom > middle.contentY + middle.height) middle.contentY = Math.max(0, bottom - middle.height)
+            if (top < middle.contentY) middle.contentY = top
+        }
+    }
 
     contentItem: FocusScope {
         id: keyScope
@@ -134,111 +150,132 @@ Popup {
                 }
             }
 
-            // The conversation, or the last report.
-            RowLayout {
-                Layout.fillWidth: true
-                visible: panel.chat.length > 0 && panel.reportBody.length > 0
-                spacing: 0
-                Repeater {
-                    model: [["chat", qsTr("Conversation")], ["report", isMac ? qsTr("Last Report") : qsTr("Last report")]]
-                    delegate: AgentButton {
-                        required property var modelData
-                        small: true
-                        text: modelData[1]
-                        bold: panel.showing === modelData[0]
-                        opacity: panel.showing === modelData[0] ? 1 : 0.55
-                        onClicked: { panel.showing = modelData[0]; Qt.callLater(panel.toEnd) }
-                    }
-                }
-            }
             Flickable {
-                id: reading
+                id: middle
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumHeight: 60
                 clip: true
-                contentHeight: readingColumn.implicitHeight
+                contentWidth: width
+                contentHeight: middleColumn.height
+                interactive: contentHeight > height + 1
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                // A new line in the conversation (yours, the reply): follow it.
-                onContentHeightChanged: panel.toEnd()
-                Column {
-                    id: readingColumn
-                    width: reading.width - 12
-                    spacing: 6
-                    Repeater {
-                        model: panel.showChat ? panel.chat : []
-                        delegate: Text {
-                            required property var modelData
-                            width: readingColumn.width
-                            text: (modelData.who === "you" ? (tab.you || qsTr("You")) : (panel.agent ? panel.agent.name : "")) + ": " + modelData.text
-                            color: modelData.who === "you" ? tab.youColor : modelData.failed ? tab.bad : tab.agentColor
-                            opacity: modelData.who === "you" && !tab.hud ? 0.75 : 1
-                            font.family: tab.font
-                            font.pixelSize: 13
-                            lineHeight: 1.15
-                            wrapMode: Text.Wrap
-                            textFormat: Text.PlainText
+                ScrollBar.vertical: ScrollBar { policy: middle.interactive ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
+                ColumnLayout {
+                    id: middleColumn
+                    width: middle.width
+                    height: Math.max(middle.height, implicitHeight)
+                    spacing: 8
+
+                    // The conversation, or the last report.
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: panel.chat.length > 0 && panel.reportBody.length > 0
+                        spacing: 0
+                        Repeater {
+                            model: [["chat", qsTr("Conversation")], ["report", isMac ? qsTr("Last Report") : qsTr("Last report")]]
+                            delegate: AgentButton {
+                                required property var modelData
+                                small: true
+                                text: modelData[1]
+                                bold: panel.showing === modelData[0]
+                                opacity: panel.showing === modelData[0] ? 1 : 0.55
+                                onClicked: { panel.showing = modelData[0]; Qt.callLater(panel.toEnd) }
+                            }
                         }
                     }
-                    Text {
-                        width: readingColumn.width
-                        visible: panel.showChat && panel.asking
-                        text: qsTr("%1 is thinking…").arg(panel.agent ? panel.agent.name : "")
-                        textFormat: Text.PlainText
-                        color: tab.updateColor
-                        opacity: 0.6
-                        font.family: tab.font
-                        font.pixelSize: 13
+                    Flickable {
+                        id: reading
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.minimumHeight: 90
+                        Layout.preferredHeight: 90
+                        clip: true
+                        contentHeight: readingColumn.implicitHeight
+                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        // A new line in the conversation (yours, the reply): follow it.
+                        onContentHeightChanged: panel.toEnd()
+                        Column {
+                            id: readingColumn
+                            width: reading.width - 12
+                            spacing: 6
+                            Repeater {
+                                model: panel.showChat ? panel.chat : []
+                                delegate: Text {
+                                    required property var modelData
+                                    width: readingColumn.width
+                                    text: (modelData.who === "you" ? (tab.you || qsTr("You")) : (panel.agent ? panel.agent.name : "")) + ": " + modelData.text
+                                    color: modelData.who === "you" ? tab.youColor : modelData.failed ? tab.bad : tab.agentColor
+                                    opacity: modelData.who === "you" && !tab.hud ? 0.75 : 1
+                                    font.family: tab.font
+                                    font.pixelSize: 13
+                                    lineHeight: 1.15
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.PlainText
+                                }
+                            }
+                            Text {
+                                width: readingColumn.width
+                                visible: panel.showChat && panel.asking
+                                text: qsTr("%1 is thinking…").arg(panel.agent ? panel.agent.name : "")
+                                textFormat: Text.PlainText
+                                color: tab.updateColor
+                                opacity: 0.6
+                                font.family: tab.font
+                                font.pixelSize: 13
+                            }
+                            Text {
+                                width: readingColumn.width
+                                visible: !panel.showChat
+                                text: panel.reportBody
+                                color: tab.ink
+                                font.family: tab.font
+                                font.pixelSize: 13
+                                lineHeight: 1.2
+                                wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
+                            }
+                            Text {
+                                width: readingColumn.width
+                                visible: panel.showChat && panel.chat.length === 0 && !panel.asking
+                                text: panel.agent ? tab.summaryOf(panel.agent, true) : ""
+                                textFormat: Text.PlainText
+                                color: panel.agent && panel.agent.state === "failed" && !panel.agent.summary ? tab.bad : tab.ink
+                                opacity: panel.agent && panel.agent.state === "failed" ? 0.9 : 0.5
+                                font.family: tab.font
+                                font.pixelSize: 13
+                                wrapMode: Text.Wrap
+                            }
+                        }
                     }
+
+                    // Its questions and the suggestions about it.
+                    ListView {
+                        id: suggestionList
+                        Layout.fillWidth: true
+                        // A share of the panel, so the conversation keeps room too.
+                        Layout.preferredHeight: Math.min(contentHeight, Math.max(110, panel.availableHeight * 0.32))
+                        visible: count > 0
+                        clip: true
+                        spacing: 6
+                        model: panel.suggestions
+                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        delegate: AgentSuggestion { width: suggestionList.width - 10 }
+                    }
+
                     Text {
-                        width: readingColumn.width
-                        visible: !panel.showChat
-                        text: panel.reportBody
+                        Layout.fillWidth: true
+                        text: panel.agent ? [panel.agent.schedule, panel.agent.script].filter(function (x) { return !!x }).join("   ·   ") : ""
+                        textFormat: Text.PlainText
+                        font.family: tab.font
+                        font.pixelSize: 11
                         color: tab.ink
-                        font.family: tab.font
-                        font.pixelSize: 13
-                        lineHeight: 1.2
-                        wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
-                    }
-                    Text {
-                        width: readingColumn.width
-                        visible: panel.showChat && panel.chat.length === 0 && !panel.asking
-                        text: panel.agent ? tab.summaryOf(panel.agent, true) : ""
-                        textFormat: Text.PlainText
-                        color: panel.agent && panel.agent.state === "failed" && !panel.agent.summary ? tab.bad : tab.ink
-                        opacity: panel.agent && panel.agent.state === "failed" ? 0.9 : 0.5
-                        font.family: tab.font
-                        font.pixelSize: 13
-                        wrapMode: Text.Wrap
+                        opacity: 0.45
+                        elide: Text.ElideMiddle
                     }
                 }
-            }
-
-            // Its questions and the suggestions about it.
-            ListView {
-                id: suggestionList
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(contentHeight, 200)
-                visible: count > 0
-                clip: true
-                spacing: 6
-                model: panel.suggestions
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                delegate: AgentSuggestion { width: suggestionList.width - 10 }
-            }
-
-            Text {
-                Layout.fillWidth: true
-                text: panel.agent ? [panel.agent.schedule, panel.agent.script].filter(function (x) { return !!x }).join("   ·   ") : ""
-                textFormat: Text.PlainText
-                font.family: tab.font
-                font.pixelSize: 11
-                color: tab.ink
-                opacity: 0.45
-                elide: Text.ElideMiddle
             }
 
             // Switched off here: switching it on may mean it runs on two

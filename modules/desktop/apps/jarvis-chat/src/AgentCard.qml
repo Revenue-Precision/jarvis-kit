@@ -46,7 +46,7 @@ Item {
                     color: tab.strong
                     elide: Text.ElideRight
                 }
-                AgentBadge { count: card.agent.questions }
+                AgentBadge { count: tab.questionsFor(card.agent.id) }
                 AgentIconButton {
                     icon: "chat"
                     tip: qsTr("Ask or tell %1").arg(card.agent.name)

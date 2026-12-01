@@ -24,7 +24,7 @@ FocusScope {
     readonly property bool dark: hud || appTheme.dark
     readonly property color bg: hud ? "#050a12" : appTheme.background
     readonly property color plate: hud ? "#0a1523" : appTheme.surface
-    readonly property color plateHover: hud ? "#0e1d30" : Qt.tint(appTheme.surface, tint(appTheme.accent, 0.07))
+    readonly property color plateHover: hud ? "#0e1d30" : Qt.tint(appTheme.surface, tint(accent, 0.07))
     readonly property color line: hud ? "#163452" : appTheme.selection
     readonly property color accent: hud ? "#5fd8ff" : appTheme.accent
     readonly property color onAccent: hud ? "#03141c" : appTheme.accentForeground
@@ -53,14 +53,16 @@ FocusScope {
     readonly property color rowColor: hud ? "#091320" : appTheme.surface
     readonly property color rowLine: hud ? "#132c45" : appTheme.selection
     readonly property color iconLine: hud ? "#1b3d5c" : appTheme.selection
-    readonly property color iconHover: hud ? "#12304a" : tint(appTheme.accent, 0.12)
+    readonly property color iconHover: hud ? "#12304a" : tint(accent, 0.12)
     readonly property color iconInk: hud ? "#8fc6dc" : appTheme.muted
     readonly property color scrim: hud ? "#b3050a12" : Qt.rgba(0, 0, 0, dark ? 0.45 : 0.22)
     readonly property int radius: hud ? 4 : appTheme.radius
     // HUD: Jarvis's typeface where it's installed (Omarchy), else the system's monospace.
     readonly property string font: hud ? (Qt.fontFamilies().indexOf("JetBrainsMono Nerd Font") >= 0 ? "JetBrainsMono Nerd Font" : monoFont)
                                        : Qt.application.font.family
-    function tint(c, a) { return Qt.rgba(c.r, c.g, c.b, a) }
+    // A colour at alpha a. The window's theme gives its colours as text
+    // ("#rrggbb"), which has no .r .g .b; Qt.lighter(c, 1) reads either as a colour.
+    function tint(c, a) { const k = Qt.lighter(c, 1.0); return Qt.rgba(k.r, k.g, k.b, a) }
     function stateColor(s) {
         return s === "running" ? accent : s === "failed" ? bad : s === "ok" ? ok : idle
     }
@@ -98,8 +100,23 @@ FocusScope {
     readonly property var groups: kit.agentsView.groups || []
     readonly property real nextReviewMs: kit.agentsView.nextReviewMs || 0
     readonly property string you: kit.agentsView.you || ""
-    // Suggestions that want something from you (not the ones being applied).
+    // Suggestions that want something from you (not the ones being applied):
+    // the Suggestions button and, when no question waits, the core count these.
     readonly property var waitingItems: kit.agentSuggestions.filter(function (s) { return s.status !== "applying" })
+    // Questions waiting for your answer. "Waiting" in the header, on a block
+    // and "for you" on the core all count these, from the same list, because a
+    // question is the one thing that never goes ahead without you.
+    readonly property var questionsWaiting: kit.agentSuggestions.filter(function (s) { return s.kind === "question" && s.status === "pending" })
+    function questionsFor(id) { return questionsWaiting.filter(function (s) { return (s.to || s.agent) === id }).length }
+    // The suggestion you're looking at: picked (clicked, or with the up and
+    // down arrows) in the open panel or the suggestions. A and X act on it
+    // and on nothing else.
+    property string selectedSuggestion: ""
+    readonly property var shownSuggestions: panel.opened ? panel.suggestions : suggestions.opened ? kit.agentSuggestions : []
+    readonly property var selected: {
+        for (const s of shownSuggestions) if (s.id === selectedSuggestion) return s
+        return null
+    }
     // The agents in the order they're drawn: the left blocks, then the right.
     readonly property var ordered: {
         const out = []
@@ -179,6 +196,8 @@ FocusScope {
     }
     function nameOf(id) {
         for (const a of agents) if (a.id === id) return a.name
+        if (id === "review") return qsTr("Review")
+        if (id === "you") return you || qsTr("You")
         return id
     }
     function lastMessage(id) {
@@ -214,13 +233,34 @@ FocusScope {
         const a = agents.find(function (x) { return x.id === id })
         if (a && a.report) kit.agentOpen(id)
     }
-    function approveFirst() {
-        for (const s of kit.agentSuggestions)
-            if (s.kind !== "question" && !busyWith(s)) { kit.suggestionApply(s.id); return }
+    // A and X: only the suggestion picked in what's open. With none picked
+    // the key picks one (it shows; the next press acts); with no panel or
+    // suggestions open it opens the suggestions.
+    function approveSelected() {
+        const s = selected
+        if (!s) { pickFirst(function (x) { return x.kind !== "question" }); return }
+        if (s.kind === "question" || busyWith(s)) return   // a question takes one of its own answers
+        selectedSuggestion = ""
+        kit.suggestionApply(s.id)
     }
-    function skipFirst() {
-        for (const s of kit.agentSuggestions)
-            if (!busyWith(s)) { kit.suggestionSkip(s.id); return }
+    function skipSelected() {
+        const s = selected
+        if (!s) { pickFirst(function () { return true }); return }
+        if (busyWith(s)) return
+        selectedSuggestion = ""
+        kit.suggestionSkip(s.id)
+    }
+    function pickFirst(fits) {
+        if (!panel.opened && !suggestions.opened) { suggestions.open(); return }
+        for (const s of shownSuggestions)
+            if (fits(s) && !busyWith(s)) { selectedSuggestion = s.id; return }
+    }
+    function moveSuggestion(step) {
+        const list = shownSuggestions
+        if (!list.length) return
+        let i = list.findIndex(function (s) { return s.id === selectedSuggestion })
+        i = i < 0 ? (step > 0 ? 0 : list.length - 1) : Math.max(0, Math.min(list.length - 1, i + step))
+        selectedSuggestion = list[i].id
     }
     function setTheme(name) { if (name !== kit.agentsTheme) kit.setAgentsTheme(name) }
     function move(step) {
@@ -260,6 +300,9 @@ FocusScope {
         if (key === Qt.Key_R) refresh()
         else if (key === Qt.Key_H) setTheme(hud ? "plain" : "hud")
         else if (mode === "list") handled = false
+        // Up and down pick a suggestion in the open panel (when it has some) or the suggestions.
+        else if ((key === Qt.Key_Up || key === Qt.Key_Down) && (suggestions.opened || (panel.opened && panel.suggestions.length > 0)))
+            moveSuggestion(key === Qt.Key_Up ? -1 : 1)
         else if (key === Qt.Key_Left) move(-1)
         else if (key === Qt.Key_Right) move(1)
         else if (key === Qt.Key_Up) move(mode === "cards" ? -grid.columns : -1)
@@ -273,8 +316,8 @@ FocusScope {
         else if (key === Qt.Key_O) openReport(currentId)
         else if (key === Qt.Key_U) { if (current) openPanel(currentId, true) }
         else if (key === Qt.Key_S) kit.agentsReview(panel.opened && current ? currentId : "")
-        else if (key === Qt.Key_A) approveFirst()
-        else if (key === Qt.Key_X) skipFirst()
+        else if (key === Qt.Key_A) approveSelected()
+        else if (key === Qt.Key_X) skipSelected()
         else if (key === Qt.Key_M) mode = mode === "map" ? "cards" : "map"
         else handled = false
         event.accepted = handled
@@ -342,11 +385,11 @@ FocusScope {
                     elide: Text.ElideRight
                     visible: kit.agentsViewLoaded && tab.agents.length > 0
                     text: (kit.agentsView.running > 0 ? qsTr("%n running", "", kit.agentsView.running) : qsTr("%n scheduled", "", tab.agents.length))
-                          + (kit.agentsView.waiting > 0 ? "  ·  " + qsTr("%n waiting", "", kit.agentsView.waiting) : "")
+                          + (tab.questionsWaiting.length > 0 ? "  ·  " + qsTr("%n waiting", "", tab.questionsWaiting.length) : "")
                     font.family: tab.font
                     font.pixelSize: 13
-                    color: kit.agentsView.waiting > 0 ? (tab.hud ? tab.askColor : tab.accent) : tab.ink
-                    opacity: kit.agentsView.waiting > 0 ? 0.9 : 0.55
+                    color: tab.questionsWaiting.length > 0 ? (tab.hud ? tab.askColor : tab.accent) : tab.ink
+                    opacity: tab.questionsWaiting.length > 0 ? 0.9 : 0.55
                 }
                 Item { Layout.fillWidth: true; visible: !(kit.agentsViewLoaded && tab.agents.length > 0) }
                 // Map | Cards | List
@@ -538,8 +581,9 @@ FocusScope {
                     ["L", qsTr("Resume the session that did its last run")],
                     ["O", qsTr("Open the full report")],
                     ["S", qsTr("Get suggestions (for the open agent, or all)")],
-                    ["A", qsTr("Approve the top suggestion")],
-                    ["X", qsTr("Skip the top suggestion")],
+                    ["↑ ↓", qsTr("In a panel or the suggestions: pick a suggestion")],
+                    ["A", qsTr("Approve the picked suggestion (a question takes one of its answers)")],
+                    ["X", qsTr("Skip the picked suggestion")],
                     ["M", qsTr("Map or cards")],
                     ["H", qsTr("Plain or HUD look")],
                     ["R", qsTr("Refresh now")],

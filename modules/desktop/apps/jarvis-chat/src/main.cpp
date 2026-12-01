@@ -54,8 +54,12 @@ int main(int argc, char *argv[]) {
     }
 
     Application app(argc, argv);
-    // Already open: hand it the view and stop here.
-    if (!initialView.isEmpty() && ViewRequests::forward(initialView))
+    // Already open (or still starting): hand it the view and stop here.
+    // Otherwise this window listens now, before the slow start below (the
+    // login shell's PATH can take seconds on a Mac), so a launch made while
+    // it starts is handed over instead of opening a second window.
+    ViewRequests viewRequests(initialView);
+    if (viewRequests.start() == ViewRequests::HandedOver)
         return 0;
 
     // Opened from the Finder, the app has a bare PATH; Claude Code and the
@@ -83,8 +87,6 @@ int main(int argc, char *argv[]) {
     Backend backend(BackendPaths::defaults(), &picker);
     Kit kit;
     Connections connections;
-    ViewRequests viewRequests(initialView);
-    viewRequests.listen();
     backend.setSpeechLanguage(translator.language());
     QObject::connect(&translator, &Translator::changed, &backend,
                      [&] { backend.setSpeechLanguage(translator.language()); });

@@ -9,6 +9,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSaveFile>
+#include <QStandardPaths>
 
 namespace {
 constexpr int kJobs = 12;
@@ -43,6 +45,7 @@ KitPaths KitPaths::defaults() {
     const QString briefs = kitEnv(paths.config, "JARVIS_BRIEFS_DIR");
     paths.briefs = briefs.isEmpty() ? home + "/Work/briefs" : briefs;
     paths.claudeHome = home + "/.claude";
+    paths.chatConfig = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/jarvis-chat";
     return paths;
 }
 
@@ -67,6 +70,34 @@ Kit::Kit(const KitPaths &paths, QObject *parent) : QObject(parent), m_paths(path
     m_settle.setSingleShot(true);
     m_settle.setInterval(900);
     connect(&m_settle, &QTimer::timeout, this, &Kit::refresh);
+    // The tab opens in the look it had last time, not Plain first and the HUD a moment later.
+    m_agentsTheme = startingAgentsTheme();
+}
+
+QString Kit::startingAgentsTheme() const {
+    if (!m_paths.chatConfig.isEmpty()) {
+        const QString shown = QString::fromUtf8(readAll(m_paths.chatConfig + "/agents-look")).trimmed();
+        if (shown == "plain" || shown == "hud")
+            return shown;
+    }
+    // Never shown here yet: what jarvis-agents will say, from the same file.
+    const QJsonDocument config = QJsonDocument::fromJson(readAll(m_paths.config + "/agents-view.json"));
+    return config.isObject() && config.object().value("theme").toString() == "hud" ? "hud" : "plain";
+}
+
+void Kit::setShownAgentsTheme(const QString &theme) {
+    if (theme != "plain" && theme != "hud")
+        return;
+    m_agentsTheme = theme;
+    // Kept in this app's own settings for the next start.
+    if (m_paths.chatConfig.isEmpty() || startingAgentsTheme() == theme)
+        return;
+    QDir().mkpath(m_paths.chatConfig);
+    QSaveFile file(m_paths.chatConfig + "/agents-look");
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write(theme.toUtf8() + "\n");
+        file.commit();
+    }
 }
 
 Kit::~Kit() {
@@ -565,8 +596,28 @@ QVariantMap Kit::parseAgentSuggestions(const QByteArray &json) {
         if (agent.isEmpty())
             agent = !to.isEmpty() ? to : from;
         const QString error = s.value("error").toString().simplified();
+        const QString detail = s.value("detail").toString().trimmed();
+        // What saying yes does, in full, and why it came up. jarvis-agents
+        // sends them as one detail ("why", a blank line, then the change);
+        // a quick chat's why is one line, "<name> in a quick chat: <what was said>".
+        QString change = s.value("change").toString().trimmed();
+        QString why = s.value("why").toString().trimmed();
+        if (!s.contains("change")) {
+            static const QRegularExpression chatWhy(QStringLiteral("^[^\\n]{1,80} in a quick chat: [^\\n]*\\n\\s*\\n"));
+            const QRegularExpressionMatch match = chatWhy.match(detail);
+            change = match.hasMatch() ? detail.mid(match.capturedLength()).trimmed() : detail;
+            if (match.hasMatch())
+                why = match.captured(0).trimmed();
+        }
+        // A question that starts a background job, or asks a plain yes to a
+        // change: the card shows all of what would be done before the yes.
+        static const QStringList yesNo{QStringLiteral("Yes, go ahead"), QStringLiteral("No")};
+        const bool startsJob = kind == "question"
+                               && (s.value("startsJob").toBool() || (answers == yesNo && title.startsWith("Start a job:")));
+        const bool confirm = kind == "question" && (startsJob || answers == yesNo);
         items.append(QVariantMap{{"id", id}, {"agent", agent}, {"kind", kind}, {"title", title},
-                                 {"detail", s.value("detail").toString().trimmed()}, {"answers", answers},
+                                 {"detail", detail}, {"answers", answers},
+                                 {"change", change}, {"why", why}, {"startsJob", startsJob}, {"confirm", confirm},
                                  {"from", from}, {"to", to}, {"status", status},
                                  {"error", status == "failed" ? clipLine(error) : QString()}});
     }
@@ -625,7 +676,7 @@ void Kit::loadAgentsView() {
                 m_agentsViewError.clear();
                 // A list read before the person last switched the look still says the old one.
                 if (themeAsked == m_themeAsked && m_themeWrites == 0)
-                    m_agentsTheme = parsed.value("theme").toString();
+                    setShownAgentsTheme(parsed.value("theme").toString());
             } else {
                 m_agentsViewError = agentsReason({}, err, tr("Couldn't list the agents."));
             }
@@ -771,7 +822,7 @@ void Kit::setAgentsTheme(const QString &theme) {
     ++m_themeAsked;
     ++m_themeWrites;
     if (m_agentsTheme != theme) {
-        m_agentsTheme = theme;
+        setShownAgentsTheme(theme);
         emit agentsViewChanged();
     }
     agentsAction({"settings", "theme", theme}, 30000, [this](bool) { --m_themeWrites; });

@@ -48,6 +48,8 @@ for a note one agent passes to another, amber for a question for you, and the te
 waits for its reply (the same four colours whatever your theme's accent). **Cards** shows the same agents in a grid.
 Each card has a status dot (running, done, failed), when it ran and runs next (or that it's switched off), a line of
 what it did, how many questions wait, and a chat and a terminal button. **List** shows agent sessions and background jobs.
+"Waiting", in the header, on a block and on the core ("for you"), always counts questions for you: the one thing that
+never goes ahead without you. **Suggestions · N** counts everything that wants something from you.
 
 Click an agent for its panel: last ran and next run, **Ask or tell** (a quick chat: a short reply in seconds, small
 changes made on the spot), the conversation or the last report (or, without one, the last lines the agent printed),
@@ -59,17 +61,22 @@ another computer, switch it off there first, since anything that sends must run 
 review of your agents (read-only: it changes nothing) suggests: **Approve** starts a background Jarvis job that makes
 the smallest change (the suggestion says **Working on it…** meanwhile, and if that fails, why, with **Try again** and
 **Skip**), **Skip** keeps it from coming back for 30 days, and two switches let notes or improvements go ahead without
-asking. Questions always wait for you. **Get suggestions** runs a review now; it takes a few minutes, and the core
+asking. Questions always wait for you. A question that starts a background job (one an agent proposed in a quick
+chat) or asks a plain yes to a change shows all of what saying yes does, above its answers, before you answer: the
+job's whole text (it scrolls when long), with what was said in the chat below it. **Get suggestions** runs a review now; it takes a few minutes, and the core
 turns amber while it works, whoever started it (you, the optional weekday schedule, a terminal).
 
 Two looks, for the whole tab (Map, Cards, List, the panel, the suggestions and the keys): **Plain**, the window's own
 colours and font, light or dark (the default), and **HUD**, a dark panel with a cyan accent, bracketed blocks, the
 core with its rings and a monospace font. The **Plain | HUD** switch in the tab's header (or H) changes it at once;
-`jarvis-agents settings theme plain|hud` keeps it in `~/.config/jarvis/agents-view.json`.
+`jarvis-agents settings theme plain|hud` keeps it in `~/.config/jarvis/agents-view.json`, and Jarvis Chat remembers
+the look it last showed (`~/.config/jarvis-chat/agents-look`), so the tab opens in it before `jarvis-agents` answers.
 
 Keys, while the tab has the keyboard and you aren't typing: arrows pick an agent, Space or Enter opens it, U asks it
 something, T talks to it in a terminal, L resumes its last run, O opens the full report, S gets suggestions (for the
-open agent, or all), A approves and X skips the top suggestion, M switches Map and Cards, H switches Plain and HUD, R
+open agent, or all), up and down pick a suggestion in an open panel or the suggestions (or click one), A approves
+and X skips the picked one (nothing else: with none picked, the key picks the first, and with nothing open it opens
+the suggestions; a question takes one of its own answers), M switches Map and Cards, H switches Plain and HUD, R
 refreshes, Esc closes, ? shows the keys. The tab refreshes every 30 seconds while it's open (every 5 while a review
 runs), and after everything you do; if a refresh fails, a line under the header says so.
 
@@ -83,8 +90,10 @@ plain text, never formatting.
 
 `jarvis-chat --view agents` opens the window on the Agents tab (also `today`, `work`, `night`, `usage`, `commands`,
 `controls`, `connections`, `guide` or `chat`). When the window is already open, the second launch hands the view to
-it (the window comes forward on that view, over a local socket only you can reach) and exits; a second launch without
-`--view` opens a second window, as before. On a Mac: `open -n -a "Jarvis Chat" --args --view agents`.
+it (the window comes forward on that view) and exits, also while the first window is still starting; a second
+launch without `--view` opens a second window, as before. The socket is in a folder only you can write to:
+`$XDG_RUNTIME_DIR` on Linux, your own temporary folder on a Mac, else a folder of its own (mode 700) in the temporary
+folder. On a Mac: `open -n -a "Jarvis Chat" --args --view agents`.
 
 Connections signs in with each tool's own browser flow: GitHub shows its one-time code in the window and opens
 github.com/login/device; Vercel's sign-in opens on its own; Gmail, Calendar, Vercel and Supabase connectors open

@@ -6,8 +6,11 @@ import QtQuick.Layouts
 // Approve starts a background Jarvis job that makes the smallest change; Skip
 // means it isn't suggested again for 30 days; a question has its answers as
 // buttons. While one is being applied it says so; if that failed it says why,
-// with Try again and Skip. Click it to see exactly what it would change. A
-// model writes the title, the detail and the answers: plain text, never formatting.
+// with Try again and Skip. Click it to pick it (A and X act on the picked one)
+// and to see exactly what it would change. A question that starts a job, or
+// asks a plain yes to a change, shows all of what saying yes does, above its
+// answers, without a click. A model writes the title, the detail and the
+// answers: plain text, never formatting.
 Rectangle {
     id: row
     required property var modelData
@@ -15,15 +18,17 @@ Rectangle {
     readonly property bool working: tab.busyWith(s)
     readonly property bool failed: !working && s.status === "failed"
     property bool expanded: false
+    readonly property bool picked: tab.selectedSuggestion === s.id
 
     implicitHeight: body.implicitHeight + 16
     radius: tab.hud ? 4 : Math.max(4, tab.radius)
     color: tab.rowColor
-    border.color: failed ? tab.tint(tab.bad, 0.6) : tab.rowLine
+    border.color: picked ? tab.accent : failed ? tab.tint(tab.bad, 0.6) : tab.rowLine
+    border.width: picked ? 2 : 1
 
     readonly property color kindColor: s.kind === "note" ? tab.noteColor : s.kind === "question" ? tab.askColor : tab.improveColor
 
-    TapHandler { onTapped: row.expanded = !row.expanded }
+    TapHandler { onTapped: { tab.selectedSuggestion = row.s.id; row.expanded = !row.expanded } }
 
     ColumnLayout {
         id: body
@@ -146,6 +151,48 @@ Rectangle {
             }
         }
 
+        // What saying yes does, all of it (it scrolls when long), before the answers.
+        Text {
+            Layout.fillWidth: true
+            Layout.topMargin: 2
+            visible: !!row.s.confirm
+            text: row.s.startsJob ? qsTr("Saying yes starts a background job that does exactly this:")
+                                  : qsTr("Saying yes makes exactly this change:")
+            wrapMode: Text.Wrap
+            font.family: tab.font
+            font.pixelSize: 11
+            font.bold: true
+            color: tab.askColor
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(changeText.implicitHeight, 150) + 12
+            visible: !!row.s.confirm
+            radius: tab.hud ? 3 : Math.max(4, tab.radius)
+            color: tab.field
+            border.color: tab.rowLine
+            Flickable {
+                id: changeView
+                anchors.fill: parent
+                anchors.margins: 6
+                clip: true
+                contentHeight: changeText.implicitHeight
+                interactive: contentHeight > height + 1
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: changeView.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+                Text {
+                    id: changeText
+                    width: changeView.width - 12
+                    text: row.s.change || row.s.detail || row.s.title
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    font.family: tab.font
+                    font.pixelSize: 12
+                    lineHeight: 1.15
+                    color: tab.ink
+                }
+            }
+        }
         Flow {
             Layout.fillWidth: true
             visible: !row.working && !row.failed && row.s.kind === "question"
@@ -155,7 +202,8 @@ Rectangle {
                 delegate: AgentButton {
                     required property var modelData
                     small: true
-                    text: modelData
+                    // The kit's own yes and no read in your language; what is sent is the answer as given.
+                    text: modelData === "Yes, go ahead" ? qsTr("Yes, go ahead") : modelData === "No" ? qsTr("No") : modelData
                     tone: tab.askColor
                     onClicked: kit.suggestionAnswer(row.s.id, modelData)
                 }
@@ -167,10 +215,12 @@ Rectangle {
                 onClicked: kit.suggestionSkip(row.s.id)
             }
         }
+        // Why it came up (for a yes-or-no change, the change itself is above).
         Text {
+            readonly property string reason: row.s.confirm ? (row.s.why || "") : row.s.detail
             Layout.fillWidth: true
-            visible: row.s.detail.length > 0 && (row.expanded || row.s.kind === "question")
-            text: row.s.detail
+            visible: reason.length > 0 && (row.expanded || row.s.kind === "question")
+            text: reason
             wrapMode: Text.Wrap
             maximumLineCount: row.expanded ? 40 : 2
             elide: Text.ElideRight

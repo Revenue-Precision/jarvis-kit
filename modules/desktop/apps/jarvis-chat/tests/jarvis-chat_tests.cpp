@@ -2,6 +2,13 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQmlExpression>
+#include <QQmlPropertyMap>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -14,8 +21,16 @@
 #include "translator.h"
 #include "viewrequests.h"
 
+#include <chrono>
+#include <functional>
+#include <memory>
 #include <thread>
 #include "connections.h"
+
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 // The fixtures are real `claude -p --output-format stream-json --verbose
 // --include-partial-messages` runs, with personal details scrubbed.
@@ -882,7 +897,7 @@ private slots:
         QVERIFY(error.contains("needs the name of a view"));
         // The Mac's `open -a "Jarvis Chat" --args --view agents` adds a -psn argument on older systems.
         QCOMPARE(ViewRequests::parse({"Jarvis Chat", "-psn_0_12345", "--view", "agents"}), QString("agents"));
-        QVERIFY(ViewRequests::defaultName().startsWith("jarvis-chat-"));
+        QVERIFY(ViewRequests::defaultName().endsWith("/jarvis-chat.sock"));
     }
 
     void aSecondLaunchHandsItsViewToTheOpenWindow()
@@ -907,6 +922,305 @@ private slots:
         // Only real views are handed over.
         QVERIFY(!ViewRequests::forward("rm -rf", name, 300));
         QCOMPARE(asked.size(), 1);
+    }
+
+    void aSecondLaunchWhileTheFirstStartsIsHandedOver()
+    {
+        QTemporaryDir dir;
+        const QString name = dir.filePath("view.sock");
+        // The first window listens before its slow start, and only answers
+        // once it is up (here: two seconds later). A launch in between waits
+        // for it instead of opening a second window.
+        ViewRequests first;
+        QCOMPARE(first.start(name), ViewRequests::Listening);
+        QSignalSpy asked(&first, &ViewRequests::viewRequested);
+        ViewRequests::Start second = ViewRequests::Alone;
+        std::thread launch([&] {
+            ViewRequests other("agents");
+            second = other.start(name);
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+        QTRY_COMPARE(asked.size(), 1);
+        launch.join();
+        QCOMPARE(second, ViewRequests::HandedOver);
+        QCOMPARE(asked.first().first().toString(), QString("agents"));
+
+        // A plain launch (no view) while one is open is a second window, as before.
+        ViewRequests plain;
+        QCOMPARE(plain.start(name), ViewRequests::Alone);
+        // No socket to use: nothing is handed over or listened on.
+        ViewRequests none("agents");
+        QCOMPARE(none.start(QString()), ViewRequests::Alone);
+        QVERIFY(!ViewRequests::forward("agents", QString(), 300));
+    }
+
+    void theViewSocketIsInAFolderOnlyThisUserCanWriteTo()
+    {
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+        const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR"), tmp = qgetenv("TMPDIR");
+        QTemporaryDir dir;
+        // XDG_RUNTIME_DIR when it is this user's own and private.
+        const QString own = dir.filePath("run");
+        QVERIFY(QDir().mkpath(own));
+        QFile::setPermissions(own, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        qputenv("XDG_RUNTIME_DIR", own.toUtf8());
+        QCOMPARE(ViewRequests::defaultName(), own + "/jarvis-chat.sock");
+
+        // Not private (anyone can write there), or not set: a folder of its
+        // own under the temporary folder, mode 700, never a bare name in /tmp.
+        const QString shared = dir.filePath("shared"), temp = dir.filePath("tmp");
+        QVERIFY(QDir().mkpath(shared));
+        QVERIFY(QDir().mkpath(temp));
+        QVERIFY(::chmod(QFile::encodeName(shared).constData(), 01777) == 0);
+        QVERIFY(::chmod(QFile::encodeName(temp).constData(), 01777) == 0);
+        qputenv("TMPDIR", temp.toUtf8());
+        const QString mine = temp + QStringLiteral("/jarvis-chat-run-%1").arg(uint(::getuid()));
+        for (const QByteArray &value : {shared.toUtf8(), QByteArray()}) {
+            if (value.isEmpty())
+                qunsetenv("XDG_RUNTIME_DIR");
+            else
+                qputenv("XDG_RUNTIME_DIR", value);
+            QCOMPARE(ViewRequests::defaultName(), mine + "/jarvis-chat.sock");
+            struct stat st;
+            QVERIFY(::stat(QFile::encodeName(mine).constData(), &st) == 0);
+            QCOMPARE(int(st.st_mode & 0777), 0700);
+        }
+        // It listens and hands over there.
+        {
+            ViewRequests window;
+            QCOMPARE(window.start(), ViewRequests::Listening);
+            QSignalSpy asked(&window, &ViewRequests::viewRequested);
+            bool handed = false;
+            std::thread launch([&] { handed = ViewRequests::forward("usage"); });
+            QTRY_COMPARE(asked.size(), 1);
+            launch.join();
+            QVERIFY(handed);
+        }
+        // Someone else made that folder first: it isn't used (each launch
+        // opens its own window rather than talk to another user's socket).
+        QVERIFY(QDir(mine).removeRecursively());
+        if (::getuid() == 0) {
+            QVERIFY(QDir().mkpath(mine));
+            QVERIFY(::chown(QFile::encodeName(mine).constData(), 65534, 65534) == 0);
+            QCOMPARE(ViewRequests::defaultName(), QString());
+        }
+        // A link in its place is not a folder of its own either.
+        QDir(mine).removeRecursively();
+        QVERIFY(QFile::link(shared, mine));
+        QCOMPARE(ViewRequests::defaultName(), QString());
+        QFile::remove(mine);
+
+        if (runtime.isNull()) qunsetenv("XDG_RUNTIME_DIR"); else qputenv("XDG_RUNTIME_DIR", runtime);
+        if (tmp.isNull()) qunsetenv("TMPDIR"); else qputenv("TMPDIR", tmp);
+#else
+        QSKIP("Linux only: a Mac's temporary folder is already per user");
+#endif
+    }
+
+    void aJobToApproveShowsAllOfItsTextFirst()
+    {
+        const QString job = QStringLiteral(
+            "Move the report files older than 90 days in ~/Work/reports into ~/Work/reports/archive, keeping their "
+            "names. Then delete the empty folders left behind and list what moved and what was deleted, with sizes. "
+            "Don't touch anything else in ~/Work.");
+        const QJsonObject asked{{"id", "s-1201-j1"}, {"agent", "eod"}, {"kind", "question"},
+                                {"title", "Start a job: Move the report files older than 90 days in ~/Work/reports…"},
+                                {"detail", "You in a quick chat: tidy up the old reports please\n\n" + job},
+                                {"answers", QJsonArray{"Yes, go ahead", "No"}}, {"from", "eod"}, {"to", "eod"},
+                                {"status", "pending"}};
+        QJsonObject marked = asked;  // a jarvis-agents that says so itself
+        marked["id"] = "s-1201-j2";
+        marked["title"] = "Tidy the reports";
+        marked["startsJob"] = true;
+        marked["change"] = job;
+        marked["why"] = "From the quick chat.";
+        const QJsonObject review{{"id", "s-1201-q1"}, {"kind", "question"}, {"title", "Book the review?"},
+                                 {"detail", "It came up three times.\n\nBook it for Wednesday."},
+                                 {"answers", QJsonArray{"Yes, book it", "No"}}, {"to", "eod"}};
+        QJsonObject risky = review;  // a change that needs a yes, not a job
+        risky["id"] = "s-1201-q2";
+        risky["answers"] = QJsonArray{"Yes, go ahead", "No"};
+        const QByteArray json = QJsonDocument(QJsonObject{{"items", QJsonArray{asked, marked, review, risky}}}).toJson();
+        const QVariantList items = Kit::parseAgentSuggestions(json).value("items").toList();
+        QCOMPARE(items.size(), 4);
+
+        // The job in full, apart from what the person said in the chat.
+        const QVariantMap first = items.at(0).toMap();
+        QVERIFY(first.value("startsJob").toBool());
+        QVERIFY(first.value("confirm").toBool());
+        QCOMPARE(first.value("change").toString(), job);
+        QCOMPARE(first.value("why").toString(), QString("You in a quick chat: tidy up the old reports please"));
+        const QVariantMap second = items.at(1).toMap();
+        QVERIFY(second.value("startsJob").toBool());
+        QCOMPARE(second.value("change").toString(), job);
+        QCOMPARE(second.value("why").toString(), QString("From the quick chat."));
+        // A question with answers of its own: shown as before.
+        const QVariantMap third = items.at(2).toMap();
+        QVERIFY(!third.value("startsJob").toBool());
+        QVERIFY(!third.value("confirm").toBool());
+        QCOMPARE(third.value("change").toString(), QString("It came up three times.\n\nBook it for Wednesday."));
+        // A plain yes to a change: all of it shown too, but it isn't a job.
+        const QVariantMap fourth = items.at(3).toMap();
+        QVERIFY(!fourth.value("startsJob").toBool());
+        QVERIFY(fourth.value("confirm").toBool());
+
+        // On screen: the card shows the job's whole text, unclipped, before
+        // the answers, and the chat line only below them.
+        auto rig = agentsTab(json);
+        QVERIFY(rig);
+        QMetaObject::invokeMethod(rig->tab, "openSuggestions");
+        QTRY_VERIFY(rig->eval("suggestions.opened").toBool());
+        QTest::qWait(300);
+        const QList<QQuickItem *> texts = rig->visibleTexts();
+        QQuickItem *whole = nullptr, *answer = nullptr, *chatLine = nullptr;
+        for (QQuickItem *text : texts) {
+            const QString shown = text->property("text").toString();
+            if (shown == job && !whole)
+                whole = text;
+            if (shown == "Yes, go ahead" && !answer)
+                answer = text;
+            if (shown.startsWith("You in a quick chat") && !chatLine)
+                chatLine = text;
+        }
+        QVERIFY2(whole, "the job's text is on the card");
+        QVERIFY(!whole->property("truncated").toBool());
+        QVERIFY(answer && chatLine);
+        const auto top = [&](QQuickItem *item) { return item->mapToItem(rig->window->contentItem(), QPointF()).y(); };
+        QVERIFY(top(whole) < top(answer));
+        QVERIFY(top(answer) < top(chatLine));
+    }
+
+    void aAndXActOnlyOnThePickedSuggestion()
+    {
+        auto rig = agentsTab(agentsTabSuggestions());
+        QVERIFY(rig);
+        // Nothing open: A opens the suggestions and approves nothing.
+        QMetaObject::invokeMethod(rig->tab, "approveSelected");
+        QTRY_VERIFY(rig->eval("suggestions.opened").toBool());
+        QVERIFY(rig->eval("selectedSuggestion").toString().isEmpty());
+        QMetaObject::invokeMethod(rig->tab, "closeTop");
+        QTRY_VERIFY(!rig->eval("suggestions.opened").toBool());
+
+        // The afternoon agent's panel: X with nothing picked only picks its
+        // own first one (its question), which shows; it skips nothing.
+        QMetaObject::invokeMethod(rig->tab, "openPanel", Q_ARG(QVariant, "afternoon"), Q_ARG(QVariant, false));
+        QTRY_VERIFY(rig->eval("panel.opened").toBool());
+        QMetaObject::invokeMethod(rig->tab, "skipSelected");
+        QCOMPARE(rig->eval("selectedSuggestion").toString(), QString("s-1201-j1"));
+        // A on a question answers nothing: a question takes one of its own answers.
+        QMetaObject::invokeMethod(rig->tab, "approveSelected");
+        // Down: the next one in this panel; A approves exactly that one.
+        QMetaObject::invokeMethod(rig->tab, "moveSuggestion", Q_ARG(QVariant, 1));
+        QCOMPARE(rig->eval("selectedSuggestion").toString(), QString("s-1201-i1"));
+        QMetaObject::invokeMethod(rig->tab, "approveSelected");
+        QTRY_VERIFY(readFile(rig->log).contains("[apply][s-1201-i1]"));
+        QVERIFY(rig->eval("selectedSuggestion").toString().isEmpty());
+        // Another agent's suggestions, which this panel doesn't show, are never picked.
+        for (int i = 0; i < 4; ++i)
+            QMetaObject::invokeMethod(rig->tab, "moveSuggestion", Q_ARG(QVariant, 1));
+        QVERIFY(rig->eval("selectedSuggestion").toString().startsWith("s-1201-"));
+        QVERIFY(rig->eval("panel.suggestions.some(function (s) { return s.id === selectedSuggestion })").toBool());
+        QMetaObject::invokeMethod(rig->tab, "closeTop");
+        QTRY_VERIFY(!rig->eval("panel.opened").toBool());
+        QTRY_VERIFY(rig->eval("selectedSuggestion").toString().isEmpty());
+
+        // Closed again: X skips nothing; it opens the suggestions.
+        QMetaObject::invokeMethod(rig->tab, "skipSelected");
+        QTRY_VERIFY(rig->eval("suggestions.opened").toBool());
+        QTest::qWait(300);
+        const QByteArray calls = readFile(rig->log);
+        QCOMPARE(calls.count("[apply]"), 1);
+        QVERIFY(!calls.contains("[skip]"));
+        QVERIFY(!calls.contains("[answer]"));
+    }
+
+    void theAgentPanelKeepsEveryActionInViewAtTheSmallestSize()
+    {
+        for (const QSize size : {QSize(640, 460), QSize(1100, 460)}) {
+            auto rig = agentsTab(agentsTabSuggestions(), size, "pt");
+            QVERIFY(rig);
+            QMetaObject::invokeMethod(rig->tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false));
+            QTRY_VERIFY(rig->eval("panel.opened").toBool());
+            QTest::qWait(400);
+            QStringList buttons;
+            for (QQuickItem *item : rig->visibleItems("AgentButton")) {
+                const QRectF box = item->mapRectToItem(rig->window->contentItem(), QRectF(0, 0, item->width(), item->height()));
+                if (!item->property("small").toBool())   // the panel's own actions, not a card's
+                    buttons << item->property("text").toString();
+                QVERIFY2(box.bottom() <= size.height() && box.right() <= size.width(),
+                         qPrintable(QStringLiteral("%1 at %2x%3").arg(item->property("text").toString()).arg(size.width()).arg(size.height())));
+            }
+            for (const char *action : {"Correr agora", "Falar com o agente (T)", "Desligar"})
+                QVERIFY2(buttons.contains(QString::fromUtf8(action)), action);
+        }
+    }
+
+    void agentsTabCountsAndTitlesAgree()
+    {
+        auto rig = agentsTab(agentsTabSuggestions(), QSize(1100, 760), "pt");
+        QVERIFY(rig);
+        // The kit's own block titles in Portuguese; one the person wrote, as written.
+        const QStringList titles = rig->eval("map.blocks.map(function (b) { return b.title })").toStringList();
+        QVERIFY2(titles.contains(QString::fromUtf8("O seu dia")), qPrintable(titles.join(", ")));
+        QVERIFY(titles.contains("My reports"));
+        QVERIFY(titles.contains("Sistema"));
+        QVERIFY(!titles.contains("Your day"));
+        // Waiting means questions for you, in the header, the blocks and the
+        // core; the core's other count is the Suggestions button's.
+        QCOMPARE(rig->eval("questionsWaiting.length").toInt(), 2);
+        QCOMPARE(rig->eval("map.questions").toInt(), 2);
+        QCOMPARE(rig->eval("map.waitingCount").toInt(), rig->eval("waitingItems.length").toInt());
+        QCOMPARE(rig->eval("waitingItems.length").toInt(), 4);   // not the one being applied
+        // A note from the review says so, in the window's language.
+        QCOMPARE(rig->eval("nameOf('review')").toString(), QString::fromUtf8("Revisão"));
+
+        // Plain: hovers are tinted with the window's accent (given as text), not black.
+        const QColor accent(rig->theme->value("accent").toString());
+        const QColor icon = rig->eval("iconHover").value<QColor>();
+        QCOMPARE(icon.red(), accent.red());
+        QCOMPARE(icon.green(), accent.green());
+        QCOMPARE(icon.blue(), accent.blue());
+        QVERIFY(qAbs(icon.alphaF() - 0.12) < 0.01);
+        const QColor surface(rig->theme->value("surface").toString());
+        const QColor plate = rig->eval("plateHover").value<QColor>();
+        QVERIFY(plate != surface);
+        QVERIFY(plate.lightness() >= surface.lightness() - 2);   // tinted, not darker
+    }
+
+    void agentsTabOpensInTheLookItHadLastTime()
+    {
+        QTemporaryDir dir;
+        KitPaths paths = kitPaths(dir);
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        // A jarvis-agents slow to answer: the look must be right before it does.
+        script(paths.bin + "/jarvis-agents", "#!/bin/sh\ncase \"$1\" in\nlist) sleep 1; echo '{\"agents\": [], \"theme\": \"hud\"}';;\n"
+                                             "*) echo '{\"items\": []}';;\nesac\n");
+        {
+            Kit kit(paths);
+            QCOMPARE(kit.agentsTheme(), QString("plain"));  // nothing kept anywhere yet
+        }
+        // Never shown in this app yet: the look agents-view.json names, at once.
+        QDir().mkpath(paths.config);
+        write(paths.config + "/agents-view.json", "{\"theme\": \"hud\", \"groups\": []}\n");
+        {
+            Kit kit(paths);
+            QCOMPARE(kit.agentsTheme(), QString("hud"));
+            // Switched here: kept in the app's own settings for the next start.
+            kit.setAgentsTheme("plain");
+            QCOMPARE(readFile(paths.chatConfig + "/agents-look"), QByteArray("plain\n"));
+        }
+        {
+            // The next start opens in it, before jarvis-agents answers; its answer then counts.
+            Kit kit(paths);
+            QCOMPARE(kit.agentsTheme(), QString("plain"));
+            kit.loadAgentsView();
+            QTest::qWait(300);
+            QCOMPARE(kit.agentsTheme(), QString("plain"));
+            QTRY_COMPARE(kit.agentsTheme(), QString("hud"));
+            QCOMPARE(readFile(paths.chatConfig + "/agents-look"), QByteArray("hud\n"));
+        }
+        Kit again(paths);
+        QCOMPARE(again.agentsTheme(), QString("hud"));
     }
 
     void slashCommandsAndSkillsAreListed()
@@ -1171,6 +1485,135 @@ private slots:
     }
 
 private:
+    // ---- The Agents tab on screen: AgentsView.qml in an offscreen window,
+    // with a real Kit over a fake jarvis-agents that logs every call ----
+    struct AgentsTabRig {
+        QTemporaryDir dir;
+        QString log;
+        std::unique_ptr<Translator> translator;
+        std::unique_ptr<QQmlPropertyMap> theme;
+        std::unique_ptr<Kit> kit;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *window = nullptr;
+        QQuickItem *tab = nullptr;
+
+        ~AgentsTabRig()
+        {
+            engine.reset();
+            if (translator)
+                QCoreApplication::removeTranslator(translator.get());
+        }
+        // An expression in AgentsView.qml's own scope: its properties, and the
+        // ids inside it (panel, suggestions, map), as the panel's context sees them.
+        QVariant eval(const QString &expression) const
+        {
+            QObject *inside = tab->findChild<QObject *>("agentPanel");
+            QQmlExpression e(qmlContext(inside), tab, expression);
+            const QVariant value = e.evaluate();
+            if (e.hasError())
+                qWarning("%s: %s", qPrintable(expression), qPrintable(e.error().toString()));
+            return value;
+        }
+        // Items on screen whose QML type starts with `type` (QQuickText, AgentButton).
+        QList<QQuickItem *> visibleItems(const QString &type) const
+        {
+            QList<QQuickItem *> found;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+                if (!item->isVisible() || item->opacity() <= 0)
+                    return;
+                if (QString::fromLatin1(item->metaObject()->className()).startsWith(type))
+                    found << item;
+                for (QQuickItem *child : item->childItems())
+                    walk(child);
+            };
+            walk(window->contentItem());
+            return found;
+        }
+        QList<QQuickItem *> visibleTexts() const { return visibleItems("QQuickText"); }
+    };
+
+    static QByteArray agentsTabSuggestions()
+    {
+        const QJsonArray items{
+            QJsonObject{{"id", "s-1201-q1"}, {"kind", "question"}, {"title", "Book the review on Wednesday?"},
+                        {"detail", "It came up in three wraps."}, {"answers", QJsonArray{"Yes, book it", "No"}},
+                        {"from", "eod"}, {"to", "eod"}, {"status", "pending"}},
+            QJsonObject{{"id", "s-1201-n1"}, {"kind", "note"}, {"title", "Tell the wrap the 16:00 moved"},
+                        {"detail", "The calendar refresh saw it move."}, {"from", "review"}, {"to", "eod"},
+                        {"status", "pending"}},
+            QJsonObject{{"id", "s-1201-j1"}, {"kind", "question"}, {"title", "Start a job: Archive last month's notes"},
+                        {"detail", "You in a quick chat: tidy up\n\nArchive last month's notes into notes/archive."},
+                        {"answers", QJsonArray{"Yes, go ahead", "No"}}, {"from", "afternoon"}, {"to", "afternoon"},
+                        {"status", "pending"}},
+            QJsonObject{{"id", "s-1201-i1"}, {"kind", "improve"}, {"title", "Skip the nudge when no task is open"},
+                        {"detail", "Exit early instead of failing."}, {"to", "afternoon"}, {"status", "pending"}},
+            QJsonObject{{"id", "s-1201-i2"}, {"kind", "improve"}, {"title", "Water less after rain"},
+                        {"detail", "Read the forecast first."}, {"to", "garden"}, {"status", "applying"}},
+        };
+        return QJsonDocument(QJsonObject{{"items", items}, {"settings", QJsonObject{}}}).toJson();
+    }
+
+    std::unique_ptr<AgentsTabRig> agentsTab(const QByteArray &suggestions, QSize size = {1100, 760},
+                                            const QString &language = "en")
+    {
+        auto rig = std::make_unique<AgentsTabRig>();
+        QDir root(rig->dir.path());
+        rig->log = root.filePath("agents.log");
+        write(root.filePath("list.json"), fixture("agents/list.json")
+                                              .replace("REPORT_PATH", "")
+                                              .replace("\"reviewRunning\": true", "\"reviewRunning\": false")
+                                              .replace("\"theme\": \"hud\"", "\"theme\": \"plain\"")
+                                              .replace("\"title\": \"Reports\"", "\"title\": \"My reports\""));
+        write(root.filePath("suggestions.json"), suggestions);
+        const KitPaths paths = kitPaths(rig->dir);
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        script(paths.bin + "/jarvis-agents", QString(
+            "#!/bin/sh\nline=; for a in \"$@\"; do line=\"$line[$a]\"; done\necho \"$line\" >> '%1'\ncase \"$1\" in\n"
+            "list) cat '%2';;\nsuggestions) cat '%3';;\nchat) echo '{\"messages\": []}';;\n*) echo ok;;\nesac\n")
+            .arg(rig->log, root.filePath("list.json"), root.filePath("suggestions.json")));
+        write(root.filePath("language"), language.toUtf8() + "\n");
+        rig->translator = std::make_unique<Translator>(root.filePath("language"), ":/i18n");
+        QCoreApplication::installTranslator(rig->translator.get());
+        // The window's own theme gives its colours as text, as Theme does.
+        rig->theme = std::make_unique<QQmlPropertyMap>();
+        const QVariantMap colours{{"accent", "#7aa2f7"}, {"accentForeground", "#000000"}, {"background", "#1a1b26"},
+                                  {"surface", "#24283b"}, {"sidebar", "#16161e"}, {"foreground", "#c0caf5"},
+                                  {"strong", "#ffffff"}, {"muted", "#9aa5ce"}, {"selection", "#33467c"},
+                                  {"danger", "#f7768e"}};
+        for (auto it = colours.cbegin(); it != colours.cend(); ++it)
+            rig->theme->insert(it.key(), it.value());
+        rig->theme->insert("dark", true);
+        rig->theme->insert("radius", 6);
+        rig->kit = std::make_unique<Kit>(paths);
+        static const bool styled = [] { QQuickStyle::setStyle("Material"); return true; }();
+        Q_UNUSED(styled);
+        rig->engine = std::make_unique<QQmlApplicationEngine>();
+        QQmlContext *context = rig->engine->rootContext();
+        context->setContextProperty("translator", rig->translator.get());
+        context->setContextProperty("theme", rig->theme.get());
+        context->setContextProperty("kit", rig->kit.get());
+        context->setContextProperty("mod", QStringLiteral("Ctrl+"));
+        context->setContextProperty("isMac", false);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        rig->engine->loadData(QStringLiteral(
+            "import QtQuick\nimport QtQuick.Controls\nimport QtQuick.Controls.Material\nimport \"qrc:/\"\n"
+            "ApplicationWindow {\n width: %1; height: %2; visible: true; color: theme.background\n"
+            " Material.theme: Material.Dark\n"
+            " Row { anchors.fill: parent\n  Item { width: 69; height: parent.height }\n"
+            "  AgentsView { objectName: \"agentsTab\"; width: parent.width - 69; height: parent.height; appTheme: theme }\n"
+            " }\n}\n").arg(size.width()).arg(size.height()).toUtf8(), QUrl("qrc:/AgentsTabTest.qml"));
+        if (rig->engine->rootObjects().isEmpty())
+            return nullptr;
+        rig->window = qobject_cast<QQuickWindow *>(rig->engine->rootObjects().first());
+        rig->tab = rig->window ? rig->window->findChild<QQuickItem *>("agentsTab") : nullptr;
+        Kit *kit = rig->kit.get();
+        if (!rig->tab || !QTest::qWaitFor([kit] { return kit->agentsView().value("agents").toList().size() > 0
+                                                         && kit->agentSuggestions().size() > 0; }, 5000))
+            return nullptr;
+        QTest::qWait(200);
+        return rig;
+    }
+
     static QByteArray fixture(const QString &name)
     {
         return readFile(QString(FIXTURES) + "/" + name);
@@ -1225,6 +1668,7 @@ private:
         paths.share = dir.filePath("share");
         paths.briefs = dir.filePath("briefs");
         paths.claudeHome = dir.filePath("claude-home");
+        paths.chatConfig = dir.filePath("chat-config");
         QDir().mkpath(paths.share);
         return paths;
     }
