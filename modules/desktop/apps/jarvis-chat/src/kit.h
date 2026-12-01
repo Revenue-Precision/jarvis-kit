@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QFileSystemWatcher>
 #include <QObject>
 #include <QPointer>
 #include <QProcess>
@@ -17,7 +18,6 @@ struct KitPaths {
     QString share;        // ~/.local/share/jarvis: jobs/, night/
     QString briefs;       // $JARVIS_BRIEFS_DIR, else ~/Work/briefs
     QString claudeHome;   // ~/.claude: commands/ and skills/
-    QString chatConfig;   // Jarvis Chat's own settings folder (~/.config/jarvis-chat): the Agents look last shown
 
     static KitPaths defaults();
     // A value from kit.env (KEY=value lines, $HOME expanded), or empty.
@@ -191,9 +191,12 @@ private:
     QString agentsReason(const QByteArray &out, const QByteArray &err, const QString &fallback) const;
     // Fire and forget, then read the switches again shortly after.
     void launch(const QString &name, const QStringList &args);
-    // The Agents tab's look until jarvis-agents answers: the one this window
-    // last showed, else the one agents-view.json names, else Plain.
-    QString startingAgentsTheme() const;
+    // The Agents tab's look as ~/.config/jarvis/agents-view.json names it
+    // (jarvis-agents writes it on every change: this window's switch, the
+    // voice, a terminal), else Plain. Read before the first frame and again
+    // whenever the file changes, so the tab never shows one look, then another.
+    QString configAgentsTheme() const;
+    void followConfigTheme();
     void setShownAgentsTheme(const QString &theme);
 
     KitPaths m_paths;
@@ -230,5 +233,6 @@ private:
     QStringList m_agentAsking;
     QStringList m_agentPending;   // suggestions being applied, skipped or answered
     QTimer m_settle;
+    QFileSystemWatcher m_configWatch;   // agents-view.json and its folder (it is replaced, not rewritten)
     QList<QPointer<QProcess>> m_running;
 };

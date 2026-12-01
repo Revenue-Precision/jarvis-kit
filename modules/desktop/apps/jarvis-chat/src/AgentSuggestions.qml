@@ -67,6 +67,8 @@ Popup {
             }
             Text {
                 Layout.fillWidth: true
+                // In a short window the suggestions need the room more.
+                visible: drawer.height >= 560
                 text: qsTr("A review reads every agent's script, brief and recent reports, changes nothing, and suggests up to 12 small improvements. Approve one and a background Jarvis job makes it; skip one and it isn't suggested again for 30 days.")
                 font.family: tab.font
                 font.pixelSize: 11

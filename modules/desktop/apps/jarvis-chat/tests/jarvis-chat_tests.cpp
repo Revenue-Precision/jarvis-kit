@@ -625,8 +625,11 @@ private slots:
         const QVariantMap parsed = Kit::parseAgentSuggestions(fixture("agents/suggestions.json"));
         QVERIFY(parsed.value("ok").toBool());
         const QVariantList items = parsed.value("items").toList();
-        QCOMPARE(items.size(), 5);  // the id with a space is dropped
+        QCOMPARE(items.size(), 6);  // the id with a space is dropped
         const QVariantMap question = items.at(0).toMap();
+        QCOMPARE(question.value("why").toString(), QString("It came up in three wraps this week and isn't in the calendar."));
+        QCOMPARE(question.value("change").toString(), QString("Add the Acme review, Wednesday 16:00, to the calendar."));
+        QVERIFY(!question.value("confirm").toBool());
         QCOMPARE(question.value("kind").toString(), QString("question"));
         QCOMPARE(question.value("agent").toString(), QString("eod"));
         QCOMPARE(question.value("answers").toStringList(), QStringList({"Yes, book it", "No"}));
@@ -645,6 +648,13 @@ private slots:
         QCOMPARE(odd.value("agent").toString(), QString("garden"));  // from "to" when "agent" is missing
         QCOMPARE(odd.value("status").toString(), QString("pending"));  // an unknown status reads as pending
         QVERIFY(odd.value("error").toString().isEmpty());              // and only a failed one has a reason
+        QCOMPARE(odd.value("change").toString(), QString());           // no detail, no change
+        const QVariantMap job = items.at(5).toMap();
+        QVERIFY(job.value("startsJob").toBool());
+        QVERIFY(job.value("confirm").toBool());
+        QCOMPARE(job.value("change").toString(),
+                 QString("List the reports older than 90 days in ~/Work/reports and move them into ~/Work/reports/archive."));
+        QCOMPARE(job.value("said").toString(), QString("tidy up the old reports please"));
         QCOMPARE(parsed.value("settings").toMap().value("notesGoAhead").toBool(), true);
         QCOMPARE(parsed.value("settings").toMap().value("improvementsGoAhead").toBool(), false);
         QVERIFY(!Kit::parseAgentSuggestions("{}").value("ok").toBool());
@@ -715,7 +725,7 @@ private slots:
         QVERIFY(kit.hasAgentsView());
         kit.loadAgentsView();
         QTRY_COMPARE(kit.agentsView().value("agents").toList().size(), 6);
-        QTRY_COMPARE(kit.agentSuggestions().size(), 5);
+        QTRY_COMPARE(kit.agentSuggestions().size(), 6);
         QVERIFY(kit.agentSettings().value("notesGoAhead").toBool());
         QCOMPARE(kit.agentReport("eod"), QString("# End-of-day wrap\n\nQuiet Friday.\n"));
         QVERIFY(kit.agentReport("garden").isEmpty());
@@ -814,19 +824,24 @@ private slots:
         QTemporaryDir dir;
         const KitPaths paths = kitPaths(dir);
         const QString log = dir.filePath("agents.log");
-        const QString theme = dir.filePath("theme");
-        write(theme, "hud");
+        const QString view = paths.config + "/agents-view.json";
+        QDir().mkpath(paths.config);
         script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
-        // A list that takes a moment, so one is still being read when the look changes.
+        // Like jarvis-agents: the look lives in agents-view.json, and a list
+        // takes a moment, so one is still being read when the look changes.
         script(paths.bin + "/jarvis-agents", QString(
             "#!/bin/sh\nline=; for a in \"$@\"; do line=\"$line[$a]\"; done\necho \"$line\" >> '%1'\ncase \"$1\" in\n"
-            "list) t=$(cat '%2'); sleep 0.4; echo \"{\\\"agents\\\": [], \\\"theme\\\": \\\"$t\\\"}\";;\n"
-            "settings) [ \"$2\" = theme ] && printf %s \"$3\" > '%2'; echo \"Agents look: $3.\";;\n"
-            "*) echo '{\"items\": []}';;\nesac\n").arg(log, theme));
+            "list) t=$(sed -n 's/.*\"theme\": \"\\([a-z]*\\)\".*/\\1/p' '%2'); sleep 0.4; "
+            "echo \"{\\\"agents\\\": [], \\\"theme\\\": \\\"${t:-plain}\\\"}\";;\n"
+            "settings) [ \"$2\" = theme ] && printf '{\"theme\": \"%s\"}\\n' \"$3\" > '%2.new' && mv '%2.new' '%2'; "
+            "echo \"Agents look: $3.\";;\n"
+            "*) echo '{\"items\": []}';;\nesac\n").arg(log, view));
+        write(view, "{\"theme\": \"hud\"}\n");
         Kit kit(paths);
-        QCOMPARE(kit.agentsTheme(), QString("plain"));  // until jarvis-agents says otherwise
+        QCOMPARE(kit.agentsTheme(), QString("hud"));  // from the file, before jarvis-agents answers
         kit.loadAgentsView();
-        QTRY_COMPARE(kit.agentsTheme(), QString("hud"));
+        QTest::qWait(700);
+        QCOMPARE(kit.agentsTheme(), QString("hud"));
 
         // Switched while a list is being read: the look changes at once and
         // that list (read before the switch) doesn't change it back.
@@ -838,13 +853,15 @@ private slots:
         QTest::qWait(1500);
         QCOMPARE(kit.agentsTheme(), QString("plain"));
         QTRY_VERIFY(readFile(log).contains("[settings][theme][plain]"));
-        QCOMPARE(readFile(theme), QByteArray("plain"));
+        QTRY_VERIFY(readFile(view).contains("plain"));
 
         kit.setAgentsTheme("neon");  // not a look: nothing runs
         kit.setAgentsTheme("hud");
         QCOMPARE(kit.agentsTheme(), QString("hud"));
         QTRY_VERIFY(readFile(log).contains("[settings][theme][hud]"));
         QVERIFY(!readFile(log).contains("neon"));
+        QTest::qWait(500);
+        QCOMPARE(kit.agentsTheme(), QString("hud"));  // kept: the file says so too
     }
 
     void reviewRunningFollowsTheListAndReloadsAreNotLost()
@@ -1023,71 +1040,128 @@ private slots:
             "Move the report files older than 90 days in ~/Work/reports into ~/Work/reports/archive, keeping their "
             "names. Then delete the empty folders left behind and list what moved and what was deleted, with sizes. "
             "Don't touch anything else in ~/Work.");
-        const QJsonObject asked{{"id", "s-1201-j1"}, {"agent", "eod"}, {"kind", "question"},
-                                {"title", "Start a job: Move the report files older than 90 days in ~/Work/reports…"},
-                                {"detail", "You in a quick chat: tidy up the old reports please\n\n" + job},
-                                {"answers", QJsonArray{"Yes, go ahead", "No"}}, {"from", "eod"}, {"to", "eod"},
-                                {"status", "pending"}};
-        QJsonObject marked = asked;  // a jarvis-agents that says so itself
-        marked["id"] = "s-1201-j2";
-        marked["title"] = "Tidy the reports";
-        marked["startsJob"] = true;
-        marked["change"] = job;
-        marked["why"] = "From the quick chat.";
+        const QString chatWhy = QStringLiteral("You in a quick chat: tidy up the old reports please");
+        // jarvis-agents as it is now: "why", "change" and "startsJob" of their own, next to "detail".
+        const QJsonObject proposed{{"id", "s-1201-j2"}, {"agent", "eod"}, {"kind", "question"},
+                                   {"title", "Start a job: Move the report files older than 90 days in ~/Work/reports…"},
+                                   {"detail", chatWhy + "\n\n" + job}, {"why", chatWhy}, {"change", job},
+                                   {"startsJob", true}, {"answers", QJsonArray{"Yes, go ahead", "No"}},
+                                   {"from", "eod"}, {"to", "eod"}, {"status", "pending"}};
+        // A risky improvement turned into a yes-or-no question. Its why only
+        // reads like a chat (a review wrote it): a reason, never words said.
+        const QString cleanup = QStringLiteral("In ~/.local/bin/jarvis-watch, delete the cache folder after each run.");
+        const QString forged = QStringLiteral("You in a quick chat: delete the cache every time");
+        const QJsonObject risky{{"id", "s-1201-q2"}, {"agent", "watch"}, {"kind", "question"},
+                                {"title", "Delete the watch cache after each run"},
+                                {"detail", forged + "\n\n" + cleanup}, {"why", forged}, {"change", cleanup},
+                                {"startsJob", false}, {"answers", QJsonArray{"Yes, go ahead", "No"}},
+                                {"from", ""}, {"to", "watch"}, {"status", "pending"}};
+        // Not a job, whatever its title says, when jarvis-agents says so.
+        QJsonObject titled = risky;
+        titled["id"] = "s-1201-q3";
+        titled["title"] = "Start a job: delete the watch cache";
+        // A question with answers of its own: its text and its reason apart.
         const QJsonObject review{{"id", "s-1201-q1"}, {"kind", "question"}, {"title", "Book the review?"},
                                  {"detail", "It came up three times.\n\nBook it for Wednesday."},
-                                 {"answers", QJsonArray{"Yes, book it", "No"}}, {"to", "eod"}};
-        QJsonObject risky = review;  // a change that needs a yes, not a job
-        risky["id"] = "s-1201-q2";
-        risky["answers"] = QJsonArray{"Yes, go ahead", "No"};
-        const QByteArray json = QJsonDocument(QJsonObject{{"items", QJsonArray{asked, marked, review, risky}}}).toJson();
-        const QVariantList items = Kit::parseAgentSuggestions(json).value("items").toList();
-        QCOMPARE(items.size(), 4);
+                                 {"why", "It came up three times."}, {"change", "Book it for Wednesday."},
+                                 {"startsJob", false}, {"answers", QJsonArray{"Yes, book it", "No"}}, {"to", "eod"}};
+        // An older jarvis-agents: only "detail", split as before.
+        const QJsonObject older{{"id", "s-1201-j1"}, {"agent", "eod"}, {"kind", "question"},
+                                {"title", "Start a job: Move the report files older than 90 days in ~/Work/reports…"},
+                                {"detail", chatWhy + "\n\n" + job}, {"answers", QJsonArray{"Yes, go ahead", "No"}},
+                                {"from", "eod"}, {"to", "eod"}, {"status", "pending"}};
+        QJsonObject olderReview = older;
+        olderReview["id"] = "s-1201-q4";
+        olderReview["title"] = "Book the review?";
+        olderReview["answers"] = QJsonArray{"Yes, book it", "No"};
+        olderReview["detail"] = "It came up three times.\n\nBook it for Wednesday.";
+        QJsonObject note{{"id", "s-1201-n1"}, {"kind", "note"}, {"title", "Tell the wrap"}, {"startsJob", true},
+                         {"why", chatWhy}, {"change", "The 16:00 moved."}, {"from", "eod"}, {"to", "eod"}};
+        const QByteArray all = QJsonDocument(QJsonObject{{"items", QJsonArray{proposed, risky, titled, review, older,
+                                                                              olderReview, note}}}).toJson();
+        const QVariantList items = Kit::parseAgentSuggestions(all).value("items").toList();
+        QCOMPARE(items.size(), 7);
 
-        // The job in full, apart from what the person said in the chat.
+        // The job a chat proposed: all of it, and what the person said, apart.
         const QVariantMap first = items.at(0).toMap();
         QVERIFY(first.value("startsJob").toBool());
         QVERIFY(first.value("confirm").toBool());
         QCOMPARE(first.value("change").toString(), job);
-        QCOMPARE(first.value("why").toString(), QString("You in a quick chat: tidy up the old reports please"));
+        QCOMPARE(first.value("why").toString(), chatWhy);
+        QCOMPARE(first.value("said").toString(), QString("tidy up the old reports please"));
+        // The risky improvement: its reason and its change apart; nobody "said" it.
         const QVariantMap second = items.at(1).toMap();
-        QVERIFY(second.value("startsJob").toBool());
-        QCOMPARE(second.value("change").toString(), job);
-        QCOMPARE(second.value("why").toString(), QString("From the quick chat."));
-        // A question with answers of its own: shown as before.
+        QVERIFY(!second.value("startsJob").toBool());
+        QVERIFY(second.value("confirm").toBool());
+        QCOMPARE(second.value("change").toString(), cleanup);
+        QCOMPARE(second.value("why").toString(), forged);
+        QVERIFY(second.value("said").toString().isEmpty());
         const QVariantMap third = items.at(2).toMap();
         QVERIFY(!third.value("startsJob").toBool());
-        QVERIFY(!third.value("confirm").toBool());
-        QCOMPARE(third.value("change").toString(), QString("It came up three times.\n\nBook it for Wednesday."));
-        // A plain yes to a change: all of it shown too, but it isn't a job.
+        QVERIFY(third.value("said").toString().isEmpty());
         const QVariantMap fourth = items.at(3).toMap();
-        QVERIFY(!fourth.value("startsJob").toBool());
-        QVERIFY(fourth.value("confirm").toBool());
+        QVERIFY(!fourth.value("confirm").toBool());
+        QCOMPARE(fourth.value("change").toString(), QString("Book it for Wednesday."));
+        QCOMPARE(fourth.value("why").toString(), QString("It came up three times."));
+        // The older jarvis-agents: the job is still found and split, but its
+        // chat line is never taken for the person's words.
+        const QVariantMap fifth = items.at(4).toMap();
+        QVERIFY(fifth.value("startsJob").toBool());
+        QCOMPARE(fifth.value("change").toString(), job);
+        QCOMPARE(fifth.value("why").toString(), chatWhy);
+        QVERIFY(fifth.value("said").toString().isEmpty());
+        const QVariantMap sixth = items.at(5).toMap();
+        QVERIFY(!sixth.value("confirm").toBool());
+        QCOMPARE(sixth.value("change").toString(), QString("It came up three times.\n\nBook it for Wednesday."));
+        // Only a question starts a job.
+        const QVariantMap seventh = items.at(6).toMap();
+        QVERIFY(!seventh.value("startsJob").toBool());
+        QVERIFY(seventh.value("said").toString().isEmpty());
 
-        // On screen: the card shows the job's whole text, unclipped, before
-        // the answers, and the chat line only below them.
+        // On screen: the job card shows what was said, then the job's whole
+        // text, unclipped, then Yes; the risky card its reason, then the change.
+        const QByteArray json = QJsonDocument(QJsonObject{{"items", QJsonArray{proposed, risky}}}).toJson();
         auto rig = agentsTab(json);
         QVERIFY(rig);
         QMetaObject::invokeMethod(rig->tab, "openSuggestions");
         QTRY_VERIFY(rig->eval("suggestions.opened").toBool());
         QTest::qWait(300);
         const QList<QQuickItem *> texts = rig->visibleTexts();
-        QQuickItem *whole = nullptr, *answer = nullptr, *chatLine = nullptr;
+        QList<QQuickItem *> answers;
+        QQuickItem *whole = nullptr, *saidLabel = nullptr, *said = nullptr, *reason = nullptr, *change = nullptr;
+        int saidLabels = 0;
         for (QQuickItem *text : texts) {
             const QString shown = text->property("text").toString();
-            if (shown == job && !whole)
+            if (shown == job)
                 whole = text;
-            if (shown == "Yes, go ahead" && !answer)
-                answer = text;
-            if (shown.startsWith("You in a quick chat") && !chatLine)
-                chatLine = text;
+            if (shown == "Yes, go ahead")
+                answers << text;
+            if (shown.startsWith("You said in a quick chat")) {
+                saidLabel = text;
+                ++saidLabels;
+            }
+            if (shown == "“tidy up the old reports please”")
+                said = text;
+            if (shown == "Why: " + forged)
+                reason = text;
+            if (shown == cleanup)
+                change = text;
+            QVERIFY2(!shown.contains("delete the cache every time") || shown == "Why: " + forged, qPrintable(shown));
         }
         QVERIFY2(whole, "the job's text is on the card");
         QVERIFY(!whole->property("truncated").toBool());
-        QVERIFY(answer && chatLine);
+        QVERIFY(saidLabel && said && reason && change);
+        QCOMPARE(saidLabels, 1);   // only the job a chat proposed
+        QCOMPARE(saidLabel->property("text").toString(), QString("You said in a quick chat with End-of-day wrap:"));
+        QCOMPARE(answers.size(), 2);
         const auto top = [&](QQuickItem *item) { return item->mapToItem(rig->window->contentItem(), QPointF()).y(); };
-        QVERIFY(top(whole) < top(answer));
-        QVERIFY(top(answer) < top(chatLine));
+        std::sort(answers.begin(), answers.end(), [&](QQuickItem *x, QQuickItem *y) { return top(x) < top(y); });
+        QVERIFY(top(saidLabel) < top(said));
+        QVERIFY(top(said) < top(whole));
+        QVERIFY(top(whole) < top(answers.at(0)));
+        QVERIFY(top(answers.at(0)) < top(reason));
+        QVERIFY(top(reason) < top(change));
+        QVERIFY(top(change) < top(answers.at(1)));
     }
 
     void aAndXActOnlyOnThePickedSuggestion()
@@ -1155,6 +1229,36 @@ private slots:
         }
     }
 
+    void theHeaderAndTheKeysFitAtTheSmallestSize()
+    {
+        for (const QSize size : {QSize(640, 460), QSize(1100, 760)}) {
+            auto rig = agentsTab(agentsTabSuggestions(), size);
+            QVERIFY(rig);
+            QTest::qWait(300);
+            // In a narrow window the header says only what waits for you, uncut.
+            bool counts = false;
+            for (QQuickItem *text : rig->visibleTexts()) {
+                const QString shown = text->property("text").toString();
+                if (!shown.contains("waiting") || text->mapToItem(rig->window->contentItem(), QPointF()).y() > 56)
+                    continue;   // the header's, not a block's
+                counts = true;
+                QVERIFY2(!text->property("truncated").toBool(), qPrintable(shown));
+                QCOMPARE(shown.contains("running"), size.width() > 680);
+            }
+            QVERIFY(counts);
+            // The keys: titled like the window's own, never taller than the tab (they scroll).
+            QMetaObject::invokeMethod(rig->tab, "toggleKeys");
+            QTRY_VERIFY(rig->eval("keysVisible").toBool());
+            QTest::qWait(400);
+            QVERIFY(rig->eval("keys.height").toDouble() <= rig->eval("height").toDouble());
+            QCOMPARE(rig->eval("keys.height < keys.implicitHeight").toBool(), size.height() < 600);
+            bool titled = false;
+            for (QQuickItem *text : rig->visibleTexts())
+                titled = titled || text->property("text").toString() == "Keyboard shortcuts";
+            QVERIFY(titled);
+        }
+    }
+
     void agentsTabCountsAndTitlesAgree()
     {
         auto rig = agentsTab(agentsTabSuggestions(), QSize(1100, 760), "pt");
@@ -1187,40 +1291,52 @@ private slots:
         QVERIFY(plate.lightness() >= surface.lightness() - 2);   // tinted, not darker
     }
 
-    void agentsTabOpensInTheLookItHadLastTime()
+    void agentsTabOpensInTheLookAgentsViewJsonNames()
     {
         QTemporaryDir dir;
         KitPaths paths = kitPaths(dir);
+        const QString view = paths.config + "/agents-view.json";
         script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
         // A jarvis-agents slow to answer: the look must be right before it does.
-        script(paths.bin + "/jarvis-agents", "#!/bin/sh\ncase \"$1\" in\nlist) sleep 1; echo '{\"agents\": [], \"theme\": \"hud\"}';;\n"
-                                             "*) echo '{\"items\": []}';;\nesac\n");
+        script(paths.bin + "/jarvis-agents", QString("#!/bin/sh\ncase \"$1\" in\nlist) sleep 1; "
+                                                     "grep -q hud '%1' 2>/dev/null && t=hud || t=plain; "
+                                                     "echo \"{\\\"agents\\\": [], \\\"theme\\\": \\\"$t\\\"}\";;\n"
+                                                     "*) echo '{\"items\": []}';;\nesac\n").arg(view));
         {
             Kit kit(paths);
-            QCOMPARE(kit.agentsTheme(), QString("plain"));  // nothing kept anywhere yet
+            QCOMPARE(kit.agentsTheme(), QString("plain"));  // no settings at all: Plain
         }
-        // Never shown in this app yet: the look agents-view.json names, at once.
         QDir().mkpath(paths.config);
-        write(paths.config + "/agents-view.json", "{\"theme\": \"hud\", \"groups\": []}\n");
+        write(view, "{\"groups\": []}\n");
         {
             Kit kit(paths);
-            QCOMPARE(kit.agentsTheme(), QString("hud"));
-            // Switched here: kept in the app's own settings for the next start.
-            kit.setAgentsTheme("plain");
-            QCOMPARE(readFile(paths.chatConfig + "/agents-look"), QByteArray("plain\n"));
+            QCOMPARE(kit.agentsTheme(), QString("plain"));  // settings that name no look: Plain
         }
+        write(view, "{\"theme\": \"hud\", \"groups\": []}\n");
         {
-            // The next start opens in it, before jarvis-agents answers; its answer then counts.
             Kit kit(paths);
-            QCOMPARE(kit.agentsTheme(), QString("plain"));
-            kit.loadAgentsView();
-            QTest::qWait(300);
-            QCOMPARE(kit.agentsTheme(), QString("plain"));
-            QTRY_COMPARE(kit.agentsTheme(), QString("hud"));
-            QCOMPARE(readFile(paths.chatConfig + "/agents-look"), QByteArray("hud\n"));
+            QCOMPARE(kit.agentsTheme(), QString("hud"));  // before the first frame, no flash of Plain
         }
-        Kit again(paths);
-        QCOMPARE(again.agentsTheme(), QString("hud"));
+        // A look changed by the voice or in a terminal while the window is
+        // open (jarvis-agents replaces the file): shown at once, no list needed.
+        Kit kit(paths);
+        QSignalSpy changed(&kit, &Kit::agentsViewChanged);
+        const auto replace = [&](const QByteArray &text) {
+            write(view + ".tmp", text);
+            QFile::remove(view);
+            QVERIFY(QFile::rename(view + ".tmp", view));
+        };
+        replace("{\"theme\": \"plain\", \"groups\": []}\n");
+        QTRY_COMPARE(kit.agentsTheme(), QString("plain"));
+        QVERIFY(changed.size() >= 1);
+        replace("{\"theme\": \"hud\", \"groups\": []}\n");  // and again: the new file is watched too
+        QTRY_COMPARE(kit.agentsTheme(), QString("hud"));
+        replace("{\"theme\": \"neon\"}\n");  // not a look: Plain
+        QTRY_COMPARE(kit.agentsTheme(), QString("plain"));
+        // Opening the tab reads the file first too, even with no watching.
+        write(view, "{\"theme\": \"hud\"}\n");
+        kit.loadAgentsView();
+        QCOMPARE(kit.agentsTheme(), QString("hud"));
     }
 
     void slashCommandsAndSkillsAreListed()
@@ -1668,7 +1784,6 @@ private:
         paths.share = dir.filePath("share");
         paths.briefs = dir.filePath("briefs");
         paths.claudeHome = dir.filePath("claude-home");
-        paths.chatConfig = dir.filePath("chat-config");
         QDir().mkpath(paths.share);
         return paths;
     }

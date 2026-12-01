@@ -160,10 +160,18 @@ Popup {
                 contentHeight: middleColumn.height
                 interactive: contentHeight > height + 1
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { policy: middle.interactive ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
+                // Shown only while there's more than fits (at the smallest sizes), beside the content, not over it.
+                ScrollBar.vertical: ScrollBar {
+                    policy: ScrollBar.AlwaysOn
+                    visible: middle.interactive
+                    // A thin bar, like the window's own; no track.
+                    padding: 2
+                    background: Item {}
+                    contentItem: Rectangle { implicitWidth: 5; radius: 3; color: tab.tint(tab.ink, 0.45) }
+                }
                 ColumnLayout {
                     id: middleColumn
-                    width: middle.width
+                    width: middle.width - (middle.interactive ? 12 : 0)
                     height: Math.max(middle.height, implicitHeight)
                     spacing: 8
 

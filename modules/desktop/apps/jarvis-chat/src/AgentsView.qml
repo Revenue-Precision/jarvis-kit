@@ -384,8 +384,11 @@ FocusScope {
                     Layout.minimumWidth: 0
                     elide: Text.ElideRight
                     visible: kit.agentsViewLoaded && tab.agents.length > 0
-                    text: (kit.agentsView.running > 0 ? qsTr("%n running", "", kit.agentsView.running) : qsTr("%n scheduled", "", tab.agents.length))
-                          + (tab.questionsWaiting.length > 0 ? "  ·  " + qsTr("%n waiting", "", tab.questionsWaiting.length) : "")
+                    // In a narrow window only what waits for you, rather than both cut short.
+                    text: header.narrow && tab.questionsWaiting.length > 0
+                          ? qsTr("%n waiting", "", tab.questionsWaiting.length)
+                          : (kit.agentsView.running > 0 ? qsTr("%n running", "", kit.agentsView.running) : qsTr("%n scheduled", "", tab.agents.length))
+                            + (tab.questionsWaiting.length > 0 ? "  ·  " + qsTr("%n waiting", "", tab.questionsWaiting.length) : "")
                     font.family: tab.font
                     font.pixelSize: 13
                     color: tab.questionsWaiting.length > 0 ? (tab.hud ? tab.askColor : tab.accent) : tab.ink
@@ -561,6 +564,8 @@ FocusScope {
         z: 10
         // As wide as the keys need, but never wider than the tab.
         width: Math.min(implicitWidth, tab.width - 32)
+        // And no taller than the tab: in a short window the keys scroll.
+        height: Math.min(implicitHeight, tab.height - 24)
         modal: true
         padding: 24
         closePolicy: Popup.CloseOnPressOutside
@@ -568,10 +573,41 @@ FocusScope {
         Overlay.modal: Rectangle { color: tab.scrim }
         background: Rectangle { color: tab.plate; radius: tab.radius; border.color: tab.line }
         onClosed: tab.forceActiveFocus()
-        contentItem: GridLayout {
+        contentItem: Flickable {
+            id: keysView
+            implicitWidth: keysGrid.implicitWidth
+            implicitHeight: keysGrid.implicitHeight
+            contentWidth: width
+            contentHeight: keysGrid.implicitHeight
+            clip: true
+            interactive: contentHeight > height + 1
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {
+                policy: ScrollBar.AlwaysOn
+                visible: keysView.interactive
+                // A thin bar, like the window's own; no track.
+                padding: 2
+                background: Item {}
+                contentItem: Rectangle { implicitWidth: 5; radius: 3; color: tab.tint(tab.ink, 0.45) }
+            }
+        GridLayout {
+            id: keysGrid
+            width: keysView.width - (keysView.interactive ? 14 : 0)
             columns: 2
             columnSpacing: 24
             rowSpacing: 8
+            // Like the window's own shortcuts: a title, and each key on a keycap (the HUD keeps its bright letters).
+            Text {
+                Layout.columnSpan: 2
+                Layout.bottomMargin: 6
+                text: qsTr("Keyboard shortcuts")
+                color: tab.hud ? tab.accent : tab.strong
+                font.family: tab.font
+                font.pixelSize: tab.hud ? 14 : 18
+                font.weight: tab.hud ? Font.Bold : Font.DemiBold
+                font.letterSpacing: tab.hud ? 2 : 0
+                font.capitalization: tab.hud ? Font.AllUppercase : Font.MixedCase
+            }
             Repeater {
                 model: [
                     ["← ↑ → ↓", qsTr("Pick an agent")],
@@ -594,17 +630,33 @@ FocusScope {
                     required property var modelData
                     Layout.columnSpan: 2
                     spacing: 24
-                    Text {
-                        text: modelData[0]
-                        color: tab.accent
-                        font.family: tab.font
-                        font.pixelSize: 13
-                        font.bold: true
+                    Item {
                         Layout.preferredWidth: 120
+                        Layout.preferredHeight: keyCap.height
                         Layout.alignment: Qt.AlignTop
+                        Rectangle {
+                            id: keyCap
+                            width: keyText.implicitWidth + (tab.hud ? 0 : 16)
+                            height: tab.hud ? keyText.implicitHeight : 24
+                            radius: Math.min(4, tab.radius)
+                            color: tab.hud ? "transparent" : appTheme.background
+                            border.width: tab.hud ? 0 : 1
+                            border.color: tab.line
+                            Text {
+                                id: keyText
+                                anchors.centerIn: parent
+                                text: modelData[0]
+                                color: tab.hud ? tab.accent : tab.strong
+                                font.family: tab.hud ? tab.font : monoFont
+                                font.pixelSize: tab.hud ? 13 : 12
+                                font.bold: tab.hud
+                            }
+                        }
                     }
                     Text {
                         Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignTop
+                        Layout.topMargin: tab.hud ? 0 : 4   // level with the keycap's letters
                         text: modelData[1]
                         wrapMode: Text.Wrap
                         color: tab.ink
@@ -613,6 +665,7 @@ FocusScope {
                     }
                 }
             }
+        }
         }
     }
 

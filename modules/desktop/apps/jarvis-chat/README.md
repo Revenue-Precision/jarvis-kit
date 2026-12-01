@@ -62,15 +62,17 @@ review of your agents (read-only: it changes nothing) suggests: **Approve** star
 the smallest change (the suggestion says **Working on it…** meanwhile, and if that fails, why, with **Try again** and
 **Skip**), **Skip** keeps it from coming back for 30 days, and two switches let notes or improvements go ahead without
 asking. Questions always wait for you. A question that starts a background job (one an agent proposed in a quick
-chat) or asks a plain yes to a change shows all of what saying yes does, above its answers, before you answer: the
-job's whole text (it scrolls when long), with what was said in the chat below it. **Get suggestions** runs a review now; it takes a few minutes, and the core
+chat) or asks a plain yes to a change shows all of what saying yes does, above its answers, before you answer: first
+what you said in that chat (for a job a chat proposed, and only then) or why the change came up, then the job's whole
+text or the exact change (it scrolls when long). **Get suggestions** runs a review now; it takes a few minutes, and the core
 turns amber while it works, whoever started it (you, the optional weekday schedule, a terminal).
 
 Two looks, for the whole tab (Map, Cards, List, the panel, the suggestions and the keys): **Plain**, the window's own
 colours and font, light or dark (the default), and **HUD**, a dark panel with a cyan accent, bracketed blocks, the
-core with its rings and a monospace font. The **Plain | HUD** switch in the tab's header (or H) changes it at once;
-`jarvis-agents settings theme plain|hud` keeps it in `~/.config/jarvis/agents-view.json`, and Jarvis Chat remembers
-the look it last showed (`~/.config/jarvis-chat/agents-look`), so the tab opens in it before `jarvis-agents` answers.
+core with its rings and a monospace font. The **Plain | HUD** switch in the tab's header (or H) changes it at once and
+keeps it, through `jarvis-agents settings theme plain|hud`, in `~/.config/jarvis/agents-view.json` (the same path on a
+Mac). Jarvis Chat reads the look from that file before it shows the tab, and again whenever the file changes, so a look
+set by voice or in a terminal shows at once, with no flash of the other one; when the file names no look, it's Plain.
 
 Keys, while the tab has the keyboard and you aren't typing: arrows pick an agent, Space or Enter opens it, U asks it
 something, T talks to it in a terminal, L resumes its last run, O opens the full report, S gets suggestions (for the
@@ -168,7 +170,9 @@ one.
 
 Chats are kept in `~/.local/share/jarvis-chat/conversations/` (one JSON file each, written atomically), pasted
 images in `~/.local/share/jarvis-chat/attachments/`, settings in `~/.config/jarvis-chat/settings.json`, and a
-language picked in Settings in `~/.config/jarvis-chat/language`. Opened from the Finder, a Mac app gets a bare
+language picked in Settings in `~/.config/jarvis-chat/language` (on a Mac, `~/Library/Application Support/jarvis-chat/`
+in place of `~/.local/share/jarvis-chat/`, and `~/Library/Preferences/jarvis-chat/` in place of
+`~/.config/jarvis-chat/`). Opened from the Finder, a Mac app gets a bare
 `PATH`, so on macOS the app asks the login shell for the person's `PATH` once at start, so Claude Code and the tools
 it runs are found.
 

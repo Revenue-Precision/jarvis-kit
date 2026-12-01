@@ -151,10 +151,54 @@ Rectangle {
             }
         }
 
-        // What saying yes does, all of it (it scrolls when long), before the answers.
+        // Before a yes, first why it came up. For a job a quick chat proposed,
+        // that's what the person said there (jarvis-agents marks such a job;
+        // a why that only reads like a chat is shown as a reason, never as
+        // their words); otherwise the reason the review or the agent gave.
         Text {
             Layout.fillWidth: true
             Layout.topMargin: 2
+            visible: !!row.s.confirm && !!row.s.said
+            text: qsTr("You said in a quick chat with %1:").arg(tab.nameOf(row.s.from || row.s.agent))
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            font.family: tab.font
+            font.pixelSize: 11
+            color: tab.ink
+            opacity: 0.75
+        }
+        Text {
+            Layout.fillWidth: true
+            visible: !!row.s.confirm && !!row.s.said
+            text: qsTr("“%1”").arg(row.s.said || "")
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            maximumLineCount: row.expanded ? 40 : 3
+            elide: Text.ElideRight
+            font.family: tab.font
+            font.pixelSize: 12
+            font.italic: !tab.hud
+            color: tab.ink
+        }
+        Text {
+            Layout.fillWidth: true
+            Layout.topMargin: 2
+            visible: !!row.s.confirm && !row.s.said && !!row.s.why
+            text: qsTr("Why: %1").arg(row.s.why || "")
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            maximumLineCount: row.expanded ? 40 : 3
+            elide: Text.ElideRight
+            font.family: tab.font
+            font.pixelSize: 11
+            color: tab.ink
+            opacity: 0.75
+        }
+
+        // What saying yes does, all of it (it scrolls when long), before the answers.
+        Text {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
             visible: !!row.s.confirm
             text: row.s.startsJob ? qsTr("Saying yes starts a background job that does exactly this:")
                                   : qsTr("Saying yes makes exactly this change:")
@@ -195,6 +239,7 @@ Rectangle {
         }
         Flow {
             Layout.fillWidth: true
+            Layout.topMargin: row.s.confirm ? 2 : 0
             visible: !row.working && !row.failed && row.s.kind === "question"
             spacing: 4
             Repeater {
@@ -215,19 +260,31 @@ Rectangle {
                 onClicked: kit.suggestionSkip(row.s.id)
             }
         }
-        // Why it came up (for a yes-or-no change, the change itself is above).
+        // Anything else: what it would do (a question's own text shows; the
+        // rest when picked), then why it came up, when picked.
         Text {
-            readonly property string reason: row.s.confirm ? (row.s.why || "") : row.s.detail
             Layout.fillWidth: true
-            visible: reason.length > 0 && (row.expanded || row.s.kind === "question")
-            text: reason
+            visible: !row.s.confirm && (row.s.change || "").length > 0 && (row.expanded || row.s.kind === "question")
+            text: row.s.change || ""
             wrapMode: Text.Wrap
             maximumLineCount: row.expanded ? 40 : 2
             elide: Text.ElideRight
             font.family: tab.font
             font.pixelSize: 11
             color: tab.ink
-            opacity: 0.7
+            opacity: 0.8
+            textFormat: Text.PlainText
+        }
+        Text {
+            Layout.fillWidth: true
+            visible: !row.s.confirm && (row.s.why || "").length > 0 && row.expanded
+            text: qsTr("Why: %1").arg(row.s.why || "")
+            wrapMode: Text.Wrap
+            maximumLineCount: 40
+            font.family: tab.font
+            font.pixelSize: 11
+            color: tab.ink
+            opacity: 0.65
             textFormat: Text.PlainText
         }
     }
