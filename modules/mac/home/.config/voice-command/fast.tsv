@@ -1,7 +1,7 @@
 # Instant voice commands — no Claude call. regex (lowercase, matched anywhere) <TAB> command <TAB> spoken reply
 (open|launch|start) spotify	open -a Spotify	Spotify's up.
-(^|[a-z] )(pause|pulls|paws|pours) (the )?(music|song|spotify)$|^pause$	jarvis-mac media playpause	Paused.
-(play|resume) (the )?(music|spotify)$|^resume$	jarvis-mac media playpause	Playing.
+(^|[a-z] )(pause|pulls|paws|pours) (the )?(music|song|spotify)$|^pause$	jarvis-mac media pause	Paused.
+(play|resume) (the )?(music|spotify)$|^resume$	jarvis-mac media play	Playing.
 (next|skip) (song|track)|^skip( it| this)?$|^next$	jarvis-mac media next	Skipped.
 (previous|last) (song|track)|go back a song	jarvis-mac media previous	Going back.
 (open|check) (my )?(email|emails|gmail|inbox)	open "https://mail.google.com/"	Inbox is up.
@@ -17,7 +17,7 @@ jarvis theme off|theme mode off|turn off (the )?jarvis theme|island mode	jarvis-
 (open|show|see) (me )?(my |the |today.?s )?(day wrap|end of day|eod)	jarvis-brief eod	Here it is.
 (read|tell|give) (me )?(out )?(my |the |today.?s )?(morning )?(brief|briefing)( out)?	jarvis-brief say today	
 (read|tell|give) (me )?(out )?(my |the |today.?s )?(day wrap|end of day|eod)	jarvis-brief say eod	
-^(please |can you )?(spotify|music)( please)?$|(put|stick) (some )?(music|spotify) on|^play (some )?music$	pgrep -x Spotify >/dev/null && jarvis-mac media playpause || open -a Spotify	Music on.
+^(please |can you )?(spotify|music)( please)?$|(put|stick) (some )?(music|spotify) on|^play (some )?music$	pgrep -x Spotify >/dev/null && jarvis-mac media play || open -a Spotify	Music on.
 ^(turn on |switch to |go )?dark mode( on| please)?$	jarvis-mac dark on	Dark mode.
 ^(turn on |switch to |go )?light mode( on| please)?$|^dark mode off$|^turn off dark mode$	jarvis-mac dark off	Light mode.
 ^toggle dark mode$	jarvis-mac dark toggle	Done.

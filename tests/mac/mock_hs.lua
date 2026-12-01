@@ -344,4 +344,108 @@ hs.openConsole = function() rec("openConsole") end
 
 package.preload["hs.ipc"] = function() return {} end
 _G.hs = hs
+-- control additions (tests/mac/lua_check_control.py): more of Hammerspoon, for app control and the system verbs
+do
+  local S = hs.screen.mainScreen()
+  M.scale = 2
+  S.currentMode = function() return { w = 1512, h = 982, scale = M.scale } end
+  -- the element at a point of the screen belongs to M.atPid (Safari's 501 unless a test says otherwise)
+  M.atPid = 501
+  hs.axuielement.systemElementAtPosition = function(x, y)
+    rec("elementAt", x, y)
+    return { pid = function() return M.atPid end, attributeValue = function(_, n) if n == "AXRole" then return "AXButton" end; if n == "AXTitle" then return "Seven" end end,
+      actionNames = function() return { "AXPress" } end }
+  end
+  hs.eventtap.event.types.leftMouseDragged = 6
+  hs.eventtap.scrollWheel = function(off, mods, unit) rec("scroll", off[1], off[2], unit) end
+  -- keys sent to one app (the application argument) are recorded as keyTo with that app's name
+  hs.eventtap.keyStroke = function(mods, key, delay, app) rec("keyStroke", table.concat(mods, "+"), key); if app then rec("keyTo", app:name(), key) end end
+  hs.eventtap.keyStrokes = function(text, app) rec("keyStrokes", text); if app then rec("keyTo", app:name(), text) end end
+  -- Shortcuts: the person's list; a task for a path in M.fakeTask finishes at once with that exit code
+  M.shortcuts = {}
+  hs.shortcuts = { list = function() return M.shortcuts end }
+  M.fakeTask = {}
+  local realTask = hs.task.new
+  hs.task.new = function(path, cb, args)
+    if M.fakeTask[path] == nil then return realTask(path, cb, args) end
+    local t = obj("task")
+    rawset(t, "start", function(self) rec("task", path, table.unpack(args or {})); if cb then cb(M.fakeTask[path], "", M.fakeTask[path] == 0 and "" or "it broke") end; return self end)
+    return t
+  end
+  -- players: nil means "not open"
+  M.playing = {}
+  hs.spotify = { isPlaying = function() return M.playing.Spotify end }
+  hs.itunes = { isPlaying = function() return M.playing.Music end }
+  -- keeping awake
+  M.awake = false
+  hs.caffeinate.set = function(kind, on) if kind == "displayIdle" then M.awake = on end; rec("caffeinate", kind, on) end
+  hs.caffeinate.get = function(kind) if kind == "displayIdle" then return M.awake end end
+  -- clipboard pictures
+  M.clipImage = nil
+  hs.pasteboard.readImage = function() return M.clipImage end
+  hs.pasteboard.writeObjects = function(o) M.clipImage = o; return true end
+  hs.pasteboard.readAllData = function() return { ["public.utf8-plain-text"] = M.clip } end
+  hs.pasteboard.writeAllData = function(t) M.clip = t["public.utf8-plain-text"]; rec("clipRestored", M.clip); return true end
+  hs.image.imageFromPath = function(p) local f = io.open(p, "r"); if not f then return nil end; f:close(); return M.image(p) end
+  -- audio devices
+  local function dev(name)
+    local d = { _name = name }
+    d.name = function() return name end
+    d.setDefaultOutputDevice = function() M.outName = name; rec("audioOut", name); return true end
+    d.setDefaultInputDevice = function() M.inName = name; rec("audioIn", name); return true end
+    return d
+  end
+  M.outputs = { dev("MacBook Pro Speakers"), dev("AirPods Pro") }
+  M.inputs = { dev("MacBook Pro Microphone"), dev("AirPods Pro") }
+  hs.audiodevice.allOutputDevices = function() return M.outputs end
+  hs.audiodevice.allInputDevices = function() return M.inputs end
+  M.mic.name = function() return "MacBook Pro Microphone" end
+  M.mic.inputVolume = function() return M.micVolume or 50 end
+  M.mic.setInputVolume = function(_, v) M.micVolume = v; return true end
+  M.mic.inputMuted = function() return M.micMuted == true end
+  M.mic.setInputMuted = function(_, b) M.micMuted = b; return true end
+  -- Spaces: two desktops on the one screen; moving a window fails like macOS does for a full-screen one
+  M.spaceIds = { 1, 3 }
+  hs.spaces.spacesForScreen = function() return M.spaceIds end
+  hs.spaces.activeSpaceOnScreen = function() return 1 end
+  hs.spaces.spaceType = function() return "user" end
+  hs.spaces.gotoSpace = function(id) rec("gotoSpace", id); return true end
+  hs.spaces.moveWindowToSpace = function(w, id) rec("moveToSpace", w:id(), id); if M.spaceRefuses then return nil, "not allowed for this window" end; return true end
+  -- apps: force quit, menus, and finding one by its process id
+  local function more(a)
+    a.kill9 = function() rec("kill9", a:name()) end
+    a.getMenuItems = function() return { { AXTitle = "File", AXChildren = { { { AXTitle = "New" }, { AXTitle = "" }, { AXTitle = "Save…" } } } },
+      { AXTitle = "Edit", AXChildren = { { { AXTitle = "Paste" } } } } } end
+    return a
+  end
+  for _, a in ipairs(M.running) do more(a) end
+  local makeApp = M.app
+  M.app = function(...) return more(makeApp(...)) end
+  hs.application.applicationForPID = function(pid) for _, a in ipairs(M.running) do if a:pid() == pid then return a end end end
+  -- Accessibility: build a control (like the one above) to add to the window: M.addControl(role, attrs, actions)
+  -- toggles: an AXPress flips AXValue between 0 and 1 (a checkbox); M.ax.group is the group the controls are in
+  local TREE = hs.axuielement.windowElement()
+  M.ax.group = TREE:attributeValue("AXChildren")[1]
+  function M.control(role, attrs, kids, actions, toggles)
+    local e = { role = role, attrs = attrs or {}, pressed = 0 }
+    e.attributeValue = function(self, name) if name == "AXRole" then return role end; if name == "AXChildren" then return kids end; return self.attrs[name] end
+    e.setAttributeValue = function(self, name, v)
+      for _, r in ipairs(self.refuses or {}) do if r == name then return nil, "refused" end end
+      self.attrs[name] = v; rec("axset", role, name, v); return self
+    end
+    e.actionNames = function() return actions or {} end
+    e.performAction = function(self, a)
+      self.pressed = self.pressed + 1; rec("axpress", self.attrs.AXTitle or role, a)
+      if toggles and a == "AXPress" then self.attrs.AXValue = (self.attrs.AXValue == 1) and 0 or 1 end
+      return self
+    end
+    e.allAttributeValues = function(self) local all = { AXRole = role, AXChildren = kids }; for k, v in pairs(self.attrs) do all[k] = v end; return all end
+    e.pid = function() return 501 end
+    e.isValid = function() return true end
+    return e
+  end
+  function M.addControl(e) local kids = M.ax.group:attributeValue("AXChildren"); kids[#kids + 1] = e; return e end
+  -- the field with the keyboard (the To field), for jarvis-mac selection
+  TREE.attrs.AXFocusedUIElement = M.ax.to
+end
 return M
