@@ -82,6 +82,36 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
     && !(await page.locator('#count').isVisible()) && !(await page.locator('#foot').isVisible()));
   await page.close();
 
+  // ------------------------------------------------------------------ the tray: permissions and stopped jobs
+  console.log('Pages: the tray: a permission request, a stopped job');
+  const PERM = [
+    { id: 'permission:1-2', kind: 'permission', title: 'Billing agent wants to use Bash', detail: 'npm test -- --run invoices', source: 'billing-api', age: 'now',
+      actions: [{ key: 'allow', label: 'Allow Once', primary: true }, { key: 'deny', label: 'Deny', danger: true }, { key: 'open', label: 'Open Session', hide: true }] },
+    { id: 'job:1201', kind: 'failed', status: 'stopped', title: 'Research standing desks', detail: 'Stopped by hand.', source: 'voice', age: '3m',
+      actions: [{ key: 'retry', label: 'Try Again', primary: true }, { key: 'dismiss', label: 'Dismiss' }] },
+  ];
+  page = await browser.newPage({ viewport: { width: 452, height: 760 } });
+  await page.setContent(fill(tray, { count: 2, items: PERM, dark: false, maxh: 700 }));
+  check('a permission says so in words, and a stopped job says stopped, not failed', (await page.locator('.meta').allTextContents()).join('|')
+    === 'Wants permission · billing-api|Job stopped · voice');
+  check('the permission shows exactly what will run, in a fixed-width box', (await page.locator('.detail.cmd').textContent()) === 'npm test -- --run invoices'
+    && /mono|Menlo/i.test(await page.evaluate(() => getComputedStyle(document.querySelector('.detail.cmd')).fontFamily)));
+  check('its buttons: Allow Once, Deny, Open Session', (await page.locator('.item').nth(0).locator('button').allTextContents()).join('|') === 'Allow Once|Deny|Open Session');
+  check('it has a picture of its own, on the warning colour', (await page.locator('.item').nth(0).locator('.ic.warn svg path').count()) === 2);
+  check('no emoji on it', plainMac(await page.locator('#panel').innerText()));
+  await forget(page); await page.keyboard.press('Enter');
+  check('a stray Return allows nothing', (await sent(page)).filter(m => m.act).length === 0);
+  await page.getByRole('button', { name: 'Deny' }).click();
+  msgs = (await sent(page)).filter(m => m.act);
+  check('Deny answers it and keeps the tray open', msgs.length === 1 && msgs[0].act === 'permission:1-2' && msgs[0].key === 'deny' && msgs[0].hide === false, JSON.stringify(msgs));
+  const lightIc = await page.evaluate(() => getComputedStyle(document.querySelector('.item .ic.warn')).color);
+  const lightCmd = await page.evaluate(() => getComputedStyle(document.querySelector('.detail.cmd')).color);
+  await page.evaluate(d => update(d), { count: 2, items: PERM, dark: true });
+  const darkIc = await page.evaluate(() => getComputedStyle(document.querySelector('.item .ic.warn')).color);
+  const darkCmd = await page.evaluate(() => getComputedStyle(document.querySelector('.detail.cmd')).color);
+  check('light and dark: the picture and the command follow the Mac', lightIc !== darkIc && lightCmd !== darkCmd, `${lightIc} ${darkIc} ${lightCmd} ${darkCmd}`);
+  await page.close();
+
   // ------------------------------------------------------------------ the set-up window
   console.log('Pages: the set-up window');
   page = await browser.newPage({ viewport: { width: 640, height: 700 } });

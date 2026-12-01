@@ -1,7 +1,7 @@
 -- "Needs you": one list, dropping from the notch, of everything that is waiting on you.
---   Claude Code sessions stopped on a permission or a question · an agent's decision · something Jarvis wants your
---   OK for before it sends, buys or deletes · finished or failed jobs you haven't read · pull requests to review ·
---   notifications with buttons you haven't answered.
+--   Claude Code sessions stopped on a permission or a question (a permission can be answered here: Allow Once / Deny) ·
+--   an agent's decision · something Jarvis wants your OK for before it sends, buys or deletes · finished, failed or stopped
+--   jobs you haven't read (Try Again) · pull requests to review · notifications with buttons you haven't answered.
 -- Each row has its buttons (Approve / Reject, Open session, Read report, ...). The list comes from
 -- `jarvis-needs list --json`, and a click runs `jarvis-needs act <id> <key>`: the tray itself decides nothing.
 -- Key: ⌃⌥N (keys.lua). Also: click the island, or Needs You in the Jarvis menu. Inside it: ↑ ↓ choose a row, Return
@@ -164,14 +164,14 @@ function T.refresh(done)
 end
 
 function T.start()
-  for _, d in ipairs({ "notify", "sessions", "needs" }) do hs.fs.mkdir(J.state .. d) end
+  for _, d in ipairs({ "notify", "sessions", "needs", "permissions" }) do hs.fs.mkdir(J.state .. d) end
   local pending
   local function soon()   -- several files change at once: one refresh, a moment later
     if pending then return end
     pending = U.after(0.6, function() pending = nil; T.refresh() end)
   end
   T.watchers = {}
-  for _, d in ipairs({ "notify", "sessions", "needs" }) do
+  for _, d in ipairs({ "notify", "sessions", "needs", "permissions" }) do   -- permissions: jarvis-permission-hook
     local w = hs.pathwatcher.new(J.state .. d, soon); w:start(); T.watchers[#T.watchers + 1] = w
   end
   T.timer = U.every(60, T.refresh)   -- jobs and pull requests have no file to watch

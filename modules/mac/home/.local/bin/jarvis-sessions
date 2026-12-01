@@ -3,11 +3,16 @@
 
   jarvis-sessions [--json] [N]       live sessions first (working / needs you / done), then recent ones you can resume
   jarvis-sessions open <id>          bring that session's terminal forward; if it's closed, resume it in a new one
-  jarvis-sessions send <id> "text"   type a message into that session (only when its window really has the focus)
+  jarvis-sessions send <id> "text"   hand that session a message. Terminal and iTerm: straight to its tab, without
+                                     bringing it forward. Other terminals: typed only when its own window (found by
+                                     the session's name) is the one in front. Otherwise the message goes on the
+                                     clipboard (exit 1). Refused while it waits on a question or permission (exit 2)
   jarvis-sessions say                one sentence for the voice: "Two sessions: the billing agent needs you, ..."
 
-Live state comes from Jarvis's Claude Code hooks (jarvis-session-hook → ~/.local/state/jarvis/sessions/*.json).
-Background runs (claude -p) aren't sessions: see jarvis-jobs."""
+Live state comes from Jarvis's Claude Code hooks (jarvis-session-hook → ~/.local/state/jarvis/sessions/*.json), and
+from Claude Code itself (`claude agents --json`, asked at most every 10 seconds): sessions started before the hooks
+were installed and Claude Code background sessions (claude --bg) show too, as working or idle (never as "needs you":
+only the hooks can tell that). Background runs (claude -p) aren't sessions: see jarvis-jobs."""
 import json, os, re, subprocess, sys, time
 from pathlib import Path
 
@@ -81,17 +86,48 @@ def live():
             s = json.loads(f.read_text())
         except Exception:
             continue
+        if not isinstance(s, dict) or "id" not in s:
+            continue
         if s.get("pid") and not alive(s["pid"]):
             f.unlink(missing_ok=True); continue
         if not s.get("pid") and now - s.get("ts", 0) > 6 * 3600:   # couldn't find its process: trust it for a few hours
             f.unlink(missing_ok=True); continue
         out.append(s)
-    for f in D.glob(".headless-*"):
+    for f in D.glob(".headless-*"):   # a headless run's marker: gone with its process (or after 2 days)
         try:
-            if now - f.stat().st_mtime > 2 * 86400: f.unlink()
+            try:
+                pid = int(json.loads(f.read_text()).get("pid") or 0)
+            except (ValueError, AttributeError):
+                pid = 0
+            if (pid and not alive(pid)) or now - f.stat().st_mtime > 2 * 86400: f.unlink()
         except OSError:
             pass
     return out
+
+
+def native():
+    """Claude Code's own list of open sessions, or None when it can't be had. Cached for 10 seconds."""
+    cache = D.parent / "native-sessions.json"   # not in the sessions folder: the tray watches that one
+    try:
+        if time.time() - cache.stat().st_mtime < 10:
+            got = json.loads(cache.read_text())
+            return got if isinstance(got, list) else None
+    except (OSError, ValueError):
+        pass
+    got = None
+    try:
+        r = subprocess.run(["claude", "agents", "--json"], capture_output=True, text=True, timeout=5,
+                           stdin=subprocess.DEVNULL, env={k: v for k, v in os.environ.items() if k not in CHILD_ENV})
+        v = json.loads(r.stdout) if r.returncode == 0 else None
+        got = [x for x in v if isinstance(x, dict) and x.get("sessionId")] if isinstance(v, list) else None
+    except Exception:
+        got = None
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True); tmp = cache.with_suffix(".tmp")
+        tmp.write_text(json.dumps(got)); tmp.replace(cache)
+    except OSError:
+        pass
+    return got
 
 
 def listing(n=12):
@@ -109,7 +145,33 @@ def listing(n=12):
         rows.append({"id": sid, "title": title, "cwd": cwd, "folder": Path(cwd).name if cwd else "", "agent": agent,
                      "state": s.get("state", "idle"), "message": s.get("message", ""), "prompt": s.get("prompt", ""),
                      "ago": ago(s.get("ts", time.time())), "ts": s.get("ts", 0), "live": True, "tty": s.get("tty", ""),
-                     "turn_secs": s.get("turn_secs", 0), "done_at": s.get("done_at", 0), "needs_since": s.get("needs_since", 0)})
+                     "turn_secs": s.get("turn_secs", 0), "done_at": s.get("done_at", 0), "needs_since": s.get("needs_since", 0),
+                     "kind": "interactive", "pid": s.get("pid", 0)})
+    nat = native() if os.environ.get("JARVIS_NATIVE_SESSIONS", "on") != "off" else None
+    if nat is not None:
+        known = {x["sessionId"]: x for x in nat}
+        for r in rows:
+            x = known.get(r["id"])
+            if x:
+                r["kind"] = str(x.get("kind") or r["kind"])
+                if not r["pid"] and str(x.get("pid", "")).isdigit(): r["pid"] = int(x["pid"])
+        # a hook file with no process that Claude Code doesn't know either: it ended without saying so
+        rows = [r for r in rows if r["id"] in known or r["pid"] or r["state"] not in ("working", "needs-you")
+                or time.time() - r["ts"] < 600]
+        for x in nat:
+            sid = str(x["sessionId"])
+            if sid in seen or "/" in sid:
+                continue
+            seen.add(sid)
+            cwd = str(x.get("cwd") or "")
+            agent = by_session.get(sid, "")
+            title = (ag[agent].get("title") or agent) if agent else (str(x.get("name") or "") or (Path(cwd).name if cwd else sid[:8]))
+            rows.append({"id": sid, "title": title, "cwd": cwd, "folder": Path(cwd).name if cwd else "", "agent": agent,
+                         # only "busy" is known to mean working; anything else shows as idle, never as needs you
+                         "state": "working" if x.get("status") == "busy" else "idle", "message": "", "prompt": "",
+                         "ago": "", "ts": int(time.time()), "live": True, "tty": "", "turn_secs": 0, "done_at": 0,
+                         "needs_since": 0, "kind": str(x.get("kind") or "background"), "pid": x.get("pid") or 0,
+                         "source": "claude"})
     recent = BIN / "jarvis-recent"
     if len(rows) < n and os.access(recent, os.X_OK):   # ones you can pick back up
         try:
@@ -147,6 +209,10 @@ def open_session(sid):
     r = find(sid)
     if not r:
         print(f"no session {sid}", file=sys.stderr); return 1
+    if r["live"] and r.get("source") == "claude" and r.get("kind") == "background":   # claude --bg: attach to it
+        cwd = r["cwd"] if r.get("cwd") and os.path.isdir(r["cwd"]) else str(HOME)
+        cmd = ["env"] + [x for k in CHILD_ENV for x in ("-u", k)] + ["claude", "attach", r["id"]]
+        return subprocess.run([str(BIN / "jarvis-term"), "run", r.get("title") or "Claude", cwd] + cmd).returncode
     if r["live"] and focus(r):
         return 0
     if r["live"]:
@@ -162,25 +228,100 @@ def open_session(sid):
     return subprocess.run([str(BIN / "jarvis-term"), "run", r.get("title") or "Claude", cwd] + cmd).returncode
 
 
+TERM_APPS = re.compile(r"Ghostty|iTerm2?|Terminal|WezTerm|kitty|Alacritty|Warp")
+
+
+def running(app):
+    try:
+        return subprocess.run(["pgrep", "-x", app], capture_output=True, timeout=5).returncode == 0
+    except Exception:
+        return False
+
+
+def send_tty(tty, text):
+    """Terminal and iTerm can take text for one tab, found by its tty, without it coming forward or anything being
+    typed: the text and a Return go to that tab only."""
+    tty = tty if tty.startswith("/dev/") else "/dev/" + tty
+    scripts = []
+    if running("Terminal"):
+        scripts.append(['tell application "Terminal"', 'repeat with w in windows', 'repeat with t in tabs of w',
+                        'if tty of t is (item 2 of argv) then', 'do script (item 1 of argv) in t', 'return "ok"',
+                        'end if', 'end repeat', 'end repeat', 'end tell'])
+    if running("iTerm2"):
+        scripts.append(['tell application "iTerm2"', 'repeat with w in windows', 'repeat with t in tabs of w',
+                        'repeat with s in sessions of t', 'if tty of s is (item 2 of argv) then',
+                        'tell s to write text (item 1 of argv)', 'return "ok"', 'end if', 'end repeat', 'end repeat',
+                        'end repeat', 'end tell'])
+    for lines in scripts:
+        argv = ["osascript", "-e", "on run argv"]
+        for line in lines + ['return ""', "end run"]:
+            argv += ["-e", line]
+        try:
+            r = subprocess.run(argv + [text, tty], capture_output=True, text=True, timeout=15)
+        except Exception:
+            continue
+        if r.returncode == 0 and r.stdout.strip() == "ok":
+            return True
+    return False
+
+
+def mac(*args, timeout=10):
+    try:
+        return subprocess.run([str(BIN / "jarvis-mac")] + list(args), capture_output=True, text=True, timeout=timeout)
+    except Exception:
+        return None
+
+
+def mac_json(*args):
+    r = mac(*args)
+    try:
+        return json.loads(r.stdout) if r and r.returncode == 0 else None
+    except ValueError:
+        return None
+
+
+def send_window(r, text):
+    """Other terminals: type only into the session's own window. Exactly one terminal window may carry the session's
+    name; after focusing it, that same window must be the one in front. No guessing by folder name."""
+    title = (r.get("title") or "").strip()
+    if len(title) < 3 or title in (r.get("folder"), r["id"][:8]):
+        return False   # no name of its own: its window can't be told apart from any other terminal
+    want = title.lower()
+    wins = mac_json("windows", "--all", "--json") or []
+    hits = [w for w in wins if isinstance(w, dict) and TERM_APPS.fullmatch(str(w.get("app", "")))
+            and want in str(w.get("title", "")).lower()]
+    if len(hits) != 1:
+        return False
+    wid = hits[0].get("id")
+    f = mac("focus", str(wid))
+    if not f or f.returncode != 0:
+        return False
+    time.sleep(0.35)
+    front = mac_json("active", "--json") or {}
+    if front.get("id") != wid or want not in str(front.get("title", "")).lower():
+        return False
+    t = mac("type", text, timeout=30)
+    if not t or t.returncode != 0:
+        return False
+    time.sleep(0.2)
+    k = mac("key", "return")
+    return bool(k and k.returncode == 0)
+
+
 def send(sid, text):
     r = find(sid)
     if not r or not r["live"]:
-        print("that session isn't open", file=sys.stderr); return 1
+        print("That session isn't open.", file=sys.stderr); return 1
+    if r.get("source") == "claude" and r.get("kind") == "background":
+        print(f"{r['title']} is a Claude Code background session: open it to talk to it.", file=sys.stderr); return 1
+    if r.get("state") == "needs-you":   # Return would answer its question or permission
+        print(f"{r['title']} is waiting on a question or a permission. Open it and answer that first.", file=sys.stderr)
+        return 2
     text = " ".join(text.split())
-    mac = str(BIN / "jarvis-mac")
-    if focus(r):
-        time.sleep(0.35)
-        try:
-            front = json.loads(subprocess.run([mac, "active", "--json"], capture_output=True, text=True, timeout=10).stdout or "{}")
-        except Exception:
-            front = {}
-        # type only when a terminal really is in front: never into some other window
-        if re.fullmatch(r"Ghostty|iTerm2?|Terminal|WezTerm|kitty|Alacritty|Warp", front.get("app", "")):
-            subprocess.run([mac, "type", text], capture_output=True); time.sleep(0.2)
-            subprocess.run([mac, "key", "return"], capture_output=True)
-            print("Sent."); return 0
-    subprocess.run([mac, "clipboard", "set", text], capture_output=True)
-    print("I couldn't type into that session, so your message is on the clipboard: paste it in."); return 1
+    if (r.get("tty") and send_tty(r["tty"], text)) or send_window(r, text):
+        print(f"Sent to {r['title']}."); return 0
+    mac("clipboard", "set", text)
+    print("I couldn't reach that session's window, so your message is on the clipboard: paste it in."); return 1
 
 
 def say(rows):

@@ -10,6 +10,8 @@
 # Limits: edits only inside --cwd / --add-dir folders; code goes on a new branch
 # jarvis/<id>, committed, never pushed/merged/deployed; email & calendar read-only;
 # never buys, sends, or deletes user data. Report: ~/.local/share/jarvis/jobs/<id>/result.md
+# Stop, retry or follow a job: jarvis-jobs stop|retry|log <id>. A job refused because Jarvis is paused or at its Claude
+# limit is "skipped", not "failed".
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 SUDO_RULE="The only sudo allowed is installing a missing package: sudo pacman -S --needed --noconfirm <pkg> (never -Syu, never remove packages)."
@@ -22,7 +24,7 @@ if [ -x ~/.local/bin/jarvis-mac ]; then   # Jarvis for Mac
 fi
 if [ -x ~/.local/bin/jarvis-approve ]; then
   MACTOOLS+=("Bash(jarvis-approve:*)")
-  APPROVE_RULE=" Where a step would send a message or email that $ME did not word, spend money, delete data or change something live, do not skip it and do not just do it: ask with jarvis-approve \"<the question, with who/what/how much>\" [--file <the draft>] and carry on only if it exits 0 (it waits for $ME to click Approve; anything else means no)."
+  APPROVE_RULE=" Where a step would send a message or email that $ME did not word, spend money, delete data or change something live, do not skip it and do not just do it: ask with jarvis-approve \"<the question, with who/what/how much>\" [--file <the draft>] as one Bash call with the Bash tool's timeout set to 600000, and carry on only if it exits 0 (it waits for $ME to click Approve). Exit 4 means it is still waiting: run exactly the same command again, as often as it takes. Exit 1 or 2 means no."
 fi
 # --- shared checkout (rule since 22 Nov 2026: never git worktrees, clones or extra repo copies; they fill the disk) ---
 # Work in the repo's own checkout: co_lock it (one job at a time, fd 8), co_save its branch and uncommitted work,
@@ -60,17 +62,19 @@ co_restore() {   # idempotent; returns 1 (and says why on stderr) if the checkou
 }
 # --- end shared checkout ---
 JOBS=~/.local/share/jarvis/jobs; mkdir -p "$JOBS"
-CWD=""; IMG=""; QUIET=0; WAIT=0; SOURCE="manual"; ADD=(); EXTRA=()
+CWD=""; IMG=""; QUIET=0; WAIT=0; SOURCE="manual"; ADD=(); EXTRA=(); OPTS=()   # OPTS: the options again, for jarvis-jobs retry
 while [[ $# -gt 0 ]]; do case "$1" in
-  --cwd) CWD="$2"; shift 2;; --image) IMG="$2"; shift 2;; --quiet) QUIET=1; shift;; --wait) WAIT=1; shift;;
-  --source) SOURCE="$2"; shift 2;; --add-dir) ADD+=("$2"); shift 2;; --tools) EXTRA+=("$2"); shift 2;;
+  --cwd) CWD="$2"; OPTS+=("$1" "$2"); shift 2;; --image) IMG="$2"; OPTS+=("$1" "$2"); shift 2;; --quiet) QUIET=1; OPTS+=("$1"); shift;; --wait) WAIT=1; shift;;
+  --source) SOURCE="$2"; shift 2;; --add-dir) ADD+=("$2"); OPTS+=("$1" "$2"); shift 2;; --tools) EXTRA+=("$2"); OPTS+=("$1" "$2"); shift 2;;
   *) break;; esac; done
 TASK="$*"; [[ -z "$TASK" ]] && { sed -n '2,12p' "$0"; exit 1; }
 ID=$(date +%m%d-%H%M%S)-$RANDOM; J="$JOBS/$ID"; mkdir -p "$J"
 [[ -n "$IMG" ]] && cp "$IMG" "$J/screen.png"
 WORKDIR=$(cd "${CWD:-$J}" 2>/dev/null && pwd) || WORKDIR="$J"
-jq -n --arg id "$ID" --arg task "$TASK" --arg cwd "$WORKDIR" --arg src "$SOURCE" \
-  '{id:$id, task:$task, cwd:$cwd, source:$src, status:"running", started:(now|todate)}' > "$J/job.json"
+SID=$(uuidgen 2>/dev/null | tr 'A-Z' 'a-z'); [ -n "$SID" ] || SID=$(cat /proc/sys/kernel/random/uuid)   # its Claude's session: jarvis-jobs log reads it
+OPTSJ=$(for o in "${OPTS[@]}"; do printf '%s\0' "$o"; done | jq -Rs 'split("\u0000") | .[:-1]')
+jq -n --arg id "$ID" --arg task "$TASK" --arg cwd "$WORKDIR" --arg src "$SOURCE" --arg sid "$SID" --argjson opts "$OPTSJ" \
+  '{id:$id, task:$task, cwd:$cwd, source:$src, status:"running", started:(now|todate), session:$sid, opts:$opts}' > "$J/job.json"
 echo "$ID"
 
 BRANCH=""; GITNOTE=""; REPO=""
@@ -113,10 +117,17 @@ TOOLS=(Read Glob Grep Edit Write WebSearch WebFetch ToolSearch TodoWrite
   mcp__claude_ai_Google_Calendar__list_events mcp__claude_ai_Google_Calendar__search_events mcp__claude_ai_Google_Calendar__get_event
   "${MACTOOLS[@]}" "${EXTRA[@]}")
 DIRS=(); for d in "${ADD[@]}"; do DIRS+=(--add-dir "$d"); done
+SESS=(); [ -n "$SID" ] && SESS=(--session-id "$SID")
+DENY=()   # on a Mac a job never runs Lua inside Hammerspoon, whatever --tools allows
+[ -x ~/.local/bin/jarvis-mac ] && DENY=(--disallowedTools "Bash(jarvis-mac hs:*)")
 
 (
   ok=1
+  # its process id, so jarvis-jobs can stop it and can tell when it has gone (a crash or a restart)
+  jq --argjson p "${BASHPID:-0}" '.pid=$p' "$J/job.json" > "$J/job.tmp" && mv "$J/job.tmp" "$J/job.json"
   export JARVIS_CALLER="job:$ID"   # on a Mac, jarvis-mac keeps this job's numbered listings apart from everyone else's
+  # jarvis-approve (Mac) waits up to 9 minutes per call: let the job's Bash tool wait that long (its usual cap is 2 minutes)
+  [ -n "$APPROVE_RULE" ] && export BASH_MAX_TIMEOUT_MS=660000
   if [[ -n "$BRANCH" ]]; then   # one job per checkout at a time (agents and fixers use it too)
     if ! { co_lock "$REPO" 14400 && co_save "$REPO" "jarvis-do-$ID" && git -C "$REPO" switch -q -c "$BRANCH" HEAD; } 2>>"$J/log.txt"; then
       ok=0; co_restore 2>>"$J/log.txt"
@@ -126,7 +137,7 @@ DIRS=(); for d in "${ADD[@]}"; do DIRS+=(--add-dir "$d"); done
   cd "$WORKDIR"
   if [[ $ok = 1 ]]; then
     ~/.local/bin/jarvis-claude "do:${SOURCE:-voice}" -p "$(cat "$J/prompt.txt")" --model claude-opus-5-5 --permission-mode acceptEdits "${DIRS[@]}" \
-      --allowedTools "${TOOLS[@]}" < /dev/null 8>&- > "$J/raw.txt" 2>>"$J/log.txt"
+      "${SESS[@]}" --allowedTools "${TOOLS[@]}" "${DENY[@]}" < /dev/null 8>&- > "$J/raw.txt" 2>>"$J/log.txt"
     rc=$?
   else rc=1; fi
   if [[ -n "$BRANCH" ]]; then
@@ -135,14 +146,18 @@ DIRS=(); for d in "${ADD[@]}"; do DIRS+=(--add-dir "$d"); done
   fi
   sed '1,/^---$/d' "$J/raw.txt" > "$J/result.md"; [[ -s "$J/result.md" ]] || cp "$J/raw.txt" "$J/result.md"
   spoken=$(grep -m1 '^SPOKEN:' "$J/raw.txt" | sed 's/^SPOKEN: *//')
-  if [[ -z "$spoken" ]]; then
+  status=done; [[ $rc -eq 0 ]] || status=failed; level=ok
+  if [[ -e "$J/stop" ]]; then status=stopped; spoken="Stopped by hand."; level=info   # jarvis-jobs stop
+  elif [[ $rc -eq 75 ]]; then   # jarvis-claude: paused or at the usage limit, so Claude never ran
+    status=skipped; level=info; spoken="Jarvis is paused or at its Claude limit, so that job didn't start. Resume Jarvis, then try it again."
+  elif [[ -z "$spoken" ]]; then
     if [[ $rc -eq 0 ]]; then spoken="That job is done. Details are in the notification."; else spoken="That job hit a snag. The log has the details."; fi
   fi
+  [[ $status == failed ]] && level=error
   [[ -n "$BRANCH" ]] && printf '\n---\nBranch: `%s` in %s (not pushed). %s\nMerge: cd %s && git merge %s   Clean up: git branch -D %s\n' "$BRANCH" "$REPO" "$GITNOTE" "$REPO" "$BRANCH" "$BRANCH" >> "$J/result.md"
-  status=done; [[ $rc -eq 0 ]] || status=failed
   jq --arg s "$status" --arg sp "$spoken" '.status=$s | .spoken=$sp | .finished=(now|todate)' "$J/job.json" > "$J/job.tmp" && mv "$J/job.tmp" "$J/job.json"
   if [[ $QUIET -eq 0 ]]; then
-    ~/.local/bin/jarvis-notify --title "🤖 ${TASK:0:60}" --level "$([[ $status == done ]] && echo ok || echo error)" --file "$J/result.md" --action editor --timeout 60000 --speak --source "do:$SOURCE" "$spoken"
+    ~/.local/bin/jarvis-notify --title "🤖 ${TASK:0:60}" --level "$level" --file "$J/result.md" --action editor --timeout 60000 --speak --source "do:$SOURCE" "$spoken"
   fi
 ) > /dev/null 2>&1 &
 JOBPID=$!

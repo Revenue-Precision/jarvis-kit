@@ -5,6 +5,8 @@
 #
 # Puts the question in the "Needs you" tray (⌃⌥N) with Approve and Reject, says it aloud, and waits.
 #   exit 0  approved      exit 1  rejected      exit 2  nobody answered in time (default 4 hours): treat as a no
+#   exit 4  still waiting: it returns after about 9 minutes, so a Bash tool call isn't cut off. Run exactly the same
+#           command again: the same question keeps its place in the tray and its first time limit.
 # For background jobs and agents: before you send a message or email nobody asked for word for word, buy anything,
 # delete data, or change something live, ask with this and carry on only on exit 0. Nothing goes out without a yes.
 set -u
@@ -12,19 +14,28 @@ set -u
 Q=""; FILE=""; DETAIL=""; MIN=240; SRC=${JARVIS_APPROVE_SOURCE:-}
 while [ $# -gt 0 ]; do case $1 in
   --file) FILE=$2; shift 2 ;; --detail) DETAIL=$2; shift 2 ;; --timeout) MIN=$2; shift 2 ;; --source) SRC=$2; shift 2 ;;
-  -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) Q="${Q:+$Q }$1"; shift ;; esac; done
-[ -n "$Q" ] || { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ -n "$Q" ] || { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [[ $MIN =~ ^[0-9]+$ ]] || MIN=240
+SLICE=${JARVIS_APPROVE_SLICE:-540}; [[ $SLICE =~ ^[0-9]+$ ]] || SLICE=540
 if [ -n "$FILE" ] && [ -f "$FILE" ] && [ -z "$DETAIL" ]; then DETAIL=$(head -c 1500 "$FILE"); fi
-~/.local/bin/jarvis-log approve-asked "${Q:0:160}" 2>/dev/null
-# tell them once: a notification and the voice (the tray keeps the question until it's answered)
-( notify-send -a Jarvis -t 15000 "Jarvis needs your OK" "$Q" 2>/dev/null
-  [ -e ~/.config/say/muted ] || flock ~/.config/say/.lock ~/.local/bin/say "I need your OK. $Q" ) >/dev/null 2>&1 &
+# one tray item per caller and question, so asking again picks up the same one
+ID="approve-$(printf '%s|%s|%s' "${JARVIS_CALLER:-}" "$SRC" "$Q" | cksum | cut -d' ' -f1)"
+if [ ! -e "$HOME/.local/state/jarvis/needs/$ID.json" ]; then
+  ~/.local/bin/jarvis-log approve-asked "${Q:0:160}" 2>/dev/null
+  # tell them once: a notification and the voice (the tray keeps the question until it's answered)
+  ( notify-send -a Jarvis -t 15000 "Jarvis needs your OK" "$Q" 2>/dev/null
+    [ -e ~/.config/say/muted ] || flock ~/.config/say/.lock ~/.local/bin/say "I need your OK. $Q" ) >/dev/null 2>&1 &
+fi
 ans=$(~/.local/bin/jarvis-needs add --kind approval --title "$Q" ${DETAIL:+--detail "$DETAIL"} ${FILE:+--file "$FILE"} ${SRC:+--source "$SRC"} \
-        --action approve=Approve --action reject=Reject --wait $((MIN * 60)))
+        --action approve=Approve --action reject=Reject --id "$ID" --limit $((MIN * 60)) --wait "$SLICE")
+rc=$?
 case $ans in
   approve) ~/.local/bin/jarvis-log approve-yes "${Q:0:160}" 2>/dev/null; echo approved; exit 0 ;;
   reject)  ~/.local/bin/jarvis-log approve-no "${Q:0:160}" 2>/dev/null; echo rejected; exit 1 ;;
-  *)       ~/.local/bin/jarvis-log approve-timeout "${Q:0:160}" 2>/dev/null; echo "no answer"; exit 2 ;;
 esac
+if [ $rc = 4 ]; then
+  echo "still waiting: no answer yet. Run the same command again to keep waiting (the question stays in Needs You)."; exit 4
+fi
+~/.local/bin/jarvis-log approve-timeout "${Q:0:160}" 2>/dev/null; echo "no answer"; exit 2

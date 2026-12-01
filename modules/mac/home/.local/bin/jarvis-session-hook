@@ -2,16 +2,24 @@
 """jarvis-session-hook — Claude Code hook: tells Jarvis what each Claude Code session on this Mac is doing.
 
 Added to ~/.claude/settings.json by the installer (claude-hooks.py) for SessionStart, UserPromptSubmit, PreToolUse,
-PermissionRequest, Notification, Stop and SessionEnd. Each event updates ~/.local/state/jarvis/sessions/<session id>.json:
-  {id, cwd, state: idle | working | needs-you | done, message, prompt, pid, tty, started, turn_started, turn_secs, ts}
+PostToolUse, PostToolUseFailure, PermissionRequest, Notification, Stop and SessionEnd. Each event updates
+~/.local/state/jarvis/sessions/<session id>.json:
+  {id, cwd, state: idle | working | needs-you | done, message, prompt, pid, tty, started, turn_started, turn_secs, ts,
+   tsf (the same moment, to the fraction of a second), event (the last event's name),
+   asks (the permission requests still open, by tool_key(): jarvis-permission-hook stops waiting once its own is gone)}
 The island, the menu bar and the "Needs you" tray read those files (jarvis-sessions, jarvis-needs).
 
-Background runs (`claude -p`: jobs, agents, the voice) are left out: their results arrive as jobs. Never blocks and
-never prints: any failure is silent and exits 0, so a problem here can't get in the way of Claude."""
-import json, os, subprocess, sys, time
+Background runs (`claude -p`: jobs, agents, the voice) are left out: their results arrive as jobs. They leave a
+.headless-<session id> file holding their process id, so later events of that run are skipped quickly; an interactive
+session with the same id (an agent's session opened by hand) still counts. Never blocks and never prints: any failure
+is silent and exits 0, so a problem here can't get in the way of Claude."""
+import hashlib, json, os, re, subprocess, sys, time
 from pathlib import Path
 
 D = Path.home() / ".local/state/jarvis/sessions"
+# Notification types that mean "Claude is waiting on you". Others (agent_completed, auth_success, computer_use_enter,
+# quota_auto_resume_*, ...) are news at most, never something waiting.
+WAITING = {"permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input", "worker_permission_prompt"}
 
 
 def ps(pid, what):
@@ -50,6 +58,12 @@ def claude_process():
     return 0, "", False
 
 
+def tool_key(ev):
+    """One permission request's tool call, the same in PermissionRequest and in the PostToolUse after it."""
+    ti = ev.get("tool_input") if isinstance(ev.get("tool_input"), dict) else {}
+    return f"{ev.get('tool_name') or ''}:" + hashlib.sha1(json.dumps(ti, sort_keys=True).encode()).hexdigest()[:12]
+
+
 def last_reply(transcript):
     """The last thing Claude said in this session (first 300 characters), from the tail of its transcript."""
     try:
@@ -84,52 +98,70 @@ def main():
         return
     D.mkdir(parents=True, exist_ok=True)
     f, skip = D / f"{sid}.json", D / f".headless-{sid}"
-    if skip.exists():
+    now = int(time.time())
+    named = os.environ.get("CLAUDE_PID", "")
+    named = int(named) if named.isdigit() else 0
+
+    def headless_run(pid):
         if name == "SessionEnd":
             skip.unlink(missing_ok=True)
-        return
-    now = int(time.time())
+        elif not f.exists():
+            skip.write_text(json.dumps({"pid": pid, "ts": now}))
+    if os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli":   # claude -p: never a session you look at
+        headless_run(named); return
+    if skip.exists():   # a headless run used this id: skip only that run's own events (the same process)
+        try:
+            mark = json.loads(skip.read_text())
+        except ValueError:
+            mark = {}
+        if named and mark.get("pid") == named:
+            headless_run(named); return
     try:
         s = json.loads(f.read_text())
     except Exception:
         s = None
     if s is None:
-        if os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli":
-            pid, tty, headless = 0, "", True
-        else:
-            pid, tty, headless = claude_process()
+        pid, tty, headless = claude_process()
         if headless:
-            if name != "SessionEnd":
-                skip.write_text(str(now))
-            return
+            headless_run(pid); return
+        skip.unlink(missing_ok=True)   # an interactive session with this id: show it
         s = {"id": sid, "pid": pid, "tty": tty, "started": now, "state": "idle", "message": ""}
     s["cwd"] = ev.get("cwd") or s.get("cwd", "")
     s["transcript"] = ev.get("transcript_path") or s.get("transcript", "")
-    s["ts"] = now; s["event"] = name
+    s["ts"] = now; s["tsf"] = round(time.time(), 3); s["event"] = name
     if ev.get("session_title"):
         s["title"] = str(ev["session_title"])[:120]
     if name == "SessionEnd":
         f.unlink(missing_ok=True); return
+    if name in ("SessionStart", "UserPromptSubmit", "Stop"):
+        s["asks"] = []   # a new turn, or the end of one: no question is still open
     if name == "SessionStart":
         s["state"] = "idle"
     elif name == "UserPromptSubmit":
         s["state"] = "working"; s["turn_started"] = now; s["message"] = ""
         s["prompt"] = " ".join(str(ev.get("prompt") or "").split())[:200]
-    elif name == "PreToolUse":
-        if s.get("state") == "working":
+    elif name in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):   # a tool runs: any question was answered
+        if s.get("state") == "working" and not s.get("asks"):
             return   # nothing new: don't rewrite the file for every tool call
+        if name != "PreToolUse":   # this tool ran: its permission request (if it had one) is settled
+            s["asks"] = [k for k in s.get("asks") or [] if k != tool_key(ev)]
         s["state"] = "working"; s["message"] = ""
     elif name == "PermissionRequest":   # Claude stopped to ask whether it may do something
         ti = ev.get("tool_input") if isinstance(ev.get("tool_input"), dict) else {}
         what = ti.get("description") or ti.get("command") or ti.get("file_path") or ti.get("url") or ""
         s["state"] = "needs-you"; s["needs_since"] = now
+        s["asks"] = (s.get("asks") or [])[-9:] + [tool_key(ev)]
         s["message"] = (f"Wants to use {ev.get('tool_name') or 'a tool'}" + (f": {what}" if what else ""))[:300]
     elif name == "Notification":
         msg = str(ev.get("message") or "")
         kind = str(ev.get("notification_type") or "")
-        waiting = kind == "idle_prompt" or "waiting for your input" in msg.lower()
-        if waiting and s.get("state") in ("done", "idle"):
-            return   # it already finished its turn: that isn't a new thing to tell you
+        if kind == "idle_prompt" or (not kind and "waiting for your input" in msg.lower()):
+            if s.get("state") != "working":
+                return   # it already finished its turn: that isn't a new thing to tell you
+        elif kind and kind not in WAITING:
+            return   # an agent finished, a sign-in worked, ...: nothing is waiting on you
+        elif not kind and not re.search(r"permission|needs your|approv", msg, re.I):
+            return   # an older Claude Code without types: only a question or a permission counts
         s["state"] = "needs-you"; s["message"] = msg[:300]; s["needs_since"] = now
     elif name == "Stop":
         s["state"] = "done"

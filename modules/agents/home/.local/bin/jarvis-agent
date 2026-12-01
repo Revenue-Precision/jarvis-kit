@@ -4,6 +4,8 @@
 #   jarvis-agent open <name>          focus its terminal if open, else resume the session there
 #   jarvis-agent seed <name>          create the session: it orients itself in the repo (background, read-only + its notes)
 #   jarvis-agent run <name> "<task>"  resume its session with a task, in the background (one reusable working copy, branches, PRs, never merges)
+#                                     (if you have its session open, the run works on a copy of it: --fork-session)
+#                                     Stop it: jarvis-jobs stop <id> (jarvis-jobs list shows the id)
 # Agents: ~/.config/jarvis/agents.json  {name: {title, short, repo, product, session, base}}. Notes: ~/.local/share/jarvis/agents/<name>/notes.md
 # Headless (JARVIS_HEADLESS=1, the server module): no windows; the agent commits on jarvis/* branches but cannot push or
 # open PRs (it has no GitHub credentials); jarvis-server publishes its branches as PRs into dev afterwards. Claude runs
@@ -52,6 +54,18 @@ co_restore() {   # idempotent; returns 1 (and says why on stderr) if the checkou
 CFG=~/.config/jarvis/agents.json
 AGROOT=~/.local/share/jarvis/agents
 get() { jq -r --arg n "$1" --arg k "$2" '.[$n][$k] // empty' "$CFG"; }
+session_open() {   # is this session open right now: in a terminal (Jarvis's hooks), or as a Claude Code background session?
+  if [ -x ~/.local/bin/jarvis-sessions ] &&
+     ~/.local/bin/jarvis-sessions --json 2>/dev/null | jq -e --arg id "$1" 'any(.[]; .id == $id and .live)' >/dev/null 2>&1; then return 0; fi
+  command -v claude >/dev/null 2>&1 &&
+    timeout 10 claude agents --json 2>/dev/null </dev/null | jq -e --arg id "$1" 'any(.[]?; type == "object" and .sessionId == $id)' >/dev/null 2>&1
+}
+agent_stopped() {   # the run was stopped (jarvis-jobs stop, Pause with --stop, a log-out): say so, and free its backlog item
+  [ -n "${JD:-}" ] && [ -f "$JD/job.json" ] &&
+    jq '.status="stopped" | .spoken="This job was stopped before it finished." | .finished=(now|todate)' "$JD/job.json" > "$JD/job.tmp" && mv "$JD/job.tmp" "$JD/job.json"
+  [ -n "${JARVIS_ITEM:-}" ] && ~/.local/bin/jarvis-backlog release "$JARVIS_ITEM" >/dev/null 2>&1
+  return 0
+}
 
 # The server's "how to work" (uses n, title, task, repo, base, A from `run` below).
 headless_prompt() {
@@ -169,7 +183,8 @@ run)
     echo "weekend: $n not run (JARVIS_WEEKEND=1 to run anyway)"; exit 0
   fi
   if [ "${4:-}" != --now ]; then   # detach: run as its own systemd job so it outlives whoever asked
-    exec systemd-run --user --quiet --collect --unit="jarvis-agent-$n-$(date +%H%M%S)" -p TimeoutStartSec=2h -E JARVIS_QUIET="${JARVIS_QUIET:-}" -E JARVIS_WEEKEND="${JARVIS_WEEKEND:-}" -E JARVIS_ITEM="${JARVIS_ITEM:-}" -E JARVIS_AGENT_MODEL="${JARVIS_AGENT_MODEL:-}" "$0" run "$n" "$task" --now
+    u="jarvis-agent-$n-$(date +%H%M%S)"   # recorded in the job, so jarvis-jobs can stop it and see when it has gone
+    exec systemd-run --user --quiet --collect --unit="$u" -p TimeoutStartSec=2h -E JARVIS_UNIT="$u" -E JARVIS_QUIET="${JARVIS_QUIET:-}" -E JARVIS_WEEKEND="${JARVIS_WEEKEND:-}" -E JARVIS_ITEM="${JARVIS_ITEM:-}" -E JARVIS_AGENT_MODEL="${JARVIS_AGENT_MODEL:-}" "$0" run "$n" "$task" --now
   fi
   A=$AGROOT/$n; STAMP=$(date +%F-%H%M); mkdir -p "$A/runs"
   exec 9>"$A/.lock"
@@ -183,7 +198,18 @@ run)
   co_save "$repo" "jarvis-$n-$STAMP-$$" || { echo "couldn't set aside the uncommitted work in $repo" >&2; exit 1; }
   mkdir -p "$A/pr"
   JOBID=$(date +%m%d-%H%M%S)-$n; JD=~/.local/share/jarvis/jobs/$JOBID; mkdir -p "$JD"
-  jq -n --arg id "$JOBID" --arg t "$title: $task" --arg c "$repo" '{id:$id, task:$t, cwd:$c, source:"agent", status:"running", started:(now|todate)}' > "$JD/job.json"
+  # fork: the person has this session open; two processes writing one session is unsafe, so the run gets a copy of it
+  RUNSESS=$sess; FORK=()
+  if [ "$HEADLESS" != 1 ] && session_open "$sess"; then
+    RUNSESS=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-Z' 'a-z'); FORK=(--fork-session --session-id "$RUNSESS")
+    echo "The $title agent is working on a copy of its session, because yours is open."
+    ~/.local/bin/jarvis-log agent-fork "$n" 2>/dev/null
+  fi
+  jq -n --arg id "$JOBID" --arg t "$title: $task" --arg c "$repo" --arg u "${JARVIS_UNIT:-}" --argjson p "$$" --arg ag "$n" --arg b "$task" \
+    --arg it "${JARVIS_ITEM:-}" --arg s "$RUNSESS" --argjson fk "$([ ${#FORK[@]} -gt 0 ] && echo true || echo false)" \
+    '{id:$id, task:$t, cwd:$c, source:"agent", status:"running", started:(now|todate), unit:$u, pid:$p, agent:$ag, brief:$b, item:$it, session:$s, forked:$fk}
+     | with_entries(select(.value != ""))' > "$JD/job.json"
+  trap 'co_restore; agent_stopped; exit 143' TERM INT HUP
   base=$(git -C "$repo" ls-remote --heads origin dev 2>/dev/null | grep -q dev && echo dev || echo main)
   [ "$HEADLESS" = 1 ] && { base=$(get "$n" base); base=${base:-${JARVIS_PR_BASE:-dev}}; }
   P=$A/runs/$STAMP.prompt.txt
@@ -248,6 +274,13 @@ EOF
       < "$P" 8>&- 2>>"$A/runs/$STAMP.log")
     rc=$?
   else
+  APPROVE=()   # a Mac: the agent may ask $ME mid-run (the Needs-you tray), instead of only stopping with a DECISION
+  if [ -x ~/.local/bin/jarvis-approve ]; then
+    APPROVE=("Bash(jarvis-approve:*)"); export JARVIS_APPROVE_SOURCE="$n" BASH_MAX_TIMEOUT_MS=660000
+    printf '%s\n' "- To ask $ME mid-run (deleting customer data, Stripe live mode, anything you may not undo), run" \
+      "  jarvis-approve \"<the question, with who/what/how much>\" as one Bash call with the Bash tool's timeout set to 600000," \
+      "  and carry on only if it exits 0. Exit 4 means it is still waiting: run exactly the same command again. Exit 1 or 2 means no." >> "$P"
+  fi
   # Model: background runs (autopilot, JARVIS_QUIET=1) use Sonnet; tasks you give directly use Opus. JARVIS_AGENT_MODEL overrides.
   MODEL=${JARVIS_AGENT_MODEL:-}; [ -z "$MODEL" ] && { [ "${JARVIS_QUIET:-}" = 1 ] && MODEL=claude-sonnet-5-5 || MODEL=claude-opus-5-5; }
   # Compact a long session before resuming it: live context = bytes since the last compaction boundary.
@@ -256,7 +289,7 @@ EOF
   if [ "$live" -gt $((15*1024*1024)) ]; then
     (cd "$repo" && timeout 900 ~/.local/bin/jarvis-claude "agent-compact:$n" -p "/compact" --resume "$sess" --model claude-sonnet-5-5 </dev/null >>"$A/compact.log" 2>&1)
   fi
-  cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "agent:$n" -p --resume "$sess" --model "$MODEL" --permission-mode acceptEdits \
+  cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "agent:$n" -p --resume "$sess" "${FORK[@]}" --model "$MODEL" --permission-mode acceptEdits \
     --add-dir "$A" --add-dir "$WORKDIR" --add-dir ~/.local/share/jarvis/browser \
     --mcp-config ~/.config/jarvis/mcp-browser.json \
     --allowedTools Read Edit Write Glob Grep ToolSearch Agent "Write(/$A/**)" "Edit(/$A/**)" \
@@ -265,6 +298,7 @@ EOF
       "mcp__browser__*" "Bash(npm run dev:*)" "Bash(npx next dev:*)" "Bash(curl:*)" "Bash(kill:*)" "Bash(pkill -f next:*)" "Bash(lsof:*)" "Bash(sleep:*)" \
       "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh pr comment:*)" "Bash(gh pr view:*)" "Bash(gh pr list:*)" "Bash(gh pr view:*)" "Bash(vercel logs:*)" "Bash(vercel ls:*)" "Bash(vercel inspect:*)" \
       mcp__claude_ai_Supabase__execute_sql mcp__claude_ai_Supabase__list_tables mcp__claude_ai_Supabase__query_logs mcp__claude_ai_Supabase__get_advisors mcp__claude_ai_Supabase__apply_migration mcp__claude_ai_Supabase__list_migrations \
+      "${APPROVE[@]}" \
     < "$P" 8>&- 2>>"$A/runs/$STAMP.log")
   rc=$?
   fi
@@ -273,7 +307,11 @@ EOF
   printf '%s\n' "$OUT" > "$A/runs/$STAMP.md"; ln -sf "$A/runs/$STAMP.md" "$JD/result.md"
   [ -n "${JARVIS_RESULT_FILE:-}" ] && { cp "$A/runs/$STAMP.md" "$JARVIS_RESULT_FILE"; echo "$rc" > "$JARVIS_RESULT_FILE.rc"; }
   spoken=$(grep -m1 '^SPOKEN:' <<<"$OUT" | sed 's/^SPOKEN: *//'); [ -n "$spoken" ] || spoken="The $title agent has finished; the report is ready."
-  jq --arg s "$([ $rc -eq 0 ] && echo done || echo failed)" --arg sp "$spoken" '.status=$s | .spoken=$sp | .finished=(now|todate)' "$JD/job.json" > "$JD/job.tmp" && mv "$JD/job.tmp" "$JD/job.json"
+  st=$([ $rc -eq 0 ] && echo done || echo failed); [ $rc -eq 75 ] && st=skipped
+  [ ${#FORK[@]} -gt 0 ] && spoken="$spoken It worked on a copy of its session, because yours was open."
+  [ -e "$JD/stop" ] && { st=stopped; spoken="Stopped by hand."; }   # jarvis-jobs stop
+  trap - TERM INT HUP
+  jq --arg s "$st" --arg sp "$spoken" '.status=$s | .spoken=$sp | .finished=(now|todate)' "$JD/job.json" > "$JD/job.tmp" && mv "$JD/job.tmp" "$JD/job.json"
   NF=~/.local/share/jarvis/night/$(date -d tomorrow +%F).md; mkdir -p "${NF%/*}"; echo "- $title agent: $spoken Report: $A/runs/$STAMP.md" >> "$NF"
   ~/.local/bin/jarvis-log agent-run "$n"
   [ -n "${JARVIS_ITEM:-}" ] && ~/.local/bin/jarvis-backlog release "$JARVIS_ITEM" >/dev/null 2>&1   # no PR opened → back to open

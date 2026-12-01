@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""jarvis-permission-hook — Claude Code PermissionRequest hook: answer a permission from the Needs-you tray.
+
+Added to ~/.claude/settings.json by the installer (claude-hooks.py). When a Claude Code session stops to ask
+"May I run npm test?", this puts the request in the tray (⌃⌥N) with Allow Once, Deny and Open Session, and waits.
+Claude Code's own question stays open in the terminal meanwhile: whichever answer comes first wins.
+  Allow Once  the tool runs this one time (never "always allow")
+  Deny        Claude is told no, with your name
+  nothing     after about 9 minutes, or as soon as the question was answered in the terminal, the hook stops and
+              says nothing, so the terminal's own question decides
+Writes ~/.local/state/jarvis/permissions/<id>.json (what will run, which session); the answer arrives as <id>.answer
+(jarvis-needs act permission:<id> allow|deny). Settings in ~/.config/jarvis/kit.env:
+  JARVIS_TRAY_PERMISSIONS=on|off        sessions you run (default on)
+  JARVIS_TRAY_PERMISSIONS_JOBS=on|off   background jobs and agent runs (claude -p; default off: there nobody is at a
+                                        terminal, the job waits for your answer, and no answer means no)
+Any failure is silent and gives no answer, so Claude Code's own question is always the fallback."""
+import hashlib, json, os, re, signal, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path.home()
+ST = HOME / ".local/state/jarvis"
+PERMS = ST / "permissions"
+SESSIONS = ST / "sessions"
+BIN = HOME / ".local/bin"
+
+
+def kit_env():
+    out = {}
+    try:
+        for line in (HOME / ".config/jarvis/kit.env").read_text().splitlines():
+            m = re.match(r'\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)=(.*)$', line)
+            if m:
+                out[m.group(1)] = m.group(2).strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return out
+
+
+def on(value, default):
+    v = (value or "").strip().lower()
+    if v in ("1", "on", "yes", "true"): return True
+    if v in ("0", "off", "no", "false"): return False
+    return default
+
+
+def read(path):
+    try:
+        return json.loads(Path(path).read_text())
+    except Exception:
+        return None
+
+
+def alive(pid):
+    if not pid:
+        return True   # unknown: only the time limit applies
+    try:
+        os.kill(int(pid), 0); return True
+    except ProcessLookupError:
+        return False
+    except (PermissionError, ValueError, TypeError):
+        return True
+
+
+def tool_key(ev):   # the same as jarvis-session-hook's
+    ti = ev.get("tool_input") if isinstance(ev.get("tool_input"), dict) else {}
+    return f"{ev.get('tool_name') or ''}:" + hashlib.sha1(json.dumps(ti, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def what_runs(tool, ti):
+    """Exactly what will run or change: the command, the file, the address."""
+    for k in ("command", "file_path", "notebook_path", "url", "path", "pattern", "query"):
+        if isinstance(ti.get(k), str) and ti[k].strip():
+            return ti[k].strip()
+    return json.dumps(ti, sort_keys=True)[:300] if ti else ""
+
+
+def who(sid, cwd, env):
+    """(kind, title) of whoever is asking: a background job, an agent's session or a session you started."""
+    caller = env.get("JARVIS_CALLER", "")
+    if caller.startswith("job:"):
+        job = read(HOME / ".local/share/jarvis/jobs" / caller[4:] / "job.json") or {}
+        return "job", "Job: " + (str(job.get("task") or caller[4:])[:70])
+    s = read(SESSIONS / f"{sid}.json") or {}
+    title = s.get("title") or ""
+    agents = read(HOME / ".config/jarvis/agents.json") or {}
+    for name, a in agents.items() if isinstance(agents, dict) else []:
+        if isinstance(a, dict) and a.get("session") == sid:
+            title = a.get("title") or name
+    title = re.sub(r"\s+·\s+\S+$", "", title) or (Path(cwd).name if cwd else "A Claude session")
+    return ("job" if env.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli" else "session"), title
+
+
+def main():
+    env = os.environ
+    try:
+        ev = json.load(sys.stdin)
+    except Exception:
+        return
+    if ev.get("hook_event_name") not in (None, "PermissionRequest"):
+        return
+    kit = kit_env()
+    headless = env.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli"
+    setting = env.get("JARVIS_TRAY_PERMISSIONS_JOBS", kit.get("JARVIS_TRAY_PERMISSIONS_JOBS")) if headless else \
+        env.get("JARVIS_TRAY_PERMISSIONS", kit.get("JARVIS_TRAY_PERMISSIONS"))
+    if not on(setting, default=not headless):
+        return
+    sid = str(ev.get("session_id") or "")
+    if "/" in sid:
+        return
+    tool = str(ev.get("tool_name") or "a tool")
+    ti = ev.get("tool_input") if isinstance(ev.get("tool_input"), dict) else {}
+    cwd = str(ev.get("cwd") or "")
+    kind, title = who(sid, cwd, env)
+    claude = env.get("CLAUDE_PID", "")
+    claude = int(claude) if claude.isdigit() else 0
+    try:
+        wait = max(5, min(560, int(env.get("JARVIS_PERMISSION_WAIT") or 540)))
+    except ValueError:
+        wait = 540
+    start = time.time()
+    pid = os.getpid()
+    rid = f"{int(start)}-{pid}"
+    PERMS.mkdir(parents=True, exist_ok=True)
+    f, ans = PERMS / f"{rid}.json", PERMS / f"{rid}.answer"
+    item = {"id": rid, "kind": kind, "session": sid, "title": title, "cwd": cwd, "folder": Path(cwd).name if cwd else "",
+            "tool": tool, "what": what_runs(tool, ti)[:600], "detail": json.dumps(ti, indent=1, sort_keys=True)[:1500],
+            "ts": int(start), "expires": int(start) + wait, "pid": pid, "claude": claude}
+    tmp = f.with_name(f.name + ".tmp"); tmp.write_text(json.dumps(item)); tmp.replace(f)
+
+    def gone(*_):
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM, gone)
+    signal.signal(signal.SIGHUP, gone)
+    key, mine, had_state = "", tool_key(ev), (SESSIONS / f"{sid}.json").exists()
+    try:
+        while time.time() < start + wait:
+            if ans.exists():
+                key = ans.read_text().strip(); break
+            if not alive(claude):
+                break
+            if not headless:   # answered in the terminal? the session's next event says so
+                s = read(SESSIONS / f"{sid}.json")
+                if s is None and had_state:
+                    break   # the session ended
+                if s and float(s.get("tsf") or 0) > start and mine not in (s.get("asks") or []):
+                    break
+            time.sleep(0.5)
+    except SystemExit:
+        pass
+    finally:
+        f.unlink(missing_ok=True); ans.unlink(missing_ok=True)
+    if key not in ("allow", "deny"):
+        return
+    name = kit.get("JARVIS_USER_NAME") or "The person"
+    decision = {"behavior": "allow"} if key == "allow" else \
+        {"behavior": "deny", "message": f"{name} said no from the Needs You list."}
+    try:
+        subprocess.run([str(BIN / "jarvis-log"), f"permission-{key}", f"{title}: {tool} {item['what'][:120]}"],
+                       capture_output=True, timeout=5)
+    except Exception:
+        pass
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        pass
+    sys.exit(0)

@@ -129,10 +129,10 @@ check "all $n installed scripts and stand-ins parse (bash -n / python)${bad:+:$b
 check "the launcher and env file are valid for macOS's own bash 3.2 (no bash 4 syntax)" "! grep -nE 'declare -A|mapfile|\\$\\{[A-Za-z_]+(,,|\\^\\^?)\\}|&>>|\\|&' '$MS/env.sh' '$MS/jrun' '$MS/jrun-py' '$KIT/lib/mac-boot.sh' '$KIT/install-mac.sh'"
 check "Hammerspoon: Jarvis's Lua is installed and loaded from init.lua" "[ -f '$H/.hammerspoon/jarvis/init.lua' ] && grep -qF 'pcall(require, \"jarvis\")' '$H/.hammerspoon/init.lua'"
 check "...your own init.lua lines are still there, and it was backed up" "grep -q 'my own Hammerspoon config' '$H/.hammerspoon/init.lua' && grep -q '^backup $H/.hammerspoon/init.lua ' '$H/.local/share/jarvis-kit/manifest'"
-check "Claude Code hooks added for every event" "[ \"\$(jq '[.hooks[][] | select(.hooks[].command | test(\"jarvis-session-hook\"))] | length' '$H/.claude/settings.json')\" = 7 ]"
+check "Claude Code hooks added for every event" "[ \"\$(jq '[.hooks[][] | select(.hooks[].command | test(\"jarvis-session-hook\"))] | length' '$H/.claude/settings.json')\" = 9 ]"
 check "...your own settings and hooks are untouched" "[ \"\$(jq -r .model '$H/.claude/settings.json')\" = opus ] && jq -e '.hooks.Stop | length == 2 and (.[0].hooks[0].command | test(\"afplay\"))' '$H/.claude/settings.json'"
 M python3 "$MS/claude-hooks.py" install
-check "installing the hooks twice adds nothing" "[ \"\$(jq '[.hooks[][] | select(.hooks[].command | test(\"jarvis-session-hook\"))] | length' '$H/.claude/settings.json')\" = 7 ]"
+check "installing the hooks twice adds nothing" "[ \"\$(jq '[.hooks[][] | select(.hooks[].command | test(\"jarvis-session-hook\"))] | length' '$H/.claude/settings.json')\" = 9 ]"
 check "your mac.lua settings file is in place (and is valid Lua-looking)" "grep -q '^return {' '$H/.config/jarvis/mac.lua'"
 check "the kit's unit files are installed as the schedule's source of truth" "[ -f '$H/.config/systemd/user/jarvis-eod.timer' ] && [ -f '$H/.config/systemd/user/jarvis-night.timer' ]"
 check "kit rules linked for Claude" "grep -qF '@~/.config/jarvis/kit-rules.md' '$H/.claude/CLAUDE.md'"

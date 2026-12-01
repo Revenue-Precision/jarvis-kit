@@ -53,6 +53,7 @@ header h1{font-size:13px;font-weight:600;margin:0;flex:1}
 .age{color:var(--faint);font-size:11.5px;flex:none;font-variant-numeric:tabular-nums}
 .meta{color:var(--faint);font-size:11.5px;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .detail{color:var(--soft);white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.detail.cmd{font:12px/1.4 ui-monospace,"SF Mono",Menlo,monospace;color:var(--fg);background:var(--chip);border-radius:6px;padding:5px 8px;margin-top:6px;-webkit-line-clamp:6}
 .actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
 .actions button{font:inherit;border:0;border-radius:6px;padding:3px 11px;background:var(--chip);color:var(--fg)}
 .actions button:hover{background:var(--chip-hi)}
@@ -82,6 +83,7 @@ let DATA = /*DATA*/null;
 let sel = -1, selId = null;
 // what each kind of item is called, its picture, and how loud it is
 const KIND = {
+  permission: ["Wants permission", "warn", '<path d="M10 2.6l6 2.3v4.6c0 3.6-2.5 6.4-6 7.9-3.5-1.5-6-4.3-6-7.9V4.9z"/><path d="M10 7v3.6M10 13h.01"/>'],
   approval: ["Wants your OK", "warn", '<circle cx="10" cy="10" r="7"/><path d="M6.8 10.2l2.2 2.2 4.2-4.6"/>'],
   decision: ["Decision", "warn", '<circle cx="10" cy="10" r="7"/><path d="M7.9 8a2.2 2.2 0 1 1 3.3 1.9c-.8.5-1.2.9-1.2 1.8M10 14.2h.01"/>'],
   session:  ["Claude Code session", "accent", '<rect x="2.5" y="4" width="15" height="12" rx="2.2"/><path d="M6 8.5l2.4 2L6 12.5M10.5 12.7h3.5"/>'],
@@ -91,6 +93,7 @@ const KIND = {
   notify:   ["Jarvis", "", '<circle cx="10" cy="10" r="7"/><path d="M11.6 6.2v5.2c0 2-1.2 2.8-2.6 2.8-.7 0-1.3-.2-1.8-.6"/>'],
   info:     ["Jarvis", "", '<circle cx="10" cy="10" r="7"/><path d="M10 9.2v4.4M10 6.6h.01"/>'],
 };
+const STATUS = { stopped: "Job stopped", skipped: "Job skipped" };
 function send(m){ try { window.webkit.messageHandlers.jarvis.postMessage(m); } catch (e) { window.__sent = (window.__sent || []).concat([m]); } }
 function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function rows(){ return Array.from(document.querySelectorAll(".item")); }
@@ -139,8 +142,10 @@ function render(d){
     top.appendChild(el("div", "title", it.title || kind[0]));
     if (it.age) top.appendChild(el("span", "age", it.age));
     main.appendChild(top);
-    main.appendChild(el("div", "meta", [kind[0], it.source].filter(Boolean).join(" · ")));
-    if (it.detail) main.appendChild(el("div", "detail", it.detail));
+    const label = STATUS[it.status] || kind[0];   // a job that was stopped or skipped says so, rather than "failed"
+    main.appendChild(el("div", "meta", [label, it.source].filter(Boolean).join(" · ")));
+    // a permission shows exactly what will run, in a fixed-width font, so you can read it before you allow it
+    if (it.detail) main.appendChild(el("div", it.kind === "permission" ? "detail cmd" : "detail", it.detail));
     const acts = el("div", "actions");
     for (const a of (it.actions || [])){
       const b = el("button", a.primary ? "primary" : (a.danger ? "danger" : ""), a.label);
