@@ -34,6 +34,7 @@ server (mode 600) or into the server's secrets manager as an environment variabl
 | 6 | **Read-only Postgres role** per Supabase project (PDM, PGOU first), SQL below | Fil or Alex (an agent can run the SQL; it's additive) | `PDM_DB_RO_URL`, `PGOU_DB_RO_URL` | The only credential an agent holds. Read-only by Postgres, not by prompt. |
 | 7 | **Tailscale** account/tailnet access for the server | Fil | `tailscale up` on the box | For SSH and the status page. |
 | 8b | **PDM `CRON_SECRET`** (the value already set on Vercel for real-estate-explorer) | Fil | `PDM_CRON_SECRET` | Only for PDM's weekly orthophoto warm-up (the `scripts` job). It lets the script ask the site for its town list; it can't read or change data. |
+| 8c | **Germany register refresh**: the Supabase project URL and the same secret key as Vercel's `SUPABASE_SECRET_KEY` for consult-the-germany | Fil | `DE_SUPABASE_URL`, `DE_SUPABASE_SECRET_KEY` | Only for B-Plan einsehen's weekly register refresh (the `scripts` job `registers`, consult-the-germany docs/RECAPTURE.md). It writes only to Storage (the map data bucket and the raw captures). |
 | 8 | Optional: **Hub user** for Jarvis + the Hub's MCP endpoint and a token | Hub team (rp-builder) | `JARVIS_HUB_MCP_URL`, `JARVIS_HUB_TOKEN` | Only for the "spare capacity" offers. See `docs/hub-format.md` for the tools it expects. |
 
 Also needed, not secrets: the live domains of PDM and PGOU (for `site` in `server.json`), the Vercel project names (the

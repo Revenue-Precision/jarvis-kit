@@ -34,6 +34,15 @@
             "jobs": ["codecheck", "report", "queue"], "checks": []},
     "argus": {"repo": "torrestir-sales-assistant", "title": "Argus", "product": "Argus (Torrestir sales assistant)", "enabled": false,
               "jobs": ["codecheck", "report"], "checks": [],
-              "rules": "Argus runs against Torrestir's network: never try to reach their VPN, their box or any Torrestir host; offline checks and code only."}
+              "rules": "Argus runs against Torrestir's network: never try to reach their VPN, their box or any Torrestir host; offline checks and code only."},
+    "de": {"repo": "consult-the-germany", "title": "Germany", "product": "B-Plan einsehen (consult-the-germany, bplaneinsehen.de)", "enabled": true,
+           "jobs": ["queue", "scripts"], "max_next_tasks": 3, "site": "", "gsc_property": "", "vercel_project": "consult-the-germany", "checks": [],
+           "scripts": [
+             {"name": "registers", "_doc": "recaptures every connected Land's plan register, rebuilds the map cells and publishes them to the bplan-data bucket (scripts/refresh-registers.sh, docs/RECAPTURE.md in the repo); the raw captures stay in the private bucket so each run starts from the last good one; one request a second per host; hands a data PR to the agent when the totals changed",
+              "branch": "main", "run": "bash scripts/refresh-registers.sh", "every_days": 7, "timeout_min": 360,
+              "env": {"NEXT_PUBLIC_SUPABASE_URL": "DE_SUPABASE_URL", "SUPABASE_SECRET_KEY": "DE_SUPABASE_SECRET_KEY"}},
+             {"name": "registers-enrich", "_doc": "the same plus the monthly document passes (Mecklenburg-Vorpommern, Rheinland-Pfalz, Trier/Koblenz; about four hours each)",
+              "branch": "main", "run": "bash scripts/refresh-registers.sh --enrich", "every_days": 30, "timeout_min": 960,
+              "env": {"NEXT_PUBLIC_SUPABASE_URL": "DE_SUPABASE_URL", "SUPABASE_SECRET_KEY": "DE_SUPABASE_SECRET_KEY"}}]}
   }
 }
