@@ -27,6 +27,8 @@
 #include <functional>
 #include <memory>
 #include <thread>
+#include <tuple>
+#include <vector>
 #include "connections.h"
 
 #ifdef Q_OS_UNIX
@@ -565,6 +567,9 @@ private slots:
             files << "chat/" + name;
         for (const auto &name : QDir(":/pages").entryList({"*.qml"}))
             files << "pages/" + name;
+        for (const auto &name : QDir(":/settings").entryList({"*.qml"}))
+            files << "settings/" + name;
+        QVERIFY(files.contains("settings/GeneralPane.qml"));
         for (const auto &name : files) {
             QFile file(":/" + name);
             QVERIFY(file.open(QIODevice::ReadOnly));
@@ -1862,15 +1867,20 @@ ApplicationWindow {
                 }
             return false;
         };
-        QVERIFY(runRow("Connections"));
-        QVERIFY(runRow("Commands"));
         QVERIFY(runRow("Jarvis Guide"));
+        QVERIFY(QMetaObject::invokeMethod(palette, "search", Q_ARG(QVariant, QString("connections"))));
         QVERIFY(runRow("Connections Settings"));
+        QVERIFY(QMetaObject::invokeMethod(palette, "search", Q_ARG(QVariant, QString("commands"))));
+        QVERIFY(runRow("Shortcuts Settings"));   // the slash commands and things to ask live there
+        QVERIFY(QMetaObject::invokeMethod(palette, "search", Q_ARG(QVariant, QString("voice"))));
+        QVERIFY(runRow("Voice Settings"));       // the Controls page's switches
+        QVERIFY(QMetaObject::invokeMethod(palette, "search", Q_ARG(QVariant, QString())));
+        QVERIFY(runRow("Settings"));
         QVERIFY(runRow("Keyboard Shortcuts"));
         QVERIFY(runRow("New Chat"));
         const QStringList calls = window->property("calls").toStringList();
-        QCOMPARE(calls, QStringList({"view:connections", "view:commands", "view:guide", "settings:connections",
-                                     "shortcuts", "new"}));
+        QCOMPARE(calls, QStringList({"view:guide", "settings:connections", "settings:shortcuts", "settings:voice",
+                                     "settings:general", "shortcuts", "new"}));
 
         // a view picked in the sidebar
         QVERIFY(QMetaObject::invokeMethod(sidebar, "viewChosen", Q_ARG(QString, "work")));
@@ -2008,12 +2018,25 @@ ApplicationWindow {
                 previous(type, context, message);
         });
 
+    void macSettingsWindowHoldsEveryControl()
+    {
+        MacKit mk;
+        QTemporaryDir dir;
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(mk.paths);
+        Connections connections(connectionPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+
         QQmlApplicationEngine engine;
         QQmlContext *context = engine.rootContext();
         context->setContextProperty("translator", &translator);
         context->setContextProperty("theme", &theme);
         context->setContextProperty("backend", &backend);
         context->setContextProperty("kit", &kit);
+        context->setContextProperty("connections", &connections);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
         context->setContextProperty("macUnifiedTitleBar", true);
@@ -2173,6 +2196,81 @@ ApplicationWindow {
         QCOMPARE(tab->property("macInspector").toString(), QString(""));
         QVERIFY(eval(tab, "macToolbar === null").toBool());
         QTRY_VERIFY(shown("? for keys"));
+        QObject *window = loadMacSettingsShell(engine);
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(qobject_cast<QWindow *>(window)));
+        QObject *settings = window->findChild<QObject *>("settingsWindow");
+        QVERIFY(settings);
+        auto open = [&](const QString &tab) { return QMetaObject::invokeMethod(settings, "open", Q_ARG(QVariant, tab)); };
+        auto pane = [&]() -> QObject * {
+            QObject *loader = settings->findChild<QObject *>("settingsPane");
+            return loader ? loader->property("item").value<QObject *>() : nullptr;
+        };
+
+        // the seven tabs, in order
+        QStringList tabs;
+        for (const QVariant &t : settings->property("tabs").toList())
+            tabs << t.toMap().value("id").toString();
+        QCOMPARE(tabs, QStringList({"general", "voice", "island", "connections", "agents", "shortcuts", "advanced"}));
+
+        // every tab loads; the old names still reach their new homes
+        for (const QString &tab : tabs) {
+            QVERIFY(open(tab));
+            QCOMPARE(settings->property("tab").toString(), tab);
+            QTRY_VERIFY(pane() != nullptr);
+            QCOMPARE(settings->property("title").toString().isEmpty(), false);
+        }
+        QVERIFY(open("controls"));
+        QCOMPARE(settings->property("tab").toString(), QString("voice"));
+        QVERIFY(open("commands"));
+        QCOMPARE(settings->property("tab").toString(), QString("shortcuts"));
+        QVERIFY(open("guide"));
+        QCOMPARE(window->property("calls").toStringList().last(), QString("view:guide"));
+
+        // General: the old panel's controls (folder, language, reading aloud, the status rows)
+        QVERIFY(open("general"));
+        QTRY_VERIFY(pane() && itemTitled(pane(), "title", "Working folder"));
+        QVERIFY(itemTitled(pane(), "title", "Language"));
+        QVERIFY(itemTitled(pane(), "title", "Read replies aloud"));
+        QVERIFY(itemTitled(pane(), "title", "Claude Code"));
+        QVERIFY(itemTitled(pane(), "title", "Chats are kept in"));
+
+        // Voice: the Controls switches run jarvis-ctl as the menu bar does
+        QVERIFY(open("voice"));
+        QTRY_VERIFY(pane() && itemTitled(pane(), "title", "Wake word"));
+        QTRY_VERIFY(kit.status().value("voice").toBool());
+        QVERIFY(QMetaObject::invokeMethod(itemTitled(pane(), "title", "Wake word"), "toggled", Q_ARG(bool, true)));
+        QTRY_VERIFY(readFile(mk.log).contains("ctl set wake on"));
+        QVERIFY(itemTitled(pane(), "title", "Voice replies"));
+        QVERIFY(itemTitled(pane(), "title", "Task nudges"));
+        QVERIFY(open("island"));
+        QTRY_VERIFY(pane() && itemTitled(pane(), "title", "Rings behind the windows"));
+        QVERIFY(open("advanced"));
+        QTRY_VERIFY(pane() && itemTitled(pane(), "title", "Hand gestures"));
+        QVERIFY(QMetaObject::invokeMethod(itemTitled(pane(), "title", "Battery saver"), "toggled", Q_ARG(bool, false)));
+        QTRY_VERIFY(readFile(mk.log).contains("ctl set saver off"));
+        QVERIFY(QMetaObject::invokeMethod(itemTitled(pane(), "text", "Open Guide"), "clicked"));
+        QCOMPARE(window->property("calls").toStringList().last(), QString("view:guide"));
+
+        // Agents: the drawer's switches and each agent's on/off
+        QVERIFY(open("agents"));
+        QTRY_VERIFY(pane() && itemTitled(pane(), "title", "Metrics review"));
+        QVERIFY(QMetaObject::invokeMethod(itemTitled(pane(), "title", "End-of-day wrap"), "toggled", Q_ARG(bool, true)));
+        QTRY_VERIFY(readFile(mk.log).contains("agents enable eod"));
+        QVERIFY(QMetaObject::invokeMethod(itemTitled(pane(), "title", "Improvements go ahead"), "toggled", Q_ARG(bool, true)));
+        QTRY_VERIFY(readFile(mk.log).contains("agents settings improvements on"));
+
+        // Shortcuts: the keys, then the commands: one puts itself in the message box
+        QVERIFY(open("shortcuts"));
+        QTRY_VERIFY(pane() && itemTitled(pane(), "title", "/review-pr"));
+        QVERIFY(itemTitled(pane(), "title", "Search or Run a Command"));
+        QVERIFY(QMetaObject::invokeMethod(itemTitled(pane(), "title", "/review-pr"), "clicked"));
+        QCOMPARE(window->property("calls").toStringList().last(), QString("prompt:/review-pr "));
+
+        // Connections: Claude, the services and Add Server…
+        QVERIFY(open("connections"));
+        QTRY_VERIFY(pane() && itemTitled(pane(), "title", "Claude"));
+        QVERIFY(itemTitled(pane(), "text", "Add Server…"));
 
         qInstallMessageHandler(previous);
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
@@ -2187,6 +2285,18 @@ ApplicationWindow {
         Kit kit(rig->paths);
         Theme theme(rig->dir.path());
         Translator translator(rig->dir.path() + "/language", ":/i18n");
+    void macPaletteRunsAgentsCommandsAndSettings()
+    {
+        MacKit mk;
+        QTemporaryDir dir;
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(mk.paths);
+        Connections connections(connectionPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+
         QQmlApplicationEngine engine;
         QQmlContext *context = engine.rootContext();
         context->setContextProperty("translator", &translator);
@@ -2226,6 +2336,91 @@ ApplicationWindow {
         QVERIFY(QMetaObject::invokeMethod(agents, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
         QTRY_VERIFY(agents->findChild<QObject *>("agentPanel")->property("opened").toBool());
         QCOMPARE(agents->property("macInspector").toString(), QString(""));
+        context->setContextProperty("connections", &connections);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        QObject *window = loadMacSettingsShell(engine);
+        QVERIFY(window);
+        QObject *palette = window->findChild<QObject *>("palette");
+        QVERIFY(palette);
+
+        // the sidebar's own filter is put back: the palette never leaves its words there
+        backend.setSearchQuery("standup");
+        QVERIFY(QMetaObject::invokeMethod(palette, "open"));
+        QTRY_VERIFY(palette->property("opened").toBool());
+        QTRY_VERIFY(kit.agentsViewLoaded());
+        auto search = [&](const QString &text) { QMetaObject::invokeMethod(palette, "search", Q_ARG(QVariant, text)); };
+        auto rowIndex = [&](const QString &title) {
+            const QVariantList list = palette->property("rows").toList();
+            for (int i = 0; i < list.size(); ++i)
+                if (list.at(i).toMap().value("title").toString() == title)
+                    return i;
+            return -1;
+        };
+        auto headers = [&]() {
+            QStringList out;
+            for (const QVariant &r : palette->property("rows").toList())
+                if (r.toMap().contains("header"))
+                    out << r.toMap().value("header").toString();
+            return out;
+        };
+        QCOMPARE(backend.searchQuery(), QString("standup"));
+
+        // nothing typed: views, window commands, chats and Settings; no agents or slash commands yet
+        QVERIFY(headers().contains("Go to"));
+        QVERIFY(headers().contains("Commands"));
+        QVERIFY(!headers().contains("Agents"));
+        QVERIFY(rowIndex("/review-pr") < 0);
+
+        // an agent by name: Run Now (↩ and ⌘↩), its other actions only when asked for
+        search("metrics");
+        QVERIFY(rowIndex("Run Metrics review Now") >= 0);
+        QVERIFY(rowIndex("Talk to Metrics review") < 0);
+        search("metrics talk");
+        const int talk = rowIndex("Talk to Metrics review");
+        QVERIFY(talk >= 0);
+        QVERIFY(QMetaObject::invokeMethod(palette, "activateAlternate", Q_ARG(QVariant, talk)));
+        QTRY_VERIFY(readFile(mk.log).contains("agents run metrics"));
+        QVERIFY(!readFile(mk.log).contains("agents talk"));
+        QCOMPARE(backend.searchQuery(), QString("standup"));   // closed: given back
+        search("end of day");
+        QVERIFY(rowIndex("Switch End-of-day wrap On") < 0);    // the words are only its name
+        search("end of day on");
+        QVERIFY(rowIndex("Switch End-of-day wrap On") >= 0);
+        search("suggestions");
+        QVERIFY(rowIndex("Get Suggestions") >= 0);
+
+        // the match is in Semibold
+        search("review");
+        QVariant marked;
+        QMetaObject::invokeMethod(palette, "highlighted", Q_RETURN_ARG(QVariant, marked), Q_ARG(QVariant, QString("A <review>")));
+        QCOMPARE(marked.toString(), QString("A &lt;<b>review</b>&gt;"));
+
+        // slash commands and skills, in the message box
+        search("/rev");
+        const int command = rowIndex("/review-pr");
+        QVERIFY(command >= 0);
+        QVERIFY(QMetaObject::invokeMethod(palette, "activate", Q_ARG(QVariant, command)));
+        QCOMPARE(window->property("calls").toStringList().last(), QString("prompt:/review-pr "));
+
+        // every Settings tab by name
+        for (const auto &[words, title, call] : std::vector<std::tuple<QString, QString, QString>>{
+                 {"island", "Island Settings", "settings:island"}, {"agents settings", "Agents Settings", "settings:agents"},
+                 {"advanced", "Advanced Settings", "settings:advanced"}, {"language", "General Settings", "settings:general"}}) {
+            search(words);
+            const int i = rowIndex(title);
+            QVERIFY2(i >= 0, qPrintable(title));
+            QVERIFY(QMetaObject::invokeMethod(palette, "activate", Q_ARG(QVariant, i)));
+            QCOMPARE(window->property("calls").toStringList().last(), call);
+        }
+
+        search("zzqx nothing");
+        QCOMPARE(palette->property("rows").toList().size(), 0);
+
+        qInstallMessageHandler(previous);
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
     // ---- Connections ----
@@ -2580,6 +2775,89 @@ private:
         paths.discordUnit = dir.filePath("units/jarvis-discord.service");
         paths.agentsProgram = dir.filePath("bin/jarvis-agent");
         return paths;
+    }
+
+    // A kit with one agent, one slash command and switches, for the Settings
+    // window and the palette (jarvis-ctl and jarvis-agents log what they're asked).
+    struct MacKit {
+        QTemporaryDir dir;
+        KitPaths paths;
+        QString log;
+        MacKit()
+        {
+            paths = kitPaths(dir);
+            log = dir.filePath("kit.log");
+            script(paths.bin + "/jarvis-ctl", QString(
+                "#!/bin/sh\necho \"ctl $*\" >> '%1'\n"
+                "[ \"$1\" = status ] && echo '{\"voice\": true, \"wake\": false, \"gestures\": false, \"saver\": true, "
+                "\"theme\": true, \"nudges\": true, \"motion\": \"auto\"}'\nexit 0\n").arg(log));
+            script(paths.bin + "/jarvis-agents", QString(
+                "#!/bin/sh\necho \"agents $*\" >> '%1'\ncase \"$1\" in\n"
+                "list) echo '{\"agents\": [{\"id\": \"metrics\", \"name\": \"Metrics review\", \"state\": \"ok\", "
+                "\"schedule\": \"Weekdays 07:30\", \"report\": \"r.md\"}, {\"id\": \"eod\", \"name\": \"End-of-day wrap\", "
+                "\"state\": \"off\"}], \"settings\": {\"notesGoAhead\": true}}';;\n"
+                "suggestions) echo '{\"items\": []}';;\n*) echo ok;;\nesac\n").arg(log));
+            QDir().mkpath(paths.claudeHome + "/commands");
+            write(paths.claudeHome + "/commands/review-pr.md", "---\ndescription: Review a pull request and list what to change\n---\nReview it.\n");
+        }
+    };
+
+    // Loads a Mac shell stub with the Settings window and the palette on Qt 6.4.
+    static QObject *loadMacSettingsShell(QQmlApplicationEngine &engine)
+    {
+        engine.loadData(R"(
+import QtQuick
+import QtQuick.Controls
+import "qrc:/"
+ApplicationWindow {
+    id: shell
+    width: 1100; height: 760; visible: true
+    property string view: "chat"
+    property var calls: []
+    function note(what) { calls = calls.concat([what]) }
+    function showView(v) { note("view:" + v); view = v }
+    function openChat(id) { note("chat:" + id) }
+    function startNewChat() { note("new") }
+    function openSettings(tab) { note("settings:" + tab) }
+    function usePrompt(text) { note("prompt:" + text) }
+    function toggleSidebar() { note("sidebar") }
+    function showShortcuts() { note("shortcuts") }
+    CommandPalette { objectName: "palette"; shell: shell }
+    SettingsWindow { objectName: "settingsWindow"; shell: shell }
+}
+)", QUrl("qrc:/MacSettingsTest.qml"));
+        return engine.rootObjects().isEmpty() ? nullptr : engine.rootObjects().first();
+    }
+
+    static QtMessageHandler installQmlProblemCatcher(QStringList *problems)
+    {
+        static QStringList *sink = nullptr;
+        static QtMessageHandler previous = nullptr;
+        sink = problems;
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &context, const QString &message) {
+            if (type != QtDebugMsg && type != QtInfoMsg && !message.contains("MacShadowEffect")
+                && !message.contains("QtQuick.Effects") && !message.contains("roundedScale")
+                && !message.contains("QtCore") && message.contains("qrc:/"))
+                *sink << message;
+            if (previous)
+                previous(type, context, message);
+        });
+        return previous;
+    }
+
+    // Finds a visible item with this title (a settings row, a button) under root.
+    // (the visual tree: a Repeater's rows hang there, not under the Repeater's QObject parent)
+    static QQuickItem *itemTitled(QObject *root, const char *property, const QString &title)
+    {
+        auto *item = qobject_cast<QQuickItem *>(root);
+        if (!item)
+            return nullptr;
+        if (item->property(property).toString() == title && item->isVisible())
+            return item;
+        for (QQuickItem *child : item->childItems())
+            if (QQuickItem *found = itemTitled(child, property, title))
+                return found;
+        return nullptr;
     }
 
     static KitPaths kitPaths(const QTemporaryDir &dir)

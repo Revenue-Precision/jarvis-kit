@@ -1,0 +1,106 @@
+import QtQuick
+import ".."
+import "../mac"
+
+// One row of a SettingsGroup (SPEC 4.10): 40 pt or more, the label on the
+// left with an optional line under it in callout text2, the control on the
+// right (the row's children), and an optional 28 pt tile with a symbol in
+// front. A hairline inset 12 sits above every row but the first.
+//     SettingsRow { title: qsTr("Working folder"); MacButton { size: "small"; text: qsTr("Change…") } }
+Item {
+    id: root
+    property string title
+    property string description
+    property string icon: ""                 // a tile in front
+    property string status: ""               // or a status mark in the tile (SPEC 2.4)
+    property bool monoDescription: false     // a path or a command
+    property bool singleLine: monoDescription // the description on one line, elided in the middle
+    property color descriptionColor: theme.text2
+    property color titleColor: theme.text
+    property font titleFont: Mac.font.body
+    property bool monoTitle: false
+    // something of its own under the description (a keycap sentence, a form)
+    property alias extra: extraHolder.data
+    readonly property bool hovered: hover.hovered
+    // the whole row is a button (a prompt to use): a fill on hover
+    property bool clickable: false
+    signal clicked()
+    default property alias trailing: trail.data
+
+    width: parent ? parent.width : Mac.size.settingsForm
+    implicitHeight: Math.max(40, Math.max(labels.implicitHeight, tile.visible ? 28 : 0, trail.implicitHeight) + 16)
+
+    HoverHandler { id: hover }
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: 3
+        radius: Mac.radius.row
+        visible: root.clickable && root.hovered
+        color: tap.pressed ? theme.fillPressed : theme.fillHover
+    }
+    TapHandler { id: tap; enabled: root.clickable; onTapped: root.clicked() }
+    // the hairline above (not above the first row of a group)
+    Rectangle {
+        visible: root.y > 0
+        x: 12
+        width: parent.width - 24
+        height: 1
+        color: theme.separator
+    }
+    Rectangle {
+        id: tile
+        visible: root.icon.length > 0 || root.status.length > 0
+        x: 12
+        anchors.verticalCenter: parent.verticalCenter
+        width: 28
+        height: 28
+        radius: Mac.radius.button
+        color: theme.fillSubtle
+        IconGlyph { visible: root.icon.length > 0; anchors.centerIn: parent; name: root.icon; size: 14; color: theme.text2 }
+        MacStatusDot { visible: root.status.length > 0; anchors.centerIn: parent; status: root.status || "idle" }
+    }
+    Column {
+        id: labels
+        x: tile.visible ? 52 : 12
+        width: Math.max(80, trail.x - x - 12)
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 2
+        Text {
+            width: parent.width
+            visible: text.length > 0
+            text: root.title
+            color: root.titleColor
+            font: root.monoTitle ? Mac.font.code : root.titleFont
+            lineHeight: Mac.lineHeight.body
+            lineHeightMode: Text.FixedHeight
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
+        }
+        Text {
+            width: parent.width
+            visible: text.length > 0
+            text: root.description
+            color: root.descriptionColor
+            font: root.monoDescription ? Mac.font.codeSmall : Mac.font.callout
+            lineHeight: Mac.lineHeight.callout
+            lineHeightMode: Text.FixedHeight
+            wrapMode: root.singleLine ? Text.NoWrap : Text.Wrap
+            elide: root.singleLine ? Text.ElideMiddle : Text.ElideNone
+            textFormat: Text.PlainText
+        }
+        Item {
+            id: extraHolder
+            width: parent.width
+            visible: visibleChildren.length > 0
+            height: childrenRect.height
+        }
+    }
+    Row {
+        id: trail
+        anchors.right: parent.right
+        anchors.rightMargin: 12
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 8
+    }
+}

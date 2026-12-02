@@ -1,14 +1,20 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 import "mac"
+import "settings"
 
 // Settings on a Mac (⌘, and the sidebar's gear; SPEC 4.10): a window of its
-// own with a row of tabs. A first version that hosts the pages as they are:
-// General (the chat settings), Controls, Connections, Commands and the Guide.
-// The settings builder turns these into the grouped Mac forms.
+// own, 700 wide, titled after the current tab, with a row of tabs (a 20 pt
+// symbol over an 11 pt label): General, Voice, Island, Connections, Agents,
+// Shortcuts, Advanced. Its height follows each pane's content, the top stays
+// put and the height animates. Every control of the old Settings panel and of
+// the Controls, Connections and Commands pages lives in one of the tabs (see
+// src/settings/*Pane.qml); the Jarvis Guide opens from Advanced › Help and the
+// palette. Linux keeps the SettingsPanel popup and the pages.
 //
-//   open(tab)   tab: "general", "controls", "connections", "commands", "guide"
+//   open(tab)   tab: general, voice, island, connections, agents, shortcuts, advanced
+//               (the old names still work: controls → Voice, commands → Shortcuts,
+//               guide → the Guide in the main window)
 //   shell       the main window (Main.qml): shell.usePrompt(text), shell.showView(name),
 //               shell.showShortcuts()
 Window {
@@ -18,16 +24,25 @@ Window {
     property string tab: "general"
 
     readonly property var tabs: [
-        { id: "general", icon: "gear", label: qsTr("General"), show: true },
-        { id: "controls", icon: "sliders", label: qsTr("Controls"), show: kit.available },
-        { id: "connections", icon: "plug", label: qsTr("Connections"), show: true },
-        { id: "commands", icon: "slash", label: qsTr("Commands"), show: true },
-        { id: "guide", icon: "book", label: qsTr("Guide"), show: true },
-    ].filter(t => t.show)
+        { id: "general", icon: "gear", label: qsTr("General") },
+        { id: "voice", icon: "wave", label: qsTr("Voice") },
+        { id: "island", icon: "capsule", label: qsTr("Island") },
+        { id: "connections", icon: "plug", label: qsTr("Connections") },
+        { id: "agents", icon: "agents", label: qsTr("Agents") },
+        { id: "shortcuts", icon: "keyboard", label: qsTr("Shortcuts") },
+        { id: "advanced", icon: "adv", label: qsTr("Advanced") },
+    ]
+    readonly property var aliases: ({ controls: "voice", commands: "shortcuts", hud: "island", keys: "shortcuts" })
     readonly property var currentTab: tabs.find(t => t.id === tab) || tabs[0]
+    readonly property int headerHeight: header.height
 
     function open(name) {
-        if (name && tabs.some(t => t.id === name)) tab = name
+        if (name === "guide") {   // the Guide is a page of the main window
+            if (shell) shell.showView("guide")
+            return
+        }
+        const id = aliases[name] || name
+        if (id && tabs.some(t => t.id === id)) tab = id
         show()
         raise()
         requestActivate()
@@ -37,15 +52,28 @@ Window {
         close()
         if (shell) { shell.raise(); shell.requestActivate() }
     }
+    function select(step) {
+        const i = tabs.indexOf(currentTab)
+        tab = tabs[(i + step + tabs.length) % tabs.length].id
+    }
 
     width: 700
-    height: 600
     minimumWidth: 600
-    minimumHeight: 420
+    maximumWidth: 900
+    minimumHeight: 240
+    // The height follows the pane (and stays inside the screen); the top stays put.
+    // (at least 720 tall before it scrolls: every Mac screen has the room)
+    readonly property int wantedHeight: Math.min(Math.max(720, Screen.desktopAvailableHeight - 96),
+                                                 headerHeight + body.contentHeight)
+    height: wantedHeight
+    Behavior on height {
+        enabled: root.visible && Mac.motion.move > 0
+        NumberAnimation { duration: Mac.motion.base; easing.type: Mac.motion.baseEasing }
+    }
     title: currentTab.label
-    color: theme.canvas
+    color: theme.dark ? theme.background : theme.canvas
     flags: Qt.Window | Qt.WindowTitleHint | Qt.WindowCloseButtonHint | Qt.WindowMinimizeButtonHint
-    // the Basic style's controls on the pages it hosts take the theme's colours
+    // the Basic style's controls take the theme's colours
     palette.window: theme.canvas
     palette.windowText: theme.text
     palette.base: theme.surface
@@ -59,106 +87,106 @@ Window {
 
     Shortcut { sequence: "Ctrl+W"; onActivated: root.close() }
     Shortcut { sequence: "Esc"; onActivated: root.close() }
+    Shortcut { sequence: "Ctrl+Shift+]"; onActivated: root.select(1) }
+    Shortcut { sequence: "Ctrl+Shift+["; onActivated: root.select(-1) }
 
-    ColumnLayout {
-        anchors.fill: parent
-        spacing: 0
-
-        // the tabs: a 20 pt symbol over an 11 pt label; the selected one gets
-        // a fill and an accent symbol
-        Item {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 64
-            Row {
-                anchors.centerIn: parent
-                spacing: 2
-                Repeater {
-                    model: root.tabs
-                    Item {
-                        id: tabItem
-                        required property var modelData
-                        readonly property bool selected: root.currentTab.id === modelData.id
-                        width: Math.max(64, tabLabel.implicitWidth + 20)
-                        height: 52
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: Mac.radius.row
-                            color: tabItem.selected ? theme.fillSelected : tabHover.hovered ? theme.fillHover : "transparent"
-                        }
-                        Column {
-                            anchors.centerIn: parent
-                            spacing: 3
-                            IconGlyph {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                name: tabItem.modelData.icon
-                                size: 20
-                                color: tabItem.selected ? theme.accent : theme.text2
-                            }
-                            Text {
-                                id: tabLabel
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: tabItem.modelData.label
-                                color: tabItem.selected ? theme.text : theme.text2
-                                font.pixelSize: 11
-                                font.weight: tabItem.selected ? Font.Medium : Font.Normal
-                            }
-                        }
-                        HoverHandler { id: tabHover }
-                        TapHandler { onTapped: root.tab = tabItem.modelData.id }
-                    }
-                }
-            }
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: theme.separator }
-        }
-
-        StackLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            currentIndex: Math.max(0, root.tabs.indexOf(root.currentTab))
-
+    // ---- the tabs ----
+    Rectangle {
+        id: header
+        z: 1
+        width: parent.width
+        height: tabRow.height + 6 + 8 + 1
+        color: theme.dark ? theme.surface : theme.canvas
+        Row {
+            id: tabRow
+            objectName: "settingsTabs"
+            y: 6
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 2
             Repeater {
                 model: root.tabs
-                Loader {
+                Item {
+                    id: tabItem
                     required property var modelData
-                    active: root.visible && root.currentTab.id === modelData.id
-                    sourceComponent: modelData.id === "general" ? generalPane
-                                   : modelData.id === "controls" ? controlsPane
-                                   : modelData.id === "connections" ? connectionsPane
-                                   : modelData.id === "commands" ? commandsPane : guidePane
+                    readonly property bool selected: root.currentTab.id === modelData.id
+                    width: Math.max(84, tabLabel.implicitWidth + 16)
+                    height: 50
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: Mac.radius.button
+                        color: tabItem.selected ? theme.fillSelected : tabHover.hovered ? theme.fillHover : "transparent"
+                    }
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: 3
+                        IconGlyph {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            name: tabItem.modelData.icon
+                            size: 20
+                            lineWidth: 1.45
+                            color: tabItem.selected ? theme.accent : theme.text2
+                        }
+                        Text {
+                            id: tabLabel
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: tabItem.modelData.label
+                            color: tabItem.selected ? theme.text : theme.text2
+                            font.pixelSize: 11
+                        }
+                    }
+                    HoverHandler { id: tabHover }
+                    TapHandler { onTapped: root.tab = tabItem.modelData.id }
                 }
             }
         }
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: theme.separator }
     }
 
-    // General: the chat settings, held open in this window until the
-    // settings builder makes it a form of its own.
-    Component {
-        id: generalPane
-        Item {
-            SettingsPanel {
-                id: panel
-                parent: Overlay.overlay
-                anchors.centerIn: undefined
-                x: Math.round((root.width - width) / 2)
-                y: 64 + 20
-                modal: false
-                dim: false
-                closePolicy: Popup.NoAutoClose
-                Component.onCompleted: open()
-                onClosed: root.close()
-            }
-            Component.onDestruction: panel.close()
+    // ---- the pane ----
+    Flickable {
+        id: body
+        anchors.top: header.bottom
+        anchors.bottom: parent.bottom
+        width: parent.width
+        contentHeight: paneLoader.height + 20 + 24
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        ScrollBar.vertical: ScrollBar { policy: body.contentHeight > body.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
+
+        Loader {
+            id: paneLoader
+            objectName: "settingsPane"
+            y: 20
+            width: Math.min(Mac.size.settingsForm, root.width - 48)
+            x: Math.round((root.width - width) / 2)
+            height: item ? item.implicitHeight : 0
+            active: root.visible
+            sourceComponent: root.currentTab.id === "voice" ? voicePane
+                           : root.currentTab.id === "island" ? islandPane
+                           : root.currentTab.id === "connections" ? connectionsPane
+                           : root.currentTab.id === "agents" ? agentsPane
+                           : root.currentTab.id === "shortcuts" ? shortcutsPane
+                           : root.currentTab.id === "advanced" ? advancedPane
+                           : generalPane
+            onLoaded: body.contentY = 0
         }
     }
-    Component { id: controlsPane; ControlsView {} }
-    Component { id: connectionsPane; ConnectionsView {} }
+
+    Component { id: generalPane; GeneralPane {} }
+    Component { id: voicePane; VoicePane {} }
+    Component { id: islandPane; IslandPane {} }
+    Component { id: connectionsPane; ConnectionsPane {} }
+    Component { id: agentsPane; AgentsPane {} }
     Component {
-        id: commandsPane
-        CommandsView { onPromptChosen: (text) => { root.shell.usePrompt(text); root.handBack() } }
+        id: shortcutsPane
+        ShortcutsPane {
+            onPromptChosen: (text) => { root.shell.usePrompt(text); root.handBack() }
+            onShortcutsRequested: { root.handBack(); root.shell.showShortcuts() }
+        }
     }
     Component {
-        id: guidePane
-        GuideView {
+        id: advancedPane
+        AdvancedPane {
             onPromptChosen: (text) => { root.shell.usePrompt(text); root.handBack() }
             onViewRequested: (view) => { root.shell.showView(view); root.handBack() }
             onShortcutsRequested: { root.handBack(); root.shell.showShortcuts() }
