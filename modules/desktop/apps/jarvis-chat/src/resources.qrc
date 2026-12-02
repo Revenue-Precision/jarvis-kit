@@ -78,6 +78,19 @@
         <file>mac/MacToolbarButton.qml</file>
         <file>mac/MacToolbarDivider.qml</file>
         <file>mac/qmldir</file>
+        <file>settings/AdvancedPane.qml</file>
+        <file>settings/AgentsPane.qml</file>
+        <file>settings/CommandsPane.qml</file>
+        <file>settings/ConnectionsPane.qml</file>
+        <file>settings/GeneralPane.qml</file>
+        <file>settings/IslandPane.qml</file>
+        <file>settings/KitMissing.qml</file>
+        <file>settings/SettingsGroup.qml</file>
+        <file>settings/SettingsRow.qml</file>
+        <file>settings/SettingsStatus.qml</file>
+        <file>settings/SettingsSwitchRow.qml</file>
+        <file>settings/ShortcutsPane.qml</file>
+        <file>settings/VoicePane.qml</file>
         <file alias="i18n/pt.json">i18n/pt.json</file>
     </qresource>
 </RCC>
