@@ -11,6 +11,8 @@ Rectangle {
     property string kind: "warning"
 
     visible: count > 0 || (text.length > 0 && text !== "0")
+    Accessible.role: Accessible.StaticText
+    Accessible.name: text
     implicitHeight: Mac.size.badge
     implicitWidth: Math.max(Mac.size.badge, label.implicitWidth + 10)
     radius: height / 2

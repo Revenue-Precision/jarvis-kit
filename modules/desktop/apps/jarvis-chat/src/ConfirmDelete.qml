@@ -44,8 +44,12 @@ Popup {
         }
     }
 
+    // A Loader is a focus scope: with focus here the body's default button
+    // (Linux) or the body itself (Mac) takes the keys, so Return deletes.
     Loader {
+        id: body
         anchors.fill: parent
+        focus: true
         sourceComponent: isMac ? macBody : linuxBody
     }
 
@@ -128,6 +132,8 @@ Popup {
             Keys.onReturnPressed: root.confirm()
             Keys.onEnterPressed: root.confirm()
             Component.onCompleted: forceActiveFocus()
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: qsTr("Delete “%1”?").arg(root.conversationTitle || qsTr("Untitled chat"))
         }
     }
 }

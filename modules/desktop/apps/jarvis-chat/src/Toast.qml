@@ -1,14 +1,20 @@
 import QtQuick
 import QtQuick.Layouts
 import "mac"
+import "chat"
 
 // Says what went wrong (or, with good, that something worked), at the bottom
 // of the window, for a few seconds. On a Mac (SPEC 4.12): bottom centre, 36
 // tall, radius 12, a popover with its shadow, a symbol in the state colour and
 // an optional quiet action: show(message, ok, actionText, action) keeps it 6 s
-// instead of 4.
+// instead of 4. On a Mac it is centred on the content (right of the sidebar),
+// and in the chat it sits 16 above the composer card.
 Item {
     id: root
+    // Mac: where the content starts (the sidebar's width while it shows).
+    property real contentLeft: 0
+    // Mac: the chat is on screen, its composer at the bottom.
+    property bool overComposer: false
     property bool good: false
     property string actionText: ""
     property var action: null
@@ -23,12 +29,19 @@ Item {
     }
 
     anchors.horizontalCenter: parent.horizontalCenter
+    anchors.horizontalCenterOffset: isMac ? contentLeft / 2 : 0
     anchors.bottom: parent.bottom
-    anchors.bottomMargin: isMac ? 132 : 120
-    width: isMac ? Math.min(macRow.implicitWidth + 28, parent.width - 48) : Math.min(row.implicitWidth + 32, parent.width - 48)
+    // Mac: the composer card floats 16 above the window's bottom; the toast 16 above it
+    // (the empty chat holds its composer under the hello instead).
+    anchors.bottomMargin: !isMac ? 120
+                        : overComposer && !ChatLayout.welcomeShown ? ChatLayout.composerHeight + 32 : 32
+    width: isMac ? Math.min(macRow.implicitWidth + 28, parent.width - contentLeft - 48) : Math.min(row.implicitWidth + 32, parent.width - 48)
     height: isMac ? Math.max(36, macRow.implicitHeight + 16) : row.implicitHeight + 20
     opacity: 0
     visible: opacity > 0
+    // VoiceOver reads it out as it appears.
+    Accessible.role: Accessible.AlertMessage
+    Accessible.name: label.text
     Behavior on opacity { NumberAnimation { duration: isMac ? Mac.motion.base : 180 } }
 
     Rectangle {

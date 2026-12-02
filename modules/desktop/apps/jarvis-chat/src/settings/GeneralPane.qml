@@ -82,6 +82,21 @@ Column {
             value: backend.readAloud
             onToggled: (on) => backend.readAloud = on
         }
+        SettingsRow {
+            title: qsTr("Density")
+            description: qsTr("Compact fits more rows in lists and the sidebar.")
+            MacSegmentedControl {
+                objectName: "densityControl"
+                anchors.verticalCenter: parent.verticalCenter
+                Accessible.name: qsTr("Density")
+                model: [qsTr("Comfortable"), qsTr("Compact")]
+                currentIndex: theme.compact ? 1 : 0
+                onActivated: (i) => {
+                    theme.compact = i === 1
+                    currentIndex = Qt.binding(() => theme.compact ? 1 : 0)
+                }
+            }
+        }
     }
 
     SettingsGroup {

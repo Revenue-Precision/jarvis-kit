@@ -35,6 +35,10 @@ Item {
     implicitWidth: row.implicitWidth + (plain ? 12 : 16)
     activeFocusOnTab: enabled
     opacity: enabled ? 1 : 0.4
+    Accessible.role: Accessible.ComboBox
+    Accessible.name: currentText
+    Accessible.focusable: true
+    Accessible.onPressAction: if (enabled) popup()
     Keys.onSpacePressed: popup()
     Keys.onDownPressed: popup()
 

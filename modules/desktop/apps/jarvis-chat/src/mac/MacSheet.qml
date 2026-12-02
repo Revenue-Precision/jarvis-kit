@@ -4,7 +4,8 @@ import "."
 
 // A Mac sheet: a modal panel that drops from under the toolbar, centred on the
 // window, radius 14, the modal shadow, a light dim behind it. Put the content
-// inside; Esc closes it.
+// inside; Esc closes it (Main.qml's Esc closes the topmost pop-up). A Popup is
+// a Dialog to VoiceOver by itself.
 //     MacSheet {
 //         id: sheet
 //         width: 300

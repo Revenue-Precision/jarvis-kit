@@ -20,6 +20,13 @@ Item {
     implicitHeight: implicitWidth
     activeFocusOnTab: enabled
     opacity: enabled ? 1 : 0.4
+    // an icon-only button: its tooltip is its name
+    Accessible.role: Accessible.Button
+    Accessible.name: toolTip
+    Accessible.checkable: active
+    Accessible.checked: active
+    Accessible.focusable: true
+    Accessible.onPressAction: if (enabled) clicked()
     Keys.onSpacePressed: root.clicked()
 
     Rectangle {

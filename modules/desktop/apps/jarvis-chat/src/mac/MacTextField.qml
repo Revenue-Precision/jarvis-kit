@@ -60,6 +60,10 @@ FocusScope {
         anchors.rightMargin: clear.visible ? 4 : 8
         anchors.verticalCenter: parent.verticalCenter
         focus: true
+        Accessible.role: Accessible.EditableText
+        Accessible.name: root.placeholderText
+        Accessible.searchEdit: root.icon === "search"
+        Accessible.passwordEdit: echoMode === TextInput.Password
         color: theme.text
         selectionColor: theme.accentSubtle
         selectedTextColor: theme.text
@@ -85,6 +89,9 @@ FocusScope {
         width: 16
         height: 16
         visible: root.clearButton && input.text.length > 0
+        Accessible.role: Accessible.Button
+        Accessible.name: qsTr("Clear")
+        Accessible.onPressAction: { input.text = ""; input.forceActiveFocus() }
         Rectangle { anchors.fill: parent; radius: 8; color: theme.text3 }
         IconGlyph { anchors.centerIn: parent; name: "x"; size: 10; lineWidth: 2.4; color: theme.dark ? "#1E1E1E" : "#FFFFFF" }
         TapHandler { onTapped: { input.text = ""; input.forceActiveFocus() } }

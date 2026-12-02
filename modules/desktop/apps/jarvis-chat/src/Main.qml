@@ -37,6 +37,7 @@ ApplicationWindow {
 
     function focusComposer() { composer.focusInput() }
     function toggleSidebar() {
+        if (isMac) { toggleMacSidebar(); return }   // the palette's Show or Hide the Sidebar
         if (sidebarVisible) { sidebarOpen = false; sidebarPeek = false }
         else { sidebarOpen = true; sidebarPeek = width < 760 }
     }
@@ -101,8 +102,9 @@ ApplicationWindow {
     }
     function showShortcuts() { helpVisible = true }
     function toggleMacSidebar() { macSidebarOpen = !macSidebarOpen }
-    // For the renderer's pictures (scratch only): open and close the overlays.
+    // Renderer only (the harness's pictures and the tests call it): the delete sheet for the first chat.
     function renderConfirmDelete() { if (isMac) macSidebarLoader.item.askDeleteFirst() }
+    // Renderer only (the harness's pictures and the tests call it): closes every overlay after a picture.
     function renderCloseOverlays() {
         if (paletteLoader.item) paletteLoader.item.close()
         if (settingsWindowLoader.item) settingsWindowLoader.item.close()
@@ -163,11 +165,18 @@ ApplicationWindow {
     Shortcut {
         sequence: "Esc"; context: Qt.ApplicationShortcut
         onActivated: {
-            if (win.helpVisible) win.helpVisible = false
+            // Mac: this shortcut also takes Esc in the Settings window, which
+            // closes its open pop-up, else the window itself.
+            if (isMac && settingsWindowLoader.item && settingsWindowLoader.item.active) settingsWindowLoader.item.handleEscape()
+            else if (win.helpVisible) win.helpVisible = false
+            // Mac: an open menu, pop-up button menu, sheet or the palette closes first.
+            else if (isMac && theme.closeTopPopup(win.Overlay.overlay)) {}
             else if (paletteLoader.item && paletteLoader.item.opened) paletteLoader.item.close()
             else if (reader.opened) reader.close()
             else if (settings.opened) settings.close()
             else if (win.view === "agents" && viewLoader.item && viewLoader.item.closeTop && viewLoader.item.closeTop()) {}
+            // Linux: any other open pop-up (the "Delete this chat?" dialog, a menu) before the window's own Esc.
+            else if (!isMac && theme.closeTopPopup(win.Overlay.overlay)) {}
             else if (win.view !== "chat") win.showView("chat")
             else if (backend.busy) backend.stop()
             else if (isMac && macSidebarLoader.item && macSidebarLoader.item.filtering) { macSidebarLoader.item.hideFilter(); win.focusComposer() }
@@ -286,7 +295,8 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.preferredHeight: isMac ? Mac.size.toolbar : 0
                 sourceComponent: MacToolbar {
-                    title: win.view === "chat" ? (backend.currentTitle.length > 0 ? backend.currentTitle : "")
+                    // a chat without a title yet is a "New Chat", as the window's title says
+                    title: win.view === "chat" ? win.macTitle
                                                : (win.macViewItem && win.macViewItem.macTitle ? win.macViewItem.macTitle : "")
                     trailing: win.view === "chat" ? macChatToolbar
                             : win.macViewItem && win.macViewItem.macToolbar ? win.macViewItem.macToolbar : null
@@ -395,7 +405,12 @@ ApplicationWindow {
             }
         }
 
-        Toast { id: toast }
+        Toast {
+            id: toast
+            // Mac: centred on the content, right of the sidebar, and in the chat 16 above the composer.
+            contentLeft: isMac && win.macSidebarOpen ? Mac.size.sidebar : 0
+            overComposer: win.view === "chat"
+        }
     }
     Component { id: macChatToolbar; MacChatToolbar {} }
     // ⌘K and ⌘, on a Mac (CommandPalette.qml, SettingsWindow.qml).

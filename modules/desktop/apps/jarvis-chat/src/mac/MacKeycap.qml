@@ -9,6 +9,8 @@ Rectangle {
     id: root
     property string text
     property bool small: false
+    Accessible.role: Accessible.StaticText
+    Accessible.name: text
     implicitHeight: small ? 18 : Mac.size.keycap
     implicitWidth: Math.max(implicitHeight, label.implicitWidth + 10)
     radius: Mac.radius.keycap

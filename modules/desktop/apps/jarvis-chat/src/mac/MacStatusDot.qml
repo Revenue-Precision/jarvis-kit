@@ -10,6 +10,10 @@ Item {
     property string status: "idle"
     implicitWidth: Mac.size.dot
     implicitHeight: Mac.size.dot
+    Accessible.role: Accessible.StaticText
+    Accessible.name: status === "working" ? qsTr("Working") : status === "needs" ? qsTr("Needs you")
+                   : status === "failed" ? qsTr("Failed") : status === "done" ? qsTr("Done")
+                   : status === "off" ? qsTr("Off") : qsTr("Idle")
 
     Rectangle {
         id: halo

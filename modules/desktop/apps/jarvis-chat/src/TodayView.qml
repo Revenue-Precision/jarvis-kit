@@ -6,7 +6,7 @@ import "pages"
 
 // What Jarvis is doing now, focus time, and the morning brief (the bar
 // panel's hero, Focus row and Brief button). On a Mac: pages/MacToday.qml,
-// with Focus, Where Was I? and Look at the Screen in the toolbar.
+// with Focus, Where Was I? and Look at This Window in the toolbar.
 KitPage {
     id: page
     title: qsTr("Today")
@@ -45,7 +45,7 @@ KitPage {
                 onClicked: focusMenu.popupBelow(focusButton)
             }
             MacToolbarButton { icon: "retry"; text: qsTr("Where Was I?"); onClicked: kit.whereWasI() }
-            MacToolbarButton { icon: "eye"; toolTip: qsTr("Look at the Screen"); shortcut: "⌃⌥L"; onClicked: kit.look() }
+            MacToolbarButton { icon: "eye"; toolTip: qsTr("Look at This Window"); shortcut: "⌃⌥L"; onClicked: kit.look() }
             MacMenu {
                 id: focusMenu
                 model: tools.focusOn ? [{ text: qsTr("End Focus") }]

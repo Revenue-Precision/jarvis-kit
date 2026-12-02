@@ -128,7 +128,7 @@ Item {
                 ]],
                 [qsTr("Voice"), [
                     [["⌃", "⌥", "V"], qsTr("Hold to talk to Jarvis")],
-                    [["⌃", "⌥", "L"], qsTr("Look at the Screen")],
+                    [["⌃", "⌥", "L"], qsTr("Look at This Window")],
                     [["⌃", "⌥", "."], qsTr("Stop Talking")],
                 ]],
             ] : [])

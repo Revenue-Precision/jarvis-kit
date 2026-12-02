@@ -25,7 +25,7 @@ Rectangle {
         filter.forceActiveFocus()
         filter.selectAll()
     }
-    // For the renderer's pictures: the delete sheet for the first chat.
+    // Renderer only (Main.renderConfirmDelete, for the harness's pictures and the tests): the delete sheet for the first chat.
     function askDeleteFirst() {
         const first = backend.conversations[0]
         if (first) confirmDelete.ask(first.id, first.title)
@@ -38,6 +38,8 @@ Rectangle {
     }
 
     color: theme.sidebar
+    Accessible.role: Accessible.Pane
+    Accessible.name: qsTr("Sidebar")
 
     // The views (Controls, Connections, Commands and Guide live in Settings,
     // the palette and Help on a Mac).
@@ -65,7 +67,9 @@ Rectangle {
         const list = backend.conversations
         const out = []
         let last = -1
-        if (root.current === "chat" && backend.currentId.length === 0 && !root.filtering)
+        // the unsent draft, once there are chats to put it above (with none, only
+        // "Your chats show up here." shows)
+        if (root.current === "chat" && backend.currentId.length === 0 && !root.filtering && list.length > 0)
             out.push({ kind: "draft" })
         for (let i = 0; i < list.length; ++i) {
             const g = root.filtering ? 0 : dayGroup(list[i].updated || 0)
@@ -284,6 +288,7 @@ Rectangle {
 
     MacMenu {
         id: chatMenu
+        objectName: "chatMenu"
         property string chatId
         property string chatTitle
         model: [
@@ -296,5 +301,5 @@ Rectangle {
             else if (index === 2) confirmDelete.ask(chatId, chatTitle)
         }
     }
-    ConfirmDelete { id: confirmDelete }
+    ConfirmDelete { id: confirmDelete; objectName: "confirmDelete" }
 }
