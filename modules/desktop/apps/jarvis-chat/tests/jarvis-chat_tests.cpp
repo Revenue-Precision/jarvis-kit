@@ -1995,6 +1995,8 @@ ApplicationWindow {
             qInstallMessageHandler(previous);
             QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
         }
+    }
+
     // ---- The kit pages on a Mac (src/pages): Today, Work, Night, Usage and Agents ----
 
     void macKitPagesLoadAndKeepEveryAction()
@@ -2018,25 +2020,12 @@ ApplicationWindow {
                 previous(type, context, message);
         });
 
-    void macSettingsWindowHoldsEveryControl()
-    {
-        MacKit mk;
-        QTemporaryDir dir;
-        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
-        Kit kit(mk.paths);
-        Connections connections(connectionPaths(dir));
-        Theme theme(dir.path());
-        Translator translator(dir.path() + "/language", ":/i18n");
-        QStringList problems;
-        QtMessageHandler previous = installQmlProblemCatcher(&problems);
-
         QQmlApplicationEngine engine;
         QQmlContext *context = engine.rootContext();
         context->setContextProperty("translator", &translator);
         context->setContextProperty("theme", &theme);
         context->setContextProperty("backend", &backend);
         context->setContextProperty("kit", &kit);
-        context->setContextProperty("connections", &connections);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
         context->setContextProperty("macUnifiedTitleBar", true);
@@ -2196,6 +2185,85 @@ ApplicationWindow {
         QCOMPARE(tab->property("macInspector").toString(), QString(""));
         QVERIFY(eval(tab, "macToolbar === null").toBool());
         QTRY_VERIFY(shown("? for keys"));
+
+        qInstallMessageHandler(previous);
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // On Linux (isMac false) the kit pages keep their own look: no Mac page, no Mac toolbar items,
+    // and the agent's panel is the pop-up. (The renders prove it pixel for pixel.)
+    void linuxKitPagesKeepTheirLook()
+    {
+        auto rig = kitPagesRig();
+        Backend backend(fakePaths(rig->dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(rig->paths);
+        Theme theme(rig->dir.path());
+        Translator translator(rig->dir.path() + "/language", ":/i18n");
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("kit", &kit);
+        context->setContextProperty("mod", QStringLiteral("Ctrl+"));
+        context->setContextProperty("isMac", false);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        engine.loadData(R"(
+import QtQuick
+import QtQuick.Controls
+import "qrc:/"
+ApplicationWindow {
+    width: 1100; height: 760; visible: true
+    TodayView { objectName: "today"; anchors.fill: parent; visible: false }
+    WorkView { objectName: "work"; anchors.fill: parent; visible: false }
+    NightView { objectName: "night"; anchors.fill: parent; visible: false }
+    UsageView { objectName: "usage"; anchors.fill: parent; visible: false }
+    AgentsView { objectName: "agents"; anchors.fill: parent; appTheme: theme }
+}
+)", QUrl("qrc:/LinuxPagesTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        for (const char *name : {"today", "work", "night", "usage"}) {
+            QObject *page = window->findChild<QObject *>(name);
+            QVERIFY2(page, name);
+            QVERIFY2(!page->property("macLayout").toBool(), name);
+            QVERIFY2(page->property("macContent").value<QObject *>() == nullptr, name);
+            QVERIFY2(!page->property("macBackground").isValid(), name);
+        }
+        QCOMPARE(window->findChild<QObject *>("night")->property("title").toString(), QString("Night list"));
+        QObject *agents = window->findChild<QObject *>("agents");
+        QTRY_VERIFY(kit.agentsView().value("agents").toList().size() > 0);
+        QVERIFY(!agents->property("macPlain").toBool());
+        QVERIFY(agents->property("macToolbar").value<QObject *>() == nullptr);
+        QVERIFY(QMetaObject::invokeMethod(agents, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
+        QTRY_VERIFY(agents->findChild<QObject *>("agentPanel")->property("opened").toBool());
+        QCOMPARE(agents->property("macInspector").toString(), QString(""));
+    }
+
+
+    void macSettingsWindowHoldsEveryControl()
+    {
+        MacKit mk;
+        QTemporaryDir dir;
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(mk.paths);
+        Connections connections(connectionPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("kit", &kit);
+        context->setContextProperty("connections", &connections);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
         QObject *window = loadMacSettingsShell(engine);
         QVERIFY(window);
         QVERIFY(QTest::qWaitForWindowExposed(qobject_cast<QWindow *>(window)));
@@ -2276,15 +2344,6 @@ ApplicationWindow {
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
-    // On Linux (isMac false) the kit pages keep their own look: no Mac page, no Mac toolbar items,
-    // and the agent's panel is the pop-up. (The renders prove it pixel for pixel.)
-    void linuxKitPagesKeepTheirLook()
-    {
-        auto rig = kitPagesRig();
-        Backend backend(fakePaths(rig->dir, "#!/bin/sh\nexit 0\n"));
-        Kit kit(rig->paths);
-        Theme theme(rig->dir.path());
-        Translator translator(rig->dir.path() + "/language", ":/i18n");
     void macPaletteRunsAgentsCommandsAndSettings()
     {
         MacKit mk;
@@ -2303,39 +2362,6 @@ ApplicationWindow {
         context->setContextProperty("theme", &theme);
         context->setContextProperty("backend", &backend);
         context->setContextProperty("kit", &kit);
-        context->setContextProperty("mod", QStringLiteral("Ctrl+"));
-        context->setContextProperty("isMac", false);
-        context->setContextProperty("monoFont", QStringLiteral("monospace"));
-        engine.loadData(R"(
-import QtQuick
-import QtQuick.Controls
-import "qrc:/"
-ApplicationWindow {
-    width: 1100; height: 760; visible: true
-    TodayView { objectName: "today"; anchors.fill: parent; visible: false }
-    WorkView { objectName: "work"; anchors.fill: parent; visible: false }
-    NightView { objectName: "night"; anchors.fill: parent; visible: false }
-    UsageView { objectName: "usage"; anchors.fill: parent; visible: false }
-    AgentsView { objectName: "agents"; anchors.fill: parent; appTheme: theme }
-}
-)", QUrl("qrc:/LinuxPagesTest.qml"));
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-        for (const char *name : {"today", "work", "night", "usage"}) {
-            QObject *page = window->findChild<QObject *>(name);
-            QVERIFY2(page, name);
-            QVERIFY2(!page->property("macLayout").toBool(), name);
-            QVERIFY2(page->property("macContent").value<QObject *>() == nullptr, name);
-            QVERIFY2(!page->property("macBackground").isValid(), name);
-        }
-        QCOMPARE(window->findChild<QObject *>("night")->property("title").toString(), QString("Night list"));
-        QObject *agents = window->findChild<QObject *>("agents");
-        QTRY_VERIFY(kit.agentsView().value("agents").toList().size() > 0);
-        QVERIFY(!agents->property("macPlain").toBool());
-        QVERIFY(agents->property("macToolbar").value<QObject *>() == nullptr);
-        QVERIFY(QMetaObject::invokeMethod(agents, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
-        QTRY_VERIFY(agents->findChild<QObject *>("agentPanel")->property("opened").toBool());
-        QCOMPARE(agents->property("macInspector").toString(), QString(""));
         context->setContextProperty("connections", &connections);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
