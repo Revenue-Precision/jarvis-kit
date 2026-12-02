@@ -507,6 +507,19 @@ check("a button in the panel runs jarvis-needs act, and the item goes", J.tray.c
 other = J.tray["items"][1].id
 MOCK.usercontent.fn(to_lua({"body": {"act": other, "key": "dismiss"}}))
 J.tray.hide()
+# the plain chooser (tray.webview = false): a pull request still says its repo, number and checks under its title
+prs = os.path.join(ST, "needs/prs.json")
+json.dump([{"url": "https://github.example/acme/site/pull/41", "repo": "acme-site", "number": 41, "title": "Fix the VAT total on invoices", "checks": "failing"}], open(prs, "w"))
+J.cfg.tray.webview = False
+J.tray.toggle()
+pr_choice = [c for c in (from_lua(MOCK.chooser._choices) or []) if str(c.get("id", "")).startswith("pr:")] if MOCK.chooser else []
+check("the plain chooser shows a pull request with its repo, number and checks", len(pr_choice) == 1 and pr_choice[0]["text"] == "Fix the VAT total on invoices"
+      and pr_choice[0]["subText"].startswith("acme-site #41 · checks: failing"), str(pr_choice))
+older = to_lua({"kind": "pr", "title": "Fix the footer", "detail": "", "repo": "acme-site", "number": 42, "checks": "passing"})
+check("...and builds that line itself from a list that has only the fields", J.tray.subline(older) == "acme-site #42 · checks: passing", str(J.tray.subline(older)))
+J.cfg.tray.webview = True
+os.remove(prs)
+J.tray.refresh()
 
 print("Lua: notifications with buttons")
 nid = J.notify.send(to_lua({"id": 77, "title": "Focus over", "body": "How did it go?", "timeout": 0,

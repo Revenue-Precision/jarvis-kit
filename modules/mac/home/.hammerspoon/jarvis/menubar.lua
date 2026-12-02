@@ -82,16 +82,45 @@ local function paint()
 end
 B.paint = paint
 
--- The small status dots macOS itself uses (green, yellow, red, grey), for sessions and jobs.
-local DOTS = { green = "StatusAvailable", yellow = "StatusPartiallyAvailable", red = "StatusUnavailable", grey = "StatusNone" }
-local function dot(colour)
-  B.dots = B.dots or {}
-  if B.dots[colour] == nil then
-    local ok, img = pcall(function() return hs.image.imageFromName(hs.image.systemImageNames[DOTS[colour]]) end)
-    B.dots[colour] = (ok and img) or false
-  end
-  return B.dots[colour] or nil
+-- Status dots for sessions and jobs, in the colours Jarvis uses everywhere (the island, Needs You, Jarvis Chat):
+-- the accent (blue unless the Mac's accent colour is another) for working, orange for needs you, red for failed,
+-- green for done, and a grey ring for idle or stopped. Each is an 8-point circle drawn once with hs.canvas and kept.
+-- (macOS's own status images would say green = working and yellow = waiting, which reads as "done" here.)
+local function hex(h) h = h:gsub("#", "")
+  return { red = tonumber(h:sub(1, 2), 16) / 255, green = tonumber(h:sub(3, 4), 16) / 255, blue = tonumber(h:sub(5, 6), 16) / 255, alpha = 1 }
 end
+B.DOT_COLOURS = {   -- light and dark menus, as tokens.css has them
+  accent = { "#0088ff", "#0091ff" }, orange = { "#ff8d28", "#ff9230" }, red = { "#ff383c", "#ff4245" },
+  green = { "#34c759", "#30d158" }, grey = { "#8e8e93", "#98989d" } }
+function B.dotColour(name)
+  local dark = U.dark() == true
+  if name == "accent" then   -- the system accent colour, the way the tray reads it
+    local sys = J.tray and J.tray.accent and J.tray.accent()
+    if sys then return sys end
+  end
+  local c = B.DOT_COLOURS[name] or B.DOT_COLOURS.grey
+  return dark and c[2] or c[1]
+end
+local function dot(name)
+  B.dots, B.dotHex = B.dots or {}, B.dotHex or {}
+  local want = B.dotColour(name)
+  if B.dots[name] == nil or B.dotHex[name] ~= want then   -- made again only when the colour changes (accent, dark mode)
+    local ok, img = pcall(function()
+      local c = hs.canvas.new({ x = 0, y = 0, w = 12, h = 12 })
+      if name == "grey" then   -- idle: a ring, not a filled dot
+        c[1] = { type = "circle", action = "stroke", center = { x = 6, y = 6 }, radius = 3.4, strokeColor = hex(want), strokeWidth = 1.2 }
+      else
+        c[1] = { type = "circle", action = "fill", center = { x = 6, y = 6 }, radius = 4, fillColor = hex(want) }
+      end
+      local image = c:imageFromCanvas()
+      c:delete()
+      return image
+    end)
+    B.dots[name], B.dotHex[name] = (ok and img) or false, want
+  end
+  return B.dots[name] or nil
+end
+B.dot = dot
 
 -- ------------------------------------------------------------------------------------------------ the lists
 -- Your scheduled agents (jarvis-agents) are in Jarvis Chat's Agents tab: Show All Agents… opens it (`jarvis agents`;
@@ -150,7 +179,7 @@ local function progress(id)
     U.run("mdview", { f, "Job progress" })
   end)
 end
-local JOB = { running = { "yellow", "Running" }, failed = { "red", "Failed" }, stopped = { "grey", "Stopped" },
+local JOB = { running = { "accent", "Running" }, failed = { "red", "Failed" }, stopped = { "grey", "Stopped" },
   skipped = { "grey", "Skipped: Jarvis was paused" }, done = { "green", "Finished" } }
 local function jobs()
   local dir, rows = J.share .. "jobs", {}
@@ -190,7 +219,7 @@ local function jobs()
   return rows
 end
 
-local SESSION = { ["needs-you"] = { "yellow", "Waiting for you" }, working = { "green", "Working" }, done = { "grey", "Finished" }, idle = { "grey", "Idle" } }
+local SESSION = { ["needs-you"] = { "orange", "Waiting for you" }, working = { "accent", "Working" }, done = { "green", "Finished" }, idle = { "grey", "Idle" } }
 local function sessions()
   local rows = {}
   for _, s in ipairs(B.sessions or {}) do

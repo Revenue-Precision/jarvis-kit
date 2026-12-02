@@ -131,6 +131,52 @@ J.menubar.sessions = to_lua([{"id": "s1", "title": "Billing agent", "state": "ne
 waiting = item(item(menu(), "Sessions")["menu"], "Billing agent")
 check("...but not while it waits on a question (that is answered in Needs You)", waiting["menu"][2].get("disabled") is True)
 
+print("Lua (menu): status dots in Jarvis's colours")
+B = J.menubar
+running_job = os.path.join(JOBS, "1201-092000-3", "job.json")   # (Stop This Job above stopped it: running again)
+json.dump({"id": "1201-092000-3", "task": "Research standing desks", "status": "running"}, open(running_job, "w"))
+SESS = [{"id": "s1", "title": "Waits", "state": "needs-you", "live": True}, {"id": "s2", "title": "Works", "state": "working", "live": True},
+        {"id": "s3", "title": "Done turn", "state": "done", "live": True}, {"id": "s4", "title": "Quiet", "state": "idle", "live": False}]
+B.sessions = to_lua(SESS)
+lua.execute("""
+MENU_DOTNAMES = function(t)   -- each status-dot image swapped for the name of its colour (compared as Lua values)
+  local B = require("jarvis").menubar
+  for _, m in ipairs(t) do
+    if m.image then local n = "picture"; for c, img in pairs(B.dots or {}) do if img == m.image then n = c end end; m.image = n end
+    if type(m.menu) == "table" then MENU_DOTNAMES(m.menu) end
+  end
+  return t
+end""")
+named = lambda: from_lua(lua.eval("MENU_DOTNAMES")(J.menubar.menu()))   # noqa: E731
+name_of = lambda img: img   # noqa: E731
+top = named()
+sess = item(top, "Sessions")["menu"]
+check("sessions: orange waits for you, the accent works, green finished, a grey ring idle (not macOS's green = working)",
+      [name_of(item(sess, t).get("image")) for t in ("Waits", "Works", "Done turn", "Quiet")] == ["orange", "accent", "green", "grey"],
+      str([name_of(item(sess, t).get("image")) for t in ("Waits", "Works", "Done turn", "Quiet")]))
+jobs = item(top, "Jobs")["menu"]
+check("jobs: the accent while running, red failed, green finished",
+      [name_of(item(jobs, t).get("image")) for t in ("Research standing desks", "Chase the invoices", "Summarise the board")] == ["accent", "red", "green"],
+      str([name_of(item(jobs, t).get("image")) for t in ("Research standing desks", "Chase the invoices", "Summarise the board")]))
+hexes = from_lua(B.dotHex) or {}
+dark = bool(lua.eval('require("jarvis").util.dark()'))
+want = {"accent": "#0091ff" if dark else "#0088ff", "orange": "#ff9230" if dark else "#ff8d28", "red": "#ff4245" if dark else "#ff383c", "green": "#30d158" if dark else "#34c759"}
+check("...the colours are the app's own (accent #0088FF/#0091FF without a system accent, orange, red, green)", all(hexes.get(k) == v for k, v in want.items()), str(hexes))
+dotcv = [c for c in MOCK.canvases.values() if c._frame and c._frame.w == 12 and c._frame.h == 12 and c[1] is not None]
+shapes = [(c[1].type, c[1].action, c[1].radius) for c in dotcv]
+check("...each an 8-point circle drawn with hs.canvas (the idle one a ring), made into an image and the canvas let go",
+      ("circle", "fill", 4) in shapes and any(s[0] == "circle" and s[1] == "stroke" for s in shapes) and all(c._deleted for c in dotcv), str(shapes))
+n0 = len(dotcv)
+menu()
+check("...made once and kept: opening the menu again draws none", len([c for c in MOCK.canvases.values() if c._frame and c._frame.w == 12 and c._frame.h == 12]) == n0)
+lua.execute('MENU_ACCENT0 = require("jarvis").tray.accent; MENU_OLDACCENT = require("jarvis").menubar.dots.accent; require("jarvis").tray.accent = function() return "#a550a7" end')
+B.sessions = to_lua(SESS)   # (opening the menu refreshes the list from jarvis-sessions)
+top = named()
+fresh = lua.eval('require("jarvis").menubar.dots.accent ~= MENU_OLDACCENT')
+check("...the working dot follows the Mac's accent colour (purple here), drawn again when it changes",
+      (from_lua(B.dotHex) or {}).get("accent") == "#a550a7" and item(item(top, "Sessions")["menu"], "Works").get("image") == "accent" and fresh, str(from_lua(B.dotHex)))
+lua.execute('require("jarvis").tray.accent = MENU_ACCENT0')
+
 print("Lua (menu): settings and the Mac")
 top = menu()
 settings = item(top, "Settings")["menu"]

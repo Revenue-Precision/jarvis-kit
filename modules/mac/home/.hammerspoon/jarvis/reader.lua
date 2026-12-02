@@ -1,8 +1,9 @@
 -- A reading window for briefs, reports and anything Markdown (mdview renders the page; this shows it).
 -- An ordinary Mac window: it comes to the front when it opens and goes behind other windows like any other.
 -- The window follows the file: when mdview re-renders the page, it reloads. esc or ⌘W closes it.
--- The page draws its own bar under the traffic lights (the report's title, what it is and when, Copy and Show in
--- Finder): Hammerspoon can't make a title bar transparent, so the window's own title is hidden instead.
+-- The page draws its own bar under the traffic lights (the report's short name, what it is and when, Copy and Show in
+-- Finder), in the same centred column as the text: Hammerspoon can't make a title bar transparent, so the window's
+-- own title is hidden instead. There is no Open in Chat: Jarvis Chat can't be opened with a file yet.
 local J = require("jarvis")
 local U = J.util
 local R = { open_ = {} }
