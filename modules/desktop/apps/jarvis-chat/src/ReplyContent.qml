@@ -5,7 +5,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: root
     property string markdown
-    spacing: 10
+    spacing: theme.sp(8)
 
     Repeater {
         model: backend.segments(root.markdown)
@@ -23,8 +23,8 @@ ColumnLayout {
                     selectByMouse: true
                     wrapMode: TextEdit.Wrap
                     color: theme.foreground
-                    selectionColor: Qt.alpha(theme.accent, 0.4)
-                    font.pixelSize: 14
+                    selectionColor: Qt.alpha(theme.accent, 0.35)
+                    font.pixelSize: theme.textReading
                     onLinkActivated: (link) => Qt.openUrlExternally(link)
                     HoverHandler { cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor }
                 }

@@ -6,6 +6,7 @@ import QtQuick.Layouts
 // work in a chat too), and things to ask Jarvis. Picking one puts it in the
 // message box.
 KitPage {
+    icon: "slash"
     id: page
     title: qsTr("Commands")
     subtitle: qsTr("Click one to put it in the message box, add any details and send. Your own slash commands and skills work in the chat; Claude Code's built-in ones (/model, /compact, /resume…) need the terminal.")
@@ -34,14 +35,14 @@ KitPage {
         visible: page.commands.length === 0
         text: qsTr("None yet. Commands live in ~/.claude/commands, skills in ~/.claude/skills (or the working folder's .claude).")
         color: theme.muted
-        font.pixelSize: 13
+        font.pixelSize: theme.textMd
         wrapMode: Text.Wrap
     }
     GridLayout {
         Layout.fillWidth: true
         columns: page.width > 700 ? 2 : 1
-        rowSpacing: 8
-        columnSpacing: 8
+        rowSpacing: theme.sp(6)
+        columnSpacing: theme.sp(6)
         Repeater {
             model: page.commands
             delegate: Card {
@@ -53,7 +54,7 @@ KitPage {
                     Layout.fillWidth: true
                     text: "/" + command.modelData.name
                     color: theme.strong
-                    font.pixelSize: 13
+                    font.pixelSize: theme.textMd
                     font.family: monoFont
                     elide: Text.ElideRight
                 }
@@ -62,7 +63,7 @@ KitPage {
                     visible: text.length > 0
                     text: command.modelData.description
                     color: theme.muted
-                    font.pixelSize: 11
+                    font.pixelSize: theme.textXs
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
                     elide: Text.ElideRight
@@ -78,19 +79,19 @@ KitPage {
             required property var modelData
             required property int index
             Layout.fillWidth: true
-            spacing: 6
+            spacing: theme.sp(4)
             SectionTitle { text: group.index === 0 ? qsTr("Things to ask: %1").arg(group.modelData.title) : group.modelData.title }
             Text {
                 Layout.fillWidth: true
                 visible: !!group.modelData.note
                 text: group.modelData.note || ""
                 color: theme.muted
-                font.pixelSize: 12
+                font.pixelSize: theme.textSm
                 wrapMode: Text.Wrap
             }
             Flow {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: theme.sp(4)
                 Repeater {
                     model: group.modelData.say
                     delegate: ActionButton {

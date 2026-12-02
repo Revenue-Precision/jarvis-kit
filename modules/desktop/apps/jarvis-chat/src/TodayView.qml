@@ -5,6 +5,7 @@ import QtQuick.Layouts
 // What Jarvis is doing now, focus time, and the morning brief (the bar
 // panel's hero, Focus row and Brief button).
 KitPage {
+    icon: "sun"
     id: page
     title: qsTr("Today")
     canRefresh: true
@@ -32,8 +33,8 @@ KitPage {
     Card {
         RowLayout {
             Layout.fillWidth: true
-            spacing: 14
-            JarvisMark { size: 40; opacity: !page.s.wake && !page.s.gestures ? 0.6 : 1 }
+            spacing: theme.sp(12)
+            JarvisMark { size: 32; opacity: !page.s.wake && !page.s.gestures ? 0.6 : 1 }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 3
@@ -41,7 +42,7 @@ KitPage {
                     Layout.fillWidth: true
                     text: page.statusLine
                     color: theme.strong
-                    font.pixelSize: 15
+                    font.pixelSize: theme.textLg
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
@@ -50,7 +51,7 @@ KitPage {
                     text: (page.s.agents || 0) === 0 ? qsTr("No jobs running")
                           : page.s.agents === 1 ? qsTr("1 job running") : qsTr("%1 jobs running").arg(page.s.agents)
                     color: theme.muted
-                    font.pixelSize: 12
+                    font.pixelSize: theme.textSm
                 }
             }
             ActionButton {
@@ -65,7 +66,7 @@ KitPage {
 
     Flow {
         Layout.fillWidth: true
-        spacing: 8
+        spacing: theme.sp(6)
         ActionButton {
             visible: (page.s.focus || "") === ""
             primary: false; icon: "clock"; text: qsTr("Focus 25 min")
@@ -87,22 +88,20 @@ KitPage {
 
     SectionTitle { text: qsTr("Brief") }
 
-    Text {
-        Layout.fillWidth: true
+    EmptyState {
         visible: kit.briefs.length === 0
-        text: qsTr("No briefs yet. Jarvis writes one each morning.")
-        color: theme.muted
-        font.pixelSize: 13
-        wrapMode: Text.Wrap
+        icon: "sun"
+        title: qsTr("No briefs yet.")
+        body: qsTr("Jarvis writes one each morning.")
     }
 
     RowLayout {
         Layout.fillWidth: true
         visible: kit.briefs.length > 0
-        spacing: 8
-        ComboBox {
+        spacing: theme.sp(6)
+        Select {
             Layout.preferredWidth: 300
-            font.pixelSize: 13
+            font.pixelSize: theme.textMd
             model: kit.briefs.map(b => page.briefName(b))
             currentIndex: page.briefIndex
             onActivated: (index) => page.briefIndex = index

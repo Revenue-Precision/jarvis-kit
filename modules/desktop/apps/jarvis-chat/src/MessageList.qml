@@ -6,6 +6,8 @@ import QtQuick.Controls
 ListView {
     id: list
     property bool followEnd: true
+    // A message's Edit: put its text back in the message box.
+    signal editRequested(string text)
 
     model: backend.entries
     clip: true
@@ -15,7 +17,7 @@ ListView {
     bottomMargin: 12
     reuseItems: false
     cacheBuffer: 2000
-    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+    ScrollBar.vertical: QuietScrollBar {}
 
     delegate: MessageRow {}
 

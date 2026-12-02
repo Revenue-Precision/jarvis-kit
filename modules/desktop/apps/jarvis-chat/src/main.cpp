@@ -10,9 +10,14 @@
 #include <QUrl>
 #include <cstdio>
 
+#include <QTimer>
+
+#include "activity.h"
+#include "agyusage.h"
 #include "backend.h"
 #include "connections.h"
 #include "kit.h"
+#include "shots.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -31,7 +36,7 @@ int main(int argc, char *argv[]) {
     for (int i = 1; i < argc; ++i) {
         const QByteArray arg(argv[i]);
         if (arg == "--version") {
-            std::puts("jarvis-chat 0.5.0");
+            std::puts("jarvis-chat 0.11.0");
             return 0;
         }
         if (arg == "--help" || arg == "-h") {
@@ -48,36 +53,63 @@ int main(int argc, char *argv[]) {
     Application app(argc, argv);
     app.setApplicationName("jarvis-chat");
     app.setApplicationDisplayName("Jarvis");
-    app.setApplicationVersion("0.5.0");
+    app.setApplicationVersion("0.11.0");
 
     // Matches the window to jarvis-chat.desktop, so the compositor (Wayland
     // app_id) and the launcher pick up the installed icon.
     app.setDesktopFileName("jarvis-chat");
     app.setWindowIcon(QIcon::fromTheme("jarvis-chat"));
 
-    QQuickStyle::setStyle("Material");
+    // Material, with the app's own tooltips (src/JarvisStyle falls back to
+    // Material for everything else).
+    QQuickStyle::setStyle("JarvisStyle");
+
+    // Inter (SIL OFL, bundled): a UI face with even rhythm, open shapes and
+    // tabular figures, the same everywhere the app runs.
+    for (const char *weight : {"Regular", "Medium", "SemiBold", "Bold"})
+        QFontDatabase::addApplicationFont(QString(":/fonts/Inter-%1.ttf").arg(weight));
+    if (QFontDatabase::families().contains("Inter")) {
+        QFont font("Inter");
+        font.setPixelSize(13);
+        font.setHintingPreference(QFont::PreferNoHinting);
+        app.setFont(font);
+    }
 
     // Installed before anything is translated, and every qsTr() binding is
     // re-evaluated when the Omarchy language changes.
     Translator translator;
     app.installTranslator(&translator);
 
-    Theme theme;
+    // JARVIS_CHAT_THEME_DIR: another Omarchy theme folder (for screenshots in light mode).
+    Theme theme(qEnvironmentVariable("JARVIS_CHAT_THEME_DIR"));
     Picker picker;
     Backend backend(BackendPaths::defaults(), &picker);
     Kit kit;
+    // Antigravity's limits beside Claude's, when agy is installed.
+    AgyUsage agyUsage(BackendPaths::defaults().agy);
     Connections connections;
+    // The timeline, notifications and the HUD's run counts.
+    Activity activity(ActivityPaths::defaults(KitPaths::defaults().briefs,
+                                              BackendPaths::defaults().dataDirectory + "/conversations"));
+    QTimer chatsChanged;
+    chatsChanged.setSingleShot(true);
+    chatsChanged.setInterval(400);
+    QObject::connect(&backend, &Backend::conversationsChanged, &chatsChanged, qOverload<>(&QTimer::start));
+    QObject::connect(&chatsChanged, &QTimer::timeout, &activity, &Activity::reloadChats);
     backend.setSpeechLanguage(translator.language());
     QObject::connect(&translator, &Translator::changed, &backend,
                      [&] { backend.setSpeechLanguage(translator.language()); });
 
     QQmlApplicationEngine engine;
+    engine.addImportPath("qrc:/");
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("kit", &kit);
+    engine.rootContext()->setContextProperty("agyUsage", &agyUsage);
     engine.rootContext()->setContextProperty("connections", &connections);
+    engine.rootContext()->setContextProperty("activity", &activity);
     // Shortcut labels: Qt maps Ctrl to Command on a Mac, so say so.
 #ifdef Q_OS_MACOS
     engine.rootContext()->setContextProperty("mod", QStringLiteral("⌘"));
@@ -92,6 +124,7 @@ int main(int argc, char *argv[]) {
     if (engine.rootObjects().isEmpty())
         return 1;
     backend.checkSignIn();
+    startScreenshots(engine);
 
     return app.exec();
 }

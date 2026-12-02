@@ -1,14 +1,15 @@
 import QtQuick
 import QtQuick.Layouts
 
-// A small heading inside a Jarvis view.
+// A small heading inside a Jarvis view: quiet, so the content leads.
 Text {
     Layout.fillWidth: true
-    Layout.topMargin: 10
+    Layout.topMargin: theme.sp(12)
+    Layout.bottomMargin: 2
+    leftPadding: 2
     color: theme.muted
-    font.pixelSize: 11
+    font.pixelSize: theme.textSm
     font.weight: Font.DemiBold
-    font.capitalization: Font.AllUppercase
-    font.letterSpacing: 0.6
+    font.letterSpacing: 0.1
     elide: Text.ElideRight
 }

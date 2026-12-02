@@ -7,11 +7,18 @@ import QtQuick.Layouts
 // composer. Each chat remembers its own; a new chat starts with the last pick.
 Rectangle {
     id: root
-    implicitWidth: pillRow.implicitWidth + 18
-    implicitHeight: 30
-    radius: Math.min(15, Math.max(theme.radius, 4))
-    color: hover.hovered || menu.opened ? theme.selection : "transparent"
-    border.color: theme.selection
+    implicitWidth: pillRow.implicitWidth + theme.sp(12)
+    implicitHeight: theme.controlHeightSm
+    radius: theme.radius
+    color: menu.opened ? theme.selection : hover.hovered ? theme.hover : "transparent"
+
+    // The picked model's entry, for its group and effort levels.
+    readonly property var current: {
+        for (const m of backend.models)
+            if (m.id === backend.model) return m
+        return null
+    }
+    readonly property bool hasEfforts: !current || current.efforts.length > 0
 
     function effortName(level) {
         return level === "" ? qsTr("Default")
@@ -25,13 +32,14 @@ Rectangle {
     RowLayout {
         id: pillRow
         anchors.centerIn: parent
-        spacing: 4
+        spacing: theme.sp(4)
         Text {
             text: backend.modelLabel
-            color: hover.hovered ? theme.strong : theme.muted
-            font.pixelSize: 12
+            color: hover.hovered || menu.opened ? theme.strong : theme.muted
+            font.pixelSize: theme.textSm
+            font.weight: Font.Medium
         }
-        IconGlyph { name: "down"; size: 12; color: theme.muted }
+        IconGlyph { name: "down"; size: 11; color: theme.subtle }
     }
 
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
@@ -44,83 +52,140 @@ Rectangle {
         id: menu
         y: -height - 6
         x: root.width - width
-        width: 270
-        padding: 8
+        width: 260
+        padding: theme.sp(4)
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         Material.roundedScale: theme.radius
         background: Rectangle {
-            color: theme.surface
-            radius: Math.max(theme.radius, 0)
-            border.color: theme.selection
+            color: theme.elevated
+            radius: theme.radiusLg
+            border.color: theme.borderStrong
+            Shadow { radius: parent.radius }
         }
+        enter: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 90 }
+                NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: 100; easing.type: Easing.OutCubic }
+            }
+        }
+        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 70 } }
 
         ColumnLayout {
             anchors.left: parent.left
             anchors.right: parent.right
             spacing: 2
 
-            Text {
-                Layout.leftMargin: 8
-                Layout.topMargin: 2
-                Layout.bottomMargin: 2
-                text: qsTr("Model")
-                color: theme.muted
-                font.pixelSize: 11
-                font.weight: Font.DemiBold
-            }
-            Repeater {
-                model: backend.models
-                Choice {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    label: modelData.id === "" ? qsTr("Default (Claude Code's setting)") : modelData.label
-                    note: modelData.engine === "agy" ? qsTr("via Antigravity") : ""
-                    chosen: backend.model === modelData.id
-                    onPicked: backend.model = modelData.id
+            // Claude's models, then the ones Antigravity (agy) lists, each under
+            // its group. Scrolls when the window is too short for all of them.
+            ScrollView {
+                id: modelScroll
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(modelList.implicitHeight, Math.max(160, root.Window.height - 300))
+                contentWidth: availableWidth
+                clip: true
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical: QuietScrollBar {
+                    parent: modelScroll
+                    x: modelScroll.width - width
+                    y: modelScroll.topPadding
+                    height: modelScroll.availableHeight
+                }
+                ColumnLayout {
+                    id: modelList
+                    width: modelScroll.availableWidth
+                    spacing: 2
+                    Repeater {
+                        model: backend.models
+                        ColumnLayout {
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                visible: index === 0 || backend.models[index - 1].group !== modelData.group
+                                Layout.leftMargin: theme.sp(6)
+                                Layout.topMargin: index === 0 ? 2 : 6
+                                Layout.bottomMargin: 2
+                                text: modelData.group === "Antigravity" ? qsTr("Antigravity") : qsTr("Claude")
+                                color: theme.subtle
+                                font.pixelSize: theme.textXs
+                                font.weight: Font.DemiBold
+                            }
+                            Choice {
+                                Layout.fillWidth: true
+                                label: modelData.id === "" ? qsTr("Default (Claude Code's setting)") : modelData.label
+                                note: modelData.engine === "agy" && modelData.efforts.length === 0 ? qsTr("no effort levels") : ""
+                                chosen: backend.model === modelData.id
+                                onPicked: backend.model = modelData.id
+                            }
+                        }
+                    }
                 }
             }
 
             Rectangle {
                 Layout.fillWidth: true
-                Layout.topMargin: 4
-                Layout.bottomMargin: 4
+                Layout.topMargin: theme.sp(4)
+                Layout.bottomMargin: theme.sp(4)
                 height: 1
-                color: theme.selection
+                color: theme.border
             }
             Text {
-                Layout.leftMargin: 8
+                Layout.leftMargin: theme.sp(6)
                 Layout.bottomMargin: 2
                 text: qsTr("Effort")
-                color: theme.muted
-                font.pixelSize: 11
+                color: theme.subtle
+                font.pixelSize: theme.textXs
                 font.weight: Font.DemiBold
             }
-            Flow {
+            Text {
+                visible: !root.hasEfforts
+                Layout.leftMargin: theme.sp(6)
+                Layout.rightMargin: theme.sp(6)
+                Layout.bottomMargin: theme.sp(4)
                 Layout.fillWidth: true
-                Layout.leftMargin: 4
-                Layout.rightMargin: 4
-                Layout.bottomMargin: 4
-                spacing: 4
+                text: qsTr("This model has no effort levels.")
+                color: theme.muted
+                font.pixelSize: theme.textSm
+                wrapMode: Text.Wrap
+            }
+            Flow {
+                visible: root.hasEfforts
+                Layout.fillWidth: true
+                Layout.leftMargin: theme.sp(4)
+                Layout.rightMargin: theme.sp(4)
+                Layout.bottomMargin: theme.sp(4)
+                spacing: theme.sp(4)
                 Repeater {
                     model: backend.efforts
                     Rectangle {
+                        id: chip
                         required property string modelData
                         readonly property bool chosen: backend.effort === modelData
-                        width: effortText.implicitWidth + 16
-                        height: 26
-                        radius: Math.min(13, Math.max(theme.radius, 4))
-                        color: chosen ? Qt.alpha(theme.accent, 0.18) : effortHover.hovered ? theme.selection : "transparent"
-                        border.color: chosen ? Qt.alpha(theme.accent, 0.6) : theme.selection
+                        // A Gemini family without this level runs at the nearest one instead.
+                        readonly property string runsAt: backend.effortFor(backend.model, modelData)
+                        readonly property bool exact: modelData === "" || runsAt === modelData
+                        opacity: exact ? 1 : 0.55
+                        width: effortText.implicitWidth + theme.sp(12)
+                        height: theme.controlHeightSm - 2
+                        radius: theme.radius
+                        color: chosen ? theme.surface3 : effortHover.hovered ? theme.hover : "transparent"
+                        border.color: chosen ? theme.borderStrong : theme.border
                         Text {
                             id: effortText
                             anchors.centerIn: parent
                             text: root.effortName(modelData)
-                            color: chosen ? theme.accent : theme.foreground
-                            font.pixelSize: 12
+                            color: chosen ? theme.strong : theme.foreground
+                            font.weight: chosen ? Font.Medium : Font.Normal
+                            font.pixelSize: theme.textSm
                         }
                         HoverHandler { id: effortHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: backend.effort = modelData }
+                        ToolTip.visible: effortHover.hovered && !chip.exact
+                        ToolTip.delay: 300
+                        ToolTip.text: qsTr("This model has no %1 level; it runs at %2.")
+                                          .arg(root.effortName(chip.modelData).toLowerCase(), root.effortName(chip.runsAt).toLowerCase())
                     }
                 }
             }
@@ -133,27 +198,27 @@ Rectangle {
         property string note
         property bool chosen: false
         signal picked()
-        implicitHeight: 30
-        radius: Math.min(6, Math.max(theme.radius, 0))
-        color: choiceHover.hovered ? theme.selection : "transparent"
+        implicitHeight: theme.rowHeight - 2
+        radius: theme.radiusSm + 1
+        color: chosen ? theme.selection : choiceHover.hovered ? theme.hover : "transparent"
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 8
-            anchors.rightMargin: 8
-            spacing: 6
+            anchors.leftMargin: theme.sp(6)
+            anchors.rightMargin: theme.sp(6)
+            spacing: theme.sp(4)
             Text {
                 Layout.fillWidth: true
                 text: choice.label
-                color: choice.chosen ? theme.accent : theme.foreground
-                font.pixelSize: 13
-                font.weight: choice.chosen ? Font.DemiBold : Font.Normal
+                color: choice.chosen ? theme.strong : theme.foreground
+                font.pixelSize: theme.textMd
+                font.weight: choice.chosen ? Font.Medium : Font.Normal
                 elide: Text.ElideRight
             }
             Text {
                 visible: choice.note.length > 0
                 text: choice.note
-                color: theme.muted
-                font.pixelSize: 11
+                color: theme.subtle
+                font.pixelSize: theme.textXs
             }
             IconGlyph { visible: choice.chosen; name: "check"; size: 14; color: theme.accent }
         }

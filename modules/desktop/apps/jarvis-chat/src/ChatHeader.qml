@@ -3,54 +3,39 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// The chat's title, the folder Jarvis works in, and the read-aloud toggle.
-Rectangle {
+// The chat's header (the shared ViewHeader): the chat list toggle, the
+// chat's title, the folder Jarvis works in, the terminal and read-aloud.
+ViewHeader {
     id: root
     signal settingsRequested()
     signal sidebarToggled()
+    property bool scrolledContent: false
 
-    implicitHeight: 56
-    color: theme.background
-
-    RowLayout {
-        anchors.fill: parent
-        anchors.leftMargin: 16
-        anchors.rightMargin: 12
-        spacing: 10
-
-        HeaderButton {
-            icon: "chat"
-            tip: qsTr("Show or hide chats (%1)").arg(mod + "B")
-            onClicked: root.sidebarToggled()
-        }
-
-        Text {
-            Layout.fillWidth: true
-            text: backend.currentTitle.length > 0 ? backend.currentTitle : qsTr("New chat")
-            color: theme.strong
-            font.pixelSize: 15
-            font.weight: Font.DemiBold
-            elide: Text.ElideRight
-        }
+    icon: "chat"
+    iconTip: qsTr("Show or hide chats (%1)").arg(mod + "B")
+    onIconClicked: root.sidebarToggled()
+    title: backend.currentTitle.length > 0 ? backend.currentTitle : qsTr("New chat")
+    scrolled: scrolledContent
 
         // The working folder, which opens Settings to change it.
         Rectangle {
-            Layout.preferredHeight: 30
-            Layout.preferredWidth: Math.min(folderRow.implicitWidth + 20, root.width * 0.4)
-            radius: Math.min(15, Math.max(theme.radius, 4))
-            color: folderHover.hovered ? theme.selection : Qt.alpha(theme.selection, 0.55)
+            Layout.preferredHeight: theme.controlHeightSm
+            Layout.preferredWidth: Math.min(folderRow.implicitWidth + theme.sp(16), root.width * 0.3)
+            radius: theme.radius
+            color: folderHover.hovered ? theme.hover : "transparent"
+            border.color: theme.border
             RowLayout {
                 id: folderRow
                 anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                spacing: 6
-                IconGlyph { name: "folder"; color: theme.muted; size: 14 }
+                anchors.leftMargin: theme.sp(8)
+                anchors.rightMargin: theme.sp(8)
+                spacing: theme.sp(4)
+                IconGlyph { name: "folder"; color: theme.subtle; size: 13 }
                 Text {
                     Layout.fillWidth: true
                     text: backend.displayFolder
-                    color: theme.foreground
-                    font.pixelSize: 12
+                    color: folderHover.hovered ? theme.strong : theme.muted
+                    font.pixelSize: theme.textSm
                     elide: Text.ElideMiddle
                 }
             }
@@ -77,14 +62,6 @@ Rectangle {
             tip: backend.readAloud ? qsTr("Reading replies aloud. Click to stop.") : qsTr("Read replies aloud")
             onClicked: backend.readAloud = !backend.readAloud
         }
-    }
-
-    Rectangle {
-        anchors.bottom: parent.bottom
-        width: parent.width
-        height: 1
-        color: theme.selection
-    }
 
     component HeaderButton: Rectangle {
         id: button
@@ -92,15 +69,15 @@ Rectangle {
         property string tip
         property bool active: false
         signal clicked()
-        Layout.preferredWidth: 32
-        Layout.preferredHeight: 32
-        radius: Math.min(6, theme.radius)
-        color: active ? Qt.alpha(theme.accent, 0.16) : hover.hovered ? theme.selection : "transparent"
+        Layout.preferredWidth: theme.controlHeight
+        Layout.preferredHeight: theme.controlHeight
+        radius: theme.radius
+        color: active ? theme.selection : hover.hovered ? theme.hover : "transparent"
         IconGlyph {
             anchors.centerIn: parent
             name: button.icon
-            size: 17
-            color: button.active ? theme.accent : theme.foreground
+            size: 15
+            color: button.active ? theme.accent : hover.hovered ? theme.strong : theme.muted
         }
         HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: button.clicked() }

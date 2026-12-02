@@ -6,6 +6,7 @@ import QtQuick.Layouts
 // their own terminals (jarvis-agent open); that's where they ask before a
 // step and where long work carries on. Jobs are the folders jarvis-jobs lists.
 KitPage {
+    icon: "bot"
     id: page
     title: qsTr("Agents and jobs")
     subtitle: qsTr("Each agent is a Claude Code session in its own terminal. Open one to talk to it, answer its questions or approve a step it's waiting on.")
@@ -19,22 +20,22 @@ KitPage {
     GridLayout {
         Layout.fillWidth: true
         columns: page.width > 760 ? 2 : 1
-        rowSpacing: 8
-        columnSpacing: 8
+        rowSpacing: theme.sp(6)
+        columnSpacing: theme.sp(6)
         Card {
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 10
+                spacing: theme.sp(8)
                 JarvisMark { size: 22 }
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 2
-                    Text { text: qsTr("Jarvis"); color: theme.strong; font.pixelSize: 13; font.weight: Font.DemiBold }
+                    Text { text: qsTr("Jarvis"); color: theme.strong; font.pixelSize: theme.textMd; font.weight: Font.DemiBold }
                     Text {
                         Layout.fillWidth: true
                         text: qsTr("The main session")
                         color: theme.muted
-                        font.pixelSize: 11
+                        font.pixelSize: theme.textXs
                         wrapMode: Text.Wrap
                     }
                 }
@@ -48,7 +49,7 @@ KitPage {
                 required property var modelData
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 10
+                    spacing: theme.sp(8)
                     IconGlyph { name: "bot"; size: 18; color: theme.muted }
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -57,7 +58,7 @@ KitPage {
                             Layout.fillWidth: true
                             text: agent.modelData.title
                             color: theme.strong
-                            font.pixelSize: 13
+                            font.pixelSize: theme.textMd
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
@@ -65,7 +66,7 @@ KitPage {
                             Layout.fillWidth: true
                             text: agent.modelData.seeded ? agent.modelData.repo : qsTr("%1 · no session yet").arg(agent.modelData.repo)
                             color: theme.muted
-                            font.pixelSize: 11
+                            font.pixelSize: theme.textXs
                             elide: Text.ElideMiddle
                         }
                     }
@@ -84,14 +85,14 @@ KitPage {
         Layout.fillWidth: true
         text: qsTr("Work Jarvis does in the background (“go and look into…”), newest first.")
         color: theme.muted
-        font.pixelSize: 12
+        font.pixelSize: theme.textSm
         wrapMode: Text.Wrap
     }
-    Text {
+    EmptyState {
         visible: kit.jobs.length === 0
-        text: qsTr("No jobs yet.")
-        color: theme.muted
-        font.pixelSize: 13
+        icon: "bot"
+        title: qsTr("No jobs yet.")
+        body: qsTr("Ask Jarvis to “go and look into…” something and it runs here.")
     }
     Repeater {
         model: kit.jobs
@@ -103,11 +104,11 @@ KitPage {
             onClicked: page.readRequested(modelData.task, kit.jobReport(modelData.id))
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 10
+                spacing: theme.sp(8)
                 IconGlyph {
                     Layout.alignment: Qt.AlignTop
                     name: job.running ? "clock" : job.modelData.status === "done" ? "check" : "alert"
-                    color: job.running ? theme.accent : job.modelData.status === "done" ? theme.muted : theme.danger
+                    color: job.running ? theme.accent : job.modelData.status === "done" ? theme.good : theme.danger
                     size: 16
                 }
                 ColumnLayout {
@@ -117,7 +118,7 @@ KitPage {
                         Layout.fillWidth: true
                         text: job.modelData.task
                         color: theme.strong
-                        font.pixelSize: 13
+                        font.pixelSize: theme.textMd
                         wrapMode: Text.Wrap
                         maximumLineCount: 3
                         elide: Text.ElideRight
@@ -127,7 +128,7 @@ KitPage {
                         visible: job.modelData.spoken.length > 0
                         text: job.modelData.spoken
                         color: theme.foreground
-                        font.pixelSize: 12
+                        font.pixelSize: theme.textSm
                         wrapMode: Text.Wrap
                     }
                     Text {
@@ -136,7 +137,7 @@ KitPage {
                               .arg(new Date(job.modelData.finished || job.modelData.started).toLocaleString(Qt.locale(translator.language), "ddd d MMM, HH:mm"))
                               + (job.modelData.hasReport ? "  ·  " + qsTr("Click to read the report") : "")
                         color: theme.muted
-                        font.pixelSize: 11
+                        font.pixelSize: theme.textXs
                     }
                 }
             }

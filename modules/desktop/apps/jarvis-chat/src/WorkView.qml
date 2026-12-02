@@ -5,6 +5,7 @@ import QtQuick.Layouts
 // The bar panel's Work view: Jarvis's open PRs to review, and backlog items
 // an agent can start on with one click (jarvis-backlog).
 KitPage {
+    icon: "git"
     id: page
     title: qsTr("Work")
     subtitle: qsTr("Pull requests Jarvis's agents opened for you to review, and backlog items an agent can start on. Starting one runs in the background and ends in a pull request.")
@@ -14,11 +15,12 @@ KitPage {
     Component.onCompleted: kit.loadWork()
 
     SectionTitle { text: qsTr("To review (%1)").arg(kit.prs.length) }
-    Text {
+    EmptyState {
         visible: kit.prs.length === 0
-        text: kit.workLoading ? qsTr("Loading…") : qsTr("Nothing waiting.")
-        color: theme.muted
-        font.pixelSize: 13
+        loading: kit.workLoading
+        icon: "check"
+        title: qsTr("Nothing waiting.")
+        body: qsTr("Pull requests from agents land here for your review.")
     }
     Repeater {
         model: kit.prs
@@ -29,11 +31,11 @@ KitPage {
             onClicked: backend.openUrl(modelData.url)
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 10
+                spacing: theme.sp(8)
                 IconGlyph {
                     Layout.alignment: Qt.AlignTop
                     name: pr.modelData.checks === "failing" ? "alert" : pr.modelData.checks === "passing" ? "check" : "clock"
-                    color: pr.modelData.checks === "failing" ? theme.danger : pr.modelData.checks === "passing" ? theme.accent : theme.muted
+                    color: pr.modelData.checks === "failing" ? theme.danger : pr.modelData.checks === "passing" ? theme.good : theme.subtle
                     size: 16
                 }
                 ColumnLayout {
@@ -43,14 +45,14 @@ KitPage {
                         Layout.fillWidth: true
                         text: (pr.modelData.agent || pr.modelData.repo) + " #" + pr.modelData.number + "  " + pr.modelData.title
                         color: theme.strong
-                        font.pixelSize: 13
+                        font.pixelSize: theme.textMd
                         wrapMode: Text.Wrap
                     }
                     Text {
                         Layout.fillWidth: true
                         text: qsTr("Checks: %1 · opened %2 · %3").arg(pr.modelData.checks).arg(pr.modelData.created).arg(pr.modelData.branch)
                         color: theme.muted
-                        font.pixelSize: 11
+                        font.pixelSize: theme.textXs
                         elide: Text.ElideRight
                     }
                 }
@@ -60,11 +62,13 @@ KitPage {
     }
 
     SectionTitle { text: qsTr("Backlog: start with one click") }
-    Text {
+    EmptyState {
         visible: kit.backlog.length === 0
-        text: kit.workLoading ? qsTr("Loading…") : qsTr("Nothing an agent can start on right now.")
-        color: theme.muted
-        font.pixelSize: 13
+        loading: kit.workLoading
+        skeletonRows: 3
+        icon: "git"
+        title: qsTr("Nothing an agent can start on right now.")
+        body: qsTr("Items marked for Jarvis in BACKLOG.md show up here.")
     }
     Repeater {
         model: kit.backlog
@@ -74,7 +78,7 @@ KitPage {
             readonly property bool started: kit.started.indexOf(modelData.id) >= 0
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 10
+                spacing: theme.sp(8)
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 3
@@ -82,19 +86,19 @@ KitPage {
                         Layout.fillWidth: true
                         text: item.modelData.title
                         color: theme.strong
-                        font.pixelSize: 13
+                        font.pixelSize: theme.textMd
                         wrapMode: Text.Wrap
                     }
                     Text {
                         Layout.fillWidth: true
                         text: item.modelData.section + " · " + item.modelData.owner
                         color: theme.muted
-                        font.pixelSize: 11
+                        font.pixelSize: theme.textXs
                         elide: Text.ElideRight
                     }
                 }
                 ActionButton {
-                    primary: !item.started
+                    primary: false
                     small: true
                     enabled: !item.started
                     icon: item.started ? "check" : "play"

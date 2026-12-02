@@ -5,6 +5,7 @@ import QtQuick.Layouts
 // The bar panel's switches. Each one runs jarvis-ctl, exactly as the panel
 // does, so the two always agree.
 KitPage {
+    icon: "toggle"
     id: page
     title: qsTr("Controls")
     canRefresh: true
@@ -50,33 +51,25 @@ KitPage {
     }
     RowLayout {
         Layout.fillWidth: true
-        spacing: 12
+        spacing: theme.sp(8)
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 3
-            Text { text: qsTr("Animation"); color: theme.strong; font.pixelSize: 14; font.weight: Font.Medium }
+            Text { text: qsTr("Animation"); color: theme.strong; font.pixelSize: theme.textBase; font.weight: Font.Medium }
             Text {
                 Layout.fillWidth: true
                 text: page.s.motion === "off" ? qsTr("Never animates (lowest power)")
                     : page.s.motion === "on" ? qsTr("Always animated (uses about 10 W more)")
                     : qsTr("Still while idle, moves when Jarvis is active")
                 color: theme.muted
-                font.pixelSize: 12
+                font.pixelSize: theme.textSm
                 wrapMode: Text.Wrap
             }
         }
-        Row {
-            spacing: 6
-            Repeater {
-                model: [{ value: "auto", label: qsTr("Auto") }, { value: "off", label: qsTr("Still") }, { value: "on", label: qsTr("Always") }]
-                delegate: ActionButton {
-                    required property var modelData
-                    small: true
-                    primary: (page.s.motion || "auto") === modelData.value
-                    text: modelData.label
-                    onClicked: kit.setMotion(modelData.value)
-                }
-            }
+        Segmented {
+            options: [{ value: "auto", label: qsTr("Auto") }, { value: "off", label: qsTr("Still") }, { value: "on", label: qsTr("Always") }]
+            current: page.s.motion || "auto"
+            onPicked: (value) => kit.setMotion(value)
         }
     }
 

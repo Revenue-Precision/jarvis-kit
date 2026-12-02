@@ -8,6 +8,7 @@
 #include <QTimer>
 #include <QVariantList>
 
+#include "agymodels.h"
 #include "conversationstore.h"
 #include "entrymodel.h"
 #include "streamparser.h"
@@ -23,6 +24,7 @@ struct BackendPaths {
     QString say;            // the kit's ~/.local/bin/say, or macOS's own; empty when there is none
     QString superwhisper;   // empty when Superwhisper's CLI isn't installed (always on macOS)
     QString agy;            // the Antigravity CLI, for Gemini; empty when it isn't installed
+    QString agyModelsCache; // the last `agy models` output, so the list is there at once
     QString defaultFolder;  // the working folder until one is picked
     QString kitConfig;      // ~/.config/jarvis/kit.env, there when the Jarvis kit is installed
 
@@ -70,8 +72,9 @@ class Backend : public QObject {
     Q_PROPERTY(QString displayDataDirectory READ displayDataDirectory CONSTANT)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QStringList attachments READ attachments NOTIFY attachmentsChanged)
-    // The model switcher: [{id, label, engine}], "" being the CLI's own default.
-    Q_PROPERTY(QVariantList models READ models CONSTANT)
+    // The model switcher: [{id, label, engine, group, efforts}], "" being Claude
+    // Code's own default. Gemini's come from `agy models` and can change.
+    Q_PROPERTY(QVariantList models READ models NOTIFY modelsChanged)
     Q_PROPERTY(QStringList efforts READ efforts CONSTANT)
     // This chat's choice (a new chat starts with the last one picked).
     Q_PROPERTY(QString model READ model WRITE setModel NOTIFY modelChanged)
@@ -111,7 +114,12 @@ public:
     bool busy() const { return m_process != nullptr; }
     QStringList attachments() const { return m_attachments; }
     const Conversation &current() const { return m_current; }
-    QVariantList models() const { return modelChoices(!m_paths.agy.isEmpty()); }
+    QVariantList models() const { return modelChoices(m_paths.agy.isEmpty() ? QList<AgyFamily>() : m_agyFamilies); }
+    // The effort a model really runs at: for Gemini, the nearest level its
+    // family has ("" when it has none); for Claude, the effort as picked.
+    Q_INVOKABLE QString effortFor(const QString &model, const QString &effort) const;
+    // Runs `agy models` in the background and updates the list (and the cache).
+    Q_INVOKABLE void refreshAgyModels();
     QStringList efforts() const { return {"", "low", "medium", "high", "xhigh", "max"}; }
     QString model() const { return m_model; }
     void setModel(const QString &model);
@@ -123,6 +131,8 @@ public:
     Q_INVOKABLE void openConversation(const QString &id);
     Q_INVOKABLE void deleteConversation(const QString &id);
     Q_INVOKABLE bool send(const QString &text);
+    // Ask the last message again (with its files, where they still exist).
+    Q_INVOKABLE bool retry();
     Q_INVOKABLE void stop();
     Q_INVOKABLE void pickFolder();
     Q_INVOKABLE void setWorkingFolder(const QString &folder);
@@ -163,12 +173,13 @@ public:
     static QString speakable(const QString &markdown);
     static QStringList claudeArguments(const QString &sessionId, const QString &model = {},
                                        const QString &effort = {});
-    // Claude's models, plus Gemini 4 Neon through the Antigravity CLI when it's there.
-    static QVariantList modelChoices(bool withGemini);
+    // Claude's models, then the Gemini families agy offers (the "Antigravity" group).
+    static QVariantList modelChoices(const QList<AgyFamily> &gemini);
     static bool isAgyModel(const QString &model) { return model.startsWith("gemini"); }
-    // `agy -p` for a Gemini chat. Gemini's effort is part of the model name
-    // (gemini-4-neon-high); max maps to xhigh, its top level.
-    static QStringList agyArguments(const QString &conversationId, const QString &effort, const QString &prompt);
+    // `agy -p` for a Gemini chat, with the full model id (effort is part of it,
+    // see AgyModels::modelFor).
+    static QStringList agyArguments(const QString &conversationId, const QString &agyModel, const QString &prompt);
+    const QList<AgyFamily> &agyFamilies() const { return m_agyFamilies; }
     static QProcessEnvironment claudeEnvironment(const QProcessEnvironment &base);
     // The prompt Claude gets: the message plus the paths of attached files.
     static QString promptFor(const QString &text, const QStringList &attachments);
@@ -201,6 +212,7 @@ signals:
     void busyChanged();
     void attachmentsChanged();
     void modelChanged();
+    void modelsChanged();
     void dictatingChanged();
     void setupChanged();
     // A reply finished (or failed); used by tests and to read aloud.
@@ -218,6 +230,8 @@ private:
     void pollDictation();
     // Takes the chat's own model, or the last one picked for a new or older chat.
     void adoptModel();
+    void loadAgyModels();
+    const AgyFamily *agyFamily(const QString &model) const;
     bool usesAgy() const { return isAgyModel(m_model) && !m_paths.agy.isEmpty(); }
 
     BackendPaths m_paths;
@@ -233,6 +247,9 @@ private:
     QString m_lastModel;    // the last choice, for new chats
     QString m_lastEffort;
     bool m_runAgy = false;  // the running message went to agy
+    QList<AgyFamily> m_agyFamilies;
+    QPointer<QProcess> m_agyModelsProcess;
+    QTimer m_agyModelsRefresh;
     QStringList m_attachments;
 
     QPointer<QProcess> m_process;

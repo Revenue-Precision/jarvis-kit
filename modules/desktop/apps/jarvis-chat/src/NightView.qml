@@ -6,6 +6,7 @@ import QtQuick.Layouts
 // (jarvis-night, from jtask's list for Claude). Results land in the morning
 // brief and in the night report.
 KitPage {
+    icon: "moon"
     id: page
     title: qsTr("Night list")
     subtitle: qsTr("Jarvis works through this list overnight, one task at a time, quietly. Results land in the morning brief.")
@@ -17,8 +18,8 @@ KitPage {
 
     RowLayout {
         Layout.fillWidth: true
-        spacing: 8
-        TextField {
+        spacing: theme.sp(6)
+        Field {
             id: field
             Layout.fillWidth: true
             placeholderText: qsTr("Add a task, e.g. tidy up the README in jarvis-kit")
@@ -36,11 +37,11 @@ KitPage {
     }
 
     SectionTitle { text: qsTr("Tonight (%1)").arg(kit.night.length) }
-    Text {
+    EmptyState {
         visible: kit.night.length === 0
-        text: qsTr("Nothing on the list.")
-        color: theme.muted
-        font.pixelSize: 13
+        icon: "moon"
+        title: qsTr("Nothing on the list.")
+        body: qsTr("Add something above and Jarvis works on it overnight.")
     }
     Repeater {
         model: kit.night
@@ -49,13 +50,13 @@ KitPage {
             required property var modelData
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 10
+                spacing: theme.sp(8)
                 IconGlyph { name: "moon"; size: 15; color: theme.muted }
                 Text {
                     Layout.fillWidth: true
                     text: task.modelData.text
                     color: theme.strong
-                    font.pixelSize: 13
+                    font.pixelSize: theme.textMd
                     wrapMode: Text.Wrap
                 }
             }
@@ -63,7 +64,7 @@ KitPage {
     }
 
     ActionButton {
-        Layout.topMargin: 8
+        Layout.topMargin: theme.sp(6)
         visible: kit.nightReport.length > 0
         primary: false
         icon: "file"

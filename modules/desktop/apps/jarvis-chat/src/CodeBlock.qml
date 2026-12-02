@@ -10,9 +10,9 @@ Rectangle {
     property bool copied: false
 
     implicitHeight: column.implicitHeight
-    radius: Math.min(6, theme.radius)
+    radius: theme.radius
     color: theme.sidebar
-    border.color: theme.selection
+    border.color: theme.border
 
     ColumnLayout {
         id: column
@@ -22,29 +22,29 @@ Rectangle {
 
         RowLayout {
             Layout.fillWidth: true
-            Layout.leftMargin: 12
-            Layout.rightMargin: 6
-            Layout.preferredHeight: 32
+            Layout.leftMargin: theme.sp(8)
+            Layout.rightMargin: theme.sp(4)
+            Layout.preferredHeight: theme.controlHeight
             Text {
                 Layout.fillWidth: true
                 text: root.language.length > 0 ? root.language : qsTr("code")
                 color: theme.muted
-                font.pixelSize: 11
+                font.pixelSize: theme.textXs
             }
             Rectangle {
-                Layout.preferredHeight: 24
-                Layout.preferredWidth: copyRow.implicitWidth + 14
-                radius: Math.min(4, theme.radius)
-                color: copyHover.hovered ? theme.selection : "transparent"
+                Layout.preferredHeight: theme.controlHeightSm - 2
+                Layout.preferredWidth: copyRow.implicitWidth + theme.sp(12)
+                radius: theme.radiusSm
+                color: copyHover.hovered ? theme.hover : "transparent"
                 RowLayout {
                     id: copyRow
                     anchors.centerIn: parent
-                    spacing: 5
-                    IconGlyph { name: root.copied ? "check" : "copy"; size: 13; color: root.copied ? theme.accent : theme.muted }
+                    spacing: theme.sp(4)
+                    IconGlyph { name: root.copied ? "check" : "copy"; size: 13; color: root.copied ? theme.good : theme.muted }
                     Text {
                         text: root.copied ? qsTr("Copied") : qsTr("Copy")
-                        color: root.copied ? theme.accent : theme.muted
-                        font.pixelSize: 11
+                        color: root.copied ? theme.good : theme.muted
+                        font.pixelSize: theme.textXs
                     }
                 }
                 HoverHandler { id: copyHover; cursorShape: Qt.PointingHandCursor }
@@ -56,20 +56,23 @@ Rectangle {
                     }
                 }
                 Timer { id: copiedTimer; interval: 1600; onTriggered: root.copied = false }
+                ToolTip.visible: copyHover.hovered && !root.copied
+                ToolTip.delay: 500
+                ToolTip.text: qsTr("Copy this code")
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.selection }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.border }
         TextEdit {
             Layout.fillWidth: true
-            Layout.margins: 12
+            Layout.margins: theme.sp(8)
             text: root.code
             readOnly: true
             selectByMouse: true
             wrapMode: TextEdit.WrapAnywhere
-            color: theme.strong
-            selectionColor: Qt.alpha(theme.accent, 0.4)
+            color: theme.foreground
+            selectionColor: Qt.alpha(theme.accent, 0.35)
             font.family: monoFont
-            font.pixelSize: 13
+            font.pixelSize: theme.textMd
         }
     }
 }

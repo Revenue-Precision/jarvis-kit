@@ -7,6 +7,7 @@ import QtQuick.Layouts
 // connections, voice, privacy and shortcuts. From the kit's START-HERE and
 // FIRST-10-MINUTES guides.
 KitPage {
+    icon: "help"
     id: page
     title: qsTr("Guide")
     subtitle: qsTr("Jarvis is Claude set up as your assistant. It reads your calendar and email, keeps an eye on your agents and pull requests, works with the files in your working folder and does things on this computer. Type to it like you'd message a smart colleague; plain sentences are fine.")
@@ -18,7 +19,7 @@ KitPage {
     component Para: Text {
         Layout.fillWidth: true
         color: theme.foreground
-        font.pixelSize: 13
+        font.pixelSize: theme.textMd
         lineHeight: 1.25
         wrapMode: Text.Wrap
         textFormat: Text.StyledText
@@ -41,8 +42,8 @@ KitPage {
         delegate: RowLayout {
             required property var modelData
             Layout.fillWidth: true
-            spacing: 10
-            IconGlyph { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: modelData.icon; size: 16; color: theme.accent }
+            spacing: theme.sp(8)
+            IconGlyph { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: modelData.icon; size: 16; color: theme.muted }
             Para { text: "<b>" + modelData.name + "</b> · " + modelData.says }
         }
     }
@@ -51,7 +52,7 @@ KitPage {
     SectionTitle { text: qsTr("Things to ask") }
     Para {
         color: theme.muted
-        font.pixelSize: 12
+        font.pixelSize: theme.textSm
         text: qsTr("Click one to put it in the message box, change the bits in brackets, and send.")
     }
     Repeater {
@@ -74,22 +75,22 @@ KitPage {
             id: group
             required property var modelData
             Layout.fillWidth: true
-            spacing: 6
+            spacing: theme.sp(4)
             Text {
                 text: group.modelData.title
                 color: theme.strong
-                font.pixelSize: 13
+                font.pixelSize: theme.textMd
                 font.weight: Font.DemiBold
             }
             Para {
                 visible: !!group.modelData.note
                 color: theme.muted
-                font.pixelSize: 12
+                font.pixelSize: theme.textSm
                 text: group.modelData.note || ""
             }
             Flow {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: theme.sp(4)
                 Repeater {
                     model: group.modelData.say
                     delegate: ActionButton {
@@ -164,9 +165,9 @@ KitPage {
     }
 
     Para {
-        Layout.topMargin: 8
+        Layout.topMargin: theme.sp(6)
         color: theme.muted
-        font.pixelSize: 12
+        font.pixelSize: theme.textSm
         text: qsTr("Something off? Ask Jarvis “what's wrong with my setup?”, or run jarvis doctor in a terminal.")
     }
 }
