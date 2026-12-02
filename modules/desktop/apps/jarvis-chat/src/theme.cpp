@@ -394,9 +394,10 @@ void Theme::setCompact(bool compact) {
     emit compactChanged();
 }
 
-bool Theme::closeTopPopup(QQuickItem *overlay) const {
+// The topmost open pop-up in a window's overlay (Esc's target), or null.
+static QObject *topPopup(QQuickItem *overlay) {
     if (!overlay)
-        return false;
+        return nullptr;
     // The overlay holds each open pop-up's item (its QObject parent is the
     // Popup); the one drawn on top has the highest z, then comes last.
     QObject *top = nullptr;
@@ -414,12 +415,20 @@ bool Theme::closeTopPopup(QQuickItem *overlay) const {
             topZ = child->z();
         }
     }
-    if (!top)
-        return false;
+    return top;
+}
+
+bool Theme::closeTopPopup(QQuickItem *overlay) const {
+    QObject *top = topPopup(overlay);
     // Popup.CloseOnEscape is 0x10.
-    if (top->property("closePolicy").toInt() & 0x10)
+    if (top && (top->property("closePolicy").toInt() & 0x10))
         return QMetaObject::invokeMethod(top, "close");
-    return top->property("modal").toBool();
+    return false;
+}
+
+bool Theme::modalPopupOpen(QQuickItem *overlay) const {
+    QObject *top = topPopup(overlay);
+    return top && top->property("modal").toBool();
 }
 
 void Theme::apply(const QHash<QString, QString> &colors, const QHash<QString, QString> &tokens) {

@@ -21,6 +21,7 @@ Item {
     activeFocusOnTab: enabled
     opacity: enabled ? 1 : 0.4
     Accessible.role: Accessible.CheckBox
+    Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
     Accessible.name: accessibleName.length > 0 ? accessibleName
                    : parent && parent.parent && typeof parent.parent.title === "string" ? parent.parent.title : ""
     Accessible.checkable: true

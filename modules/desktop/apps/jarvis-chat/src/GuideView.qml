@@ -45,7 +45,8 @@ KitPage {
         Layout.fillWidth: true
         Layout.maximumWidth: 600
         Repeater {
-            model: prompts.say
+            // (Linux: no rows, so they stay out of the accessibility tree)
+            model: isMac ? prompts.say : []
             delegate: Item {
                 id: promptRow
                 required property var modelData

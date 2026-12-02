@@ -65,6 +65,7 @@ Popup {
         id: column
         focus: true
         Accessible.role: Accessible.PopupMenu
+        Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
         Keys.onUpPressed: root.move(-1)
         Keys.onDownPressed: root.move(1)
         Keys.onReturnPressed: root.activate(root.highlighted)
@@ -80,6 +81,7 @@ Popup {
                 implicitWidth: modelData.separator ? 0 : rowContent.implicitWidth + 40
                 height: modelData.separator ? 11 : 22
                 Accessible.role: modelData.separator ? Accessible.Separator : Accessible.MenuItem
+                Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
                 Accessible.name: modelData.separator ? "" : (modelData.text || "")
                 Accessible.description: modelData.shortcut || ""
                 Accessible.checkable: modelData.checked !== undefined

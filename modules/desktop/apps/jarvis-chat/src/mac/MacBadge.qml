@@ -12,6 +12,7 @@ Rectangle {
 
     visible: count > 0 || (text.length > 0 && text !== "0")
     Accessible.role: Accessible.StaticText
+    Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
     Accessible.name: text
     implicitHeight: Mac.size.badge
     implicitWidth: Math.max(Mac.size.badge, label.implicitWidth + 10)

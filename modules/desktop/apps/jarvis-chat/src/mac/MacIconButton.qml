@@ -22,6 +22,7 @@ Item {
     opacity: enabled ? 1 : 0.4
     // an icon-only button: its tooltip is its name
     Accessible.role: Accessible.Button
+    Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
     Accessible.name: toolTip
     Accessible.checkable: active
     Accessible.checked: active

@@ -10,6 +10,7 @@ Rectangle {
     property string text
     property bool small: false
     Accessible.role: Accessible.StaticText
+    Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
     Accessible.name: text
     implicitHeight: small ? 18 : Mac.size.keycap
     implicitWidth: Math.max(implicitHeight, label.implicitWidth + 10)

@@ -27,6 +27,7 @@ Item {
     implicitHeight: Mac.size.sidebarRow
     implicitWidth: 200
     Accessible.role: Accessible.Button
+    Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
     Accessible.name: text
     Accessible.description: badge > 0 ? qsTr("%1 need you").arg(badge) : count > 0 ? String(count) : shortcut
     Accessible.selected: selected
