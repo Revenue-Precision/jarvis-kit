@@ -1,0 +1,24 @@
+singleton Mac 1.0 MacTokens.qml
+MacText 1.0 MacText.qml
+MacButton 1.0 MacButton.qml
+MacIconButton 1.0 MacIconButton.qml
+MacToolbarButton 1.0 MacToolbarButton.qml
+MacToolbarDivider 1.0 MacToolbarDivider.qml
+MacTextField 1.0 MacTextField.qml
+MacSearchField 1.0 MacSearchField.qml
+MacSwitch 1.0 MacSwitch.qml
+MacPopUpButton 1.0 MacPopUpButton.qml
+MacMenu 1.0 MacMenu.qml
+MacSegmentedControl 1.0 MacSegmentedControl.qml
+MacBadge 1.0 MacBadge.qml
+MacTag 1.0 MacTag.qml
+MacStatusDot 1.0 MacStatusDot.qml
+MacSpinner 1.0 MacSpinner.qml
+MacKeycap 1.0 MacKeycap.qml
+MacSidebarRow 1.0 MacSidebarRow.qml
+MacSheet 1.0 MacSheet.qml
+MacToolTip 1.0 MacToolTip.qml
+MacShadow 1.0 MacShadow.qml
+MacEmptyState 1.0 MacEmptyState.qml
+MacCard 1.0 MacCard.qml
+MacSeparator 1.0 MacSeparator.qml

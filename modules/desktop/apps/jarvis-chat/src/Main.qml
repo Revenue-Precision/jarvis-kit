@@ -2,16 +2,22 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "mac"
 
 ApplicationWindow {
     id: win
-    width: 1100
+    width: isMac ? 1120 : 1100
     height: 760
-    minimumWidth: 640
-    minimumHeight: 460
+    minimumWidth: isMac ? 720 : 640
+    minimumHeight: isMac ? 480 : 460
     visible: true
-    title: backend.currentTitle.length > 0 ? qsTr("%1 — Jarvis").arg(backend.currentTitle) : qsTr("Jarvis")
+    // On a Mac the window title is the view's or the chat's own, with no "— Jarvis".
+    title: isMac ? macTitle
+                 : backend.currentTitle.length > 0 ? qsTr("%1 — Jarvis").arg(backend.currentTitle) : qsTr("Jarvis")
     color: theme.background
+    // Mac: the content runs under the title bar (Qt 6.9's flags; theme_mac.mm
+    // adds the 52 pt band). Older Qt ignores the names it doesn't have.
+    flags: isMac && macUnifiedTitleBar ? (Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint) : Qt.Window
 
     Material.theme: theme.dark ? Material.Dark : Material.Light
     Material.accent: theme.accent
@@ -50,6 +56,49 @@ ApplicationWindow {
         focusComposer()
     }
 
+    // ---- The Mac shell (SPEC 4.1); Linux keeps the rail and the chat list ----
+    // The views a Mac view may set on its root item, read by the toolbar:
+    //   property string macTitle        the toolbar's (and window's) title
+    //   property Component macToolbar   its toolbar items (trailing), e.g. a Row of MacToolbarButton
+    //   property color macBackground    theme.canvas for dashboards (Today, Agents, Usage)
+    //   property bool macScrolled       true once the content scrolls under the toolbar (hairline)
+    //   signal refreshRequested()       ⌘R (KitPage already has it)
+    property bool macSidebarOpen: true
+    readonly property var macViewItem: view !== "chat" && viewLoader.item ? viewLoader.item : null
+    readonly property var viewNames: ({
+        "today": qsTr("Today"), "work": qsTr("Work"), "agents": qsTr("Agents"), "night": qsTr("Night"),
+        "usage": qsTr("Usage"), "commands": qsTr("Commands"), "controls": qsTr("Controls"),
+        "connections": qsTr("Connections"), "guide": qsTr("Jarvis Guide")
+    })
+    readonly property string macTitle: view === "chat"
+        ? (backend.currentTitle.length > 0 ? backend.currentTitle : qsTr("New Chat"))
+        : (macViewItem && macViewItem.macTitle ? macViewItem.macTitle : (viewNames[view] || qsTr("Jarvis")))
+    // The shell API the palette and the Settings window call (CommandPalette.qml, SettingsWindow.qml).
+    function openChat(id) {
+        if (backend.busy) return
+        backend.openConversation(id)
+        showView("chat")
+    }
+    function openPalette() { if (paletteLoader.item) paletteLoader.item.open() }
+    function openSettings(tab) {
+        if (isMac) {
+            settingsWindowLoader.active = true
+            settingsWindowLoader.item.open(tab || "general")
+        } else {
+            settings.open()
+        }
+    }
+    function showShortcuts() { helpVisible = true }
+    function toggleMacSidebar() { macSidebarOpen = !macSidebarOpen }
+    // For the renderer's pictures (scratch only): open and close the overlays.
+    function renderConfirmDelete() { if (isMac) macSidebarLoader.item.askDeleteFirst() }
+    function renderCloseOverlays() {
+        if (paletteLoader.item) paletteLoader.item.close()
+        if (settingsWindowLoader.item) settingsWindowLoader.item.close()
+        if (isMac && macSidebarLoader.item) macSidebarLoader.item.closeOverlays()
+        helpVisible = false
+    }
+
     // Plain Q would quit while typing a message, so quitting is Ctrl+Q here.
     Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
     // "?" only reaches this when the message box doesn't have focus (it types
@@ -66,25 +115,52 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: !backend.busy; onActivated: win.startNewChat() }
     Shortcut {
         sequence: "Ctrl+K"; context: Qt.ApplicationShortcut
-        onActivated: { win.sidebarOpen = true; win.sidebarPeek = true; sidebar.focusSearch() }
+        onActivated: {
+            if (isMac) { win.openPalette(); return }
+            win.sidebarOpen = true; win.sidebarPeek = true; sidebar.focusSearch()
+        }
     }
-    Shortcut { sequence: "Ctrl+,"; context: Qt.ApplicationShortcut; onActivated: settings.open() }
+    Shortcut { sequence: "Ctrl+,"; context: Qt.ApplicationShortcut; onActivated: win.openSettings() }
+    // Mac: ⌘F finds a chat in the sidebar, ⌘1–⌘5 go to the views, ⌃⌘S shows or
+    // hides the sidebar, ⌘R refreshes the view.
+    Shortcut {
+        sequence: "Ctrl+F"; context: Qt.ApplicationShortcut; enabled: isMac
+        onActivated: { win.macSidebarOpen = true; macSidebarLoader.item.showFilter() }
+    }
+    Repeater {
+        model: isMac ? [["Ctrl+1", "today", kit.available], ["Ctrl+2", "work", kit.hasWork], ["Ctrl+3", "agents", kit.available],
+                        ["Ctrl+4", "night", kit.hasNight], ["Ctrl+5", "usage", kit.available]] : []
+        Item {
+            required property var modelData
+            Shortcut {
+                sequence: modelData[0]; context: Qt.ApplicationShortcut; enabled: modelData[2]
+                onActivated: win.showView(modelData[1])
+            }
+        }
+    }
+    Shortcut { sequence: "Meta+Ctrl+S"; context: Qt.ApplicationShortcut; enabled: isMac; onActivated: win.toggleMacSidebar() }
+    Shortcut {
+        sequence: "Ctrl+R"; context: Qt.ApplicationShortcut; enabled: isMac && win.macViewItem !== null
+        onActivated: if (win.macViewItem.refreshRequested) win.macViewItem.refreshRequested()
+    }
     Shortcut { sequence: "Ctrl+O"; context: Qt.ApplicationShortcut; onActivated: backend.pickAttachments() }
     Shortcut {
         sequence: "Ctrl+D"; context: Qt.ApplicationShortcut; enabled: backend.canDictate
         onActivated: composer.dictate()
     }
-    Shortcut { sequence: "Ctrl+B"; context: Qt.ApplicationShortcut; onActivated: win.toggleSidebar() }
+    Shortcut { sequence: "Ctrl+B"; context: Qt.ApplicationShortcut; onActivated: isMac ? win.toggleMacSidebar() : win.toggleSidebar() }
     Shortcut {
         sequence: "Esc"; context: Qt.ApplicationShortcut
         onActivated: {
             if (win.helpVisible) win.helpVisible = false
+            else if (paletteLoader.item && paletteLoader.item.opened) paletteLoader.item.close()
             else if (reader.opened) reader.close()
             else if (settings.opened) settings.close()
             else if (win.view === "agents" && viewLoader.item && viewLoader.item.closeTop && viewLoader.item.closeTop()) {}
             else if (win.view !== "chat") win.showView("chat")
             else if (backend.busy) backend.stop()
-            else if (sidebar.searching || win.sidebarPeek) { sidebar.clearSearch(); win.sidebarPeek = false; win.focusComposer() }
+            else if (isMac && macSidebarLoader.item && macSidebarLoader.item.filtering) { macSidebarLoader.item.hideFilter(); win.focusComposer() }
+            else if (!isMac && (sidebar.searching || win.sidebarPeek)) { sidebar.clearSearch(); win.sidebarPeek = false; win.focusComposer() }
             else win.focusComposer()
         }
     }
@@ -126,7 +202,26 @@ ApplicationWindow {
             anchors.fill: parent
             spacing: 0
 
+            // Mac: the one sidebar (MacSidebar.qml), collapsible.
+            Loader {
+                id: macSidebarLoader
+                active: isMac
+                visible: isMac && win.macSidebarOpen
+                Layout.fillHeight: true
+                Layout.preferredWidth: isMac ? Mac.size.sidebar : 0
+                sourceComponent: MacSidebar {
+                    current: win.view
+                    topInset: macUnifiedTitleBar ? Mac.size.toolbar : 12
+                    windowActive: win.active
+                    onViewChosen: (view) => win.showView(view)
+                    onChatChosen: (id) => win.openChat(id)
+                    onNewChatRequested: win.startNewChat()
+                    onSettingsRequested: win.openSettings()
+                }
+            }
+
             KitRail {
+                visible: !isMac
                 Layout.fillHeight: true
                 Layout.preferredWidth: implicitWidth
                 current: win.view
@@ -134,6 +229,7 @@ ApplicationWindow {
             }
 
             Rectangle {
+                visible: !isMac
                 Layout.fillHeight: true
                 Layout.preferredWidth: 1
                 color: theme.selection
@@ -143,7 +239,7 @@ ApplicationWindow {
                 id: sidebar
                 Layout.fillHeight: true
                 Layout.preferredWidth: 272
-                visible: win.sidebarVisible && win.view === "chat"
+                visible: !isMac && win.sidebarVisible && win.view === "chat"
                 onChosen: { win.sidebarPeek = false; win.focusComposer() }
                 onNewChatRequested: win.startNewChat()
                 onSettingsRequested: settings.open()
@@ -156,10 +252,48 @@ ApplicationWindow {
                 visible: sidebar.visible
             }
 
-            Loader {
-                id: viewLoader
+            // The content: on a Mac under the toolbar row, on the view's own background.
+            Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+
+            Rectangle {
+                visible: isMac
+                anchors.fill: parent
+                color: win.macViewItem && win.macViewItem.macBackground !== undefined ? win.macViewItem.macBackground
+                                                                                      : theme.background
+            }
+
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 0
+
+            Loader {
+                id: macToolbarLoader
+                active: isMac
+                visible: isMac
+                Layout.fillWidth: true
+                Layout.preferredHeight: isMac ? Mac.size.toolbar : 0
+                sourceComponent: MacToolbar {
+                    title: win.view === "chat" ? (backend.currentTitle.length > 0 ? backend.currentTitle : "")
+                                               : (win.macViewItem && win.macViewItem.macTitle ? win.macViewItem.macTitle : "")
+                    trailing: win.view === "chat" ? macChatToolbar
+                            : win.macViewItem && win.macViewItem.macToolbar ? win.macViewItem.macToolbar : null
+                    scrolled: win.view === "chat" ? false : !!(win.macViewItem && win.macViewItem.macScrolled)
+                    sidebarOpen: win.macSidebarOpen
+                    leadingInset: !win.macSidebarOpen && macUnifiedTitleBar ? Mac.size.trafficLightsInset : 12
+                    onSidebarToggled: win.toggleMacSidebar()
+                    onPaletteRequested: win.openPalette()
+                }
+            }
+
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+
+            Loader {
+                id: viewLoader
+                anchors.fill: parent
                 visible: win.view !== "chat"
                 active: visible
                 sourceComponent: win.view === "today" ? todayView
@@ -177,14 +311,14 @@ ApplicationWindow {
             Item {
                 id: chatArea
                 visible: win.view === "chat"
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+                anchors.fill: parent
 
                 ColumnLayout {
                     anchors.fill: parent
                     spacing: 0
 
                     ChatHeader {
+                        visible: !isMac
                         Layout.fillWidth: true
                         onSettingsRequested: settings.open()
                         onSidebarToggled: win.toggleSidebar()
@@ -245,9 +379,24 @@ ApplicationWindow {
                     }
                 }
             }
+            }
+            }
+            }
         }
 
         Toast { id: toast }
+    }
+    Component { id: macChatToolbar; MacChatToolbar {} }
+    // ⌘K and ⌘, on a Mac (CommandPalette.qml, SettingsWindow.qml).
+    Loader {
+        id: paletteLoader
+        active: isMac
+        sourceComponent: CommandPalette { objectName: "palette"; shell: win }
+    }
+    Loader {
+        id: settingsWindowLoader
+        active: false
+        sourceComponent: SettingsWindow { shell: win }
     }
 
     SettingsPanel { id: settings; objectName: "settings"; onClosed: win.focusComposer() }

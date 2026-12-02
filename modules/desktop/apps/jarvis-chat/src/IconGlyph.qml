@@ -1,8 +1,12 @@
 import QtQuick
 import QtQuick.Shapes
+import "mac/MacIcons.js" as MacIcons
 
 // A line icon drawn from SVG path data on a 24×24 grid, so it takes any theme
-// color. Shapes in the style of Lucide (ISC).
+// color. Shapes in the style of Lucide (ISC). On a Mac it draws the Mac set
+// instead (mac/MacIcons.js: SF Symbols stand-ins on a 20-unit grid, 1.6
+// stroke), under the same names plus the Mac ones (compose, sidebar, gear,
+// agents, work, bubble, ...).
 Item {
     id: root
     property string name
@@ -49,10 +53,34 @@ Item {
         "help": "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"
     })
 
+    // The Mac drawing of this name, or null (then the line icon below).
+    readonly property var macParts: isMac ? MacIcons.lookup(name) : null
+
     width: size
     height: size
 
+    Repeater {
+        model: root.macParts || []
+        Shape {
+            required property var modelData
+            anchors.centerIn: parent
+            width: 20
+            height: 20
+            scale: root.size / 20
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: modelData[1] ? "transparent" : root.color
+                strokeWidth: modelData[2] * root.lineWidth / 2
+                fillColor: modelData[1] ? root.color : "transparent"
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                PathSvg { path: modelData[0] }
+            }
+        }
+    }
+
     Shape {
+        visible: !root.macParts
         anchors.centerIn: parent
         width: 24
         height: 24

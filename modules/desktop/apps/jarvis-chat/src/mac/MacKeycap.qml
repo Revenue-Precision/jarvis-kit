@@ -1,0 +1,25 @@
+import QtQuick
+import "."
+
+// A keycap with a Mac key glyph (⌘ ⌥ ⇧ ⌃ ↩ esc): 20 tall (18 in footers),
+// radius 4, 12 Medium in text2. Keycaps live in footers and the shortcut sheet;
+// menus and tooltips show the glyphs unboxed.
+//     Row { spacing: 3; MacKeycap { text: "⌘" } MacKeycap { text: "K" } }
+Rectangle {
+    id: root
+    property string text
+    property bool small: false
+    implicitHeight: small ? 18 : Mac.size.keycap
+    implicitWidth: Math.max(implicitHeight, label.implicitWidth + 10)
+    radius: Mac.radius.keycap
+    color: theme.fillSubtle
+    border.width: 1
+    border.color: theme.border
+    Text {
+        id: label
+        anchors.centerIn: parent
+        text: root.text
+        color: theme.text2
+        font: Mac.font.calloutMedium
+    }
+}

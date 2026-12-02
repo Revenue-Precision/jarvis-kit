@@ -45,6 +45,39 @@
         <file alias="TodayView.qml">TodayView.qml</file>
         <file alias="UsageView.qml">UsageView.qml</file>
         <file alias="WorkView.qml">WorkView.qml</file>
+        <file alias="MacSidebar.qml">MacSidebar.qml</file>
+        <file alias="MacToolbar.qml">MacToolbar.qml</file>
+        <file alias="MacChatToolbar.qml">MacChatToolbar.qml</file>
+        <file alias="CommandPalette.qml">CommandPalette.qml</file>
+        <file alias="SettingsWindow.qml">SettingsWindow.qml</file>
+        <file>mac/MacBadge.qml</file>
+        <file>mac/MacButton.qml</file>
+        <file>mac/MacCard.qml</file>
+        <file>mac/MacEmptyState.qml</file>
+        <file>mac/MacGallery.qml</file>
+        <file>mac/MacIconButton.qml</file>
+        <file>mac/MacIcons.js</file>
+        <file>mac/MacKeycap.qml</file>
+        <file>mac/MacMenu.qml</file>
+        <file>mac/MacPopUpButton.qml</file>
+        <file>mac/MacSearchField.qml</file>
+        <file>mac/MacSegmentedControl.qml</file>
+        <file>mac/MacSeparator.qml</file>
+        <file>mac/MacShadow.qml</file>
+        <file>mac/MacShadowEffect.qml</file>
+        <file>mac/MacSheet.qml</file>
+        <file>mac/MacSidebarRow.qml</file>
+        <file>mac/MacSpinner.qml</file>
+        <file>mac/MacStatusDot.qml</file>
+        <file>mac/MacSwitch.qml</file>
+        <file>mac/MacTag.qml</file>
+        <file>mac/MacText.qml</file>
+        <file>mac/MacTextField.qml</file>
+        <file>mac/MacTokens.qml</file>
+        <file>mac/MacToolTip.qml</file>
+        <file>mac/MacToolbarButton.qml</file>
+        <file>mac/MacToolbarDivider.qml</file>
+        <file>mac/qmldir</file>
         <file alias="i18n/pt.json">i18n/pt.json</file>
     </qresource>
 </RCC>

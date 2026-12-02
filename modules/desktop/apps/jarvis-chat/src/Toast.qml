@@ -1,44 +1,98 @@
 import QtQuick
 import QtQuick.Layouts
+import "mac"
 
 // Says what went wrong (or, with good, that something worked), at the bottom
-// of the window, for a few seconds.
-Rectangle {
+// of the window, for a few seconds. On a Mac (SPEC 4.12): bottom centre, 36
+// tall, radius 12, a popover with its shadow, a symbol in the state colour and
+// an optional quiet action: show(message, ok, actionText, action) keeps it 6 s
+// instead of 4.
+Item {
     id: root
     property bool good: false
-    function show(message, ok) {
+    property string actionText: ""
+    property var action: null
+    function show(message, ok, actionText, action) {
         good = !!ok
         label.text = message
+        root.actionText = actionText || ""
+        root.action = action || null
         opacity = 1
+        timer.interval = isMac ? (root.actionText.length > 0 ? 6000 : 4000) : 6000
         timer.restart()
     }
 
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.bottom: parent.bottom
-    anchors.bottomMargin: 120
-    width: Math.min(row.implicitWidth + 32, parent.width - 48)
-    height: row.implicitHeight + 20
-    radius: theme.radius
-    color: theme.surface
-    border.color: Qt.alpha(good ? theme.accent : theme.danger, 0.6)
+    anchors.bottomMargin: isMac ? 132 : 120
+    width: isMac ? Math.min(macRow.implicitWidth + 28, parent.width - 48) : Math.min(row.implicitWidth + 32, parent.width - 48)
+    height: isMac ? Math.max(36, macRow.implicitHeight + 16) : row.implicitHeight + 20
     opacity: 0
     visible: opacity > 0
-    Behavior on opacity { NumberAnimation { duration: 180 } }
+    Behavior on opacity { NumberAnimation { duration: isMac ? Mac.motion.base : 180 } }
 
-    RowLayout {
-        id: row
-        anchors.centerIn: parent
-        width: parent.width - 32
-        spacing: 10
-        IconGlyph { name: root.good ? "check" : "alert"; color: root.good ? theme.accent : theme.danger; size: 16 }
-        Text {
-            id: label
-            Layout.fillWidth: true
-            color: theme.strong
-            font.pixelSize: 13
-            wrapMode: Text.Wrap
+    Rectangle {
+        visible: !isMac
+        anchors.fill: parent
+        radius: theme.radius
+        color: theme.surface
+        border.color: Qt.alpha(root.good ? theme.accent : theme.danger, 0.6)
+
+        RowLayout {
+            id: row
+            anchors.centerIn: parent
+            width: parent.width - 32
+            spacing: 10
+            IconGlyph { name: root.good ? "check" : "alert"; color: root.good ? theme.accent : theme.danger; size: 16 }
+            Text {
+                id: label
+                Layout.fillWidth: true
+                color: theme.strong
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
+            }
         }
     }
+
+    Item {
+        visible: isMac
+        anchors.fill: parent
+        MacShadow { anchors.fill: parent; radius: Mac.radius.popover; shadow: Mac.shadow.popover }
+        Rectangle {
+            anchors.fill: parent
+            radius: Mac.radius.popover
+            color: theme.popover
+            border.width: 0.5
+            border.color: Mac.shadow.hairline
+        }
+        RowLayout {
+            id: macRow
+            anchors.centerIn: parent
+            width: parent.width - 28
+            spacing: 8
+            IconGlyph {
+                name: root.good ? "checkcircle" : "alert"
+                color: root.good ? theme.success : theme.danger
+                size: 16
+            }
+            Text {
+                Layout.fillWidth: true
+                Layout.maximumWidth: 520
+                text: label.text
+                color: theme.text
+                font: Mac.font.body
+                wrapMode: Text.Wrap
+            }
+            MacButton {
+                visible: root.actionText.length > 0
+                kind: "link"
+                size: "small"
+                text: root.actionText
+                onClicked: { if (root.action) root.action(); root.opacity = 0 }
+            }
+        }
+    }
+
     Timer { id: timer; interval: 6000; onTriggered: root.opacity = 0 }
     TapHandler { onTapped: root.opacity = 0 }
 }

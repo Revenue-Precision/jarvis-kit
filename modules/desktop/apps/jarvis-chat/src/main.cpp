@@ -7,6 +7,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QQuickWindow>
 #include <QUrl>
 #include <cstdio>
 
@@ -22,6 +23,7 @@
 #include "dialogfilepicker.h"
 using Application = QApplication;  // the native file panel comes through Qt Widgets
 using Picker = DialogFilePicker;
+bool jarvisMacUnifyTitleBar(QWindow *window);  // theme_mac.mm
 #else
 #include "portalfilepicker.h"
 using Application = QGuiApplication;
@@ -75,7 +77,13 @@ int main(int argc, char *argv[]) {
     app.setDesktopFileName("jarvis-chat");
     app.setWindowIcon(QIcon::fromTheme("jarvis-chat"));
 
+    // On a Mac the controls are drawn by the app's own Mac components (src/mac),
+    // over the plain Basic style; Linux keeps Material.
+#ifdef Q_OS_MACOS
+    QQuickStyle::setStyle("Basic");
+#else
     QQuickStyle::setStyle("Material");
+#endif
 
     // Installed before anything is translated, and every qsTr() binding is
     // re-evaluated when the Omarchy language changes.
@@ -103,15 +111,30 @@ int main(int argc, char *argv[]) {
 #ifdef Q_OS_MACOS
     engine.rootContext()->setContextProperty("mod", QStringLiteral("⌘"));
     engine.rootContext()->setContextProperty("isMac", true);
+    // The content runs under a transparent, 52 pt unified title bar (theme_mac.mm);
+    // JARVIS_NATIVE_TITLEBAR=1 keeps the standard title bar instead.
+    const bool unified = qEnvironmentVariable("JARVIS_NATIVE_TITLEBAR") != "1";
+    engine.rootContext()->setContextProperty("macUnifiedTitleBar", unified);
+    engine.rootContext()->setContextProperty("monoFont", theme.monoFamily());
 #else
     engine.rootContext()->setContextProperty("mod", QStringLiteral("Ctrl+"));
     engine.rootContext()->setContextProperty("isMac", false);
-#endif
+    engine.rootContext()->setContextProperty("macUnifiedTitleBar", false);
     engine.rootContext()->setContextProperty("monoFont",
                                              QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
+#endif
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+#ifdef Q_OS_MACOS
+    if (unified) {
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        // Main.qml asks for Qt's full-size content flags where Qt has them
+        // (6.9); this adds the transparent title bar and the 52 pt band.
+        if (!jarvisMacUnifyTitleBar(window))
+            engine.rootContext()->setContextProperty("macUnifiedTitleBar", false);
+    }
+#endif
     backend.checkSignIn();
 
     return app.exec();

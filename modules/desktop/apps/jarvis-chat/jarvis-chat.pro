@@ -35,6 +35,10 @@ macx {
     QT += widgets
     HEADERS += src/dialogfilepicker.h
     SOURCES += src/dialogfilepicker.cpp
+    # Reduce Motion, Increase Contrast and the unified title bar (AppKit).
+    OBJECTIVE_SOURCES += src/theme_mac.mm
+    LIBS += -framework AppKit
+    DEFINES += JARVIS_MAC_NATIVE
     ICON = $$PWD/macos/jarvis-chat.icns
     QMAKE_INFO_PLIST = $$PWD/macos/Info.plist
     QMAKE_TARGET_BUNDLE_PREFIX = com.revenueprecision

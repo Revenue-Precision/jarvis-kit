@@ -1,3 +1,4 @@
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -22,6 +23,7 @@
 #include "viewrequests.h"
 
 #include <chrono>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <thread>
@@ -556,7 +558,10 @@ private slots:
         QVERIFY(catalog.open(QIODevice::ReadOnly));
         const QJsonObject pt = QJsonDocument::fromJson(catalog.readAll()).object();
         static const QRegularExpression pattern(QStringLiteral("qsTr\\(\"((?:[^\"\\\\]|\\\\.)*)\""));
-        for (const auto &name : QDir(":/").entryList({"*.qml"})) {
+        QStringList files = QDir(":/").entryList({"*.qml"});
+        for (const auto &name : QDir(":/mac").entryList({"*.qml"}))
+            files << "mac/" + name;
+        for (const auto &name : files) {
             QFile file(":/" + name);
             QVERIFY(file.open(QIODevice::ReadOnly));
             auto it = pattern.globalMatch(QString::fromUtf8(file.readAll()));
@@ -1618,6 +1623,257 @@ private slots:
         QCOMPARE(translator.translate("Main", "Settings"), QString("Configurações"));
         QCOMPARE(translator.translate("Main", "New chat"), QString("Nova conversa"));
         QVERIFY(translator.translate("Main", "Quit").isNull());
+    }
+
+    // ---- The Mac look (SPEC sections 2 and 3) ----
+
+    void macPaletteFollowsTheTokens()
+    {
+        const auto light = Theme::macColors(false);
+        const auto dark = Theme::macColors(true);
+        for (const auto &name : Theme::tokenNames()) {
+            QVERIFY2(!light.value(name).isEmpty(), qPrintable("light " + name));
+            QVERIFY2(!dark.value(name).isEmpty(), qPrintable("dark " + name));
+        }
+        // the keys the rest of the app reads are there too
+        for (const auto &key : Theme::fallbackColors(true).keys()) {
+            QVERIFY2(light.contains(key), qPrintable(key));
+            QVERIFY2(dark.contains(key), qPrintable(key));
+        }
+        QCOMPARE(light.value("background"), QString("#FFFFFF"));
+        QCOMPARE(light.value("canvas"), QString("#F7F7F8"));
+        QCOMPARE(light.value("dark_background"), QString("#F2F2F4"));   // the sidebar
+        QCOMPARE(light.value("text"), QString("#1D1D1F"));
+        QCOMPARE(light.value("text2"), QString("#6E6E73"));
+        QCOMPARE(light.value("separator"), QString("#17000000"));        // black at 9%
+        QCOMPARE(light.value("warningText"), QString("#AD4A00"));
+        QCOMPARE(light.value("onWarning"), QString("#1D1D1F"));
+        QCOMPARE(dark.value("background"), QString("#1E1E1E"));
+        QCOMPARE(dark.value("dark_background"), QString("#2A2A2C"));
+        QCOMPARE(dark.value("lighter_background"), QString("#262628"));  // surface
+        QCOMPARE(dark.value("text3"), QString("#76767B"));
+        QCOMPARE(dark.value("separator"), QString("#17FFFFFF"));
+        QCOMPARE(dark.value("red"), QString("#FF4245"));
+        // the system accent when there is one, macOS blue when not
+        QCOMPARE(light.value("accent"), QString("#0088FF"));
+        QCOMPARE(dark.value("accent"), QString("#0091FF"));
+        QCOMPARE(Theme::macColors(false, false, QColor("#FF3B30")).value("accent"), QString("#FF3B30"));
+        QCOMPARE(light.value("accentText"), QString("#0071E3"));
+        QCOMPARE(dark.value("accentText"), QString("#4BAAFF"));
+        // Increase Contrast: stronger lines and secondary text, a deeper blue
+        const auto more = Theme::macColors(false, true, QColor("#007AFF"));
+        QCOMPARE(more.value("text2"), QString("#48484A"));
+        QCOMPARE(more.value("separator"), QString("#40000000"));
+        QCOMPARE(more.value("accent"), QString("#1E6EF4"));
+        QCOMPARE(Theme::macColors(true, true).value("text2"), QString("#C7C7CC"));
+    }
+
+    void macTextOnTheAccentIsWhite()
+    {
+        // white on every system accent, as macOS draws it...
+        for (const char *accent : {"#007AFF", "#0A84FF", "#0088FF", "#A550A7", "#F74F9E", "#FF3B30", "#F7821B", "#8C8C8C"}) {
+            QCOMPARE(Theme::macOnAccent(QColor(accent), false), QString("#FFFFFF"));
+            QCOMPARE(Theme::macOnAccent(QColor(accent), true), QString("#FFFFFF"));
+        }
+        // ...but yellow, and green in light mode
+        QCOMPARE(Theme::macOnAccent(QColor("#FFC600"), false), QString("#1D1D1F"));
+        QCOMPARE(Theme::macOnAccent(QColor("#FFD60A"), true), QString("#1D1D1F"));
+        QCOMPARE(Theme::macOnAccent(QColor("#62BA46"), false), QString("#1D1D1F"));
+        QCOMPARE(Theme::macOnAccent(QColor("#62BA46"), true), QString("#FFFFFF"));
+        const auto mac = Theme::macColors(false, false, QColor("#007AFF"));
+        QCOMPARE(mac.value("onAccent"), QString("#FFFFFF"));
+        // links on another accent still read on white (4.5:1)
+        const QColor yellowText(Theme::macAccentText(QColor("#FFC600"), false));
+        auto lum = [](const QColor &c) {
+            auto f = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
+            return .2126 * f(c.redF()) + .7152 * f(c.greenF()) + .0722 * f(c.blueF());
+        };
+        QVERIFY(1.05 / (lum(yellowText) + .05) >= 4.5);
+        // Linux keeps black or white by luminance (black on Jarvis yellow)
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.accentForeground(), QString("black"));
+        QCOMPARE(theme.onAccent(), QString("black"));
+    }
+
+    void linuxTokensMapOntoTheOmarchyColours()
+    {
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("theme");
+        write(dir.path() + "/theme/colors.toml",
+              "accent = \"#7aa2f7\"\nbackground = \"#1a1b26\"\nforeground = \"#c0caf5\"\n"
+              "dark_foreground = \"#9aa5ce\"\nselection = \"#33467c\"\nlighter_background = \"#24283b\"\n");
+        Theme theme(dir.path());
+        QVERIFY(!theme.mac());
+        QVERIFY(!theme.reduceMotion());
+        QVERIFY(!theme.highContrast());
+        QCOMPARE(theme.accentForeground(), QString("black"));
+        QCOMPARE(theme.background(), QString("#1a1b26"));
+        QCOMPARE(theme.canvas(), QString("#1a1b26"));
+        QCOMPARE(theme.text(), QString("#c0caf5"));
+        QCOMPARE(theme.text2(), QString("#9aa5ce"));
+        QCOMPARE(theme.separator(), QString("#33467c"));
+        QCOMPARE(theme.fillHover(), QString("#33467c"));
+        QCOMPARE(theme.popover(), QString("#24283b"));
+        QCOMPARE(theme.accentText(), QString("#7aa2f7"));
+        QCOMPARE(theme.onAccent(), theme.accentForeground());
+        for (const auto &name : Theme::tokenNames())
+            QVERIFY2(!theme.token(name).isEmpty(), qPrintable(name));
+    }
+
+    // The Mac shell's keys, as Main.qml wires them: ⌘K the palette, ⌘, the
+    // Settings window, ⌘F the chat filter, ⌘1–5 the views, ⌃⌘S the sidebar.
+    void macShortcutsAreWired()
+    {
+        QFile file(":/Main.qml");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QString main = QString::fromUtf8(file.readAll());
+        auto block = [&](const QString &sequence) {
+            const int at = main.indexOf("sequence: \"" + sequence + "\"");
+            return at < 0 ? QString() : main.mid(at, 260);
+        };
+        QVERIFY(block("Ctrl+K").contains("if (isMac) { win.openPalette(); return }"));
+        QVERIFY(block("Ctrl+K").contains("sidebar.focusSearch()"));          // Linux: the chat search, as before
+        QVERIFY(block("Ctrl+,").contains("win.openSettings()"));
+        QVERIFY(block("Ctrl+F").contains("enabled: isMac"));
+        QVERIFY(block("Meta+Ctrl+S").contains("enabled: isMac"));
+        QVERIFY(block("Ctrl+R").contains("enabled: isMac"));
+        for (const char *key : {"\"Ctrl+1\", \"today\"", "\"Ctrl+2\", \"work\"", "\"Ctrl+3\", \"agents\"",
+                                "\"Ctrl+4\", \"night\"", "\"Ctrl+5\", \"usage\""})
+            QVERIFY2(main.contains(key), key);
+        // openSettings: the Settings window on a Mac, the old popup on Linux
+        const int settingsAt = main.indexOf("function openSettings(tab)");
+        QVERIFY(settingsAt > 0);
+        QVERIFY(main.mid(settingsAt, 300).contains("settings.open()"));
+        // the Mac shell only on a Mac; the rail, the chat list and the header only elsewhere
+        QVERIFY(main.contains("id: macSidebarLoader\n                active: isMac"));
+        QVERIFY(main.contains("KitRail {\n                visible: !isMac"));
+        QVERIFY(main.contains("visible: !isMac && win.sidebarVisible && win.view === \"chat\""));
+        QVERIFY(main.contains("ChatHeader {\n                        visible: !isMac"));
+        QVERIFY(main.contains("id: paletteLoader\n        active: isMac"));
+    }
+
+    // Omarchy's shell is the one it had: the rail, the chat list and the chat
+    // header are untouched (the Linux pictures are compared pixel for pixel
+    // as well; re-render with ISMAC=0 before changing these).
+    void linuxShellIsUnchanged()
+    {
+        const QHash<QString, QByteArray> expected{
+            {"KitRail.qml", "5daeb39fe7bcbd4d5ea3970578f54f751f5505384188928de166e49cf7d71d72"},
+            {"ConversationSidebar.qml", "b5d3e945b3dac913204ba5a3cb6fdbdb27fb0979f50839b6eeb896c029b74586"},
+            {"ChatHeader.qml", "1b581101b1ac6cf6b6b799b1eb0b3dc44d237438249c7dcefff7dd40125ac235"},
+        };
+        for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+            QFile file(":/" + it.key());
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256).toHex(), it.value());
+        }
+    }
+
+    // The Mac sidebar, the palette and every Mac component load, and the
+    // palette reaches the views that left the sidebar (Connections, Commands,
+    // Controls, the Guide) and the Settings window.
+    void macShellLoadsAndThePaletteReachesEverything()
+    {
+        QTemporaryDir dir;
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(kitPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+
+        static QStringList problems;
+        problems.clear();
+        static QtMessageHandler previous = nullptr;
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &context, const QString &message) {
+            // QtQuick.Effects (the shadows) arrives with Qt 6.5; a Qt without it only drops the shadow.
+            // Material's roundedScale (6.5) is likewise only skipped.
+            if (type != QtDebugMsg && type != QtInfoMsg && !message.contains("MacShadowEffect")
+                && !message.contains("QtQuick.Effects") && !message.contains("roundedScale")
+                && message.contains("qrc:/"))
+                problems << message;
+            if (previous)
+                previous(type, context, message);
+        });
+
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("kit", &kit);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        engine.loadData(R"(
+import QtQuick
+import QtQuick.Controls
+import "qrc:/"
+import "qrc:/mac"
+ApplicationWindow {
+    id: shell
+    width: 1100; height: 760; visible: true
+    property string view: "chat"
+    property var calls: []
+    function note(what) { calls = calls.concat([what]) }
+    function showView(v) { note("view:" + v); view = v }
+    function openChat(id) { note("chat:" + id) }
+    function startNewChat() { note("new") }
+    function openSettings(tab) { note("settings:" + tab) }
+    function usePrompt(text) { note("prompt:" + text) }
+    function toggleSidebar() { note("sidebar") }
+    function showShortcuts() { note("shortcuts") }
+    MacSidebar { objectName: "sidebar"; width: 240; height: parent.height; current: shell.view
+                 onViewChosen: (v) => shell.showView(v); onSettingsRequested: shell.openSettings("general") }
+    CommandPalette { objectName: "palette"; shell: shell }
+    Loader { objectName: "gallery"; x: 240; width: 860; height: 760; source: "qrc:/mac/MacGallery.qml" }
+    MacToolbar { objectName: "toolbar"; x: 240; width: 860; title: "Title"; trailing: Component { MacChatToolbar {} } }
+    MacSheet { objectName: "sheet"; width: 300; Item { implicitHeight: 40 } }
+    HelpOverlay { objectName: "help"; anchors.fill: parent; visible: false }
+    Toast { objectName: "toast" }
+}
+)", QUrl("qrc:/MacShellTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QObject *palette = window->findChild<QObject *>("palette");
+        QObject *sidebar = window->findChild<QObject *>("sidebar");
+        QObject *gallery = window->findChild<QObject *>("gallery");
+        QVERIFY(palette && sidebar && gallery);
+        QTRY_VERIFY(gallery->property("item").value<QObject *>() != nullptr);
+
+        // the unsent draft is the selected "New Chat" row
+        QVariantList rows = sidebar->property("rows").toList();
+        QVERIFY(!rows.isEmpty());
+        QCOMPARE(rows.first().toMap().value("kind").toString(), QString("draft"));
+
+        QVERIFY(QMetaObject::invokeMethod(palette, "open"));
+        QTRY_VERIFY(palette->property("opened").toBool());
+        auto runRow = [&](const QString &title) {
+            const QVariantList list = palette->property("rows").toList();
+            for (int i = 0; i < list.size(); ++i)
+                if (list.at(i).toMap().value("title").toString() == title) {
+                    QMetaObject::invokeMethod(palette, "activate", Q_ARG(QVariant, i));
+                    return true;
+                }
+            return false;
+        };
+        QVERIFY(runRow("Connections"));
+        QVERIFY(runRow("Commands"));
+        QVERIFY(runRow("Jarvis Guide"));
+        QVERIFY(runRow("Connections Settings"));
+        QVERIFY(runRow("Keyboard Shortcuts"));
+        QVERIFY(runRow("New Chat"));
+        const QStringList calls = window->property("calls").toStringList();
+        QCOMPARE(calls, QStringList({"view:connections", "view:commands", "view:guide", "settings:connections",
+                                     "shortcuts", "new"}));
+
+        // a view picked in the sidebar
+        QVERIFY(QMetaObject::invokeMethod(sidebar, "viewChosen", Q_ARG(QString, "work")));
+        QCOMPARE(window->property("view").toString(), QString("work"));
+
+        qInstallMessageHandler(previous);
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
     // ---- Connections ----
