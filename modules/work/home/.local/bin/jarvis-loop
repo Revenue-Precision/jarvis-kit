@@ -195,7 +195,8 @@ class Hub:
         return self._fake(tool, args) if self.fake else self._mcp(tool, args)
 
     def cards(self, product):
-        return json.loads(self.call("list_tasks", {"product": product, "limit": 300}, write=False) or "{}").get("rows", [])
+        rows = json.loads(self.call("list_tasks", {"product": product, "limit": 300}, write=False) or "{}").get("rows", [])
+        return [r for r in rows if r.get("product") == product]   # a Hub without the 0158 filter returns every task
 
     def claim(self, card, lane, release=False):
         out = self.call("claim_task", {"taskId": card["code"], "claimer": lane, "release": release})
