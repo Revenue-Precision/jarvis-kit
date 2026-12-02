@@ -90,6 +90,22 @@
         <file>chat/MacThinking.qml</file>
         <file>chat/MacWelcome.qml</file>
         <file>chat/qmldir</file>
+        <file>pages/ListRow.qml</file>
+        <file>pages/ListSection.qml</file>
+        <file>pages/MacAgentCards.qml</file>
+        <file>pages/MacAgentPanel.qml</file>
+        <file>pages/MacAgents.qml</file>
+        <file>pages/MacAgentsMap.qml</file>
+        <file>pages/MacAgentsToolbar.qml</file>
+        <file>pages/MacNight.qml</file>
+        <file>pages/MacPage.qml</file>
+        <file>pages/MacSuggestionBlock.qml</file>
+        <file>pages/MacSuggestionsPane.qml</file>
+        <file>pages/MacToday.qml</file>
+        <file>pages/MacUsage.qml</file>
+        <file>pages/MacWork.qml</file>
+        <file>pages/PageCard.qml</file>
+        <file>pages/StatTile.qml</file>
         <file alias="i18n/pt.json">i18n/pt.json</file>
     </qresource>
 </RCC>

@@ -1,17 +1,25 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "mac"
+import "pages"
 
 // The night list: tasks for Jarvis to work through overnight, one at a time
 // (jarvis-night, from jtask's list for Claude). Results land in the morning
-// brief and in the night report.
+// brief and in the night report. On a Mac: pages/MacNight.qml, a list page.
 KitPage {
     id: page
-    title: qsTr("Night list")
+    title: typeof isMac !== "undefined" && isMac ? qsTr("Night") : qsTr("Night list")
     subtitle: qsTr("Jarvis works through this list overnight, one task at a time, quietly. Results land in the morning brief.")
     canRefresh: true
     onRefreshRequested: kit.loadNight()
     Component.onCompleted: kit.loadNight()
+
+    // ---- on a Mac ----
+    macContent: typeof isMac !== "undefined" && isMac ? macNight : null
+    macDashboard: false
+    macWidth: 880
+    Component { id: macNight; MacNight {} }
 
     signal readRequested(string title, string markdown)
 

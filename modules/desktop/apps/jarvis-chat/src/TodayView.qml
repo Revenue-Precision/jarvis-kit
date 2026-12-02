@@ -1,14 +1,62 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "mac"
+import "pages"
 
 // What Jarvis is doing now, focus time, and the morning brief (the bar
-// panel's hero, Focus row and Brief button).
+// panel's hero, Focus row and Brief button). On a Mac: pages/MacToday.qml,
+// with Focus, Where Was I? and Look at the Screen in the toolbar.
 KitPage {
     id: page
     title: qsTr("Today")
     canRefresh: true
-    onRefreshRequested: { kit.refresh(); kit.loadBriefs() }
+    onRefreshRequested: { kit.refresh(); kit.loadBriefs(); if (macLayout) macLoad() }
+
+    // ---- on a Mac ----
+    macContent: typeof isMac !== "undefined" && isMac ? macToday : null
+    macSubtitle: new Date().toLocaleDateString(Qt.locale(translator.language), "dddd d MMMM")
+    // The tiles and cards read the agents, work and night lists too.
+    function macLoad() {
+        if (kit.hasAgentsView) kit.loadAgentsView()
+        if (kit.hasWork) kit.loadWork()
+        if (kit.hasNight) kit.loadNight()
+        kit.loadAgents()
+    }
+    Component { id: macToday; MacToday { Component.onCompleted: page.macLoad() } }
+    macToolbar: Component {
+        Row {
+            id: tools
+            spacing: 6
+            readonly property bool focusOn: (page.s.focus || "") !== ""
+            MacToolbarButton {
+                visible: !!page.s.speaking
+                icon: "stop"
+                text: qsTr("Stop Talking")
+                onClicked: kit.stopSpeaking()
+            }
+            MacToolbarButton {
+                id: focusButton
+                icon: "timer"
+                text: qsTr("Focus")
+                menu: true
+                active: tools.focusOn
+                toolTip: tools.focusOn ? page.s.focus : ""
+                onClicked: focusMenu.popupBelow(focusButton)
+            }
+            MacToolbarButton { icon: "retry"; text: qsTr("Where Was I?"); onClicked: kit.whereWasI() }
+            MacToolbarButton { icon: "eye"; toolTip: qsTr("Look at the Screen"); shortcut: "⌃⌥L"; onClicked: kit.look() }
+            MacMenu {
+                id: focusMenu
+                model: tools.focusOn ? [{ text: qsTr("End Focus") }]
+                                     : [{ text: qsTr("Focus for 25 Minutes") }, { text: qsTr("Focus for 60 Minutes") }]
+                onTriggered: (index) => {
+                    if (tools.focusOn) kit.stopFocus()
+                    else kit.startFocus(index === 0 ? 25 : 60)
+                }
+            }
+        }
+    }
 
     readonly property var s: kit.status
     readonly property string statusLine: s.speaking ? qsTr("Speaking")

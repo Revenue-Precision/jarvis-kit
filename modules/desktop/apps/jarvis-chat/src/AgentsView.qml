@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "pages"
 
 // The Agents tab. With the kit's jarvis-agents it opens on your scheduled
 // agents at a glance: a Map of blocks around the Jarvis core, or Cards, each
@@ -13,6 +14,11 @@ import QtQuick.Layouts
 // Two looks, for the whole tab: Plain (the window's own colours and font,
 // light or dark) and HUD (a dark panel, cyan accent, bracketed blocks and a
 // monospace font). jarvis-agents keeps the choice; Plain unless it says HUD.
+//
+// On a Mac the Plain look is the Mac page (SPEC 4.5 to 4.7, pages/MacAgents.qml):
+// the head in the content, Map | Cards | List, Suggestions, New Agent and ⋯ in
+// the toolbar, and an agent's panel or the suggestions in an inspector pane on
+// the right instead of a pop-up. The HUD look stays as it is on every computer.
 FocusScope {
     id: tab
     signal readRequested(string title, string markdown)
@@ -89,6 +95,40 @@ FocusScope {
         readonly property string font: tab.font
     }
 
+    // ---- the Mac page (Plain look on a Mac) ----
+    readonly property bool macPlain: typeof isMac !== "undefined" && isMac && !hud
+    // What the inspector pane shows: "", "agent" (the current agent) or "suggestions".
+    property string macInspector: ""
+    onMacInspectorChanged: selectedSuggestion = ""
+    // The HUD look has its own pop-ups: the inspector closes when the look changes.
+    onMacPlainChanged: if (!macPlain) macInspector = ""
+    // Read by Main.qml's toolbar: no title in the toolbar, the canvas behind, the items below.
+    readonly property string macTitle: ""
+    readonly property var macBackground: macPlain ? appTheme.canvas : undefined
+    readonly property bool macScrolled: macPlain && !!macLoader.item && macLoader.item.scrolled
+    property Component macToolbar: macPlain ? macAgentsToolbar : null
+    // The agent's panel or the suggestions, wherever they show (the pop-ups, or the Mac inspector).
+    readonly property bool panelShown: macPlain ? macInspector === "agent" && current !== null : panel.opened
+    readonly property bool suggestionsShown: macPlain ? macInspector === "suggestions" : suggestions.opened
+    readonly property var panelSuggestions: macPlain ? (current ? suggestionsFor(current.id) : []) : panel.suggestions
+    function toggleSuggestions() {
+        if (macPlain) macInspector = macInspector === "suggestions" ? "" : "suggestions"
+        else if (suggestions.opened) suggestions.close()
+        else suggestions.open()
+    }
+    function toggleInspector() {
+        if (macInspector !== "") macInspector = ""
+        else if (current) openPanel(currentId)
+        else macInspector = "suggestions"
+    }
+    // ⌘R on a Mac (Main.qml calls it on the view).
+    signal refreshRequested()
+    onRefreshRequested: refresh()
+    // New Agent: Jarvis makes one in the chat, from what you tell it.
+    function newAgent() {
+        if (typeof win !== "undefined" && win.usePrompt) win.usePrompt(qsTr("Make me a new scheduled agent that "))
+    }
+
     // ---- state ----
     property string mode: "map"          // map, cards or list
     property bool animate: true
@@ -112,7 +152,7 @@ FocusScope {
     // down arrows) in the open panel or the suggestions. A and X act on it
     // and on nothing else.
     property string selectedSuggestion: ""
-    readonly property var shownSuggestions: panel.opened ? panel.suggestions : suggestions.opened ? kit.agentSuggestions : []
+    readonly property var shownSuggestions: panelShown ? panelSuggestions : suggestionsShown ? kit.agentSuggestions : []
     readonly property var selected: {
         for (const s of shownSuggestions) if (s.id === selectedSuggestion) return s
         return null
@@ -220,10 +260,16 @@ FocusScope {
     }
     function openPanel(id, focusAsk) {
         currentId = id
+        if (macPlain) {
+            macInspector = "agent"
+            kit.loadAgentChat(id)
+            if (focusAsk) Qt.callLater(function () { if (macLoader.item) macLoader.item.focusAsk() })
+            return
+        }
         panel.open()
         if (focusAsk) panel.focusAsk()
     }
-    function openSuggestions() { suggestions.open() }
+    function openSuggestions() { if (macPlain) macInspector = "suggestions"; else suggestions.open() }
     function talk(id) { if (id) kit.agentTalk(id) }
     function resume(id) {
         const a = agents.find(function (x) { return x.id === id })
@@ -251,7 +297,7 @@ FocusScope {
         kit.suggestionSkip(s.id)
     }
     function pickFirst(fits) {
-        if (!panel.opened && !suggestions.opened) { suggestions.open(); return }
+        if (!panelShown && !suggestionsShown) { openSuggestions(); return }
         for (const s of shownSuggestions)
             if (fits(s) && !busyWith(s)) { selectedSuggestion = s.id; return }
     }
@@ -269,12 +315,15 @@ FocusScope {
         let i = list.findIndex(function (a) { return a.id === currentId })
         i = i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + step))
         currentId = list[i].id
-        if (mode === "cards") grid.positionViewAtIndex(i, GridView.Contain)
+        if (macPlain) { if (macLoader.item) macLoader.item.ensureVisible(currentId) }
+        else if (mode === "cards") grid.positionViewAtIndex(i, GridView.Contain)
         else if (mode === "map") map.ensureVisible(currentId)
     }
     // Esc, from the window: the innermost thing open closes; false when nothing was.
     function closeTop() {
         if (keys.opened) { keys.close(); return true }
+        if (macPlain && macInspector === "agent" && macLoader.item && macLoader.item.askFocused) { macLoader.item.leaveAsk(); return true }
+        if (macPlain && macInspector !== "") { macInspector = ""; forceActiveFocus(); return true }
         if (panel.opened && panel.askFocused) { panel.leaveAsk(); return true }
         if (panel.opened) { panel.close(); return true }
         if (suggestions.opened) { suggestions.close(); return true }
@@ -301,21 +350,22 @@ FocusScope {
         else if (key === Qt.Key_H) setTheme(hud ? "plain" : "hud")
         else if (mode === "list") handled = false
         // Up and down pick a suggestion in the open panel (when it has some) or the suggestions.
-        else if ((key === Qt.Key_Up || key === Qt.Key_Down) && (suggestions.opened || (panel.opened && panel.suggestions.length > 0)))
+        else if ((key === Qt.Key_Up || key === Qt.Key_Down) && (suggestionsShown || (panelShown && panelSuggestions.length > 0)))
             moveSuggestion(key === Qt.Key_Up ? -1 : 1)
         else if (key === Qt.Key_Left) move(-1)
         else if (key === Qt.Key_Right) move(1)
-        else if (key === Qt.Key_Up) move(mode === "cards" ? -grid.columns : -1)
-        else if (key === Qt.Key_Down) move(mode === "cards" ? grid.columns : 1)
+        else if (key === Qt.Key_Up) move(mode === "cards" ? -cardColumns : -1)
+        else if (key === Qt.Key_Down) move(mode === "cards" ? cardColumns : 1)
         else if (key === Qt.Key_Space || key === Qt.Key_Return || key === Qt.Key_Enter) {
-            if (panel.opened) panel.close()
+            if (macPlain && panelShown) macInspector = ""
+            else if (!macPlain && panel.opened) panel.close()
             else { if (!current && ordered.length) currentId = ordered[0].id; if (current) openPanel(currentId) }
         }
         else if (key === Qt.Key_T) talk(currentId)
         else if (key === Qt.Key_L) resume(currentId)
         else if (key === Qt.Key_O) openReport(currentId)
         else if (key === Qt.Key_U) { if (current) openPanel(currentId, true) }
-        else if (key === Qt.Key_S) kit.agentsReview(panel.opened && current ? currentId : "")
+        else if (key === Qt.Key_S) kit.agentsReview(panelShown && current ? currentId : "")
         else if (key === Qt.Key_A) approveSelected()
         else if (key === Qt.Key_X) skipSelected()
         else if (key === Qt.Key_M) mode = mode === "map" ? "cards" : "map"
@@ -323,6 +373,8 @@ FocusScope {
         event.accepted = handled
     }
     Keys.onPressed: (event) => handleKey(event)
+    // Cards in a row, for up and down: the Mac grid's or the old one's.
+    readonly property int cardColumns: macPlain ? (macLoader.item ? macLoader.item.cardColumns : 3) : grid.columns
 
     Component.onCompleted: { refresh(); forceActiveFocus() }
     // Every 30 seconds while the tab shows; every 5 while a review runs, so
@@ -336,7 +388,7 @@ FocusScope {
 
     Rectangle {
         anchors.fill: parent
-        color: tab.bg
+        color: tab.macPlain ? appTheme.canvas : tab.bg
         TapHandler { onTapped: tab.forceActiveFocus() }
     }
 
@@ -360,6 +412,7 @@ FocusScope {
             id: header
             Layout.fillWidth: true
             Layout.preferredHeight: 56
+            visible: !tab.macPlain
             color: tab.bg
             // Under about 680 px (the window at its narrowest) things tighten up.
             readonly property bool narrow: width < 680
@@ -485,6 +538,7 @@ FocusScope {
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            visible: !tab.macPlain
 
             // Before the first answer, after a failure, or with no agents.
             Column {
@@ -544,17 +598,31 @@ FocusScope {
 
             Loader {
                 anchors.fill: parent
-                active: kit.hasAgentsView && tab.mode === "list"
+                active: kit.hasAgentsView && tab.mode === "list" && !tab.macPlain
                 sourceComponent: AgentsList {
                     showHeader: false
                     onReadRequested: (title, markdown) => tab.readRequested(title, markdown)
                 }
             }
         }
+
+        // The Mac page: the head, the map or the cards (or the list), and the inspector.
+        Loader {
+            id: macLoader
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: tab.macPlain
+            active: tab.macPlain && kit.hasAgentsView
+            source: "pages/MacAgents.qml"
+        }
     }
 
     AgentPanel { id: panel; objectName: "agentPanel" }
     AgentSuggestions { id: suggestions }
+
+    // The Mac toolbar's items (Plain look): Map | Cards | List, Suggestions,
+    // New Agent, ⋯ and the inspector toggle (SPEC 4.5; pages/MacAgentsToolbar.qml).
+    Component { id: macAgentsToolbar; MacAgentsToolbar {} }
 
     // ------------------------------------------------------- the keys
     // A popup, so it opens above the agent's panel or the suggestions.
