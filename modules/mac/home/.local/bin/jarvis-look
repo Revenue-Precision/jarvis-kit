@@ -16,7 +16,7 @@ title=$(jq -r '.title // ""' <<<"$info" 2>/dev/null); app=$(jq -r '.app // ""' <
 why=$("$M" screenshot "$IMG" window 2>&1 >/dev/null)
 if [ ! -s "$IMG" ]; then
   why=${why#jarvis-mac: }
-  [ -n "$why" ] || why="The screenshot didn't work. Jarvis menu › Check Jarvis shows what is wrong."
+  [ -n "$why" ] || why="The screenshot didn't work. Jarvis menu › Help › Check Jarvis shows what is wrong."
   notify-send -a Jarvis -t 12000 "Jarvis couldn't look at the screen" "$why"
   ~/.local/bin/jarvis-hud idle; exit 1
 fi

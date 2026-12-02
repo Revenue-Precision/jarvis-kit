@@ -44,6 +44,8 @@ function W.state()
     busy = W.busy or U.null,
     dark = U.dark(),
     contrast = look.IncreaseContrast == true,
+    still = look.ReduceMotion == true,
+    accent = (J.tray and J.tray.accent and J.tray.accent()) or U.null,   -- the system accent colour, "#rrggbb"
   }
 end
 
@@ -181,6 +183,7 @@ function W.show()
   local v = hs.webview.new(frame(700), { developerExtrasEnabled = false }, uc)
   U.opt(v, "windowStyle", { "titled", "closable", "miniaturizable" })
   U.opt(v, "windowTitle", "Jarvis")
+  U.opt(v, "titleVisibility", "hidden")   -- the traffic lights only: the page says what this window is
   U.opt(v, "allowTextEntry", true)
   U.opt(v, "allowNewWindows", false)
   U.opt(v, "deleteOnClose", true)

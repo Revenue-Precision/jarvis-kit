@@ -13,7 +13,7 @@
 --   settings.lua `jarvis-mac setting ...`: see and change the settings without an editor (mac-settings.json)
 -- Your own settings and keys live in ~/.config/jarvis/mac.lua, your own Lua in ~/.config/jarvis/mac.d/*.lua (both kept
 -- across updates). Everything here is plain Lua:
--- change it, or ask Jarvis to, then reload with: jarvis-mac reload   (or Jarvis menu › Settings › Reload Jarvis)
+-- change it, or ask Jarvis to, then reload with: jarvis-mac reload   (or Jarvis menu › Settings › Advanced › Reload Jarvis)
 local M = { version = "0.2.0", errors = {}, loaded = {} }
 package.loaded["jarvis"] = M
 
@@ -91,6 +91,6 @@ if #M.errors > 0 then
   for _, e in ipairs(M.errors) do if tostring(e):match("^mac[.%-]") then yours = yours + 1 end end
   local line = (yours == #M.errors) and "Your Jarvis settings have a mistake." or
     (#M.errors == 1 and "One part of Jarvis didn't load." or (#M.errors .. " parts of Jarvis didn't load."))
-  pcall(M.util.say, line .. " Jarvis menu › Check Jarvis", 6)
+  pcall(M.util.say, line .. " Jarvis menu › Help › Check Jarvis", 6)
 end
 return M

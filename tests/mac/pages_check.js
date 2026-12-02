@@ -46,26 +46,40 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
   await page.setContent(fill(tray, { count: 4, items: ITEMS, dark: true, maxh: 700 }));
   check('four things waiting: four rows, the count beside the title', await page.locator('.item').count() === 4
     && (await page.locator('#head').textContent()) === 'Needs You' && (await page.locator('#count').textContent()) === '4');
-  check('each row says what kind of thing it is, in words', (await page.locator('.meta').allTextContents()).join('|')
-    === 'Wants your OK · routine: renewals|Claude Code session · billing-api|Job failed · voice|Pull request · acme-site');
+  check('two sections: what waits on you, then updates, each with its count', (await page.locator('.sh').allTextContents()).join('|') === 'Waiting on you2|Updates2');
+  check('each row says where it is from in plain words (no "routine:", no repo#number glued to the title)', (await page.locator('.meta').allTextContents()).join('|')
+    === 'Renewals routine · 3 seats, 1,200 a year|billing-api|Job failed|acme-site #41 · Checks passing', (await page.locator('.meta').allTextContents()).join('|'));
+  check('...and the title is the question or the pull request itself', (await page.locator('.title').allTextContents()).join('|')
+    === 'Send the quote to Acme?|Billing agent needs you|Reconcile the November payouts|Fix the VAT total on invoices');
+  check('an approval\'s draft reads as a quotation, the greeting set apart', (await page.locator('.detail.quote b').textContent()) === 'Hi Dana,');
   check('no emoji anywhere on it', plainMac(await page.locator('#panel').innerText()));
   let msgs = await sent(page);
   check('it tells Hammerspoon how tall it is', msgs.some(m => m.height > 200));
+  check('the first row is chosen to begin with, and only the chosen row has a filled button', (await page.locator('.item.sel').count()) === 1
+    && (await page.locator('.item').nth(0).getAttribute('class')).includes('sel') && (await page.locator('button.primary').count()) === 1
+    && (await page.locator('.item.sel button.primary').textContent()) === 'Approve');
   await forget(page); await page.keyboard.press('Enter');
-  check('Return with no row chosen does nothing (a stray Return never approves)', (await sent(page)).length === 0);
-  await page.locator('.item').nth(0).hover(); await page.keyboard.press('Enter');
+  check('Return opens the chosen row and never answers it: an approval has nothing to open, so a stray Return sends nothing', (await sent(page)).filter(m => m.act).length === 0);
+  await page.locator('.item').nth(1).hover(); await page.keyboard.press('Enter');
   check('...and pointing at a row is not choosing it', (await sent(page)).filter(m => m.act).length === 0);
-  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowUp');
   check('the arrow keys choose a row, and the footer names what Return will do',
     (await page.locator('.item.sel').count()) === 1 && (await page.locator('.item.sel .title').textContent()).startsWith('Send the quote')
     && (await page.locator('#foot-do').textContent()) === 'Approve');
   await page.evaluate(d => update(d), { count: 3, items: ITEMS.slice(0, 3), dark: true });
   check('the list changing under you keeps your place', (await page.locator('.item.sel .title').textContent()).startsWith('Send the quote'));
+  check('the footer: ⌘↩ and the name of the chosen row\'s main button', (await page.locator('#foot-go').isVisible()) && !(await page.locator('#foot-open').isVisible()));
+  await forget(page); await page.keyboard.press('Meta+Enter');
+  msgs = (await sent(page)).filter(m => m.act);
+  check('⌘Return does the chosen row\'s main button', msgs.length === 1 && msgs[0].act === 'need:1' && msgs[0].key === 'approve' && msgs[0].hide === false, JSON.stringify(msgs));
+  await page.keyboard.press('Meta+Enter');
+  check('...once: a second ⌘Return while it is being done sends nothing more', (await sent(page)).filter(m => m.act).length === 1);
+  await page.evaluate(d => update(d), { count: 4, items: ITEMS, dark: true, maxh: 700 });
+  await page.keyboard.press('ArrowDown');
   await forget(page); await page.keyboard.press('Enter');
   msgs = (await sent(page)).filter(m => m.act);
-  check('Return then does the chosen row\'s main button', msgs.length === 1 && msgs[0].act === 'need:1' && msgs[0].key === 'approve' && msgs[0].hide === false, JSON.stringify(msgs));
-  await page.keyboard.press('Enter');
-  check('...once: a second Return while it is being done sends nothing more', (await sent(page)).filter(m => m.act).length === 1);
+  check('Return on a session opens it (and closes the tray)', msgs.length === 1 && msgs[0].act === 'session:abc' && msgs[0].key === 'open' && msgs[0].hide === true, JSON.stringify(msgs));
+  await page.evaluate(d => update(d), { count: 4, items: ITEMS, dark: true, maxh: 700 });
   await forget(page); await page.getByRole('button', { name: 'Open session' }).click();
   msgs = (await sent(page)).filter(m => m.act);
   check('a button that opens something also closes the tray', msgs.length === 1 && msgs[0].act === 'session:abc' && msgs[0].key === 'open' && msgs[0].hide === true, JSON.stringify(msgs));
@@ -78,8 +92,23 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
   const lightBg = await page.evaluate(() => getComputedStyle(document.getElementById('panel')).backgroundColor);
   check('it is light on a light Mac and dark on a dark one', darkBg !== lightBg && /rgba?\(2\d\d/.test(lightBg) && /rgba?\(\d\d,/.test(darkBg), darkBg + ' / ' + lightBg);
   await page.evaluate(d => update(d), { count: 0, items: [] });
-  check('nothing waiting: it says so', (await page.locator('.empty').count()) === 1 && (await page.locator('.empty b').textContent()) === 'Nothing needs you.'
-    && !(await page.locator('#count').isVisible()) && !(await page.locator('#foot').isVisible()));
+  check('nothing waiting: it says so, and when it last looked', (await page.locator('.empty').count()) === 1 && (await page.locator('.empty b').textContent()) === 'Nothing needs you'
+    && /Checked \d\d:\d\d\.$/.test(await page.locator('.empty span').textContent())
+    && !(await page.locator('#count').isVisible()) && !(await page.locator('#foot-choose').isVisible()) && (await page.locator('#foot').isVisible()));
+  // longer than the room: a fade over the next row and "N more"
+  await page.evaluate(d => update(d), { count: 8, items: ITEMS.concat(ITEMS.map(i => Object.assign({}, i, { id: i.id + 'b' }))), dark: false, maxh: 380 });
+  check('longer than the screen: the list fades out and says how many more', (await page.locator('#wrap').getAttribute('class') || '').includes('cut')
+    && /^\d+ more$/.test(await page.locator('#morechip').textContent()) && (await page.locator('#morechip').isVisible()));
+  // the ⋯ menu: Dismiss All Updates dismisses the updates only; Open Jarvis Chat
+  await page.evaluate(d => update(d), { count: 4, items: ITEMS, dark: false, maxh: 700 });
+  await forget(page); await page.locator('#more').click(); await page.locator('#m-dismiss').click();
+  msgs = (await sent(page)).filter(m => m.act);
+  check('⋯ › Dismiss All Updates dismisses each update, and nothing that waits on you', msgs.map(m => m.act + ':' + m.key).join('|') === 'job:1130:dismiss|pr:https://github.example/x/1:dismiss', JSON.stringify(msgs));
+  await forget(page); await page.locator('#more').click(); await page.locator('#m-chat').click();
+  check('⋯ › Open Jarvis Chat', (await sent(page)).some(m => m.chat));
+  await page.evaluate(d => update(d), { count: 4, items: ITEMS, dark: false, maxh: 700, accent: '#ffc600' });
+  check('it takes the system accent colour, with dark text on yellow', (await page.evaluate(() => getComputedStyle(document.querySelector('button.primary')).backgroundColor)) === 'rgb(255, 198, 0)'
+    && (await page.evaluate(() => getComputedStyle(document.querySelector('button.primary')).color)) === 'rgb(29, 29, 31)');
   await page.close();
 
   // ------------------------------------------------------------------ the tray: permissions and stopped jobs
@@ -92,16 +121,20 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
   ];
   page = await browser.newPage({ viewport: { width: 452, height: 760 } });
   await page.setContent(fill(tray, { count: 2, items: PERM, dark: false, maxh: 700 }));
-  check('a permission says so in words, and a stopped job says stopped, not failed', (await page.locator('.meta').allTextContents()).join('|')
-    === 'Wants permission · billing-api|Job stopped · voice');
+  check('a permission says where it is from, and a stopped job says stopped, not failed', (await page.locator('.meta').allTextContents()).join('|')
+    === 'billing-api|Job stopped', (await page.locator('.meta').allTextContents()).join('|'));
   check('the permission shows exactly what will run, in a fixed-width box', (await page.locator('.detail.cmd').textContent()) === 'npm test -- --run invoices'
     && /mono|Menlo/i.test(await page.evaluate(() => getComputedStyle(document.querySelector('.detail.cmd')).fontFamily)));
   check('its buttons: Allow Once, Deny, Open Session', (await page.locator('.item').nth(0).locator('button').allTextContents()).join('|') === 'Allow Once|Deny|Open Session');
-  check('it has a picture of its own, on the warning colour', (await page.locator('.item').nth(0).locator('.ic.warn svg path').count()) === 2);
+  check('it has a picture of its own, on the warning colour', (await page.locator('.item').nth(0).locator('.ic.warn svg path').count()) >= 1);
+  check('its main button is the only filled one, Deny reads in red and Open Session is quiet', (await page.locator('button.primary').allTextContents()).join() === 'Allow Once'
+    && (await page.locator('.item').nth(0).locator('button.danger').textContent()) === 'Deny' && (await page.locator('.item').nth(0).locator('button.quiet').textContent()) === 'Open Session');
   check('no emoji on it', plainMac(await page.locator('#panel').innerText()));
   await forget(page); await page.keyboard.press('Enter');
-  check('a stray Return allows nothing', (await sent(page)).filter(m => m.act).length === 0);
-  await page.getByRole('button', { name: 'Deny' }).click();
+  msgs = (await sent(page)).filter(m => m.act);
+  check('a stray Return allows nothing: it opens the session that asks', msgs.length === 1 && msgs[0].key === 'open', JSON.stringify(msgs));
+  await page.evaluate(d => update(d), { count: 2, items: PERM, dark: false, maxh: 700 });
+  await forget(page); await page.getByRole('button', { name: 'Deny' }).click();
   msgs = (await sent(page)).filter(m => m.act);
   check('Deny answers it and keeps the tray open', msgs.length === 1 && msgs[0].act === 'permission:1-2' && msgs[0].key === 'deny' && msgs[0].hide === false, JSON.stringify(msgs));
   const lightIc = await page.evaluate(() => getComputedStyle(document.querySelector('.item .ic.warn')).color);
@@ -120,6 +153,11 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
     && (await page.locator('#lede').textContent()).startsWith('Allow three things'));
   check('one blue button at a time: the next thing to allow', (await page.locator('button.primary').count()) === 1
     && (await page.locator('#p-accessibility button').getAttribute('class')).includes('primary'));
+  check('three steps, the first open: Step 1 of 3, and Continue waits as a plain button', (await page.locator('#stepword').textContent()) === 'Step 1 of 3'
+    && (await page.locator('.step.open').count()) === 1 && (await page.locator('#step1').getAttribute('class')).includes('open')
+    && (await page.locator('#done').textContent()) === 'Continue' && !(await page.locator('#done').getAttribute('class') || '').includes('primary'));
+  check('the later steps are one line each', (await page.locator('#sum2').textContent()) === 'Sign in to Claude · speech to text and voice to download'
+    && (await page.locator('#k-sum').getAttribute('aria-label')) === 'Hold Control-Option-V');
   await forget(page); await page.locator('#p-accessibility button').click();
   check('Allow… asks Hammerspoon for that permission', JSON.stringify((await sent(page)).filter(m => m.ask)) === '[{"ask":"accessibility"}]');
   await forget(page); await page.keyboard.press('Enter');
@@ -127,15 +165,16 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
   check('the keys are shown as key caps, with a name a screen reader can say', (await page.locator('#k-talk kbd').allTextContents()).join('') === '⌃⌥V'
     && (await page.locator('#k-talk').getAttribute('aria-label')) === 'Control-Option-V' && (await page.locator('#k-stop').getAttribute('aria-label')) === 'Control-Option-Period');
   // a 13-inch laptop has room for about 700 points of page: the window scrolls there, with its last row kept in view
-  check('on a small screen Done stays in view (the last row sticks to the bottom of the window)',
-    await page.evaluate(() => document.getElementById('done').getBoundingClientRect().bottom <= window.innerHeight
-      && document.querySelector('[data-open=guide]').getBoundingClientRect().bottom <= window.innerHeight));
+  await page.setViewportSize({ width: 640, height: 420 });
+  check('on a small screen Continue stays in view (the footer sticks to the bottom of the window)',
+    await page.evaluate(() => document.getElementById('done').getBoundingClientRect().bottom <= window.innerHeight));
+  await page.setViewportSize({ width: 640, height: 700 });
   await forget(page);
   await page.evaluate(() => new Promise(done => { update(STATE); requestAnimationFrame(() => requestAnimationFrame(done)); }));
   const heights = (await sent(page)).filter(m => m.height).map(m => m.height);
   const content = await page.evaluate(() => document.querySelector('main').offsetHeight);
   check('it tells Hammerspoon the height of its content, not of the window (so the window can shrink as well as grow)',
-    heights.length >= 1 && heights[heights.length - 1] === content && content > 700, JSON.stringify(heights) + ' / ' + content);
+    heights.length >= 1 && heights[heights.length - 1] === content && content > 400 && content + 28 <= 700, JSON.stringify(heights) + ' / ' + content);
   await page.evaluate(s => update(s), Object.assign({}, FRESH, { permissions: { accessibility: true, microphone: false, screenRecording: false }, asked: { microphone: true }, busy: 'setup-voice', keys: Object.assign({}, KEYS, { prompt: null }) }));
   check('a tick appears the moment something is allowed, and the blue button moves on', (await page.locator('#p-accessibility .tick').isVisible())
     && !(await page.locator('#p-accessibility button').isVisible()) && (await page.locator('#p-microphone button').getAttribute('class')).includes('primary')
@@ -149,7 +188,12 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
     && (await page.locator('#s-stt button').getAttribute('title')) === 'When the other download has finished' && (await page.locator('#s-voice button').getAttribute('title')) === '');
   await page.evaluate(s => update(s), Object.assign({}, FRESH, { claude: 'missing' }));
   check('without Claude Code the button installs it', (await page.locator('#s-claude button').textContent()) === 'Install…');
-  await forget(page); await page.locator('#s-stt button').click(); await page.locator('button[data-try=tray]').click(); await page.locator('button[data-open=guide]').click();
+  await page.locator('#step2 .sh').click();
+  check('a step can be opened by its heading', (await page.locator('#step2').getAttribute('class')).includes('open') && (await page.locator('#stepword').textContent()) === 'Step 2 of 3');
+  await forget(page); await page.locator('#s-stt button').click();
+  await page.locator('#done').click();
+  check('Continue opens the next step', (await page.locator('#step3').getAttribute('class')).includes('open') && (await page.locator('#done').textContent()) === 'Done');
+  await page.locator('button[data-try=tray]').click(); await page.locator('button[data-open=guide]').click();
   check('the guide button names what it opens', (await page.locator('button[data-open=guide]').textContent()) === 'What to Say First');
   check('Download, Open and What to Say First each tell Hammerspoon what to do',
     JSON.stringify((await sent(page)).filter(m => !m.height)) === '[{"run":"setup-stt"},{"try":"tray"},{"open":"guide"}]', JSON.stringify(await sent(page)));
@@ -166,10 +210,15 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
   await page.evaluate(s => update(s), Object.assign({ dark: true }, READY));
   check('everything allowed: it says Jarvis is ready, and Done is the blue button', (await page.locator('#title').textContent()) === 'Jarvis is ready, Sam'
     && (await page.locator('button.primary').count()) === 1 && (await page.locator('#done').getAttribute('class')).includes('primary')
-    && (await page.locator('.row.ok').count()) === 6);
+    && (await page.locator('.row.ok').count()) === 6 && (await page.locator('#step3').getAttribute('class')).includes('open')
+    && (await page.locator('.step.done').count()) === 2);
   await forget(page); await page.keyboard.press('Enter');
   check('...and Return is Done', (await sent(page)).some(m => m.done));
-  check('it follows the Mac into dark mode', (await page.evaluate(() => getComputedStyle(document.body).backgroundColor)) === 'rgb(30, 30, 32)');
+  check('it follows the Mac into dark mode', (await page.evaluate(() => getComputedStyle(document.body).backgroundColor)) === 'rgb(35, 35, 37)');
+  await forget(page); await page.locator('#skip').click();
+  check('Skip for Now closes the window', (await sent(page)).some(m => m.close));
+  await page.locator('#help').click();
+  check('the ? button explains Hammerspoon and restarts', (await page.locator('#note').isVisible()) && (await page.locator('#note').textContent()).includes('Hammerspoon'));
   check('no emoji on it either', plainMac(await page.locator('main').innerText()));
   await page.close();
 

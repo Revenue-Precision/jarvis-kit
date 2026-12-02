@@ -317,8 +317,10 @@ def from_prs(sn):
         url = p.get("url", "")
         if not url or p.get("isDraft") or f"pr:{url}" in sn:
             continue
-        out.append({"id": f"pr:{url}", "kind": "pr", "title": f"{p.get('repo', '')}#{p.get('number', '')}  {p.get('title', '')}",
-                    "detail": f"checks: {p.get('checks', '?')}", "source": p.get("repo", ""), "ts": now(), "seenkey": f"pr:{url}", "url": url,
+        # the tray shows "acme-site #41 · Checks passing" from the repo, number and checks fields; the title is the PR's own
+        out.append({"id": f"pr:{url}", "kind": "pr", "title": str(p.get("title", "")) or f"{p.get('repo', '')}#{p.get('number', '')}",
+                    "detail": "", "repo": p.get("repo", ""), "number": p.get("number", ""), "checks": p.get("checks", ""),
+                    "source": p.get("repo", ""), "ts": now(), "seenkey": f"pr:{url}", "url": url,
                     "actions": [{"key": "open", "label": "Open on GitHub", "primary": True, "hide": True}, {"key": "dismiss", "label": "Dismiss"}]})
     return out
 
@@ -330,6 +332,10 @@ def items():
     its.sort(key=lambda i: (ORDER.get(i["kind"], 9), -int(i.get("ts", 0))))
     for i in its:
         i["age"] = ago(i.get("ts", now()))
+        # the tray's two sections: what blocks someone until you answer, and what you can read later
+        waits = i["kind"] in ("permission", "approval", "decision") or (i["kind"] == "notify" and i.get("actions")) \
+            or (i["kind"] == "session" and str(i.get("title", "")).endswith("needs you"))
+        i["section"] = "wait" if waits else "update"
     return its
 
 

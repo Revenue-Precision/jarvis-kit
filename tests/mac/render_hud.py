@@ -238,7 +238,7 @@ def page(layers, theme, icon="", count=""):
 def menubar_icon(MOCK, theme):
     """The menu bar icon as menubar.lua drew it (a 22-point canvas turned into a template image): macOS tints a
     template image for the menu bar, so its black becomes white on a dark bar."""
-    for c in MOCK.canvases.values():
+    for c in reversed(list(MOCK.canvases.values())):   # the icon menubar.lua drew last (with or without its dot)
         f = c._frame
         if float(f["w"]) == 22 and float(f["h"]) == 22 and c[1] is not None:
             del _defs[:]
@@ -296,7 +296,9 @@ def main():
         ("island-needs-you", lambda: (hud("idle"), info(agents=2, meeting="Pricing review in 12m", focus=0), J.hud.setNeeds(2))),
         ("island-focus", lambda: (J.hud.setNeeds(0), info(agents=0, meeting="", focus=18))),
         ("island-note", lambda: (info(), J.hud.flash("Muted.", 5))),
-        ("overlay-thinking", lambda: (info(), J.hud.reload("overlay"), hud("thinking", "research the three best standing desks"))),
+        ("island-nonotch", lambda: (setattr(J.cfg.hud, "notch", False), info(meeting="Pricing review in 12m"), J.hud.setNeeds(2))),
+        ("island-nonotch-listening", lambda: (info(), J.hud.setNeeds(0), hud("listening", "put Safari on the left half"))),
+        ("overlay-thinking", lambda: (setattr(J.cfg.hud, "notch", None), info(), J.hud.reload("overlay"), hud("thinking", "research the three best standing desks"))),
         ("overlay-speaking", lambda: hud("speaking", "I found three. The Flexispot is the best value.")),
         ("theme-idle", lambda: (J.hud.reload("theme"), hud("idle"))),
     ]
@@ -307,8 +309,7 @@ def main():
         # the rings are three canvases (the dimming, the rings, the words); the island is drawn last, on top
         layers = [l for l in (canvas_svg(J.hud.dim), canvas_svg(J.hud.reactor), canvas_svg(J.hud.words), canvas_svg(J.hud.pill)) if l]
         path = os.path.join(out, f"{name}.html")
-        needs = int(J.hud.needs or 0)
-        open(path, "w", encoding="utf-8").write(page(layers, theme, icon, f" {needs}" if needs else ""))
+        open(path, "w", encoding="utf-8").write(page(layers, theme, menubar_icon(MOCK, theme), ""))   # no number beside the icon
         jobs.append({"html": path, "png": os.path.join(out, f"{name}.png"), "width": W, "height": H})
         pill = canvas_svg(J.hud.pill)
         if pill and name.startswith("island"):   # a close-up, twice the size, of the top of the screen around the island

@@ -859,7 +859,7 @@ elif [ "$DRY" != 1 ]; then
     command -v claude >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude" ] || [ -x "$HOME/.claude/local/claude" ] \
       || say_ "    - Claude Code isn't installed yet: click Install… beside Claude in the Jarvis window (or run: jarvis-claude-login)"
     say_ "    - macOS may say \"Background Items Added\" a few times: that is Jarvis's schedule (the morning brief, the nudges, the night run). Leave them on."
-    say_ "    - Quick commands: hold ⌃⌥V (Control-Option-V) and speak, or ⌃⌥H to type. What needs you: ⌃⌥N. Everything else: the ringed J in the menu bar."
+    say_ "    - Quick commands: hold ⌃⌥V (Control-Option-V) and speak, or ⌃⌥H to type. What needs you: ⌃⌥N. Everything else: the Jarvis icon (a dot in two rings) in the menu bar."
     say_ "    - Open Jarvis: run jarvis   (Jarvis Chat if it's built, else a chat in this terminal)"
   elif command -v jarvis-chat >/dev/null 2>&1; then say_ "    - Open Jarvis: tap SUPER, type Jarvis Chat, press Enter (or run: jarvis)"
   else say_ "    - Open Jarvis: run jarvis   (a chat in this terminal; the Jarvis Chat window comes with ./install.sh --build-apps)"; fi

@@ -193,7 +193,7 @@ def add(a):
     systemctl("daemon-reload")
     if not systemctl("enable", "--now", trig):
         log("routine-trigger-failed", trig)
-        print(f"Saved \"{r['name']}\", but its schedule didn't start. Jarvis menu › Check Jarvis shows what is wrong."); return 1
+        print(f"Saved \"{r['name']}\", but its schedule didn't start. Jarvis menu › Help › Check Jarvis shows what is wrong."); return 1
     log("routine-add", f"{r['id']}: {r['when']}")
     print(f"Routine added: {r['name']}, {r['when']}." + ("" if r["weekends"] or r["type"] != "calendar" else " Weekdays only."))
     return 0

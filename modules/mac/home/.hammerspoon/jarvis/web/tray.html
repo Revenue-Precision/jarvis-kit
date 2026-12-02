@@ -2,115 +2,279 @@
 <html lang="en"><head><meta charset="utf-8">
 <title>Needs You</title>
 <style>
-/* Follows the Mac: light or dark (tray.lua says which; the media query covers a page opened on its own), and the
-   Accessibility › Display switches for contrast and motion. */
+/* Needs You: a popover under the menu bar. Follows the Mac: light or dark (tray.lua says which; the media query covers
+   a page opened on its own), the system accent colour (tray.lua passes it), Increase Contrast and Reduce Motion.
+   The colour names are the design tokens Jarvis uses everywhere (popover, text2, separator, accent, warning...). */
 :root{
   color-scheme: light dark;
-  --bg:rgba(246,246,247,.985); --line:rgba(0,0,0,.1); --edge:rgba(0,0,0,.14); --fg:#1d1d1f; --soft:#5f5f64; --faint:#8a8a8f;
-  --accent:#007aff; --on-accent:#fff; --warn:#c96a00; --bad:#d70015; --ok:#1a8f3c; --chip:rgba(0,0,0,.06); --chip-hi:rgba(0,0,0,.1);
-  --sel:rgba(0,122,255,.1); --shadow:0 10px 26px rgba(0,0,0,.22); --hover:rgba(0,0,0,.03); --focus:rgba(0,122,255,.55);
+  --popover:rgba(251,251,252,.98); --surface:#fff; --surface-raised:#fff;
+  --text:#1d1d1f; --text-2:#6e6e73; --text-3:#8e8e93; --separator:rgba(0,0,0,.09); --border:rgba(0,0,0,.09); --border-strong:rgba(0,0,0,.15);
+  --fill-hover:rgba(0,0,0,.04); --fill-pressed:rgba(0,0,0,.08); --fill-subtle:rgba(0,0,0,.045);
+  --accent:#0088ff; --accent-subtle:rgba(0,136,255,.12); --on-accent:#fff; --focus-ring:rgba(0,136,255,.45);
+  --success-text:#007a2c; --success-bg:rgba(52,199,89,.14);
+  --warning-text:#ad4a00; --warning-bg:rgba(255,141,40,.15);
+  --danger-text:#d70015; --danger-bg:rgba(255,56,60,.12);
+  --button:#fff; --button-edge:0 0 0 1px var(--border-strong),0 .5px 1px rgba(0,0,0,.1);
+  --sh-popover:0 0 0 .5px rgba(0,0,0,.12),0 8px 24px rgba(0,0,0,.16);
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme=light]){
-  --bg:rgba(38,38,40,.985); --line:rgba(255,255,255,.1); --edge:rgba(255,255,255,.16); --fg:#f5f5f7; --soft:#b4b4ba; --faint:#8e8e93;
-  --accent:#0a84ff; --warn:#ff9f0a; --bad:#ff453a; --ok:#30d158; --chip:rgba(255,255,255,.1); --chip-hi:rgba(255,255,255,.16);
-  --sel:rgba(10,132,255,.2); --shadow:0 10px 28px rgba(0,0,0,.5); --hover:rgba(255,255,255,.05); --focus:rgba(10,132,255,.6);
+  --popover:rgba(42,42,44,.985); --surface:#262628; --surface-raised:#2c2c2e;
+  --text:#f5f5f7; --text-2:#a1a1a6; --text-3:#76767b; --separator:rgba(255,255,255,.09); --border:rgba(255,255,255,.08); --border-strong:rgba(255,255,255,.15);
+  --fill-hover:rgba(255,255,255,.05); --fill-pressed:rgba(255,255,255,.1); --fill-subtle:rgba(255,255,255,.07);
+  --accent:#0091ff; --accent-subtle:rgba(0,145,255,.2); --focus-ring:rgba(0,145,255,.5);
+  --success-text:#30d158; --success-bg:rgba(48,209,88,.18);
+  --warning-text:#ff9f45; --warning-bg:rgba(255,146,48,.2);
+  --danger-text:#ff6165; --danger-bg:rgba(255,66,69,.18);
+  --button:rgba(255,255,255,.1); --button-edge:inset 0 .5px 0 rgba(255,255,255,.08);
+  --sh-popover:0 0 0 .5px rgba(255,255,255,.13),0 8px 24px rgba(0,0,0,.5);
 }}
 :root[data-theme=dark]{
-  --bg:rgba(38,38,40,.985); --line:rgba(255,255,255,.1); --edge:rgba(255,255,255,.16); --fg:#f5f5f7; --soft:#b4b4ba; --faint:#8e8e93;
-  --accent:#0a84ff; --warn:#ff9f0a; --bad:#ff453a; --ok:#30d158; --chip:rgba(255,255,255,.1); --chip-hi:rgba(255,255,255,.16);
-  --sel:rgba(10,132,255,.2); --shadow:0 10px 28px rgba(0,0,0,.5); --hover:rgba(255,255,255,.05); --focus:rgba(10,132,255,.6);
+  --popover:rgba(42,42,44,.985); --surface:#262628; --surface-raised:#2c2c2e;
+  --text:#f5f5f7; --text-2:#a1a1a6; --text-3:#76767b; --separator:rgba(255,255,255,.09); --border:rgba(255,255,255,.08); --border-strong:rgba(255,255,255,.15);
+  --fill-hover:rgba(255,255,255,.05); --fill-pressed:rgba(255,255,255,.1); --fill-subtle:rgba(255,255,255,.07);
+  --accent:#0091ff; --accent-subtle:rgba(0,145,255,.2); --focus-ring:rgba(0,145,255,.5);
+  --success-text:#30d158; --success-bg:rgba(48,209,88,.18);
+  --warning-text:#ff9f45; --warning-bg:rgba(255,146,48,.2);
+  --danger-text:#ff6165; --danger-bg:rgba(255,66,69,.18);
+  --button:rgba(255,255,255,.1); --button-edge:inset 0 .5px 0 rgba(255,255,255,.08);
+  --sh-popover:0 0 0 .5px rgba(255,255,255,.13),0 8px 24px rgba(0,0,0,.5);
 }
-:root[data-contrast=more]{--bg:Canvas; --line:rgba(127,127,127,.7); --edge:CanvasText; --soft:CanvasText; --faint:CanvasText}
-@media (prefers-contrast: more){:root{--line:rgba(127,127,127,.7); --edge:CanvasText; --soft:CanvasText; --faint:CanvasText}}
+/* Increase Contrast: stronger lines and secondary text, as the Mac's own controls do */
+:root[data-contrast=more]{--separator:rgba(0,0,0,.25); --border:rgba(0,0,0,.25); --border-strong:rgba(0,0,0,.4); --text-2:#48484a; --text-3:#6e6e73; --popover:#fbfbfc}
+:root[data-contrast=more][data-theme=dark]{--separator:rgba(255,255,255,.25); --border:rgba(255,255,255,.25); --border-strong:rgba(255,255,255,.4); --text-2:#c7c7cc; --text-3:#a1a1a6; --popover:#2a2a2c}
+@media (prefers-contrast: more){:root:not([data-theme=dark]){--separator:rgba(0,0,0,.25); --border-strong:rgba(0,0,0,.4); --text-2:#48484a}}
 *{box-sizing:border-box}
-html,body{margin:0;background:transparent;color:var(--fg);font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;-webkit-user-select:none;user-select:none;cursor:default}
-#panel{margin:2px 16px 26px;background:var(--bg);border:.5px solid var(--edge);border-radius:14px;overflow:hidden;box-shadow:var(--shadow)}
-header{display:flex;align-items:center;gap:8px;padding:11px 14px 10px;border-bottom:1px solid var(--line)}
-header h1{font-size:13px;font-weight:600;margin:0;flex:1}
-#count{min-width:19px;height:19px;padding:0 6px;border-radius:10px;background:var(--warn);color:#fff;font-size:11.5px;font-weight:700;display:none;align-items:center;justify-content:center}
-#count.some{display:inline-flex}
-:root[data-theme=dark] #count{color:#201400}
-#close{all:unset;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;color:var(--faint)}
-#close:hover{background:var(--chip);color:var(--fg)}
-#close:focus-visible{outline:2px solid var(--accent)}
-#close svg{width:9px;height:9px;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
-#list{max-height:var(--list,468px);overflow-y:auto}
-.item{display:flex;gap:11px;padding:11px 14px 12px;border-top:1px solid var(--line)}
-.item:first-child{border-top:0}
-.item:hover{background:var(--hover)}
-.item.sel{background:var(--sel)}
+html,body{margin:0;background:transparent;color:var(--text);font:400 13px/18px -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;
+  letter-spacing:-.006em;-webkit-font-smoothing:antialiased;-webkit-user-select:none;user-select:none;cursor:default}
+#panel{position:relative;margin:2px 16px 26px;background:var(--popover);border-radius:12px;overflow:hidden;box-shadow:var(--sh-popover)}
+header{height:44px;display:flex;align-items:center;gap:8px;padding:0 8px 0 16px}
+header h1{font-weight:600;font-size:13px;line-height:18px;margin:0;flex:none}
+#count{color:var(--text-2);font-variant-numeric:tabular-nums;flex:1}
+#more{all:unset;width:24px;height:24px;border-radius:6px;display:grid;place-items:center;color:var(--text-2)}
+#more:hover,#more[aria-expanded=true]{background:var(--fill-hover);color:var(--text)}
+#more:focus-visible{box-shadow:0 0 0 3px var(--focus-ring)}
+#more svg{width:14px;height:14px;fill:currentColor}
+#menu{position:absolute;right:8px;top:38px;z-index:5;min-width:200px;padding:5px;border-radius:8px;background:var(--surface-raised);box-shadow:var(--sh-popover)}
+#menu[hidden]{display:none}
+#menu button{all:unset;display:block;width:100%;box-sizing:border-box;padding:3px 10px;border-radius:5px;font:inherit;color:var(--text)}
+#menu button:hover,#menu button:focus-visible{background:var(--accent);color:var(--on-accent)}
+#menu button:disabled{color:var(--text-3);background:none}
+#wrap{position:relative}
+#list{max-height:var(--list,640px);overflow-y:auto;padding:0 6px 6px;scrollbar-width:thin}
+#list::-webkit-scrollbar{width:7px}#list::-webkit-scrollbar-thumb{background:var(--fill-pressed);border-radius:4px}
+.sh{display:flex;align-items:center;gap:6px;height:28px;padding:6px 10px 0;font-weight:600;font-size:11px;line-height:14px;color:var(--text-2);letter-spacing:.005em}
+.sh .c{font-weight:400;font-variant-numeric:tabular-nums}
+.item{position:relative;display:flex;gap:12px;padding:10px;border-radius:8px}
+.item + .item::before{content:"";position:absolute;top:0;left:50px;right:10px;height:1px;background:var(--separator)}
+.item:hover:not(.sel){background:var(--fill-hover)}
+.item:hover::before,.item:hover + .item::before{opacity:0}
+.item.sel{background:var(--accent-subtle)}
+.item.sel::before,.item.sel + .item::before{display:none}
 .item.busy{opacity:.55}
-.ic{width:26px;height:26px;border-radius:7px;flex:none;display:grid;place-items:center;background:var(--chip);color:var(--soft);margin-top:1px}
-.ic svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-/* a coloured picture sits on a wash of its own colour (drawn from the text colour, so it needs no colour maths) */
-.ic.warn,.ic.bad,.ic.ok,.ic.accent,.empty .tick{position:relative;background:none}
-.ic.warn::before,.ic.bad::before,.ic.ok::before,.ic.accent::before,.empty .tick::before{content:"";position:absolute;top:0;right:0;bottom:0;left:0;border-radius:inherit;background:currentColor;opacity:.15}
-.ic svg,.empty .tick svg{position:relative}
-.ic.warn{color:var(--warn)} .ic.bad{color:var(--bad)} .ic.ok{color:var(--ok)} .ic.accent{color:var(--accent)}
+/* the picture: a 28 tile tinted by state, over an opaque surface so a selected row's blue never greys it */
+.ic{width:28px;height:28px;border-radius:7px;flex:none;display:grid;place-items:center;background:var(--fill-subtle);color:var(--text-2)}
+.ic svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.ic.warn{background:linear-gradient(var(--warning-bg),var(--warning-bg)),var(--surface);color:var(--warning-text)}
+.ic.bad{background:linear-gradient(var(--danger-bg),var(--danger-bg)),var(--surface);color:var(--danger-text)}
+.ic.ok{background:linear-gradient(var(--success-bg),var(--success-bg)),var(--surface);color:var(--success-text)}
 .main{flex:1;min-width:0}
 .top{display:flex;align-items:baseline;gap:8px}
 .title{font-weight:600;flex:1;overflow-wrap:anywhere}
-.age{color:var(--faint);font-size:11.5px;flex:none;font-variant-numeric:tabular-nums}
-.meta{color:var(--faint);font-size:11.5px;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.detail{color:var(--soft);white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
-.detail.cmd{font:12px/1.4 ui-monospace,"SF Mono",Menlo,monospace;color:var(--fg);background:var(--chip);border-radius:6px;padding:5px 8px;margin-top:6px;-webkit-line-clamp:6}
-.actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
-.actions button{font:inherit;border:0;border-radius:6px;padding:3px 11px;background:var(--chip);color:var(--fg)}
-.actions button:hover{background:var(--chip-hi)}
-.actions button.primary{background:var(--accent);color:var(--on-accent);font-weight:600}
-.actions button.primary:hover{filter:brightness(1.07)}
-.actions button.danger{color:var(--bad)}
-.actions button:focus-visible{outline:3px solid var(--focus);outline-offset:1px}
+.age{font-size:12px;line-height:16px;color:var(--text-2);flex:none;font-variant-numeric:tabular-nums}
+.meta{font-size:12px;line-height:16px;color:var(--text-2);margin-top:1px;letter-spacing:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meta .good{color:var(--success-text)} .meta .bad{color:var(--danger-text)}
+.detail{font-size:12px;line-height:17px;color:var(--text-2);margin-top:6px;letter-spacing:0;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.detail.cmd{font:400 11.5px/16px ui-monospace,"SF Mono",Menlo,monospace;color:var(--text);background:var(--fill-subtle);border-radius:6px;padding:6px 8px;margin-top:8px;-webkit-line-clamp:6}
+/* an approval's draft is a quotation of what would be sent, not Jarvis talking */
+.detail.quote{-webkit-line-clamp:2;margin-top:8px;padding:2px 0 2px 10px;border-left:2px solid var(--border-strong);border-radius:0}
+.detail.quote b{color:var(--text);font-weight:500}
+.actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.actions button{font-weight:400;font-size:12px;line-height:16px;height:24px;padding:0 10px;border:0;border-radius:6px;background:var(--button);box-shadow:var(--button-edge);color:var(--text);white-space:nowrap}
+.actions button:hover{background:var(--fill-pressed)}
+.actions button.primary{background:var(--accent);color:var(--on-accent);font-weight:500;box-shadow:0 .5px 1px rgba(0,0,0,.12)}
+.actions button.primary:hover{background:var(--accent);filter:brightness(1.07)}
+.actions button.danger{color:var(--danger-text)}
+.actions button.quiet{background:none;box-shadow:none;padding:0 8px;color:var(--text-2)}
+.actions button.quiet:hover{background:var(--fill-hover);color:var(--text)}
+.actions button:focus-visible{outline:none;box-shadow:0 0 0 3px var(--focus-ring)}
 .actions button:disabled{opacity:.6}
-.empty{padding:26px 22px 28px;text-align:center;color:var(--soft)}
-.empty .tick{width:34px;height:34px;border-radius:50%;margin:0 auto 9px;display:grid;place-items:center;color:var(--ok)}
-.empty .tick svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.empty b{display:block;color:var(--fg);font-weight:600;margin-bottom:2px}
-footer{display:none;gap:14px;padding:7px 14px 8px;border-top:1px solid var(--line);color:var(--faint);font-size:11px}
-footer.some{display:flex}
-footer kbd{font:inherit;color:var(--soft)}
-@media (prefers-reduced-motion: no-preference){:root:not([data-motion=less]) .item{transition:background .12s, opacity .15s}}
+/* longer than the room: the list fades out over the next row, and says how many more there are */
+#fade{position:absolute;left:0;right:0;bottom:0;height:36px;background:linear-gradient(to bottom,transparent,var(--popover));pointer-events:none;opacity:0}
+#wrap.cut #fade{opacity:1}
+#morechip{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);font-weight:500;font-size:11px;line-height:14px;color:var(--text-2);background:var(--surface-raised);box-shadow:var(--sh-popover);border-radius:10px;padding:3px 9px;pointer-events:none}
+#morechip[hidden]{display:none}
+.empty{display:flex;flex-direction:column;align-items:center;text-align:center;padding:36px 24px 44px}
+.empty .ei{color:var(--text-3);margin-bottom:12px}
+.empty .ei svg{width:32px;height:32px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round;display:block}
+.empty b{font-weight:600;font-size:15px;line-height:20px;letter-spacing:-.012em}
+.empty span{font-size:12px;line-height:16px;color:var(--text-2);margin-top:4px;max-width:300px;letter-spacing:0}
+footer{height:34px;display:flex;align-items:center;gap:14px;padding:0 14px;border-top:1px solid var(--separator);font-size:12px;line-height:16px;color:var(--text-2);letter-spacing:0}
+footer > span{display:inline-flex;align-items:center;gap:5px}
+footer .grow{flex:1}
+footer [hidden]{display:none}
+kbd{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:4px;background:var(--fill-subtle);box-shadow:inset 0 0 0 1px var(--border);font-weight:500;font-size:11px;line-height:14px;color:var(--text-2)}
+kbd + kbd{margin-left:-2px}
+@media (prefers-reduced-motion: no-preference){:root:not([data-motion=less]) .item{transition:background .1s cubic-bezier(.33,1,.68,1),opacity .15s}}
 </style></head>
 <body>
 <div id="panel" role="dialog" aria-labelledby="head">
-  <header><h1 id="head">Needs You</h1><span id="count" aria-hidden="true"></span>
-    <button id="close" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button></header>
-  <div id="list" role="list"></div>
-  <footer id="foot"><span><kbd>↑</kbd> <kbd>↓</kbd> choose</span><span id="foot-go" hidden><kbd>↩</kbd> <span id="foot-do"></span></span><span><kbd>esc</kbd> close</span></footer>
+  <header><h1 id="head">Needs You</h1><span id="count"></span>
+    <button id="more" title="More" aria-label="More" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.6" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15.4" cy="10" r="1.5"/></svg></button></header>
+  <div id="menu" role="menu" hidden><button role="menuitem" id="m-dismiss">Dismiss All Updates</button><button role="menuitem" id="m-chat">Open Jarvis Chat</button></div>
+  <div id="wrap"><div id="list" role="list"></div><div id="fade"></div><div id="morechip" hidden></div></div>
+  <footer id="foot"><span id="foot-choose"><kbd>↑</kbd><kbd>↓</kbd>Choose</span><span id="foot-open" hidden><kbd>↩</kbd>Open</span><span id="foot-go" hidden><kbd>⌘</kbd><kbd>↩</kbd><span id="foot-do"></span></span><span class="grow"></span><span><kbd>esc</kbd>Close</span></footer>
 </div>
 <script>
 let DATA = /*DATA*/null;
 let sel = -1, selId = null;
-// what each kind of item is called, its picture, and how loud it is
+// each kind: its picture, its tint, the words for its kind, and which section it belongs in
+const ICONS = {
+  shield: '<path d="M10 2.6l6 2.3v4.6c0 3.6-2.5 6.4-6 7.9-3.5-1.5-6-4.3-6-7.9V4.9z"/>',
+  check: '<path d="M4.6 10.4 8.2 14l7.2-7.8"/>',
+  bubble: '<path d="M4 5.6A2.6 2.6 0 0 1 6.6 3h6.8A2.6 2.6 0 0 1 16 5.6v4.8A2.6 2.6 0 0 1 13.4 13H9.2L5.8 16v-3.1A2.6 2.6 0 0 1 4 10.4z"/>',
+  terminal: '<rect x="2.6" y="4" width="14.8" height="12" rx="2.4"/><path d="M6 8.4l2.4 2-2.4 2M10.6 12.6h3.4"/>',
+  doc: '<path d="M5.4 2.8h6l3.6 3.6v10.8H5.4z"/><path d="M11.2 3v3.6h3.6M7.8 10.2h4.4M7.8 13h4.4"/>',
+  alert: '<circle cx="10" cy="10" r="7"/><path d="M10 6.4v4.2M10 13.5h.01" stroke-width="1.9"/>',
+  pr: '<circle cx="6" cy="5" r="1.9"/><circle cx="6" cy="15" r="1.9"/><circle cx="14" cy="15" r="1.9"/><path d="M6 6.9v6.2M14 13.1V9.2a2.6 2.6 0 0 0-2.6-2.6H8.6"/><path d="M10.2 4.9 8.5 6.6l1.7 1.7"/>',
+  bell: '<path d="M5.4 13.6V9a4.6 4.6 0 0 1 9.2 0v4.6l1.4 1.4H4z"/><path d="M8.4 17.2h3.2"/>',
+  info: '<circle cx="10" cy="10" r="7"/><path d="M10 9.2v4.4M10 6.6h.01" stroke-width="1.8"/>',
+  checkcircle: '<circle cx="10" cy="10" r="7"/><path d="M6.8 10.2l2.2 2.2 4.2-4.6"/>',
+};
 const KIND = {
-  permission: ["Wants permission", "warn", '<path d="M10 2.6l6 2.3v4.6c0 3.6-2.5 6.4-6 7.9-3.5-1.5-6-4.3-6-7.9V4.9z"/><path d="M10 7v3.6M10 13h.01"/>'],
-  approval: ["Wants your OK", "warn", '<circle cx="10" cy="10" r="7"/><path d="M6.8 10.2l2.2 2.2 4.2-4.6"/>'],
-  decision: ["Decision", "warn", '<circle cx="10" cy="10" r="7"/><path d="M7.9 8a2.2 2.2 0 1 1 3.3 1.9c-.8.5-1.2.9-1.2 1.8M10 14.2h.01"/>'],
-  session:  ["Claude Code session", "accent", '<rect x="2.5" y="4" width="15" height="12" rx="2.2"/><path d="M6 8.5l2.4 2L6 12.5M10.5 12.7h3.5"/>'],
-  job:      ["Job finished", "ok", '<path d="M5.5 2.8h6l3.5 3.5v10.9h-9.5z"/><path d="M11.3 3v3.5h3.5M7.7 12l1.7 1.7 3.1-3.4"/>'],
-  failed:   ["Job failed", "bad", '<path d="M10 3.2l7.2 12.6H2.8z"/><path d="M10 8.2v3.6M10 14h.01"/>'],
-  pr:       ["Pull request", "accent", '<circle cx="5.5" cy="5" r="1.9"/><circle cx="5.5" cy="15" r="1.9"/><circle cx="14.5" cy="15" r="1.9"/><path d="M5.5 6.9v6.2M14.5 13.1V9.2c0-1.6-1-2.6-2.6-2.6H9.5M11.2 4.6l-2 2 2 2"/>'],
-  notify:   ["Jarvis", "", '<circle cx="10" cy="10" r="7"/><path d="M11.6 6.2v5.2c0 2-1.2 2.8-2.6 2.8-.7 0-1.3-.2-1.8-.6"/>'],
-  info:     ["Jarvis", "", '<circle cx="10" cy="10" r="7"/><path d="M10 9.2v4.4M10 6.6h.01"/>'],
+  permission: ["Wants permission", "warn", "shield", "wait"],
+  approval:   ["Wants your OK", "warn", "check", "wait"],
+  decision:   ["Asks", "warn", "bubble", "wait"],
+  notify:     ["Jarvis", "warn", "bell", "wait"],
+  session:    ["Claude Code session", "warn", "terminal", "wait"],
+  failed:     ["Job failed", "bad", "alert", "update"],
+  pr:         ["Pull request", "ok", "pr", "update"],
+  job:        ["Job finished", "ok", "doc", "update"],
+  info:       ["Jarvis", "", "info", "update"],
 };
 const STATUS = { stopped: "Job stopped", skipped: "Job skipped" };
+const QUIET_SOURCES = { voice: 1, menu: 1, chat: 1, cli: 1, "": 1 };   // how a job was started is not worth a line
 function send(m){ try { window.webkit.messageHandlers.jarvis.postMessage(m); } catch (e) { window.__sent = (window.__sent || []).concat([m]); } }
 function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function rows(){ return Array.from(document.querySelectorAll(".item")); }
+function cap(s){ return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+
+// "routine: renewals" reads "Renewals routine"; a job's "voice" or "menu" says nothing worth reading
+function sourceWords(s){
+  s = String(s || "").trim();
+  const m = s.match(/^(routine|agent|job):\s*(.+)$/i);
+  if (m) return cap(m[2]) + " " + m[1].toLowerCase();
+  return QUIET_SOURCES[s.toLowerCase()] ? "" : s;
+}
+// what jarvis-needs sent, in the words the row shows: { title, meta (nodes), detail, section }
+function words(it){
+  const kind = KIND[it.kind] || KIND.info;
+  let title = String(it.title || kind[0]), detail = it.detail || "", extra = "";
+  const meta = [];
+  let section = it.section || kind[3];
+  if (it.kind === "session" && !it.section && !/needs you$/i.test(title)) section = "update";   // "... has finished"
+  if (it.kind === "pr"){
+    // older jarvis-needs: "acme-site#41  Fix the VAT total" and "checks: passing"; newer: repo, number and checks fields
+    let repo = it.repo, num = it.number, checks = it.checks;
+    const m = title.match(/^(\S+)#(\d+)\s+(.+)$/);
+    if (m){ repo = repo || m[1]; num = num || m[2]; title = m[3]; }
+    const c = String(detail).match(/^checks:\s*(\S+)/i);
+    if (c){ checks = checks || c[1]; detail = ""; }
+    meta.push(document.createTextNode([repo || it.source, num ? "#" + num : ""].filter(Boolean).join(" ")));
+    const ck = String(checks || "").toLowerCase();
+    if (ck && ck !== "?"){
+      const good = /pass|success|green/.test(ck), bad = /fail|error|red/.test(ck);
+      meta.push(el("span", good ? "good" : (bad ? "bad" : ""), good ? "Checks passing" : (bad ? "Checks failing" : "Checks running")));
+    }
+    return { title, meta, detail, section };
+  }
+  // a trailing "(3 seats, 1,200 a year)" in a question belongs on the line under it
+  const p = title.match(/^(.*\S)\s*\(([^()]+)\)\s*(\?)?$/);
+  if (p && it.kind === "approval"){ title = p[1] + (p[3] || ""); extra = p[2]; }
+  const src = sourceWords(it.source);
+  if (it.kind === "decision") meta.push(document.createTextNode((src || "An agent") + " asks"));
+  else if (it.kind === "failed" || it.kind === "job") meta.push(document.createTextNode([STATUS[it.status] || kind[0], src].filter(Boolean).join(" · ")));
+  else if (it.kind === "permission" || it.kind === "approval" || it.kind === "session") meta.push(document.createTextNode([src || kind[0], extra].filter(Boolean).join(" · ")));
+  else meta.push(document.createTextNode(src || kind[0]));
+  return { title, meta, detail, section };
+}
+
+function primaryOf(row){ const b = row && row.querySelectorAll(".actions button"); if (!b || !b.length) return null;
+  return row.querySelector("button[data-primary]") || b[0]; }
+function openOf(row){ return row ? row.querySelector("button[data-open]") : null; }
+// only the chosen row has the filled accent button; every other row's actions stay small and quiet
 function select(i, scroll){
   const r = rows();
-  sel = r.length ? Math.max(-1, Math.min(r.length - 1, i)) : -1;
-  r.forEach((row, k) => row.classList.toggle("sel", k === sel));
+  sel = r.length ? Math.max(0, Math.min(r.length - 1, i)) : -1;
+  r.forEach((row, k) => {
+    row.classList.toggle("sel", k === sel);
+    row.querySelectorAll("button[data-primary]").forEach(b => b.classList.toggle("primary", k === sel));
+    row.setAttribute("aria-selected", k === sel ? "true" : "false");
+  });
   selId = sel >= 0 ? r[sel].dataset.id : null;
   if (sel >= 0 && scroll) r[sel].scrollIntoView({block: "nearest"});
-  const primary = sel >= 0 ? (r[sel].querySelector("button.primary") || r[sel].querySelector(".actions button")) : null;
-  document.getElementById("foot-go").hidden = !primary;
-  document.getElementById("foot-do").textContent = primary ? primary.textContent : "";
+  const row = sel >= 0 ? r[sel] : null, primary = primaryOf(row), open = openOf(row);
+  document.getElementById("foot-open").hidden = !open;
+  document.getElementById("foot-go").hidden = !primary || primary === open;
+  document.getElementById("foot-do").textContent = primary && primary !== open ? primary.textContent : "";
+  overflow();
 }
 function act(row, it, a, b){
   if (row.classList.contains("busy")) return;
   row.classList.add("busy"); if (b) b.disabled = true;
   send({act: it.id, key: a.key, hide: !!a.hide});
+}
+// the fade and "N more": only when rows are hidden below, and the chip only when two or more are
+function overflow(){
+  const list = document.getElementById("list"), wrap = document.getElementById("wrap"), chip = document.getElementById("morechip");
+  const bottom = list.getBoundingClientRect().bottom - 2;
+  const cut = list.scrollHeight - list.scrollTop - list.clientHeight > 2;
+  wrap.classList.toggle("cut", cut);
+  const hidden = rows().filter(r => r.getBoundingClientRect().top >= bottom - 12).length;
+  chip.hidden = !(cut && hidden >= 2);
+  chip.textContent = hidden + " more";
+}
+function quote(text){   // the greeting of a draft in a heavier weight, the rest as it is
+  const e = el("div", "detail quote");
+  const t = String(text).replace(/\n+/g, " ");
+  const m = t.match(/^((?:Hi|Hello|Dear|Hey)\b[^,\n]{0,40},)\s*(.*)$/i);
+  if (m){ e.appendChild(el("b", null, m[1])); e.appendChild(document.createTextNode(" " + m[2])); } else e.textContent = t;
+  return e;
+}
+function row(it){
+  const kind = KIND[it.kind] || KIND.info, w = words(it);
+  const r = el("div", "item"); r.setAttribute("role", "listitem"); r.dataset.id = it.id;
+  const ic = el("div", "ic " + kind[1]); ic.setAttribute("aria-hidden", "true");
+  ic.innerHTML = '<svg viewBox="0 0 20 20">' + ICONS[kind[2]] + "</svg>"; r.appendChild(ic);
+  const main = el("div", "main"), top = el("div", "top");
+  top.appendChild(el("div", "title", w.title));
+  if (it.age) top.appendChild(el("span", "age", it.age));
+  main.appendChild(top);
+  const meta = el("div", "meta");
+  w.meta.forEach((n, k) => { if (k) meta.appendChild(document.createTextNode(" · ")); meta.appendChild(n); });
+  main.appendChild(meta);
+  // a permission shows exactly what will run, in a fixed-width box, so you can read it before you allow it
+  if (w.detail) main.appendChild(it.kind === "permission" ? el("div", "detail cmd", w.detail) : (it.kind === "approval" ? quote(w.detail) : el("div", "detail", w.detail)));
+  const acts = el("div", "actions");
+  const list = it.actions || [];
+  const primary = list.find(a => a.primary) || list[0];
+  for (const a of list){
+    // Dismiss and Open Session are quiet; Deny and Reject read in red; the main one is filled only on the chosen row
+    const quiet = a !== primary && (a.key === "dismiss" || (a.hide && !a.danger));
+    const b = el("button", (a.danger ? "danger" : "") + (quiet ? " quiet" : ""), a.label);
+    if (a === primary) b.dataset.primary = "1";
+    if (a.hide && /^(open|read|session|default)$/.test(a.key)) b.dataset.open = "1";
+    b.addEventListener("click", ev => { ev.stopPropagation(); act(r, it, a, b); });
+    acts.appendChild(b);
+  }
+  if (acts.childNodes.length){
+    // Return opens: the first button that opens something (a session, a report, the pull request)
+    const opens = acts.querySelectorAll("button[data-open]");
+    opens.forEach((b, k) => { if (k) delete b.dataset.open; });
+    main.appendChild(acts);
+  }
+  r.appendChild(main);
+  r.addEventListener("click", () => select(rows().indexOf(r), false));
+  return r;
 }
 function render(d){
   DATA = d || DATA || {};
@@ -118,60 +282,84 @@ function render(d){
   if (DATA.dark === true) root.dataset.theme = "dark"; else if (DATA.dark === false) root.dataset.theme = "light";
   if (DATA.contrast) root.dataset.contrast = "more"; else delete root.dataset.contrast;
   if (DATA.still) root.dataset.motion = "less"; else delete root.dataset.motion;
+  accent(DATA.accent);
   if (DATA.maxh) root.style.setProperty("--list", Math.max(140, DATA.maxh - 110) + "px");   // the room this screen has, less the header, footer and margin
   const items = DATA.items || [];
-  const count = document.getElementById("count");
-  count.textContent = items.length; count.classList.toggle("some", items.length > 0);
+  document.getElementById("count").textContent = items.length ? items.length : "";
   document.getElementById("panel").setAttribute("aria-label", items.length ? "Needs You: " + items.length + (items.length === 1 ? " thing" : " things") : "Needs You: nothing");
-  document.getElementById("foot").classList.toggle("some", items.length > 0);
+  document.getElementById("foot-choose").hidden = !items.length;
   const list = document.getElementById("list"); list.textContent = "";
+  document.getElementById("m-dismiss").disabled = !items.some(it => words(it).section === "update" && (it.actions || []).some(a => a.key === "dismiss"));
   if (!items.length){
     const e = el("div", "empty");
-    const t = el("div", "tick"); t.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10.5l3.6 3.6 7.4-8"/></svg>'; e.appendChild(t);
-    e.appendChild(el("b", null, "Nothing needs you."));
-    e.appendChild(document.createTextNode("Agents and jobs carry on in the background. Anything that needs your yes shows up here."));
+    const i = el("div", "ei"); i.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true">' + ICONS.checkcircle + "</svg>"; e.appendChild(i);
+    e.appendChild(el("b", null, "Nothing needs you"));
+    const now = new Date(), hh = String(now.getHours()).padStart(2, "0"), mm = String(now.getMinutes()).padStart(2, "0");
+    e.appendChild(el("span", null, "Questions, approvals and finished jobs show up here. Checked " + hh + ":" + mm + "."));
     list.appendChild(e);
   }
-  items.forEach(it => {
-    const kind = KIND[it.kind] || KIND.info;
-    const row = el("div", "item"); row.setAttribute("role", "listitem"); row.dataset.id = it.id;
-    const ic = el("div", "ic " + kind[1]); ic.setAttribute("aria-hidden", "true");
-    ic.innerHTML = '<svg viewBox="0 0 20 20">' + kind[2] + "</svg>"; row.appendChild(ic);
-    const main = el("div", "main");
-    const top = el("div", "top");
-    top.appendChild(el("div", "title", it.title || kind[0]));
-    if (it.age) top.appendChild(el("span", "age", it.age));
-    main.appendChild(top);
-    const label = STATUS[it.status] || kind[0];   // a job that was stopped or skipped says so, rather than "failed"
-    main.appendChild(el("div", "meta", [label, it.source].filter(Boolean).join(" · ")));
-    // a permission shows exactly what will run, in a fixed-width font, so you can read it before you allow it
-    if (it.detail) main.appendChild(el("div", it.kind === "permission" ? "detail cmd" : "detail", it.detail));
-    const acts = el("div", "actions");
-    for (const a of (it.actions || [])){
-      const b = el("button", a.primary ? "primary" : (a.danger ? "danger" : ""), a.label);
-      b.addEventListener("click", ev => { ev.stopPropagation(); act(row, it, a, b); });
-      acts.appendChild(b);
-    }
-    if (acts.childNodes.length) main.appendChild(acts);
-    row.appendChild(main);
-    list.appendChild(row);
-  });
-  // keep your place when the list changes under you
+  // two sections: what is waiting on you, then updates you can read later
+  for (const [key, name] of [["wait", "Waiting on you"], ["update", "Updates"]]){
+    const these = items.filter(it => words(it).section === key);
+    if (!these.length) continue;
+    const h = el("div", "sh", name); h.setAttribute("role", "presentation");
+    h.appendChild(el("span", "c", String(these.length))); list.appendChild(h);
+    these.forEach(it => list.appendChild(row(it)));
+  }
+  // keep your place when the list changes under you; the first row is chosen to begin with
   const r = rows(); const keep = selId ? r.findIndex(x => x.dataset.id === selId) : -1;
-  select(keep >= 0 ? keep : Math.min(sel, r.length - 1), false);
-  requestAnimationFrame(() => send({height: document.getElementById("panel").offsetHeight + 28}));
+  select(keep >= 0 ? keep : Math.max(0, Math.min(sel, r.length - 1)), false);
+  requestAnimationFrame(() => { overflow(); send({height: document.getElementById("panel").offsetHeight + 28}); });
+}
+// the system accent colour, as "#rrggbb": its tints, and white or near-black text on it (yellow needs dark text)
+function accent(hex){
+  const root = document.documentElement.style;
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m){ ["--accent", "--accent-subtle", "--on-accent", "--focus-ring"].forEach(k => root.removeProperty(k)); return; }
+  const n = parseInt(m[1], 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  const dark = document.documentElement.dataset.theme === "dark";
+  const lin = c => { c /= 255; return c <= .03928 ? c / 12.92 : Math.pow((c + .055) / 1.055, 2.4); };
+  const lum = .2126 * lin(r) + .7152 * lin(g) + .0722 * lin(b);
+  root.setProperty("--accent", "#" + m[1]);
+  root.setProperty("--accent-subtle", `rgba(${r},${g},${b},${dark ? .2 : .12})`);
+  root.setProperty("--focus-ring", `rgba(${r},${g},${b},${dark ? .5 : .45})`);
+  root.setProperty("--on-accent", lum > .45 ? "#1d1d1f" : "#fff");
 }
 function update(d){ render(d); }   // tray.lua calls this when the list changes while the tray is open
-document.getElementById("close").addEventListener("click", () => send({close: true}));
-document.addEventListener("click", e => { if (!e.target.closest("#panel")) send({close: true}); });   // the clear margin around the panel
+function menu(open){
+  const m = document.getElementById("menu"), b = document.getElementById("more");
+  m.hidden = !open; b.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open){ const f = m.querySelector("button:not(:disabled)"); if (f) f.focus(); }
+}
+document.getElementById("more").addEventListener("click", e => { e.stopPropagation(); menu(document.getElementById("menu").hidden); });
+document.getElementById("m-dismiss").addEventListener("click", e => {
+  e.stopPropagation(); menu(false);
+  for (const it of (DATA.items || [])) if (words(it).section === "update" && (it.actions || []).some(a => a.key === "dismiss")){
+    const r = rows().find(x => x.dataset.id === it.id); if (r) r.classList.add("busy");
+    send({act: it.id, key: "dismiss", hide: false});
+  }
+});
+document.getElementById("m-chat").addEventListener("click", e => { e.stopPropagation(); menu(false); send({chat: true}); });
+document.getElementById("list").addEventListener("scroll", overflow);
+document.addEventListener("click", e => {
+  if (!document.getElementById("menu").hidden && !e.target.closest("#menu")) menu(false);
+  if (!e.target.closest("#panel")) send({close: true});   // the clear margin around the panel
+});
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape"){ send({close: true}); return; }
+  if (e.key === "Escape"){
+    if (!document.getElementById("menu").hidden){ menu(false); document.getElementById("more").focus(); return; }
+    send({close: true}); return;
+  }
+  if (!document.getElementById("menu").hidden) return;
   if (e.key === "ArrowDown"){ e.preventDefault(); select(sel + 1, true); return; }
   if (e.key === "ArrowUp"){ e.preventDefault(); select(Math.max(0, sel - 1), true); return; }
-  // Return acts only on a row you chose with the arrows (pointing at one is not choosing it): a stray Return must not approve anything
-  if (e.key === "Enter" && sel >= 0 && !(document.activeElement && document.activeElement.tagName === "BUTTON")){
-    const row = rows()[sel]; const b = row && (row.querySelector("button.primary") || row.querySelector(".actions button"));
-    if (b){ e.preventDefault(); b.click(); }
+  // Return opens the chosen row (its session, report or pull request) and never answers anything; approving a command
+  // or sending an email needs ⌘↩, so a stray Return from a glance never runs anything
+  if (e.key === "Enter" && sel >= 0 && !e.repeat && !(document.activeElement && document.activeElement.tagName === "BUTTON")){
+    const r = rows()[sel];
+    const b = e.metaKey ? primaryOf(r) : openOf(r);
+    e.preventDefault();
+    if (b && !b.disabled) b.click();
   }
 });
 render(DATA);

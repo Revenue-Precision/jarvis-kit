@@ -156,7 +156,7 @@ local function parse(s, text)
     if not HOLD[low] then fail('holdKey is rightalt (Right Option), rightcmd, rightctrl, fn or off.') end
     return low
   elseif s.kind == "key" then
-    if not J.keys then fail("Jarvis's keys didn't load, so they can't be changed now: Jarvis menu › Check Jarvis.") end
+    if not J.keys then fail("Jarvis's keys didn't load, so they can't be changed now: Jarvis menu › Help › Check Jarvis.") end
     local spec, why = J.keys.parse(t)
     if spec == nil then fail(why) end
     return spec
@@ -230,7 +230,7 @@ function S.set(name, value)
   local s = S.BY[tostring(name or "")]
   if not s then fail("There's no setting called " .. tostring(name) .. ". jarvis-mac setting list shows them.") end
   if s.store == "cfg" and U.getPath(U.user or {}, s.name) ~= nil then
-    fail(s.name .. " is set in your own settings file (~/.config/jarvis/mac.lua), which wins, so nothing changed. Change it there (Jarvis menu › Settings › Edit Settings), or take that line out to set it here.")
+    fail(s.name .. " is set in your own settings file (~/.config/jarvis/mac.lua), which wins, so nothing changed. Change it there (Jarvis menu › Settings › Advanced › Edit Settings), or take that line out to set it here.")
   end
   local v = parse(s, value or "")
   if s.store == "cfg" then

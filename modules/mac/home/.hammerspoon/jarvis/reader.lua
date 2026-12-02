@@ -1,6 +1,8 @@
 -- A reading window for briefs, reports and anything Markdown (mdview renders the page; this shows it).
 -- An ordinary Mac window: it comes to the front when it opens and goes behind other windows like any other.
 -- The window follows the file: when mdview re-renders the page, it reloads. esc or ⌘W closes it.
+-- The page draws its own bar under the traffic lights (the report's title, what it is and when, Copy and Show in
+-- Finder): Hammerspoon can't make a title bar transparent, so the window's own title is hidden instead.
 local J = require("jarvis")
 local U = J.util
 local R = { open_ = {} }
@@ -27,9 +29,21 @@ function R.open(file, title)
   end
   local s = (hs.window.focusedWindow() and hs.window.focusedWindow():screen() or hs.screen.mainScreen()):frame()
   local w, h = math.min(940, s.w - 80), math.floor(s.h * 0.86)
-  local view = hs.webview.new({ x = s.x + (s.w - w) / 2, y = s.y + (s.h - h) / 2, w = w, h = h })
+  -- the Markdown file the page was made from (mdview writes it into the page), for Copy and Show in Finder
+  local source = (U.read(file) or ""):match('<meta name="jarvis%-source" content="([^"]*)">')
+  if source then source = source:gsub("&quot;", '"'):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&amp;", "&") end
+  local uc = hs.webview.usercontent.new("jarvis")
+  uc:setCallback(function(msg)
+    local b = msg and msg.body
+    if type(b) ~= "table" then return end
+    if b.copy and source and U.exists(source) then hs.pasteboard.setContents(U.read(source) or "")
+    elseif type(b.copyText) == "string" then hs.pasteboard.setContents(b.copyText)
+    elseif b.reveal and source and U.exists(source) then U.run("/usr/bin/open", { "-R", source }) end
+  end)
+  local view = hs.webview.new({ x = s.x + (s.w - w) / 2, y = s.y + (s.h - h) / 2, w = w, h = h }, { developerExtrasEnabled = false }, uc)
   U.opt(view, "windowStyle", { "titled", "closable", "resizable", "miniaturizable" })
-  U.opt(view, "windowTitle", title or "Jarvis")
+  U.opt(view, "windowTitle", title or "Jarvis")   -- in the Window menu and Mission Control; the page shows its own
+  U.opt(view, "titleVisibility", "hidden")
   U.opt(view, "allowTextEntry", true)
   U.opt(view, "allowNewWindows", false)
   U.opt(view, "deleteOnClose", true)

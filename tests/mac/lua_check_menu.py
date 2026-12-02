@@ -123,18 +123,22 @@ J.menubar.sessions = to_lua([{"id": "s1", "title": "Billing agent", "state": "wo
                               {"id": "s2", "title": "Old chat", "state": "closed", "live": False, "ago": "2d"}])
 sess = item(menu(), "Sessions")["menu"]
 live, closed = item(sess, "Billing agent"), item(sess, "Old chat")
-check("a live session can be opened or sent a message", live and [m["title"] for m in live["menu"]] == ["Open", "Send a Message…"], str(live))
+check("a live session can be opened or sent a message", live and [m["title"] for m in live["menu"]][1:] == ["Open", "Send a Message…"], str(live))
+check("...its state and age are the submenu's first line, not glued to its name", live["title"] == "Billing agent" and live["menu"][0]["title"] == "Working · now"
+      and live["menu"][0].get("disabled") is True, str(live))
 check("a closed one opens again with a click", closed and callable(closed.get("fn")) and not closed.get("menu"), str(closed))
 J.menubar.sessions = to_lua([{"id": "s1", "title": "Billing agent", "state": "needs-you", "live": True}])
 waiting = item(item(menu(), "Sessions")["menu"], "Billing agent")
-check("...but not while it waits on a question (that is answered in Needs You)", waiting["menu"][1].get("disabled") is True)
+check("...but not while it waits on a question (that is answered in Needs You)", waiting["menu"][2].get("disabled") is True)
 
 print("Lua (menu): settings and the Mac")
 top = menu()
 settings = item(top, "Settings")["menu"]
 for want in ("Island", "Island Details", "Show Where Jarvis Clicks", "Window Snapping with ⌃⌥ Arrows", "Hold a Key to Talk", "Mac Voice",
-             "Answer Permissions in Needs You", "…for Background Jobs Too", "Reset All Settings"):
+             "Answer Permissions in Needs You", "…for Background Jobs Too"):
     check(f"Settings has: {want}", item(settings, want) is not None)
+adv = item(settings, "Advanced")["menu"]
+check("Settings › Advanced: Reset All Settings…, Edit Settings, Reload Jarvis", [m["title"] for m in adv] == ["Reset All Settings…", "Edit Settings", "Reload Jarvis"], str(adv))
 chips = item(settings, "Island Details")
 before = bool(J.cfg.hud.chips)
 chips["fn"]()
@@ -149,9 +153,24 @@ mac = item(top, "This Mac")["menu"]
 check("This Mac: keep awake, hands off, what Jarvis did, check this Mac", [m["title"] for m in mac] == ["Keep Mac Awake", "Hands Off the Mac for a Minute", "What Jarvis Did on the Mac", "Check This Mac…"], str([m.get("title") for m in mac]))
 n0 = len(ran("jarvis-mac")); mac[1]["fn"]()
 check("Hands Off runs jarvis-mac standdown 60", ran("jarvis-mac")[n0:] and ran("jarvis-mac")[-1][1:] == ["standdown", "60"], str(ran("jarvis-mac")[n0:]))
-stop = item(top, "Stop Everything Now")
-n0 = len(ran("jarvis-ctl")); stop["fn"]()
-check("Stop Everything Now pauses Jarvis and stops the running jobs", any(c[1:3] == ["pause", "--stop"] for c in ran("jarvis-ctl")[n0:]), str(ran("jarvis-ctl")[n0:]))
+stop = item(item(top, "Stop")["menu"], "Stop Everything Now")
+n0 = len(ran("jarvis-ctl")); MOCK.alertAnswer = None; stop["fn"]()
+check("Stop Everything Now… asks first, and Cancel stops nothing", MOCK.alerted == "Stop everything now?" and not any(c[1:3] == ["pause", "--stop"] for c in ran("jarvis-ctl")[n0:]))
+MOCK.alertAnswer = "Stop Everything"; stop["fn"]()
+check("...and then pauses Jarvis and stops the running jobs", any(c[1:3] == ["pause", "--stop"] for c in ran("jarvis-ctl")[n0:]), str(ran("jarvis-ctl")[n0:]))
+MOCK.alertAnswer = None
+J.menubar.routines = to_lua([{"id": "r1", "name": "Chase late invoices", "when": "mondays 9:00"}, {"id": "r2", "name": "Morning brief", "when": "weekdays 8:30", "paused": True}])
+rts = item(menu(), "Routines")["menu"]
+r1, r2 = item(rts, "Chase late invoices"), item(rts, "Morning brief")
+check("a routine's name stands alone; when it runs (and Paused) is its submenu's first line",
+      r1["title"] == "Chase late invoices" and r1["menu"][0]["title"] == "Mondays 9:00" and r2["menu"][0]["title"] == "Weekdays 8:30 · Paused", str(r1) + str(r2))
+n0 = len(ran("jarvis-routine")); item(r1["menu"], "Delete")["fn"]()
+check("Delete… asks first: Cancel deletes nothing", MOCK.alerted.startswith("Delete “Chase late invoices”") and not [c for c in ran("jarvis-routine")[n0:] if c[1] == "rm"])
+MOCK.alertAnswer = "Delete"; item(r1["menu"], "Delete")["fn"](); MOCK.alertAnswer = None
+check("...Delete deletes that routine", [c[1:] for c in ran("jarvis-routine")[n0:] if c[1] == "rm"] == [["rm", "r1"]], str(ran("jarvis-routine")[n0:]))
+quit_ = item(top, "Quit Jarvis")
+quit_["fn"]()
+check("Quit Jarvis asks first", MOCK.alerted == "Quit Jarvis?")
 
 
 def every(items):
