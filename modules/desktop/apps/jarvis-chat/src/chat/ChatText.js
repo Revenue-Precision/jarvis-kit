@@ -164,8 +164,16 @@ function highlight(code, language, syn) {
 // A tool step's label as a verb in text2 and its object in Medium:
 // "Reading src/Pricing.css" → ["Reading", "src/Pricing.css"],
 // "Searching the web for “plans”" → ["Searching the web for", "“plans”"].
-function splitStep(label) {
+// `object` (from Backend, in whatever language the label is) is the part to
+// emphasise: "A ler src/x.css" with "src/x.css" → ["A ler", "src/x.css"].
+// Without it (a chat saved before steps had it), the English words decide.
+function splitStep(label, object) {
     const text = (label || "").trim()
+    if (typeof object === "string") {
+        const found = object.length > 0 ? text.indexOf(object) : -1
+        if (found > 0) return [text.slice(0, found).trim(), text.slice(found)]
+        return [text, ""]
+    }
     let at = text.indexOf("“")
     if (at > 0) return [text.slice(0, at).trim(), text.slice(at)]
     at = text.indexOf(": ")
@@ -175,8 +183,23 @@ function splitStep(label) {
     return [text.slice(0, at), text.slice(at + 1)]
 }
 
-// The symbol for a step, from what its label says it did.
-function stepIcon(label) {
+// The symbol for a step: from its tool (Read, Grep, WebSearch, …, and the
+// Antigravity CLI's), else from what an English label says it did.
+var TOOL_ICONS = {
+    Read: "doc", read_file: "doc", view_file: "doc",
+    Write: "pencil", Edit: "pencil", MultiEdit: "pencil", NotebookEdit: "pencil", write_to_file: "pencil",
+    replace_file_content: "pencil", multi_replace_file_content: "pencil", sed_file: "pencil",
+    Bash: "terminal", run_command: "terminal",
+    Glob: "search", Grep: "search", grep_search: "search", find_by_name: "search", list_dir: "search",
+    ToolSearch: "search",
+    WebSearch: "globe", WebFetch: "globe", search_web: "globe", read_url_content: "globe",
+    Task: "agents", Agent: "agents",
+    Skill: "sparkle",
+    TodoWrite: "list"
+}
+function stepIcon(label, tool) {
+    if (tool && tool.length > 0)
+        return Object.prototype.hasOwnProperty.call(TOOL_ICONS, tool) ? TOOL_ICONS[tool] : "bolt"
     const t = (label || "").toLowerCase()
     if (/web page|web for|the web/.test(t)) return "globe"
     if (/^(read|reading|view)/.test(t)) return "doc"

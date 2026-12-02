@@ -17,6 +17,9 @@ QVariant EntryModel::data(const QModelIndex &index, int role) const {
     case RunningRole: return e.value("running").toBool();
     case FailedRole: return e.value("failed").toBool();
     case AttachmentsRole: return e.value("attachments").toArray().toVariantList();
+    case ToolNameRole: return e.value("name").toString();
+    // undefined in QML for a step saved before steps had it
+    case StepObjectRole: return e.contains("object") ? QVariant(e.value("object").toString()) : QVariant();
     case StartsReplyRole: {
         // Jarvis's name goes above the first line of each reply.
         const QString kind = e.value("kind").toString();
@@ -32,7 +35,8 @@ QVariant EntryModel::data(const QModelIndex &index, int role) const {
 QHash<int, QByteArray> EntryModel::roleNames() const {
     return {{KindRole, "kind"},       {TextRole, "text"},         {LabelRole, "label"},
             {DetailRole, "detail"},   {ResultRole, "result"},     {RunningRole, "running"},
-            {FailedRole, "failed"},   {AttachmentsRole, "attachments"}, {StartsReplyRole, "startsReply"}};
+            {FailedRole, "failed"},   {AttachmentsRole, "attachments"}, {StartsReplyRole, "startsReply"},
+            {ToolNameRole, "toolName"}, {StepObjectRole, "stepObject"}};
 }
 
 QJsonArray EntryModel::toJson() const {

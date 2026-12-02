@@ -121,6 +121,12 @@ Item {
                     required property var modelData
                     width: column.width
                     height: Mac.size.row
+                    Accessible.role: Accessible.Button
+                    Accessible.name: suggestion.modelData.title
+                    Accessible.onPressAction: if (tap.enabled) suggestion.choose()
+                    function choose() {
+                        root.promptChosen(suggestion.modelData.title.replace(/…$/, " "), suggestion.modelData.send)
+                    }
                     Rectangle {
                         anchors.fill: parent
                         radius: Mac.radius.row
@@ -155,7 +161,7 @@ Item {
                     TapHandler {
                         id: tap
                         enabled: backend.ready && !backend.busy
-                        onTapped: root.promptChosen(suggestion.modelData.title.replace(/…$/, " "), suggestion.modelData.send)
+                        onTapped: suggestion.choose()
                     }
                 }
             }
@@ -194,13 +200,46 @@ Item {
                         onClicked: backend.cancelSignIn()
                     }
                 }
-                Text {
+                Row {
                     visible: !backend.installing && !backend.signingIn
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: root.step === "install" ? qsTr("Installs from claude.ai. It takes a minute or two.")
-                                                  : qsTr("Uses Claude Code on this Mac")
-                    color: theme.text2
-                    font: Mac.font.callout
+                    Text {
+                        text: root.step === "install" ? qsTr("Installs from claude.ai. It takes a minute or two.")
+                                                      : qsTr("Uses Claude Code on this Mac")
+                        color: theme.text2
+                        font: Mac.font.callout
+                    }
+                    // or sign in the way Claude Code does it itself: claude /login in a terminal
+                    Text {
+                        visible: root.step === "signin" && backend.canOpenTerminal
+                        text: " · "
+                        color: theme.text2
+                        font: Mac.font.callout
+                    }
+                    Text {
+                        id: terminalLink
+                        visible: root.step === "signin" && backend.canOpenTerminal
+                        text: qsTr("Sign in from Terminal instead")
+                        color: theme.accentText
+                        font: Mac.font.callout
+                        activeFocusOnTab: visible
+                        Keys.onSpacePressed: backend.signInInTerminal()
+                        Keys.onReturnPressed: backend.signInInTerminal()
+                        Accessible.role: Accessible.Link
+                        Accessible.name: text
+                        Accessible.onPressAction: backend.signInInTerminal()
+                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: backend.signInInTerminal() }
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: -3
+                            radius: 4
+                            color: "transparent"
+                            border.width: 3
+                            border.color: theme.focusRing
+                            visible: terminalLink.activeFocus
+                        }
+                    }
                 }
                 // the installer's last line while it runs
                 Text {

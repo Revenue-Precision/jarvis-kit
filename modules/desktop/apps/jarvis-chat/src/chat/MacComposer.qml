@@ -221,6 +221,9 @@ Item {
                     width: 28
                     height: 28
                     readonly property bool lit: backend.busy || root.canSend
+                    Accessible.role: Accessible.Button
+                    Accessible.name: backend.busy ? qsTr("Stop") : qsTr("Send")
+                    Accessible.onPressAction: backend.busy ? backend.stop() : root.submit()
                     Rectangle {
                         anchors.fill: parent
                         radius: width / 2

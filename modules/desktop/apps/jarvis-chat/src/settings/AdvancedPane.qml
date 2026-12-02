@@ -62,7 +62,7 @@ Column {
         SettingsRow {
             icon: "help"
             title: qsTr("Something off?")
-            description: qsTr("Ask Jarvis to check your setup, or choose Check Jarvis in the Jarvis menu.")
+            description: qsTr("Ask Jarvis to check your setup, or choose Jarvis menu › Help › Check Jarvis.")
             MacButton {
                 anchors.verticalCenter: parent.verticalCenter
                 size: "small"

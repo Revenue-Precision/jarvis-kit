@@ -7,7 +7,9 @@
 // The lines of the open conversation, in order. Each entry is a JSON object
 // with a "kind": "user" (what the person sent, with any "attachments"),
 // "text" (Jarvis's reply, Markdown), "tool" (a step Jarvis took: "label",
-// "detail", "result", "running", "failed"), "error", or "notice". The same
+// "detail", "result", "running", "failed", plus "name", the tool's own name,
+// and "object", the part of the label naming what it worked on), "error",
+// or "notice". The same
 // objects are what ConversationStore writes to disk.
 class EntryModel : public QAbstractListModel {
     Q_OBJECT
@@ -15,7 +17,7 @@ class EntryModel : public QAbstractListModel {
 
 public:
     enum Role { KindRole = Qt::UserRole + 1, TextRole, LabelRole, DetailRole, ResultRole,
-                RunningRole, FailedRole, AttachmentsRole, StartsReplyRole };
+                RunningRole, FailedRole, AttachmentsRole, StartsReplyRole, ToolNameRole, StepObjectRole };
 
     using QAbstractListModel::QAbstractListModel;
 

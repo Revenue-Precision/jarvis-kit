@@ -13,6 +13,7 @@ import "ChatText.js" as ChatText
 //   tool        26 pt steps; once the turn is over a run of them folds into
 //               "N steps" with a disclosure chevron, opened steps indent 18
 //   error, permission, notice
+// Under the last reply: Copy, Ask Again, Read Aloud and the time.
 // MessageList passes itself as `view`: neighbours (view.entry), the open
 // step runs (view.openSteps) and the revision that re-reads them.
 Item {
@@ -28,6 +29,8 @@ Item {
     property bool failed: false
     property var attachments: []
     property bool startsReply: false
+    property string toolName              // a step's tool: its symbol
+    property var stepObject               // the label's object, in any language
 
     readonly property real columnWidth: Math.min(Mac.size.chatColumn, width)
     readonly property real textX: (width - columnWidth) / 2 + Mac.space.xl
@@ -206,6 +209,14 @@ Item {
                         toolTip: qsTr("Ask Again")
                         onClicked: row.retry()
                     }
+                    MacIconButton {
+                        visible: row.lastTurn && backend.canReadAloud
+                        small: true
+                        icon: "speaker"
+                        iconColor: hovered ? theme.text : theme.text3
+                        toolTip: qsTr("Read Aloud")
+                        onClicked: backend.speak(row.turnText())
+                    }
                     Text {
                         visible: row.lastTurn && row.time.length > 0
                         anchors.verticalCenter: parent.verticalCenter
@@ -275,6 +286,10 @@ Item {
                 }
                 HoverHandler { id: headerHover }
                 TapHandler { onTapped: row.view.setStepsOpen(row.runFirst, !row.runOpen) }
+                Accessible.role: Accessible.Button
+                Accessible.name: (row.runLength === 1 ? qsTr("1 step") : qsTr("%1 steps").arg(row.runLength))
+                Accessible.description: row.runOpen ? qsTr("Hide the Steps") : qsTr("Show the Steps")
+                Accessible.onPressAction: row.view.setStepsOpen(row.runFirst, !row.runOpen)
             }
             // the step itself
             Item {
@@ -294,7 +309,7 @@ Item {
                         IconGlyph {
                             visible: !row.running
                             anchors.centerIn: parent
-                            name: row.failed ? "alert" : ChatText.stepIcon(row.label)
+                            name: row.failed ? "alert" : ChatText.stepIcon(row.label, row.toolName)
                             size: 14
                             color: row.failed ? theme.dangerText : theme.text3
                         }
@@ -302,7 +317,7 @@ Item {
                     Row {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 4
-                        readonly property var parts: ChatText.splitStep(row.label)
+                        readonly property var parts: ChatText.splitStep(row.label, row.stepObject)
                         Text {
                             id: verb
                             text: parent.parts[0]
@@ -321,6 +336,11 @@ Item {
                 }
                 HoverHandler { id: stepHover }
                 TapHandler { onTapped: row.expanded = !row.expanded }
+                Accessible.role: Accessible.Button
+                Accessible.name: row.label
+                Accessible.description: row.failed ? qsTr("It didn't work") : row.running ? qsTr("Still working…")
+                                      : row.expanded ? qsTr("Hide the Details") : qsTr("Show the Details")
+                Accessible.onPressAction: row.expanded = !row.expanded
             }
             // what it did, on click
             Item {

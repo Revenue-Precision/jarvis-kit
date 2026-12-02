@@ -20,6 +20,8 @@ Item {
     required property bool failed
     required property var attachments
     required property bool startsReply
+    required property string toolName     // a step's tool (Read, Grep, …), for its symbol on a Mac
+    required property var stepObject      // what the step worked on (undefined for older chats)
 
     property bool expanded: false
     readonly property real columnWidth: Math.min(760, width - 48)
@@ -43,6 +45,8 @@ Item {
             failed: row.failed
             attachments: row.attachments
             startsReply: row.startsReply
+            toolName: row.toolName
+            stepObject: row.stepObject
         }
     }
 

@@ -1,6 +1,7 @@
 import QtQuick
 import ".."
 import "../mac"
+import "../chat"
 
 // Settings › Connections (SPEC 4.10, the `settings-connections` picture): what
 // Jarvis can reach and whether it works, in three groups. Each service has a
@@ -30,9 +31,12 @@ Column {
         if (service.id === "discord" && secondary) { connections.turnOffDiscord(); return }
         connections.fix(service.id)
     }
-    // The services' own words (from C++), in Mac title case.
+    // The services' own words (from C++), in Mac title case. Connecting is
+    // always "Sign In…" on a Mac (SPEC 4.10: one action word).
     function macLabel(action) {
-        if (action === qsTranslate("Connections", "Sign in")) return qsTr("Sign In…")
+        if (action === qsTranslate("Connections", "Sign in")
+                || action === qsTranslate("Connections", "Connect")
+                || action === qsTranslate("Connections", "Connect…")) return qsTr("Sign In…")
         if (action === qsTranslate("Connections", "Open connectors")) return qsTr("Open Connectors…")
         if (action === qsTranslate("Connections", "Turn on")) return qsTr("Turn On")
         if (action === qsTranslate("Connections", "Turn off")) return qsTr("Turn Off")
@@ -130,12 +134,12 @@ Column {
             text: row.service.state === "ok" ? qsTr("Connected") : row.service.state === "checking" ? qsTr("Checking…")
                 : row.service.state === "missing" ? qsTr("Not installed") : row.service.state === "attention" ? qsTr("Needs you") : qsTr("Off")
         }
-        MacButton {
+        // a second, lesser action (the Hub's Change…): quiet text after the status
+        ChatQuietButton {
             anchors.verticalCenter: parent.verticalCenter
             visible: !!row.service.secondary
-            size: "small"
-            kind: "quiet"
             text: pane.macLabel(row.service.secondary || "")
+            font: Mac.font.callout
             enabled: !connections.working
             onClicked: pane.act(row.service, true)
         }
