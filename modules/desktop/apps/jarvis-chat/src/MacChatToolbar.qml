@@ -27,7 +27,7 @@ Row {
     MacIconButton {
         anchors.verticalCenter: parent.verticalCenter
         visible: backend.canReadAloud
-        icon: backend.readAloud ? "speaker" : "mute"
+        icon: "speaker"
         active: backend.readAloud
         toolTip: backend.readAloud ? qsTr("Stop Reading Replies Aloud") : qsTr("Read Replies Aloud")
         onClicked: backend.readAloud = !backend.readAloud

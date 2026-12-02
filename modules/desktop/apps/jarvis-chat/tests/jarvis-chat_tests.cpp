@@ -561,6 +561,8 @@ private slots:
         QStringList files = QDir(":/").entryList({"*.qml"});
         for (const auto &name : QDir(":/mac").entryList({"*.qml"}))
             files << "mac/" + name;
+        for (const auto &name : QDir(":/chat").entryList({"*.qml"}))
+            files << "chat/" + name;
         for (const auto &name : files) {
             QFile file(":/" + name);
             QVERIFY(file.open(QIODevice::ReadOnly));
@@ -1874,6 +1876,113 @@ ApplicationWindow {
 
         qInstallMessageHandler(previous);
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // The chat on a Mac (chat/*.qml): the composer floats over the list (no
+    // height of its own, the list's bottom padding makes room), a finished
+    // turn's tool steps fold into "N steps" and open on request, the empty chat
+    // takes the composer into its slot, and the text helpers do their job.
+    // With isMac false the same files keep the Linux layout.
+    void macChatFoldsStepsAndFloatsTheComposer()
+    {
+        for (const bool mac : {true, false}) {
+            QTemporaryDir dir;
+            const BackendPaths paths = fakePaths(dir, "#!/bin/sh\nexit 0\n");
+            ConversationStore store(paths.dataDirectory + "/conversations");
+            const QJsonArray entries = QJsonDocument::fromJson(fixture("mac-chat-entries.json")).array();
+            QVERIFY(store.save({"20260101-000000-dddddddd", "Table", "", dir.path(), 1, 2, entries}));
+            Backend backend(paths);
+            backend.openConversation("20260101-000000-dddddddd");
+            QCOMPARE(backend.entries()->count(), 6);
+            Kit kit(kitPaths(dir));
+            Theme theme(dir.path());
+            Translator translator(dir.path() + "/language", ":/i18n");
+
+            static QStringList problems;
+            problems.clear();
+            static QtMessageHandler previous = nullptr;
+            previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &context, const QString &message) {
+                if (type != QtDebugMsg && type != QtInfoMsg && !message.contains("MacShadowEffect")
+                    && !message.contains("QtQuick.Effects") && !message.contains("roundedScale")
+                    && !message.contains("containerStyle")
+                    && message.contains("qrc:/"))
+                    problems << message;
+                if (previous)
+                    previous(type, context, message);
+            });
+
+            QQmlApplicationEngine engine;
+            QQmlContext *context = engine.rootContext();
+            context->setContextProperty("translator", &translator);
+            context->setContextProperty("theme", &theme);
+            context->setContextProperty("backend", &backend);
+            context->setContextProperty("kit", &kit);
+            context->setContextProperty("mod", mac ? QStringLiteral("⌘") : QStringLiteral("Ctrl+"));
+            context->setContextProperty("isMac", mac);
+            context->setContextProperty("macUnifiedTitleBar", mac);
+            context->setContextProperty("monoFont", QStringLiteral("monospace"));
+            engine.loadData(fixture("mac-chat.qml"), QUrl("qrc:/ChatTest.qml"));
+            QVERIFY(!engine.rootObjects().isEmpty());
+            auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+            QVERIFY(window);
+            QObject *composer = window->findChild<QObject *>("composer");
+            QObject *messages = window->findChild<QObject *>("messages");
+            QVERIFY(composer && messages);
+            auto call = [&](const char *method, const QVariant &arg) {
+                QVariant out;
+                QMetaObject::invokeMethod(window, method, Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, arg));
+                return out;
+            };
+
+            if (!mac) {
+                // Linux: the composer box takes its own height, the rows their own layout
+                QVERIFY(composer->property("implicitHeight").toReal() > 40);
+                QCOMPARE(messages->property("bottomMargin").toReal(), 12.0);
+                QTRY_VERIFY(call("rowHeight", 2).toReal() > 0);
+                QVERIFY(QMetaObject::invokeMethod(messages, "setStepsOpen", Q_ARG(QVariant, 1), Q_ARG(QVariant, true)));
+                QVERIFY(messages->property("openSteps").toMap().isEmpty());
+                qInstallMessageHandler(previous);
+                QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+                continue;
+            }
+
+            // the composer floats: no height in the layout, the list makes room under it
+            QCOMPARE(composer->property("implicitHeight").toReal(), 0.0);
+            QTRY_VERIFY(window->property("composerHeight").toReal() >= 75);
+            QCOMPARE(messages->property("bottomMargin").toReal(), window->property("composerHeight").toReal() + 32);
+
+            // the finished turn's two steps fold under "2 steps"; opening shows both
+            QTRY_VERIFY(call("rowHeight", 1).toReal() > 0);
+            QCOMPARE(call("rowHeight", 2).toReal(), 0.0);
+            QVERIFY(QMetaObject::invokeMethod(messages, "setStepsOpen", Q_ARG(QVariant, 1), Q_ARG(QVariant, true)));
+            QTRY_COMPARE(call("rowHeight", 2).toReal(), 26.0);
+            QVERIFY(QMetaObject::invokeMethod(messages, "setStepsOpen", Q_ARG(QVariant, 1), Q_ARG(QVariant, false)));
+            QTRY_COMPARE(call("rowHeight", 2).toReal(), 0.0);
+
+            // the text helpers
+            const QStringList helpers = window->property("helpers").toStringList();
+            QCOMPARE(helpers.value(0), QString("CSS"));
+            QCOMPARE(helpers.value(1), QString("Python"));
+            QCOMPARE(helpers.value(2), QString("Code"));
+            QCOMPARE(helpers.value(3), QString("Reading|src/Pricing.css"));
+            QCOMPARE(helpers.value(4), QString("Searching files…|"));
+            QCOMPARE(helpers.value(5), QString("Searching the web for|“grid”"));
+            QVERIFY(helpers.value(6).contains("<span style=\"color:#e\">.plans</span>"));
+            QVERIFY(helpers.value(6).contains("<span style=\"color:#p\">gap</span>"));
+            QVERIFY(helpers.value(6).contains("<span style=\"color:#n\">16px</span>"));
+            QCOMPARE(helpers.value(7), QString("p:Hi,li:a,li:b,li:c"));
+            QVERIFY(helpers.value(8).contains("font-weight:600\">b</span>"));
+            QVERIFY(helpers.value(8).contains("font-family:'M'"));
+            QVERIFY(helpers.value(8).contains("href=\"example.com/a\""));
+
+            // an empty chat: the welcome shows and takes the composer into its slot
+            backend.newChat();
+            QTRY_VERIFY(window->property("welcomeShown").toBool());
+            QTRY_VERIFY(window->property("composerHeight").toReal() >= 92);
+
+            qInstallMessageHandler(previous);
+            QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+        }
     }
 
     // ---- Connections ----

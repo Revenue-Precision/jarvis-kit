@@ -78,6 +78,18 @@
         <file>mac/MacToolbarButton.qml</file>
         <file>mac/MacToolbarDivider.qml</file>
         <file>mac/qmldir</file>
+        <file>chat/ChatLayout.qml</file>
+        <file>chat/ChatQuietButton.qml</file>
+        <file>chat/ChatText.js</file>
+        <file>chat/MacCodeBlock.qml</file>
+        <file>chat/MacComposer.qml</file>
+        <file>chat/MacMessageRow.qml</file>
+        <file>chat/MacModelSwitcher.qml</file>
+        <file>chat/MacPrCard.qml</file>
+        <file>chat/MacReply.qml</file>
+        <file>chat/MacThinking.qml</file>
+        <file>chat/MacWelcome.qml</file>
+        <file>chat/qmldir</file>
         <file alias="i18n/pt.json">i18n/pt.json</file>
     </qresource>
 </RCC>
