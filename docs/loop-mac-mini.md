@@ -65,7 +65,7 @@ f=~/.config/jarvis/agents.json; [ -f $f ] || echo '{}' > $f
 jq '.pgou = {"title": "Consulta el PGOU", "product": "Consulta el PGOU (pgou.es, Spain)", "repo": "~/Work/consultaelpgou", "base": "dev"}' $f > $f.tmp && mv $f.tmp $f
 jarvis-agent seed pgou
 ```
-- **Each `products` key in `loop.json`** needs an `agent` that exists in `~/.config/jarvis/agents.json`, with its repo checked out.
+- **Each `products` key in `loop.json`** is the agent's name in `~/.config/jarvis/agents.json` unless it sets `agent`; the repo and base come from that agent's checkout. `jarvis-loop config` shows what it worked out.
 - **Node projects:** run `npm ci` once in each repo, so the Stop hook can run typecheck, lint and tests.
 - **Protected previews:** if the Vercel previews are protected, add the product's bypass secret to `~/.config/jarvis/secrets.env` (`chmod 600`):
   ```sh
@@ -75,7 +75,9 @@ jarvis-agent seed pgou
 ## 6. Check, simulate, then switch on
 ```sh
 jarvis-loop doctor           # every line ✓ (· lines are optional); fix any ✗ first
+jarvis-loop config           # the lane's config with the defaults filled in: no ✗ problems
 jarvis-loop simulate         # the whole loop on a fake world: must end "✓ every scenario ended where it should"
+jarvis-loop rehearse         # the next two weeks over a copy of the real cards: where would the waiting be?
 jarvis-loop tick --dry       # one real pass against the Hub that writes nothing and starts nothing
 jarvis-loop on
 jarvis-loop launchd --install   # ~/Library/LaunchAgents/com.jarvis.loop.<lane>.plist: every 10 min, builds outlive the pass

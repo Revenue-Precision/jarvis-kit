@@ -1,31 +1,15 @@
 {
-  "_comment": "Revenue Precision agent loop, Alex's lane: PGOU is the pilot. Owners: Fil (product), Alex (technical review). See docs/agent-loop.md.",
+  "_comment": "Revenue Precision agent loop, Alex's lane: PGOU is the pilot. Owners: Fil (product), Alex (technical review). Same as loop-lanes/alex.json. See docs/agent-loop.md.",
   "enabled": false,
   "lane": "alex",
   "me": "Alex",
-  "hub_server": "hub",
-  "actor": "",
-  "hours": [8, 20],
-  "weekends": false,
-  "model": "claude-opus-5-5",
-  "review_model": "claude-opus-5-5",
-  "turns": {"build": 80, "review": 25},
-  "max_attempts": 2,
-  "max_open_reviews_per_reviewer": 2,
-  "budget": {"builds_per_day": 8, "reviews_per_day": 16, "max_parallel_builds": 2},
-  "build_timeout_min": 150,
-  "guard": {"max_added_lines": 800},
-  "db_writes": false,
-  "second_review": {"enabled": true, "command": "agy", "model": "gemini-4-neon-high", "blocking": false},
-  "env": {"JARVIS_USER_NAME": "Alex"},
+  "second_review": {
+    "enabled": true
+  },
   "products": {
     "pgou": {
-      "agent": "pgou",
-      "repo": "Revenue-Precision/consultaelpgou",
-      "base": "dev",
-      "release_branch": "main",
-      "reviewer": "Alex",
       "owner": "Fil",
+      "repo": "Revenue-Precision/consultaelpgou",
       "preview": {
         "url_template": "https://consultaelpgou-git-{branch}-revenue-precision.vercel.app",
         "paths": [

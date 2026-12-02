@@ -268,6 +268,14 @@ raw = 'event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content
 assert m.rpc_answer(raw)['result']['content'][0]['text'] == 'ok'
 assert m.Loop.settle({'waiting_since': 'x', 'human': [{'text': 'q'}], 'answers': [{'text': 'a'}]})['answered'][0]['answers'][0]['text'] == 'a'
 assert 'human' not in m.Loop.settle({'human': [{'text': 'a step'}]})
+import tempfile; hf = tempfile.mktemp(suffix='.json'); os.environ['JARVIS_LOOP_HUB_FAKE'] = hf
+json.dump({'tasks': [{'id': 'a', 'code': 'T26-1', 'product': 'p', 'stage': 'Building', 'claimed_by': 'loop:sam'},
+                     {'id': 'b', 'code': 'T26-2', 'product': 'p', 'stage': 'Approved'},
+                     {'id': 'c', 'code': 'T26-3', 'product': 'q', 'stage': 'Approved'}], 'comments': []}, open(hf, 'w'))
+h = m.Hub({})
+assert h._fake('claim_task', {'taskId': 'T26-2', 'claimer': 'loop:kim'}).startswith('Not claimed'), 'one card in progress per product, as 0158'
+assert h._fake('claim_task', {'taskId': 'T26-3', 'claimer': 'loop:kim'}).startswith('Claimed')
+os.unlink(hf); del os.environ['JARVIS_LOOP_HUB_FAKE']
 PY"
 check "loop: an unknown command is refused, not run as a pass" "! HOME='$RH' python3 '$RB/jarvis-loop' stauts >/dev/null 2>&1 && [ \"\$(HOME='$RH' python3 '$RB/jarvis-loop' stauts >/dev/null 2>&1; echo \$?)\" = 2 ]"
 check "loop config: defaults filled in and typos named" "HOME='$RH' python3 '$RB/jarvis-loop' config --json | python3 -c 'import json,sys; d=json.load(sys.stdin); p=d[\"config\"][\"products\"][\"shop\"]; sys.exit(not (p[\"release_branch\"]==\"main\" and not d[\"problems\"]))'"

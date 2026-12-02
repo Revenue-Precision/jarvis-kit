@@ -7,12 +7,20 @@ starts the bots, checks their evidence and moves the cards on. docs/agent-loop.m
   jarvis-loop status [--json] [--cached]   the lane: on/paused, today's budget, cards by stage, builds running here
                                  (--json for Jarvis Chat; --cached reads the last pass's status.json, no Hub call)
   jarvis-loop log [N] [T26-5] [--json]     the last N steps (all cards, or one card) from events.jsonl
+  jarvis-loop config [--json]    the lane's config with every default filled in, and what's wrong or unknown in it
   jarvis-loop simulate [--json] [--keep]   the whole loop on a fake world (fake Hub, gh, agent, reviewer, preview):
                                  a reviewer block and rebuild, a question for a person, a secret caught by the guard,
-                                 an L card, a dated card. Nothing real is read or written. Exit 0 = all ended right
-  jarvis-loop doctor             is this machine ready for this lane? (tools, own Claude login, gh, kit jarvis-agent,
-                                 repos, Hub tools and fields, bypass secrets). Read-only
-  jarvis-loop review <card>      run the check step (reviewer + preview) on a card now and print the verdict
+                                 an L card, a dated card, "not now", a build with no PR, a closed PR. Nothing real is
+                                 read or written. Exit 0 = all ended right
+  jarvis-loop rehearse [--days N] [--cards FILE] [--approve-all] [--previews] [--json] [--keep]
+                                 a dry run of the next N weekdays (default 10) over a copy of the lane's real cards
+                                 (the Hub, else `jarvis-backlog export --json`, or FILE), in pinned time: 30-min passes,
+                                 the reviewer acts at 09:00 and 15:00, releases at 18:00. Prints each day, where each
+                                 card ended, cycle times, where the waiting was and what fell to the person. Fake
+                                 agent, gh, reviewer and Hub; nothing real is written
+  jarvis-loop doctor             is this machine ready for this lane? (config, tools, own Claude login, gh, kit
+                                 jarvis-agent, repos, Hub tools and fields, bypass secrets). Read-only
+  jarvis-loop review <card>      run the check step (guard, reviewer, preview) on a card now and print the verdict
   jarvis-loop pause [why] | resume         stop starting builds and reviews (running builds finish; merges are
                                  still followed). jarvis-ctl pause and Claude's usage limit pause it too
   jarvis-loop launchd [--install]  the macOS LaunchAgent for this lane (prints it; --install loads it)
@@ -32,28 +40,40 @@ Card stages (the Hub's `stage` field; `status` follows it):
 
 Limits: one card in Building/Checking per product (any lane); no new build while the reviewer already has
 max_open_reviews_per_reviewer cards in PR review; budget per day (builds, reviews) and builds at once; a build is
-stopped after build_timeout_min; size L cards are never built (the owner splits them); one agent per repo;
-not_before; hours; weekdays only (JARVIS_WEEKEND=1 or "weekends": true to override). Agent runs can't write to the
-database unless db_writes is true. A lane only touches cards it has claimed (claimed_by = "loop:<lane>"), and only
-for the products in its config. "Not now" (agent busy, Jarvis paused, usage limit: exit 75) is never an attempt.
+stopped after build_timeout_min; size L cards are never built (the owner splits them, or unblocks one to build it as
+it is); one agent per repo; not_before; hours (e.g. [8, 20]; [22, 6] wraps past midnight); weekdays only
+(JARVIS_WEEKEND=1 or "weekends": true to override). Outside hours it still collects builds and follows PRs and
+merges, but starts no build or review. Agent runs can't write to the database unless db_writes is true. A lane
+only touches cards it has claimed (claimed_by = "loop:<lane>"), and only for the products in its config. "Not now" (agent busy, Jarvis
+paused, usage limit: exit 75) is never an attempt. A check waits up to 30 min for a preview that's still building,
+and runs again only on new commits. A card stuck in Checking, PR review or Releasing longer than stuck_days gets
+one nudge to the person it waits on. A PR that can't be read for 6 passes in a row goes to a person. A corrupt
+state.json is set aside and no build starts that pass. The reviewer is `claude -p` with no tools and no MCP
+servers: the card, PR and diff are inlined as data. The Stop hook (jarvis-loop-check) runs the checks as defined
+on the base branch, so a run can't weaken them.
 
-Config ~/.config/jarvis/loop.json (none → does nothing):
-  {"enabled": true, "lane": "<you>", "me": "<your name>", "hub_server": "hub", "actor": "",
-   "hours": [8, 20], "weekends": false, "model": "claude-opus-5-5", "review_model": "claude-opus-5-5",
-   "turns": {"build": 80, "review": 25}, "max_attempts": 2, "max_open_reviews_per_reviewer": 2,
-   "budget": {"builds_per_day": 8, "reviews_per_day": 16, "max_parallel_builds": 2}, "build_timeout_min": 150,
-   "guard": {"max_added_lines": 800, "protected": ["supabase/migrations/*", "**/.env*", ...]},
+Config ~/.config/jarvis/loop.json (none → does nothing). Only these are needed; `jarvis-loop config` shows the rest:
+  {"enabled": false, "lane": "<you>", "me": "<your name>",
+   "products": {"<key>": {"owner": "<name>", "preview": {...}}}}
+  Defaults: a product's agent is its key (agents.json name), base is its agents.json "base" else dev, repo is the
+  checkout's origin, reviewer is "me", owner is the reviewer, release_branch main. Everything else:
+  {"hub_server": "hub", "actor": "", "hours": [8, 20], "weekends": false, "model": "claude-opus-5-5",
+   "review_model": "claude-opus-5-5", "turns": {"build": 80, "review": 25}, "max_attempts": 2,
+   "max_open_reviews_per_reviewer": 2, "budget": {"builds_per_day": 8, "reviews_per_day": 16,
+   "max_parallel_builds": 2}, "build_timeout_min": 150, "stuck_days": {"Checking": 1, "PR review": 3, "Releasing": 5},
+   "guard": {"max_added_lines": 800, "protected": [...]},  added to the built-in list, never replacing it
    "second_review": {"enabled": false, "command": "agy", "model": "gemini-4-neon-high", "blocking": false},
    "db_writes": false,                                    true lets agent runs use Supabase apply_migration/execute_sql
-   "env": {"VAR": "value"},                               extra environment for the agent runs
-   "products": {"<key>": {"agent": "<agents.json name>", "repo": "<org>/<repo>", "base": "dev",
-                          "reviewer": "<name>", "owner": "<name>", "release_branch": "main", "protected": [...],
-                          "preview": {"url_template": "https://<project>-git-{branch}-<team>.vercel.app",
-                                      "paths": [{"path": "/", "expect": 200}, {"path": "/api/x", "json": "key"}],
-                                      "required": false, "bypass_env": "VERCEL_BYPASS_<KEY>"}}}}
+   "env": {"VAR": "value"}}                               extra environment for the agent runs
+  A product: {"agent", "repo", "base", "reviewer", "owner", "release_branch", "protected": [...],
+              "preview": {"url_template": "https://<project>-git-{branch}-<team>.vercel.app",
+                          "paths": [{"path": "/", "expect": 200}, {"path": "/api/x", "json": "key"}],
+                          "required": false, "bypass_env": "VERCEL_BYPASS_<KEY>", "hosts": ["extra.host"]}}
   The preview is the PR head's Vercel deployment: from GitHub deployment statuses, else url_template with the branch.
-  The bypass secret (Vercel "Protection Bypass for Automation") is read from that environment variable or from
-  ~/.config/jarvis/secrets.env, sent as a header, and never printed.
+  Only https URLs on *.vercel.app, the template's host or preview.hosts are fetched. The bypass secret (Vercel
+  "Protection Bypass for Automation") is read from that environment variable or ~/.config/jarvis/secrets.env, sent
+  as a header only to those hosts, and never printed. The Gemini second opinion gets its prompt as an argument, so
+  it is visible in `ps` on that machine while it runs (the diff, never a secret: the guard runs first).
 Files: ~/.local/state/jarvis/loop/ (events.jsonl the log, status.json the last pass, state.json, runs/ each
 build's report, .rc, .json and .log). Hub: the MCP server in ~/.claude.json (needs the agent-loop fields, claim_task
 and add_task_comment: rp-builder 0158; 0159 adds the stage history). JARVIS_LOOP_HUB_FAKE=<file.json> uses a local
@@ -343,6 +363,11 @@ class Hub:
             out = f"⚠ Couldn't find task “{a.get('taskId')}”"
         elif tool == "claim_task":
             ok = (t.get("claimed_by") == a["claimer"]) if a.get("release") else t.get("claimed_by") in (None, "", a["claimer"])
+            if ok and not a.get("release") and t.get("claimed_by") != a["claimer"] and t.get("product"):
+                ok = not any(o is not t and o.get("product") == t["product"]   # as rp-builder 0158: one per product
+                             and (o.get("stage") in ("Building", "Checking")
+                                  or (o.get("stage") == "Approved" and o.get("claimed_by") not in (None, "", a["claimer"])))
+                             for o in rows)
             if ok:
                 t["claimed_by"] = None if a.get("release") else a["claimer"]
             out = ("Released" if a.get("release") else "Claimed") + f" {t['code']}" if ok else f"Not claimed: {t['code']}"
@@ -375,7 +400,16 @@ class Hub:
             log(f"{product}: the Hub returned {len(rows)} cards, its limit: some may be missing")
             event("hub_limit", product=product, rows=len(rows))
         # a Hub without the 0158 filter returns every task; a card code is used in file names, so it must look like one
-        return [r for r in rows if r.get("product") == product and CODE_RX.match(str(r.get("code") or ""))]
+        out = [r for r in rows if r.get("product") == product and CODE_RX.match(str(r.get("code") or ""))]
+        for r in out:   # jsonb may come back as a JSON string
+            if isinstance(r.get("qa"), str):
+                try:
+                    r["qa"] = json.loads(r["qa"]) or {}
+                except ValueError:
+                    r["qa"] = {}
+            if not isinstance(r.get("qa"), dict):
+                r["qa"] = {}
+        return out
 
     def claim(self, card, lane, release=False):
         out = self.call("claim_task", {"taskId": card["code"], "claimer": lane, "release": release})
@@ -1333,7 +1367,10 @@ Rules for this run:
 
     def status_data(self, cards_by=None):
         d = {"lane": self.lane, "host": socket.gethostname(), "enabled": bool(self.cfg.get("enabled")),
-             "not_now": not_now(), "at": NOW(), "last_tick": self.st.get("last_tick") or {},
+             "not_now": self.not_now_here(), "at": NOW(), "last_tick": self.st.get("last_tick") or {},
+             "recent": [{k: e.get(k) for k in ("ts", "card", "event", "to", "verdict", "why", "outcome", "pr") if e.get(k)}
+                        for e in events(since=(clock() - dt.timedelta(days=2)).strftime("%Y-%m-%d"))
+                        if e.get("lane") == self.lane and not e.get("dry")][-12:],
              "budget": {"builds": [self.used_today("build_started"), self.budget("builds_per_day")],
                         "reviews": [self.used_today("review_done"), self.budget("reviews_per_day")],
                         "parallel": self.budget("max_parallel_builds")},
@@ -1357,7 +1394,11 @@ Rules for this run:
             active = [{"code": c.get("code"), "title": (c.get("title") or "")[:120], "stage": c.get("stage"),
                        "blocked": bool(c.get("blocked")), "pr": c.get("pr_url") or "", "mine": c.get("claimed_by") == self.lane,
                        "claimed_by": c.get("claimed_by") or "", "assigned_to": c.get("assigned_to") or "",
-                       "attempts": c.get("loop_attempts") or 0,
+                       "attempts": c.get("loop_attempts") or 0, "product": key,
+                       "why": (c.get("qa") or {}).get("blocked_reason") or "" if c.get("blocked") else "",
+                       "since": (self.st["seen"].get(c.get("code")) or {}).get("since", ""),
+                       "waiting_on": c.get("assigned_to") or "" if c.get("blocked") or c.get("stage") == "PR review" else "",
+                       "preview": c.get("preview_url") or "",
                        "waiting": len((c.get("qa") or {}).get("human") or []) if c.get("blocked") else 0}
                       for c in cards if c.get("stage") in ("Approved", "Building", "Checking", "PR review", "Releasing")
                       and (c.get("stage") != "Approved" or c.get("claimed_by") or c.get("blocked"))]
@@ -1412,6 +1453,12 @@ def show_log(n=40, card="", as_json=False):
 
 
 # ---------------------------------------------------------------- config: defaults, checks
+DEFAULTS = {"hub_server": "hub", "actor": "", "hours": [8, 20], "weekends": False, "model": "claude-opus-5-5",
+            "review_model": "claude-opus-5-5", "turns": {"build": 80, "review": 25}, "max_attempts": 2,
+            "max_open_reviews_per_reviewer": 2, "budget": {"builds_per_day": 8, "reviews_per_day": 16, "max_parallel_builds": 2},
+            "build_timeout_min": 150, "guard": {"max_added_lines": 800, "protected": []}, "db_writes": False,
+            "second_review": {"enabled": False, "command": "agy", "model": "gemini-4-neon-high", "blocking": False},
+            "stuck_days": {"Checking": 1, "PR review": 3, "Releasing": 5}, "env": {}}
 TOP_KEYS = {"_comment", "enabled", "lane", "me", "hub_server", "actor", "hours", "weekends", "model", "review_model",
             "turns", "max_attempts", "max_open_reviews_per_reviewer", "budget", "build_timeout_min", "guard",
             "second_review", "db_writes", "env", "products", "stuck_days"}
@@ -1442,10 +1489,13 @@ def effective_config(cfg):
     checkout. reviewer defaults to `me`, owner to the reviewer."""
     cfg = json.loads(json.dumps(cfg))
     problems, warnings = [], []
+    for k, v in DEFAULTS.items():   # the defaults the code uses, written out so `jarvis-loop config` shows them
+        cfg[k] = dict(v, **(cfg.get(k) or {})) if isinstance(v, dict) else cfg.get(k, v)
     lane = str(cfg.get("lane") or "")
     if not re.match(r"^[a-z0-9][a-z0-9_-]{0,31}$", lane):
         problems.append(f"lane “{lane}”: use lowercase letters, digits, - or _ (it names files and the LaunchAgent)")
-    cfg.setdefault("me", lane.capitalize())
+    if not str(cfg.get("me") or "").strip():
+        cfg["me"] = lane.capitalize()
     for k in sorted(set(cfg) - TOP_KEYS):
         warnings.append(f"unknown setting “{k}” (a typo? see jarvis-loop --help)")
     agents = agents_json()

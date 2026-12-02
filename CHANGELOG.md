@@ -3,6 +3,26 @@
 ## [Unreleased] - 2026-11-16
 
 ### Added
+- **Agent loop hardening and a dress rehearsal** (`jarvis-loop`, `jarvis-loop-check`, `jarvis-human`, `jarvis-agent`; reviewed with a Gemini second opinion).
+  - **`jarvis-loop rehearse`:** plays the next 10 weekdays over a copy of the lane's real cards (Hub, else `jarvis-backlog export --json`) with the real dispatcher and a person playing gate B at 09:00 and 15:00. It reports where each card ended, cycle times, where the waiting was, and what fell to the person.
+  - **Simpler config:** `jarvis-loop config` shows every default filled in and names typos. Only `lane`, `me` and `products` are needed: a product's agent, repo and base come from `agents.json` and its checkout.
+  - **Safer reviews and checks:**
+    - the reviewer runs with no tools and no MCP servers, and the card, PR and diff are treated as data;
+    - quotes are checked against the diff, including deleted files;
+    - a check reruns only on new commits and waits up to 30 minutes for a building preview;
+    - the preview bypass header goes only to Vercel or configured hosts;
+    - the Stop hook takes the checks from the base branch, so a run can't weaken them.
+  - **Crash safety:** builds are recorded with their process start time before the card moves, and a timeout stops the whole process group. A corrupt `state.json` is set aside. Writes are atomic, and orphaned builds are stopped.
+  - **People:**
+    - a closed PR sends the card back to Idea;
+    - a PR that can't be read for an hour goes to a person;
+    - a card stuck past `stuck_days` gets one nudge;
+    - hours may wrap past midnight;
+    - outside hours, PRs are still followed.
+  - **Statuses:** `status --json` adds recent steps and each card's why, since, who it's waiting on and its preview.
+  - **For you:** shows the reviewer's verdict, flags and preview on review items. It never moves a loop card on the Hub, a new commit brings Review and merge back, and an answered question doesn't come back as a loose step.
+  - **Simulate:** covers "not now", builds with no PR and a closed PR.
+  - **The fake Hub** refuses a second card in progress per product, as rp-builder 0158 now does.
 - **Jarvis Chat 0.14.0 in the kit** (desktop, synced from 0.5.0). A calmer look (Inter, design tokens, compact density). A HUD, a timeline with an inspector, notifications and a command palette as the hub. A start screen that catches you up, and run actions with a grouped recap. Antigravity usage beside Claude's. **For you** lists the steps only you can do (`jarvis-human`), with today's question from `jarvis-personal`. The **agent loop** card shows the lane's state, budget, cards and what it did lately, and turns amber when the lane stops running or can't read the Hub. In the list, **Unblock** takes your answer for the next build, and **Review and merge** shows the reviewer's verdict, flags and preview.
 - **Agent loop MVP** (`jarvis-loop`, work module; [docs/agent-loop.md](docs/agent-loop.md), Mac mini setup in [docs/loop-mac-mini.md](docs/loop-mac-mini.md)). **Guard** before any model sees a diff: a key-shaped added line blocks with file and line (the value is never repeated); large changes and protected paths (migrations, `.env`, payments, auth, CI…) are flags on the review card; a new SQL migration becomes a **DB step** for the reviewer unless `db_writes` is on. **Budgets** per lane (`budget`: builds/reviews per day, builds at once), a wall clock per build (`build_timeout_min`, the build's process group is stopped), size L cards are blocked and handed to the owner to split. **"Not now" is never an attempt**: busy agent, Jarvis or lane paused, or Claude's usage limit leaves the card waiting. **On hold**: an agent that stops on a question puts the card on hold for the reviewer (blocked, `qa.human`), it shows in **For you**, and the answer is handed to the next build. Hub calls retry, and a Hub that's unreadable for 3 passes notifies once (and on recovery). New commands: `log` (one line per step, `events.jsonl`), `status --json`/`--cached` (+ `status.json` for Jarvis Chat), `pause`/`resume`, `doctor` (read-only: tools, Claude logged in as the lane's person, gh, the kit jarvis-agent, checkouts, the Hub's loop tools), and `simulate` (the real dispatcher against a fake Hub, `gh`, agent, reviewer and preview, playing the person; covers block → rebuild, a question answered, a secret, a migration, an L card and a dated card). The Gemini second opinion inlines the diff (cut to 100 kB). Team lanes `alex`/`sam` in `profiles/server/.../loop-lanes/` (off). Tests in `tests/loop.sh`.
 - **For you shows loop cards** (`jarvis-human`): a blocked card is "Unblock T26-5: …" with its questions, and `done hub:T26-5 "answer"` (or ticking it in Jarvis Chat) unblocks it on the Hub and stores the answer; a card in PR review is "Review and merge: …" with the PR. Cards the loop is working on stay hidden. Non-blocking steps (DB steps) are copied into your own list once. Tests in `tests/human.sh`.
