@@ -2,28 +2,45 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "chat"
 
 // Where the person writes. Enter sends, Shift+Enter starts a new line, and
 // pasted images or files are attached.
+// On a Mac the composer is chat/MacComposer.qml: a card that floats over the
+// conversation (so this item takes no height there) or sits under the empty
+// chat's heading. Linux keeps the box below.
 Item {
     id: root
-    implicitHeight: box.height + 28
+    implicitHeight: isMac ? 0 : box.height + 28
 
-    function focusInput() { input.forceActiveFocus() }
-    function clear() { input.text = "" }
-    function setText(text) { input.text = text; input.cursorPosition = text.length; input.forceActiveFocus() }
+    function focusInput() { if (isMac) macComposer.item.focusInput(); else input.forceActiveFocus() }
+    function clear() { if (isMac) macComposer.item.clear(); else input.text = "" }
+    function setText(text) {
+        if (isMac) { macComposer.item.setText(text); return }
+        input.text = text; input.cursorPosition = text.length; input.forceActiveFocus()
+    }
     function submit() {
+        if (isMac) { macComposer.item.submit(); return }
         if (backend.busy) return
         if (backend.send(input.text)) input.text = ""
     }
     // Superwhisper types where the cursor is, so the message box gets focus first.
     function dictate() {
+        if (isMac) { macComposer.item.dictate(); return }
         input.forceActiveFocus()
         backend.dictate()
     }
 
+    Loader {
+        id: macComposer
+        active: isMac
+        width: root.width
+        sourceComponent: MacComposer { listHeight: root.y }
+    }
+
     Rectangle {
         id: box
+        visible: !isMac
         width: Math.min(808, root.width - 32)
         x: (root.width - width) / 2
         anchors.top: parent.top
@@ -89,7 +106,8 @@ Item {
                         rightPadding: 6
                         topPadding: 10
                         bottomPadding: 10
-                        Material.containerStyle: Material.Filled
+                        // Material's filled field (Qt 6.5+); a Qt without it just skips the binding.
+                        Binding { target: input.Material; property: "containerStyle"; value: Material.Filled }
 
                         Text {
                             x: input.leftPadding
@@ -159,6 +177,7 @@ Item {
     }
 
     Text {
+        visible: !isMac
         anchors.top: box.bottom
         anchors.topMargin: 5
         anchors.horizontalCenter: parent.horizontalCenter

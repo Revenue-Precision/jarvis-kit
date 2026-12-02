@@ -48,7 +48,8 @@ Rectangle {
         padding: 8
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-        Material.roundedScale: theme.radius
+        // Material's corner scale (Qt 6.5+); a Qt without it just skips the binding.
+        Binding { target: menu.Material; property: "roundedScale"; value: theme.radius }
         background: Rectangle {
             color: theme.surface
             radius: Math.max(theme.radius, 0)

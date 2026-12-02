@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "chat"
 
 // The empty chat. On the first day it walks through getting ready (Claude
 // Code installed, signed in); after that it's a hello and things to try.
@@ -24,7 +25,16 @@ Item {
     ]
     readonly property bool settingUp: !backend.ready || backend.installing || backend.signingIn
 
+    // Mac: chat/MacWelcome.qml (SPEC 4.3: the mark, one question, the composer
+    // under it, a Try list). Linux keeps the page below.
+    Loader {
+        active: isMac
+        anchors.fill: parent
+        sourceComponent: MacWelcome { onPromptChosen: (text, sendNow) => root.promptChosen(text, sendNow) }
+    }
+
     Flickable {
+        visible: !isMac
         anchors.fill: parent
         contentHeight: Math.max(height, column.implicitHeight + 48)
         boundsBehavior: Flickable.StopAtBounds

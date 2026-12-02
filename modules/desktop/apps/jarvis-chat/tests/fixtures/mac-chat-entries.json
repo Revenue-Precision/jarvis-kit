@@ -1,0 +1,8 @@
+[
+    {"kind": "user", "text": "Why does the table break?"},
+    {"kind": "tool", "label": "Reading src/Pricing.css", "detail": "src/Pricing.css", "result": ".plans {}"},
+    {"kind": "tool", "label": "Searching the web for “grid”", "detail": "", "result": ""},
+    {"kind": "text", "text": "Because of **this**:\n\n- one\n- two `code`\n\n```css\n.plans { gap: 16px; }\n```\n\nDone."},
+    {"kind": "user", "text": "Thanks"},
+    {"kind": "text", "text": "Glad to help."}
+]

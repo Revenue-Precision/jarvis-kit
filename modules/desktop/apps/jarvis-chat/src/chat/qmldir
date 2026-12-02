@@ -1,0 +1,10 @@
+singleton ChatLayout 1.0 ChatLayout.qml
+MacComposer 1.0 MacComposer.qml
+MacModelSwitcher 1.0 MacModelSwitcher.qml
+MacMessageRow 1.0 MacMessageRow.qml
+MacReply 1.0 MacReply.qml
+MacCodeBlock 1.0 MacCodeBlock.qml
+MacPrCard 1.0 MacPrCard.qml
+MacWelcome 1.0 MacWelcome.qml
+MacThinking 1.0 MacThinking.qml
+ChatQuietButton 1.0 ChatQuietButton.qml
