@@ -146,6 +146,12 @@ public:
     // Resumes this chat's Claude session in a terminal, where Claude Code can
     // ask before a step and slash commands and long jobs work as usual.
     Q_INVOKABLE void openInTerminal();
+    // Signs in to Claude in a terminal (claude /login) for people who'd rather
+    // not use the browser flow; looks again every few seconds until it's done.
+    Q_INVOKABLE void signInInTerminal();
+    // Reads a reply aloud now (the Read Aloud button under a reply), stopping
+    // whatever is being read.
+    Q_INVOKABLE void speak(const QString &markdown);
     // The language replies are read aloud in (macOS's say picks a voice).
     void setSpeechLanguage(const QString &language) { m_speechLanguage = language; }
     Q_INVOKABLE void copyText(const QString &text);
@@ -192,6 +198,9 @@ public:
                                        bool mac, const QStringList &extra = {});
     // With the kit on a Mac, jarvis-term opens the terminal the rest of Jarvis
     // uses (Ghostty, iTerm or Terminal): these are its arguments.
+    // `claude /login` in a terminal: Terminal.app (osascript) on a Mac,
+    // xdg-terminal-exec on Linux.
+    static QStringList loginTerminalCommand(const QString &claude, const QString &folder, bool mac);
     static QStringList kitTerminalArguments(const QString &claude, const QString &sessionId, const QString &folder);
     // The same for a Gemini chat: `agy --conversation <id>`.
     static QStringList agyTerminalCommand(const QString &agy, const QString &conversationId, const QString &folder,
@@ -217,7 +226,6 @@ private:
     void save();
     void loadSettings();
     void saveSettings();
-    void speak(const QString &text);
     void pollDictation();
     // Takes the chat's own model, or the last one picked for a new or older chat.
     void adoptModel();
@@ -266,5 +274,7 @@ private:
     bool m_dictating = false;
     bool m_sawRecording = false;
     QTimer m_dictationPoll;
+    QTimer m_signInPoll;            // after a terminal sign-in: checkSignIn until signed in
+    QElapsedTimer m_signInClock;
     QElapsedTimer m_dictationClock;
 };

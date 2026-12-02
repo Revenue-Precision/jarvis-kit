@@ -221,57 +221,79 @@ QList<ChatEvent> StreamParser::parseAgy(const QJsonObject &event) {
     return events;
 }
 
-QString describeTool(const QString &name, const QJsonObject &input, const QString &workingFolder) {
+QString describeTool(const QString &name, const QJsonObject &input, const QString &workingFolder, QString *object) {
+    if (object)
+        object->clear();
+    // tr(text).arg(...), noting where the first placeholder went: everything
+    // from there on is the step's object ("src/x.css", "“plans”"), whatever
+    // the language puts in front of it.
+    const auto fill = [object](const char *text, const QString &a, const QString &b = QString()) {
+        const QString pattern = tr(text);
+        int at = -1;
+        for (const char *mark : {"%1", "%2"}) {
+            const int i = pattern.indexOf(QLatin1String(mark));
+            if (i >= 0 && (at < 0 || i < at))
+                at = i;
+        }
+        const QString label = b.isNull() ? pattern.arg(a) : pattern.arg(a, b);
+        if (object && at >= 0) {
+            // an opening quote belongs to the object
+            if (at > 0 && QStringLiteral("“\"«'‘").contains(pattern.at(at - 1)))
+                --at;
+            *object = label.mid(at).trimmed();
+        }
+        return label;
+    };
     const auto path = [&](const char *key) { return shortPath(input.value(key).toString(), workingFolder); };
     if (name == "Read")
-        return tr("Reading %1").arg(path("file_path"));
+        return fill("Reading %1", path("file_path"));
     if (name == "Write")
-        return tr("Writing %1").arg(path("file_path"));
+        return fill("Writing %1", path("file_path"));
     if (name == "Edit" || name == "MultiEdit")
-        return tr("Editing %1").arg(path("file_path"));
+        return fill("Editing %1", path("file_path"));
     if (name == "NotebookEdit")
-        return tr("Editing %1").arg(path("notebook_path"));
+        return fill("Editing %1", path("notebook_path"));
     if (name == "Bash") {
         const QString description = input.value("description").toString().trimmed();
-        return description.isEmpty() ? tr("Running a command…") : tr("Running a command: %1").arg(description);
+        return description.isEmpty() ? tr("Running a command…") : fill("Running a command: %1", description);
     }
     if (name == "Glob" || name == "Grep")
         return tr("Searching files…");
     if (name == "WebSearch") {
         const QString query = input.value("query").toString();
-        return query.isEmpty() ? tr("Searching the web…") : tr("Searching the web for “%1”").arg(query);
+        return query.isEmpty() ? tr("Searching the web…") : fill("Searching the web for “%1”", query);
     }
     if (name == "WebFetch") {
         const QString host = QUrl(input.value("url").toString()).host();
-        return host.isEmpty() ? tr("Reading a web page…") : tr("Reading a web page on %1").arg(host);
+        return host.isEmpty() ? tr("Reading a web page…") : fill("Reading a web page on %1", host);
     }
     if (name == "Task" || name == "Agent") {
         const QString description = input.value("description").toString().trimmed();
-        return description.isEmpty() ? tr("Asking a helper…") : tr("Asking a helper: %1").arg(description);
+        return description.isEmpty() ? tr("Asking a helper…") : fill("Asking a helper: %1", description);
     }
     if (name == "TodoWrite")
         return tr("Updating the plan…");
     if (name == "Skill")
-        return tr("Using the %1 skill").arg(input.value("skill").toString());
+        return fill("Using the %1 skill", input.value("skill").toString());
     if (name == "ToolSearch")
         return tr("Looking for the right tool…");
     // The Antigravity CLI's tools (Gemini chats).
     if (name == "read_file" || name == "view_file")
-        return tr("Reading %1").arg(path(input.contains("Path") ? "Path" : "AbsolutePath"));
+        return fill("Reading %1", path(input.contains("Path") ? "Path" : "AbsolutePath"));
     if (name == "write_to_file")
-        return tr("Writing %1").arg(path(input.contains("TargetFile") ? "TargetFile" : "Path"));
+        return fill("Writing %1", path(input.contains("TargetFile") ? "TargetFile" : "Path"));
     if (name == "replace_file_content" || name == "multi_replace_file_content" || name == "sed_file")
-        return tr("Editing %1").arg(path(input.contains("TargetFile") ? "TargetFile" : "Path"));
+        return fill("Editing %1", path(input.contains("TargetFile") ? "TargetFile" : "Path"));
     if (name == "run_command") {
         const QString command = input.value("CommandLine").toString().simplified();
         return command.isEmpty() ? tr("Running a command…")
-                                 : tr("Running a command: %1").arg(command.size() > 60 ? command.left(60) + "…" : command);
+                                 : fill("Running a command: %1", command.size() > 60 ? command.left(60) + "…" : command);
     }
     if (name == "grep_search" || name == "find_by_name" || name == "list_dir")
         return tr("Searching files…");
     if (name == "search_web") {
         const QString query = input.value("query").toString();
-        return query.isEmpty() ? tr("Searching the web…") : tr("Searching the web for “%1”").arg(query);
+        return query.isEmpty() ? tr("Searching the web…") : fill("Searching the web for “%1”", query);
     }
     if (name == "read_url_content")
         return tr("Reading a web page…");
@@ -279,9 +301,9 @@ QString describeTool(const QString &name, const QJsonObject &input, const QStrin
         const QStringList parts = name.mid(5).split("__");
         const QString service = words(parts.value(0));
         const QString action = words(parts.mid(1).join(" "));
-        return action.isEmpty() ? tr("Using %1").arg(service) : tr("Using %1 (%2)").arg(service, action);
+        return action.isEmpty() ? fill("Using %1", service) : fill("Using %1 (%2)", service, action);
     }
-    return tr("Using %1…").arg(words(name));
+    return fill("Using %1…", words(name));
 }
 
 QString describeToolInput(const QString &name, const QJsonObject &input) {

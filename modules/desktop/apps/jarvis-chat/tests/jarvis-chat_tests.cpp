@@ -1997,6 +1997,117 @@ ApplicationWindow {
         }
     }
 
+    // A step's symbol comes from its tool and its object from Backend, so both
+    // work in Portuguese too (the labels are translated in streamparser.cpp).
+    void macStepsUseTheToolAndTheTranslatedObject()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/language", "pt\n");
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QCOMPARE(translator.language(), QString("pt"));
+        QCoreApplication::installTranslator(&translator);
+        struct Uninstall { Translator *t; ~Uninstall() { QCoreApplication::removeTranslator(t); } } uninstall{&translator};
+
+        const QString folder = "/srv/demo/Work/site";
+        QString object;
+        QCOMPARE(describeTool("Read", {{"file_path", folder + "/src/x.css"}}, folder, &object), QString("A ler src/x.css"));
+        QCOMPARE(object, QString("src/x.css"));
+        QCOMPARE(describeTool("WebSearch", {{"query", "grid"}}, folder, &object), QString("A pesquisar na web por “grid”"));
+        QCOMPARE(object, QString("“grid”"));
+        QCOMPARE(describeTool("Bash", {{"description", "List files"}}, folder, &object), QString("A executar um comando: List files"));
+        QCOMPARE(object, QString("List files"));
+        QCOMPARE(describeTool("mcp__claude_ai_Gmail__search_threads", {}, folder, &object), QString("A usar Gmail (search threads)"));
+        QCOMPARE(object, QString("Gmail (search threads)"));
+        QCOMPARE(describeTool("Grep", {}, folder, &object), QString("A procurar ficheiros…"));
+        QCOMPARE(object, QString());
+
+        // A real run keeps the tool and the object with each step
+        const BackendPaths paths = fakePaths(dir, QString("#!/bin/sh\ncat > /dev/null\ncat '%1'\n")
+            .arg(QString(FIXTURES "/tool-use.ndjson")));
+        Backend backend(paths);
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QVERIFY(backend.send("what's here?"));
+        QVERIFY(finished.wait(5000));
+        EntryModel *entries = backend.entries();
+        int read = -1, bash = -1;
+        for (int r = 0; r < entries->count(); ++r) {
+            const QString tool = entries->data(entries->index(r), EntryModel::ToolNameRole).toString();
+            if (tool == "Read") read = r;
+            if (tool == "Bash") bash = r;
+        }
+        QVERIFY(read >= 0 && bash >= 0);
+        const QString readLabel = entries->data(entries->index(read), EntryModel::LabelRole).toString();
+        const QString readObject = entries->data(entries->index(read), EntryModel::StepObjectRole).toString();
+        QVERIFY2(readLabel.startsWith("A ler ") && readLabel.endsWith(readObject) && readObject.endsWith("a.txt"),
+                 qPrintable(readLabel + " | " + readObject));
+        QCOMPARE(entries->data(entries->index(bash), EntryModel::StepObjectRole).toString(),
+                 QString("Print working directory"));
+        QCoreApplication::removeTranslator(&translator);
+
+        // A step saved before steps had an object reads as undefined (the English words decide)
+        EntryModel old;
+        old.append({{"kind", "tool"}, {"label", "Reading a.txt"}});
+        QVERIFY(!old.data(old.index(0), EntryModel::StepObjectRole).isValid());
+        QCOMPARE(old.data(old.index(0), EntryModel::ToolNameRole).toString(), QString());
+
+        // In English the object is the same
+        QCOMPARE(describeTool("Read", {{"file_path", folder + "/src/x.css"}}, folder, &object), QString("Reading src/x.css"));
+        QCOMPARE(object, QString("src/x.css"));
+
+        // ChatText: the icon from the tool, the emphasis from the object
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import "qrc:/chat/ChatText.js" as T
+            QtObject {
+                property var out: [
+                    T.splitStep("A ler src/x.css", "src/x.css").join("|"),
+                    T.splitStep("A pesquisar na web por “grid”", "“grid”").join("|"),
+                    T.splitStep("A procurar ficheiros…", "").join("|"),
+                    T.splitStep("Reading src/x.css", undefined).join("|"),
+                    T.stepIcon("A ler src/x.css", "Read"),
+                    T.stepIcon("A procurar ficheiros…", "Grep"),
+                    T.stepIcon("A pesquisar na web por “grid”", "WebSearch"),
+                    T.stepIcon("A executar um comando: x", "Bash"),
+                    T.stepIcon("A usar Gmail", "mcp__claude_ai_Gmail__search"),
+                    T.stepIcon("Reading src/x.css", ""),
+                    T.stepIcon("A ler src/x.css", "")
+                ]
+            })", QUrl("qrc:/StepTest.qml"));
+        QScopedPointer<QObject> object2(component.create());
+        QVERIFY2(object2, qPrintable(component.errorString()));
+        const QStringList out = object2->property("out").toStringList();
+        QCOMPARE(out, QStringList({"A ler|src/x.css", "A pesquisar na web por|“grid”", "A procurar ficheiros…|",
+                                   "Reading|src/x.css", "doc", "search", "globe", "terminal", "bolt", "doc", "bolt"}));
+    }
+
+    // Read Aloud under a reply and "Sign in from Terminal instead" (Mac)
+    void readAloudAndTerminalSignIn()
+    {
+        QTemporaryDir dir;
+        BackendPaths paths = fakePaths(dir, "#!/bin/sh\nexit 0\n");
+        const QString sayLog = dir.filePath("say.log");
+        paths.say = dir.filePath("say");
+        write(paths.say, QString("#!/bin/sh\necho \"$*\" >> '%1'\n").arg(sayLog).toUtf8());
+        QFile::setPermissions(paths.say, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        Backend backend(paths);
+        QVERIFY(backend.canReadAloud());
+        QVERIFY(QMetaObject::invokeMethod(&backend, "speak", Q_ARG(QString, "**Done**: see [the PR](https://x)")));
+        QTRY_VERIFY(QFile::exists(sayLog));
+        QTRY_COMPARE(QString::fromUtf8(readFile(sayLog)).trimmed(), QString("Done: see the PR"));
+
+        // claude /login in a terminal, quoted for Terminal.app on a Mac
+        QCOMPARE(Backend::loginTerminalCommand("/usr/bin/claude", "/home/x", false),
+                 QStringList({"xdg-terminal-exec", "--dir=/home/x", "--", "env", "-u", "CLAUDE_CONFIG_DIR",
+                              "OMARCHY_AGENT_CLAUDE_HOME=", "/usr/bin/claude", "/login"}));
+        const QStringList mac = Backend::loginTerminalCommand("/opt/claude", "/Users/x/it's", true);
+        QCOMPARE(mac.value(0), QString("/usr/bin/osascript"));
+        QCOMPARE(mac.last(), QString("tell application \"Terminal\" to do script "
+                                     "\"cd '/Users/x/it'\\\\''s' && env -u CLAUDE_CONFIG_DIR '/opt/claude' /login\""));
+        QVERIFY(backend.metaObject()->indexOfMethod("signInInTerminal()") >= 0);
+    }
+
     // ---- The kit pages on a Mac (src/pages): Today, Work, Night, Usage and Agents ----
 
     void macKitPagesLoadAndKeepEveryAction()

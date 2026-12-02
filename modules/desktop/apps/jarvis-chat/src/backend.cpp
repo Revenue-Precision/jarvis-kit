@@ -112,6 +112,14 @@ Backend::Backend(const BackendPaths &paths, FilePicker *picker, QObject *parent)
     }
     m_dictationPoll.setInterval(700);
     connect(&m_dictationPoll, &QTimer::timeout, this, &Backend::pollDictation);
+    m_signInPoll.setInterval(3000);
+    connect(&m_signInPoll, &QTimer::timeout, this, [this] {
+        // Ten minutes is plenty for a sign-in; stop once it's done.
+        if (m_authState == "signedIn" || m_signInClock.elapsed() > 10 * 60 * 1000)
+            m_signInPoll.stop();
+        else
+            checkSignIn();
+    });
 }
 
 Backend::~Backend() {
@@ -440,14 +448,18 @@ void Backend::handleEvent(const ChatEvent &event) {
     case ChatEvent::Text:
         m_entries.appendText(event.text, true);
         break;
-    case ChatEvent::ToolStart:
+    case ChatEvent::ToolStart: {
+        QString object;
+        const QString label = describeTool(event.name, event.input, m_current.folder, &object);
         m_entries.append({{"kind", "tool"},
                           {"toolId", event.id},
                           {"name", event.name},
-                          {"label", describeTool(event.name, event.input, m_current.folder)},
+                          {"label", label},
+                          {"object", object},
                           {"detail", describeToolInput(event.name, event.input)},
                           {"running", true}});
         break;
+    }
     case ChatEvent::ToolResult: {
         QString result = event.text;
         if (result.size() > kResultLimit)
@@ -972,6 +984,48 @@ QStringList Backend::kitTerminalArguments(const QString &claude, const QString &
     // jarvis-term run "<window title>" <folder> <command> [arguments...]
     return {"run", "Jarvis Chat", folder, "env", "-u", "CLAUDE_CONFIG_DIR", claude, "--resume", sessionId,
             "--permission-mode", "auto"};
+}
+
+QStringList Backend::loginTerminalCommand(const QString &claude, const QString &folder, bool mac) {
+    if (mac) {
+        auto quote = [](QString s) { return "'" + s.replace("'", "'\\''") + "'"; };
+        QString script = QString("cd %1 && env -u CLAUDE_CONFIG_DIR %2 /login").arg(quote(folder), quote(claude));
+        script.replace("\\", "\\\\").replace("\"", "\\\"");
+        return {"/usr/bin/osascript", "-e", "tell application \"Terminal\" to activate", "-e",
+                "tell application \"Terminal\" to do script \"" + script + "\""};
+    }
+    return {"xdg-terminal-exec", "--dir=" + folder, "--", "env", "-u", "CLAUDE_CONFIG_DIR",
+            "OMARCHY_AGENT_CLAUDE_HOME=", claude, "/login"};
+}
+
+void Backend::signInInTerminal() {
+    if (!canOpenTerminal())
+        return;
+    const QString home = QDir::homePath();
+    bool started = false;
+#ifdef Q_OS_MACOS
+    // With the kit, the same terminal app as the rest of Jarvis.
+    const QString kitTerminal = home + "/.local/bin/jarvis-term";
+    started = QFileInfo(kitTerminal).isExecutable()
+              && QProcess::startDetached(kitTerminal,
+                                         {"run", "Sign in to Claude", home, "env", "-u", "CLAUDE_CONFIG_DIR",
+                                          m_paths.claude, "/login"},
+                                         home);
+    const bool mac = true;
+#else
+    const bool mac = false;
+#endif
+    if (!started) {
+        QStringList command = loginTerminalCommand(m_paths.claude, home, mac);
+        const QString program = command.takeFirst();
+        started = QProcess::startDetached(program, command, home);
+    }
+    if (!started) {
+        emit problem(tr("Couldn't open a terminal."));
+        return;
+    }
+    m_signInClock.start();
+    m_signInPoll.start();
 }
 
 void Backend::openInTerminal() {

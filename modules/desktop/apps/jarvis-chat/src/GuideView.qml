@@ -6,8 +6,8 @@ import "mac"
 // How to use Jarvis, in plain words: what it is, the views on the left, things
 // to ask (click one to put it in the message box), agents and the terminal,
 // connections, voice, privacy and shortcuts. From the kit's START-HERE and
-// FIRST-10-MINUTES guides. On a Mac it opens from Help › Jarvis Guide and the
-// palette and reads like the reading window (SPEC 4.12): reading type (15 / 24)
+// FIRST-10-MINUTES guides. On a Mac it opens from the palette and Settings ›
+// Advanced and reads like the reading window (SPEC 4.12): reading type (15 / 24)
 // at most 600 wide, headings in title3, and the prompts as quiet rows.
 KitPage {
     id: page
@@ -69,6 +69,9 @@ KitPage {
                 }
                 HoverHandler { id: promptHover }
                 TapHandler { id: promptTap; onTapped: page.promptChosen(promptRow.modelData) }
+                Accessible.role: Accessible.Button
+                Accessible.name: promptRow.modelData
+                Accessible.onPressAction: page.promptChosen(promptRow.modelData)
             }
         }
     }
@@ -199,7 +202,7 @@ KitPage {
     Para { text: qsTr("It sends emails or messages only when you say “send”.") }
     Para {
         visible: kit.available
-        text: isMac ? qsTr("⌃⌥. stops it talking; ⌃⌥⇧M keeps it quiet. ⌃⌥⇧P turns camera and mic listening off (the wake word and hand gestures are in Settings too). Pause Jarvis in the Jarvis menu (the J in the menu bar) stops every Claude call until you resume.")
+        text: isMac ? qsTr("⌃⌥. stops it talking; ⌃⌥⇧M keeps it quiet. ⌃⌥⇧P turns camera and mic listening off (the wake word and hand gestures are in Settings too). Pause Jarvis in the Jarvis menu (the Jarvis icon in the menu bar) stops every Claude call until you resume.")
                     : qsTr("SUPER+. stops it talking; SUPER+SHIFT+H keeps it quiet. SUPER+SHIFT+P turns camera and mic listening off (wake word and hand gestures are in Controls too). In a terminal, jarvis-ctl pause stops every Claude call until jarvis-ctl resume.")
     }
     Para {
@@ -224,7 +227,7 @@ KitPage {
         Layout.topMargin: 8
         color: theme.muted
         font.pixelSize: 12
-        text: isMac ? qsTr("Something off? Ask Jarvis “what's wrong with my setup?”, or choose Check Jarvis in the Jarvis menu (the J in the menu bar).")
+        text: isMac ? qsTr("Something off? Ask Jarvis “what's wrong with my setup?”, or choose Jarvis menu › Help › Check Jarvis (the Jarvis icon in the menu bar).")
                     : qsTr("Something off? Ask Jarvis “what's wrong with my setup?”, or run jarvis doctor in a terminal.")
     }
 }

@@ -39,6 +39,11 @@ Item {
         color: tap.pressed ? theme.fillPressed : theme.fillHover
     }
     TapHandler { id: tap; enabled: root.clickable; onTapped: root.clicked() }
+    // VoiceOver: a clickable row is a button; any other row is a group named by its words (its controls inside)
+    Accessible.role: root.clickable ? Accessible.Button : Accessible.Grouping
+    Accessible.name: root.title.length > 0 ? root.title : root.description
+    Accessible.description: root.title.length > 0 ? root.description : ""
+    Accessible.onPressAction: if (root.clickable) root.clicked()
     // the hairline above (not above the first row of a group)
     Rectangle {
         visible: root.y > 0

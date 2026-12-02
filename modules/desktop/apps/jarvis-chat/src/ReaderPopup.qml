@@ -63,6 +63,9 @@ Popup {
                 color: closeHover.hovered ? theme.strong : theme.muted
                 HoverHandler { id: closeHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: root.close() }
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("Close")
+                Accessible.onPressAction: root.close()
             }
         }
         Flickable {

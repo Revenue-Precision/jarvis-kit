@@ -30,6 +30,12 @@ Item {
     opacity: enabled ? 1 : 0.4
     Keys.onSpacePressed: root.clicked()
     Keys.onReturnPressed: root.clicked()
+    // VoiceOver: a button named by its words (or its tooltip when it has none)
+    Accessible.role: Accessible.Button
+    Accessible.name: root.text.length > 0 ? root.text : root.toolTip
+    Accessible.description: root.text.length > 0 ? root.toolTip : ""
+    Accessible.focusable: true
+    Accessible.onPressAction: if (root.enabled) root.clicked()
 
     Rectangle {
         anchors.fill: parent
