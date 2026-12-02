@@ -172,6 +172,27 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
     return { worst: Math.round(worst * 10) / 10, rest: getComputedStyle(r).getPropertyValue('--peek'), keep };
   }, p0 ? p0.id : '');
   check('...and while you scroll, the age glides aside with the list, it never jumps', glide.worst > 0 && glide.worst <= 8, JSON.stringify(glide));
+  // ...anywhere in the list, a pixel at a time from the top to the end (both edges of the chip's band for every row,
+  // and the chip going away when only one row is left in the fade): no row's age ever moves sideways more than a few px
+  const sweep = await page.evaluate(() => {
+    const list = document.getElementById('list'), chip = document.getElementById('morechip'), keep = list.scrollTop;
+    list.style.scrollSnapType = 'none';
+    const ages = () => Array.from(document.querySelectorAll('.item .age')).map(a => a.getBoundingClientRect().left);
+    const at = y => { list.scrollTop = y; list.dispatchEvent(new Event('scroll')); return ages(); };
+    const end = list.scrollHeight - list.clientHeight;
+    let worst = 0, where = 0, peeked = 0, chipGone = false, prev = at(0), chipWas = !chip.hidden;
+    for (let y = 1; y <= end; y++){
+      const now = at(y);
+      now.forEach((x, k) => { const d = Math.abs(x - prev[k]); if (d > worst){ worst = d; where = y; } });
+      peeked = Math.max(peeked, document.querySelectorAll('.item.peek').length);
+      if (chipWas && chip.hidden && list.scrollHeight - list.scrollTop - list.clientHeight > 2) chipGone = true;
+      chipWas = !chip.hidden; prev = now;
+    }
+    at(keep); list.style.scrollSnapType = '';
+    return { worst: Math.round(worst * 10) / 10, where, end, peeked, chipGone };
+  });
+  check('...the whole list through, the chip going away included, no age ever jumps aside',
+    sweep.end > 100 && sweep.peeked >= 1 && sweep.chipGone && sweep.worst > 0 && sweep.worst <= 8, JSON.stringify(sweep));
   pk = await peekAt();
   check('...and back at rest the room is whole again', clear(pk) && pk.peek[0].title === LONG, JSON.stringify(pk));
   await page.mouse.move(226, 200); await page.mouse.wheel(0, 170); await page.waitForTimeout(700);
