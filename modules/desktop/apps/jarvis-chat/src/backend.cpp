@@ -118,7 +118,7 @@ Backend::Backend(const BackendPaths &paths, FilePicker *picker, QObject *parent)
         if (m_authState == "signedIn" || m_signInClock.elapsed() > 10 * 60 * 1000)
             m_signInPoll.stop();
         else
-            checkSignIn();
+            pollSignIn();
     });
 }
 
@@ -803,14 +803,25 @@ QString Backend::parseAuthStatus(const QByteArray &json, QString *account) {
 }
 
 void Backend::checkSignIn() {
+    runSignInCheck(false);
+}
+
+void Backend::pollSignIn() {
+    runSignInCheck(true);
+}
+
+void Backend::runSignInCheck(bool quiet) {
     if (m_paths.claude.isEmpty() || m_statusProcess || m_loginProcess)
         return;
     auto *process = new QProcess(this);
     m_statusProcess = process;
     process->setProcessEnvironment(environment());
     process->setWorkingDirectory(QDir::homePath());
-    setAuthState("checking", m_account);
-    auto done = [this, process] {
+    // A quiet check (the poll after a terminal sign-in) keeps showing the last known state:
+    // "checking" would count as ready and swap the sign-in screen for the chat every few seconds.
+    if (!quiet)
+        setAuthState("checking", m_account);
+    auto done = [this, process, quiet] {
         if (process->property("done").toBool())
             return;
         process->setProperty("done", true);
@@ -818,7 +829,12 @@ void Backend::checkSignIn() {
         const QString state = process->error() == QProcess::FailedToStart
                                   ? QString("unknown") : parseAuthStatus(process->readAllStandardOutput(), &account);
         process->deleteLater();
+        // Quietly, only a definite answer changes what's shown.
+        if (quiet && state != "signedIn" && state != "signedOut")
+            return;
         setAuthState(state, account);
+        if (state == "signedIn")
+            m_signInPoll.stop();
     };
     connect(process, &QProcess::finished, this, done);
     connect(process, &QProcess::errorOccurred, this, [process, done](QProcess::ProcessError error) {
@@ -839,6 +855,7 @@ QString Backend::findSignInUrl(const QString &output) {
 void Backend::signIn() {
     if (m_paths.claude.isEmpty() || m_loginProcess)
         return;
+    m_signInPoll.stop();   // signing in in the browser instead of the terminal
     if (m_statusProcess)
         m_statusProcess->kill();
     auto *process = new QProcess(this);

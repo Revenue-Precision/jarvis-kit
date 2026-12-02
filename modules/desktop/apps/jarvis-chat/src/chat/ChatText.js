@@ -166,7 +166,10 @@ function highlight(code, language, syn) {
 // "Searching the web for “plans”" → ["Searching the web for", "“plans”"].
 // `object` (from Backend, in whatever language the label is) is the part to
 // emphasise: "A ler src/x.css" with "src/x.css" → ["A ler", "src/x.css"].
-// Without it (a chat saved before steps had it), the English words decide.
+// Without it (a chat saved before steps had it), the English words decide, and
+// only for a label in English: one in another language ("A ler src/x.css") stays
+// whole and plain, as splitting it on English rules cuts it in the wrong place.
+var ENGLISH_STEP = /^(Reading|Writing|Editing|Running|Searching|Asking|Updating|Using|Looking|Viewing|Fetching|Listing|Creating|Read|Wrote|Edited|Ran|Searched|Found|Created)\b/
 function splitStep(label, object) {
     const text = (label || "").trim()
     if (typeof object === "string") {
@@ -174,6 +177,7 @@ function splitStep(label, object) {
         if (found > 0) return [text.slice(0, found).trim(), text.slice(found)]
         return [text, ""]
     }
+    if (!ENGLISH_STEP.test(text)) return [text, ""]
     let at = text.indexOf("“")
     if (at > 0) return [text.slice(0, at).trim(), text.slice(at)]
     at = text.indexOf(": ")

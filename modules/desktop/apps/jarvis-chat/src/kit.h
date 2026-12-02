@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDateTime>
 #include <QFileSystemWatcher>
 #include <QObject>
 #include <QPointer>
@@ -64,7 +65,8 @@ class Kit : public QObject {
     Q_PROPERTY(QStringList agentPending READ agentPending NOTIFY agentsViewChanged)
     // "plain" (the app's own look) or "hud"; changes at once when switched.
     Q_PROPERTY(QString agentsTheme READ agentsTheme NOTIFY agentsViewChanged)
-    // Make It Now on Today's empty brief: morning-brief is there, and it is running.
+    // Make It Now on Today's empty brief: morning-brief is there, and it is running
+    // (started here, or by brief-watch or another window: see lookForBrief).
     Q_PROPERTY(bool canMakeBrief READ canMakeBrief CONSTANT)
     Q_PROPERTY(bool makingBrief READ makingBrief NOTIFY briefsChanged)
 
@@ -103,7 +105,7 @@ public:
     QString agentsTheme() const { return m_agentsTheme; }
     QStringList agentPending() const { return m_agentPending; }
     bool canMakeBrief() const { return isProgram("morning-brief"); }
-    bool makingBrief() const { return m_briefPid > 0; }
+    bool makingBrief() const { return m_briefPid > 0 || m_briefElsewhere; }
 
     // ---- loading (each one is cheap to call again) ----
     Q_INVOKABLE void refresh();          // jarvis-ctl status
@@ -145,7 +147,13 @@ public:
     Q_INVOKABLE void readBriefAloud();   // jarvis-brief say today
     // morning-brief now, as brief-watch runs it each morning (detached: it finishes
     // even if the window closes); the briefs reload once today's is written.
+    // It starts nothing while a morning-brief is already running (it waits for that one),
+    // or once today's brief is written (it shows it).
     Q_INVOKABLE void makeBrief();
+    // Today's empty brief asks this now and then: it picks up a morning-brief that
+    // brief-watch (first unlock after 07:00) or another window is making, and today's
+    // brief once it's there. It starts nothing.
+    Q_INVOKABLE void lookForBrief();
     Q_INVOKABLE void startBacklogItem(const QString &id);
     Q_INVOKABLE void openAgent(const QString &name);  // jarvis-agent open <name>: its terminal session
     Q_INVOKABLE void openJarvisTerminal();            // jarvis-session
@@ -251,4 +259,10 @@ private:
     QTimer m_briefWatch;
     bool todaysBriefWritten() const;
     void briefTick();
+    // A morning-brief this window didn't start (brief-watch's, another window's) is running.
+    bool m_briefElsewhere = false;
+    QList<qint64> m_ownBriefPids;   // runs started here: once they've written the brief, only saying it is left
+    QDateTime m_ownStamp;           // when makeBrief last wrote brief-watch's stamp
+    bool briefRunningElsewhere() const;
+    bool watchBriefElsewhere();
 };

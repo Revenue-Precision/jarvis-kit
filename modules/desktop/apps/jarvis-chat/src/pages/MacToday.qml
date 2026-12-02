@@ -343,6 +343,15 @@ Item {
                             buttonText: kit.canMakeBrief && !kit.makingBrief ? qsTr("Make It Now") : ""
                             onActivated: kit.makeBrief()
                         }
+                        // A brief brief-watch (or another window) is making shows as being made,
+                        // and appears once it's written. This starts nothing.
+                        Timer {
+                            running: parent.visible && kit.canMakeBrief && !kit.makingBrief
+                            interval: 5000
+                            repeat: true
+                            triggeredOnStart: true
+                            onTriggered: if (kit.lookForBrief) kit.lookForBrief()
+                        }
                         // While it's being made: a spinner where the button was.
                         Row {
                             visible: kit.makingBrief

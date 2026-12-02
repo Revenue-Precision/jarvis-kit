@@ -206,12 +206,13 @@ Item {
                     currentIndex: insp.showChat ? 1 : 0
                     onActivated: (index) => insp.showing = index === 1 ? "chat" : "report"
                 }
-                // Only one of the two to show: its name, where the control would be.
+                // Only one of the two to show: its name, where the control would be. With no
+                // chat it is the report's place, even when the report is empty (its empty state).
                 MacText {
                     visible: !(insp.chat.length > 0 && insp.reportBody.length > 0)
                     anchors.verticalCenter: parent.verticalCenter
                     role: "sectionLabel"
-                    text: insp.showChat ? qsTr("Conversation") : qsTr("Last report")
+                    text: insp.chat.length > 0 || insp.asking ? qsTr("Conversation") : qsTr("Last report")
                 }
                 MacButton {
                     visible: !!(insp.agent && insp.agent.report)
