@@ -20,7 +20,7 @@ Rectangle {
 
     Column {
         x: 32
-        y: 32
+        y: 64
         spacing: 14
 
         MacText { role: "pageTitle"; text: "Mac components" }

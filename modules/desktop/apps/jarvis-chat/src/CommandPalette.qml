@@ -162,7 +162,7 @@ Popup {
         ListView {
             id: list
             width: parent.width
-            height: Math.min(contentHeight + 12, 380)
+            height: Math.min(contentHeight + 12, 360)
             topMargin: 6
             bottomMargin: 6
             clip: true
@@ -202,20 +202,30 @@ Popup {
                     size: 16
                     color: entry.lit ? theme.onAccent : theme.text2
                 }
-                Column {
+                // the title, then its subtitle in callout text2 on the same line
+                Text {
+                    id: rowTitle
                     visible: !entry.isHeader
                     anchors.left: rowIcon.right
                     anchors.leftMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, keys.x - x - 10)
+                    text: entry.modelData.title || ""
+                    color: entry.lit ? theme.onAccent : theme.text
+                    font: Mac.font.body
+                    elide: Text.ElideRight
+                }
+                Text {
+                    visible: !entry.isHeader && !!entry.modelData.subtitle
+                    anchors.left: rowTitle.right
+                    anchors.leftMargin: 8
                     anchors.right: keys.left
                     anchors.rightMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
-                    Text {
-                        width: parent.width
-                        text: entry.modelData.title || ""
-                        color: entry.lit ? theme.onAccent : theme.text
-                        font: Mac.font.body
-                        elide: Text.ElideRight
-                    }
+                    text: entry.modelData.subtitle || ""
+                    color: entry.lit ? Qt.alpha(theme.onAccent, 0.8) : theme.text2
+                    font: Mac.font.callout
+                    elide: Text.ElideRight
                 }
                 Text {
                     id: keys
@@ -223,7 +233,7 @@ Popup {
                     anchors.right: parent.right
                     anchors.rightMargin: 20
                     anchors.verticalCenter: parent.verticalCenter
-                    text: entry.modelData.subtitle && !entry.modelData.keys ? entry.modelData.subtitle : (entry.modelData.keys || "")
+                    text: entry.modelData.keys || ""
                     color: entry.lit ? Qt.alpha(theme.onAccent, 0.8) : theme.text2
                     font: Mac.font.callout
                 }
@@ -254,7 +264,12 @@ Popup {
                 Item { width: 8; height: 1 }
                 MacKeycap { text: "↩"; small: true }
                 Text { text: qsTr("Open"); color: theme.text2; font: Mac.font.callout; anchors.verticalCenter: parent.verticalCenter }
-                Item { width: 8; height: 1 }
+            }
+            Row {
+                anchors.right: parent.right
+                anchors.rightMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
                 MacKeycap { text: "esc"; small: true }
                 Text { text: qsTr("Close"); color: theme.text2; font: Mac.font.callout; anchors.verticalCenter: parent.verticalCenter }
             }
