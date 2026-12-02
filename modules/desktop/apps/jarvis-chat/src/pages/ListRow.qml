@@ -21,7 +21,8 @@ Item {
     property alias trailing: trail.data
     signal clicked()
 
-    height: Math.max(Mac.size.rowTwoLines, text.implicitHeight + 16)
+    // (Compact density: 44 instead of 52, with less room around the two lines)
+    height: Math.max(Mac.size.rowTwoLines, text.implicitHeight + (theme.compact ? 8 : 16))
 
     Rectangle {
         anchors.fill: parent

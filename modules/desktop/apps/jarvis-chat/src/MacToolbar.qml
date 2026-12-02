@@ -18,6 +18,8 @@ Item {
     signal paletteRequested()
 
     implicitHeight: Mac.size.toolbar
+    Accessible.role: Accessible.ToolBar
+    Accessible.name: qsTr("Toolbar")
 
     Row {
         id: lead

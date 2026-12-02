@@ -14,7 +14,7 @@ import "mac"
 //   shell.startNewChat()
 //   shell.openSettings(tab)     "general", "voice", "island", "connections", "agents", "shortcuts", "advanced"
 //   shell.usePrompt(text)       text into the message box
-//   shell.toggleSidebar()
+//   shell.toggleSidebar()       on a Mac the one sidebar (Main.qml)
 //   shell.showShortcuts()
 Popup {
     id: root
@@ -32,7 +32,10 @@ Popup {
     parent: Overlay.overlay
     width: Math.min(640, (parent ? parent.width : 640) - 48)
     x: parent ? Math.round((parent.width - width) / 2) : 0
-    y: 150
+    // 150 from the top; in a short window just under the toolbar, and the list
+    // never runs past the window's bottom
+    y: parent && parent.height < 640 ? Mac.size.toolbar + 12 : 150
+    readonly property real listRoom: (parent ? parent.height : 800) - y - 52 - 34 - 24
     padding: 0
     modal: false
     focus: true
@@ -170,7 +173,7 @@ Popup {
           run: () => backend.readAloud = !backend.readAloud, show: backend.canReadAloud, keywords: "voice speak" },
         { title: qsTr("Stop Talking"), icon: "stop", keys: "⌃⌥.", run: () => kit.stopSpeaking(),
           show: kit.available && !!kit.status.speaking, keywords: "quiet" },
-        { title: qsTr("Look at the Screen"), icon: "eye", keys: "⌃⌥L", run: () => kit.look(), show: kit.available,
+        { title: qsTr("Look at This Window"), icon: "eye", keys: "⌃⌥L", run: () => kit.look(), show: kit.available,
           keywords: "window screenshot" },
         { title: qsTr("Where Was I?"), icon: "retry", run: () => kit.whereWasI(), show: kit.available, keywords: "resume context" },
         { title: qsTr("Keyboard Shortcuts"), icon: "keyboard", keys: "⌘/", run: () => shell.showShortcuts(), show: true, keywords: "keys help" },
@@ -319,6 +322,9 @@ Popup {
                 selectedTextColor: theme.text
                 cursorDelegate: Rectangle { width: 1.5; color: theme.accent }
                 clip: true
+                Accessible.role: Accessible.EditableText
+                Accessible.name: qsTr("Search or type a command")
+                Accessible.searchEdit: true
                 Keys.onUpPressed: root.move(-1)
                 Keys.onDownPressed: root.move(1)
                 Keys.onPressed: (event) => {
@@ -343,11 +349,19 @@ Popup {
         }
         Rectangle { width: parent.width; height: 1; color: theme.separator }
 
+        // The list in a clipping box of its own: the symbols draw with Shape's
+        // curve renderer, which a ListView's own clip doesn't hold back, so the
+        // next row's symbol would show over the footer.
+        Item {
+            width: parent.width
+            height: list.height
+            clip: true
         ListView {
             id: list
             objectName: "paletteList"
             width: parent.width
-            height: root.rows.length === 0 ? 72 : Math.min(contentHeight + 12, 432)
+            height: root.rows.length === 0 ? 72 : Math.max(108, Math.min(contentHeight + 12, 432, root.listRoom))
+            Accessible.role: Accessible.List
             topMargin: 6
             bottomMargin: 6
             clip: true
@@ -364,6 +378,11 @@ Popup {
                 readonly property color soft: lit ? Qt.alpha(theme.onAccent, 0.85) : theme.text2
                 width: list.width
                 height: isHeader ? (index === 0 ? 26 : 30) : 36
+                Accessible.role: isHeader ? Accessible.StaticText : Accessible.ListItem
+                Accessible.name: isHeader ? (modelData.header || "") : (modelData.title || "")
+                Accessible.description: isHeader ? "" : [modelData.subtitle || "", modelData.keys || ""].filter(s => s.length > 0).join(", ")
+                Accessible.selected: lit
+                Accessible.onPressAction: if (!isHeader) root.activate(index)
                 Text {
                     visible: entry.isHeader
                     x: 16
@@ -438,12 +457,18 @@ Popup {
                 font: Mac.font.body
             }
         }
+        }
 
         // the footer: keycaps live here only, with the selected row's actions
         Rectangle { width: parent.width; height: 1; color: theme.separator }
         Item {
             width: parent.width
             height: 32
+            z: 1
+            // an opaque fill (square at the top, the popover's corners at the
+            // bottom), so nothing from the list can show through
+            Rectangle { anchors.fill: parent; anchors.margins: 0.5; anchors.topMargin: 0; color: theme.popover; radius: Mac.radius.popover - 0.5 }
+            Rectangle { width: parent.width - 1; x: 0.5; height: parent.height / 2; color: theme.popover }
             Row {
                 x: 14
                 anchors.verticalCenter: parent.verticalCenter

@@ -1762,6 +1762,304 @@ private slots:
         QVERIFY(main.contains("id: paletteLoader\n        active: isMac"));
     }
 
+    // "Delete this chat?" takes Return on both looks: the body's Loader holds
+    // the focus, so the Linux Delete button (and the Mac sheet) gets the key.
+    void confirmDeleteTakesReturn()
+    {
+        for (const bool mac : {false, true}) {
+            QTemporaryDir dir;
+            {
+                ConversationStore store(dir.filePath("data") + "/conversations");
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                QVERIFY(store.save(Conversation{"20260102-000000-bbbbbbbb", "Plan the launch", "s2", dir.path(), now, now, {}}));
+            }
+            Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+            QCOMPARE(backend.conversations().size(), 1);
+            Theme theme(dir.path());
+            QQmlApplicationEngine engine;
+            QQmlContext *context = engine.rootContext();
+            context->setContextProperty("theme", &theme);
+            context->setContextProperty("backend", &backend);
+            context->setContextProperty("isMac", mac);
+            context->setContextProperty("mod", mac ? QStringLiteral("⌘") : QStringLiteral("Ctrl+"));
+            engine.loadData(R"(
+import QtQuick
+import QtQuick.Controls
+import "qrc:/"
+ApplicationWindow {
+    width: 800; height: 600; visible: true
+    ConfirmDelete { objectName: "confirm" }
+}
+)", QUrl("qrc:/ConfirmDeleteTest.qml"));
+            QVERIFY(!engine.rootObjects().isEmpty());
+            auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+            QVERIFY(window);
+            window->requestActivate();
+            QVERIFY(QTest::qWaitForWindowActive(window));
+            QObject *confirm = window->findChild<QObject *>("confirm");
+            QVERIFY(confirm);
+            QVERIFY(QMetaObject::invokeMethod(confirm, "ask", Q_ARG(QVariant, QString("20260102-000000-bbbbbbbb")),
+                                              Q_ARG(QVariant, QString("Plan the launch"))));
+            QTRY_VERIFY(confirm->property("opened").toBool());
+            QVERIFY2(window->activeFocusItem(), mac ? "mac" : "linux");
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY2(backend.conversations().isEmpty(), mac ? "mac" : "linux");
+            QTRY_VERIFY(!confirm->property("visible").toBool());
+        }
+    }
+
+    // The real Main.qml on a Mac. The palette's Show or Hide the Sidebar hides
+    // the Mac sidebar; Esc closes the topmost pop-up (a menu, the delete sheet,
+    // a sheet, the palette) before the window's own Esc, and in the Settings
+    // window closes its menu, then the window (⌘W too); Density shortens the
+    // rows; and every control VoiceOver can use has a name.
+    void macShellEscClosesPopupsFirst()
+    {
+        MacKit mk;
+        QTemporaryDir dir;
+        const QString chatId = "20260102-000000-bbbbbbbb";
+        {
+            ConversationStore store(dir.filePath("data") + "/conversations");
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            QVERIFY(store.save(Conversation{chatId, "Plan the launch", "s2", dir.path(), now, now, {}}));
+        }
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(mk.paths);
+        Connections connections(connectionPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("kit", &kit);
+        context->setContextProperty("connections", &connections);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        // Main.qml as it ships; on a Qt older than 6.5 (this test machine's 6.4) without the
+        // Linux settings and reading pop-ups and Material's corner scale, which need 6.5
+        QFile mainFile(":/Main.qml");
+        QVERIFY(mainFile.open(QIODevice::ReadOnly));
+        QString main = QString::fromUtf8(mainFile.readAll());
+        if (QLibraryInfo::version() < QVersionNumber(6, 5)) {
+            for (const auto &[from, to] : std::vector<std::pair<QString, QString>>{
+                     {"    Material.roundedScale: theme.radius\n", ""},
+                     {"    SettingsPanel { id: settings;", "    Popup { id: settings;"},
+                     {"    ReaderPopup { id: reader;", "    Popup { function show(title, text) { open() } id: reader;"}}) {
+                QVERIFY2(main.contains(from), qPrintable(from));
+                main.replace(from, to);
+            }
+        }
+        engine.loadData(main.toUtf8(), QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        auto eval = [&](const QString &code) {
+            QQmlExpression expression(qmlContext(window), window, code);
+            const QVariant value = expression.evaluate();
+            if (expression.hasError())
+                qWarning() << "qrc:/ test expression:" << expression.error().toString();
+            return value;
+        };
+        auto esc = [&](QWindow *target) { QTest::keyClick(target, Qt::Key_Escape); QTest::qWait(250); };
+
+        // with a chat saved, the unsent draft is the selected "New Chat" row
+        QObject *sidebar = eval("macSidebarLoader.item").value<QObject *>();
+        QVERIFY(sidebar);
+        QTRY_VERIFY(!sidebar->property("rows").toList().isEmpty());
+        QCOMPARE(sidebar->property("rows").toList().first().toMap().value("kind").toString(), QString("draft"));
+
+        // the palette's Show or Hide the Sidebar: the Mac sidebar
+        QObject *palette = eval("paletteLoader.item").value<QObject *>();
+        QVERIFY(palette);
+        auto runRow = [&](const QString &title) {
+            QVERIFY(QMetaObject::invokeMethod(palette, "open"));
+            QTRY_VERIFY(palette->property("opened").toBool());
+            const QVariantList list = palette->property("rows").toList();
+            int at = -1;
+            for (int i = 0; i < list.size(); ++i)
+                if (list.at(i).toMap().value("title").toString() == title)
+                    at = i;
+            QVERIFY2(at >= 0, qPrintable(title));
+            QVERIFY(QMetaObject::invokeMethod(palette, "activate", Q_ARG(QVariant, at)));
+        };
+        QVERIFY(window->property("macSidebarOpen").toBool());
+        runRow("Show or Hide the Sidebar");
+        QTRY_VERIFY(!window->property("macSidebarOpen").toBool());
+        runRow("Show or Hide the Sidebar");
+        QTRY_VERIFY(window->property("macSidebarOpen").toBool());
+        QTRY_VERIFY(!palette->property("visible").toBool());
+
+        // Esc with the palette open closes the palette, nothing else
+        eval("win.showView('today')");
+        QVERIFY(QMetaObject::invokeMethod(palette, "open"));
+        QTRY_VERIFY(palette->property("opened").toBool());
+        esc(window);
+        QTRY_VERIFY(!palette->property("visible").toBool());
+        QCOMPARE(window->property("view").toString(), QString("today"));
+
+        // a menu open over Today: Esc closes the menu and stays on Today; the next Esc goes back to the chat
+        QObject *menu = sidebar->findChild<QObject *>("chatMenu");
+        QVERIFY(menu);
+        QVERIFY(QMetaObject::invokeMethod(menu, "popupAt", Q_ARG(QVariant, QVariant::fromValue(sidebar)),
+                                          Q_ARG(QVariant, 20), Q_ARG(QVariant, 200)));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        esc(window);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QCOMPARE(window->property("view").toString(), QString("today"));
+        esc(window);
+        QTRY_COMPARE(window->property("view").toString(), QString("chat"));
+
+        // the delete sheet: Esc cancels it, the chat stays
+        QObject *confirm = sidebar->findChild<QObject *>("confirmDelete");
+        QVERIFY(confirm);
+        eval("win.renderConfirmDelete()");
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        esc(window);
+        QTRY_VERIFY(!confirm->property("visible").toBool());
+        QCOMPARE(backend.conversations().size(), 1);
+        QCOMPARE(window->property("view").toString(), QString("chat"));
+
+        // a MacSheet
+        QObject *sheet = eval("Qt.createQmlObject('import QtQuick; import \"qrc:/mac\"; MacSheet { width: 300; "
+                              "Item { implicitHeight: 40 } }', win.contentItem, 'sheet')").value<QObject *>();
+        QVERIFY(sheet);
+        QVERIFY(QMetaObject::invokeMethod(sheet, "open"));
+        QTRY_VERIFY(sheet->property("opened").toBool());
+        esc(window);
+        QTRY_VERIFY(!sheet->property("visible").toBool());
+
+        // the Settings window: Esc closes its pop-up menu first, then the window; ⌘W closes it as well
+        eval("win.openSettings('general')");
+        QWindow *settings = nullptr;
+        for (QWindow *w : QGuiApplication::topLevelWindows())
+            if (w->objectName() == "settingsWindow")
+                settings = w;
+        QVERIFY(settings);
+        QTRY_VERIFY(settings->isVisible());
+        settings->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(settings));
+        QObject *language = nullptr;
+        QTRY_VERIFY((language = settings->findChild<QObject *>("languagePopUp")) != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(language, "popup"));
+        QObject *languageMenu = nullptr;
+        for (QObject *child : language->children())
+            if (child->inherits("QQuickPopup"))
+                languageMenu = child;
+        QVERIFY(languageMenu);
+        QTRY_VERIFY(languageMenu->property("opened").toBool());
+        esc(settings);
+        QTRY_VERIFY(!languageMenu->property("visible").toBool());
+        QVERIFY(settings->isVisible());
+        esc(settings);
+        QTRY_VERIFY(!settings->isVisible());
+        QCOMPARE(window->property("view").toString(), QString("chat"));
+        eval("win.openSettings('general')");
+        QTRY_VERIFY(settings->isVisible());
+        settings->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(settings));
+        QTest::keyClick(settings, Qt::Key_W, Qt::ControlModifier);
+        QTRY_VERIFY(!settings->isVisible());
+
+        // Density › Compact: sidebar rows 28 → 24
+        auto sidebarRowHeight = [&] {
+            return eval("(function f(item) { if (item.toString().indexOf('MacSidebarRow') === 0) return item.height;"
+                        " for (let i = 0; i < item.children.length; ++i) { const h = f(item.children[i]); if (h > 0) return h }"
+                        " return 0 })(macSidebarLoader.item)").toReal();
+        };
+        QCOMPARE(sidebarRowHeight(), 28.0);
+        theme.setCompact(true);
+        QTRY_COMPARE(sidebarRowHeight(), 24.0);
+        theme.setCompact(false);
+        QTRY_COMPARE(sidebarRowHeight(), 28.0);
+
+        // VoiceOver: every control that can be used has a role and a name, in the
+        // window, the palette, the Settings window and the gallery of Mac controls
+        eval("Qt.createComponent('qrc:/mac/MacGallery.qml').createObject(win.contentItem, {objectName: 'gallery', visible: true, z: -1})");
+        QVERIFY(window->findChild<QObject *>("gallery"));
+        QVERIFY(QMetaObject::invokeMethod(palette, "open"));
+        QTRY_VERIFY(palette->property("opened").toBool());
+        eval("win.openSettings('general')");
+        QTRY_VERIFY(settings->isVisible());
+        QTRY_VERIFY(settings->findChild<QObject *>("densityControl") != nullptr);
+        QList<int> interactive;
+        for (const QVariant &role : eval("[Accessible.Button, Accessible.ButtonMenu, Accessible.CheckBox, Accessible.RadioButton, "
+                                         "Accessible.ComboBox, Accessible.MenuItem, Accessible.PageTab, Accessible.EditableText, "
+                                         "Accessible.ListItem]").toList())
+            interactive << role.toInt();
+        QCOMPARE(interactive.size(), 9);
+        QStringList unnamed, named;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+            if (!item || !item->isVisible())
+                return;
+            if (QQmlContext *own = qmlContext(item)) {
+                QQmlExpression expression(own, item, "[Accessible.role, Accessible.name]");
+                const QVariantList pair = expression.evaluate().toList();
+                if (!expression.hasError() && pair.size() == 2 && interactive.contains(pair.at(0).toInt())) {
+                    const QString what = QString::fromLatin1(item->metaObject()->className()).section("_QML", 0, 0);
+                    if (pair.at(1).toString().trimmed().isEmpty())
+                        unnamed << what + " " + item->objectName();
+                    else
+                        named << what + ":" + pair.at(1).toString();
+                }
+            }
+            for (QQuickItem *child : item->childItems())
+                walk(child);
+        };
+        walk(window->contentItem());
+        walk(eval("win.Overlay.overlay").value<QQuickItem *>());
+        walk(qobject_cast<QQuickWindow *>(settings)->contentItem());
+        QVERIFY2(unnamed.isEmpty(), qPrintable(unnamed.join("\n")));
+        for (const char *expected : {"MacSidebarRow:Today", "MacSidebarRow:Plan the launch", "MacIconButton:Settings",
+                                     "MacIconButton:Hide Sidebar", "MacIconButton:Search or Type a Command",
+                                     "MacToolbarButton:Focus", "MacSwitch:Wake word", "MacPopUpButton:English",
+                                     "QQuickItem:Cards", "QQuickTextInput:Search or type a command",
+                                     "QQuickItem:General", "QQuickItem:Comfortable", "QQuickItem:Today"})
+            QVERIFY2(named.contains(expected), qPrintable(QString(expected) + " not in " + named.join("; ").right(1500)));
+
+        eval("win.renderCloseOverlays()");
+        qInstallMessageHandler(previous);
+        // (Qt 6.4 only: its palette re-reads itself through the Mac palette Bindings, and
+        // Material's containerStyle arrives with 6.5)
+        problems.removeIf([](const QString &p) {
+            return p.contains("Binding loop detected for property \"target\"") || p.contains("containerStyle");
+        });
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // Every key is in the Portuguese catalog once: the JSON reader keeps only
+    // one of two equal keys, so a second (merged) translation would be lost.
+    void portugueseHasEachKeyOnce()
+    {
+        QFile catalog(":/i18n/pt.json");
+        QVERIFY(catalog.open(QIODevice::ReadOnly));
+        const QString text = QString::fromUtf8(catalog.readAll());
+        QVERIFY(!QJsonDocument::fromJson(text.toUtf8()).object().isEmpty());
+        // one "key": "value" pair per line, as the file is written
+        // (plural forms nest one level deeper: "one", "other")
+        static const QRegularExpression pair(QStringLiteral("^  \"((?:[^\"\\\\]|\\\\.)*)\"\\s*:"),
+                                             QRegularExpression::MultilineOption);
+        QSet<QString> seen;
+        QStringList twice;
+        auto it = pair.globalMatch(text);
+        while (it.hasNext()) {
+            const QString key = it.next().captured(1);
+            if (seen.contains(key))
+                twice << key;
+            seen.insert(key);
+        }
+        QVERIFY(seen.size() > 500);
+        QVERIFY2(twice.isEmpty(), qPrintable("twice in pt.json: " + twice.join(", ")));
+    }
+
     // Omarchy's shell is the one it had: the rail, the chat list and the chat
     // header are untouched (the Linux pictures are compared pixel for pixel
     // as well; re-render with ISMAC=0 before changing these).
@@ -1851,10 +2149,9 @@ ApplicationWindow {
         QVERIFY(palette && sidebar && gallery);
         QTRY_VERIFY(gallery->property("item").value<QObject *>() != nullptr);
 
-        // the unsent draft is the selected "New Chat" row
-        QVariantList rows = sidebar->property("rows").toList();
-        QVERIFY(!rows.isEmpty());
-        QCOMPARE(rows.first().toMap().value("kind").toString(), QString("draft"));
+        // no chats yet: no draft "New Chat" row above "Your chats show up here."
+        // (macShellEscClosesPopupsFirst sees it once there is a chat)
+        QVERIFY(sidebar->property("rows").toList().isEmpty());
 
         QVERIFY(QMetaObject::invokeMethod(palette, "open"));
         QTRY_VERIFY(palette->property("opened").toBool());

@@ -14,6 +14,8 @@ Item {
     implicitWidth: row.implicitWidth + 4
     activeFocusOnTab: enabled
     opacity: enabled ? 1 : 0.4
+    Accessible.role: Accessible.PageTabList
+    Accessible.focusable: true
     Keys.onLeftPressed: if (currentIndex > 0) { currentIndex--; activated(currentIndex) }
     Keys.onRightPressed: if (currentIndex < model.length - 1) { currentIndex++; activated(currentIndex) }
 
@@ -45,6 +47,13 @@ Item {
                 readonly property bool selected: root.currentIndex === index
                 width: label.implicitWidth + 20
                 height: 20
+                Accessible.role: Accessible.PageTab
+                Accessible.name: label.text
+                Accessible.selected: selected
+                Accessible.onPressAction: {
+                    root.currentIndex = segment.index
+                    root.activated(segment.index)
+                }
                 // the thumb's shadow (light) and the thumb
                 Rectangle {
                     visible: segment.selected && !theme.dark

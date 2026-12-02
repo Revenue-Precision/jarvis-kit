@@ -6,6 +6,8 @@ import "."
 Item {
     id: root
     property bool checked: false
+    // What it switches, for VoiceOver; in a SettingsRow the row's title.
+    property string accessibleName: ""
     signal toggled(bool checked)
 
     function toggle() {
@@ -18,6 +20,14 @@ Item {
     implicitHeight: 15
     activeFocusOnTab: enabled
     opacity: enabled ? 1 : 0.4
+    Accessible.role: Accessible.CheckBox
+    Accessible.name: accessibleName.length > 0 ? accessibleName
+                   : parent && parent.parent && typeof parent.parent.title === "string" ? parent.parent.title : ""
+    Accessible.checkable: true
+    Accessible.checked: checked
+    Accessible.focusable: true
+    Accessible.onToggleAction: toggle()
+    Accessible.onPressAction: toggle()
     Keys.onSpacePressed: toggle()
 
     Rectangle {

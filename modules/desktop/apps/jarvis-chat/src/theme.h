@@ -7,6 +7,8 @@
 #include <QColor>
 #include <QTimer>
 
+class QQuickItem;
+
 // Follows the Omarchy theme live: the accent, the window and surface colors,
 // the text colors, and Hyprland's window rounding. Without an Omarchy theme
 // (a Mac, or another Linux desktop) it follows the system's light or dark
@@ -84,6 +86,10 @@ class Theme : public QObject {
     // Code: SF Mono where it is installed, Menlo otherwise (Mac); the system
     // fixed-width font elsewhere.
     Q_PROPERTY(QString monoFamily READ monoFamily CONSTANT)
+    // Settings › General › Density on a Mac: Compact fits more rows in lists and
+    // the sidebar. Kept in the app's settings on a Mac; false on Linux, where
+    // nothing reads it.
+    Q_PROPERTY(bool compact READ compact WRITE setCompact NOTIFY compactChanged)
 
 public:
     explicit Theme(const QString &currentDirectory = {}, QObject *parent = nullptr, const QString &hyprctl = {});
@@ -151,6 +157,13 @@ public:
     bool reduceMotion() const { return m_reduceMotion; }
     bool highContrast() const { return m_highContrast; }
     QString monoFamily() const;
+    bool compact() const { return m_compact; }
+    void setCompact(bool compact);
+    // Esc: closes the topmost open pop-up (menu, sheet, palette, dialog) in a
+    // window's overlay (`Overlay.overlay` in QML) and says whether there was one
+    // to close. Tooltips don't count; a modal pop-up that Esc may not close
+    // keeps Esc to itself (true, left open).
+    Q_INVOKABLE bool closeTopPopup(QQuickItem *overlay) const;
     // One token by name; the Linux mapping for a token the palette lacks.
     QString token(const QString &name) const;
 
@@ -175,6 +188,7 @@ public:
 
 signals:
     void changed();
+    void compactChanged();
 
 private:
     void reload();
@@ -192,6 +206,7 @@ private:
     QHash<QString, QString> m_tokens;
     bool m_reduceMotion = false;
     bool m_highContrast = false;
+    bool m_compact = false;
     bool m_dark = true;
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;

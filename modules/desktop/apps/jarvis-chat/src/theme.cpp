@@ -12,6 +12,8 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QPalette>
+#include <QQuickItem>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <cmath>
@@ -245,6 +247,7 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
     m_omarchy = !directory.isEmpty();
     if (!m_omarchy) {
         m_radius = 10;
+        m_compact = QSettings().value("density/compact", false).toBool();
         // A new accent colour in System Settings arrives as a palette change.
         if (qApp)
             qApp->installEventFilter(this);
@@ -378,6 +381,45 @@ void Theme::reload() {
     }
     watchOmarchy();
     apply(readColors(colorsFile));
+}
+
+void Theme::setCompact(bool compact) {
+    if (compact == m_compact)
+        return;
+    m_compact = compact;
+#ifdef Q_OS_MACOS
+    if (!m_omarchy)
+        QSettings().setValue("density/compact", compact);
+#endif
+    emit compactChanged();
+}
+
+bool Theme::closeTopPopup(QQuickItem *overlay) const {
+    if (!overlay)
+        return false;
+    // The overlay holds each open pop-up's item (its QObject parent is the
+    // Popup); the one drawn on top has the highest z, then comes last.
+    QObject *top = nullptr;
+    qreal topZ = 0;
+    for (QQuickItem *child : overlay->childItems()) {
+        QObject *popup = child->parent();
+        if (!child->isVisible() || !popup || !popup->inherits("QQuickPopup") || popup->inherits("QQuickToolTip"))
+            continue;
+        // one that is already closing (its exit transition running) doesn't count
+        const QObject *exit = popup->property("exit").value<QObject *>();
+        if (exit && exit->property("running").toBool())
+            continue;
+        if (!top || child->z() >= topZ) {
+            top = popup;
+            topZ = child->z();
+        }
+    }
+    if (!top)
+        return false;
+    // Popup.CloseOnEscape is 0x10.
+    if (top->property("closePolicy").toInt() & 0x10)
+        return QMetaObject::invokeMethod(top, "close");
+    return top->property("modal").toBool();
 }
 
 void Theme::apply(const QHash<QString, QString> &colors, const QHash<QString, QString> &tokens) {

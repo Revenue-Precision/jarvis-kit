@@ -52,6 +52,10 @@ Window {
         close()
         if (shell) { shell.raise(); shell.requestActivate() }
     }
+    // Esc (Main.qml's shortcut takes it in every window): an open pop-up first, then the window.
+    function handleEscape() {
+        if (!theme.closeTopPopup(Overlay.overlay)) close()
+    }
     function select(step) {
         const i = tabs.indexOf(currentTab)
         tab = tabs[(i + step + tabs.length) % tabs.length].id
@@ -61,10 +65,10 @@ Window {
     minimumWidth: 600
     maximumWidth: 900
     minimumHeight: 240
-    // The height follows the pane (and stays inside the screen); the top stays put.
-    // (at least 720 tall before it scrolls: every Mac screen has the room)
-    readonly property int wantedHeight: Math.min(Math.max(720, Screen.desktopAvailableHeight - 96),
-                                                 headerHeight + body.contentHeight)
+    // The height follows the pane and stays inside the screen (96 short of it,
+    // at least 240); the top stays put and a taller pane scrolls.
+    readonly property int wantedHeight: Math.max(minimumHeight, Math.min(Screen.desktopAvailableHeight - 96,
+                                                                         headerHeight + body.contentHeight))
     height: wantedHeight
     Behavior on height {
         enabled: root.visible && Mac.motion.move > 0
@@ -86,7 +90,7 @@ Window {
     palette.mid: theme.dark ? "#48484A" : "#D1D1D6"
 
     Shortcut { sequence: "Ctrl+W"; onActivated: root.close() }
-    Shortcut { sequence: "Esc"; onActivated: root.close() }
+    // (Esc: Main.qml's application-wide Esc calls handleEscape(); a second Esc here would be ambiguous.)
     Shortcut { sequence: "Ctrl+Shift+]"; onActivated: root.select(1) }
     Shortcut { sequence: "Ctrl+Shift+["; onActivated: root.select(-1) }
 
@@ -100,6 +104,7 @@ Window {
         Row {
             id: tabRow
             objectName: "settingsTabs"
+            Accessible.role: Accessible.PageTabList
             y: 6
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 2
@@ -111,6 +116,10 @@ Window {
                     readonly property bool selected: root.currentTab.id === modelData.id
                     width: Math.max(84, tabLabel.implicitWidth + 16)
                     height: 50
+                    Accessible.role: Accessible.PageTab
+                    Accessible.name: modelData.label
+                    Accessible.selected: selected
+                    Accessible.onPressAction: root.tab = modelData.id
                     Rectangle {
                         anchors.fill: parent
                         radius: Mac.radius.button

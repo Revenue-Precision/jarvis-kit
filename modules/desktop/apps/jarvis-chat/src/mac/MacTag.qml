@@ -18,6 +18,8 @@ Rectangle {
                                       : theme.text2
 
     implicitHeight: Mac.size.tag
+    Accessible.role: Accessible.StaticText
+    Accessible.name: text
     implicitWidth: row.implicitWidth + 16
     radius: height / 2
     color: kind === "ok" ? theme.successBg : kind === "warn" ? theme.warningBg : kind === "bad" ? theme.dangerBg

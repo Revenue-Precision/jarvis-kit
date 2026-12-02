@@ -64,6 +64,7 @@ Popup {
     contentItem: Column {
         id: column
         focus: true
+        Accessible.role: Accessible.PopupMenu
         Keys.onUpPressed: root.move(-1)
         Keys.onDownPressed: root.move(1)
         Keys.onReturnPressed: root.activate(root.highlighted)
@@ -78,6 +79,13 @@ Popup {
                 width: Math.max(column.width, rowContent.implicitWidth + 40)
                 implicitWidth: modelData.separator ? 0 : rowContent.implicitWidth + 40
                 height: modelData.separator ? 11 : 22
+                Accessible.role: modelData.separator ? Accessible.Separator : Accessible.MenuItem
+                Accessible.name: modelData.separator ? "" : (modelData.text || "")
+                Accessible.description: modelData.shortcut || ""
+                Accessible.checkable: modelData.checked !== undefined
+                Accessible.checked: !!modelData.checked
+                Accessible.selected: lit
+                Accessible.onPressAction: root.activate(index)
 
                 Rectangle {
                     visible: !!entry.modelData.separator

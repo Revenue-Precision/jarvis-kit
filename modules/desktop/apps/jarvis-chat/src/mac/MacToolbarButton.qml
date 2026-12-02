@@ -7,7 +7,7 @@ import "."
 // text2 and a chevron when it opens a menu. Main actions get symbol + label;
 // the rest are symbol only with a tooltip that names them and gives the key.
 //     MacToolbarButton { icon: "retry"; text: "Where Was I?"; onClicked: kit.whereWasI() }
-//     MacToolbarButton { icon: "eye"; toolTip: "Look at the Screen"; shortcut: "⌃⌥L"; onClicked: kit.look() }
+//     MacToolbarButton { icon: "eye"; toolTip: "Look at This Window"; shortcut: "⌃⌥L"; onClicked: kit.look() }
 //     MacToolbarButton { icon: "timer"; text: "Focus"; menu: true; onClicked: focusMenu.popupBelow(this) }
 Item {
     id: root
@@ -25,6 +25,11 @@ Item {
     implicitWidth: text.length > 0 || menu ? row.implicitWidth + 16 : Mac.size.toolbarItem
     activeFocusOnTab: enabled
     opacity: enabled ? 1 : 0.4
+    Accessible.role: menu ? Accessible.ButtonMenu : Accessible.Button
+    Accessible.name: text.length > 0 ? (count.length > 0 ? text + " " + count : text) : toolTip
+    Accessible.description: text.length > 0 && toolTip !== text ? toolTip : ""
+    Accessible.focusable: true
+    Accessible.onPressAction: if (enabled) clicked()
     Keys.onSpacePressed: root.clicked()
 
     Rectangle {

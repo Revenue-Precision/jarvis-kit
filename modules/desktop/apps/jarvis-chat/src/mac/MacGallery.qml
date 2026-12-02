@@ -45,24 +45,24 @@ Rectangle {
             MacToolbarButton { icon: "timer"; text: "Focus"; menu: true }
             MacToolbarButton { icon: "retry"; text: "Where Was I?" }
             MacToolbarButton { icon: "sparkle"; text: "Suggestions"; count: "4" }
-            MacToolbarButton { icon: "eye" }
-            MacToolbarButton { icon: "sidebar"; active: true }
+            MacToolbarButton { icon: "eye"; toolTip: "Look at This Window"; shortcut: "⌃⌥L" }
+            MacToolbarButton { icon: "sidebar"; active: true; toolTip: "Hide Sidebar" }
             MacToolbarDivider {}
-            MacIconButton { icon: "search" }
-            MacIconButton { icon: "copy"; small: true }
+            MacIconButton { icon: "search"; toolTip: "Search" }
+            MacIconButton { icon: "copy"; small: true; toolTip: "Copy" }
         }
         Row {
             spacing: 10
             Label { text: "Fields" }
             MacTextField { width: 220; placeholderText: "Add a task for tonight…" }
             MacSearchField { width: 200 }
-            MacTextField { width: 180; text: "~/Work/lumen-site" }
+            MacTextField { width: 180; text: "~/Work/lumen-site"; placeholderText: "Working folder" }
         }
         Row {
             spacing: 14
             Label { text: "Switch, pop-ups" }
-            MacSwitch { checked: true; anchors.verticalCenter: parent.verticalCenter }
-            MacSwitch { checked: false; anchors.verticalCenter: parent.verticalCenter }
+            MacSwitch { checked: true; accessibleName: "Wake word"; anchors.verticalCenter: parent.verticalCenter }
+            MacSwitch { checked: false; accessibleName: "Read replies aloud"; anchors.verticalCenter: parent.verticalCenter }
             MacPopUpButton { model: ["English", "Português"]; anchors.verticalCenter: parent.verticalCenter }
             MacPopUpButton { plain: true; displayText: "Default · High"; model: ["Default"]; anchors.verticalCenter: parent.verticalCenter }
             MacSegmentedControl { model: ["Map", "Cards", "List"]; currentIndex: 0; anchors.verticalCenter: parent.verticalCenter }

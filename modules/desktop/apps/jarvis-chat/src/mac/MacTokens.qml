@@ -77,10 +77,11 @@ QtObject {
         readonly property int sidebar: 240           // 200 to 320
         readonly property int sidebarMin: 200
         readonly property int sidebarMax: 320
-        readonly property int sidebarRow: 28
+        // Settings › General › Density: Compact fits more rows in lists and the sidebar.
+        readonly property int sidebarRow: theme.compact ? 24 : 28
         readonly property int sidebarFooter: 44
-        readonly property int row: 36                // list row, one line with an icon
-        readonly property int rowTwoLines: 52
+        readonly property int row: theme.compact ? 30 : 36   // list row, one line with an icon
+        readonly property int rowTwoLines: theme.compact ? 44 : 52
         readonly property int button: 28
         readonly property int buttonSmall: 24
         readonly property int buttonLarge: 34

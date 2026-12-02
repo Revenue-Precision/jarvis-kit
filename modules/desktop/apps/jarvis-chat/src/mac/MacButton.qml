@@ -32,6 +32,11 @@ Item {
     implicitWidth: Math.max(implicitHeight, row.implicitWidth + 2 * pad)
     activeFocusOnTab: enabled
     opacity: enabled ? 1 : 0.4
+    Accessible.role: Accessible.Button
+    Accessible.name: text.length > 0 ? text : toolTip
+    Accessible.description: text.length > 0 && toolTip !== text ? toolTip : ""
+    Accessible.focusable: true
+    Accessible.onPressAction: if (enabled) clicked()
 
     Keys.onSpacePressed: root.clicked()
     Keys.onReturnPressed: root.clicked()

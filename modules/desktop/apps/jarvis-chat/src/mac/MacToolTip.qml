@@ -3,7 +3,7 @@ import QtQuick.Controls
 import "."
 
 // A Mac tooltip: a second's delay, popover background, 12 pt text, and the
-// shortcut in text2 after the name ("Look at the Screen  ⌃⌥L").
+// shortcut in text2 after the name ("Look at This Window  ⌃⌥L").
 //     MacToolTip { visible: hover.hovered; text: "New Agent"; shortcut: "⌘N" }
 ToolTip {
     id: root
