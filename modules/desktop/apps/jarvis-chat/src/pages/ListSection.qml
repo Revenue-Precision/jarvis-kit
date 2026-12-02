@@ -1,0 +1,46 @@
+import QtQuick
+import ".."
+import "../mac"
+
+// A section of a Mac list page (Work, Night; SPEC 4.8): a title3 heading with
+// a grey count, an optional hint on the trailing side, then its rows.
+//     ListSection { title: qsTr("To review"); count: 3; Repeater { ... } }
+Column {
+    id: section
+    property string title
+    property int count: -1
+    property string hint: ""
+    default property alias rows: body.data
+
+    spacing: 0
+    Item {
+        width: section.width
+        height: 22
+        Row {
+            x: 0
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 8
+            MacText { anchors.verticalCenter: parent.verticalCenter; role: "title3"; text: section.title }
+            MacText {
+                visible: section.count >= 0
+                anchors.verticalCenter: parent.verticalCenter
+                secondary: true
+                tabular: true
+                text: String(section.count)
+            }
+        }
+        MacText {
+            visible: section.hint.length > 0
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            role: "callout"
+            secondary: true
+            text: section.hint
+        }
+    }
+    Item { width: 1; height: 8 }
+    Column {
+        id: body
+        width: section.width
+    }
+}

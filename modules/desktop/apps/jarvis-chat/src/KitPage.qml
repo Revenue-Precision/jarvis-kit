@@ -4,6 +4,12 @@ import QtQuick.Layouts
 
 // One of the Jarvis views beside the chat: a title, a line saying what it is,
 // and its content in a centred column that scrolls.
+//
+// On a Mac a page can give `macContent` (SPEC 4.4 to 4.9): then the title and
+// its line sit in the content as the page head (22 pt), the page starts 32 pt
+// from the sidebar (24 in a narrow window) and grows to `macWidth` on the
+// trailing side, and its toolbar items come from `macToolbar`. Without
+// macContent (and always on Linux) it is the page below, as before.
 Item {
     id: page
     property string title
@@ -16,9 +22,28 @@ Item {
     signal refreshRequested()
     default property alias content: column.data
 
+    // ---- the Mac page (read by Main.qml's toolbar: macTitle, macToolbar, macBackground, macScrolled) ----
+    property Component macContent: null
+    property Component macToolbar: null
+    property int macWidth: 1040
+    // The line under the page title on a Mac (the date on Today); the subtitle unless the page says.
+    property string macSubtitle: subtitle
+    // A dashboard (Today, Usage) sits on the canvas; a list page (Work, Night) on the background.
+    property bool macDashboard: true
+    readonly property bool macLayout: typeof isMac !== "undefined" && isMac && macContent !== null
+    readonly property var macBackground: macLayout ? (macDashboard ? theme.canvas : theme.background) : undefined
+    readonly property real macContentY: macLoader.item ? macLoader.item.contentY : 0
+    readonly property bool macScrolled: macLayout && macContentY > 1
+    // The page title moves into the toolbar once it has scrolled under it.
+    readonly property string macTitle: macLayout && macContentY > 34 ? title : ""
+    // The page's own content (the item macContent made), and a way to scroll to a part of it.
+    readonly property var macItem: macLoader.item ? macLoader.item.body : null
+    function macScrollTo(y) { if (macLoader.item) macLoader.item.scrollTo(y) }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+        visible: !page.macLayout
 
         Rectangle {
             Layout.fillWidth: true
@@ -87,5 +112,12 @@ Item {
                 }
             }
         }
+    }
+
+    Loader {
+        id: macLoader
+        anchors.fill: parent
+        active: page.macLayout
+        source: "pages/MacPage.qml"
     }
 }

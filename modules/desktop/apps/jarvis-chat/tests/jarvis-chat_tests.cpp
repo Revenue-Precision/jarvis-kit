@@ -561,6 +561,8 @@ private slots:
         QStringList files = QDir(":/").entryList({"*.qml"});
         for (const auto &name : QDir(":/mac").entryList({"*.qml"}))
             files << "mac/" + name;
+        for (const auto &name : QDir(":/pages").entryList({"*.qml"}))
+            files << "pages/" + name;
         for (const auto &name : files) {
             QFile file(":/" + name);
             QVERIFY(file.open(QIODevice::ReadOnly));
@@ -1876,6 +1878,249 @@ ApplicationWindow {
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
+    // ---- The kit pages on a Mac (src/pages): Today, Work, Night, Usage and Agents ----
+
+    void macKitPagesLoadAndKeepEveryAction()
+    {
+        auto rig = kitPagesRig();
+        Backend backend(fakePaths(rig->dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(rig->paths);
+        Theme theme(rig->dir.path());
+        Translator translator(rig->dir.path() + "/language", ":/i18n");
+
+        static QStringList problems;
+        problems.clear();
+        static QtMessageHandler previous = nullptr;
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &context, const QString &message) {
+            // QtQuick.Effects (the shadows) arrives with Qt 6.5; a Qt without it only drops the shadow.
+            if (type != QtDebugMsg && type != QtInfoMsg && !message.contains("MacShadowEffect")
+                && !message.contains("QtQuick.Effects") && !message.contains("roundedScale")
+                && message.contains("qrc:/"))
+                problems << message;
+            if (previous)
+                previous(type, context, message);
+        });
+
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("kit", &kit);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        // The window stands in for Main.qml: a page per view, and its toolbar items under MacToolbar.
+        engine.loadData(R"(
+import QtQuick
+import QtQuick.Controls
+import "qrc:/"
+ApplicationWindow {
+    id: win
+    width: 1120; height: 760; visible: true
+    property string view: "today"
+    property var calls: []
+    property bool readerShown: false
+    function showView(v) { calls = calls.concat(["view:" + v]) }
+    function usePrompt(text) { calls = calls.concat(["prompt:" + text]) }
+    Loader {
+        id: pages
+        objectName: "pages"
+        y: 52; width: parent.width; height: parent.height - 52
+        sourceComponent: win.view === "today" ? todayPage : win.view === "work" ? workPage : win.view === "night" ? nightPage
+                       : win.view === "usage" ? usagePage : agentsPage
+    }
+    MacToolbar { objectName: "toolbar"; width: parent.width; trailing: pages.item ? pages.item.macToolbar : null }
+    Component { id: todayPage; TodayView {} }
+    Component { id: workPage; WorkView {} }
+    Component { id: nightPage; NightView { onReadRequested: win.readerShown = true } }
+    Component { id: usagePage; UsageView {} }
+    Component { id: agentsPage; AgentsView { appTheme: theme } }
+}
+)", QUrl("qrc:/MacPagesTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QObject *pages = window->findChild<QObject *>("pages");
+        QVERIFY(pages);
+        const auto page = [&] { return pages->property("item").value<QQuickItem *>(); };
+        // Texts on screen (visible, not clipped away by a hidden parent).
+        const auto shown = [&](const QString &text) {
+            std::function<bool(QQuickItem *)> walk = [&](QQuickItem *item) {
+                if (!item->isVisible() || item->opacity() <= 0)
+                    return false;
+                if (item->inherits("QQuickText") && item->property("text").toString().contains(text))
+                    return true;
+                for (QQuickItem *child : item->childItems())
+                    if (walk(child))
+                        return true;
+                return false;
+            };
+            return walk(window->contentItem());
+        };
+        const auto items = [&](const QString &type) {
+            QList<QQuickItem *> found;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+                if (!item->isVisible())
+                    return;
+                if (QString::fromLatin1(item->metaObject()->className()).startsWith(type))
+                    found << item;
+                for (QQuickItem *child : item->childItems())
+                    walk(child);
+            };
+            walk(window->contentItem());
+            return found;
+        };
+        // An expression in AgentsView.qml's own scope (its ids: panel, suggestions), as the rig reads it.
+        const auto eval = [&](QObject *scope, const QString &expression) {
+            QQmlExpression e(qmlContext(scope->findChild<QObject *>("agentPanel")), scope, expression);
+            const QVariant value = e.evaluate();
+            if (e.hasError())
+                qWarning("%s: %s", qPrintable(expression), qPrintable(e.error().toString()));
+            return value;
+        };
+
+        // ---- Today: the tiles, the decision first, the brief's calendar as the schedule ----
+        QTRY_VERIFY(page() && page()->property("macLayout").toBool());
+        QTRY_VERIFY(shown("Questions from 2 agents") || shown("From "));
+        QTRY_VERIFY(shown("1 failing"));
+        QVERIFY(shown("Needs you"));
+        QVERIFY(shown("Morning brief"));
+        QVERIFY(shown("Good morning"));
+        QVERIFY(shown("Late call"));                  // the calendar, in the Schedule card
+        QVERIFY(shown("Moved from 22:00"));
+        QVERIFY(!shown("**Calendar**") && !shown("Calendar"));  // and not again in the brief
+        QVERIFY(shown("Where Was I?"));               // Focus, Where Was I? and Look in the toolbar
+        QVERIFY(shown("Focus"));
+        // Each tile opens its view.
+        for (QQuickItem *tile : items("StatTile"))
+            if (tile->property("label").toString() == "To review")
+                QMetaObject::invokeMethod(tile, "clicked");
+        QVERIFY(window->property("calls").toStringList().contains("view:work"));
+
+        // ---- Work: to review and ready to start, the toolbar filter ----
+        window->setProperty("view", "work");
+        QTRY_VERIFY(page() && page()->property("macLayout").toBool());
+        QTRY_VERIFY(shown("Fix the header"));
+        QVERIFY(shown("Checks failing"));
+        QVERIFY(shown("site #7 · fix/header · site agent"));
+        QTRY_VERIFY(shown("Add a FAQ"));
+        QVERIFY(shown("Ready to start"));
+        page()->setProperty("macFilter", "review");
+        QTRY_VERIFY(!shown("Add a FAQ"));
+        QVERIFY(shown("Fix the header"));
+
+        // ---- Night: the field, the list, the report ----
+        window->setProperty("view", "night");
+        QTRY_VERIFY(page() && page()->property("macLayout").toBool());
+        QTRY_VERIFY(shown("Tidy the README"));
+        QCOMPARE(page()->property("title").toString(), QString("Night"));
+
+        // ---- Usage: the tiles and the charts; Unclear reads Misheard ----
+        window->setProperty("view", "usage");
+        QTRY_VERIFY(page() && page()->property("macLayout").toBool());
+        QTRY_VERIFY(shown("How you asked"));
+        QVERIFY(shown("Misheard"));
+        QVERIFY(shown("1.84"));
+        QVERIFY(shown("3 answered instantly"));
+
+        // ---- Agents (Plain): the head, the map, the inspector instead of the pop-up ----
+        window->setProperty("view", "agents");
+        QTRY_VERIFY(page() && kit.agentsView().value("agents").toList().size() > 0);
+        QQuickItem *tab = page();
+        QVERIFY(tab->property("macPlain").toBool());
+        QTRY_VERIFY(shown("2 need you"));
+        QVERIFY(shown("Improvement"));                 // the map's legend
+        QVERIFY(shown("Suggestions"));                 // the toolbar
+        QVERIFY(!shown("? for keys"));                 // the old header stands aside
+        QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
+        QCOMPARE(tab->property("macInspector").toString(), QString("agent"));
+        QVERIFY(tab->property("panelShown").toBool());
+        QTRY_VERIFY(shown("Talk to Agent"));
+        QVERIFY(shown("Weekdays at 18:00"));           // the schedule in words
+        QVERIFY(shown("Run Now"));
+        QVERIFY(!eval(tab, "panel.opened").toBool());  // no pop-up on a Mac
+        // Esc closes the inspector; the toolbar's Suggestions opens the suggestions in it.
+        QVERIFY(eval(tab, "closeTop()").toBool());
+        QCOMPARE(tab->property("macInspector").toString(), QString(""));
+        QVERIFY(QMetaObject::invokeMethod(tab, "toggleSuggestions"));
+        QTRY_VERIFY(shown("Get Suggestions"));
+        QVERIFY(shown("Notes go ahead"));
+        QVERIFY(!eval(tab, "suggestions.opened").toBool());
+        // X picks a suggestion in the inspector, then skips it.
+        QVERIFY(QMetaObject::invokeMethod(tab, "skipSelected"));
+        QVERIFY(!tab->property("selectedSuggestion").toString().isEmpty());
+        // Cards, and New Agent asks Jarvis in the chat.
+        tab->setProperty("mode", "cards");
+        QTest::qWait(300);
+        QVERIFY(shown("Your day"));
+        QVERIFY(QMetaObject::invokeMethod(tab, "newAgent"));
+        QVERIFY(window->property("calls").toStringList().join("\n").contains("prompt:Make me a new scheduled agent"));
+        // The HUD look stays as it is on a Mac: the old header, no Mac page, no toolbar items.
+        QDir().mkpath(rig->paths.config);
+        write(rig->paths.config + "/agents-view.json", "{\"theme\": \"hud\"}\n");
+        kit.loadAgentsView();
+        QTRY_COMPARE(kit.agentsTheme(), QString("hud"));
+        QVERIFY(!tab->property("macPlain").toBool());
+        QCOMPARE(tab->property("macInspector").toString(), QString(""));
+        QVERIFY(eval(tab, "macToolbar === null").toBool());
+        QTRY_VERIFY(shown("? for keys"));
+
+        qInstallMessageHandler(previous);
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // On Linux (isMac false) the kit pages keep their own look: no Mac page, no Mac toolbar items,
+    // and the agent's panel is the pop-up. (The renders prove it pixel for pixel.)
+    void linuxKitPagesKeepTheirLook()
+    {
+        auto rig = kitPagesRig();
+        Backend backend(fakePaths(rig->dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(rig->paths);
+        Theme theme(rig->dir.path());
+        Translator translator(rig->dir.path() + "/language", ":/i18n");
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("kit", &kit);
+        context->setContextProperty("mod", QStringLiteral("Ctrl+"));
+        context->setContextProperty("isMac", false);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        engine.loadData(R"(
+import QtQuick
+import QtQuick.Controls
+import "qrc:/"
+ApplicationWindow {
+    width: 1100; height: 760; visible: true
+    TodayView { objectName: "today"; anchors.fill: parent; visible: false }
+    WorkView { objectName: "work"; anchors.fill: parent; visible: false }
+    NightView { objectName: "night"; anchors.fill: parent; visible: false }
+    UsageView { objectName: "usage"; anchors.fill: parent; visible: false }
+    AgentsView { objectName: "agents"; anchors.fill: parent; appTheme: theme }
+}
+)", QUrl("qrc:/LinuxPagesTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        for (const char *name : {"today", "work", "night", "usage"}) {
+            QObject *page = window->findChild<QObject *>(name);
+            QVERIFY2(page, name);
+            QVERIFY2(!page->property("macLayout").toBool(), name);
+            QVERIFY2(page->property("macContent").value<QObject *>() == nullptr, name);
+            QVERIFY2(!page->property("macBackground").isValid(), name);
+        }
+        QCOMPARE(window->findChild<QObject *>("night")->property("title").toString(), QString("Night list"));
+        QObject *agents = window->findChild<QObject *>("agents");
+        QTRY_VERIFY(kit.agentsView().value("agents").toList().size() > 0);
+        QVERIFY(!agents->property("macPlain").toBool());
+        QVERIFY(agents->property("macToolbar").value<QObject *>() == nullptr);
+        QVERIFY(QMetaObject::invokeMethod(agents, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
+        QTRY_VERIFY(agents->findChild<QObject *>("agentPanel")->property("opened").toBool());
+        QCOMPARE(agents->property("macInspector").toString(), QString(""));
+    }
+
     // ---- Connections ----
 
     void mcpListIsRead()
@@ -2085,6 +2330,42 @@ private:
                         {"detail", "Read the forecast first."}, {"to", "garden"}, {"status", "applying"}},
         };
         return QJsonDocument(QJsonObject{{"items", items}, {"settings", QJsonObject{}}}).toJson();
+    }
+
+    // A kit in a temp directory with every command the pages read, as fake scripts.
+    struct KitPagesRig {
+        QTemporaryDir dir;
+        KitPaths paths;
+    };
+    std::unique_ptr<KitPagesRig> kitPagesRig()
+    {
+        auto rig = std::make_unique<KitPagesRig>();
+        QDir root(rig->dir.path());
+        rig->paths = kitPaths(rig->dir);
+        const KitPaths &paths = rig->paths;
+        const QString today = QDate::currentDate().toString("yyyy-MM-dd");
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{\"voice\": true, \"wake\": true, \"agents\": 1, \"focus\": \"\"}'\n");
+        write(root.filePath("prs.json"),
+              "[{\"repo\": \"site\", \"agent\": \"site\", \"number\": 7, \"title\": \"Fix the header\", \"url\": \"https://example.com/7\","
+              " \"branch\": \"fix/header\", \"created\": \"" + today.toUtf8() + "\", \"checks\": \"failing\"}]");
+        write(root.filePath("backlog.json"),
+              "[{\"id\": \"b1\", \"section\": \"Website\", \"agent\": \"site\", \"owner\": \"Jarvis\", \"title\": \"Add a FAQ\", \"startable\": true}]");
+        script(paths.bin + "/jarvis-backlog", QString("#!/bin/sh\ncase \"$1\" in\nprs) cat '%1';;\nlist) cat '%2';;\n*) echo ok;;\nesac\n")
+                                                  .arg(root.filePath("prs.json"), root.filePath("backlog.json")));
+        script(paths.bin + "/jtask", "#!/bin/sh\necho '{\"tasks\": [{\"id\": 1, \"text\": \"Tidy the README\", \"owner\": \"claude\", \"project\": \"site\"}]}'\n");
+        script(paths.bin + "/jarvis-stats", "#!/bin/sh\necho '{\"asks\": 12, \"tokens\": 1840000, \"cost\": 0.5, \"instant\": 3,"
+                                            " \"byVia\": {\"wake\": 4, \"typed\": 8}, \"features\": [{\"name\": \"Voice\", \"calls\": 4, \"tokens\": 1000, \"cost\": 0.1}]}'\n");
+        script(paths.bin + "/jarvis-insights", "#!/bin/sh\necho '{\"asks\": 12, \"intents\": [{\"name\": \"Unclear\", \"count\": 2}], \"tips\": [\"Say brief me.\"]}'\n");
+        write(root.filePath("list.json"), fixture("agents/list.json").replace("REPORT_PATH", "").replace("\"reviewRunning\": true", "\"reviewRunning\": false")
+                                              .replace("\"theme\": \"hud\"", "\"theme\": \"plain\""));
+        write(root.filePath("suggestions.json"), agentsTabSuggestions());
+        script(paths.bin + "/jarvis-agents", QString("#!/bin/sh\ncase \"$1\" in\nlist) cat '%1';;\nsuggestions) cat '%2';;\n"
+                                                     "chat) echo '{\"messages\": []}';;\n*) echo ok;;\nesac\n")
+                                                 .arg(root.filePath("list.json"), root.filePath("suggestions.json")));
+        QDir().mkpath(paths.briefs);
+        write(paths.briefs + "/" + today + ".md",
+              "## Good morning\n\nOne thing today.\n\n**Calendar**\n- 23:58 Late call (moved from 22:00)\n\n**Overnight**\n- A README was tidied.\n");
+        return rig;
     }
 
     std::unique_ptr<AgentsTabRig> agentsTab(const QByteArray &suggestions, QSize size = {1100, 760},
