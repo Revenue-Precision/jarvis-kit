@@ -2737,6 +2737,8 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
             QTest::qWait(2500);
             QVERIFY(kit.makingBrief());
             QCOMPARE(startCount(), 1);
+            // The stamp it wrote before asking is aged: other windows don't wait on it.
+            QVERIFY(QFileInfo(stamp).lastModified().msecsTo(QDateTime::currentDateTime()) > 30000);
             // It writes the brief and ends: picked up, nothing else started, no problem.
             write(writeIt, "1");
             write(finish, "1");
@@ -2758,8 +2760,8 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         {
             Kit kit(paths);
             QSignalSpy problems(&kit, &Kit::problem);
-            kit.lookForBrief();
-            QVERIFY(kit.makingBrief());
+            kit.lookForBrief();   // asks pgrep in the background
+            QTRY_VERIFY(kit.makingBrief());
             QCOMPARE(startCount(), 2);
             // It ends without a brief: Make It Now is back; morning-brief reports its own failure.
             write(finish, "1");
@@ -2773,6 +2775,8 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         {
             Kit kit(paths);
             kit.lookForBrief();
+            QVERIFY(kit.lookingForBrief());
+            QTRY_VERIFY(!kit.lookingForBrief());
             QVERIFY(!kit.makingBrief());
         }
         write(finish, "1");
@@ -2787,6 +2791,54 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
             QTest::qWait(500);
             QCOMPARE(startCount(), before);
         }
+#endif
+    }
+
+    // Looking for a running morning-brief never holds up the window: pgrep is asked in
+    // the background (here a slow one), Make It Now is busy at once, and starts the
+    // brief only once pgrep has said none is running.
+    void macBriefNeverWaitsForPgrep()
+    {
+#ifdef Q_OS_UNIX
+        QTemporaryDir dir;
+        KitPaths paths = kitPaths(dir);
+        paths.state = dir.filePath("state");
+        const QString starts = dir.filePath("starts.log"), asked = dir.filePath("asked.log");
+        script(paths.bin + "/morning-brief", QString("#!/bin/sh\necho start >> '%1'\nsleep 30\n").arg(starts));
+        const QString fakeBin = dir.filePath("fakebin");
+        QDir().mkpath(fakeBin);
+        script(fakeBin + "/pgrep", QString("#!/bin/sh\necho asked >> '%1'\nsleep 1.5\nexit 1\n").arg(asked));
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", fakeBin.toUtf8() + ":" + path);
+        {
+            Kit kit(paths);
+            int ticks = 0;
+            QTimer beat;
+            connect(&beat, &QTimer::timeout, [&] { ++ticks; });
+            beat.start(50);
+            QElapsedTimer clock;
+            clock.start();
+            kit.lookForBrief();
+            kit.lookForBrief();   // one question at a time
+            QVERIFY(clock.elapsed() < 500);
+            QVERIFY(kit.lookingForBrief());
+            QTRY_VERIFY_WITH_TIMEOUT(!kit.lookingForBrief(), 5000);
+            QVERIFY(!kit.makingBrief());
+            QCOMPARE(QString::fromUtf8(readFile(asked)).count("asked"), 1);
+            QVERIFY2(ticks >= 15, qPrintable(QString::number(ticks)));   // the window kept running
+
+            clock.restart();
+            kit.makeBrief();
+            QVERIFY(clock.elapsed() < 500);
+            QVERIFY(kit.makingBrief());   // busy at once
+            QVERIFY(!QFile::exists(starts));   // nothing started before pgrep answers
+            QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(starts), 5000);
+            QVERIFY(kit.makingBrief());
+            QCOMPARE(QString::fromUtf8(readFile(starts)).count("start"), 1);
+            QCOMPARE(QString::fromUtf8(readFile(asked)).count("asked"), 2);
+        }
+        qputenv("PATH", path);
+        QProcess::execute("pkill", {"-f", paths.bin + "/morning-brief"});
 #endif
     }
 
@@ -2855,7 +2907,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
     }
 
     // VoiceOver in every view: the real Main.qml on a Mac, walked in each view (Today,
-    // Work, Night, Usage, the Guide, the chat; Agents in Map, Cards and List, with the
+    // Work, Night, Usage, the Guide, the chat, Commands, Controls, Connections; Agents in Map, Cards and List, with the
     // inspector and with the suggestions open, and in the HUD look) and in each Settings
     // tab. Every control that can be used and is on screen has a name.
     void macEveryViewNamesItsControls()
@@ -2948,7 +3000,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
             walk(in->contentItem());   // its pop-ups too: the window's overlay is a child of contentItem
         };
 
-        for (const char *view : {"chat", "today", "work", "night", "usage", "guide"}) {
+        for (const char *view : {"chat", "today", "work", "night", "usage", "guide", "commands", "controls", "connections"}) {
             eval(QString("win.showView('%1')").arg(view));
             QTRY_COMPARE(window->property("view").toString(), QString(view));
             QTest::qWait(600);   // the kit pages read their commands
@@ -3027,7 +3079,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         for (auto it = unnamed.cbegin(); it != unnamed.cend(); ++it)
             if (!allowed.contains(it.key()))
                 report << it.key() + " in " + it.value().join(", ");
-        QCOMPARE(seen.size(), 6 + 9 + 3 + 7);
+        QCOMPARE(seen.size(), 9 + 9 + 3 + 7);
         for (auto it = seen.cbegin(); it != seen.cend(); ++it)
             QVERIFY2(it.value() >= 3, qPrintable(it.key() + ": " + QString::number(it.value())));
         QVERIFY2(report.isEmpty(), qPrintable("unnamed: " + report.join("\n")));

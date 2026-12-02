@@ -278,7 +278,7 @@ private:
     bool m_dictating = false;
     bool m_sawRecording = false;
     QTimer m_dictationPoll;
-    QTimer m_signInPoll;            // after a terminal sign-in: checkSignIn until signed in
+    QTimer m_signInPoll;            // after a terminal sign-in: pollSignIn (quiet) until signed in, a browser sign-in or 10 minutes
     QElapsedTimer m_signInClock;
     QElapsedTimer m_dictationClock;
 };

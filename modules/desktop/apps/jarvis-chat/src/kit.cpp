@@ -244,9 +244,11 @@ void Kit::makeBrief() {
         loadBriefs();
         return;
     }
-    // One is being made already: wait for that one.
-    if (watchBriefElsewhere())
+    // brief-watch has just written its stamp: its morning-brief starts in a moment.
+    if (stampSaysRunning()) {
+        watchBriefElsewhere();
         return;
+    }
     if (!m_paths.state.isEmpty() && QDir().mkpath(m_paths.state + "/brief")) {
         QSaveFile stamp(m_paths.state + "/brief/done");
         if (stamp.open(QIODevice::WriteOnly)) {
@@ -255,8 +257,18 @@ void Kit::makeBrief() {
                 m_ownStamp = QFileInfo(m_paths.state + "/brief/done").lastModified();
         }
     }
+    // Busy from now on. Whether one is already running is asked of pgrep without
+    // waiting for it here; briefProbed starts ours only if none is.
+    m_briefChecking = true;
+    emit briefsChanged();
+    if (!probeBriefElsewhere())
+        briefProbed(0);
+}
+
+void Kit::startBrief() {
     qint64 pid = 0;
     if (!QProcess::startDetached(program("morning-brief"), {}, QDir::homePath(), &pid) || pid <= 0) {
+        emit briefsChanged();   // no longer busy
         emit problem(tr("Couldn't start the morning brief."));
         return;
     }
@@ -276,35 +288,42 @@ void Kit::lookForBrief() {
             loadBriefs();
         return;
     }
-    watchBriefElsewhere();
+    if (stampSaysRunning())
+        watchBriefElsewhere();
+    else
+        probeBriefElsewhere();   // briefProbed watches the run it finds
 }
 
-bool Kit::watchBriefElsewhere() {
-    if (makingBrief() || todaysBriefWritten() || !briefRunningElsewhere())
-        return false;
+void Kit::watchBriefElsewhere() {
     m_briefElsewhere = true;
     m_briefTicks = 0;
     m_briefWatch.start();
     emit briefsChanged();
-    return true;
 }
 
-// A morning-brief this window didn't start: brief-watch's or another window's. Either
-// brief-watch has just written today's stamp (it starts morning-brief 3 s later), or a
-// process of this user runs morning-brief the way brief-watch and makeBrief do: its own
-// path, by a shell or directly, with no arguments (a --dry-run doesn't count). The
-// pattern starts with ^, so it matches neither pgrep itself nor this app.
-bool Kit::briefRunningElsewhere() const {
-    if (!m_paths.state.isEmpty()) {
-        const QString stampPath = m_paths.state + "/brief/done";
-        const QFileInfo stamp(stampPath);
-        const QDateTime written = stamp.lastModified();
-        if (stamp.isFile() && written != m_ownStamp
-            && qAbs(written.msecsTo(QDateTime::currentDateTime())) < kStampFreshMs
-            && QString::fromUtf8(readAll(stampPath)).trimmed() == QDate::currentDate().toString(Qt::ISODate))
-            return true;
-    }
+// brief-watch has just written today's stamp (it starts morning-brief 3 s later), and
+// this window didn't write it.
+bool Kit::stampSaysRunning() const {
+    if (m_paths.state.isEmpty())
+        return false;
+    const QString stampPath = m_paths.state + "/brief/done";
+    const QFileInfo stamp(stampPath);
+    const QDateTime written = stamp.lastModified();
+    return stamp.isFile() && written != m_ownStamp
+        && qAbs(written.msecsTo(QDateTime::currentDateTime())) < kStampFreshMs
+        && QString::fromUtf8(readAll(stampPath)).trimmed() == QDate::currentDate().toString(Qt::ISODate);
+}
+
+// Asks pgrep, in the background, whether a morning-brief this window didn't start is
+// running: brief-watch's or another window's, its own path run by a shell or directly,
+// with no arguments (a --dry-run doesn't count). The pattern starts with ^, so it
+// matches neither pgrep itself nor this app. The answer goes to briefProbed: 1 running,
+// 0 none, -1 unknown (pgrep didn't answer in time). Returns false, and asks nothing,
+// where pgrep can't be used; true when an answer is coming (one already on its way counts).
+bool Kit::probeBriefElsewhere() {
 #ifdef Q_OS_UNIX
+    if (m_briefProbe)
+        return true;
     QString pgrep = QStandardPaths::findExecutable("pgrep");
     for (const char *candidate : {"/usr/bin/pgrep", "/bin/pgrep"}) {
         if (pgrep.isEmpty() && QFileInfo(QString::fromLatin1(candidate)).isExecutable())
@@ -318,20 +337,65 @@ bool Kit::briefRunningElsewhere() const {
             path += QLatin1Char('\\');
         path += c;
     }
-    QProcess process;
-    process.start(pgrep, {"-U", QString::number(::getuid()), "-f", "^(([^ ]*/)?(ba|z|da)?sh )?" + path + "$"});
-    if (!process.waitForFinished(3000)) {
-        process.kill();
-        process.waitForFinished(500);
-        return false;
-    }
-    const QStringList pids = QString::fromUtf8(process.readAllStandardOutput()).split('\n', Qt::SkipEmptyParts);
-    for (const QString &pid : pids) {
-        if (!m_ownBriefPids.contains(pid.trimmed().toLongLong()))
-            return true;
-    }
-#endif
+    auto *process = new QProcess(this);
+    m_briefProbe = process;
+    auto answer = [this, process](int running) {
+        if (m_briefProbe != process)
+            return;   // answered already
+        m_briefProbe = nullptr;
+        process->deleteLater();
+        briefProbed(running);
+    };
+    connect(process, &QProcess::finished, this, [this, process, answer](int, QProcess::ExitStatus status) {
+        if (status != QProcess::NormalExit) {
+            answer(-1);
+            return;
+        }
+        // Runs started here are left out: once they've written the brief, they are only saying it.
+        bool found = false;
+        const QStringList pids = QString::fromUtf8(process->readAllStandardOutput()).split('\n', Qt::SkipEmptyParts);
+        for (const QString &pid : pids)
+            found = found || !m_ownBriefPids.contains(pid.trimmed().toLongLong());
+        answer(found ? 1 : 0);
+    });
+    connect(process, &QProcess::errorOccurred, this, [answer](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            answer(0);
+    });
+    QTimer::singleShot(3000, process, [process] { process->kill(); });   // finished then says unknown
+    process->start(pgrep, {"-U", QString::number(::getuid()), "-f", "^(([^ ]*/)?(ba|z|da)?sh )?" + path + "$"});
+    return true;
+#else
     return false;
+#endif
+}
+
+void Kit::briefProbed(int running) {
+    if (m_briefChecking) {   // Make It Now, waiting to start its own
+        m_briefChecking = false;
+        if (running == 1) {
+            // Not ours after all: age the stamp written for it, so other windows don't
+            // take it for brief-watch's start and wait on it after that run has ended.
+            const QString stampPath = m_paths.state + "/brief/done";
+            QFile stamp(stampPath);
+            if (!m_paths.state.isEmpty() && QFileInfo(stampPath).lastModified() == m_ownStamp
+                && stamp.open(QIODevice::ReadWrite)
+                && stamp.setFileTime(QDateTime::currentDateTime().addMSecs(-2 * kStampFreshMs), QFileDevice::FileModificationTime))
+                m_ownStamp = QFileInfo(stampPath).lastModified();
+            watchBriefElsewhere();
+        } else if (todaysBriefWritten())
+            loadBriefs();   // emits briefsChanged
+        else
+            startBrief();
+        return;
+    }
+    if (m_briefElsewhere) {   // still running? (an unknown answer keeps waiting)
+        if (running == 0 && !stampSaysRunning() && !todaysBriefWritten())
+            endBriefWatch(false);
+        return;
+    }
+    if (running == 1 && !makingBrief() && !todaysBriefWritten())   // lookForBrief found one
+        watchBriefElsewhere();
 }
 
 bool Kit::todaysBriefWritten() const {
@@ -343,15 +407,34 @@ void Kit::briefTick() {
     // Done when today's brief is there (it is still being read aloud), or when
     // morning-brief has ended without one. Never while it's still running.
     ++m_briefTicks;
+    if (todaysBriefWritten()) {
+        endBriefWatch(true);
+        return;
+    }
+    if (m_briefElsewhere) {
+        if (stampSaysRunning())
+            return;
+#ifdef Q_OS_UNIX
+        // Asked in the background; briefProbed ends the wait when none is running.
+        if (!probeBriefElsewhere())
+            endBriefWatch(false);
+#else
+        if (m_briefTicks >= kBriefTicks)
+            endBriefWatch(false);
+#endif
+        return;
+    }
 #ifdef Q_OS_UNIX
     // Detached, it belongs to init, which collects it when it ends.
-    const bool alive = m_briefElsewhere ? briefRunningElsewhere() : ::kill(pid_t(m_briefPid), 0) == 0;
+    const bool alive = ::kill(pid_t(m_briefPid), 0) == 0;
 #else
     const bool alive = m_briefTicks < kBriefTicks;
 #endif
-    const bool written = todaysBriefWritten();
-    if (!written && alive)
-        return;
+    if (!alive)
+        endBriefWatch(false);
+}
+
+void Kit::endBriefWatch(bool written) {
     const bool ours = !m_briefElsewhere;
     m_briefWatch.stop();
     m_briefPid = 0;

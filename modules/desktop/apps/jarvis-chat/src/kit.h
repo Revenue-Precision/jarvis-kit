@@ -105,7 +105,9 @@ public:
     QString agentsTheme() const { return m_agentsTheme; }
     QStringList agentPending() const { return m_agentPending; }
     bool canMakeBrief() const { return isProgram("morning-brief"); }
-    bool makingBrief() const { return m_briefPid > 0 || m_briefElsewhere; }
+    bool makingBrief() const { return m_briefPid > 0 || m_briefElsewhere || m_briefChecking; }
+    // While pgrep is being asked whether a morning-brief is running (tests wait on it).
+    bool lookingForBrief() const { return m_briefProbe; }
 
     // ---- loading (each one is cheap to call again) ----
     Q_INVOKABLE void refresh();          // jarvis-ctl status
@@ -263,6 +265,13 @@ private:
     bool m_briefElsewhere = false;
     QList<qint64> m_ownBriefPids;   // runs started here: once they've written the brief, only saying it is left
     QDateTime m_ownStamp;           // when makeBrief last wrote brief-watch's stamp
-    bool briefRunningElsewhere() const;
-    bool watchBriefElsewhere();
+    // Make It Now has asked whether one is running before starting its own.
+    bool m_briefChecking = false;
+    QPointer<QProcess> m_briefProbe;   // pgrep, asked in the background (never waited for)
+    bool stampSaysRunning() const;
+    bool probeBriefElsewhere();
+    void briefProbed(int running);
+    void watchBriefElsewhere();
+    void startBrief();
+    void endBriefWatch(bool written);
 };

@@ -203,6 +203,40 @@ Item {
                 source: tab.mode === "cards" ? "MacAgentCards.qml" : "MacAgentsMap.qml"
                 onLoaded: item.width = Qt.binding(function () { return body.width })
             }
+            // While the Cards are moved sideways (720 pt with the sidebar open), the cut-off
+            // column to the left of the selected card is hidden, and each group's title stays
+            // at the page's inset, over its cards as before (a copy: VoiceOver reads the real one).
+            Item {
+                id: sidewaysCover
+                visible: flick.sideways > 0 && tab.mode === "cards" && !!body.item && !!body.item.blocks
+                x: flick.sideways
+                width: inspector.x
+                height: flick.contentHeight
+                Rectangle {
+                    width: macAgents.inset - Mac.space.s   // stops short of the selected card's ring
+                    height: parent.height
+                    color: theme.canvas   // the page's own (a dashboard page)
+                }
+                Repeater {
+                    model: sidewaysCover.visible ? body.item.blocks : []
+                    delegate: Rectangle {
+                        required property var modelData
+                        readonly property var first: body.item.rowTop(modelData.agents[0].id)
+                        visible: !!first
+                        y: body.y + (first ? first.y - 30 : 0)
+                        width: sidewaysCover.width
+                        height: 20
+                        color: theme.canvas   // the page's own (a dashboard page)
+                        Row {
+                            x: macAgents.inset
+                            height: parent.height
+                            spacing: 8
+                            MacText { anchors.verticalCenter: parent.verticalCenter; role: "title3"; text: modelData.title; Accessible.ignored: true }
+                            MacText { anchors.verticalCenter: parent.verticalCenter; secondary: true; tabular: true; text: String(modelData.agents.length); Accessible.ignored: true }
+                        }
+                    }
+                }
+            }
         }
 
         // The List: agent sessions and background jobs, as list rows (a list page:
