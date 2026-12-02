@@ -82,3 +82,24 @@ check "and it shows as done here before the Hub is read again" \
 check "unknown ids are refused" "! HOME=$HH JARVIS_HUB_FAKE=$FH/rows.json '$JH' done r:nope >/dev/null 2>&1"
 check "no Hub configured: the list still works and says so" \
   "HOME=$HH '$JH' list --json | jq -e '.hub == \"off\"' >/dev/null"
+
+# agent-loop cards: shown by what they need from you; done never moves them to Done
+cat > "$FH/loop.json" <<'JSON'
+[{"id":"l1","code":"T26-20","title":"Rewrite the pricing call to action","status":"sprint","stage":"Approved","blocked":true,"assigned_to":"sam@example.com",
+  "qa":{"human":[{"id":"a1","kind":"decision","text":"Which call to action: Ver plano or Comprar?","for":"Sam"}]}},
+ {"id":"l2","code":"T26-21","title":"Fix the cart total","status":"review","stage":"PR review","blocked":false,"assigned_to":"sam@example.com",
+  "pr_url":"https://github.com/example/shop/pull/7","qa":{"review":{"summary":"Fixes the total."},"human":[{"id":"d1","kind":"db","text":"DB step: apply 0042_cta.sql after it merges","for":"Sam"}]}},
+ {"id":"l3","code":"T26-22","title":"Being built","status":"in_progress","stage":"Building","blocked":false,"assigned_to":"sam@example.com"}]
+JSON
+L() { HOME=$HH JARVIS_HUB_FAKE=$FH/loop.json "$JH" "$@" 2>&1; }
+lo=$(L list --json --refresh)
+check "loop cards: Unblock (with the agent's question) and Review and merge (with the PR); cards being built don't show" \
+  "jq -e '([.items[] | select(.uid==\"hub:T26-20\") | select(.kind==\"unblock\" and (.text|startswith(\"Unblock T26-20\")) and (.detail|contains(\"Ver plano\")))] | length==1) and ([.items[] | select(.uid==\"hub:T26-21\") | select(.kind==\"review\" and .url==\"https://github.com/example/shop/pull/7\")] | length==1) and ([.items[] | select(.uid==\"hub:T26-22\")] | length==0)' <<<\"\$lo\" >/dev/null"
+check "loop steps for you are copied into your list once (they stay after the card is done)" \
+  "jq -e '[.items[] | select(.uid==\"hub:T26-21:d1\" and .kind==\"db\")] | length==1' <<<\"\$lo\" >/dev/null && [ \"\$(jq '[.tasks[] | select(.uid==\"hub:T26-21:d1\")] | length' '$HH/.local/share/jarvis/tasks.json')\" = 1 ] && L list --json >/dev/null && [ \"\$(jq '[.tasks[] | select(.uid==\"hub:T26-21:d1\")] | length' '$HH/.local/share/jarvis/tasks.json')\" = 1 ]"
+L done hub:T26-20 "Go with Ver plano" >/dev/null
+check "done on a blocked loop card unblocks it on the Hub with your answer (no move to Done)" \
+  "jq -e 'select(.tool==\"update_task\" and .taskId==\"T26-20\") | .blocked==false and (.qa|fromjson|.answers[0].text)==\"Go with Ver plano\"' '$FH/loop.json.log' >/dev/null && ! jq -e 'select(.tool==\"move_task\")' '$FH/loop.json.log' >/dev/null"
+L done hub:T26-21 >/dev/null
+check "done on a PR-review loop card stays local (merging moves it)" \
+  "! jq -e 'select(.tool==\"move_task\")' '$FH/loop.json.log' >/dev/null && L list --json | jq -e '.items[] | select(.uid==\"hub:T26-21\") | .done != \"\"' >/dev/null"

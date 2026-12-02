@@ -11,6 +11,10 @@
   "turns": {"build": 80, "review": 25},
   "max_attempts": 2,
   "max_open_reviews_per_reviewer": 2,
+  "budget": {"builds_per_day": 8, "reviews_per_day": 16, "max_parallel_builds": 2},
+  "build_timeout_min": 150,
+  "guard": {"max_added_lines": 800},
+  "db_writes": false,
   "second_review": {"enabled": false, "command": "agy", "model": "gemini-4-neon-high", "blocking": false},
   "env": {},
   "products": {}

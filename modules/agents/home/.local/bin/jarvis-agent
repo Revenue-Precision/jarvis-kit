@@ -120,7 +120,7 @@ open)
 seed)
   n=${2:?name}; title=$(get "$n" title); product=$(get "$n" product); repo=$(get "$n" repo); repo=${repo/#\~/$HOME}
   [ -z "$(get "$n" session)" ] || { echo "$n already has a session"; exit 0; }
-  A=$AGROOT/$n; mkdir -p "$A"; id=$(cat /proc/sys/kernel/random/uuid)
+  A=$AGROOT/$n; mkdir -p "$A"; id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-Z' 'a-z')   # uuidgen: macOS (the loop's Mac mini)
   [ -f "$A/notes.md" ] || printf '# %s agent notes\nDurable knowledge about %s: where things live, gotchas, useful queries, decisions. Keep it short and organised.\n' "$title" "$product" > "$A/notes.md"
   P=$A/seed-prompt.txt
   {

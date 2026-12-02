@@ -1,49 +1,66 @@
 #!/usr/bin/env python3
 """jarvis-loop — the agent loop's dispatcher for one person's lane. No AI in here: it reads Hub cards, claims them,
-starts the bots, checks their evidence and moves the cards on.
+starts the bots, checks their evidence and moves the cards on. docs/agent-loop.md; Mac mini: docs/loop-mac-mini.md.
 
   jarvis-loop [tick] [--dry]     one pass (timer: every 10 min; launchd on macOS). --dry: say what it would do,
                                  write nothing, start nothing
-  jarvis-loop status             the lane's cards by stage, and the builds running here
-  jarvis-loop review <card>      run the check step (reviewer + preview) on a card now and print the verdict;
-                                 with --dry nothing is written to the card
+  jarvis-loop status [--json] [--cached]   the lane: on/paused, today's budget, cards by stage, builds running here
+                                 (--json for Jarvis Chat; --cached reads the last pass's status.json, no Hub call)
+  jarvis-loop log [N] [T26-5] [--json]     the last N steps (all cards, or one card) from events.jsonl
+  jarvis-loop simulate [--json] [--keep]   the whole loop on a fake world (fake Hub, gh, agent, reviewer, preview):
+                                 a reviewer block and rebuild, a question for a person, a secret caught by the guard,
+                                 an L card, a dated card. Nothing real is read or written. Exit 0 = all ended right
+  jarvis-loop doctor             is this machine ready for this lane? (tools, own Claude login, gh, kit jarvis-agent,
+                                 repos, Hub tools and fields, bypass secrets). Read-only
+  jarvis-loop review <card>      run the check step (reviewer + preview) on a card now and print the verdict
+  jarvis-loop pause [why] | resume         stop starting builds and reviews (running builds finish; merges are
+                                 still followed). jarvis-ctl pause and Claude's usage limit pause it too
   jarvis-loop launchd [--install]  the macOS LaunchAgent for this lane (prints it; --install loads it)
-  jarvis-loop on | off           enable / pause this lane
+  jarvis-loop on | off           enable / disable this lane
 
 Card stages (the Hub's `stage` field; `status` follows it):
   Approved ──claim──► Building (jarvis-agent run <product>, claude -p, turn cap, JSON out, Stop hook runs the checks)
-    ──PR into dev──► Checking (read-only claude -p reviewer, blocks only on evidence; optional Gemini second opinion
-    via agy; smoke test of the Vercel preview) ──pass──► PR review (assigned to the reviewer: one review card)
-    ──merged into dev──► Releasing ──on main──► Measuring (if the card names a metric) or Done.
+    ──PR into dev──► Checking (guard: secrets, protected paths, size, migrations; read-only claude -p reviewer that
+    blocks only on evidence; optional Gemini second opinion via agy, diff inlined; smoke test of the Vercel preview)
+    ──pass──► PR review (assigned to the reviewer: one review card) ──merged into dev──► Releasing ──on main──►
+    Measuring (if the card names a metric) or Done.
   A failed check goes back to Building with the blockers, at most max_attempts times; then the card is blocked and
-  handed to the reviewer. Human steps in an agent's report ("For <you>", "Decisions", "DB steps": jarvis-human's
-  parser) are posted on the card.
+  handed to the reviewer. An agent that stops on something only a person can do ("For <you>", "Decisions", "DB
+  steps": jarvis-human's parser) puts the card on hold instead: blocked, assigned to the reviewer, the steps in
+  qa.human. They show in that person's For you (jarvis-human, Jarvis Chat); ticking the card off there (with an
+  answer) unblocks it, and the next build gets the answer. That is not a failed attempt.
 
 Limits: one card in Building/Checking per product (any lane); no new build while the reviewer already has
-max_open_reviews_per_reviewer cards in PR review; one agent per repo (jarvis-agent's lock); not_before; hours;
-weekdays only (JARVIS_WEEKEND=1 or "weekends": true to override). A lane only touches cards it has claimed
-(claimed_by = "loop:<lane>"), and only for the products in its config.
+max_open_reviews_per_reviewer cards in PR review; budget per day (builds, reviews) and builds at once; a build is
+stopped after build_timeout_min; size L cards are never built (the owner splits them); one agent per repo;
+not_before; hours; weekdays only (JARVIS_WEEKEND=1 or "weekends": true to override). Agent runs can't write to the
+database unless db_writes is true. A lane only touches cards it has claimed (claimed_by = "loop:<lane>"), and only
+for the products in its config. "Not now" (agent busy, Jarvis paused, usage limit: exit 75) is never an attempt.
 
 Config ~/.config/jarvis/loop.json (none → does nothing):
   {"enabled": true, "lane": "<you>", "me": "<your name>", "hub_server": "hub", "actor": "",
    "hours": [8, 20], "weekends": false, "model": "claude-opus-5-5", "review_model": "claude-opus-5-5",
    "turns": {"build": 80, "review": 25}, "max_attempts": 2, "max_open_reviews_per_reviewer": 2,
+   "budget": {"builds_per_day": 8, "reviews_per_day": 16, "max_parallel_builds": 2}, "build_timeout_min": 150,
+   "guard": {"max_added_lines": 800, "protected": ["supabase/migrations/*", "**/.env*", ...]},
    "second_review": {"enabled": false, "command": "agy", "model": "gemini-4-neon-high", "blocking": false},
    "db_writes": false,                                    true lets agent runs use Supabase apply_migration/execute_sql
    "env": {"VAR": "value"},                               extra environment for the agent runs
    "products": {"<key>": {"agent": "<agents.json name>", "repo": "<org>/<repo>", "base": "dev",
-                          "reviewer": "<name>", "owner": "<name>", "release_branch": "main",
+                          "reviewer": "<name>", "owner": "<name>", "release_branch": "main", "protected": [...],
                           "preview": {"url_template": "https://<project>-git-{branch}-<team>.vercel.app",
                                       "paths": [{"path": "/", "expect": 200}, {"path": "/api/x", "json": "key"}],
                                       "required": false, "bypass_env": "VERCEL_BYPASS_<KEY>"}}}}
   The preview is the PR head's Vercel deployment: from GitHub deployment statuses, else url_template with the branch.
   The bypass secret (Vercel "Protection Bypass for Automation") is read from that environment variable or from
   ~/.config/jarvis/secrets.env, sent as a header, and never printed.
-Hub: the MCP server in ~/.claude.json (needs the agent-loop fields, claim_task and add_task_comment: rp-builder 0158).
-JARVIS_LOOP_HUB_FAKE=<file.json> uses a local file instead (tests).
+Files: ~/.local/state/jarvis/loop/ (events.jsonl the log, status.json the last pass, state.json, runs/ each
+build's report, .rc, .json and .log). Hub: the MCP server in ~/.claude.json (needs the agent-loop fields, claim_task
+and add_task_comment: rp-builder 0158; 0159 adds the stage history). JARVIS_LOOP_HUB_FAKE=<file.json> uses a local
+file instead (tests, simulate).
 """
-import datetime as dt, fcntl, hashlib, importlib.machinery, importlib.util, json, os, platform, re, shutil, signal
-import socket, subprocess, sys, time, urllib.error, urllib.request
+import datetime as dt, fcntl, fnmatch, hashlib, importlib.machinery, importlib.util, json, os, platform, re, shutil
+import signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from pathlib import Path
 
 HOME = Path.home()
@@ -61,10 +78,66 @@ STATUS_OF = {"Idea": "backlog", "Bet": "backlog", "Approved": "sprint", "Shaping
 PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
 
 
+EVENTS = STATE_DIR / "events.jsonl"
+LANE = {"name": ""}
+
+
 def log(msg):
     print(f"{time.strftime('%H:%M:%S')} {msg}", flush=True)
     if (BIN / "jarvis-log").exists() and not DRY:
         subprocess.run([str(BIN / "jarvis-log"), "loop", msg[:300]], check=False, capture_output=True)
+
+
+def event(kind, card="", **data):
+    """One JSON line per thing the loop does (~/.local/state/jarvis/loop/events.jsonl). It is the log
+    `jarvis-loop log` shows and what the daily budgets count. Never holds secrets: details are scrubbed."""
+    rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "lane": LANE["name"], "event": kind}
+    if card:
+        rec["card"] = card
+    rec.update({k: (scrub(v, 600) if isinstance(v, str) else v) for k, v in data.items() if v not in (None, "", [], {})})
+    if DRY:
+        return rec
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        if EVENTS.exists() and EVENTS.stat().st_size > 5_000_000:   # keep one old file, ~5 MB each
+            EVENTS.replace(EVENTS.with_suffix(".1.jsonl"))
+        with open(EVENTS, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+    return rec
+
+
+def events(since="", card=""):
+    out = []
+    for f in (EVENTS.with_suffix(".1.jsonl"), EVENTS):
+        try:
+            for line in f.read_text(encoding="utf-8").splitlines():
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get("ts", "") >= since and (not card or r.get("card") == card):
+                    out.append(r)
+        except OSError:
+            pass
+    return out
+
+
+def not_now():
+    """Why no Claude run may start now ('' = fine): this lane paused, Jarvis paused, or Claude's usage limit."""
+    p = STATE_DIR / "paused"
+    if p.exists():
+        return "this lane is paused" + (f": {p.read_text().strip()}" if p.read_text().strip() else "")
+    if (HOME / ".local/state/jarvis/paused").exists():
+        return "Jarvis is paused (jarvis-ctl pause)"
+    try:
+        until = int(json.loads((HOME / ".local/state/jarvis/limited").read_text()).get("until", 0))
+    except (OSError, ValueError, TypeError):
+        until = 0
+    if until > time.time():
+        return f"Claude's usage limit until {time.strftime('%a %H:%M', time.localtime(until))}"
+    return ""
 
 
 def notify(title, msg, level="info"):
@@ -81,7 +154,8 @@ def notify(title, msg, level="info"):
 
 def scrub(text, n=400):
     t = re.sub(r"(?i)(bearer|authorization:?)\s+\S+", r"\1 ***", str(text))
-    t = re.sub(r"\b(?:sk|pk|rk|whsec|ghp|gho|ghs)_[A-Za-z0-9_-]{6,}", "***", t)
+    t = re.sub(r"\b(?:sk|pk|rk|whsec|ghp|gho|ghs|rpmcp)_[A-Za-z0-9_-]{6,}", "***", t)
+    t = re.sub(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9._-]+", "***", t)
     return t[:n]
 
 
@@ -142,7 +216,17 @@ class Hub:
                              "params": {"name": tool, "arguments": args}}).encode(),
             headers={**conf.get("headers", {}), "Content-Type": "application/json",
                      "Accept": "application/json, text/event-stream"})
-        raw = urllib.request.urlopen(req, timeout=90).read().decode()
+        for attempt in (1, 2, 3):   # the Hub (Vercel) has cold starts and the odd 5xx: retry, then give up
+            try:
+                raw = urllib.request.urlopen(req, timeout=90).read().decode()
+                break
+            except urllib.error.HTTPError as e:
+                if e.code < 500 or attempt == 3:
+                    raise
+            except (urllib.error.URLError, TimeoutError, ConnectionError):
+                if attempt == 3:
+                    raise
+            time.sleep(3 * attempt)
         data = [l[5:].strip() for l in raw.splitlines() if l.startswith("data:")] or [raw]
         msg = json.loads(data[-1])
         if "error" in msg or msg.get("result", {}).get("isError"):
@@ -286,34 +370,112 @@ def validate(verdict, diff):
     return good, [str(n)[:300] for n in notes][:15]
 
 
-def review(cfg, prod, card, pr):
-    diff = gh("pr", "diff", pr["url"], timeout=120)
+# ---------------------------------------------------------------- guardrails on the diff (no AI)
+SECRET_RX = re.compile(r"sk_live_[A-Za-z0-9]{8,}|rk_live_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}"
+                       r"|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[A-Za-z0-9]{30,}|rpmcp_[A-Za-z0-9]{16,}|xox[abpr]-[A-Za-z0-9-]{16,}"
+                       r"|eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.|-----BEGIN [A-Z ]*PRIVATE KEY-----")
+PROTECTED = ["supabase/migrations/*", "**/.env*", "**/*stripe*", "**/payments/**", "**/webhook*", "vercel.json",
+             ".github/workflows/*", "middleware.ts", "**/auth/**"]
+
+
+def matches(path, patterns):
+    return any(fnmatch.fnmatch(path, p) or (p.startswith("**/") and fnmatch.fnmatch(path, p[3:])) for p in patterns)
+
+
+def guard(cfg, prod, diff):
+    """Cheap checks on the PR diff, before any model looks at it.
+    Returns (blockers, flags, migrations): a key-shaped string added anywhere is a hard blocker (file + line, the
+    value itself never repeated); a large diff and protected paths are flags on the review card; new SQL migrations
+    become a "DB steps" item for the reviewer when agents can't write to the database."""
+    blockers, added, cur, line = [], {}, None, 0
+    for raw in diff.splitlines():
+        if raw.startswith("+++ "):
+            cur = raw[6:] if raw.startswith("+++ b/") else None
+            if cur:
+                added.setdefault(cur, 0)
+            continue
+        if raw.startswith("@@"):
+            m = re.search(r"\+(\d+)", raw)
+            line = int(m.group(1)) - 1 if m else 0
+            continue
+        if not cur:
+            continue
+        if raw.startswith("+"):
+            line += 1
+            added[cur] += 1
+            if SECRET_RX.search(raw):
+                blockers.append({"file": cur, "line": line, "quote": "(a key-shaped string: not repeated here)",
+                                 "trigger": "the diff adds what looks like a live secret", "by": "guard",
+                                 "breaks": "the key is in git history: rotate it, read it from the environment instead"})
+        elif raw.startswith(" "):
+            line += 1
+    flags = []
+    total = sum(added.values())
+    limit = int((cfg.get("guard") or {}).get("max_added_lines", 800))
+    if total > limit:
+        flags.append(f"large change: {total} added lines (over {limit}); check it could not be smaller")
+    prot = prod.get("protected") or (cfg.get("guard") or {}).get("protected") or PROTECTED
+    hits = [f for f in added if matches(f, prot)]
+    if hits:
+        flags.append("touches protected paths: " + ", ".join(hits[:8]) + (" …" if len(hits) > 8 else ""))
+    migrations = [f for f in added if re.search(r"(^|/)migrations/[^/]+\.sql$", f)]
+    return blockers, flags, migrations
+
+
+def claude_cmd(feature):
+    claude = str(BIN / "jarvis-claude") if (BIN / "jarvis-claude").exists() else (shutil.which("claude") or "claude")
+    return [claude, feature] if claude.endswith("jarvis-claude") else [claude]
+
+
+def claude_result(stdout):
+    """claude -p --output-format json → (text, meta); plain text passes through."""
+    try:
+        d = json.loads(stdout)
+        if isinstance(d, dict) and "result" in d:
+            return str(d.get("result") or ""), {k: d.get(k) for k in ("num_turns", "subtype", "is_error", "duration_ms")}
+    except ValueError:
+        pass
+    return stdout, {}
+
+
+AGY_MAX = 100_000   # Linux caps one argument at 128 kB, and headless agy takes the prompt as an argument
+
+
+def review(cfg, prod, card, pr, diff=None):
+    diff = gh("pr", "diff", pr["url"], timeout=120) if diff is None else diff
     cut = len(diff) > 150_000
     prompt = (REVIEW_RULES + f"\n## The card ({card['code']})\nTitle: {card.get('title')}\n"
               f"Spec / definition of done:\n{card.get('spec') or card.get('description') or '(none)'}\n"
               f"Metric: {card.get('metric') or '(none)'}\n\n## The pull request\n{pr['title']}\n{(pr.get('body') or '')[:4000]}\n\n"
               f"## The diff{' (cut at 150 kB: say so in a note)' if cut else ''}\n```diff\n{diff[:150_000]}\n```\n")
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    claude = str(BIN / "jarvis-claude") if (BIN / "jarvis-claude").exists() else "claude"
-    head = [claude, f"loop-review:{card.get('product')}"] if claude.endswith("jarvis-claude") else [claude]
-    cmd = head + ["-p", "--model", cfg.get("review_model", "claude-opus-5-5"),
-                  "--max-turns", str(cfg.get("turns", {}).get("review", 25)),
-                  "--allowedTools", f"Bash(gh pr view {pr['number']}:*)", f"Bash(gh pr diff {pr['number']}:*)",
-                  "--disallowedTools", "Edit", "Write", "NotebookEdit"]
+    cmd = claude_cmd(f"loop-review:{card.get('product')}") + [
+        "-p", "--model", cfg.get("review_model", "claude-opus-5-5"), "--output-format", "json",
+        "--max-turns", str(cfg.get("turns", {}).get("review", 25)),
+        "--allowedTools", f"Bash(gh pr view {pr['number']}:*)", f"Bash(gh pr diff {pr['number']}:*)",
+        "--disallowedTools", "Edit", "Write", "NotebookEdit"]
     r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=1800, cwd=str(STATE_DIR))
     if r.returncode == 75:
         return {"verdict": "skipped", "why": scrub(r.stderr.strip(), 200)}
-    v = parse_verdict(r.stdout)
+    text, meta = claude_result(r.stdout)
+    v = parse_verdict(text)
     if not v:
-        return {"verdict": "error", "why": f"no verdict (exit {r.returncode}): {scrub(r.stdout.strip()[-300:] or r.stderr.strip()[-300:], 300)}"}
+        return {"verdict": "error", "why": f"no verdict (exit {r.returncode}): {scrub(text.strip()[-300:] or r.stderr.strip()[-300:], 300)}"}
     blockers, notes = validate(v, diff)
     out = {"verdict": "block" if blockers else "pass", "blockers": blockers, "notes": notes,
-           "summary": str(v.get("summary", ""))[:600], "model": cfg.get("review_model", "claude-opus-5-5")}
+           "summary": str(v.get("summary", ""))[:600], "model": cfg.get("review_model", "claude-opus-5-5"),
+           "turns": meta.get("num_turns")}
     sr = cfg.get("second_review") or {}
     agy = shutil.which(sr.get("command", "agy")) if sr.get("enabled") else None
-    if agy:   # headless agy can't ask for tool permissions: everything it needs is in the prompt
+    if agy:   # headless agy can't ask for tool permissions: everything it needs is in the prompt (diff inlined)
+        gp = prompt
+        if len(gp.encode()) > AGY_MAX:
+            room = AGY_MAX - len((REVIEW_RULES + pr["title"]).encode()) - 6000
+            gp = (REVIEW_RULES + f"\n## The card ({card['code']})\nTitle: {card.get('title')}\n"
+                  f"Spec:\n{(card.get('spec') or card.get('description') or '')[:3000]}\n\n## The pull request\n{pr['title']}\n\n"
+                  f"## The diff (cut to fit: say so in a note)\n```diff\n{diff.encode()[:max(room, 10_000)].decode('utf-8', 'ignore')}\n```\n")
         try:
-            g = subprocess.run([agy, "-p", prompt, "--model", sr.get("model", "gemini-4-neon-high"), "--print-timeout", "600s"],
+            g = subprocess.run([agy, "-p", gp, "--model", sr.get("model", "gemini-4-neon-high"), "--print-timeout", "600s"],
                                capture_output=True, text=True, timeout=700, cwd=str(STATE_DIR))
             gv = parse_verdict(g.stdout)
             if gv:
@@ -411,6 +573,7 @@ class Loop:
     def __init__(self, cfg):
         self.cfg, self.hub = cfg, Hub(cfg)
         self.lane = f"loop:{cfg['lane']}"
+        LANE["name"] = self.lane
         self.max_attempts = int(cfg.get("max_attempts", 2))
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         (STATE_DIR / "runs").mkdir(exist_ok=True)
@@ -418,7 +581,9 @@ class Loop:
         try:
             self.st = json.loads(self.sf.read_text())
         except (OSError, ValueError):
-            self.st = {"runs": {}, "review_errors": {}}
+            self.st = {}
+        for k in ("runs", "review_errors", "flagged"):
+            self.st.setdefault(k, {})
 
     def save(self):
         if not DRY:
@@ -438,6 +603,13 @@ class Loop:
         prev = card.get("qa") or {}
         branch = prev.get("branch") or f"loop/{card['code'].lower()}-{branch_slug(card.get('title', ''))[:40].strip('-')}"
         feedback = prev.get("feedback") or ""
+        asked = prev.get("human") or []
+        answers = prev.get("answers") or []
+        if asked or answers:
+            feedback = (feedback + "\n" if feedback else "") + "Last time you stopped for a person:\n" + \
+                "\n".join(f"- {h['text']}" for h in asked) + "\nTheir answer:\n" + \
+                ("\n".join(f"- {a.get('by', '')}: {a['text']}" for a in answers if a.get("text")) or
+                 "- (they marked it done; read the card's description and comments for anything they added)")
         base = prod.get("base", "dev")
         task = f"""Hub card {card['code']}: {card.get('title')}
 (The agent loop started this. It is a Hub card, not a BACKLOG.md item: don't edit BACKLOG.md for it.)
@@ -468,14 +640,21 @@ Rules for this run:
         if not self.cfg.get("db_writes", False):   # loop runs never touch the database; a migration is a "DB steps" item
             env["JARVIS_NO_DB_WRITES"] = "1"
         if DRY:
-            log(f"[dry] would start {prod['agent']} on {card['code']} ({branch})"); return True
+            log(f"[dry] would start {prod['agent']} on {card['code']} ({branch})")
+            event("build_started", card["code"], product=key, dry=True)
+            return True
         agent = BIN / "jarvis-agent"
         lf = open(rf.with_suffix(".log"), "w")
         p = subprocess.Popen([str(agent), "run", prod["agent"], task, "--now"], env=env, stdout=lf, stderr=subprocess.STDOUT,
                              stdin=subprocess.DEVNULL, start_new_session=True)
-        self.st["runs"][card["code"]] = {"pid": p.pid, "result": str(rf), "started": NOW(), "branch": branch,
-                                         "host": socket.gethostname()}
-        self.hub.stage(card, "Building", qa=dict(prev, branch=branch))
+        self.st["runs"][card["code"]] = {"pid": p.pid, "result": str(rf), "started": NOW(), "started_ts": time.time(),
+                                         "branch": branch, "host": socket.gethostname(), "product": key}
+        event("build_started", card["code"], product=key, agent=prod["agent"], branch=branch,
+              attempt=int(card.get("loop_attempts") or 0) + 1, model=self.cfg.get("model", "claude-opus-5-5"))
+        qa = {k: v for k, v in prev.items() if k not in ("human", "answers", "waiting_since")}
+        if asked or answers:
+            qa["answered"] = (prev.get("answered") or []) + [{"asked": asked, "answers": answers, "at": NOW()}]
+        self.hub.stage(card, "Building", qa=dict(qa, branch=branch))
         self.hub.comment(card, f"🔨 Build started by {self.lane} on {socket.gethostname()}: `{prod['agent']}` agent, "
                                f"branch `{branch}`, {self.cfg.get('model', 'claude-opus-5-5')}, max "
                                f"{self.cfg.get('turns', {}).get('build', 80)} turns.")
@@ -491,9 +670,17 @@ Rules for this run:
             return "done", run
         try:
             os.kill(run["pid"], 0)
-            return "running", run
         except (ProcessLookupError, PermissionError):
             return "died", run
+        limit = int(self.cfg.get("build_timeout_min", 150)) * 60
+        if run.get("started_ts") and time.time() - run["started_ts"] > limit:
+            if not DRY:
+                try:
+                    os.killpg(run["pid"], signal.SIGTERM)   # the agent runs in its own session: stop all of it
+                except (ProcessLookupError, PermissionError):
+                    pass
+            return "timeout", run
+        return "running", run
 
     def after_build(self, key, prod, card):
         state, run = self.build_state(card["code"])
@@ -508,11 +695,19 @@ Rules for this run:
         report = rf.read_text(errors="replace") if rf.exists() else ""
         rc = (Path(run["result"] + ".rc").read_text().strip() if state == "done" else "")
         log_tail = rf.with_suffix(".log").read_text(errors="replace")[-600:] if rf.with_suffix(".log").exists() else ""
-        if state == "died" and ("busy" in log_tail or "not run" in log_tail):   # the agent was busy: not an attempt
+        if rc == "75" or (state == "died" and re.search(r"busy|not run|usage limit|paused", log_tail)):
+            # "not now" (agent busy, Jarvis paused, Claude's usage limit): not an attempt; try again later
             del self.st["runs"][card["code"]]
             self.hub.stage(card, "Approved")
-            log(f"{card['code']}: agent busy; back to Approved, will retry")
+            event("build_deferred", card["code"], why=log_tail.strip().splitlines()[-1] if log_tail.strip() else "exit 75")
+            log(f"{card['code']}: not now ({scrub(log_tail.strip()[-120:], 120)}); back to Approved, will retry")
             return
+        if state == "timeout":
+            del self.st["runs"][card["code"]]
+            mins = int(self.cfg.get("build_timeout_min", 150))
+            event("build_finished", card["code"], outcome="timeout", minutes=mins)
+            self.hub.comment(card, f"⏱ The build ran over {mins} minutes and was stopped.")
+            return self.send_back(prod, card, f"the build ran over {mins} minutes", report[-1500:])
         meta = {}
         try:
             meta = json.loads(Path(run["result"] + ".json").read_text())
@@ -533,17 +728,39 @@ Rules for this run:
             lines += [f"- {'❓ ' if k == 'decision' else ''}{t}" for k, t, _u, _h in steps]
         self.hub.comment(card, "\n".join(lines))
         del self.st["runs"][card["code"]]
+        human = [{"id": hashlib.sha1(t.encode()).hexdigest()[:8], "kind": k, "text": t[:500], "for": reviewer}
+                 for k, t, _u, _h in steps]
+        event("build_finished", card["code"], outcome="pr" if pr else "no_pr", rc=rc, turns=meta.get("num_turns"),
+              stop=meta.get("subtype"), pr=pr, human=len(human))
         if pr:
-            self.hub.stage(card, "Checking", pr_url=pr)
+            qa = dict(card.get("qa") or {}, human=human) if human else card.get("qa")
+            self.hub.stage(card, "Checking", pr_url=pr, **({"qa": qa} if human else {}))
             log(f"{card['code']}: PR {pr} → Checking")
-            self.check(key, prod, card)
+            if not_now():
+                log(f"{card['code']}: review waits ({not_now()})")
+            else:
+                self.check(key, prod, card)
+        elif human:
+            self.wait_for_human(prod, card, human, reviewer)
         else:
             why = "no PR was opened"
             if meta.get("subtype") == "error_max_turns":
                 why += " (hit the turn cap)"
-            if steps:
-                why += f"; the agent is waiting on {reviewer} (see the comment above)"
             self.send_back(prod, card, why, report[-1500:])
+
+    def wait_for_human(self, prod, card, human, reviewer):
+        """The agent stopped on something only a person can do or decide: not a failed attempt. The card is blocked
+        and assigned to the reviewer, the steps go on it (qa.human), and they show in that person's For you
+        (jarvis-human). Ticking the card off there, or unblocking it on the Hub, lets the loop carry on."""
+        qa = dict(card.get("qa") or {}, human=human, waiting_since=NOW())
+        self.hub.stage(card, "Approved", blocked=True, assignee=reviewer, qa=qa)
+        self.hub.comment(card, f"⏸ Waiting on {reviewer} before the next build:\n" +
+                         "\n".join(f"- {'❓ ' if h['kind'] == 'decision' else ''}{h['text']}" for h in human) +
+                         "\n\nAnswer here (or on the card), then tick it off in For you or unblock the card: the loop "
+                         "builds again with your answer.")
+        notify(f"⏸ {card['code']} waits on you", f"{card.get('title', '')[:80]}: {human[0]['text'][:120]}", "decision")
+        event("waiting_on_human", card["code"], who=reviewer, steps=len(human))
+        log(f"{card['code']}: waiting on {reviewer} ({len(human)} step(s))")
 
     def send_back(self, prod, card, why, feedback=""):
         attempts = int(card.get("loop_attempts") or 0) + 1
@@ -555,10 +772,12 @@ Rules for this run:
                                    f"(and reset loop_attempts) to let the loop try again.")
             self.hub.claim(card, self.lane, release=True)
             notify(f"⛔ {card['code']} needs you", f"{card.get('title', '')[:80]}: {why}", "decision")
+            event("blocked", card["code"], attempts=attempts, why=why)
             log(f"{card['code']}: blocked after {attempts} attempts ({why})")
         else:
             self.hub.stage(card, "Approved", loop_attempts=attempts, qa=qa)
             self.hub.comment(card, f"↩ Back to Build (attempt {attempts} of {self.max_attempts}): {why}.")
+            event("sent_back", card["code"], attempts=attempts, why=why)
             log(f"{card['code']}: back to Build ({why})")
 
     # ---- check
@@ -569,10 +788,20 @@ Rules for this run:
             log(f"{card['code']}: can't read the PR ({e})"); return
         if pr["state"] != "OPEN":
             return self.follow_pr(key, prod, card, pr)
-        rv = review(self.cfg, prod, card, pr)
+        if self.used_today("review_done") >= int(self.budget("reviews_per_day")):
+            log(f"{card['code']}: review budget for today used up ({self.budget('reviews_per_day')}); waits for tomorrow")
+            return
+        diff = gh("pr", "diff", pr["url"], timeout=120)
+        g_blockers, flags, migrations = guard(self.cfg, prod, diff)
+        reviewer = prod.get("reviewer") or self.cfg.get("me", "")
+        if g_blockers:   # a secret in the diff: no model needed, and no model should see it
+            rv = {"verdict": "block", "blockers": g_blockers, "notes": [], "summary": "", "model": "guard"}
+        else:
+            rv = review(self.cfg, prod, card, pr, diff)
         if rv["verdict"] in ("skipped", "error"):
             n = self.st["review_errors"].get(card["code"], 0) + 1
             self.st["review_errors"][card["code"]] = n
+            event("review_failed", card["code"], verdict=rv["verdict"], why=rv.get("why"), tries=n)
             log(f"{card['code']}: reviewer {rv['verdict']}: {rv.get('why')}")
             if rv["verdict"] == "error" and n >= 3:
                 rv = {"verdict": "pass", "blockers": [], "notes": [f"The reviewer failed 3 times ({rv.get('why')}): review this one fully by hand."],
@@ -581,11 +810,22 @@ Rules for this run:
                 return
         self.st["review_errors"].pop(card["code"], None)
         pv = preview_check(prod, pr)
-        qa = dict(card.get("qa") or {}, sha=pr["headRefOid"], at=NOW(), review=rv, preview=pv)
+        human = list((card.get("qa") or {}).get("human") or [])
+        if migrations and not self.cfg.get("db_writes", False):
+            for m in migrations:
+                t = f"DB step: apply `{m}` (in PR #{pr['number']}) after it merges; agents don't write to the database"
+                h = {"id": hashlib.sha1(t.encode()).hexdigest()[:8], "kind": "db", "text": t, "for": reviewer}
+                if all(x["id"] != h["id"] for x in human):
+                    human.append(h)
+        qa = dict(card.get("qa") or {}, sha=pr["headRefOid"], at=NOW(), review=rv, preview=pv, flags=flags, human=human)
         qa.pop("feedback", None)
         fields = {"qa": qa}
         if pv.get("url") and pv.get("found"):
             fields["preview_url"] = pv["url"]
+        event("review_done", card["code"], verdict=rv["verdict"], blockers=len(rv.get("blockers") or []),
+              model=rv.get("model"), turns=rv.get("turns"), preview="ok" if pv["ok"] and pv.get("found") else
+              ("failed" if not pv["ok"] else "not checked"), flags=flags,
+              second=(rv.get("second") or {}).get("model"))
         if rv["verdict"] == "block" or not pv["ok"]:
             fb = []
             for b in rv.get("blockers") or []:
@@ -597,10 +837,11 @@ Rules for this run:
             card["qa"] = qa
             self.hub.comment(card, "🔎 Check failed:\n" + "\n".join(fb))
             return self.send_back(prod, card, "the check found problems", "\n".join(fb))
-        reviewer = prod.get("reviewer") or self.cfg.get("me", "")
         self.hub.stage(card, "PR review", reviewer=reviewer, assignee=reviewer, **fields)
+        card["qa"] = qa
         self.hub.comment(card, self.review_card(card, pr, rv, pv))
         notify(f"👀 {card['code']} ready for review", f"{card.get('title', '')[:90]} · {card['pr_url']}", "info")
+        event("stage", card["code"], to="PR review", reviewer=reviewer)
         log(f"{card['code']}: passed checks → PR review ({reviewer})")
 
     def review_card(self, card, pr, rv, pv):
@@ -615,6 +856,8 @@ Rules for this run:
                    if pv.get("found") else f"not checked: {pv.get('note', 'no preview')}")
         out.append(f"**Preview:** {pv_line}")
         out.append(f"**Reviewer ({rv.get('model', '')}):** {rv['verdict']}, {len(rv.get('blockers') or [])} blockers")
+        for f in (card.get("qa") or {}).get("flags") or []:
+            out.append(f"- ⚠ {f}")
         for n in rv.get("notes") or []:
             out.append(f"- {n}")
         if rv.get("second"):
@@ -624,6 +867,10 @@ Rules for this run:
                 out.append(f"- {n}")
             for b in s.get("blockers") or []:
                 out.append(f"- {b['file']}:{b['line']}: {b['breaks']}")
+        hs = (card.get("qa") or {}).get("human") or []
+        if hs:
+            out.append("\n**Also for you:**")
+            out += [f"- {'❓ ' if h['kind'] == 'decision' else ''}{h['text']}" for h in hs]
         out.append("\nMerge into dev when it's right (merge commit, as usual); the loop follows it from there.")
         return "\n".join(out)
 
@@ -635,11 +882,13 @@ Rules for this run:
             log(f"{card['code']}: can't read the PR ({e})"); return
         if pr["state"] == "MERGED" and card.get("stage") in ("Checking", "PR review"):
             self.hub.stage(card, "Releasing")
+            event("stage", card["code"], to="Releasing", merged=(pr.get("mergedAt") or "")[:16])
             self.hub.comment(card, f"🔀 Merged into {pr['baseRefName']} {(pr.get('mergedAt') or '')[:16]}. Waiting for the release to main.")
             log(f"{card['code']}: merged → Releasing")
         elif pr["state"] == "CLOSED":
             self.hub.stage(card, "Idea", assignee=prod.get("owner") or prod.get("reviewer") or "")
             self.hub.comment(card, "✖ The PR was closed without merging. Back to Idea for the owner to decide.")
+            event("stage", card["code"], to="Idea", why="PR closed without merging")
             self.hub.claim(card, self.lane, release=True)
             log(f"{card['code']}: PR closed → Idea")
         elif pr["state"] == "MERGED" and card.get("stage") == "Releasing":
@@ -656,22 +905,47 @@ Rules for this run:
                 self.hub.stage(card, nxt)
                 self.hub.comment(card, f"🚀 On {main}: released." + (" Measuring next (day 3/7/14 readouts)." if nxt == "Measuring" else ""))
                 self.hub.claim(card, self.lane, release=True)
+                event("stage", card["code"], to=nxt, released=main)
                 log(f"{card['code']}: on {main} → {nxt}")
+
+    # ---- budgets
+    BUDGET = {"builds_per_day": 8, "reviews_per_day": 16, "max_parallel_builds": 2}
+
+    def budget(self, k):
+        return (self.cfg.get("budget") or {}).get(k, self.BUDGET[k])
+
+    def used_today(self, kind):
+        return sum(1 for e in events(since=TODAY.isoformat()) if e.get("event") == kind and e.get("lane") == self.lane
+                   and not e.get("dry"))
 
     # ---- one pass
     def reviewer_load(self, reviewer, cards_by_product):
         return sum(1 for cards in cards_by_product.values() for c in cards
                    if c.get("stage") == "PR review" and same_person(reviewer, c.get("reviewer") or ""))
 
+    def flag_once(self, card, key, text, **fields):
+        """Say something on a card once (e.g. "split this L card"), not every tick."""
+        mark = f"{card['code']}:{key}"
+        if mark in self.st["flagged"]:
+            return
+        self.st["flagged"][mark] = NOW()
+        if fields:
+            self.hub.update(card, **fields)
+        self.hub.comment(card, text)
+        event("flagged", card["code"], what=key)
+
     def tick(self):
         products = self.cfg.get("products") or {}
-        cards_by = {}
+        cards_by, errors = {}, []
         for key in products:
             try:
                 cards_by[key] = self.hub.cards(key)
             except Exception as e:
+                errors.append(f"{key}: {scrub(e, 160)}")
                 log(f"can't read {key} cards from the Hub: {scrub(e, 200)}")
                 cards_by[key] = None
+        self.hub_health(errors, len(products))
+        why_not = not_now()
         for key, prod in products.items():
             cards = cards_by.get(key)
             if cards is None:
@@ -683,13 +957,39 @@ Rules for this run:
                     if c.get("stage") == "Building":
                         self.after_build(key, prod, c)
                     elif c.get("stage") == "Checking":
+                        if why_not:
+                            continue
                         self.check(key, prod, c)
                     elif c.get("stage") in ("PR review", "Releasing"):
                         self.follow_pr(key, prod, c)
                 except Exception as e:
+                    event("error", c.get("code"), where=c.get("stage"), error=f"{type(e).__name__}: {scrub(e, 200)}")
                     log(f"{c.get('code')}: {type(e).__name__}: {scrub(e, 200)}")
-            # a new build?
+        self.st["last_tick"] = {"at": NOW(), "host": socket.gethostname(), "hub_errors": errors, "not_now": why_not}
+        if why_not:
+            log(f"no new builds: {why_not}")
+        else:
+            self.start_new(products, cards_by)
+        self.save()
+        self.write_status(cards_by)
+
+    def start_new(self, products, cards_by):
+        running = sum(1 for code, r in self.st["runs"].items() if self.build_state(code)[0] == "running")
+        for key, prod in products.items():
+            cards = cards_by.get(key)
+            if cards is None:
+                continue
             if any(c.get("stage") in ("Building", "Checking") for c in cards):
+                continue   # one card in progress per product, whoever's lane it is
+            due = [c for c in cards if c.get("stage") == "Approved" and not c.get("blocked")
+                   and c.get("claimed_by") in (None, "", self.lane)
+                   and (not c.get("not_before") or str(c["not_before"])[:10] <= TODAY.isoformat())]
+            for c in [c for c in due if (c.get("size") or "").upper() == "L"]:
+                self.flag_once(c, "size-L", f"✂ This card is size L, and the loop never builds an L in one go. "
+                               f"{prod.get('owner') or 'Owner'}: split it into S/M cards (each one PR), then approve those.",
+                               blocked=True, assignee=prod.get("owner") or prod.get("reviewer") or "")
+            due = [c for c in due if (c.get("size") or "").upper() != "L"]
+            if not due:
                 continue
             reviewer = prod.get("reviewer") or self.cfg.get("me", "")
             cap = int(self.cfg.get("max_open_reviews_per_reviewer", 2))
@@ -697,34 +997,420 @@ Rules for this run:
             if load >= cap:
                 log(f"{key}: {reviewer} already has {load} cards in PR review; no new build")
                 continue
+            if running >= int(self.budget("max_parallel_builds")):
+                log(f"{key}: {running} builds already running on this lane; next tick")
+                break
+            if self.used_today("build_started") >= int(self.budget("builds_per_day")):
+                log(f"build budget for today used up ({self.budget('builds_per_day')}); no new builds")
+                break
             prio = {"high": 0, "medium": 1, "low": 2}
-            todo = sorted((c for c in cards if c.get("stage") == "Approved" and not c.get("blocked")
-                           and c.get("claimed_by") in (None, "", self.lane)
-                           and (not c.get("not_before") or str(c["not_before"])[:10] <= TODAY.isoformat())),
-                          key=lambda c: (c.get("claimed_by") != self.lane, prio.get(c.get("priority"), 1), c.get("updated_at") or ""))
-            for c in todo:
+            due.sort(key=lambda c: (c.get("claimed_by") != self.lane, prio.get(c.get("priority"), 1), c.get("updated_at") or ""))
+            for c in due:
                 if self.hub.claim(c, self.lane):
+                    event("claimed", c["code"], product=key)
                     self.start_build(key, prod, c)
+                    running += 1
                     break
-        self.save()
 
-    def status(self):
-        print(f"lane {self.lane} · {'on' if self.cfg.get('enabled') else 'off'} · products {', '.join(self.cfg.get('products') or {}) or '(none)'}")
+    def hub_health(self, errors, n):
+        """Tell the person once when the Hub has been unreadable for three ticks in a row, and once when it's back."""
+        bad = len(errors) == n and n > 0
+        k = int(self.st.get("hub_bad_ticks", 0))
+        self.st["hub_bad_ticks"] = k + 1 if bad else 0
+        if bad and k + 1 == 3:
+            notify("⚠ Agent loop can't read the Hub", errors[0], "warn")
+            event("hub_down", error=errors[0])
+        if not bad and k >= 3:
+            notify("✅ Agent loop reads the Hub again", "", "ok")
+            event("hub_up")
+
+    def status_data(self, cards_by=None):
+        d = {"lane": self.lane, "host": socket.gethostname(), "enabled": bool(self.cfg.get("enabled")),
+             "not_now": not_now(), "at": NOW(), "last_tick": self.st.get("last_tick") or {},
+             "budget": {"builds": [self.used_today("build_started"), self.budget("builds_per_day")],
+                        "reviews": [self.used_today("review_done"), self.budget("reviews_per_day")],
+                        "parallel": self.budget("max_parallel_builds")},
+             "running": [{"card": code, "since": r["started"], "pid": r["pid"], "state": self.build_state(code)[0],
+                          "product": r.get("product", "")} for code, r in self.st["runs"].items()],
+             "products": {}}
         for key in self.cfg.get("products") or {}:
-            try:
-                cards = self.hub.cards(key)
-            except Exception as e:
-                print(f"  {key}: can't read the Hub ({scrub(e, 120)})"); continue
-            by = {}
+            cards = (cards_by or {}).get(key)
+            if cards is None and cards_by is None:
+                try:
+                    cards = self.hub.cards(key)
+                except Exception as e:
+                    d["products"][key] = {"error": scrub(e, 160)}
+                    continue
+            if cards is None:
+                d["products"][key] = {"error": "the Hub couldn't be read"}
+                continue
+            stages = {}
             for c in cards:
-                by.setdefault(c.get("stage") or "(no stage)", []).append(c)
-            print(f"  {key}: " + (" · ".join(f"{s} {len(v)}" for s, v in by.items()) or "no cards"))
-            for s in ("Building", "Checking", "PR review", "Releasing"):
-                for c in by.get(s, []):
-                    mine = " (this lane)" if c.get("claimed_by") == self.lane else ""
-                    print(f"    {s:<10} {c['code']}  {c.get('title', '')[:70]}{mine} {c.get('pr_url') or ''}")
-        for code, r in self.st["runs"].items():
-            print(f"  running here: {code} since {r['started']} (pid {r['pid']}, {self.build_state(code)[0]})")
+                stages[c.get("stage") or "(none)"] = stages.get(c.get("stage") or "(none)", 0) + 1
+            active = [{"code": c.get("code"), "title": (c.get("title") or "")[:120], "stage": c.get("stage"),
+                       "blocked": bool(c.get("blocked")), "pr": c.get("pr_url") or "", "mine": c.get("claimed_by") == self.lane,
+                       "claimed_by": c.get("claimed_by") or "", "assigned_to": c.get("assigned_to") or "",
+                       "attempts": c.get("loop_attempts") or 0,
+                       "waiting": len((c.get("qa") or {}).get("human") or []) if c.get("blocked") else 0}
+                      for c in cards if c.get("stage") in ("Approved", "Building", "Checking", "PR review", "Releasing")
+                      and (c.get("stage") != "Approved" or c.get("claimed_by") or c.get("blocked"))]
+            d["products"][key] = {"stages": stages, "active": active}
+        return d
+
+    def write_status(self, cards_by):
+        if DRY:
+            return
+        try:
+            (STATE_DIR / "status.json").write_text(json.dumps(self.status_data(cards_by), indent=1, ensure_ascii=False))
+        except OSError:
+            pass
+
+    def status(self, as_json=False, cached=False):
+        if cached:
+            try:
+                d = json.loads((STATE_DIR / "status.json").read_text())
+            except (OSError, ValueError):
+                d = self.status_data()
+        else:
+            d = self.status_data()
+        if as_json:
+            print(json.dumps(d, indent=1, ensure_ascii=False)); return
+        b = d["budget"]
+        state = "on" if d["enabled"] else "off"
+        print(f"lane {d['lane']} on {d['host']} · {state}" + (f" · {d['not_now']}" if d["not_now"] else "") +
+              f" · today: builds {b['builds'][0]}/{b['builds'][1]}, reviews {b['reviews'][0]}/{b['reviews'][1]}")
+        lt = d.get("last_tick") or {}
+        if lt:
+            print(f"  last tick {lt.get('at')}" + (f" · Hub errors: {'; '.join(lt['hub_errors'])}" if lt.get("hub_errors") else ""))
+        for key, pd in d["products"].items():
+            if "error" in pd:
+                print(f"  {key}: can't read the Hub ({pd['error']})"); continue
+            print(f"  {key}: " + (" · ".join(f"{s_} {n}" for s_, n in pd["stages"].items()) or "no cards"))
+            for c in pd["active"]:
+                tag = " ⛔ blocked" if c["blocked"] else ""
+                tag += f" (waiting on a person: {c['waiting']} step(s))" if c["waiting"] else ""
+                mine = "" if c["mine"] else f" [{c['claimed_by'] or 'unclaimed'}]"
+                print(f"    {c['stage']:<10} {c['code']}  {c['title'][:64]}{tag}{mine} {c['pr']}")
+        for r in d["running"]:
+            print(f"  running here: {r['card']} since {r['since']} (pid {r['pid']}, {r['state']})")
+
+
+def show_log(n=40, card="", as_json=False):
+    rows = events(card=card)[-n:]
+    if as_json:
+        print(json.dumps(rows, indent=1, ensure_ascii=False)); return
+    for r in rows:
+        extra = " ".join(f"{k}={v}" for k, v in r.items() if k not in ("ts", "lane", "event", "card"))
+        print(f"{r['ts'][5:16].replace('T', ' ')}  {r.get('card', ''):<8} {r['event']:<17} {extra}"[:220])
+
+
+# ---------------------------------------------------------------- doctor: is this machine ready to run the lane?
+def doctor(cfg):
+    """Read-only checks for one lane on this machine. Prints ✓ / ✗ / · (optional) lines; exit 1 if any ✗."""
+    bad = 0
+
+    def line(ok, text, fix=""):
+        nonlocal bad
+        mark = "✓" if ok is True else "·" if ok is None else "✗"
+        bad += ok is False
+        print(f" {mark} {text}" + (f"\n     → {fix}" if fix and ok is not True else ""))
+
+    def run(*a, timeout=30):
+        try:
+            r = subprocess.run(a, capture_output=True, text=True, timeout=timeout)
+            return r.returncode, r.stdout + r.stderr
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return 127, str(e)
+
+    me = cfg.get("me") or cfg.get("lane", "")
+    print(f"jarvis-loop doctor · lane loop:{cfg.get('lane')} · {me} · {socket.gethostname()} ({platform.system()})")
+    line(bool(cfg.get("lane")) and bool(cfg.get("products")), f"config {CFG_PATH}: lane and {len(cfg.get('products') or {})} product(s)",
+         "set \"lane\" and \"products\" (docs/agent-loop.md)")
+    for tool in ("python3", "git", "gh", "flock", "timeout", "jq"):
+        line(bool(shutil.which(tool)), f"{tool} on PATH", "macOS: brew install bash coreutils util-linux jq gh (see docs/loop-mac-mini.md)")
+    claude = shutil.which("claude")
+    line(bool(claude), "claude on PATH", "install Claude Code and log in as this lane's person")
+    if claude:
+        rc, out = run(claude, "auth", "status")
+        try:
+            a = json.loads(out[out.index("{"):])
+        except ValueError:
+            a = {}
+        who = (a.get("email") or a.get("account", {}).get("email") or "") if isinstance(a, dict) else ""
+        line(bool(a.get("loggedIn")), f"claude logged in ({a.get('authMethod', '?')})", "run `claude` once and log in")
+        if who:
+            line(same_person(me, who), f"claude account is {who.split('@')[0]}@… (lane person: {me})",
+                 "each lane runs on its own person's Claude login: log in as them (one macOS user per lane)")
+    rc, out = run("gh", "auth", "status")
+    line(rc == 0, "gh logged in", "gh auth login")
+    agent = BIN / "jarvis-agent"
+    txt = agent.read_text(errors="replace") if agent.exists() else ""
+    line("JARVIS_MAX_TURNS" in txt and "JARVIS_RESULT_FILE" in txt, "jarvis-agent is the kit version (turn cap, result file, Stop hook)",
+         "install the kit's jarvis-agent (jarvis-kit update, or copy modules/agents/home/.local/bin/jarvis-agent)")
+    for t in ("jarvis-loop-check", "jarvis-claude", "jarvis-human"):
+        line((BIN / t).exists(), f"{t} installed", "jarvis-kit update")
+    try:
+        agents = json.loads((HOME / ".config/jarvis/agents.json").read_text())
+    except (OSError, ValueError):
+        agents = {}
+    for key, prod in (cfg.get("products") or {}).items():
+        a = agents.get(prod.get("agent", ""))
+        if not a:
+            line(False, f"{key}: agent '{prod.get('agent')}' in agents.json", f"jarvis-agent seed {prod.get('agent')} (needs its repo)")
+            continue
+        repo = Path(os.path.expanduser(a.get("repo", "")))
+        rc, origin = run("git", "-C", str(repo), "remote", "get-url", "origin")
+        same = prod.get("repo", "").lower() in origin.lower().replace(".git", "")
+        line(rc == 0 and same, f"{key}: checkout {repo} is {prod.get('repo')}", "clone the repo there, or fix agents.json")
+        rc, _ = run("git", "-C", str(repo), "rev-parse", "--verify", "-q", f"origin/{prod.get('base', 'dev')}")
+        line(rc == 0, f"{key}: origin/{prod.get('base', 'dev')} exists", f"git -C {repo} fetch origin")
+        if (prod.get("preview") or {}).get("bypass_env"):
+            line(bool(secret(prod["preview"]["bypass_env"])) or None, f"{key}: preview bypass secret {prod['preview']['bypass_env']} set",
+                 "optional: Vercel → Settings → Deployment Protection → Protection Bypass for Automation, into ~/.config/jarvis/secrets.env")
+    if os.environ.get("JARVIS_LOOP_HUB_FAKE"):
+        line(None, "Hub: a local fake (JARVIS_LOOP_HUB_FAKE)")
+    else:
+        hub = Hub(cfg)
+        try:
+            conf = json.loads((HOME / ".claude.json").read_text())["mcpServers"][hub.server]
+            line(True, f"Hub MCP server '{hub.server}' configured")
+        except (OSError, ValueError, KeyError):
+            conf = None
+            line(False, f"Hub MCP server '{hub.server}' in ~/.claude.json", "claude mcp add --transport http hub <url> --header 'Authorization: Bearer rpmcp_…' (your own key)")
+        if conf:
+            try:
+                req = urllib.request.Request(conf["url"], method="POST", data=json.dumps(
+                    {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}).encode(),
+                    headers={**conf.get("headers", {}), "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+                raw = urllib.request.urlopen(req, timeout=60).read().decode()
+                data = [l[5:].strip() for l in raw.splitlines() if l.startswith("data:")] or [raw]
+                tools = {t["name"] for t in json.loads(data[-1]).get("result", {}).get("tools", [])}
+                line(True, f"Hub answers ({len(tools)} tools)")
+                for t in ("claim_task", "add_task_comment"):
+                    line(t in tools, f"Hub tool {t}", "apply rp-builder 0158 + the agent-loop patch (briefs/agent-loop-hub.patch)")
+                key0 = next(iter(cfg.get("products") or {}), "")
+                if key0 and "claim_task" in tools:
+                    rows = json.loads(hub.call("list_tasks", {"product": key0, "limit": 5}, write=False) or "{}").get("rows", [])
+                    line(not rows or "stage" in rows[0], f"Hub cards carry the loop fields (stage, product, qa …)", "apply 0158")
+            except Exception as e:
+                line(False, f"Hub answers: {scrub(e, 160)}", "check the URL and your rpmcp_ key")
+    sr = cfg.get("second_review") or {}
+    if sr.get("enabled"):
+        line(bool(shutil.which(sr.get("command", "agy"))), f"second reviewer {sr.get('command', 'agy')} on PATH", "install Antigravity's agy, or set second_review.enabled false")
+    line(None, f"lane is {'on' if cfg.get('enabled') else 'off'}" + (f"; {not_now()}" if not_now() else ""))
+    print("ready" if not bad else f"{bad} problem(s) to fix first")
+    return 1 if bad else 0
+
+
+# ---------------------------------------------------------------- simulate: the whole loop, nothing real touched
+SIM_AGENT = r"""#!/usr/bin/env python3
+import json, os, re, sys
+H = os.environ["HOME"]; task = sys.argv[3]
+code = re.search(r"Hub card (T\d+-\d+)", task).group(1)
+plan = json.load(open(f"{H}/sim/plan.json"))[code]
+nf = f"{H}/sim/builds-{code}"; n = int(open(nf).read()) if os.path.exists(nf) else 0; open(nf, "w").write(str(n + 1))
+step = plan["builds"][min(n, len(plan["builds"]) - 1)]
+with open(f"{H}/sim/agent.log", "a") as f:
+    f.write(json.dumps({"card": code, "build": n + 1, "turns": os.environ.get("JARVIS_MAX_TURNS"),
+                        "nodb": os.environ.get("JARVIS_NO_DB_WRITES"), "hook": bool(os.environ.get("JARVIS_AGENT_SETTINGS")),
+                        "got_feedback": "sent back" in task or "Fix exactly this" in task,
+                        "got_answer": "Their answer" in task}) + "\n")
+rf = os.environ["JARVIS_RESULT_FILE"]
+if step["out"] == "pr":
+    url = f"https://github.com/{plan['repo']}/pull/{step['pr']}"
+    pf = f"{H}/sim/pr-" + url.split("github.com/")[1].replace("/", "_") + ".json"   # one file per PR: builds run in parallel
+    pr = json.load(open(pf)) if os.path.exists(pf) else {"state": "OPEN"}
+    pr.update(diff=step["diff"], branch=plan["branch"], number=step["pr"], title=plan["title"])
+    open(pf + ".tmp", "w").write(json.dumps(pr)); os.replace(pf + ".tmp", pf)
+    body = f"SPOKEN: {plan['title']}: done, PR open.\nPR: {url}\n"
+elif step["out"] == "ask":
+    body = f"SPOKEN: I need a decision first.\n\n## Decisions (for {os.environ.get('SIM_ME', 'Kim')})\n- {step['ask']}\n"
+else:
+    body = "SPOKEN: I couldn't finish.\n"
+open(rf, "w").write(body)
+open(rf + ".json", "w").write(json.dumps({"num_turns": 17, "subtype": "success"}))
+open(rf + ".rc", "w").write("0")
+"""
+SIM_GH = r"""#!/usr/bin/env python3
+import json, os, sys
+H = os.environ["HOME"]; a = sys.argv[1:]
+def pr_of(url):
+    return json.load(open(f"{H}/sim/pr-" + url.split("github.com/")[1].replace("/", "_") + ".json"))
+KEY = "sk" + "_live_" + "SIMULATEDKEY1234567890"
+DIFFS = {"bug": ("app.ts", ["const total = price * qty"]), "clean": ("app.ts", ["const total = Math.max(qty, 1) * price"]),
+         "secret": ("lib/pay.ts", ["const stripe = new Stripe('" + KEY + "')"]),
+         "migration": ("supabase/migrations/0042_pricing_copy.sql", ["alter table plans add column cta text;"])}
+def diff(kind):
+    f, lines = DIFFS[kind]
+    return f"diff --git a/{f} b/{f}\n--- a/{f}\n+++ b/{f}\n@@ -1,1 +1,{len(lines)} @@\n" + "".join(f"+{l}\n" for l in lines)
+if a[:2] == ["pr", "view"]:
+    p = pr_of(a[2]); f = DIFFS[p["diff"]][0]
+    print(json.dumps({"number": p["number"], "url": a[2], "title": p["title"], "body": "Hub: sim", "state": p["state"],
+                      "headRefName": p["branch"], "headRefOid": f"sha-{p['diff']}", "baseRefName": "dev",
+                      "mergeCommit": {"oid": "merge-sha"} if p["state"] == "MERGED" else None,
+                      "mergedAt": "2026-12-02T12:00:00Z" if p["state"] == "MERGED" else None,
+                      "files": [{"path": f, "additions": 1, "deletions": 0}]}))
+elif a[:2] == ["pr", "diff"]:
+    print(diff(pr_of(a[2])["diff"]), end="")
+elif a[:2] == ["pr", "list"]:
+    print("[]")
+elif a[:1] == ["api"]:
+    print(json.dumps({"status": "behind"}) if "/compare/" in a[1] else "[]")
+"""
+SIM_REVIEWER = r"""#!/usr/bin/env python3
+import json, sys
+prompt = sys.stdin.read()
+if "price * qty" in prompt:
+    v = {"verdict": "block", "summary": "Computes the total.", "notes": [],
+         "blockers": [{"file": "app.ts", "line": 1, "quote": "const total = price * qty", "trigger": "quantity 0",
+                       "breaks": "a zero-euro order goes through"},
+                      {"file": "elsewhere.ts", "line": 9, "quote": "not in the diff", "trigger": "x", "breaks": "made up"}]}
+else:
+    v = {"verdict": "pass", "blockers": [], "notes": ["small and to the point"], "summary": "Does what the card asks."}
+print(json.dumps({"result": "```json\n" + json.dumps(v) + "\n```", "num_turns": 4, "subtype": "success"}))
+"""
+
+
+def simulate(as_json=False, keep=False):
+    """Run the real dispatcher against a fake world: a Hub file, fake gh / agent / reviewer, a local preview server.
+    A person is played between ticks (answers a question, merges PRs). Nothing real is read or written."""
+    import http.server
+    root = Path(tempfile.mkdtemp(prefix="jarvis-loop-sim-"))
+    home, simd = root / "home", root / "home/sim"
+    sbin, fakebin = home / ".local/bin", root / "fakebin"
+    for d in (simd, sbin, fakebin, home / ".config/jarvis"):
+        d.mkdir(parents=True, exist_ok=True)
+    for name, body in (("jarvis-agent", SIM_AGENT), ("jarvis-claude", SIM_REVIEWER)):
+        (sbin / name).write_text(body)
+    (fakebin / "gh").write_text(SIM_GH)
+    for f in (sbin / "jarvis-agent", sbin / "jarvis-claude", fakebin / "gh"):
+        f.chmod(0o755)
+    human_bin = next((str(p) for p in (os.environ.get("JARVIS_HUMAN_BIN"), BIN / "jarvis-human",
+                                       Path(__file__).resolve().parents[4] / "core/home/.local/bin/jarvis-human"
+                                       if len(Path(__file__).resolve().parents) > 4 else None) if p and Path(p).exists()), "")
+
+    class Ok(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'{"plans": {"month": 1999}}' if self.path.endswith("status.json") else b"<html>ok</html>"
+            self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ok)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    fut = (TODAY + dt.timedelta(days=5)).isoformat()
+    preview = {"url_template": f"http://127.0.0.1:{port}/{{branch}}", "required": True,
+               "paths": [{"path": "/", "expect": 200}, {"path": "/status.json", "json": "plans"}]}
+    cfg = {"enabled": True, "lane": "sim", "me": "Kim", "hours": [0, 24], "weekends": True, "max_attempts": 2,
+           "budget": {"builds_per_day": 20, "reviews_per_day": 20, "max_parallel_builds": 3},
+           "products": {k: {"agent": k, "repo": f"sim/{k}", "base": "dev", "reviewer": "Kim", "owner": "Robin",
+                            "preview": preview} for k in ("shop", "blog", "api")}}
+    (home / ".config/jarvis/loop.json").write_text(json.dumps(cfg, indent=1))
+    cards = [
+        ("T26-101", "shop", "Fix the cart total for quantity zero", "M", {}, [
+            {"out": "pr", "pr": 7, "diff": "bug"}, {"out": "pr", "pr": 7, "diff": "clean"}]),
+        ("T26-102", "blog", "Rewrite the pricing call to action", "S", {}, [
+            {"out": "ask", "ask": "Which call to action: «Ver plano» or «Comprar ahora»? I recommend «Ver plano»."},
+            {"out": "pr", "pr": 8, "diff": "migration"}]),
+        ("T26-103", "api", "Add the export endpoint", "S", {}, [
+            {"out": "pr", "pr": 9, "diff": "secret"}, {"out": "pr", "pr": 9, "diff": "clean"}]),
+        ("T26-104", "shop", "Rebuild the whole checkout", "L", {}, []),
+        ("T26-105", "shop", "Compare the title test", "S", {"not_before": fut}, []),
+    ]
+    hub = {"tasks": [], "comments": []}
+    plan = {}
+    for code, prod, title, size, extra, builds in cards:
+        hub["tasks"].append({"id": code.lower(), "code": code, "title": title, "product": prod, "stage": "Approved",
+                             "status": "sprint", "priority": "medium", "size": size, "blocked": False,
+                             "loop_attempts": 0, "description": f"{title}. (simulated card)", **extra})
+        plan[code] = {"repo": f"sim/{prod}", "title": title, "builds": builds,
+                      "branch": f"loop/{code.lower()}-{branch_slug(title)[:40].strip('-')}"}
+    (simd / "plan.json").write_text(json.dumps(plan))
+    hubf = simd / "hub.json"
+    hubf.write_text(json.dumps(hub, indent=1))
+    env = dict(os.environ, HOME=str(home), PATH=f"{fakebin}:{os.environ.get('PATH', '')}", JARVIS_LOOP_HUB_FAKE=str(hubf),
+               JARVIS_WEEKEND="1", JARVIS_HUMAN_BIN=human_bin, SIM_ME="Kim")
+    for k in ("JARVIS_LOOP_CONFIG", "JARVIS_LOOP_STATE"):
+        env.pop(k, None)
+    me = str(Path(__file__).resolve())
+    timeline = []
+
+    def board():
+        return {t["code"]: t for t in json.loads(hubf.read_text())["tasks"]}
+
+    def person(text):
+        timeline.append({"tick": tick_n, "who": "person", "text": text})
+
+    tick_n = 0
+    for tick_n in range(1, 16):
+        subprocess.run([sys.executable, me, "tick"], env=env, capture_output=True, text=True, timeout=300)
+        for _ in range(200):   # the fake builds take a moment: wait for every run the lane started to finish
+            try:
+                runs = json.loads((home / ".local/state/jarvis/loop/state.json").read_text()).get("runs", {})
+            except (OSError, ValueError):
+                runs = {}
+            if all(Path(r["result"] + ".rc").exists() for r in runs.values()):
+                break
+            time.sleep(0.05)
+        b = board()
+        db = json.loads(hubf.read_text())
+        changed = False
+        for t in db["tasks"]:   # the person, between ticks
+            q = t.get("qa") or {}
+            if t.get("blocked") and q.get("human") and (t.get("size") or "") != "L":
+                t["blocked"] = False
+                t["qa"] = dict(q, answers=[{"by": "Kim", "text": "«Ver plano»", "at": NOW()}])
+                person(f"Kim answers on {t['code']} in For you: «Ver plano»")
+                changed = True
+            if t.get("stage") == "PR review" and t.get("pr_url"):
+                pf = simd / ("pr-" + t["pr_url"].split("github.com/")[1].replace("/", "_") + ".json")
+                pr = json.loads(pf.read_text())
+                if pr.get("state") == "OPEN":
+                    pf.write_text(json.dumps(dict(pr, state="MERGED")))
+                    person(f"Kim merges {t['pr_url'].split('github.com/')[-1]} into dev ({t['code']})")
+        if changed:
+            hubf.write_text(json.dumps(db, indent=1))
+        if all(t.get("stage") in ("Done", "Measuring") or t.get("size") == "L" or t.get("not_before")
+               for t in board().values()):
+            break
+    srv.shutdown()
+    evs = []
+    ef = home / ".local/state/jarvis/loop/events.jsonl"
+    if ef.exists():
+        evs = [json.loads(l) for l in ef.read_text().splitlines() if l.strip()]
+    final = board()
+    agent_log = [json.loads(l) for l in (simd / "agent.log").read_text().splitlines()] if (simd / "agent.log").exists() else []
+    comments = json.loads(hubf.read_text()).get("comments", [])
+    result = {"ticks": tick_n, "events": evs, "people": timeline, "agent_runs": agent_log,
+              "cards": {c: {k: t.get(k) for k in ("title", "stage", "status", "blocked", "loop_attempts", "pr_url",
+                                                  "assigned_to", "claimed_by", "preview_url")} | {
+                            "flags": (t.get("qa") or {}).get("flags") or [], "human": (t.get("qa") or {}).get("human") or [],
+                            "review": ((t.get("qa") or {}).get("review") or {}).get("verdict")}
+                        for c, t in final.items()},
+              "comments": comments, "dir": str(root) if keep else ""}
+    if not keep:
+        shutil.rmtree(root, ignore_errors=True)
+    if as_json:
+        print(json.dumps(result, indent=1, ensure_ascii=False)); return 0
+    print(f"Simulated {tick_n} ticks of lane loop:sim (3 products, 5 cards; fake Hub, gh, agent and reviewer).\n")
+    for e in evs:
+        extra = " ".join(f"{k}={v}" for k, v in e.items() if k not in ("ts", "lane", "event", "card"))
+        print(f"  {e.get('card', ''):<8} {e['event']:<17} {extra}"[:150])
+    print("\n  The person, between ticks:")
+    for p in timeline:
+        print(f"  tick {p['tick']:>2}  👤 {p['text']}")
+    print("\n  Where the cards ended:")
+    for c, t in result["cards"].items():
+        note = " · ".join(filter(None, ["blocked" if t["blocked"] else "", f"{t['loop_attempts']} send-back(s)" if t["loop_attempts"] else "",
+                                         "; ".join(t["flags"])]))
+        print(f"  {c}  {t['stage']:<10} {t['title'][:44]:<44} {note}")
+    ok = (result["cards"]["T26-101"]["stage"] == "Done" and result["cards"]["T26-102"]["stage"] == "Done"
+          and result["cards"]["T26-103"]["stage"] == "Done" and result["cards"]["T26-104"]["blocked"]
+          and result["cards"]["T26-105"]["stage"] == "Approved")
+    print("\n" + ("✓ every scenario ended where it should" if ok else "✗ a scenario ended somewhere unexpected (--json shows all)"))
+    return 0 if ok else 1
 
 
 def launchd_plist(cfg):
@@ -748,6 +1434,21 @@ def main():
     cmd = ARGS[0] if ARGS else "tick"
     if cmd in ("-h", "--help", "help"):
         print(__doc__); return 0
+    if cmd == "simulate":
+        return simulate("--json" in ARGS, "--keep" in ARGS)
+    if cmd == "log":
+        n = next((int(a) for a in ARGS[1:] if a.isdigit()), 40)
+        card = next((a for a in ARGS[1:] if re.match(r"^T\d+-\d+$", a)), "")
+        show_log(n, card, "--json" in ARGS); return 0
+    if cmd in ("pause", "resume"):
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        pf = STATE_DIR / "paused"
+        if cmd == "pause":
+            pf.write_text(" ".join(ARGS[1:]))
+        else:
+            pf.unlink(missing_ok=True)
+        event(cmd + "d", why=" ".join(ARGS[1:]))
+        print("lane paused: running builds finish, nothing new starts" if cmd == "pause" else "lane resumed"); return 0
     if not CFG_PATH.exists():
         print(f"jarvis-loop: no {CFG_PATH}; nothing to do"); return 0
     cfg = json.loads(CFG_PATH.read_text())
@@ -765,9 +1466,11 @@ def main():
         subprocess.run(["launchctl", "bootout", f"gui/{uid}", str(dest)], capture_output=True)
         subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(dest)], check=False)
         print(f"installed {dest}"); return 0
+    if cmd == "doctor":
+        return doctor(cfg)
     loop = Loop(cfg)
     if cmd == "status":
-        loop.status(); return 0
+        loop.status("--json" in ARGS, "--cached" in ARGS); return 0
     if cmd == "review":
         code = ARGS[1] if len(ARGS) > 1 else ""
         for key, prod in (cfg.get("products") or {}).items():

@@ -155,6 +155,57 @@ cp '$R/hub.json' '$R/before.json'; HOME='$RH' PATH='$R/fakebin:$PATH' JARVIS_LOO
 check "loop: launchd plist for the Mac mini parses (keeps builds alive)" "HOME='$RH' python3 '$RB/jarvis-loop' launchd | python3 -c 'import plistlib,sys; p=plistlib.loads(sys.stdin.buffer.read()); sys.exit(not (p[\"StartInterval\"]==600 and p[\"AbandonProcessGroup\"] and p[\"Label\"]==\"com.jarvis.loop.kim\"))'"
 check "loop: nothing configured → does nothing" "HOME='$LH' python3 '$RB/jarvis-loop' 2>&1 | grep -q 'nothing to do'"
 
+# --- jarvis-loop: logs, status, pause, budgets, timeouts, guard, and the whole loop simulated
+check "loop log: one line per step, filterable by card" "HOME='$RH' python3 '$RB/jarvis-loop' log 100 T26-1 | grep -q 'build_started' && HOME='$RH' python3 '$RB/jarvis-loop' log --json | python3 -c 'import json,sys; e=json.load(sys.stdin); sys.exit(not {\"claimed\",\"build_started\",\"build_finished\",\"review_done\",\"sent_back\",\"stage\"} <= {x[\"event\"] for x in e})'"
+check "loop status --json: lane, budgets, cards by stage (for Jarvis Chat)" "HOME='$RH' PATH='$R/fakebin:$PATH' JARVIS_LOOP_HUB_FAKE='$R/hub.json' python3 '$RB/jarvis-loop' status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(not (d[\"lane\"]==\"loop:kim\" and d[\"budget\"][\"builds\"][0]>=2 and \"stages\" in d[\"products\"][\"shop\"]))' && [ -s '$RH/.local/state/jarvis/loop/status.json' ]"
+python3 - "$R/hub.json" <<'PY'
+import json,sys; d=json.load(open(sys.argv[1])); t=d['tasks'][0]; t.update(stage='Approved', status='sprint', claimed_by=None, blocked=False); json.dump(d,open(sys.argv[1],'w'))
+PY
+HOME=$RH python3 "$RB/jarvis-loop" pause "testing" >/dev/null
+lt
+check "loop pause: nothing new starts, and status says why" "[ \"\$(card T26-1 stage)\" = Approved ] && HOME='$RH' PATH='$R/fakebin:$PATH' JARVIS_LOOP_HUB_FAKE='$R/hub.json' python3 '$RB/jarvis-loop' status | grep -q 'paused: testing'"
+HOME=$RH python3 "$RB/jarvis-loop" resume >/dev/null
+python3 - "$RH/.config/jarvis/loop.json" <<'PY'
+import json,sys; c=json.load(open(sys.argv[1])); c['budget']={'builds_per_day': 0}; json.dump(c,open(sys.argv[1],'w'))
+PY
+lt
+check "loop budget: no builds once the day's budget is used" "[ \"\$(card T26-1 stage)\" = Approved ] && grep -q 'build budget for today used up' '$R/ticks.log'"
+python3 - "$RH/.config/jarvis/loop.json" <<'PY'
+import json,sys; c=json.load(open(sys.argv[1])); c.pop('budget'); c['build_timeout_min']=1; json.dump(c,open(sys.argv[1],'w'))
+PY
+# a build that hangs: the lane stops it after build_timeout_min and counts it as an attempt
+setsid sleep 300 & SLP=$!
+python3 - "$R/hub.json" "$RH/.local/state/jarvis/loop/state.json" "$SLP" <<'PY'
+import json,sys,time; d=json.load(open(sys.argv[1])); t=d['tasks'][0]; t.update(stage='Building', status='in_progress', claimed_by='loop:kim', loop_attempts=0); json.dump(d,open(sys.argv[1],'w'))
+st=json.load(open(sys.argv[2])); st['runs']['T26-1']={'pid': int(sys.argv[3]), 'result': '/nonexistent/x.md', 'started': 'then', 'started_ts': time.time()-600, 'branch': 'loop/x'}; json.dump(st,open(sys.argv[2],'w'))
+PY
+lt; sleep 0.3
+check "loop timeout: a hung build is stopped and sent back as an attempt" "! kill -0 $SLP 2>/dev/null && [ \"\$(card T26-1 loop_attempts)\" = 1 ] && grep -q 'ran over 1 minutes' '$R/hub.json'"
+kill $SLP 2>/dev/null
+check "loop guard: a key in the diff is a blocker with file and line, and the key is never repeated" "python3 - '$RB/jarvis-loop' <<'PY'
+import sys, importlib.machinery, importlib.util
+l = importlib.machinery.SourceFileLoader('jl', sys.argv[1]); m = importlib.util.module_from_spec(importlib.util.spec_from_loader('jl', l)); l.exec_module(m)
+key = 'sk' + '_live_' + 'A1b2C3d4E5f6G7h8'
+diff = 'diff --git a/x b/x\n--- a/x\n+++ b/lib/pay.ts\n@@ -1,1 +1,2 @@\n ctx\n+const k = \"' + key + '\"\n+++ b/supabase/migrations/0042_x.sql\n@@ -0,0 +1 @@\n+alter table t add c int;\n'
+b, flags, mig = m.guard({}, {}, diff)
+assert len(b) == 1 and b[0]['file'] == 'lib/pay.ts' and b[0]['line'] == 2, b
+assert key not in repr(b) and key not in repr(flags), 'leaked'
+assert mig == ['supabase/migrations/0042_x.sql'] and any('protected' in f for f in flags), (mig, flags)
+PY"
+check "loop simulate: the whole loop on a fake world ends where it should" "(cd / && HOME='$RH' python3 '$RB/jarvis-loop' simulate --json) > '$R/sim.json' && python3 - '$R/sim.json' <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); c = d['cards']
+assert c['T26-101']['stage'] == 'Done' and c['T26-101']['loop_attempts'] == 1, c['T26-101']   # reviewer block, rebuilt
+assert c['T26-102']['stage'] == 'Done' and c['T26-102']['loop_attempts'] == 0, c['T26-102']   # waited on a person: no attempt
+assert [h['kind'] for h in c['T26-102']['human']] == ['db'], c['T26-102']                       # its migration is a DB step
+assert c['T26-103']['stage'] == 'Done' and any(e['event'] == 'review_done' and e.get('model') == 'guard' for e in d['events'] if e.get('card') == 'T26-103')
+assert c['T26-104']['blocked'] and c['T26-104']['stage'] == 'Approved'                          # L: split first
+assert c['T26-105']['stage'] == 'Approved' and not c['T26-105']['claimed_by']                    # not before its date
+assert all(r['turns'] == '80' and r['nodb'] == '1' and r['hook'] for r in d['agent_runs'])
+assert any(r['got_answer'] for r in d['agent_runs'] if r['card'] == 'T26-102')
+assert 'SIMULATEDKEY' not in json.dumps(d)
+PY"
+
 # --- jarvis-loop-check: the Stop hook
 G=$R/repo; mkdir -p "$G"; git -C "$G" init -q -b dev; git -C "$G" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
 git -C "$G" update-ref refs/remotes/origin/dev HEAD
