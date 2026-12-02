@@ -113,14 +113,78 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
   check('...the fade covers only the next row: no whole row\'s buttons under it, and the next row starts where it starts',
     cut.whole >= 1 && cut.overlap <= 1 && cut.next !== null && Math.abs(cut.next) <= 1 && cut.fade === 36, JSON.stringify(cut));
   check('..."N more" counts the rows from the faded one on', cut.chip === cut.hidden + ' more', JSON.stringify(cut));
+  // the chip never sits on the peeking row's text: that row's age moves to the left of the chip and its title fades out
+  // before the age (a mask), and doing so changes no row's size or place
+  const peekAt = () => page.evaluate(() => {
+    const chip = document.getElementById('morechip'), c = chip.hidden ? null : chip.getBoundingClientRect();
+    const peek = Array.from(document.querySelectorAll('.item.peek')).map(r => {
+      const t = r.querySelector('.top').getBoundingClientRect(), title = r.querySelector('.title'), age = r.querySelector('.age');
+      const tr = title.getBoundingClientRect(), ar = age ? age.getBoundingClientRect() : null;
+      const cs = getComputedStyle(title), mask = cs.webkitMaskImage || cs.maskImage || '';
+      const shown = tr.right - parseFloat(getComputedStyle(r).getPropertyValue('--peek'));   // where the title's ink ends
+      return { level: !!c && t.top < c.bottom && t.bottom > c.top, masked: /gradient/.test(mask), toLeft: /to left/.test(mask), topH: t.height,
+        id: r.dataset.id, line: { top: t.top, right: tr.right }, shown, title: title.textContent,
+        age: ar ? { left: ar.left, right: ar.right, text: age.textContent } : null };
+    });
+    const boxes = () => Array.from(document.querySelectorAll('.item, .item .title, .item .meta')).map(e => { const b = e.getBoundingClientRect(); return [b.top, b.height, b.width].join(','); }).join(';');
+    const was = boxes(), marked = Array.from(document.querySelectorAll('.item.peek'));
+    marked.forEach(r => r.classList.remove('peek')); const bare = boxes(); marked.forEach(r => r.classList.add('peek'));
+    const level = !c ? 0 : Array.from(document.querySelectorAll('.item .top')).filter(t => { const b = t.getBoundingClientRect(); return b.top < c.bottom && b.bottom > c.top; }).length;
+    return { chip: c ? { left: c.left, right: c.right, top: c.top, bottom: c.bottom } : null, peek, level, still: was === bare };
+  });
+  const clear = p => p.chip && p.peek.length >= 1 && p.peek.length === p.level && p.peek.every(x => x.level && x.masked && x.toLeft && x.shown <= p.chip.left - 8 + .5
+    && (!x.age || (x.age.right <= p.chip.left - 7.5 && x.shown <= x.age.left - 7.5))) && p.still;
+  let pk = await peekAt();
+  check('...and the chip leaves the peeking row\'s title and age readable: the age moves left of the chip, the title fades out before the age',
+    clear(pk), JSON.stringify(pk));
+  // a long title on the row that peeks (the same row, in the same section: rows above it keep their height, so it still
+  // starts at the fade), wrapping onto a second line, as on a short screen
+  const LONG = 'Billing agent on the spring pricing page and the November invoices needs you', peeker = pk.peek.length ? pk.peek[0].id : '';
+  const LONGT = ITEMS.concat(ITEMS.map(i => Object.assign({}, i, { id: i.id + 'b' }))).map(i => i.id === peeker ? Object.assign({}, i, { title: LONG }) : i);
+  await page.evaluate(d => update(d), { count: 8, items: LONGT, dark: true, maxh: 380 });
+  pk = await peekAt();
+  check('...a long title too, light or dark, and no row moved for it', clear(pk) && pk.peek.length === 1 && pk.peek[0].title === LONG && pk.peek[0].topH > 18,
+    JSON.stringify(pk));
+  // ...and what the mask hides is really gone: between the title's visible end and the moved age, the picture is the
+  // same as with no title at all, and differs from the title with its mask taken off
+  const p0 = pk.peek[0], gap = p0 && p0.age ? { x: Math.ceil(p0.shown + 1), y: Math.floor(p0.line.top), width: Math.floor(p0.age.left - 1 - Math.ceil(p0.shown + 1)), height: 16 } : null;
+  const shot = () => page.screenshot({ clip: gap });
+  const restyle = (prop, v) => page.evaluate(([id, prop, v]) => { document.querySelector(`.item[data-id="${id}"] .title`).style.setProperty(prop, v); }, [p0.id, prop, v]);
+  let hides = false;
+  if (gap && gap.width >= 4){
+    const asIs = await shot();
+    await restyle('visibility', 'hidden'); const none = await shot(); await restyle('visibility', '');
+    await restyle('-webkit-mask-image', 'none'); await restyle('mask-image', 'none'); const bare = await shot();
+    await restyle('-webkit-mask-image', ''); await restyle('mask-image', '');
+    hides = asIs.equals(none) && !asIs.equals(bare);
+  }
+  check('...its title fades out from the right: past its visible end no ink shows (it would without the mask)', hides, JSON.stringify(gap));
+  // while you scroll (no snap, as mid-gesture) the age glides aside with the list rather than jumping: a pixel of
+  // scroll never moves it more than a few pixels, and once the line is in the chip's band the room is whole
+  const glide = await page.evaluate(id => {
+    const list = document.getElementById('list'), r = id && document.querySelector(`.item[data-id="${id}"]`), keep = list.scrollTop;
+    if (!r || !r.querySelector('.age')) return { worst: -1 };
+    list.style.scrollSnapType = 'none';
+    const at = y => { list.scrollTop = y; list.dispatchEvent(new Event('scroll')); return r.querySelector('.age').getBoundingClientRect().left; };
+    let worst = 0, prev = at(Math.max(0, keep - 40));
+    for (let y = Math.max(0, keep - 40) + 1; y <= keep + 40; y++){ const x = at(y); worst = Math.max(worst, Math.abs(x - prev)); prev = x; }
+    at(keep); list.style.scrollSnapType = '';
+    return { worst: Math.round(worst * 10) / 10, rest: getComputedStyle(r).getPropertyValue('--peek'), keep };
+  }, p0 ? p0.id : '');
+  check('...and while you scroll, the age glides aside with the list, it never jumps', glide.worst > 0 && glide.worst <= 8, JSON.stringify(glide));
+  pk = await peekAt();
+  check('...and back at rest the room is whole again', clear(pk) && pk.peek[0].title === LONG, JSON.stringify(pk));
   await page.mouse.move(226, 200); await page.mouse.wheel(0, 170); await page.waitForTimeout(700);
   cut = await cutAt();
   const scrolled = await page.evaluate(() => document.getElementById('list').scrollTop);
   check('...and after scrolling, a row\'s bottom stops just above the fade (scroll snap), never under it',
     scrolled > 0 && cut.overlap <= 1 && (cut.next === null || Math.abs(cut.next) <= 1), JSON.stringify(cut) + ' scrollTop ' + scrolled);
+  pk = await peekAt();
+  check('...where the row that peeks now gets the same room beside the chip, and no other row keeps it',
+    !pk.chip ? pk.peek.length === 0 : clear(pk), JSON.stringify(pk));
   await page.evaluate(d => update(d), { count: 8, items: ITEMS.concat(ITEMS.map(i => Object.assign({}, i, { id: i.id + 'b' }))), dark: false, maxh: 2000 });
   check('...and with room for everything there is no fade and no chip', !(await page.locator('#wrap').getAttribute('class') || '').includes('cut')
-    && !(await page.locator('#morechip').isVisible()));
+    && !(await page.locator('#morechip').isVisible()) && (await page.locator('.item.peek').count()) === 0);
   // a failed job in one line: "Job failed · <reason>", no paragraph repeating it; its buttons stay
   const FAILED = [{ id: 'job:1131', kind: 'failed', title: 'Reconcile the November payouts', detail: 'That job hit a snag: the bank export was empty. The report has the details.',
     source: 'voice', age: '14m', actions: [{ key: 'read', label: 'Read Report', primary: true, hide: true }, { key: 'retry', label: 'Try Again' }, { key: 'dismiss', label: 'Dismiss' }] },
