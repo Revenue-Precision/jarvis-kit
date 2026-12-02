@@ -17,6 +17,8 @@ Item {
     readonly property int cardColumns: body.item && body.item.columns ? body.item.columns : 3
     readonly property bool inspectorOpen: tab.macInspector === "suggestions" || (tab.macInspector === "agent" && tab.current !== null)
     readonly property int inset: pageArea.width < 600 ? Mac.space.xl : Mac.space.xxl
+    // In a narrow window the inspector floats over the page instead of taking room from it.
+    readonly property bool inspectorFloats: width - 368 < 420
     readonly property bool askFocused: inspectorLoader.item && inspectorLoader.item.askFocused === true
     function focusAsk() { if (inspectorLoader.item && inspectorLoader.item.focusAsk) inspectorLoader.item.focusAsk() }
     function leaveAsk() { if (inspectorLoader.item && inspectorLoader.item.leaveAsk) inspectorLoader.item.leaveAsk() }
@@ -93,7 +95,7 @@ Item {
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        anchors.right: macAgents.inspectorOpen ? inspector.left : parent.right
+        anchors.right: macAgents.inspectorOpen && !macAgents.inspectorFloats ? inspector.left : parent.right
         TapHandler { onTapped: tab.forceActiveFocus() }
 
         Column {
@@ -104,6 +106,8 @@ Item {
             MacText { role: "pageTitle"; text: qsTr("Agents") }
             Row {
                 height: Mac.lineHeight.body
+                width: parent.width
+                clip: true
                 spacing: 6
                 readonly property int running: tab.agents.filter(function (a) { return a.state === "running" }).length
                 MacText {
@@ -222,6 +226,12 @@ Item {
     // ------------------------------------------------------------ the inspector
     // 368 pt on the right (Asana's task pane): one agent, or the suggestions.
     // The toolbar's inspector button and Esc close it; it has no × of its own.
+    MacShadow {
+        visible: macAgents.inspectorOpen && macAgents.inspectorFloats
+        anchors.fill: inspector
+        radius: 0
+        shadow: Mac.shadow.popover
+    }
     Rectangle {
         id: inspector
         visible: macAgents.inspectorOpen

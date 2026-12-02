@@ -162,7 +162,7 @@ Item {
             y: 57
             spacing: 6
             IconGlyph { anchors.verticalCenter: parent.verticalCenter; name: "alert"; size: 14; color: theme.dangerText }
-            MacText { color: theme.dangerText; text: qsTr("The last run failed.") }
+            MacText { width: card.width - 64; color: theme.dangerText; text: qsTr("The last run failed."); elide: Text.ElideRight }
         }
         MacText {
             visible: !(card.failedPlain && !card.busy && !(card.last && card.last.who === "agent"))

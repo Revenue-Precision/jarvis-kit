@@ -126,7 +126,7 @@ Item {
                 height: 200
                 MacEmptyState {
                     anchors.centerIn: parent
-                    icon: "play"
+                    icon: "list"
                     title: kit.workLoading ? qsTr("Loading…") : qsTr("Nothing to start")
                     text: kit.workLoading ? "" : qsTr("Backlog an agent can start on shows up here.")
                 }
