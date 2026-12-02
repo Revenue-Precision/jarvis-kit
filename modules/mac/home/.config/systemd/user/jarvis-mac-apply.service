@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis Mac doctor: install the day's fixes from the kit's mac branch on this Mac (opt-in)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-mac-doctor apply
+TimeoutStartSec=30min

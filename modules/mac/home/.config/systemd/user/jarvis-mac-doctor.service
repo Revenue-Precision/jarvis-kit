@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis Mac doctor: debug and improve Jarvis for Mac, push the fixes to the kit's mac branch (opt-in)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-mac-doctor run
+TimeoutStartSec=60min

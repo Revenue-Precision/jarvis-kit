@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+# jarvis-mac-doctor — the agent that keeps debugging and improving Jarvis for Mac, and keeps the kit's `mac` branch current.
+# Opt-in: nothing switches it on by itself. Turn it on with:
+#   systemctl --user enable jarvis-mac-doctor.timer jarvis-mac-apply.timer
+#
+#   jarvis-mac-doctor [run]     find what's broken or behind on this Mac, fix it in the kit clone, check it
+#                               (tests/scrub.sh + tests/run.sh), commit and push to origin/$JARVIS_MAC_BRANCH.
+#                               The fixes are NOT installed on this Mac yet: that's `apply`, at the end of the day.
+#   jarvis-mac-doctor apply     install what was pushed to $JARVIS_MAC_BRANCH (jarvis-kit update), reload Hammerspoon,
+#                               and hand files listed in take.list back to the kit (jarvis-kit take).
+#   jarvis-mac-doctor status    the last run, the last apply, what's waiting to be applied
+#
+# How the clone is used: it lives on the local branch $JARVIS_MAC_BRANCH, which marks what is INSTALLED on this Mac.
+# A run works on a throwaway branch from origin/$JARVIS_MAC_BRANCH and pushes it there, then puts the clone back; so the
+# local branch falls behind its upstream until `apply` fast-forwards and installs it.
+# One long-lived Claude session (resumed every run), notes in ~/.local/share/jarvis/agents/mac-doctor/.
+# Settings (kit.env): JARVIS_MAC_BRANCH (default mac), JARVIS_MAC_DOCTOR_MODEL (default claude-opus-5-5).
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
+KIT_REPO=""; [ -f "$HOME/.local/share/jarvis-kit/source" ] && . "$HOME/.local/share/jarvis-kit/source"
+REPO=${KIT_REPO:-$HOME/Work/jarvis-kit}
+BRANCH=${JARVIS_MAC_BRANCH:-mac}; MODEL=${JARVIS_MAC_DOCTOR_MODEL:-claude-opus-5-5}
+ME=${JARVIS_USER_NAME:-the user}; VN=${JARVIS_VOICE_NAME:-Jarvis}
+ID=mac-doctor; AG=$HOME/.local/share/jarvis/agents/$ID; mkdir -p "$AG/runs" "$AG/scratch"
+STAMP=$(date +%F-%H%M); LOG=$AG/runs/$STAMP.log
+notify() { "$HOME/.local/bin/jarvis-notify" --source "$ID" "$@" 2>/dev/null || true; }
+[ -d "$REPO/.git" ] || { echo "no jarvis-kit clone at $REPO" >&2; exit 1; }
+
+# --- shared checkout (never worktrees or extra clones: they fill the disk). Same helpers as jarvis-report-fixer. ---
+co_git() { local r=$1; shift; git -C "$r" -c user.name=Jarvis -c user.email=jarvis@localhost "$@"; }
+co_gitdir() { git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$1/.git"; }
+co_lock() { exec 8>"$(co_gitdir "$1")/jarvis-checkout.lock" || return 1; if [ "${2:-0}" -gt 0 ]; then flock -w "$2" 8; else flock -n 8; fi; }
+co_save() {
+  CO_REPO=$1; CO_TAG=$2; CO_STASH=""; CO_LEFT=""
+  CO_PREV=$(git -C "$1" branch --show-current); [ -n "$CO_PREV" ] || CO_PREV=$(git -C "$1" rev-parse HEAD) || return 1
+  if [ -n "$(git -C "$1" status --porcelain)" ]; then co_git "$1" stash push -q -u -m "$2" || return 1; CO_STASH=$2; fi
+  trap 'co_restore; exit 143' TERM INT HUP
+}
+co_stash_ref() { git -C "$2" stash list --format='%gd%x09%gs' | awk -F'\t' -v t="$1" '{s=$2; sub(/^[^:]*: /, "", s); if (s == t) {print $1; exit}}'; }
+co_restore() {
+  [ -n "${CO_REPO:-}" ] || return 0
+  local r=$CO_REPO ref; CO_REPO=""
+  if [ -n "$(git -C "$r" status --porcelain)" ]; then co_git "$r" stash push -q -u -m "$CO_TAG-leftover" && CO_LEFT="$CO_TAG-leftover"; fi
+  git -C "$r" switch -q "$CO_PREV" 2>/dev/null || git -C "$r" switch -q --detach "$CO_PREV" ||
+    { echo "co_restore: couldn't switch $r back to $CO_PREV" >&2; return 1; }
+  if [ -n "$CO_STASH" ]; then
+    ref=$(co_stash_ref "$CO_STASH" "$r")
+    [ -n "$ref" ] && git -C "$r" stash pop -q "$ref" || { echo "co_restore: stash \"$CO_STASH\" is still in git stash list" >&2; return 1; }
+  fi
+}
+# --- end shared checkout ---
+
+# the clone sits on the local $BRANCH tracking origin/$BRANCH (that's what jarvis-kit update follows)
+ensure_branch() {
+  git -C "$REPO" rev-parse -q --verify "refs/heads/$BRANCH" >/dev/null ||
+    git -C "$REPO" branch -q "$BRANCH" "origin/$BRANCH" || return 1
+  git -C "$REPO" branch -q --set-upstream-to="origin/$BRANCH" "$BRANCH" >/dev/null || return 1
+  [ "$(git -C "$REPO" branch --show-current)" = "$BRANCH" ] || git -C "$REPO" switch -q "$BRANCH"
+}
+
+# The test gate. tests/run.sh is written for Linux, so on a Mac many checks fail before anyone changes anything.
+# A change passes when scrub passes and it adds no FAIL line that the base commit didn't already have.
+test_fails() {   # test_fails REV → its FAIL lines (cached per commit)
+  local sha f; sha=$(git -C "$REPO" rev-parse "$1") || return 1; f=$AG/scratch/fails-$sha.txt
+  if [ ! -f "$f" ]; then
+    git -C "$REPO" switch -q --detach "$sha" 2>>"$LOG" || return 1
+    (cd "$REPO" && bash tests/run.sh 2>&1) | grep -E '^ *FAIL' | sed -E 's/^ *//; s#/(var|private|tmp)/[^ ]*##g' | cut -c1-60 | sort -u > "$f.tmp"
+    mv "$f.tmp" "$f"
+  fi
+  cat "$f"
+}
+gate() {   # gate BRANCH BASE
+  local cur; cur=$(git -C "$REPO" branch --show-current)
+  (cd "$REPO" && bash tests/scrub.sh) >>"$LOG" 2>&1 || { echo "scrub failed" > "$AG/runs/$STAMP.newfails"; return 1; }
+  test_fails "$2" > "$AG/runs/$STAMP.basefails"; test_fails "$1" > "$AG/runs/$STAMP.fails"
+  git -C "$REPO" switch -q "$cur" 2>>"$LOG"
+  comm -13 "$AG/runs/$STAMP.basefails" "$AG/runs/$STAMP.fails" > "$AG/runs/$STAMP.newfails"
+  [ ! -s "$AG/runs/$STAMP.newfails" ]
+}
+
+cmd_status() {
+  git -C "$REPO" fetch -q origin 2>/dev/null
+  echo "clone: $REPO on $(git -C "$REPO" branch --show-current)"
+  echo "waiting to be applied: $(git -C "$REPO" rev-list --count "$BRANCH..origin/$BRANCH" 2>/dev/null || echo ?) commit(s)"
+  git -C "$REPO" log --format='  %h %s' "$BRANCH..origin/$BRANCH" 2>/dev/null | head -20
+  echo "last run: $(readlink "$AG/runs/latest.md" 2>/dev/null || echo none)"
+  echo "last apply: $(cat "$AG/last-apply" 2>/dev/null || echo never)"
+}
+
+cmd_apply() {
+  co_lock "$REPO" 3600 || { notify --title "Mac doctor" --level error "The kit clone stayed busy for an hour; today's Mac fixes weren't applied."; exit 1; }
+  git -C "$REPO" fetch -q origin 2>>"$LOG"
+  if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no)" ]; then
+    notify --title "Mac doctor" --level warn "Couldn't apply today's Mac fixes: $REPO has uncommitted changes."; exit 1
+  fi
+  ensure_branch 2>>"$LOG" || { notify --title "Mac doctor" --level error "Couldn't put $REPO on $BRANCH; see $LOG"; exit 1; }
+  n=$(git -C "$REPO" rev-list --count "$BRANCH..origin/$BRANCH")
+  "$HOME/.local/bin/jarvis-kit" update --quiet >>"$LOG" 2>&1 8>&-; rc=$?
+  # files the doctor has made the kit's version of (it ported the local edits into the kit): let the kit manage them again
+  took=0
+  if [ $rc -eq 0 ] && [ -s "$AG/take.list" ]; then
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      "$HOME/.local/bin/jarvis-kit" take "$name" >>"$LOG" 2>&1 8>&- && took=$((took + 1))
+    done < "$AG/take.list"
+    : > "$AG/take.list"
+  fi
+  [ $rc -eq 0 ] && "$HOME/.local/bin/jarvis-mac" reload >/dev/null 2>&1 8>&-
+  echo "$(date '+%F %H:%M') rc=$rc commits=$n took=$took" > "$AG/last-apply"
+  "$HOME/.local/bin/jarvis-log" "$ID-apply" "rc=$rc commits=$n took=$took" 2>/dev/null
+  if [ $rc -eq 0 ]; then
+    msg="Applied $n Mac fix commit(s) from $BRANCH to this Mac$([ $took -gt 0 ] && echo ", and handed $took file(s) back to the kit")."
+    [ "$n" = 0 ] && msg="No new Mac fixes to apply today."
+    notify --title "Mac fixes applied" --level ok --file "$HOME/.local/share/jarvis-kit/last-update.md" "$msg"
+  else
+    notify --title "Mac fixes" --level error --file "$LOG" "Today's Mac fixes didn't apply; nothing changed. The log has why."
+  fi
+  exit $rc
+}
+
+cmd_run() {
+  exec 9>"$AG/.lock"; flock -n 9 || { echo "already running"; exit 0; }
+  JOBID=$(date +%m%d-%H%M%S)-$ID; JD=$HOME/.local/share/jarvis/jobs/$JOBID; mkdir -p "$JD"
+  jq -n --arg id "$JOBID" --arg t "Mac doctor: debug and improve Jarvis for Mac, push to $BRANCH" --arg c "$REPO" --arg src "$ID" \
+    '{id:$id, task:$t, cwd:$c, source:$src, status:"running", started:(now|todate)}' > "$JD/job.json"
+  finish_job() { jq --arg s "$1" --arg sp "$2" '.status=$s | .spoken=$sp | .finished=(now|todate)' "$JD/job.json" > "$JD/job.tmp" && mv "$JD/job.tmp" "$JD/job.json"; }
+  trap '[ "$(jq -r .status "$JD/job.json" 2>/dev/null)" = running ] && finish_job failed "The Mac doctor stopped unexpectedly."' EXIT
+
+  git -C "$REPO" fetch -q origin 2>>"$LOG" || { finish_job failed "Couldn't reach GitHub."; exit 1; }
+  BR=jarvis/$ID-$STAMP
+  co_lock "$REPO" 3600 || { finish_job failed "The kit clone stayed busy for an hour."; exit 1; }
+  { co_save "$REPO" "jarvis-$ID-$STAMP" && git -C "$REPO" switch -q -c "$BR" "origin/$BRANCH"; } 2>>"$LOG" ||
+    { co_restore 2>>"$LOG"; finish_job failed "Couldn't switch the kit clone to a fresh branch."; exit 1; }
+
+  if [ -s "$AG/session-id" ]; then SESS=(--resume "$(cat "$AG/session-id")"); FIRST=0
+  else sid=$(uuidgen | tr 'A-Z' 'a-z'); echo "$sid" > "$AG/session-id"; SESS=(--session-id "$sid"); FIRST=1; fi
+  [ -f "$AG/notes.md" ] || printf '# Mac doctor notes\nDurable things learned about Jarvis for Mac: where things live, recurring failures, what was fixed and why, open issues to come back to. Keep it tidy.\n' > "$AG/notes.md"
+  touch "$AG/take.list"
+  KEPT=$(sed -n '/^## Kept your version/,/^## /{/^- /p}' "$HOME/.local/share/jarvis-kit/last-update.md" 2>/dev/null)
+  FAILED=$(launchctl list 2>/dev/null | awk '$3 ~ /jarvis/ && $2 != 0 && $2 != "-" {print "  " $3 " (last exit " $2 ")"}')
+
+  P=$AG/prompt.txt
+  {
+    [ $FIRST = 1 ] && cat <<EOF
+You are the Mac doctor: $ME's dedicated agent for Jarvis for Mac. Future runs resume this same session, so what you learn carries over.
+First read, in $REPO: README.md, docs/MAC.md, modules/mac/module.conf, modules/mac/PARITY.tsv, ~/.config/jarvis/kit-rules.md and ~/.config/jarvis/mac-rules.md.
+Jarvis for Mac = Hammerspoon (~/.hammerspoon/jarvis, kit: modules/mac/home/.hammerspoon/jarvis), Linux stand-ins in ~/.local/share/jarvis/mac/shims
+(systemctl over launchd, flock, ...), launchd agents made from the kit's unit files (~/Library/LaunchAgents/com.jarvis.*), jarvis-mac, and the shared scripts.
+
+EOF
+    cat <<EOF
+New run, $(date '+%A %-d %B %Y %H:%M'). Your job: find what is broken, flaky or behind in Jarvis for Mac on this Mac, and fix it in the kit.
+Jarvis has put $REPO on a fresh branch $BR made from origin/$BRANCH. Work only there.
+
+1. Read your notes: $AG/notes.md (and $AG/scratch/).
+2. Bring in what the team did: git merge --no-edit origin/main. On a conflict keep both sides' intent and finish the merge; if you can't, git merge --abort and say so.
+3. Look for problems (read-only on the live machine):
+   - Jarvis launchd jobs whose last run failed:
+${FAILED:-  (none right now)}
+     and their logs: ~/.local/state/jarvis/logs/<name>.log
+   - jarvis-kit doctor --summary; Hammerspoon's console (~/.hammerspoon, jarvis-mac read Hammerspoon); ~/.local/state/jarvis/{audit.jsonl,events.tsv}
+   - jarvis-mac --help verbs that error; shims that don't cover what the shared scripts call (grep the scripts for Linux-only commands)
+   - rows in modules/mac/PARITY.tsv where the Mac still lags Linux
+   - installed files that were edited on this Mac and so no longer get kit updates:
+${KEPT:-  (none listed)}
+     For each, port the useful local change into the kit's copy (keep it general: no names, emails, keys, hostnames, machine paths;
+     personal settings go behind kit.env). When the kit's copy then does everything the local one does, add the file's name
+     (e.g. jarvis-do) as one line to $AG/take.list, so the end-of-day apply hands it back to the kit.
+4. Pick the most valuable problems (one to three per run) and fix them properly, in any module, with small focused commits
+   (a plain one-line message saying what it does for the person). Add a line to CHANGELOG.md for anything a person would notice.
+   Mac-only behaviour stays Mac-only; anything that would change other people's machines by default goes behind a kit.env setting.
+5. Before committing run: bash tests/scrub.sh (must pass) and bash tests/run.sh. run.sh is written for Linux, so many checks fail on a Mac
+   already; your change must not add any new FAIL line (Jarvis compares against origin/$BRANCH and won't push if it does).
+   Fixing those Linux-only failures so the suite also passes on a Mac is a good improvement in itself.
+   Commit your work. Never leave it uncommitted.
+6. Don't push, don't switch branches, don't stash, don't create worktrees or clones: Jarvis tests and pushes $BR to origin/$BRANCH after you.
+   Don't install onto the live Mac (no install.sh, no copying into ~/.local/bin or ~/.hammerspoon): that happens at the end of the day.
+   You may run things to reproduce a bug. Never put anything from ~/.config/jarvis/kit.env or secrets into the repo.
+7. ALWAYS update $AG/notes.md with what you learned, what you fixed, and open issues for next time.
+8. Finish with exactly this shape:
+SPOKEN: <one plain sentence for $VN to say: what you fixed>
+---
+<markdown: each problem found, its cause, what you changed (commit hashes), what's left for next run>
+EOF
+  } > "$P"
+
+  cd "$REPO" && OUT=$("$HOME/.local/bin/jarvis-claude" "$ID" -p "$(cat "$P")" "${SESS[@]}" --model "$MODEL" \
+      --permission-mode bypassPermissions --add-dir "$AG" < /dev/null 8>&- 9>&- 2>>"$LOG")
+  rc=$?
+  printf '%s\n' "$OUT" > "$AG/runs/$STAMP.raw.md"
+  spoken=$(grep -m1 '^SPOKEN:' <<<"$OUT" | sed 's/^SPOKEN: *//')
+  report=$(sed '1,/^---$/d' <<<"$OUT"); [ -n "$report" ] || report=$OUT
+
+  # commit anything left over, then the gate: tests must pass before anything reaches GitHub
+  if [ -n "$(git -C "$REPO" status --porcelain)" ]; then
+    git -C "$REPO" add -A && co_git "$REPO" commit -q -m "Mac doctor: work left uncommitted at the end of run $STAMP" 2>>"$LOG"
+  fi
+  commits=$(git -C "$REPO" rev-list --count "origin/$BRANCH..$BR" 2>/dev/null || echo 0)
+  if [ "$commits" -eq 0 ]; then
+    pushnote="No changes this run."
+  elif ! gate "$BR" "origin/$BRANCH"; then
+    pushnote="Tests failed (new failures in $AG/runs/$STAMP.newfails), so nothing was pushed. Branch \`$BR\` ($commits commit(s)) is kept in $REPO; the log is $LOG."
+    spoken="The Mac doctor made $commits change(s) but the tests failed, so nothing was pushed."; rc=1
+  else
+    pushed=0
+    for try in 1 2; do
+      git -C "$REPO" push -q origin "$BR:$BRANCH" 2>>"$LOG" && { pushed=1; break; }
+      git -C "$REPO" fetch -q origin && co_git "$REPO" rebase -q "origin/$BRANCH" 2>>"$LOG" || { git -C "$REPO" rebase --abort 2>/dev/null; break; }
+    done
+    if [ $pushed = 1 ]; then
+      pushnote="Pushed $commits commit(s) to origin/$BRANCH; they're installed on this Mac at the end of the day (jarvis-mac-doctor apply):
+$(git -C "$REPO" log --format='- %h %s' "$BRANCH..$BR" 2>/dev/null | head -30)"
+    else
+      pushnote="Couldn't push to origin/$BRANCH (see $LOG). Branch \`$BR\` is kept in $REPO."; rc=1
+    fi
+  fi
+  co_restore 2>>"$LOG" || pushnote="$pushnote
+WARNING: $(tail -1 "$LOG")"
+  [ "${pushed:-0}" = 1 ] || [ "$commits" -eq 0 ] && git -C "$REPO" branch -q -D "$BR" 2>/dev/null
+
+  F=$AG/runs/$STAMP.md
+  { echo "# Mac doctor (run $STAMP)"; echo; echo "$report"; echo; echo "---"; echo "$pushnote"; } > "$F"
+  ln -sf "$F" "$AG/runs/latest.md"; ln -sf "$F" "$JD/result.md"
+  [ -n "$spoken" ] || spoken=$([ $rc -eq 0 ] && echo "The Mac doctor has finished." || echo "The Mac doctor hit a snag; the log has the details.")
+  NF=$HOME/.local/share/jarvis/night/$(date -d tomorrow +%F).md; mkdir -p "${NF%/*}"
+  echo "- Mac doctor: $spoken Report: $F" >> "$NF"
+  "$HOME/.local/bin/jarvis-log" "$ID" "commits=$commits rc=$rc" 2>/dev/null
+  finish_job "$([ $rc -eq 0 ] && echo done || echo failed)" "$spoken"
+  notify --title "Mac doctor" --file "$F" --speak --level "$([ $rc -eq 0 ] && echo ok || echo error)" "$spoken"
+  echo "$spoken"
+}
+
+case ${1:-run} in
+  run) cmd_run ;;
+  apply) cmd_apply ;;
+  status) cmd_status ;;
+  -h|--help|help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "usage: jarvis-mac-doctor [run|apply|status]" >&2; exit 2 ;;
+esac
