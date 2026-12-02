@@ -172,6 +172,9 @@ echo "== 5c. jarvis-release (merges release PRs as the Vercel owner; fake gh/ver
 echo "== 5d. agent loop: backlog dated items, autopilot fair share, Ops watchdog (local HTTP server, no Hub)"
 . "$KIT/tests/loop.sh"
 
+echo "== 5e. jarvis-human: For you (report steps, own steps, Hub tasks; fake Hub)"
+. "$KIT/tests/human.sh"
+
 echo "== 6. jarvis-kit update: pulls from GitHub (a local remote here), applies, keeps files you edited"
 U=$T/upd; HU=$U/home; mkdir -p "$U/src" "$HU"
 (cd "$KIT" && tar --exclude=.git -cf - .) | tar -C "$U/src" -xf -

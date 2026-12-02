@@ -1,0 +1,84 @@
+# shellcheck shell=bash
+# tests/human.sh — sourced by tests/run.sh (uses its ok/bad/check, $KIT, $T). Drives jarvis-human ("For you") in a
+# throwaway HOME with fake reports and a fake Hub (JARVIS_HUB_FAKE): nothing reaches the real Hub.
+echo "== jarvis-human (For you: report steps, own steps, Hub tasks)"
+HH=$T/home-human; FH=$T/fake-hub; mkdir -p "$HH/.config/jarvis" "$HH/.local/share/jarvis/jobs/1202-100000-shop" \
+  "$HH/.local/share/jarvis/jobs/1202-110000-shop" "$HH/.local/share/jarvis/night" "$FH"
+JH=$KIT/modules/core/home/.local/bin/jarvis-human
+echo 'JARVIS_USER_NAME="Sam"' > "$HH/.config/jarvis/kit.env"
+echo '{"id":"1202-100000-shop","task":"Shop: fix checkout","status":"done"}' > "$HH/.local/share/jarvis/jobs/1202-100000-shop/job.json"
+cat > "$HH/.local/share/jarvis/jobs/1202-100000-shop/result.md" <<'MD'
+# Checkout fixed
+
+Opened https://github.com/example/shop/pull/45 and https://github.com/example/shop/pull/46.
+
+## What changed
+- The button no longer double-charges.
+
+## For Sam and Robin
+- **Robin**: add the cron line from PR #45 to the server.
+- Sam: merge release PR #46 once it's green.
+- Buy a USB-C adapter for the test phone.
+  It needs to be USB 3.
+
+## Decisions for you (also on the backlog)
+1. Decide the Tailscale tag for the shop box.
+
+## DB steps
+- Run `alter table orders add column refunded boolean;` on the shop database.
+
+## For Robin
+- Rotate the deploy key.
+
+## For Sam
+Still open from before: the cron line.
+MD
+cat > "$HH/.local/share/jarvis/jobs/1202-110000-shop/result.md" <<'MD'
+## For you
+Approve the refund wording in the email template.
+MD
+cat > "$FH/rows.json" <<'JSON'
+[{"id":"u1","code":"T26-7","title":"Sign the supplier contract","status":"in_progress","assigned_to":"sam@example.com","created_at":"2026-12-01T09:00:00Z"},
+ {"id":"u2","code":"T26-8","title":"Robin's task","status":"sprint","assigned_to":"robin@example.com"},
+ {"id":"u3","code":"T26-9","title":"Old one","status":"done","assigned_to":"sam@example.com"}]
+JSON
+H() { HOME=$HH JARVIS_HUB_FAKE=$FH/rows.json "$JH" "$@" 2>&1; }
+out=$(H list --json)
+check "who: the kit's name" "[ \"\$(H whoami)\" = Sam ]"
+check "report steps for you: own items, decisions, DB steps, a section's paragraph" \
+  "jq -e '[.items[] | select(.source==\"report\") | .text] | (index(\"merge release PR #46 once it'\\''s green.\") != null) and (index(\"Buy a USB-C adapter for the test phone. It needs to be USB 3.\") != null) and (index(\"Decide the Tailscale tag for the shop box.\") != null) and (index(\"Approve the refund wording in the email template.\") != null) and (any(.[]; startswith(\"Run alter table orders\")))' <<<\"\$out\" >/dev/null"
+check "someone else's steps stay out (Robin: …, For Robin), and 'still open' repeats too" \
+  "! grep -qE 'cron line|deploy key|Still open' <<<\"\$out\""
+check "a step about PR #46 links that PR; the project comes from the job" \
+  "jq -e '.items[] | select(.text | startswith(\"merge release\")) | .url == \"https://github.com/example/shop/pull/46\" and .project == \"Shop\" and (.uid | startswith(\"r:1202-100000-shop:\"))' <<<\"\$out\" >/dev/null"
+check "DB steps are kind db, decisions kind decision" \
+  "jq -e '([.items[] | select(.kind==\"db\")] | length) == 1 and ([.items[] | select(.kind==\"decision\")] | length) == 1' <<<\"\$out\" >/dev/null"
+check "Hub: your open tasks only" \
+  "jq -e '[.items[] | select(.source==\"hub\") | .uid] == [\"hub:T26-7\"] and .hub == \"ok\"' <<<\"\$out\" >/dev/null"
+check "count = open steps" "[ \"\$(H count)\" = 6 ]"
+uid=$(jq -r '.items[] | select(.text | startswith("Decide the Tailscale")) | .uid' <<<"$out")
+H done "$uid" >/dev/null
+touch "$HH/.local/share/jarvis/jobs/1202-100000-shop/result.md"
+out2=$(H list --json)
+check "done stays done after a rescan (stable ids, no re-adding)" \
+  "jq -e '[.items[] | select(.text | startswith(\"Decide the Tailscale\"))] | length == 1 and .[0].done != \"\" and .[0].open == false' <<<\"\$out2\" >/dev/null"
+check "a deleted step isn't added back" \
+  "jq '.tasks |= map(select(.text | startswith(\"Buy a USB-C\") | not))' '$HH/.local/share/jarvis/tasks.json' > '$T/t.json' && mv '$T/t.json' '$HH/.local/share/jarvis/tasks.json' && ! H list | grep -q 'USB-C'"
+jq '.tasks += [{"id": 900, "text": "An old one", "owner": "me", "done": true, "added": "2026-01-01 09:00"}]' "$HH/.local/share/jarvis/tasks.json" > "$T/t.json" && mv "$T/t.json" "$HH/.local/share/jarvis/tasks.json"
+check "older lists (done: true) still read, and old done steps stay out" "H list --json | jq -e '[.items[] | select(.text==\"An old one\")] | length == 0' >/dev/null"
+H add "Book the dentist" >/dev/null
+own=$(H list --json | jq -r '.items[] | select(.text=="Book the dentist") | .uid')
+check "add: your own step, id t:<n>, shared with jtask" "[[ '$own' == t:* ]] && jq -e '.tasks[] | select(.text==\"Book the dentist\" and .owner==\"me\")' '$HH/.local/share/jarvis/tasks.json' >/dev/null"
+H snooze "$own" 3 >/dev/null
+check "snooze hides it from the count until then" \
+  "H list --json | jq -e --arg u '$own' '.items[] | select(.uid==\$u) | .open == false and .snooze > \"\"' >/dev/null && [ \"\$(H count)\" = 4 ]"
+H unsnooze "$own" >/dev/null
+check "unsnooze brings it back" "[ \"\$(H count)\" = 5 ]"
+H done hub:T26-7 >/dev/null
+check "Hub done: moved to Done on the Hub, as the assignee" \
+  "jq -e 'select(.tool==\"move_task\") | .taskId==\"T26-7\" and .status==\"done\" and .actor==\"sam@example.com\"' '$FH/rows.json.log' >/dev/null"
+check "and it shows as done here before the Hub is read again" \
+  "H list --json | jq -e '.items[] | select(.uid==\"hub:T26-7\") | .done != \"\"' >/dev/null"
+check "unknown ids are refused" "! HOME=$HH JARVIS_HUB_FAKE=$FH/rows.json '$JH' done r:nope >/dev/null 2>&1"
+check "no Hub configured: the list still works and says so" \
+  "HOME=$HH '$JH' list --json | jq -e '.hub == \"off\"' >/dev/null"
