@@ -11,10 +11,16 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 
+#ifdef Q_OS_UNIX
+#include <signal.h>
+#endif
+
 namespace {
 constexpr int kJobs = 12;
 constexpr int kBriefs = 14;
 constexpr int kDescription = 160;
+constexpr int kBriefTickMs = 2000;
+constexpr int kBriefTicks = 15 * 60 * 1000 / kBriefTickMs;   // morning-brief's own limits add up to about 15 minutes
 
 QByteArray readAll(const QString &path) {
     QFile file(path);
@@ -44,6 +50,7 @@ KitPaths KitPaths::defaults() {
     const QString briefs = kitEnv(paths.config, "JARVIS_BRIEFS_DIR");
     paths.briefs = briefs.isEmpty() ? home + "/Work/briefs" : briefs;
     paths.claudeHome = home + "/.claude";
+    paths.state = home + "/.local/state";
     return paths;
 }
 
@@ -68,6 +75,8 @@ Kit::Kit(const KitPaths &paths, QObject *parent) : QObject(parent), m_paths(path
     m_settle.setSingleShot(true);
     m_settle.setInterval(900);
     connect(&m_settle, &QTimer::timeout, this, &Kit::refresh);
+    m_briefWatch.setInterval(kBriefTickMs);
+    connect(&m_briefWatch, &QTimer::timeout, this, &Kit::briefTick);
     // The tab opens in the look agents-view.json names, Plain when it names none,
     // and follows it when the voice or a terminal changes it.
     m_agentsTheme = configAgentsTheme();
@@ -209,6 +218,59 @@ void Kit::stopSpeaking() { launch("jarvis-dismiss", {}); }
 void Kit::whereWasI() { launch("jarvis-whereami", {}); }
 void Kit::look() { launch("jarvis-look", {}); }
 void Kit::readBriefAloud() { launch("jarvis-brief", {"say", "today"}); }
+
+// Make It Now. morning-brief only reads (your tasks, yesterday's work, and with the
+// work module the calendar and email through read-only tools), then writes today's
+// brief, adds its tasks to your list, says it and opens it: it sends nothing to
+// anyone. brief-watch's stamp is written first, so the next unlock doesn't make a
+// second brief today.
+void Kit::makeBrief() {
+    if (m_briefPid > 0)
+        return;
+    if (!isProgram("morning-brief")) {
+        emit problem(tr("%1 isn't installed (it comes with the Jarvis kit).").arg("morning-brief"));
+        return;
+    }
+    if (!m_paths.state.isEmpty() && QDir().mkpath(m_paths.state + "/brief")) {
+        QSaveFile stamp(m_paths.state + "/brief/done");
+        if (stamp.open(QIODevice::WriteOnly)) {
+            stamp.write(QDate::currentDate().toString(Qt::ISODate).toUtf8() + "\n");
+            stamp.commit();
+        }
+    }
+    qint64 pid = 0;
+    if (!QProcess::startDetached(program("morning-brief"), {}, QDir::homePath(), &pid) || pid <= 0) {
+        emit problem(tr("Couldn't start the morning brief."));
+        return;
+    }
+    m_briefPid = pid;
+    m_briefTicks = 0;
+    m_briefWatch.start();
+    emit briefsChanged();
+}
+
+bool Kit::todaysBriefWritten() const {
+    const QFileInfo brief(m_paths.briefs + "/" + QDate::currentDate().toString(Qt::ISODate) + ".md");
+    return brief.isFile() && brief.size() > 0;
+}
+
+void Kit::briefTick() {
+    // Done when today's brief is there (it is still being read aloud), or when
+    // morning-brief has ended (or run too long) without one.
+    bool alive = ++m_briefTicks < kBriefTicks;
+#ifdef Q_OS_UNIX
+    // Detached, it belongs to init, which collects it when it ends.
+    alive = alive && ::kill(pid_t(m_briefPid), 0) == 0;
+#endif
+    const bool written = todaysBriefWritten();
+    if (!written && alive)
+        return;
+    m_briefWatch.stop();
+    m_briefPid = 0;
+    loadBriefs();   // emits briefsChanged
+    if (!written)
+        emit problem(tr("Couldn't make the brief. What went wrong is in ~/.local/state/brief/last.log."));
+}
 void Kit::openAgent(const QString &name) { launch("jarvis-agent", {"open", name}); }
 void Kit::openJarvisTerminal() { launch("jarvis-session", {}); }
 

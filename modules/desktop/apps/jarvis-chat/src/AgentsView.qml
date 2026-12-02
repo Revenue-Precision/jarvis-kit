@@ -104,7 +104,7 @@ FocusScope {
     onMacPlainChanged: if (!macPlain) macInspector = ""
     // Read by Main.qml's toolbar: no title in the toolbar, the canvas behind, the items below.
     readonly property string macTitle: ""
-    readonly property var macBackground: macPlain ? appTheme.canvas : undefined
+    readonly property var macBackground: macPlain ? (mode === "list" ? appTheme.background : appTheme.canvas) : undefined
     readonly property bool macScrolled: macPlain && !!macLoader.item && macLoader.item.scrolled
     property Component macToolbar: macPlain ? macAgentsToolbar : null
     // The agent's panel or the suggestions, wherever they show (the pop-ups, or the Mac inspector).
@@ -163,8 +163,15 @@ FocusScope {
         for (let side = 0; side < 2; ++side)
             for (const g of groups)
                 if (g.side === side)
-                    for (const a of agents) if (a.group === g.key) out.push(a)
+                    for (const a of agentsIn(g.key)) out.push(a)
         return out
+    }
+    // A group's agents in the order they're drawn. On a Mac (Plain) the switched-off
+    // ones go last, keeping the order otherwise; the HUD and Linux keep the file's order.
+    function agentsIn(key) {
+        const list = agents.filter(function (a) { return a.group === key })
+        if (!macPlain) return list
+        return list.filter(function (a) { return a.state !== "off" }).concat(list.filter(function (a) { return a.state === "off" }))
     }
     readonly property var current: {
         for (const a of agents) if (a.id === currentId) return a
@@ -388,7 +395,7 @@ FocusScope {
 
     Rectangle {
         anchors.fill: parent
-        color: tab.macPlain ? appTheme.canvas : tab.bg
+        color: tab.macPlain ? (tab.mode === "list" ? appTheme.background : appTheme.canvas) : tab.bg
         TapHandler { onTapped: tab.forceActiveFocus() }
     }
 

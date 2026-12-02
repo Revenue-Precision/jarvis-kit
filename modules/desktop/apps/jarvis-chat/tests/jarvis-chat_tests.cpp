@@ -2598,6 +2598,236 @@ ApplicationWindow {
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
+    // Settings › Agents and the agent's inspector say a timer spec in words (pages/AgentText.js).
+    void macAgentScheduleInWords()
+    {
+        QQmlApplicationEngine engine;
+        engine.loadData(R"(
+import QtQml
+import "qrc:/pages/AgentText.js" as AgentText
+QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
+)", QUrl("qrc:/ScheduleWordsTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        QObject *object = engine.rootObjects().first();
+        const auto words = [&](const QString &spec) {
+            QVariant result;
+            QMetaObject::invokeMethod(object, "words", Q_RETURN_ARG(QVariant, result), Q_ARG(QVariant, spec));
+            return result.toString();
+        };
+        QCOMPARE(words("*-*-* 07..19:00/30"), QString("Every 30 min, 07:00–19:00"));
+        QCOMPARE(words("Mon..Fri 15:00"), QString("Weekdays at 15:00"));
+        QCOMPARE(words("*-*-* 02:00"), QString("Every day at 02:00"));
+        QCOMPARE(words("Mon..Fri *-*-* 18:00:00"), QString("Weekdays at 18:00"));
+        QCOMPARE(words("Sat,Sun 09:30"), QString("Weekends at 09:30"));
+        QCOMPARE(words("Sat..Sun 9:30"), QString("Weekends at 09:30"));
+        QCOMPARE(words("Mon 08:00"), QString("Every Monday at 08:00"));
+        QCOMPARE(words("Mon,Wed,Fri 07:15"), QString("Mon, Wed, Fri at 07:15"));
+        QCOMPARE(words("Mon..Fri 08..18:00/20"), QString("Weekdays, every 20 min, 08:00–18:00"));
+        QCOMPARE(words("hourly"), QString("Every hour"));
+        QCOMPARE(words("daily"), QString("Every day"));
+        QCOMPARE(words("*-*-* *:00:00"), QString("Every hour"));
+        QCOMPARE(words("*:0/15"), QString("Every 15 min"));
+        // Anything it doesn't know stays as it is.
+        QCOMPARE(words("2026-12-24 09:00"), QString("2026-12-24 09:00"));
+        QCOMPARE(words("every full moon"), QString("every full moon"));
+        QCOMPARE(words("Mon..Fri 9h"), QString("Mon..Fri 9h"));
+        QCOMPARE(words(""), QString());
+        // Its words are in the Portuguese catalogue too (the catalogue test reads only .qml files).
+        QFile catalog(":/i18n/pt.json");
+        QVERIFY(catalog.open(QIODevice::ReadOnly));
+        const QJsonObject pt = QJsonDocument::fromJson(catalog.readAll()).object();
+        QFile js(":/pages/AgentText.js");
+        QVERIFY(js.open(QIODevice::ReadOnly));
+        static const QRegularExpression pattern(QStringLiteral("qsTr\\(\"((?:[^\"\\\\]|\\\\.)*)\""));
+        int strings = 0;
+        auto it = pattern.globalMatch(QString::fromUtf8(js.readAll()));
+        while (it.hasNext()) {
+            const QString text = it.next().captured(1);
+            QVERIFY2(pt.contains(text), qPrintable("AgentText.js: " + text));
+            ++strings;
+        }
+        QVERIFY(strings >= 10);
+    }
+
+    // Make It Now on Today's empty brief: morning-brief runs detached, brief-watch's stamp is
+    // written so the next unlock doesn't make a second one, and the briefs reload once
+    // today's is there. One that ends without a brief says so.
+    void macMakeBriefRunsTheMorningBrief()
+    {
+        QTemporaryDir dir;
+        KitPaths paths = kitPaths(dir);
+        paths.state = dir.filePath("state");
+        const QString today = QDate::currentDate().toString(Qt::ISODate);
+        {
+            Kit kit(paths);
+            QVERIFY(!kit.canMakeBrief());
+            QSignalSpy problems(&kit, &Kit::problem);
+            kit.makeBrief();
+            QCOMPARE(problems.count(), 1);
+            QVERIFY(!kit.makingBrief());
+        }
+        script(paths.bin + "/morning-brief", QString("#!/bin/sh\nsleep 1\nmkdir -p '%1'\nprintf '# Morning brief\\n' > '%1/%2.md'\nsleep 30\n")
+                                                 .arg(paths.briefs, today));
+        Kit kit(paths);
+        QVERIFY(kit.canMakeBrief());
+        QSignalSpy problems(&kit, &Kit::problem);
+        QVERIFY(kit.briefs().isEmpty());
+        kit.makeBrief();
+        QVERIFY(kit.makingBrief());
+        kit.makeBrief();   // once at a time
+        QCOMPARE(QString::fromUtf8(readFile(paths.state + "/brief/done")).trimmed(), today);
+        // Done as soon as the brief is written (morning-brief is still saying it).
+        QTRY_VERIFY_WITH_TIMEOUT(!kit.makingBrief(), 10000);
+        QCOMPARE(kit.briefs().size(), 1);
+        QCOMPARE(kit.briefs().first().toMap().value("date").toString(), today);
+        QCOMPARE(problems.count(), 0);
+
+        // morning-brief failing (no brief written): a problem, and Make It Now is back.
+        QFile::remove(paths.briefs + "/" + today + ".md");
+        script(paths.bin + "/morning-brief", "#!/bin/sh\nexit 1\n");
+        kit.makeBrief();
+        QVERIFY(kit.makingBrief());
+        QTRY_VERIFY_WITH_TIMEOUT(!kit.makingBrief(), 10000);
+        QCOMPARE(problems.count(), 1);
+        QVERIFY(problems.first().first().toString().contains("last.log"));
+    }
+
+    // Agents › List on a Mac: sessions and jobs as list rows (no old intro, no cards),
+    // every action the old list had, a list page's background; the HUD keeps the old list.
+    void macAgentsListIsAListPage()
+    {
+        auto rig = kitPagesRig();
+        const KitPaths &paths = rig->paths;
+        QDir().mkpath(paths.config);
+        write(paths.config + "/agents.json",
+              R"({"jarvis": {"title": "Jarvis"}, "site": {"title": "Website", "repo": "~/Work/site", "session": "abc"},)"
+              R"( "docs": {"title": "Docs", "repo": "~/Work/docs"}})");
+        QDir(paths.share).mkpath("jobs/1202-070000-a");
+        write(paths.share + "/jobs/1202-070000-a/job.json",
+              R"({"id": "1202-070000-a", "task": "Compare three desk lamps", "status": "done", "spoken": "The second one wins.",)"
+              R"( "started": "2026-12-02T06:50:00", "finished": "2026-12-02T07:10:00"})");
+        write(paths.share + "/jobs/1202-070000-a/result.md", "# Lamps\n\nThe second one.\n");
+        const QString log = rig->dir.filePath("launched.log");
+        for (const char *name : {"jarvis-agent", "jarvis-session"})
+            script(paths.bin + "/" + name, QString("#!/bin/sh\necho \"%1 $*\" >> '%2'\n").arg(QString::fromLatin1(name), log));
+
+        Backend backend(fakePaths(rig->dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(rig->paths);
+        Theme theme(rig->dir.path());
+        Translator translator(rig->dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("kit", &kit);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        engine.loadData(R"(
+import QtQuick
+import QtQuick.Controls
+import "qrc:/"
+ApplicationWindow {
+    width: 1120; height: 760; visible: true
+    property var read: []
+    AgentsView {
+        objectName: "agents"
+        anchors.fill: parent
+        appTheme: theme
+        onReadRequested: (title, markdown) => read = read.concat([title])
+    }
+}
+)", QUrl("qrc:/MacAgentsListTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QObject *agents = window->findChild<QObject *>("agents");
+        QVERIFY(agents);
+        const auto texts = [&](QQuickItem *from) {
+            QStringList found;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+                if (!item->isVisible())
+                    return;
+                if (item->inherits("QQuickText"))
+                    found << item->property("text").toString();
+                for (QQuickItem *child : item->childItems())
+                    walk(child);
+            };
+            walk(from);
+            return found;
+        };
+        // What VoiceOver reads: an item's Accessible attached object (a child of the item) with
+        // a name that starts so; pressing it is its pressAction.
+        const auto attachedOf = [](QQuickItem *item) -> QObject * {
+            for (QObject *child : item->children())
+                if (QByteArray(child->metaObject()->className()).startsWith("QQuickAccessibleAttached"))
+                    return child;
+            return nullptr;
+        };
+        const auto accessible = [&](const QString &name) -> QObject * {
+            std::function<QObject *(QQuickItem *)> walk = [&](QQuickItem *item) -> QObject * {
+                if (!item->isVisible())
+                    return nullptr;
+                QObject *attached = attachedOf(item);
+                if (attached && attached->property("name").toString().startsWith(name))
+                    return attached;
+                for (QQuickItem *child : item->childItems())
+                    if (QObject *hit = walk(child))
+                        return hit;
+                return nullptr;
+            };
+            return walk(window->contentItem());
+        };
+        const auto press = [](QObject *attached) { QMetaObject::invokeMethod(attached, "pressAction"); };
+
+        QTRY_VERIFY(kit.agentsViewLoaded());
+        agents->setProperty("mode", "list");
+        QTRY_VERIFY(texts(window->contentItem()).contains("Sessions"));
+        const QStringList shown = texts(window->contentItem());
+        QVERIFY(shown.contains("Jobs"));
+        QVERIFY(shown.contains("Website"));
+        QVERIFY(shown.contains("~/Work/docs · no session yet"));
+        QVERIFY(shown.contains("Compare three desk lamps"));
+        QVERIFY(shown.contains("Done Wed 2 Dec, 07:10 · The second one wins."));
+        QVERIFY(!shown.join("\n").contains("Each agent is a Claude Code session"));   // the old intro
+        QCOMPARE(agents->property("macBackground").value<QColor>(), QColor(theme.property("background").toString()));
+
+        // Every action the old list had: open Jarvis, open an agent, read a job's report.
+        QObject *jarvis = accessible("Jarvis, The main session");
+        QVERIFY(jarvis);
+        press(jarvis);
+        QObject *site = accessible("Website, ~/Work/site");
+        QVERIFY(site);
+        press(site);
+        QTRY_VERIFY(QString::fromUtf8(readFile(log)).contains("jarvis-session"));
+        QTRY_VERIFY(QString::fromUtf8(readFile(log)).contains("jarvis-agent open site"));
+        QObject *job = accessible("Compare three desk lamps");
+        QVERIFY(job);
+        press(job);
+        QCOMPARE(window->property("read").toStringList(), QStringList({"Compare three desk lamps"}));
+
+        // Map and Cards stay on the canvas; switched-off agents go to the end of their group.
+        agents->setProperty("mode", "cards");
+        QTRY_COMPARE(agents->property("macBackground").value<QColor>(), QColor(theme.property("canvas").toString()));
+        QStringList order;
+        for (const QVariant &a : agents->property("ordered").toList())
+            order << a.toMap().value("state").toString();
+        const int firstOff = order.indexOf("off");
+        QVERIFY(firstOff >= 0);
+        const QVariantList ordered = agents->property("ordered").toList();
+        for (int i = firstOff + 1; i < ordered.size(); ++i)
+            if (ordered.at(i).toMap().value("group") == ordered.at(firstOff).toMap().value("group"))
+                QCOMPARE(ordered.at(i).toMap().value("state").toString(), QString("off"));
+
+        qInstallMessageHandler(previous);
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
     // On Linux (isMac false) the kit pages keep their own look: no Mac page, no Mac toolbar items,
     // and the agent's panel is the pop-up. (The renders prove it pixel for pixel.)
     void linuxKitPagesKeepTheirLook()

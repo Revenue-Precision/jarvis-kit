@@ -333,11 +333,26 @@ Item {
                         width: briefCard.width - 32
                         height: 250
                         MacEmptyState {
+                            id: briefEmpty
                             anchors.centerIn: parent
                             anchors.verticalCenterOffset: -14
                             icon: "sun"
                             title: qsTr("No brief yet")
                             text: qsTr("Jarvis writes one each morning from your calendar, email and agents.")
+                            // morning-brief on demand (it reads and writes; it sends nothing).
+                            buttonText: kit.canMakeBrief && !kit.makingBrief ? qsTr("Make It Now") : ""
+                            onActivated: kit.makeBrief()
+                        }
+                        // While it's being made: a spinner where the button was.
+                        Row {
+                            visible: kit.makingBrief
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            y: briefEmpty.y + briefEmpty.height + 14
+                            spacing: 6
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: qsTr("Making your brief…")
+                            MacSpinner { anchors.verticalCenter: parent.verticalCenter; size: 12 }
+                            MacText { role: "callout"; secondary: true; text: qsTr("Making your brief…") }
                         }
                     }
                 }
@@ -463,6 +478,11 @@ Item {
                             required property int index
                             width: parent.width
                             height: 32
+                            Accessible.role: Accessible.CheckBox
+                            Accessible.name: [task.modelData.text, task.modelData.project].filter(function (x) { return !!x }).join(", ")
+                            Accessible.checkable: true
+                            Accessible.checked: false
+                            Accessible.readOnly: true
                             Rectangle { visible: task.index > 0; x: 26; width: parent.width - 26; height: 1; color: theme.separator }
                             Rectangle {
                                 anchors.verticalCenter: parent.verticalCenter

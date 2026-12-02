@@ -59,6 +59,11 @@ Item {
         }
     }
     TapHandler { onTapped: { tab.selectedSuggestion = block.s.id; block.expanded = !block.expanded } }
+    Accessible.role: Accessible.Button
+    Accessible.name: String(block.s.title || "")
+    Accessible.description: String(block.s.why || "")
+    Accessible.selected: block.picked
+    Accessible.onPressAction: { tab.selectedSuggestion = block.s.id; block.expanded = !block.expanded }
 
     Column {
         id: body

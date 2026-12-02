@@ -33,6 +33,9 @@ Item {
         return day.toLocaleDateString(Qt.locale(translator.language), "d MMM")
     }
     function agentLabel(name) { return name ? qsTr("%1 agent").arg(name) : "" }
+    // A narrow page (under 600 pt): the day slot shrinks and the check tag keeps
+    // only its symbol, so a title keeps at least 240 pt.
+    readonly property bool narrow: width < 600
 
     Column {
         id: content
@@ -75,18 +78,50 @@ Item {
                     readonly property color checkColor: modelData.checks === "failing" ? theme.danger
                                                       : modelData.checks === "passing" ? theme.success : theme.text2
                     lead: [ IconGlyph { anchors.centerIn: parent; name: "work"; size: 16; color: pr.checkColor } ]
+                    readonly property string checkWords: modelData.checks === "failing" ? qsTr("Checks failing")
+                                                       : modelData.checks === "passing" ? qsTr("Checks passing") : qsTr("Checks running")
+                    readonly property string checkKind: modelData.checks === "failing" ? "bad" : modelData.checks === "passing" ? "ok" : "neutral"
+                    readonly property string checkIcon: modelData.checks === "failing" ? "x" : modelData.checks === "passing" ? "check" : ""
+                    Accessible.role: Accessible.Button
+                    Accessible.name: [modelData.title, meta, checkWords, work.relativeDay(modelData.created)].filter(function (x) { return !!x }).join(", ")
+                    Accessible.description: qsTr("Open on GitHub")
+                    Accessible.onPressAction: backend.openUrl(modelData.url)
                     trailing: [
                         MacTag {
+                            visible: !work.narrow
                             anchors.verticalCenter: parent.verticalCenter
-                            kind: pr.modelData.checks === "failing" ? "bad" : pr.modelData.checks === "passing" ? "ok" : "neutral"
-                            icon: pr.modelData.checks === "failing" ? "x" : pr.modelData.checks === "passing" ? "check" : ""
-                            busy: pr.modelData.checks !== "failing" && pr.modelData.checks !== "passing"
-                            text: pr.modelData.checks === "failing" ? qsTr("Checks failing")
-                                : pr.modelData.checks === "passing" ? qsTr("Checks passing") : qsTr("Checks running")
+                            kind: pr.checkKind
+                            icon: pr.checkIcon
+                            busy: pr.checkIcon.length === 0
+                            text: pr.checkWords
+                        },
+                        // Narrow: the tag's symbol only (its words in the tooltip and for VoiceOver).
+                        Rectangle {
+                            id: checkMark
+                            visible: work.narrow
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Mac.size.tag
+                            height: Mac.size.tag
+                            radius: height / 2
+                            color: pr.checkKind === "ok" ? theme.successBg : pr.checkKind === "bad" ? theme.dangerBg : theme.neutralBg
+                            readonly property color ink: pr.checkKind === "ok" ? theme.successText : pr.checkKind === "bad" ? theme.dangerText : theme.text2
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: pr.checkWords
+                            MacSpinner { visible: pr.checkIcon.length === 0; anchors.centerIn: parent; size: 10; color: checkMark.ink }
+                            IconGlyph {
+                                visible: pr.checkIcon.length > 0
+                                anchors.centerIn: parent
+                                name: pr.checkIcon
+                                size: 12
+                                lineWidth: 2.2
+                                color: checkMark.ink
+                            }
+                            HoverHandler { id: tagHover }
+                            MacToolTip { visible: tagHover.hovered; text: pr.checkWords }
                         },
                         // A fixed slot: the day, or Open on GitHub under the pointer (nothing else moves).
                         Item {
-                            width: 128
+                            width: work.narrow ? 72 : 128
                             height: 28
                             anchors.verticalCenter: parent.verticalCenter
                             MacText {
@@ -97,11 +132,19 @@ Item {
                                 text: work.relativeDay(pr.modelData.created)
                             }
                             MacButton {
-                                visible: pr.hovered
+                                visible: pr.hovered && !work.narrow
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: qsTr("Open on GitHub")
                                 icon: "external"
+                                onClicked: backend.openUrl(pr.modelData.url)
+                            }
+                            MacIconButton {
+                                visible: pr.hovered && work.narrow
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                icon: "external"
+                                toolTip: qsTr("Open on GitHub")
                                 onClicked: backend.openUrl(pr.modelData.url)
                             }
                         }
@@ -158,6 +201,8 @@ Item {
                             title: modelData.title
                             meta: [String(modelData.owner || "").replace(/\s*→\s*/g, ", "), work.agentLabel(modelData.agent)]
                                   .filter(function (x) { return !!x }).join(" · ")
+                            Accessible.role: Accessible.ListItem
+                            Accessible.name: [modelData.title, meta, started ? qsTr("Started") : ""].filter(function (x) { return !!x }).join(", ")
                             // Not started yet: a grey ring (not a checkbox: ticking means nothing here).
                             lead: [ Rectangle {
                                 anchors.centerIn: parent
