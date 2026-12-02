@@ -124,12 +124,23 @@ end
 
 -- ------------------------------------------------------------------------------------------------ the fallback
 -- If the panel can't be made (an older Hammerspoon), the same list in a plain chooser.
+-- The line under a row's title: its detail, or for a pull request without one, "acme-site #41 · checks: passing"
+-- from its repo, number and checks fields
+function T.subline(it)
+  local d = tostring(it.detail or ""):gsub("%s+", " ")
+  if d == "" and it.kind == "pr" then
+    local where = U.trim(tostring(it.repo or "") .. ((it.number and it.number ~= "") and (" #" .. tostring(it.number)) or ""))
+    local checks = (it.checks and it.checks ~= "") and ("checks: " .. tostring(it.checks)) or ""
+    d = (where ~= "" and checks ~= "") and (where .. " · " .. checks) or (where .. checks)
+  end
+  return d
+end
 local function showChooser()
   local choices = {}
   for _, it in ipairs(T.items) do
     local acts = {}
     for _, a in ipairs(it.actions or {}) do acts[#acts + 1] = a.label end
-    choices[#choices + 1] = { text = it.title or "", subText = U.clip(((it.detail or ""):gsub("%s+", " ")), 140) ..
+    choices[#choices + 1] = { text = it.title or "", subText = U.clip(T.subline(it), 140) ..
       (#acts > 0 and ("   [" .. table.concat(acts, " / ") .. "]") or ""), id = it.id }
   end
   if #choices == 0 then U.say("Nothing needs you.", 3); return end

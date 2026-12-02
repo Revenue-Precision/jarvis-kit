@@ -60,11 +60,11 @@ header h1{font-weight:600;font-size:13px;line-height:18px;margin:0;flex:none}
 #menu button:hover,#menu button:focus-visible{background:var(--accent);color:var(--on-accent)}
 #menu button:disabled{color:var(--text-3);background:none}
 #wrap{position:relative}
-#list{max-height:var(--list,640px);overflow-y:auto;padding:0 6px 6px;scrollbar-width:thin}
+#list{max-height:var(--list,640px);overflow-y:auto;padding:0 6px 6px;scrollbar-width:thin;scroll-snap-type:y mandatory;scroll-padding-bottom:36px}
 #list::-webkit-scrollbar{width:7px}#list::-webkit-scrollbar-thumb{background:var(--fill-pressed);border-radius:4px}
 .sh{display:flex;align-items:center;gap:6px;height:28px;padding:6px 10px 0;font-weight:600;font-size:11px;line-height:14px;color:var(--text-2);letter-spacing:.005em}
 .sh .c{font-weight:400;font-variant-numeric:tabular-nums}
-.item{position:relative;display:flex;gap:12px;padding:10px;border-radius:8px}
+.item{position:relative;display:flex;gap:12px;padding:10px;border-radius:8px;scroll-snap-align:end}
 .item + .item::before{content:"";position:absolute;top:0;left:50px;right:10px;height:1px;background:var(--separator)}
 .item:hover:not(.sel){background:var(--fill-hover)}
 .item:hover::before,.item:hover + .item::before{opacity:0}
@@ -83,6 +83,7 @@ header h1{font-weight:600;font-size:13px;line-height:18px;margin:0;flex:none}
 .age{font-size:12px;line-height:16px;color:var(--text-2);flex:none;font-variant-numeric:tabular-nums}
 .meta{font-size:12px;line-height:16px;color:var(--text-2);margin-top:1px;letter-spacing:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .meta .good{color:var(--success-text)} .meta .bad{color:var(--danger-text)}
+.meta.wrap{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .detail{font-size:12px;line-height:17px;color:var(--text-2);margin-top:6px;letter-spacing:0;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .detail.cmd{font:400 11.5px/16px ui-monospace,"SF Mono",Menlo,monospace;color:var(--text);background:var(--fill-subtle);border-radius:6px;padding:6px 8px;margin-top:8px;-webkit-line-clamp:6}
 /* an approval's draft is a quotation of what would be sent, not Jarvis talking */
@@ -98,10 +99,11 @@ header h1{font-weight:600;font-size:13px;line-height:18px;margin:0;flex:none}
 .actions button.quiet:hover{background:var(--fill-hover);color:var(--text)}
 .actions button:focus-visible{outline:none;box-shadow:0 0 0 3px var(--focus-ring)}
 .actions button:disabled{opacity:.6}
-/* longer than the room: the list fades out over the next row, and says how many more there are */
+/* longer than the room: the list ends 36 pt into the next row, so the fade lies over that row only and never over the
+   last whole row's buttons; scrolling stops with a row's bottom just above the fade (scroll snap), and "N more" */
 #fade{position:absolute;left:0;right:0;bottom:0;height:36px;background:linear-gradient(to bottom,transparent,var(--popover));pointer-events:none;opacity:0}
 #wrap.cut #fade{opacity:1}
-#morechip{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);font-weight:500;font-size:11px;line-height:14px;color:var(--text-2);background:var(--surface-raised);box-shadow:var(--sh-popover);border-radius:10px;padding:3px 9px;pointer-events:none}
+#morechip{position:absolute;right:16px;bottom:8px;font-weight:500;font-size:11px;line-height:14px;color:var(--text-2);background:var(--surface-raised);box-shadow:var(--sh-popover);border-radius:10px;padding:3px 9px;pointer-events:none}
 #morechip[hidden]{display:none}
 .empty{display:flex;flex-direction:column;align-items:center;text-align:center;padding:36px 24px 44px}
 .empty .ei{color:var(--text-3);margin-bottom:12px}
@@ -174,7 +176,9 @@ function words(it){
   if (it.kind === "session" && !it.section && !/needs you$/i.test(title)) section = "update";   // "... has finished"
   if (it.kind === "pr"){
     // older jarvis-needs: "acme-site#41  Fix the VAT total" and "checks: passing"; newer: repo, number and checks fields
+    // (jarvis-needs also puts "acme-site #41 · checks: passing" in detail, for its plain list and the chooser: not shown here)
     let repo = it.repo, num = it.number, checks = it.checks;
+    if (repo || num || checks) detail = "";
     const m = title.match(/^(\S+)#(\d+)\s+(.+)$/);
     if (m){ repo = repo || m[1]; num = num || m[2]; title = m[3]; }
     const c = String(detail).match(/^checks:\s*(\S+)/i);
@@ -192,6 +196,13 @@ function words(it){
   if (p && it.kind === "approval"){ title = p[1] + (p[3] || ""); extra = p[2]; }
   const src = sourceWords(it.source);
   if (it.kind === "decision") meta.push(document.createTextNode((src || "An agent") + " asks"));
+  else if (it.kind === "failed" && !STATUS[it.status]){
+    // a failed job in one line, "Job failed · the bank export was empty": its reason without the words around it
+    const why = String(detail).replace(/\s+/g, " ").trim().replace(/^That job hit a snag[:.]?\s*/i, "")
+      .replace(/\s*(The|Its) (report|log) has the details\.?$/i, "").replace(/[.\s]+$/, "");
+    meta.push(document.createTextNode([kind[0], why, src].filter(Boolean).join(" · ")));
+    return { title, meta, detail: "", section, wrap: true };
+  }
   else if (it.kind === "failed" || it.kind === "job") meta.push(document.createTextNode([STATUS[it.status] || kind[0], src].filter(Boolean).join(" · ")));
   else if (it.kind === "permission" || it.kind === "approval" || it.kind === "session") meta.push(document.createTextNode([src || kind[0], extra].filter(Boolean).join(" · ")));
   else meta.push(document.createTextNode(src || kind[0]));
@@ -223,15 +234,39 @@ function act(row, it, a, b){
   row.classList.add("busy"); if (b) b.disabled = true;
   send({act: it.id, key: a.key, hide: !!a.hide});
 }
+// Longer than the room: end the list so the first row that doesn't fit starts FADE above its bottom. The fade then
+// lies over that row alone (its title peeks through) and never over the buttons of the last whole row.
+const FADE = 36;
+function fit(){
+  const list = document.getElementById("list"), keep = list.scrollTop;
+  list.style.maxHeight = "";   // back to the room this screen has (--list)
+  const room = parseFloat(getComputedStyle(list).maxHeight) || 640;
+  if (list.scrollHeight <= room + 1){ overflow(); return; }
+  const top0 = list.getBoundingClientRect().top - list.scrollTop, kids = Array.from(list.children);
+  let end = 0;
+  for (let k = 1; k < kids.length; k++){
+    const top = kids[k].getBoundingClientRect().top - top0;
+    if (top + FADE > room) break;
+    if (!kids[k - 1].classList.contains("sh")) end = top + FADE;   // never a section's title alone above the fade
+  }
+  if (end > 0) list.style.maxHeight = end + "px";
+  list.scrollTop = keep;   // where you had scrolled to
+  overflow();
+}
 // the fade and "N more": only when rows are hidden below, and the chip only when two or more are
 function overflow(){
   const list = document.getElementById("list"), wrap = document.getElementById("wrap"), chip = document.getElementById("morechip");
-  const bottom = list.getBoundingClientRect().bottom - 2;
+  const bottom = list.getBoundingClientRect().bottom;
   const cut = list.scrollHeight - list.scrollTop - list.clientHeight > 2;
   wrap.classList.toggle("cut", cut);
-  const hidden = rows().filter(r => r.getBoundingClientRect().top >= bottom - 12).length;
+  const hidden = rows().filter(r => r.getBoundingClientRect().top >= bottom - FADE - 1).length;
   chip.hidden = !(cut && hidden >= 2);
   chip.textContent = hidden + " more";
+}
+let sentHeight = 0;
+function tell(){   // how tall the panel is, so tray.lua sizes the window to it
+  const h = document.getElementById("panel").offsetHeight + 28;
+  if (h !== sentHeight){ sentHeight = h; send({height: h}); }
 }
 function quote(text){   // the greeting of a draft in a heavier weight, the rest as it is
   const e = el("div", "detail quote");
@@ -249,7 +284,7 @@ function row(it){
   top.appendChild(el("div", "title", w.title));
   if (it.age) top.appendChild(el("span", "age", it.age));
   main.appendChild(top);
-  const meta = el("div", "meta");
+  const meta = el("div", w.wrap ? "meta wrap" : "meta");
   w.meta.forEach((n, k) => { if (k) meta.appendChild(document.createTextNode(" · ")); meta.appendChild(n); });
   main.appendChild(meta);
   // a permission shows exactly what will run, in a fixed-width box, so you can read it before you allow it
@@ -309,7 +344,8 @@ function render(d){
   // keep your place when the list changes under you; the first row is chosen to begin with
   const r = rows(); const keep = selId ? r.findIndex(x => x.dataset.id === selId) : -1;
   select(keep >= 0 ? keep : Math.max(0, Math.min(sel, r.length - 1)), false);
-  requestAnimationFrame(() => { overflow(); send({height: document.getElementById("panel").offsetHeight + 28}); });
+  sentHeight = 0; fit();
+  requestAnimationFrame(() => { fit(); tell(); });
 }
 // the system accent colour, as "#rrggbb": its tints, and white or near-black text on it (yellow needs dark text)
 function accent(hex){
@@ -341,6 +377,8 @@ document.getElementById("m-dismiss").addEventListener("click", e => {
 });
 document.getElementById("m-chat").addEventListener("click", e => { e.stopPropagation(); menu(false); send({chat: true}); });
 document.getElementById("list").addEventListener("scroll", overflow);
+addEventListener("resize", () => { fit(); tell(); });
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { fit(); tell(); });
 document.addEventListener("click", e => {
   if (!document.getElementById("menu").hidden && !e.target.closest("#menu")) menu(false);
   if (!e.target.closest("#panel")) send({close: true});   // the clear margin around the panel

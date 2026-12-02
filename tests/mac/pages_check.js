@@ -99,6 +99,41 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
   await page.evaluate(d => update(d), { count: 8, items: ITEMS.concat(ITEMS.map(i => Object.assign({}, i, { id: i.id + 'b' }))), dark: false, maxh: 380 });
   check('longer than the screen: the list fades out and says how many more', (await page.locator('#wrap').getAttribute('class') || '').includes('cut')
     && /^\d+ more$/.test(await page.locator('#morechip').textContent()) && (await page.locator('#morechip').isVisible()));
+  // the fade (36) lies over the next row only: every row above it is whole, buttons and all, and the next row starts
+  // exactly where the fade starts; scrolling stops the same way (scroll snap), and the chip counts the rows under it
+  const cutAt = () => page.evaluate(() => {
+    const list = document.getElementById('list'), b = list.getBoundingClientRect().bottom, edge = b - 36;
+    const r = Array.from(document.querySelectorAll('.item')).map(x => x.getBoundingClientRect());
+    const whole = r.filter(x => x.top < edge - 1), next = r.find(x => x.top >= edge - 1);
+    return { whole: whole.length, overlap: Math.max(0, ...whole.map(x => x.bottom - edge)), next: next ? next.top - edge : null,
+      hidden: r.length - whole.length, chip: document.getElementById('morechip').hidden ? '' : document.getElementById('morechip').textContent,
+      fade: document.getElementById('fade').getBoundingClientRect().height };
+  });
+  let cut = await cutAt();
+  check('...the fade covers only the next row: no whole row\'s buttons under it, and the next row starts where it starts',
+    cut.whole >= 1 && cut.overlap <= 1 && cut.next !== null && Math.abs(cut.next) <= 1 && cut.fade === 36, JSON.stringify(cut));
+  check('..."N more" counts the rows from the faded one on', cut.chip === cut.hidden + ' more', JSON.stringify(cut));
+  await page.mouse.move(226, 200); await page.mouse.wheel(0, 170); await page.waitForTimeout(700);
+  cut = await cutAt();
+  const scrolled = await page.evaluate(() => document.getElementById('list').scrollTop);
+  check('...and after scrolling, a row\'s bottom stops just above the fade (scroll snap), never under it',
+    scrolled > 0 && cut.overlap <= 1 && (cut.next === null || Math.abs(cut.next) <= 1), JSON.stringify(cut) + ' scrollTop ' + scrolled);
+  await page.evaluate(d => update(d), { count: 8, items: ITEMS.concat(ITEMS.map(i => Object.assign({}, i, { id: i.id + 'b' }))), dark: false, maxh: 2000 });
+  check('...and with room for everything there is no fade and no chip', !(await page.locator('#wrap').getAttribute('class') || '').includes('cut')
+    && !(await page.locator('#morechip').isVisible()));
+  // a failed job in one line: "Job failed · <reason>", no paragraph repeating it; its buttons stay
+  const FAILED = [{ id: 'job:1131', kind: 'failed', title: 'Reconcile the November payouts', detail: 'That job hit a snag: the bank export was empty. The report has the details.',
+    source: 'voice', age: '14m', actions: [{ key: 'read', label: 'Read Report', primary: true, hide: true }, { key: 'retry', label: 'Try Again' }, { key: 'dismiss', label: 'Dismiss' }] },
+    { id: 'pr:https://github.example/x/2', kind: 'pr', title: 'Move the footer links into one list', detail: 'acme-site #42 · checks: failing', repo: 'acme-site', number: 42, checks: 'failing',
+      source: 'acme-site', age: '3h', section: 'update', actions: [{ key: 'open', label: 'Open on GitHub', primary: true, hide: true }, { key: 'dismiss', label: 'Dismiss' }] }];
+  await page.evaluate(d => update(d), { count: 2, items: FAILED, dark: false, maxh: 700 });
+  check('a failed job says why in its one line, "Job failed · the bank export was empty", with no paragraph under it',
+    (await page.locator('.item').nth(0).locator('.meta').textContent()) === 'Job failed · the bank export was empty' && (await page.locator('.item').nth(0).locator('.detail').count()) === 0,
+    await page.locator('.item').nth(0).locator('.meta').textContent());
+  check('...and keeps Read Report, Try Again and Dismiss', (await page.locator('.item').nth(0).locator('button').allTextContents()).join('|') === 'Read Report|Try Again|Dismiss');
+  check('a pull request from today\'s jarvis-needs: its line from the fields, the plain-list detail not shown again',
+    (await page.locator('.item').nth(1).locator('.meta').textContent()) === 'acme-site #42 · Checks failing' && (await page.locator('.item').nth(1).locator('.detail').count()) === 0,
+    await page.locator('.item').nth(1).locator('.meta').textContent());
   // the ⋯ menu: Dismiss All Updates dismisses the updates only; Open Jarvis Chat
   await page.evaluate(d => update(d), { count: 4, items: ITEMS, dark: false, maxh: 700 });
   await forget(page); await page.locator('#more').click(); await page.locator('#m-dismiss').click();

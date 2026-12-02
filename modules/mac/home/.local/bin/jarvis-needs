@@ -317,9 +317,12 @@ def from_prs(sn):
         url = p.get("url", "")
         if not url or p.get("isDraft") or f"pr:{url}" in sn:
             continue
-        # the tray shows "acme-site #41 · Checks passing" from the repo, number and checks fields; the title is the PR's own
+        # the title is the PR's own. The tray builds "acme-site #41 · Checks passing" from the repo, number and checks
+        # fields; detail says the same in words for the plain list (read by the voice) and the chooser
+        where = " ".join(x for x in (str(p.get("repo") or ""), f"#{p['number']}" if p.get("number") not in (None, "") else "") if x)
+        detail = " · ".join(x for x in (where, f"checks: {p.get('checks') or '?'}") if x)
         out.append({"id": f"pr:{url}", "kind": "pr", "title": str(p.get("title", "")) or f"{p.get('repo', '')}#{p.get('number', '')}",
-                    "detail": "", "repo": p.get("repo", ""), "number": p.get("number", ""), "checks": p.get("checks", ""),
+                    "detail": detail, "repo": p.get("repo", ""), "number": p.get("number", ""), "checks": p.get("checks", ""),
                     "source": p.get("repo", ""), "ts": now(), "seenkey": f"pr:{url}", "url": url,
                     "actions": [{"key": "open", "label": "Open on GitHub", "primary": True, "hide": True}, {"key": "dismiss", "label": "Dismiss"}]})
     return out
