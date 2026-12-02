@@ -63,6 +63,7 @@ body{margin:0;color:var(--text);font:400 15px/24px -apple-system,BlinkMacSystemF
 #bar .ttl span{display:block;font-size:11px;line-height:14px;color:var(--text-2);letter-spacing:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #bar button{all:unset;height:28px;min-width:28px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;gap:5px;color:var(--text-2);padding:0 6px}
 #bar button:hover{background:var(--fill-hover);color:var(--text)}
+#bar button[hidden]{display:none}
 #bar button:focus-visible{box-shadow:0 0 0 3px rgba(0,136,255,.45)}
 #bar svg,.cb svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 #bar .done{color:var(--success-text)}
