@@ -88,7 +88,8 @@ Item {
     Rectangle {
         id: card
         x: (root.width - width) / 2
-        y: root.centered ? ChatLayout.welcomeSlotY - root.listHeight : -height - Mac.space.l
+        // in the slot; in a short window it stays in view while the welcome scrolls
+        y: root.centered ? Math.max(Mac.space.s, ChatLayout.welcomeSlotY) - root.listHeight : -height - Mac.space.l
         width: root.cardWidth
         height: content.implicitHeight
         radius: Mac.radius.composer
