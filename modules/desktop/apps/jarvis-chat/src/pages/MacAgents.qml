@@ -20,6 +20,8 @@ Item {
     readonly property int inset: pageArea.width < 600 ? Mac.space.xl : Mac.space.xxl
     // In a narrow window the inspector floats over the page instead of taking room from it.
     readonly property bool inspectorFloats: width - 368 < 420
+    // The inspector's width (Main.qml keeps the toast clear of it).
+    readonly property real inspectorWidth: inspector.width
     // Cards under the floating inspector lay out in the room left of it, when that room
     // holds a card at its narrowest (one column of 240 pt); the selected card is then
     // whole and in view. Where it doesn't (720 pt with the sidebar open), they keep the
@@ -216,6 +218,8 @@ Item {
                     width: macAgents.inset - Mac.space.s   // stops short of the selected card's ring
                     height: parent.height
                     color: theme.canvas   // the page's own (a dashboard page)
+                    // the hidden card under the strip takes no clicks or hovers through it
+                    MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons }
                 }
                 Repeater {
                     model: sidewaysCover.visible ? body.item.blocks : []

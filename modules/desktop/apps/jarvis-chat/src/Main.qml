@@ -116,11 +116,11 @@ ApplicationWindow {
     }
 
     // ---- Mac: where a toast may sit (Toast.qml) ----
-    // The Agents page in the Plain look and its inspector pane (pages/MacAgents.qml:276 makes
-    // it min(368, max(300, 45% of the page)) wide, docked or floating at the page's right).
+    // The Agents page in the Plain look and its inspector pane (docked or floating at the
+    // page's right; the page says how wide it is).
     readonly property var macAgentsPage: isMac && view === "agents" && viewLoader.item && viewLoader.item.macPlain ? viewLoader.item : null
     readonly property bool macInspectorOpen: macAgentsPage !== null && (macAgentsPage.panelShown || macAgentsPage.suggestionsShown)
-    readonly property real macInspectorWidth: macInspectorOpen ? Math.min(368, Math.max(300, macAgentsPage.width * 0.45)) : 0
+    readonly property real macInspectorWidth: macInspectorOpen ? macAgentsPage.macInspectorWidth : 0
     // The toast never sits on the inspector: it is centred on the page left of it, or, when
     // that is too narrow for a sentence (a small window with the sidebar open, the inspector
     // floating), on everything left of the inspector, over the sidebar's list with the

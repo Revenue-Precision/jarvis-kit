@@ -110,6 +110,10 @@ FocusScope {
     // The agent's panel or the suggestions, wherever they show (the pop-ups, or the Mac inspector).
     readonly property bool panelShown: macPlain ? macInspector === "agent" && current !== null : panel.opened
     readonly property bool suggestionsShown: macPlain ? macInspector === "suggestions" : suggestions.opened
+    // Mac: the inspector pane's width while it shows, and whether it floats (Main.qml keeps
+    // the toast clear of it).
+    readonly property real macInspectorWidth: macPlain && macLoader.item && macLoader.item.inspectorOpen ? macLoader.item.inspectorWidth : 0
+    readonly property bool macInspectorFloats: macPlain && !!macLoader.item && macLoader.item.inspectorFloats
     readonly property var panelSuggestions: macPlain ? (current ? suggestionsFor(current.id) : []) : panel.suggestions
     function toggleSuggestions() {
         if (macPlain) macInspector = macInspector === "suggestions" ? "" : "suggestions"

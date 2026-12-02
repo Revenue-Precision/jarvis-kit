@@ -1831,6 +1831,7 @@ ApplicationWindow {
         Translator translator(dir.path() + "/language", ":/i18n");
         QStringList problems;
         QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
 
         QQmlApplicationEngine engine;
         QQmlContext *context = engine.rootContext();
@@ -2131,6 +2132,20 @@ ApplicationWindow {
                 QVERIFY2(tab->property("panelShown").toBool(), what);
                 // modal and not closed by Esc on its own: the window's Esc stops at the page
                 QVERIFY(theme.modalPopupOpen(eval("win.Overlay.overlay").value<QQuickItem *>()));
+            } else {
+                QObject *page = nullptr;   // the Plain page (pages/MacAgents.qml) with the inspector
+                for (QObject *o : tab->findChildren<QObject *>())
+                    if (QString::fromLatin1(o->metaObject()->className()).startsWith("MacAgents_"))
+                        page = o;
+                QVERIFY(page);
+                if (!page->property("askFocused").toBool())
+                    QVERIFY(QMetaObject::invokeMethod(page, "focusAsk"));
+                QTRY_VERIFY2(page->property("askFocused").toBool(),
+                             qPrintable(QString("focus on %1").arg(window->activeFocusItem() ? window->activeFocusItem()->metaObject()->className() : "nothing")));
+                esc();
+                QTRY_VERIFY2(!page->property("askFocused").toBool(), what);
+                QVERIFY2(tab->property("panelShown").toBool(), what);
+                QCOMPARE(window->property("view").toString(), QString("agents"));
             }
             esc();
             QTRY_VERIFY2(!tab->property("panelShown").toBool(), what);
@@ -3172,6 +3187,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         Translator translator(rig->dir.path() + "/language", ":/i18n");
         QStringList problems;
         QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
 
         QQmlApplicationEngine engine;
         QQmlContext *context = engine.rootContext();
@@ -3396,6 +3412,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         Translator translator(rig->dir.path() + "/language", ":/i18n");
         QStringList problems;
         QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
 
         QQmlApplicationEngine engine;
         QQmlContext *context = engine.rootContext();
@@ -3569,6 +3586,7 @@ ApplicationWindow {
         Translator translator(dir.path() + "/language", ":/i18n");
         QStringList problems;
         QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
 
         QQmlApplicationEngine engine;
         QQmlContext *context = engine.rootContext();
@@ -3672,6 +3690,7 @@ ApplicationWindow {
         Translator translator(dir.path() + "/language", ":/i18n");
         QStringList problems;
         QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
 
         QQmlApplicationEngine engine;
         QQmlContext *context = engine.rootContext();
