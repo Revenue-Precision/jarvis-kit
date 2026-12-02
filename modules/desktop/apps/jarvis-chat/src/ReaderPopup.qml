@@ -63,9 +63,6 @@ Popup {
                 color: closeHover.hovered ? theme.strong : theme.muted
                 HoverHandler { id: closeHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: root.close() }
-                Accessible.role: Accessible.Button
-                Accessible.name: qsTr("Close")
-                Accessible.onPressAction: root.close()
             }
         }
         Flickable {
@@ -110,7 +107,8 @@ Popup {
             contentHeight: macBody.implicitHeight + 28 + 40
             boundsBehavior: Flickable.StopAtBounds
             clip: true
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            // (Linux: the Mac look's scroll bar stays out of the accessibility tree)
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; Accessible.ignored: !isMac }
             ColumnLayout {
                 id: macBody
                 y: 28

@@ -11,6 +11,7 @@ Item {
     implicitWidth: Mac.size.dot
     implicitHeight: Mac.size.dot
     Accessible.role: Accessible.StaticText
+    Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
     Accessible.name: status === "working" ? qsTr("Working") : status === "needs" ? qsTr("Needs you")
                    : status === "failed" ? qsTr("Failed") : status === "done" ? qsTr("Done")
                    : status === "off" ? qsTr("Off") : qsTr("Idle")

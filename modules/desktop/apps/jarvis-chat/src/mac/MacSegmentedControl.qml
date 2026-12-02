@@ -15,6 +15,7 @@ Item {
     activeFocusOnTab: enabled
     opacity: enabled ? 1 : 0.4
     Accessible.role: Accessible.PageTabList
+    Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
     Accessible.focusable: true
     Keys.onLeftPressed: if (currentIndex > 0) { currentIndex--; activated(currentIndex) }
     Keys.onRightPressed: if (currentIndex < model.length - 1) { currentIndex++; activated(currentIndex) }
@@ -48,6 +49,7 @@ Item {
                 width: label.implicitWidth + 20
                 height: 20
                 Accessible.role: Accessible.PageTab
+                Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
                 Accessible.name: label.text
                 Accessible.selected: selected
                 Accessible.onPressAction: {

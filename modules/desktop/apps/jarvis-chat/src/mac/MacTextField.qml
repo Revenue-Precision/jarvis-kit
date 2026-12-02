@@ -61,6 +61,7 @@ FocusScope {
         anchors.verticalCenter: parent.verticalCenter
         focus: true
         Accessible.role: Accessible.EditableText
+        Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
         Accessible.name: root.placeholderText
         Accessible.searchEdit: root.icon === "search"
         Accessible.passwordEdit: echoMode === TextInput.Password
@@ -90,6 +91,7 @@ FocusScope {
         height: 16
         visible: root.clearButton && input.text.length > 0
         Accessible.role: Accessible.Button
+        Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
         Accessible.name: qsTr("Clear")
         Accessible.onPressAction: { input.text = ""; input.forceActiveFocus() }
         Rectangle { anchors.fill: parent; radius: 8; color: theme.text3 }

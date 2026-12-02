@@ -19,6 +19,7 @@ Rectangle {
 
     implicitHeight: Mac.size.tag
     Accessible.role: Accessible.StaticText
+    Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
     Accessible.name: text
     implicitWidth: row.implicitWidth + 16
     radius: height / 2

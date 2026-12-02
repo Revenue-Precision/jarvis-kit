@@ -54,7 +54,7 @@ Window {
     }
     // Esc (Main.qml's shortcut takes it in every window): an open pop-up first, then the window.
     function handleEscape() {
-        if (!theme.closeTopPopup(Overlay.overlay)) close()
+        if (!theme.closeTopPopup(Overlay.overlay) && !theme.modalPopupOpen(Overlay.overlay)) close()
     }
     function select(step) {
         const i = tabs.indexOf(currentTab)

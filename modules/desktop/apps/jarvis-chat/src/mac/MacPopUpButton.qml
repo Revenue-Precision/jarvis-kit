@@ -36,6 +36,7 @@ Item {
     activeFocusOnTab: enabled
     opacity: enabled ? 1 : 0.4
     Accessible.role: Accessible.ComboBox
+    Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
     Accessible.name: currentText
     Accessible.focusable: true
     Accessible.onPressAction: if (enabled) popup()

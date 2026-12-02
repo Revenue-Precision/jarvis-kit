@@ -2035,6 +2035,192 @@ ApplicationWindow {
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
+    // Mac, the Agents page: Esc reaches the page's own pop-ups (the keys sheet;
+    // in the HUD look the agent panel, Ask first, and the suggestions) and stays
+    // on the page; a menu over the page closes before them; and a modal pop-up
+    // Esc may not close keeps Esc from the rest of the window.
+    void macAgentsEscReachesThePage()
+    {
+        MacKit mk;
+        // its list names the look agents-view.json keeps, as jarvis-agents does
+        script(mk.paths.bin + "/jarvis-agents", QString(
+            "#!/bin/sh\ncase \"$1\" in\n"
+            "list) t=$(grep -o hud '%1/agents-view.json' 2>/dev/null || echo plain)\n"
+            "  echo '{\"agents\": [{\"id\": \"metrics\", \"name\": \"Metrics review\", \"state\": \"ok\", "
+            "\"schedule\": \"Weekdays 07:30\", \"report\": \"r.md\"}, {\"id\": \"eod\", \"name\": \"End-of-day wrap\", "
+            "\"state\": \"off\"}], \"theme\": \"'$t'\"}';;\n"
+            "suggestions) echo '{\"items\": []}';;\n*) echo ok;;\nesac\n").arg(mk.paths.config));
+        QTemporaryDir dir;
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(mk.paths);
+        Connections connections(connectionPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        QQmlApplicationEngine engine;
+        QQuickWindow *window = loadRealMain(engine, true, theme, backend, kit, connections, translator);
+        QVERIFY(window);
+        auto eval = [&](const QString &code) {
+            QQmlExpression expression(qmlContext(window), window, code);
+            const QVariant value = expression.evaluate();
+            if (expression.hasError())
+                qWarning() << "qrc:/ test expression:" << expression.error().toString();
+            return value;
+        };
+        auto esc = [&] { QTest::keyClick(window, Qt::Key_Escape); QTest::qWait(250); };
+        eval("win.agentsMode = 'cards'; win.showView('agents')");
+        QTRY_VERIFY(kit.agentsView().value("agents").toList().size() > 0);
+        QObject *tab = nullptr;
+        QTRY_VERIFY((tab = eval("viewLoader.item").value<QObject *>()) != nullptr);
+        QTRY_VERIFY(tab->property("viewMode").toBool());
+
+        for (const QString look : {"plain", "hud"}) {
+            // the look agents-view.json names (the fake jarvis-agents keeps nothing)
+            QDir().mkpath(mk.paths.config);
+            write(mk.paths.config + "/agents-view.json", "{\"theme\": \"" + look.toUtf8() + "\"}");
+            kit.setAgentsTheme(look);
+            QTRY_COMPARE(tab->property("macPlain").toBool(), look == "plain");
+            QTest::qWait(500);
+            QCOMPARE(tab->property("macPlain").toBool(), look == "plain");
+            const QByteArray what = look.toUtf8();
+
+            // the "?" keys sheet: Esc closes it, the page stays
+            QVERIFY(QMetaObject::invokeMethod(tab, "toggleKeys"));
+            QTRY_VERIFY2(tab->property("keysVisible").toBool(), what);
+            esc();
+            QTRY_VERIFY2(!tab->property("keysVisible").toBool(), what);
+            QCOMPARE(window->property("view").toString(), QString("agents"));
+
+            // a menu over the panel (the inspector in Plain) closes first, then the panel
+            QObject *menu = eval("Qt.createQmlObject('import QtQuick; import \"qrc:/mac\"; MacMenu { model: [{ text: \"One\" }] }',"
+                                 " win.contentItem, 'menu')").value<QObject *>();
+            QVERIFY(menu);
+            QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
+            QTRY_VERIFY(tab->property("panelShown").toBool());
+            QVERIFY(QMetaObject::invokeMethod(menu, "popupAt", Q_ARG(QVariant, QVariant::fromValue(window->contentItem())),
+                                              Q_ARG(QVariant, 400), Q_ARG(QVariant, 200)));
+            QTRY_VERIFY(menu->property("opened").toBool());
+            esc();
+            QTRY_VERIFY2(!menu->property("visible").toBool(), what);
+            QVERIFY2(tab->property("panelShown").toBool(), what);
+            esc();
+            QTRY_VERIFY2(!tab->property("panelShown").toBool(), what);
+            QCOMPARE(window->property("view").toString(), QString("agents"));
+            menu->deleteLater();
+
+            // the agent panel (the inspector in Plain): Esc leaves Ask first, then closes it
+            QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, true)));
+            QTRY_VERIFY2(tab->property("panelShown").toBool(), what);
+            if (look == "hud") {
+                QObject *panel = nullptr;   // the HUD's AgentPanel (not a Plain page left over)
+                for (QObject *o : tab->findChildren<QObject *>("agentPanel"))
+                    if (QString::fromLatin1(o->metaObject()->className()).startsWith("AgentPanel"))
+                        panel = o;
+                QVERIFY(panel);
+                QTRY_VERIFY(panel->property("opened").toBool());
+                if (!panel->property("askFocused").toBool())
+                    QVERIFY(QMetaObject::invokeMethod(panel, "focusAsk"));
+                QTRY_VERIFY2(panel->property("askFocused").toBool(),
+                             qPrintable(QString("focus on %1").arg(window->activeFocusItem() ? window->activeFocusItem()->metaObject()->className() : "nothing")));
+                esc();
+                QTRY_VERIFY2(!panel->property("askFocused").toBool(), what);
+                QVERIFY2(tab->property("panelShown").toBool(), what);
+                // modal and not closed by Esc on its own: the window's Esc stops at the page
+                QVERIFY(theme.modalPopupOpen(eval("win.Overlay.overlay").value<QQuickItem *>()));
+            }
+            esc();
+            QTRY_VERIFY2(!tab->property("panelShown").toBool(), what);
+            QCOMPARE(window->property("view").toString(), QString("agents"));
+
+            // the keys sheet over the panel: the sheet first
+            QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
+            QTRY_VERIFY(tab->property("panelShown").toBool());
+            QVERIFY(QMetaObject::invokeMethod(tab, "toggleKeys"));
+            QTRY_VERIFY(tab->property("keysVisible").toBool());
+            esc();
+            QTRY_VERIFY2(!tab->property("keysVisible").toBool(), what);
+            QVERIFY2(tab->property("panelShown").toBool(), what);
+            esc();
+            QTRY_VERIFY2(!tab->property("panelShown").toBool(), what);
+
+            // the suggestions
+            QVERIFY(QMetaObject::invokeMethod(tab, "openSuggestions"));
+            QTRY_VERIFY2(tab->property("suggestionsShown").toBool(), what);
+            esc();
+            QTRY_VERIFY2(!tab->property("suggestionsShown").toBool(), what);
+            QCOMPARE(window->property("view").toString(), QString("agents"));
+        }
+
+        // a modal pop-up that Esc may not close: nothing else happens (no view change)
+        QObject *modal = eval("Qt.createQmlObject('import QtQuick; import QtQuick.Controls; Popup { modal: true;"
+                              " closePolicy: Popup.NoAutoClose; width: 100; height: 100 }', win.contentItem, 'modal')").value<QObject *>();
+        QVERIFY(modal);
+        QVERIFY(QMetaObject::invokeMethod(modal, "open"));
+        QTRY_VERIFY(modal->property("opened").toBool());
+        esc();
+        QVERIFY(modal->property("visible").toBool());
+        QCOMPARE(window->property("view").toString(), QString("agents"));
+        QVERIFY(QMetaObject::invokeMethod(modal, "close"));
+        QTRY_VERIFY(!modal->property("visible").toBool());
+        // and with nothing open, Esc goes back to the chat
+        esc();
+        QTRY_COMPARE(window->property("view").toString(), QString("chat"));
+
+        qInstallMessageHandler(previous);
+        problems.removeIf([](const QString &p) {
+            return p.contains("Binding loop detected for property \"target\"") || p.contains("containerStyle");
+        });
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // Linux keeps e4f88d8's Esc: the window's own steps, in order. An open
+    // "Delete this chat?" dialog does not take Esc (it never did; Esc goes back
+    // to the chat, then to the composer, and the dialog stays).
+    void linuxEscKeepsItsOrder()
+    {
+        MacKit mk;
+        QTemporaryDir dir;
+        const QString chatId = "20260102-000000-bbbbbbbb";
+        {
+            ConversationStore store(dir.filePath("data") + "/conversations");
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            QVERIFY(store.save(Conversation{chatId, "Plan the launch", "s2", dir.path(), now, now, {}}));
+        }
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(mk.paths);
+        Connections connections(connectionPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QQmlApplicationEngine engine;
+        QQuickWindow *window = loadRealMain(engine, false, theme, backend, kit, connections, translator);
+        QVERIFY(window);
+        auto eval = [&](const QString &code) {
+            QQmlExpression expression(qmlContext(window), window, code);
+            const QVariant value = expression.evaluate();
+            if (expression.hasError())
+                qWarning() << "qrc:/ test expression:" << expression.error().toString();
+            return value;
+        };
+        auto esc = [&] { QTest::keyClick(window, Qt::Key_Escape); QTest::qWait(250); };
+        QVERIFY(eval("paletteLoader.item").value<QObject *>() == nullptr);
+        QObject *confirm = nullptr;
+        for (QObject *o : window->findChildren<QObject *>())
+            if (QString::fromLatin1(o->metaObject()->className()).startsWith("ConfirmDelete"))
+                confirm = o;
+        QVERIFY(confirm);
+        eval("win.showView('today')");
+        QVERIFY(QMetaObject::invokeMethod(confirm, "ask", Q_ARG(QVariant, chatId), Q_ARG(QVariant, QString("Plan the launch"))));
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        esc();
+        QTRY_COMPARE(window->property("view").toString(), QString("chat"));
+        QVERIFY(confirm->property("visible").toBool());
+        esc();
+        QVERIFY(confirm->property("visible").toBool());
+        QCOMPARE(backend.conversations().size(), 1);
+        QVERIFY(QMetaObject::invokeMethod(confirm, "close"));
+    }
+
     // Every key is in the Portuguese catalog once: the JSON reader keeps only
     // one of two equal keys, so a second (merged) translation would be lost.
     void portugueseHasEachKeyOnce()
@@ -3491,6 +3677,38 @@ ApplicationWindow {
 }
 )", QUrl("qrc:/MacSettingsTest.qml"));
         return engine.rootObjects().isEmpty() ? nullptr : engine.rootObjects().first();
+    }
+
+    // The real Main.qml, as it ships (on Qt 6.4 without the pop-ups and corner
+    // scale that need 6.5), with the Mac or the Linux context.
+    static QQuickWindow *loadRealMain(QQmlApplicationEngine &engine, bool mac, Theme &theme, Backend &backend,
+                                      Kit &kit, Connections &connections, Translator &translator)
+    {
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("kit", &kit);
+        context->setContextProperty("connections", &connections);
+        context->setContextProperty("mod", mac ? QStringLiteral("⌘") : QStringLiteral("Ctrl+"));
+        context->setContextProperty("isMac", mac);
+        context->setContextProperty("macUnifiedTitleBar", mac);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        QFile mainFile(":/Main.qml");
+        if (!mainFile.open(QIODevice::ReadOnly))
+            return nullptr;
+        QString main = QString::fromUtf8(mainFile.readAll());
+        if (QLibraryInfo::version() < QVersionNumber(6, 5)) {
+            main.replace("    Material.roundedScale: theme.radius\n", "");
+            main.replace("    SettingsPanel { id: settings;", "    Popup { id: settings;");
+            main.replace("    ReaderPopup { id: reader;", "    Popup { function show(title, text) { open() } id: reader;");
+        }
+        engine.loadData(main.toUtf8(), QUrl("qrc:/Main.qml"));
+        if (engine.rootObjects().isEmpty())
+            return nullptr;
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        window->requestActivate();
+        return QTest::qWaitForWindowActive(window) ? window : nullptr;
     }
 
     static QtMessageHandler installQmlProblemCatcher(QStringList *problems)

@@ -160,10 +160,13 @@ public:
     bool compact() const { return m_compact; }
     void setCompact(bool compact);
     // Esc: closes the topmost open pop-up (menu, sheet, palette, dialog) in a
-    // window's overlay (`Overlay.overlay` in QML) and says whether there was one
-    // to close. Tooltips don't count; a modal pop-up that Esc may not close
-    // keeps Esc to itself (true, left open).
+    // window's overlay (`Overlay.overlay` in QML) when Esc may close it
+    // (CloseOnEscape), and says whether it closed one. Tooltips and pop-ups
+    // already closing don't count.
     Q_INVOKABLE bool closeTopPopup(QQuickItem *overlay) const;
+    // Esc: the topmost open pop-up is modal (one Esc may not close, such as the
+    // Agents page's own, which that page closes itself): Esc stops there.
+    Q_INVOKABLE bool modalPopupOpen(QQuickItem *overlay) const;
     // One token by name; the Linux mapping for a token the palette lacks.
     QString token(const QString &name) const;
 

@@ -33,6 +33,7 @@ Item {
     activeFocusOnTab: enabled
     opacity: enabled ? 1 : 0.4
     Accessible.role: Accessible.Button
+    Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
     Accessible.name: text.length > 0 ? text : toolTip
     Accessible.description: text.length > 0 && toolTip !== text ? toolTip : ""
     Accessible.focusable: true
