@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis agent loop: one dispatcher pass for this lane (reads Hub cards, starts bots, checks evidence)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-loop tick
+TimeoutStartSec=3600
+# the builds it starts run on after the pass ends
+KillMode=process

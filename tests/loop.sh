@@ -80,3 +80,111 @@ sys.exit(any(x in s for x in (\"abc123\", \"xyz\", \"ABCDEFGH\", \"ghp_abc\")))'
 check "watchdog: RP config is valid JSON with stable unique keys" "python3 -c 'import json,sys; k=[c[\"key\"] for c in json.load(open(sys.argv[1]))[\"checks\"]]; sys.exit(len(k)!=len(set(k)))' profiles/server/home/.config/jarvis/watchdog.json"
 HOME=$LH python3 "$W/jarvis-watchdog" adopt pay T26-1 >/dev/null; HOME=$LH python3 "$W/jarvis-watchdog" adopt site T26-1 >/dev/null
 check "watchdog adopt: existing Hub tasks are tracked, one task for several keys" "HOME='$LH' python3 '$W/jarvis-watchdog' status | grep -c 'task T26-1' | grep -qx 2"
+
+# --- jarvis-loop: the dispatcher end to end on a fake Hub (file), fake gh, fake agent and fake reviewer
+R=$L/loop; RH=$R/home; RB=$RH/.local/bin; mkdir -p "$RB" "$RH/.config/jarvis" "$R/fakebin" "$R/www/loop-t26-1-fix-the-cart-button"
+cp "$W/jarvis-loop" "$W/jarvis-loop-check" "$W/jarvis-backlog" "$RB/"; cp modules/core/home/.local/bin/jarvis-human "$RB/"
+printf '#!/bin/sh\nexit 0\n' > "$RB/jarvis-log"; printf '#!/bin/sh\necho "$*" >> "$HOME/notified"\n' > "$RB/jarvis-notify"
+echo '{"plans": {"month": 1}}' > "$R/www/loop-t26-1-fix-the-cart-button/status.json"; echo ok > "$R/www/loop-t26-1-fix-the-cart-button/index.html"
+# fake agent: records what it was given, opens "PR #7", leaves a human step for the reviewer
+cat > "$RB/jarvis-agent" <<'EOF'
+#!/bin/sh
+printf '%s\n---\nturns=%s settings=%s model=%s nodb=%s\n' "$3" "$JARVIS_MAX_TURNS" "$JARVIS_AGENT_SETTINGS" "$JARVIS_AGENT_MODEL" "$JARVIS_NO_DB_WRITES" >> "$HOME/agent-tasks"
+printf 'SPOKEN: Fixed the cart button.\n---\nPR: https://github.com/org/shop/pull/7\n\n## For Kim\n- Approve the new button copy\n' > "$JARVIS_RESULT_FILE"
+echo '{"num_turns": 12, "subtype": "success"}' > "$JARVIS_RESULT_FILE.json"; echo 0 > "$JARVIS_RESULT_FILE.rc"
+EOF
+# fake reviewer: blocks the first time (one real blocker, one without evidence), passes after
+cat > "$RB/jarvis-claude" <<'EOF'
+#!/bin/sh
+cat > /dev/null; n=$(cat "$HOME/reviews" 2>/dev/null || echo 0); echo $((n+1)) > "$HOME/reviews"
+if [ "$n" = 0 ]; then
+  printf '```json\n{"verdict":"block","blockers":[{"file":"app.ts","line":3,"quote":"const total = price * qty","trigger":"qty 0","breaks":"free orders"},{"file":"nope.ts","line":1,"quote":"zzz","trigger":"t","breaks":"made up"}],"notes":[],"summary":"Fixes the button."}\n```\n'
+else printf '```json\n{"verdict":"pass","blockers":[],"notes":["name the constant"],"summary":"Fixes the cart button."}\n```\n'; fi
+EOF
+cat > "$R/fakebin/gh" <<'EOF'
+#!/bin/sh
+case "$1 $2" in
+  "pr view") printf '{"number":7,"url":"https://github.com/org/shop/pull/7","title":"Fix the cart button","body":"Hub: T26-1","state":"%s","headRefName":"loop/t26-1-fix-the-cart-button","headRefOid":"abc123","baseRefName":"dev","mergeCommit":{"oid":"m1"},"mergedAt":"2026-12-02T10:00:00Z","files":[{"path":"app.ts","additions":3,"deletions":1}]}\n' "$(cat "$HOME/pr-state")" ;;
+  "pr diff") printf 'diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1,3 +1,3 @@\n+const total = price * qty\n' ;;
+  "pr list") echo '[]' ;;
+  api*) case "$2" in *compare*) echo '{"status":"behind"}' ;; *) echo '[]' ;; esac ;;
+esac
+EOF
+chmod +x "$RB"/* "$R/fakebin/gh"; echo OPEN > "$RH/pr-state"
+PORT2=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+python3 -m http.server "$PORT2" --bind 127.0.0.1 --directory "$R/www" >/dev/null 2>&1 & WPID2=$!
+for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$PORT2/" && break; sleep 0.1; done
+cat > "$RH/.config/jarvis/loop.json" <<EOF
+{"enabled": true, "lane": "kim", "me": "Kim", "hours": [0, 24], "weekends": true, "max_attempts": 2,
+ "products": {"shop": {"agent": "shop", "repo": "org/shop", "base": "dev", "reviewer": "Kim", "owner": "Robin",
+   "preview": {"url_template": "http://127.0.0.1:$PORT2/{branch}", "paths": [{"path": "/", "expect": 200}, {"path": "/status.json", "json": "plans"}], "required": true}}}}
+EOF
+FUT=$(date -d '+5 days' +%F)
+cat > "$R/hub.json" <<EOF
+{"tasks": [
+ {"id": "t1", "code": "T26-1", "title": "Fix the cart button", "product": "shop", "stage": "Approved", "status": "sprint", "priority": "medium", "blocked": false, "loop_attempts": 0, "description": "The cart button does nothing on phones."},
+ {"id": "t2", "code": "T26-2", "title": "Later", "product": "shop", "stage": "Approved", "status": "sprint", "priority": "high", "not_before": "$FUT", "blocked": false, "loop_attempts": 0},
+ {"id": "t3", "code": "T26-3", "title": "Stuck", "product": "shop", "stage": "Approved", "status": "sprint", "priority": "high", "blocked": true, "loop_attempts": 2},
+ {"id": "t4", "code": "T26-4", "title": "Other product", "product": "else", "stage": "Approved", "status": "sprint", "blocked": false}],
+ "comments": []}
+EOF
+lt() {   # one tick, then wait for the (fake) build it started
+  HOME=$RH PATH="$R/fakebin:$PATH" JARVIS_LOOP_HUB_FAKE=$R/hub.json python3 "$RB/jarvis-loop" tick >> "$R/ticks.log" 2>&1
+  for _ in $(seq 50); do ls "$RH/.local/state/jarvis/loop/runs/"*.md 2>/dev/null | while read -r f; do [ -e "$f.rc" ] || echo x; done | grep -q x || break; sleep 0.1; done
+}
+card() { python3 -c 'import json,sys; t=[t for t in json.load(open(sys.argv[1]))["tasks"] if t["code"]==sys.argv[2]][0]; print(t.get(sys.argv[3]))' "$R/hub.json" "$1" "$2"; }
+lt
+check "loop: claims the due card and starts a build (Opus, turn cap, Stop hook, no DB writes)" "[ \"\$(card T26-1 stage)\" = Building ] && [ \"\$(card T26-1 claimed_by)\" = loop:kim ] && grep -q 'turns=80 settings=.*stop-hook.json model=claude-opus-5-5 nodb=1' '$RH/agent-tasks'"
+check "loop: leaves not_before, blocked and other products' cards alone" "[ \"\$(card T26-2 stage)\" = Approved ] && [ \"\$(card T26-2 claimed_by)\" = None ] && [ \"\$(card T26-3 claimed_by)\" = None ] && [ \"\$(card T26-4 claimed_by)\" = None ]"
+lt
+check "loop: PR found, human steps posted (jarvis-human's parser), review blocked on evidence, back to Build" "[ \"\$(card T26-1 pr_url)\" = https://github.com/org/shop/pull/7 ] && grep -q 'Approve the new button copy' '$R/hub.json' && [ \"\$(card T26-1 loop_attempts)\" = 1 ] && grep -q 'app.ts:3' '$R/hub.json'"
+check "loop: a blocker without evidence is only a note" "grep -q 'unverified, not blocking' '$R/hub.json'"
+lt
+check "loop: the rebuild gets the blockers to fix" "grep -c 'app.ts:3' '$RH/agent-tasks' | grep -qx 1"
+lt
+check "loop: review passes and the preview answers → PR review, assigned to the reviewer" "[ \"\$(card T26-1 stage)\" = 'PR review' ] && [ \"\$(card T26-1 assigned_to)\" = Kim ] && grep -q 'Ready for review' '$R/hub.json' && grep -q '$PORT2/loop-t26-1-fix-the-cart-button' '$R/hub.json'"
+echo MERGED > "$RH/pr-state"; lt
+check "loop: merged into dev → Releasing" "[ \"\$(card T26-1 stage)\" = Releasing ]"
+lt
+check "loop: on main → Done, claim released" "[ \"\$(card T26-1 stage)\" = Done ] && [ \"\$(card T26-1 status)\" = done ] && [ \"\$(card T26-1 claimed_by)\" = None ]"
+kill "$WPID2" 2>/dev/null
+check "loop: --dry writes nothing" "cp '$R/hub.json' '$R/before.json'; python3 - '$R/hub.json' <<'PY'
+import json,sys; d=json.load(open(sys.argv[1])); d['tasks'][0].update(stage='Approved', claimed_by=None); json.dump(d,open(sys.argv[1],'w'))
+PY
+cp '$R/hub.json' '$R/before.json'; HOME='$RH' PATH='$R/fakebin:$PATH' JARVIS_LOOP_HUB_FAKE='$R/hub.json' python3 '$RB/jarvis-loop' tick --dry | grep -q 'would start' && cmp -s '$R/hub.json' '$R/before.json'"
+check "loop: launchd plist for the Mac mini parses (keeps builds alive)" "HOME='$RH' python3 '$RB/jarvis-loop' launchd | python3 -c 'import plistlib,sys; p=plistlib.loads(sys.stdin.buffer.read()); sys.exit(not (p[\"StartInterval\"]==600 and p[\"AbandonProcessGroup\"] and p[\"Label\"]==\"com.jarvis.loop.kim\"))'"
+check "loop: nothing configured → does nothing" "HOME='$LH' python3 '$RB/jarvis-loop' 2>&1 | grep -q 'nothing to do'"
+
+# --- jarvis-loop-check: the Stop hook
+G=$R/repo; mkdir -p "$G"; git -C "$G" init -q -b dev; git -C "$G" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+git -C "$G" update-ref refs/remotes/origin/dev HEAD
+echo '{"scripts": {"lint": "exit 1", "test": "echo ok"}}' > "$G/package.json"
+hk() { echo '{"session_id": "s1", "cwd": "'"$G"'"}' | HOME=$RH python3 "$RB/jarvis-loop-check" 2>"$R/hook.err"; echo $?; }
+check "stop hook: failing lint blocks stopping (exit 2, output for Claude)" "[ \"\$(hk)\" = 2 ] && grep -q 'npm run -s lint' '$R/hook.err'"
+hk >/dev/null; hk >/dev/null
+check "stop hook: gives up after 3 blocks" "[ \"\$(hk)\" = 0 ] && grep -q 'letting you stop' '$R/hook.err'"
+echo '{"scripts": {"lint": "true"}}' > "$G/package.json"
+check "stop hook: passing checks let it stop; .jarvis/checks overrides" "[ \"\$(hk)\" = 0 ] && mkdir -p '$G/.jarvis' && echo 'false' > '$G/.jarvis/checks' && [ \"\$(echo '{\"session_id\": \"s2\", \"cwd\": \"$G\"}' | HOME='$RH' python3 '$RB/jarvis-loop-check' 2>/dev/null; echo \$?)\" = 2 ]"
+
+# --- jarvis-backlog export --hub
+mkdir -p "$RH/Work"; cat > "$RH/Work/BACKLOG.md" <<'EOF'
+## Shop (`shop`)
+- [ ] Fix the checkout total when the quantity is zero. *Jarvis*
+- [~] Make the sample button visible on phones, PR #9. *Jarvis*
+- [x] Done already. *Jarvis*
+- [ ] Re-check the title test on ~1 Jan. *Jarvis*
+## Notes
+- [ ] Not a product item. *Jarvis*
+EOF
+echo '{"sections": [{"match": "^Shop", "agent": "shop", "repo": "org/shop"}], "repos": {"shop": "org/shop"}}' > "$RH/.config/jarvis/backlog.json"
+echo '{"tasks": [], "comments": []}' > "$R/hub2.json"
+ex() { HOME=$RH JARVIS_LOOP_HUB_FAKE=$R/hub2.json python3 "$RB/jarvis-backlog" export --hub --product shop "$@"; }
+check "export --dry: lists the cards, writes nothing" "ex --dry | grep -q 'would create 3 card' && grep -q '\"tasks\": \\[\\]' '$R/hub2.json'"
+ex >/dev/null
+check "export: Idea cards with product, source_key, not_before, reviewer; [~] with its PR → PR review" "python3 -c '
+import json,sys; t=json.load(open(sys.argv[1]))[\"tasks\"]; by={x[\"source_key\"].split(\":\")[0]:x for x in t}
+assert len(t)==3, t
+pr=[x for x in t if x[\"stage\"]==\"PR review\"][0]; assert pr[\"pr_url\"]==\"https://github.com/org/shop/pull/9\", pr
+nb=[x for x in t if x.get(\"not_before\")][0]; assert nb[\"stage\"]==\"Idea\" and nb[\"not_before\"].endswith(\"-01-01\"), nb
+assert all(x[\"product\"]==\"shop\" and x[\"reviewer\"]==\"Kim\" for x in t)' '$R/hub2.json'"
+check "export: re-running creates nothing new" "ex | grep -q 'created 0 card(s), 3 already'"

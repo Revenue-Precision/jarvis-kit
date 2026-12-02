@@ -12,7 +12,7 @@ set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 ME=${JARVIS_USER_NAME:-the user}; OPS=${JARVIS_OPS_CONTACT:-$ME}; WORKDIR=${JARVIS_WORK_DIR:-$HOME/Work}
 WORKCTX=${JARVIS_WORK_CONTEXT:-$WORKDIR/JARVIS-WORK.md}; BACKLOG=${JARVIS_BACKLOG:-$WORKDIR/BACKLOG.md}
-VERCEL_RULE=""; [ -n "${JARVIS_VERCEL_TEAM:-}" ] && VERCEL_RULE="- Vercel: the CLI is logged in (team $JARVIS_VERCEL_TEAM); read-only commands only (vercel logs / ls / inspect). Production deploys only from merges into main/master done on the Vercel owner's machine: never push or merge to main/master yourself; when asked to release, open a \"Dev → main\" PR (head dev, base main/master) and leave it open (jarvis-release merges it)."
+VERCEL_RULE=""; [ -n "${JARVIS_VERCEL_TEAM:-}" ] && VERCEL_RULE="- Vercel: the CLI is logged in (team $JARVIS_VERCEL_TEAM); read-only commands only (vercel logs / ls / inspect). Always run it as: timeout 100 vercel ... > /tmp/vc-\$n.txt 2>&1 < /dev/null, then read the file; never pipe vercel straight into head/tail/grep (if its reader goes away it loops on EPIPE until it runs out of memory). Production deploys only from merges into main/master done on the Vercel owner's machine: never push or merge to main/master yourself; when asked to release, open a \"Dev → main\" PR (head dev, base main/master) and leave it open (jarvis-release merges it)."
 HEADLESS=${JARVIS_HEADLESS:-0}
 # --- shared checkout (rule since 22 Nov 2026: never git worktrees, clones or extra repo copies; they fill the disk) ---
 # Work in the repo's own checkout: co_lock it (one job at a time, fd 8), co_save its branch and uncommitted work,
@@ -159,7 +159,7 @@ run)
     echo "weekend: $n not run (JARVIS_WEEKEND=1 to run anyway)"; exit 0
   fi
   if [ "${4:-}" != --now ]; then   # detach: run as its own systemd job so it outlives whoever asked
-    exec systemd-run --user --quiet --collect --unit="jarvis-agent-$n-$(date +%H%M%S)" -p TimeoutStartSec=2h -E JARVIS_QUIET="${JARVIS_QUIET:-}" -E JARVIS_WEEKEND="${JARVIS_WEEKEND:-}" -E JARVIS_ITEM="${JARVIS_ITEM:-}" -E JARVIS_AGENT_MODEL="${JARVIS_AGENT_MODEL:-}" "$0" run "$n" "$task" --now
+    exec systemd-run --user --quiet --collect --unit="jarvis-agent-$n-$(date +%H%M%S)" -p TimeoutStartSec=2h -E JARVIS_QUIET="${JARVIS_QUIET:-}" -E JARVIS_WEEKEND="${JARVIS_WEEKEND:-}" -E JARVIS_ITEM="${JARVIS_ITEM:-}" -E JARVIS_AGENT_MODEL="${JARVIS_AGENT_MODEL:-}" -E JARVIS_MAX_TURNS="${JARVIS_MAX_TURNS:-}" -E JARVIS_AGENT_SETTINGS="${JARVIS_AGENT_SETTINGS:-}" -E JARVIS_RESULT_FILE="${JARVIS_RESULT_FILE:-}" -E JARVIS_NO_DB_WRITES="${JARVIS_NO_DB_WRITES:-}" "$0" run "$n" "$task" --now
   fi
   A=$AGROOT/$n; STAMP=$(date +%F-%H%M); mkdir -p "$A/runs"
   exec 9>"$A/.lock"
@@ -214,6 +214,19 @@ $VERCEL_RULE
 EOF
   fi
   export NODE_OPTIONS=--max-old-space-size=8192
+  # Optional limits for unattended runs (jarvis-loop sets them): a turn cap, and a settings file whose Stop hook runs the
+  # repo's checks (the agent can't finish with them failing). On the server the hook settings are merged into its deny rules.
+  XARGS=(); [[ ${JARVIS_MAX_TURNS:-} =~ ^[0-9]+$ ]] && XARGS+=(--max-turns "$JARVIS_MAX_TURNS")
+  # JARVIS_NO_DB_WRITES=1 (jarvis-loop's default): no Supabase migrations or raw SQL; a needed migration goes in the report.
+  [ -n "${JARVIS_NO_DB_WRITES:-}" ] && XARGS+=(--disallowedTools mcp__claude_ai_Supabase__apply_migration mcp__claude_ai_Supabase__execute_sql)
+  SRV_SETTINGS=~/.config/jarvis/server/claude-settings.json
+  if [ -n "${JARVIS_AGENT_SETTINGS:-}" ] && [ -f "$JARVIS_AGENT_SETTINGS" ]; then
+    if [ "$HEADLESS" = 1 ] && [ -f "$SRV_SETTINGS" ]; then
+      SRV_SETTINGS=$A/runs/$STAMP.settings.json; jq -s '.[0] * .[1]' ~/.config/jarvis/server/claude-settings.json "$JARVIS_AGENT_SETTINGS" > "$SRV_SETTINGS"
+    else XARGS+=(--settings "$JARVIS_AGENT_SETTINGS"); fi
+  fi
+  # the raw JSON answer (turns, stop reason) next to the result file, for whoever asked for one
+  export JARVIS_CLAUDE_JSON=${JARVIS_RESULT_FILE:+$JARVIS_RESULT_FILE.json}
   # Crash fix 11 Nov (SIGBUS in next-server): in a checkout without node_modules, a bare `npx next ...` downloads Next
   # into the shared ~/.npm/_npx cache, and parallel agents re-install over the copy a running dev server has mapped.
   # Refuse npx downloads in agent runs so `npx <tool>` only uses the checkout's own install (npm ci first).
@@ -224,7 +237,7 @@ EOF
     d=${JARVIS_DISPLAY:-:99}; [ -e "/tmp/.X11-unix/X${d#:}" ] && [ -f ~/.config/jarvis/mcp-browser-display.json ] && mcp=~/.config/jarvis/mcp-browser-display.json
     export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$HOME/.config/jarvis/git-hooks" JARVIS_AGENT_RUN=1
     cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "${JARVIS_FEATURE:-agent:$n}" -p --resume "$sess" --model "${JARVIS_AGENT_MODEL:-claude-opus-5-5}" \
-      --permission-mode acceptEdits --settings ~/.config/jarvis/server/claude-settings.json \
+      --permission-mode acceptEdits --settings "$SRV_SETTINGS" "${XARGS[@]}" \
       --add-dir "$A" --add-dir ~/.local/share/jarvis/browser ${JARVIS_INPUT_DIR:+--add-dir "$JARVIS_INPUT_DIR"} \
       --mcp-config "$mcp" --strict-mcp-config \
       --allowedTools Read Edit Write Glob Grep ToolSearch Agent TodoWrite "Write(/$A/**)" "Edit(/$A/**)" "mcp__browser__*" \
@@ -244,16 +257,16 @@ EOF
   sf=$(ls ~/.claude/projects/*/"$sess".jsonl 2>/dev/null | head -1); live=0
   [ -n "$sf" ] && live=$(tac "$sf" | awk '/"subtype":"compact_boundary"/{exit} {b+=length($0)+1} END{print b+0}')
   if [ "$live" -gt $((15*1024*1024)) ]; then
-    (cd "$repo" && timeout 900 ~/.local/bin/jarvis-claude "agent-compact:$n" -p "/compact" --resume "$sess" --model claude-sonnet-5-5 </dev/null >>"$A/compact.log" 2>&1)
+    (cd "$repo" && JARVIS_CLAUDE_JSON= timeout 900 ~/.local/bin/jarvis-claude "agent-compact:$n" -p "/compact" --resume "$sess" --model claude-sonnet-5-5 </dev/null >>"$A/compact.log" 2>&1)
   fi
-  cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "agent:$n" -p --resume "$sess" --model "$MODEL" --permission-mode acceptEdits \
+  cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "agent:$n" -p --resume "$sess" --model "$MODEL" --permission-mode acceptEdits "${XARGS[@]}" \
     --add-dir "$A" --add-dir "$WORKDIR" --add-dir ~/.local/share/jarvis/browser \
     --mcp-config ~/.config/jarvis/mcp-browser.json \
     --allowedTools Read Edit Write Glob Grep ToolSearch Agent "Write(/$A/**)" "Edit(/$A/**)" \
       "Bash(git:*)" "Bash(cd:*)" "Bash(ls:*)" "Bash(cat:*)" "Bash(cp:*)" "Bash(grep:*)" "Bash(rg:*)" "Bash(find:*)" "Bash(mkdir:*)" \
       "Bash(npm ci:*)" "Bash(npm install:*)" "Bash(npm run:*)" "Bash(npx tsc:*)" "Bash(npx eslint:*)" "Bash(npx vitest:*)" "Bash(npx tsx:*)" "Bash(npx next build:*)" "Bash(node:*)" \
       "mcp__browser__*" "Bash(npm run dev:*)" "Bash(npx next dev:*)" "Bash(curl:*)" "Bash(kill:*)" "Bash(pkill -f next:*)" "Bash(lsof:*)" "Bash(sleep:*)" \
-      "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh pr comment:*)" "Bash(gh pr view:*)" "Bash(gh pr list:*)" "Bash(gh pr view:*)" "Bash(vercel logs:*)" "Bash(vercel ls:*)" "Bash(vercel inspect:*)" \
+      "Bash(gh pr create:*)" "Bash(gh pr edit:*)" "Bash(gh pr comment:*)" "Bash(gh pr view:*)" "Bash(gh pr list:*)" "Bash(agy -p:*)" "Bash(vercel logs:*)" "Bash(vercel ls:*)" "Bash(vercel inspect:*)" \
       mcp__claude_ai_Supabase__execute_sql mcp__claude_ai_Supabase__list_tables mcp__claude_ai_Supabase__query_logs mcp__claude_ai_Supabase__get_advisors mcp__claude_ai_Supabase__apply_migration mcp__claude_ai_Supabase__list_migrations \
     < "$P" 8>&- 2>>"$A/runs/$STAMP.log")
   rc=$?

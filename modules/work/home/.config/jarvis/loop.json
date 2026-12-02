@@ -1,0 +1,17 @@
+{
+  "enabled": false,
+  "lane": "me",
+  "me": "",
+  "hub_server": "hub",
+  "actor": "",
+  "hours": [8, 20],
+  "weekends": false,
+  "model": "claude-opus-5-5",
+  "review_model": "claude-opus-5-5",
+  "turns": {"build": 80, "review": 25},
+  "max_attempts": 2,
+  "max_open_reviews_per_reviewer": 2,
+  "second_review": {"enabled": false, "command": "agy", "model": "gemini-4-neon-high", "blocking": false},
+  "env": {},
+  "products": {}
+}

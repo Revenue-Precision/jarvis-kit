@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis agent loop, every 10 minutes on weekdays (hours are in loop.json)
+[Timer]
+OnCalendar=Mon..Fri *-*-* *:00/10
+[Install]
+WantedBy=timers.target

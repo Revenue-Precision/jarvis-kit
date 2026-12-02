@@ -152,7 +152,7 @@ check "profile switches opt-in settings on (Antigravity panel button)" "grep -q 
 check "mcp config rendered with this HOME" "grep -q '$H3/.local/share/jarvis/browser' '$H3/.config/jarvis/mcp-browser.json'"
 check "self module files present" "[ -x '$H3/.local/bin/jarvis-self-timeline' ] && [ -f '$H3/.config/jarvis/self-idle/shell.qml' ] && [ -x '$H3/.local/bin/jarvis-personal' ] && [ -f '$H3/.config/systemd/user/jarvis-personal.timer' ]"
 l=$(leftovers "$H3"); check "no author paths / placeholders / secrets left" "[ -z \"\$l\" ]" || echo "$l" | sed 's/^/      /'
-check "python scripts compile" "for f in jtask jarvis-backlog jarvis-autopilot jarvis-self-report jarvis-self-timeline jarvis-personal jarvis-whereami jarvis-insights jarvis-stats jarvis-nudge jarvis-parity-daily jarvis-watchdog; do python3 -c 'import ast,sys;ast.parse(open(sys.argv[1]).read())' '$H3/.local/bin/'\$f || exit 1; done"
+check "python scripts compile" "for f in jtask jarvis-backlog jarvis-autopilot jarvis-self-report jarvis-self-timeline jarvis-personal jarvis-whereami jarvis-insights jarvis-stats jarvis-nudge jarvis-parity-daily jarvis-watchdog jarvis-loop jarvis-loop-check; do python3 -c 'import ast,sys;ast.parse(open(sys.argv[1]).read())' '$H3/.local/bin/'\$f || exit 1; done"
 check "bash scripts parse" "for f in \$(grep -lE '^#!.*bash' '$H3'/.local/bin/*); do bash -n \"\$f\" || exit 1; done"
 check "jarvis-backlog reads backlog.json" "HOME='$H3' python3 '$H3/.local/bin/jarvis-backlog' list --json | grep -qx '\\[\\]'"
 check "report fixer exits quietly when its repo is missing" "HOME='$H3' '$H3/.local/bin/jarvis-report-fixer' 2>&1 | grep -q \"isn't configured\""
@@ -169,7 +169,7 @@ echo "== 5b. jarvis-deploy (Vercel deploy hooks + fallback; fake vercel/gh)"
 echo "== 5c. jarvis-release (merges release PRs as the Vercel owner; fake gh/vercel/systemctl)"
 . "$KIT/tests/release.sh"
 
-echo "== 5d. agent loop: backlog dated items, autopilot fair share, Ops watchdog (local HTTP server, no Hub)"
+echo "== 5d. agent loop: backlog dated items, autopilot fair share, Ops watchdog, jarvis-loop end to end, Stop hook, export (fake Hub, gh, agent)"
 . "$KIT/tests/loop.sh"
 
 echo "== 5e. jarvis-human: For you (report steps, own steps, Hub tasks; fake Hub)"

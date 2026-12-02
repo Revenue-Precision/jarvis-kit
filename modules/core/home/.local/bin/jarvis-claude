@@ -11,6 +11,7 @@
 #   - Concurrency: with JARVIS_MAX_AGENTS=N in kit.env (the server uses 3), at most N Claude runs at once; the rest
 #     wait for a free slot (up to JARVIS_SLOT_WAIT_MIN minutes, default 180). Unset on laptops = no limit.
 # Exit 75 means "not now" (paused / limited / no slot): callers treat it as skipped, not failed.
+# JARVIS_CLAUDE_JSON=<file> also writes Claude's raw JSON answer there (num_turns, subtype, session_id).
 feature=${1:-misc}; shift
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
 S=~/.local/state/jarvis; U=$S/usage.jsonl; mkdir -p "$S"
@@ -47,6 +48,8 @@ for a in "$@"; do [ "$prev" = --add-dir ] && tdirs+=("$a"); prev=$a; done
 
 if [ -n "$slotfd" ]; then out=$(claude "$@" --output-format json {slotfd}>&-); rc=$?
 else out=$(claude "$@" --output-format json); rc=$?; fi
+# JARVIS_CLAUDE_JSON=<file>: keep Claude's raw JSON answer (turns, stop reason, session) for the caller (jarvis-loop)
+[ -n "${JARVIS_CLAUDE_JSON:-}" ] && printf '%s\n' "$out" > "$JARVIS_CLAUDE_JSON" 2>/dev/null
 
 # usage / rate limit → pause every Jarvis Claude call until the reset time
 limit_text=$(jq -r 'select(.is_error == true or .subtype != "success") | (.result // .error // "" | tostring)' <<<"$out" 2>/dev/null)
