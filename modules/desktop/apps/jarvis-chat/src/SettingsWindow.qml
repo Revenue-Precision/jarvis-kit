@@ -45,6 +45,17 @@ Window {
     title: currentTab.label
     color: theme.canvas
     flags: Qt.Window | Qt.WindowTitleHint | Qt.WindowCloseButtonHint | Qt.WindowMinimizeButtonHint
+    // the Basic style's controls on the pages it hosts take the theme's colours
+    palette.window: theme.canvas
+    palette.windowText: theme.text
+    palette.base: theme.surface
+    palette.text: theme.text
+    palette.button: theme.dark ? "#3A3A3C" : "#FFFFFF"
+    palette.buttonText: theme.text
+    palette.highlight: theme.accent
+    palette.highlightedText: theme.onAccent
+    palette.placeholderText: theme.text3
+    palette.mid: theme.dark ? "#48484A" : "#D1D1D6"
 
     Shortcut { sequence: "Ctrl+W"; onActivated: root.close() }
     Shortcut { sequence: "Esc"; onActivated: root.close() }

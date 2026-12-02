@@ -39,6 +39,12 @@ the panel always agree:
 
 Without the kit (a Mac, or Omarchy without it) the rail has only Chat, Commands, Connections and Guide.
 
+On a Mac the window has one sidebar instead of the rail and the chat list: New Chat, Today, Work, Agents, Night and
+Usage with their counts, then your chats by date (right-click one to delete it), and at the bottom what Jarvis is
+doing and the Settings gear. The toolbar sits level with the window buttons and holds each view's actions. Commands,
+Controls, Connections and Guide live in Settings (⌘,) and the command palette (⌘K), which reaches every view, chat
+and setting.
+
 ### The agents view
 
 The Agents tab opens on your scheduled Jarvis agents. **Map** puts them in blocks around the Jarvis core (Your day,
@@ -196,7 +202,9 @@ opens the browser. **Install Claude Code** runs `curl -fsSL https://claude.ai/in
 
 ## Shortcuts
 
-On a Mac, Ctrl is ⌘ (⌘N, ⌘K, ⌘O, ⌘V, ⌘B, ⌘, and ⌘Q).
+On a Mac, Ctrl is ⌘ (⌘N, ⌘O, ⌘V, ⌘B, ⌘, and ⌘Q), and a few keys differ: ⌘K opens the command palette, ⌘F finds a
+chat in the sidebar, ⌘1 to ⌘5 open Today, Work, Agents, Night and Usage, ⌃⌘S (or ⌘B) shows or hides the sidebar, ⌘R
+refreshes a view, and ⌘, opens the Settings window.
 
 | Key | Does |
 |---|---|

@@ -22,7 +22,8 @@ void jarvisMacWatchAccessibility(QObject *receiver, void (*changed)(QObject *)) 
     [center addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
                         object:nil
                          queue:[NSOperationQueue mainQueue]
-                    usingBlock:^(NSNotification *) {
+                    usingBlock:^(NSNotification *note) {
+                        (void)note;
                         if (guard)
                             changed(guard.data());
                     }];

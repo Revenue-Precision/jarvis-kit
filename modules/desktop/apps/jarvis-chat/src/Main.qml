@@ -64,6 +64,17 @@ ApplicationWindow {
     //   property bool macScrolled       true once the content scrolls under the toolbar (hairline)
     //   signal refreshRequested()       ⌘R (KitPage already has it)
     property bool macSidebarOpen: true
+    // Mac: the Basic style's own controls (until each view uses src/mac) take the palette's colours.
+    Binding { target: win.palette; property: "window"; value: theme.background; when: isMac }
+    Binding { target: win.palette; property: "windowText"; value: theme.text; when: isMac }
+    Binding { target: win.palette; property: "base"; value: theme.surface; when: isMac }
+    Binding { target: win.palette; property: "text"; value: theme.text; when: isMac }
+    Binding { target: win.palette; property: "button"; value: theme.dark ? "#3A3A3C" : "#FFFFFF"; when: isMac }
+    Binding { target: win.palette; property: "buttonText"; value: theme.text; when: isMac }
+    Binding { target: win.palette; property: "highlight"; value: theme.accent; when: isMac }
+    Binding { target: win.palette; property: "highlightedText"; value: theme.onAccent; when: isMac }
+    Binding { target: win.palette; property: "placeholderText"; value: theme.text3; when: isMac }
+    Binding { target: win.palette; property: "mid"; value: theme.dark ? "#48484A" : "#D1D1D6"; when: isMac }
     readonly property var macViewItem: view !== "chat" && viewLoader.item ? viewLoader.item : null
     readonly property var viewNames: ({
         "today": qsTr("Today"), "work": qsTr("Work"), "agents": qsTr("Agents"), "night": qsTr("Night"),
