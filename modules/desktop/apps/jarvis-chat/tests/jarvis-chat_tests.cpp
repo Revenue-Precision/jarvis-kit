@@ -2939,6 +2939,438 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         QVERIFY(problems.first().first().toString().contains("last.log"));
     }
 
+    // Make It Now never starts a second morning-brief: while brief-watch's (or another
+    // window's) run is going it shows the busy state and picks up that run's brief.
+    void macMakeBriefWaitsForARunningBrief()
+    {
+#ifdef Q_OS_UNIX
+        QTemporaryDir dir;
+        KitPaths paths = kitPaths(dir);
+        paths.state = dir.filePath("state");
+        const QString today = QDate::currentDate().toString(Qt::ISODate);
+        const QString brief = paths.briefs + "/" + today + ".md";
+        const QString starts = dir.filePath("starts.log"), finish = dir.filePath("finish"), writeIt = dir.filePath("write");
+        // A morning-brief that runs until told to finish, writing the brief if told to.
+        script(paths.bin + "/morning-brief",
+               QString("#!/bin/sh\necho \"start $$\" >> '%1'\nwhile [ ! -f '%2' ]; do sleep 0.2; done\n"
+                       "if [ -f '%3' ]; then mkdir -p '%4'; printf '# Morning brief\\n' > '%5'; fi\nexit 0\n")
+                   .arg(starts, finish, writeIt, paths.briefs, brief));
+        auto startCount = [&] { return QString::fromUtf8(readFile(starts)).count("start"); };
+        auto runOutside = [&](const QStringList &args) {
+            const int before = startCount();
+            QFile::remove(finish);
+            QVERIFY(QProcess::startDetached(paths.bin + "/morning-brief", args, dir.path()));
+            QTRY_COMPARE(startCount(), before + 1);
+        };
+        // brief-watch's run: its stamp (written a minute ago) and morning-brief still going.
+        const QString stamp = paths.state + "/brief/done";
+        QDir().mkpath(paths.state + "/brief");
+        write(stamp, today.toUtf8() + "\n");
+        auto ageStamp = [&] {
+            QFile file(stamp);
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(QDateTime::currentDateTime().addSecs(-60), QFileDevice::FileModificationTime));
+        };
+        ageStamp();
+        runOutside({});
+
+        {
+            Kit kit(paths);
+            QSignalSpy problems(&kit, &Kit::problem);
+            QVERIFY(kit.canMakeBrief());
+            QVERIFY(!kit.makingBrief());
+            kit.makeBrief();
+            QVERIFY(kit.makingBrief());   // busy: waiting for that run, not starting one
+            QTest::qWait(2500);
+            QVERIFY(kit.makingBrief());
+            QCOMPARE(startCount(), 1);
+            // The stamp it wrote before asking is aged: other windows don't wait on it.
+            QVERIFY(QFileInfo(stamp).lastModified().msecsTo(QDateTime::currentDateTime()) > 30000);
+            // It writes the brief and ends: picked up, nothing else started, no problem.
+            write(writeIt, "1");
+            write(finish, "1");
+            QTRY_VERIFY_WITH_TIMEOUT(!kit.makingBrief(), 10000);
+            QCOMPARE(kit.briefs().size(), 1);
+            QCOMPARE(problems.count(), 0);
+            // Today's brief is there: Make It Now only shows it.
+            Kit other(paths);
+            other.makeBrief();
+            QVERIFY(!other.makingBrief());
+            QCOMPARE(other.briefs().size(), 1);
+            QCOMPARE(startCount(), 1);
+        }
+
+        // Today's page looks on its own (lookForBrief): a run shows as being made without a click.
+        QFile::remove(brief);
+        QFile::remove(writeIt);
+        runOutside({});
+        {
+            Kit kit(paths);
+            QSignalSpy problems(&kit, &Kit::problem);
+            kit.lookForBrief();   // asks pgrep in the background
+            QTRY_VERIFY(kit.makingBrief());
+            QCOMPARE(startCount(), 2);
+            // It ends without a brief: Make It Now is back; morning-brief reports its own failure.
+            write(finish, "1");
+            QTRY_VERIFY_WITH_TIMEOUT(!kit.makingBrief(), 10000);
+            QCOMPARE(problems.count(), 0);
+            QVERIFY(kit.briefs().isEmpty());
+        }
+
+        // A dry run builds nothing for today: it doesn't count.
+        runOutside({"--dry-run"});
+        {
+            Kit kit(paths);
+            kit.lookForBrief();
+            QVERIFY(kit.lookingForBrief());
+            QTRY_VERIFY(!kit.lookingForBrief());
+            QVERIFY(!kit.makingBrief());
+        }
+        write(finish, "1");
+
+        // brief-watch has only just written its stamp (morning-brief starts 3 s later): wait too.
+        write(stamp, today.toUtf8() + "\n");
+        {
+            Kit kit(paths);
+            const int before = startCount();
+            kit.makeBrief();
+            QVERIFY(kit.makingBrief());
+            QTest::qWait(500);
+            QCOMPARE(startCount(), before);
+        }
+#endif
+    }
+
+    // Looking for a running morning-brief never holds up the window: pgrep is asked in
+    // the background (here a slow one), Make It Now is busy at once, and starts the
+    // brief only once pgrep has said none is running.
+    void macBriefNeverWaitsForPgrep()
+    {
+#ifdef Q_OS_UNIX
+        QTemporaryDir dir;
+        KitPaths paths = kitPaths(dir);
+        paths.state = dir.filePath("state");
+        const QString starts = dir.filePath("starts.log"), asked = dir.filePath("asked.log");
+        script(paths.bin + "/morning-brief", QString("#!/bin/sh\necho start >> '%1'\nsleep 30\n").arg(starts));
+        const QString fakeBin = dir.filePath("fakebin");
+        QDir().mkpath(fakeBin);
+        script(fakeBin + "/pgrep", QString("#!/bin/sh\necho asked >> '%1'\nsleep 1.5\nexit 1\n").arg(asked));
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", fakeBin.toUtf8() + ":" + path);
+        {
+            Kit kit(paths);
+            int ticks = 0;
+            QTimer beat;
+            connect(&beat, &QTimer::timeout, [&] { ++ticks; });
+            beat.start(50);
+            QElapsedTimer clock;
+            clock.start();
+            kit.lookForBrief();
+            kit.lookForBrief();   // one question at a time
+            QVERIFY(clock.elapsed() < 500);
+            QVERIFY(kit.lookingForBrief());
+            QTRY_VERIFY_WITH_TIMEOUT(!kit.lookingForBrief(), 5000);
+            QVERIFY(!kit.makingBrief());
+            QCOMPARE(QString::fromUtf8(readFile(asked)).count("asked"), 1);
+            QVERIFY2(ticks >= 15, qPrintable(QString::number(ticks)));   // the window kept running
+
+            clock.restart();
+            kit.makeBrief();
+            QVERIFY(clock.elapsed() < 500);
+            QVERIFY(kit.makingBrief());   // busy at once
+            QVERIFY(!QFile::exists(starts));   // nothing started before pgrep answers
+            QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(starts), 5000);
+            QVERIFY(kit.makingBrief());
+            QCOMPARE(QString::fromUtf8(readFile(starts)).count("start"), 1);
+            QCOMPARE(QString::fromUtf8(readFile(asked)).count("asked"), 2);
+        }
+        qputenv("PATH", path);
+        QProcess::execute("pkill", {"-f", paths.bin + "/morning-brief"});
+#endif
+    }
+
+    // After "Sign in from Terminal instead" the poll checks quietly: the sign-in screen
+    // (authState signedOut, ready false) stays while `claude auth status` runs, an
+    // unclear answer changes nothing, and signing in changes the state once.
+    void macTerminalSignInPollsQuietly()
+    {
+        QTemporaryDir dir;
+        const QString signedIn = dir.filePath("signed-in"), junk = dir.filePath("junk"), calls = dir.filePath("calls.log");
+        const BackendPaths paths = fakePaths(
+            dir, QString("#!/bin/sh\n[ \"$1\" = auth ] || exit 0\necho x >> '%1'\nsleep 0.8\n"
+                         "if [ -f '%2' ]; then echo '{\"loggedIn\": true, \"email\": \"someone@example.com\"}'\n"
+                         "elif [ -f '%3' ]; then echo \"error: unknown command 'auth'\"\n"
+                         "else echo '{\"loggedIn\": false}'; fi\n")
+                     .arg(calls, signedIn, junk));
+        auto callCount = [&] { return QString::fromUtf8(readFile(calls)).count('x'); };
+        Backend backend(paths);
+        backend.checkSignIn();
+        QTRY_COMPARE(backend.authState(), QString("signedOut"));
+        QVERIFY(!backend.ready());
+        QSignalSpy changes(&backend, &Backend::setupChanged);
+        auto staysSignedOut = [&](int ms) {
+            bool steady = true;
+            QElapsedTimer clock;
+            clock.start();
+            while (clock.elapsed() < ms) {
+                QTest::qWait(50);
+                steady = steady && backend.authState() == "signedOut" && !backend.ready();
+            }
+            return steady;
+        };
+        backend.pollSignIn();
+        QVERIFY(staysSignedOut(1300));
+        write(junk, "1");
+        backend.pollSignIn();
+        QVERIFY(staysSignedOut(1300));
+        QFile::remove(junk);
+        QCOMPARE(callCount(), 3);   // the first check and the two quiet ones
+        QCOMPARE(changes.count(), 0);
+
+#ifndef Q_OS_MACOS
+        // The poll itself, through signInInTerminal (a stand-in terminal on PATH).
+        const QString bin = dir.filePath("bin");
+        QDir().mkpath(bin);
+        script(bin + "/xdg-terminal-exec", "#!/bin/sh\nexit 0\n");
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", bin.toUtf8() + ":" + path);
+        const bool canOpen = backend.canOpenTerminal();
+        if (canOpen)
+            backend.signInInTerminal();
+        qputenv("PATH", path);
+        QVERIFY(canOpen);
+        QVERIFY(staysSignedOut(7000));   // two checks, at 3 s and 6 s
+        QVERIFY(callCount() >= 4);
+        QCOMPARE(changes.count(), 0);
+        write(signedIn, "1");
+        QTRY_COMPARE_WITH_TIMEOUT(backend.authState(), QString("signedIn"), 6000);
+        QCOMPARE(changes.count(), 1);
+        QVERIFY(backend.ready());
+        // Signed in: the poll has stopped.
+        const int done = callCount();
+        QTest::qWait(3500);
+        QCOMPARE(callCount(), done);
+#endif
+    }
+
+    // VoiceOver in every view: the real Main.qml on a Mac, walked in each view (Today,
+    // Work, Night, Usage, the Guide, the chat, Commands, Controls, Connections; Agents in Map, Cards and List, with the
+    // inspector and with the suggestions open, and in the HUD look) and in each Settings
+    // tab. Every control that can be used and is on screen has a name.
+    void macEveryViewNamesItsControls()
+    {
+        auto rig = kitPagesRig();
+        {
+            ConversationStore store(rig->dir.filePath("data") + "/conversations");
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            QVERIFY(store.save(Conversation{"20260102-000000-cccccccc", "Plan the launch", "s3", rig->dir.path(), now, now, {}}));
+        }
+        Backend backend(fakePaths(rig->dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(rig->paths);
+        Connections connections(connectionPaths(rig->dir));
+        Theme theme(rig->dir.path());
+        Translator translator(rig->dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("kit", &kit);
+        context->setContextProperty("connections", &connections);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        // Main.qml as it ships; on a Qt older than 6.5 without what needs 6.5 (as macShellEscClosesPopupsFirst)
+        QFile mainFile(":/Main.qml");
+        QVERIFY(mainFile.open(QIODevice::ReadOnly));
+        QString main = QString::fromUtf8(mainFile.readAll());
+        if (QLibraryInfo::version() < QVersionNumber(6, 5)) {
+            for (const auto &[from, to] : std::vector<std::pair<QString, QString>>{
+                     {"    Material.roundedScale: theme.radius\n", ""},
+                     {"    SettingsPanel { id: settings;", "    Popup { id: settings;"},
+                     {"    ReaderPopup { id: reader;", "    Popup { function show(title, text) { open() } id: reader;"}}) {
+                QVERIFY2(main.contains(from), qPrintable(from));
+                main.replace(from, to);
+            }
+        }
+        engine.loadData(main.toUtf8(), QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        auto eval = [&](const QString &code) {
+            QQmlExpression expression(qmlContext(window), window, code);
+            const QVariant value = expression.evaluate();
+            if (expression.hasError())
+                qWarning() << "qrc:/ test expression:" << expression.error().toString();
+            return value;
+        };
+
+        QList<int> interactive;
+        for (const QVariant &role : eval("[Accessible.Button, Accessible.ButtonMenu, Accessible.CheckBox, Accessible.RadioButton, "
+                                         "Accessible.ComboBox, Accessible.MenuItem, Accessible.PageTab, Accessible.EditableText, "
+                                         "Accessible.Slider, Accessible.ListItem]").toList())
+            interactive << role.toInt();
+        QCOMPARE(interactive.size(), 10);
+        // "Class (file)" of each unnamed control, once each, with the places it was seen.
+        QMap<QString, QStringList> unnamed;
+        QMap<QString, int> seen;   // controls found in each place
+        QString where;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+            if (!item || !item->isVisible())
+                return;
+            if (QQmlContext *own = qmlContext(item)) {
+                QQmlExpression expression(own, item, "[Accessible.role, Accessible.name, Accessible.ignored]");
+                const QVariantList list = expression.evaluate().toList();
+                if (!expression.hasError() && list.size() == 3 && interactive.contains(list.at(0).toInt())
+                    && !list.at(2).toBool()) {
+                    ++seen[where];
+                    if (list.at(1).toString().trimmed().isEmpty()) {
+                        const QString what = QString::fromLatin1(item->metaObject()->className()).section("_QML", 0, 0)
+                                             + " (" + own->baseUrl().fileName() + ")";
+                        if (!unnamed[what].contains(where))
+                            unnamed[what] << where;
+                    }
+                }
+            }
+            for (QQuickItem *child : item->childItems())
+                walk(child);
+        };
+        auto sweep = [&](const QString &place, QQuickWindow *in) {
+            where = place;
+            seen[place] = 0;
+            walk(in->contentItem());   // its pop-ups too: the window's overlay is a child of contentItem
+        };
+
+        for (const char *view : {"chat", "today", "work", "night", "usage", "guide", "commands", "controls", "connections"}) {
+            eval(QString("win.showView('%1')").arg(view));
+            QTRY_COMPARE(window->property("view").toString(), QString(view));
+            QTest::qWait(600);   // the kit pages read their commands
+            sweep(view, window);
+        }
+        eval("win.showView('agents')");
+        QTRY_VERIFY(kit.agentsView().value("agents").toList().size() > 0 && kit.agentSuggestions().size() > 0);
+        QQuickItem *tab = nullptr;
+        QTRY_VERIFY((tab = eval("viewLoader.item").value<QQuickItem *>()) != nullptr);
+        QVERIFY(tab->property("macPlain").toBool());
+        for (const char *mode : {"map", "cards", "list"}) {
+            tab->setProperty("mode", mode);
+            QTest::qWait(400);
+            sweep(QString("agents %1").arg(mode), window);
+            QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
+            QTRY_VERIFY(tab->property("panelShown").toBool());
+            QTest::qWait(400);
+            sweep(QString("agents %1 + inspector").arg(mode), window);
+            QVERIFY(QMetaObject::invokeMethod(tab, "toggleSuggestions"));
+            QTRY_VERIFY(tab->property("suggestionsShown").toBool());
+            QTest::qWait(400);
+            sweep(QString("agents %1 + suggestions").arg(mode), window);
+            QVERIFY(QMetaObject::invokeMethod(tab, "toggleSuggestions"));
+            QTRY_VERIFY(!tab->property("suggestionsShown").toBool());
+        }
+        tab->setProperty("mode", "map");
+        // The HUD look, with its agent panel and its suggestions
+        QDir().mkpath(rig->paths.config);
+        write(rig->paths.config + "/agents-view.json", "{\"theme\": \"hud\"}\n");
+        kit.loadAgentsView();
+        QTRY_COMPARE(kit.agentsTheme(), QString("hud"));
+        QTRY_VERIFY(!tab->property("macPlain").toBool());
+        QTest::qWait(400);
+        sweep("agents HUD", window);
+        QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
+        QTRY_VERIFY(tab->property("panelShown").toBool());
+        QTest::qWait(400);
+        sweep("agents HUD + panel", window);
+        QVERIFY(QMetaObject::invokeMethod(tab, "closeTop"));
+        QVERIFY(QMetaObject::invokeMethod(tab, "toggleSuggestions"));
+        QTRY_VERIFY(tab->property("suggestionsShown").toBool());
+        QTest::qWait(400);
+        sweep("agents HUD + suggestions", window);
+        QVERIFY(QMetaObject::invokeMethod(tab, "toggleSuggestions"));
+        write(rig->paths.config + "/agents-view.json", "{\"theme\": \"plain\"}\n");
+        kit.loadAgentsView();
+        QTRY_COMPARE(kit.agentsTheme(), QString("plain"));
+
+        // Every Settings tab
+        QQuickWindow *settings = nullptr;
+        eval("win.openSettings('general')");
+        for (QWindow *w : QGuiApplication::topLevelWindows())
+            if (w->objectName() == "settingsWindow")
+                settings = qobject_cast<QQuickWindow *>(w);
+        QVERIFY(settings);
+        QTRY_VERIFY(settings->isVisible());
+        QStringList tabIds;
+        {
+            QQmlExpression expression(qmlContext(settings), settings, "tabs.map(function (t) { return t.id })");
+            tabIds = expression.evaluate().toStringList();
+        }
+        QCOMPARE(tabIds.size(), 7);
+        for (const QString &tabId : tabIds) {
+            eval(QString("win.openSettings('%1')").arg(tabId));
+            QTRY_COMPARE(settings->property("tab").toString(), tabId);
+            QTest::qWait(400);
+            sweep("Settings › " + tabId, settings);
+        }
+        settings->close();
+
+        // Controls in files outside this change's brief, named by the shell's owner after the merge
+        // (each line: "Class (file)"). Remove an entry once that control has its name.
+        const QStringList allowed = {
+        };
+        QStringList report;
+        for (auto it = unnamed.cbegin(); it != unnamed.cend(); ++it)
+            if (!allowed.contains(it.key()))
+                report << it.key() + " in " + it.value().join(", ");
+        QCOMPARE(seen.size(), 9 + 9 + 3 + 7);
+        for (auto it = seen.cbegin(); it != seen.cend(); ++it)
+            QVERIFY2(it.value() >= 3, qPrintable(it.key() + ": " + QString::number(it.value())));
+        QVERIFY2(report.isEmpty(), qPrintable("unnamed: " + report.join("\n")));
+        for (const QString &entry : allowed)
+            QVERIFY2(unnamed.contains(entry), qPrintable(entry + " is named now: take it off the list"));
+
+        eval("win.renderCloseOverlays()");
+        qInstallMessageHandler(previous);
+        problems.removeIf([](const QString &p) {
+            return p.contains("Binding loop detected for property \"target\"") || p.contains("containerStyle");
+        });
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // A step saved before steps had their object (older chats): an English label still
+    // splits into verb and object; one in another language stays whole and plain.
+    void macOlderStepsSplitOnlyInEnglish()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import "qrc:/chat/ChatText.js" as T
+            QtObject {
+                property var out: [
+                    T.splitStep("A ler src/x.css", undefined).join("|"),
+                    T.splitStep("A pesquisar na web por “grid”", undefined).join("|"),
+                    T.splitStep("A executar um comando: npm test", undefined).join("|"),
+                    T.splitStep("Reading src/x.css", undefined).join("|"),
+                    T.splitStep("Searching the web for “plans”", undefined).join("|"),
+                    T.splitStep("Running a command: npm test", undefined).join("|"),
+                    T.splitStep("Searching files…", undefined).join("|"),
+                    T.splitStep("A ler src/x.css", "src/x.css").join("|"),
+                    T.splitStep("Reading src/x.css", "src/x.css").join("|")
+                ]
+            })", QUrl("qrc:/OlderStepTest.qml"));
+        QScopedPointer<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        QCOMPARE(object->property("out").toStringList(),
+                 QStringList({"A ler src/x.css|", "A pesquisar na web por “grid”|", "A executar um comando: npm test|",
+                              "Reading|src/x.css", "Searching the web for|“plans”", "Running a command:|npm test",
+                              "Searching files…|", "A ler|src/x.css", "Reading|src/x.css"}));
+    }
+
     // Agents › List on a Mac: sessions and jobs as list rows (no old intro, no cards),
     // every action the old list had, a list page's background; the HUD keeps the old list.
     void macAgentsListIsAListPage()

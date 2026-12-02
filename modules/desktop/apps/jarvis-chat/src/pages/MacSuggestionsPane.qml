@@ -92,6 +92,8 @@ Item {
                         MacSwitch {
                             anchors.right: parent.right
                             y: 2
+                            accessibleName: modelData.title
+                            Accessible.description: modelData.tip
                             checked: modelData.on
                             onToggled: (on) => { kit.agentsSetting(modelData.key, on); checked = Qt.binding(function () { return modelData.on }) }
                         }

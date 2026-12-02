@@ -135,6 +135,9 @@ public:
     Q_INVOKABLE void dictate();
     // Asks Claude Code whether it is signed in (claude auth status).
     Q_INVOKABLE void checkSignIn();
+    // The same check without the passing "checking" state: authState only changes on a
+    // definite answer (signedIn or signedOut). Used by the poll after a terminal sign-in.
+    Q_INVOKABLE void pollSignIn();
     // Runs `claude auth login`, which opens the browser to sign in.
     Q_INVOKABLE void signIn();
     // The code the sign-in page shows, when the browser can't hand it back.
@@ -258,6 +261,7 @@ private:
     QString m_resultText;
 
     void setAuthState(const QString &state, const QString &account = {});
+    void runSignInCheck(bool quiet);
     QProcessEnvironment environment() const;
 
     QString m_authState = "unknown";
@@ -274,7 +278,7 @@ private:
     bool m_dictating = false;
     bool m_sawRecording = false;
     QTimer m_dictationPoll;
-    QTimer m_signInPoll;            // after a terminal sign-in: checkSignIn until signed in
+    QTimer m_signInPoll;            // after a terminal sign-in: pollSignIn (quiet) until signed in, a browser sign-in or 10 minutes
     QElapsedTimer m_signInClock;
     QElapsedTimer m_dictationClock;
 };
