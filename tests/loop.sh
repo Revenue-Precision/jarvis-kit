@@ -104,7 +104,7 @@ EOF
 cat > "$R/fakebin/gh" <<'EOF'
 #!/bin/sh
 case "$1 $2" in
-  "pr view") printf '{"number":7,"url":"https://github.com/org/shop/pull/7","title":"Fix the cart button","body":"Hub: T26-1","state":"%s","headRefName":"loop/t26-1-fix-the-cart-button","headRefOid":"abc123","baseRefName":"dev","mergeCommit":{"oid":"m1"},"mergedAt":"2026-12-02T10:00:00Z","files":[{"path":"app.ts","additions":3,"deletions":1}]}\n' "$(cat "$HOME/pr-state")" ;;
+  "pr view") printf '{"number":7,"url":"https://github.com/org/shop/pull/7","title":"Fix the cart button","body":"Hub: T26-1","state":"%s","headRefName":"loop/t26-1-fix-the-cart-button","headRefOid":"sha-%s","baseRefName":"dev","mergeCommit":{"oid":"m1"},"mergedAt":"2026-12-02T10:00:00Z","files":[{"path":"app.ts","additions":3,"deletions":1}]}\n' "$(cat "$HOME/pr-state")" "$(cat "$HOME/reviews" 2>/dev/null || echo 0)" ;;
   "pr diff") printf 'diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1,3 +1,3 @@\n+const total = price * qty\n' ;;
   "pr list") echo '[]' ;;
   api*) case "$2" in *compare*) echo '{"status":"behind"}' ;; *) echo '[]' ;; esac ;;
@@ -192,17 +192,10 @@ assert len(b) == 1 and b[0]['file'] == 'lib/pay.ts' and b[0]['line'] == 2, b
 assert key not in repr(b) and key not in repr(flags), 'leaked'
 assert mig == ['supabase/migrations/0042_x.sql'] and any('protected' in f for f in flags), (mig, flags)
 PY"
-check "loop simulate: the whole loop on a fake world ends where it should" "(cd / && HOME='$RH' python3 '$RB/jarvis-loop' simulate --json) > '$R/sim.json' && python3 - '$R/sim.json' <<'PY'
+check "loop simulate: every scenario ends where it should, and the run keeps its promises (no key past the guard, no DB writes, reviewer without tools)" "(cd / && HOME='$RH' python3 '$RB/jarvis-loop' simulate --json) > '$R/sim.json' && python3 - '$R/sim.json' <<'PY'
 import json, sys
-d = json.load(open(sys.argv[1])); c = d['cards']
-assert c['T26-101']['stage'] == 'Done' and c['T26-101']['loop_attempts'] == 1, c['T26-101']   # reviewer block, rebuilt
-assert c['T26-102']['stage'] == 'Done' and c['T26-102']['loop_attempts'] == 0, c['T26-102']   # waited on a person: no attempt
-assert [h['kind'] for h in c['T26-102']['human']] == ['db'], c['T26-102']                       # its migration is a DB step
-assert c['T26-103']['stage'] == 'Done' and any(e['event'] == 'review_done' and e.get('model') == 'guard' for e in d['events'] if e.get('card') == 'T26-103')
-assert c['T26-104']['blocked'] and c['T26-104']['stage'] == 'Approved'                          # L: split first
-assert c['T26-105']['stage'] == 'Approved' and not c['T26-105']['claimed_by']                    # not before its date
-assert all(r['turns'] == '80' and r['nodb'] == '1' and r['hook'] for r in d['agent_runs'])
-assert any(r['got_answer'] for r in d['agent_runs'] if r['card'] == 'T26-102')
+d = json.load(open(sys.argv[1]))
+assert d['ok'] and len(d['checks']) >= 11 and all(d['checks'].values()), [k for k, v in d['checks'].items() if not v]
 assert 'SIMULATEDKEY' not in json.dumps(d)
 PY"
 
@@ -239,3 +232,59 @@ pr=[x for x in t if x[\"stage\"]==\"PR review\"][0]; assert pr[\"pr_url\"]==\"ht
 nb=[x for x in t if x.get(\"not_before\")][0]; assert nb[\"stage\"]==\"Idea\" and nb[\"not_before\"].endswith(\"-01-01\"), nb
 assert all(x[\"product\"]==\"shop\" and x[\"reviewer\"]==\"Kim\" for x in t)' '$R/hub2.json'"
 check "export: re-running creates nothing new" "ex | grep -q 'created 0 card(s), 3 already'"
+
+# --- jarvis-loop: hardening (unit checks on the dispatcher's own functions)
+check "loop units: pid identity, secrets, guard, verdicts, previews, config defaults, hours, Hub answers" "HOME='$RH' python3 - '$RB/jarvis-loop' <<'PY'
+import os, sys, subprocess, importlib.machinery, importlib.util, json
+l = importlib.machinery.SourceFileLoader('jl', sys.argv[1]); m = importlib.util.module_from_spec(importlib.util.spec_from_loader('jl', l)); l.exec_module(m)
+p = subprocess.Popen(['sleep', '30'], start_new_session=True)
+assert m.alive({'pid': p.pid, 'lstart': m.proc_start(p.pid)}), 'own build alive'
+assert not m.alive({'pid': p.pid, 'lstart': 'Thu Jan  1 00:00:00 1970'}), 'a reused pid is not our build'
+m.stop_group({'pid': p.pid, 'lstart': m.proc_start(p.pid)}, grace=2); p.wait(timeout=5)
+s = m.scrub('ANTHROPIC_API_KEY=abc123xyz sk-ant-' + 'a' * 30 + ' token npm_' + 'b' * 36)
+assert 'abc123xyz' not in s and 'aaaa' not in s and 'bbbb' not in s, s
+d = 'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ /dev/null\n@@ -1 +0,0 @@\n-on: push\n' \
+    'diff --git a/package.json b/package.json\n--- a/package.json\n+++ b/package.json\n@@ -1,1 +1,1 @@\n-  \"lint\": \"eslint .\",\n+  \"lint\": \"true\",\n'
+b, flags, mig = m.guard({}, {'protected': ['docs/*']}, d)
+assert any('.github/workflows/ci.yml' in f for f in flags), flags            # a deleted protected file is flagged
+assert any('check scripts' in f and 'lint' in f for f in flags), flags        # weakening the checks is flagged
+diff = 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,2 +1,3 @@\n+const a = 1\n+const b = a / 0\n'
+good, notes = m.validate({'blockers': [{'file': 'a.ts', 'line': 2, 'quote': '+const a = 1\n+const b = a / 0', 'trigger': 't', 'breaks': 'b'}]}, diff)
+assert len(good) == 1, (good, notes)                                          # a quote over two lines still counts
+assert m.preview_host_ok('https://shop-git-x-team.vercel.app', {}) and not m.preview_host_ok('http://shop.vercel.app', {})
+assert not m.preview_host_ok('https://evil.example.com', {'url_template': 'https://shop-git-{branch}-team.vercel.app'})
+assert m.same_person('Kim Lee', 'kim.lee@example.com') and not m.same_person('Ki', 'Kim')
+cfg, probs, warns = m.effective_config({'lane': 'kim', 'products': {'shop': {'repo': 'org/shop', 'reviewr': 'x'}}})
+pr = cfg['products']['shop']
+assert pr['agent'] == 'shop' and pr['base'] == 'dev' and pr['reviewer'] == 'Kim' and pr['owner'] == 'Kim', pr
+assert not probs and any('reviewr' in w for w in warns), (probs, warns)
+assert m.effective_config({'lane': 'Bad Lane/..', 'products': {}})[1], 'a lane that would name files badly'
+os.environ.pop('JARVIS_WEEKEND', None); os.environ['JARVIS_LOOP_NOW'] = '2026-12-02T23:30'; lp = m.Loop.__new__(m.Loop); lp.cfg = {'hours': [22, 6]}
+assert m.Loop.not_now_here(lp) == '', 'hours across midnight'
+lp.cfg = {'hours': [8, 20]}; assert 'outside hours' in m.Loop.not_now_here(lp)
+os.environ['JARVIS_LOOP_NOW'] = '2026-12-05T10:00'; assert 'weekend' in m.Loop.not_now_here(lp)
+del os.environ['JARVIS_LOOP_NOW']
+raw = 'event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"text\":\"ok\"}]}}\n\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n'
+assert m.rpc_answer(raw)['result']['content'][0]['text'] == 'ok'
+assert m.Loop.settle({'waiting_since': 'x', 'human': [{'text': 'q'}], 'answers': [{'text': 'a'}]})['answered'][0]['answers'][0]['text'] == 'a'
+assert 'human' not in m.Loop.settle({'human': [{'text': 'a step'}]})
+PY"
+check "loop: an unknown command is refused, not run as a pass" "! HOME='$RH' python3 '$RB/jarvis-loop' stauts >/dev/null 2>&1 && [ \"\$(HOME='$RH' python3 '$RB/jarvis-loop' stauts >/dev/null 2>&1; echo \$?)\" = 2 ]"
+check "loop config: defaults filled in and typos named" "HOME='$RH' python3 '$RB/jarvis-loop' config --json | python3 -c 'import json,sys; d=json.load(sys.stdin); p=d[\"config\"][\"products\"][\"shop\"]; sys.exit(not (p[\"release_branch\"]==\"main\" and not d[\"problems\"]))'"
+# stop hook: the checks are the base branch's, so a run can't weaken them; it must be on its own branch
+git -C "$G" add -A >/dev/null; git -C "$G" -c user.name=t -c user.email=t@t commit -q -m checks; git -C "$G" update-ref refs/remotes/origin/dev HEAD
+git -C "$G" checkout -q -b loop/t26-9; echo 'true' > "$G/.jarvis/checks"; echo x > "$G/f.txt"
+check "stop hook: a run that rewrites .jarvis/checks still gets the base branch's checks" "[ \"\$(echo '{\"session_id\": \"s3\", \"cwd\": \"$G\"}' | HOME='$RH' python3 '$RB/jarvis-loop-check' 2>/dev/null; echo \$?)\" = 2 ]"
+git -C "$G" stash -q -u; git -C "$G" checkout -q dev
+check "stop hook: on the base branch while the run's branch exists, it asks to switch back" "[ \"\$(echo '{\"session_id\": \"s4\", \"cwd\": \"$G\"}' | HOME='$RH' JARVIS_LOOP_BRANCH=loop/t26-9 python3 '$RB/jarvis-loop-check' 2>'$R/hook.err'; echo \$?)\" = 2 ] && grep -q 'Check out .loop/t26-9.' '$R/hook.err'"
+# rehearse: a copy of cards (here a small file) through the real dispatcher on a fake world, weeks in seconds
+cat > "$R/cards.json" <<'JSON'
+{"cards": [{"title": "Fix the cart button on phones", "product": "shop", "owner": "Jarvis", "description": "The cart button does nothing on phones."},
+ {"title": "Decision: which price for Pro?", "product": "shop", "owner": "Kim decides", "description": "Which price?"},
+ {"title": "Add the sitemap for blog posts", "product": "shop", "owner": "", "description": "Add the posts to the sitemap."}]}
+JSON
+echo '{"enabled": true, "lane": "kim", "me": "Kim", "products": {"shop": {"repo": "org/shop"}}}' > "$R/reh-loop.json"
+check "loop rehearse: real-looking cards through the real dispatcher on a fake clock; decisions stay with people" "(cd / && HOME='$RH' JARVIS_LOOP_CONFIG='$R/reh-loop.json' python3 '$RB/jarvis-loop' rehearse --cards '$R/cards.json' --days 3 --json) > '$R/reh.json' && python3 -c '
+import json,sys; d=json.load(open(sys.argv[1]))
+assert d[\"approved\"]==2 and len(d[\"not_for_the_loop\"])==1 and not d[\"problems\"], d[\"problems\"]
+assert d[\"done\"]>=1 and d[\"builds\"]>=2, (d[\"done\"], d[\"builds\"])' '$R/reh.json'"

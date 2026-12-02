@@ -234,12 +234,13 @@ def sync():
 
 
 def export(a):
-    """jarvis-backlog export --hub [--product KEY]... [--stage Idea|Approved] [--dry]
+    """jarvis-backlog export --hub [--product KEY]... [--stage Idea|Approved] [--dry [--json]]
     Put the backlog onto the Hub board as agent-loop cards, once: each open item becomes a card (stage Idea unless
     --stage, product = its section's agent, not_before from its date, source_key backlog:<id>, reviewer from
     loop.json); items in review ("- [~]" with a PR) become PR review cards with the PR link. Done items stay here.
     A card whose source_key (or "source: backlog:<id>" line) is already on the board is skipped, so re-running is safe.
-    --dry prints the cards and writes nothing."""
+    --dry prints the cards and writes nothing; with --json, as the Hub rows they would be (owner included), for
+    `jarvis-loop rehearse`."""
     if "--hub" not in a:
         print(export.__doc__); return 2
     products = [a[i + 1] for i, x in enumerate(a) if x == "--product" and i + 1 < len(a)]
@@ -247,6 +248,8 @@ def export(a):
     if stage not in ("Idea", "Bet", "Approved"):
         print("--stage is Idea, Bet or Approved"); return 2
     dry = "--dry" in a
+    as_json = dry and "--json" in a
+    rows_out = []
     # the Hub client (MCP or the test fake) is jarvis-loop's: one implementation
     here = os.path.dirname(os.path.realpath(__file__))
     lp = next((p for p in (f"{H}/.local/bin/jarvis-loop", os.path.join(here, "jarvis-loop")) if os.path.exists(p)), None)
@@ -271,7 +274,9 @@ def export(a):
             try:
                 rows = hub.cards(key)
             except Exception as e:
-                print(f"can't read {key} cards from the Hub: {e}"); return 1
+                if not as_json:
+                    print(f"can't read {key} cards from the Hub: {e}"); return 1
+                rows = []   # a rehearsal works from the backlog alone
             seen[key] = {r.get("source_key") for r in rows} | set(re.findall(r"source: (backlog:\w+)", "\n".join(r.get("description") or "" for r in rows)))
         sk = f"backlog:{it['id']}"
         if sk in seen[key]:
@@ -289,7 +294,9 @@ def export(a):
             args.update(stage="PR review", status="review", pr_url=f"https://github.com/{refs[0][0]}/pull/{refs[0][1]}")
         else:
             args.update(stage=stage, status={"Idea": "backlog", "Bet": "backlog", "Approved": "sprint"}[stage])
-        if dry:
+        if as_json:
+            rows_out.append(dict(args, owner=it["owner"] or "", section=it["section"], text=it["text"]))
+        elif dry:
             print(f"{args['stage']:<10} {key:<7} {sk}  {title[:70]}" + (f"  [not before {it['notBefore']}]" if it["notBefore"] else "")
                   + (f"  {args.get('pr_url')}" if args.get("pr_url") else ""))
         else:
@@ -297,6 +304,9 @@ def export(a):
             print(out.strip() or f"created {sk}")
         made += 1
         seen[key].add(sk)
+    if as_json:
+        print(json.dumps({"cards": rows_out, "skipped": skipped}, ensure_ascii=False))
+        return 0
     print(f"{'would create' if dry else 'created'} {made} card(s), {skipped} already on the board")
     return 0
 

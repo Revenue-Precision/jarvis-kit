@@ -103,3 +103,27 @@ check "done on a blocked loop card unblocks it on the Hub with your answer (no m
 L done hub:T26-21 >/dev/null
 check "done on a PR-review loop card stays local (merging moves it)" \
   "! jq -e 'select(.tool==\"move_task\")' '$FH/loop.json.log' >/dev/null && L list --json | jq -e '.items[] | select(.uid==\"hub:T26-21\") | .done != \"\"' >/dev/null"
+L done hub:T26-22 >/dev/null
+check "done on a loop card being built never moves it (the old fall-through to Done)" \
+  "! jq -e 'select(.tool==\"move_task\")' '$FH/loop.json.log' >/dev/null"
+# qa as a JSON string, a hold just answered (unblocked, not rebuilt yet), and a decision on a PR card: none of
+# these questions become loose steps; a new question on the same card brings the Unblock item back
+cat > "$FH/loop2.json" <<'JSON'
+[{"id":"m1","code":"T26-30","title":"Answered, not rebuilt","status":"sprint","stage":"Approved","blocked":false,"assigned_to":"sam@example.com",
+  "qa":"{\"waiting_since\":\"2026-12-02 10:00\",\"human\":[{\"id\":\"q1\",\"kind\":\"step\",\"text\":\"Pick a colour for the header\",\"for\":\"Sam\"}]}"},
+ {"id":"m2","code":"T26-31","title":"A PR with a note","status":"review","stage":"PR review","blocked":false,"assigned_to":"sam@example.com",
+  "pr_url":"https://github.com/example/shop/pull/8","qa":"{\"sha\":\"s1\",\"human\":[{\"id\":\"q2\",\"kind\":\"decision\",\"text\":\"Keep the old URL?\",\"for\":\"Sam\"},{\"id\":\"q3\",\"kind\":\"step\",\"text\":\"Set the env var FOO on Vercel\",\"for\":\"Sam\"}]}"}]
+JSON
+L2() { HOME=$HH JARVIS_HUB_FAKE=$FH/loop2.json "$JH" "$@" 2>&1; }
+lo2=$(L2 list --json --refresh)
+check "loop steps: qa as a JSON string is read; a hold's question and a decision never become loose steps" \
+  "jq -e '([.items[] | select(.uid==\"hub:T26-31:q3\")] | length==1) and ([.items[] | select(.uid==\"hub:T26-30:q1\" or .uid==\"hub:T26-31:q2\")] | length==0) and ([.items[] | select(.uid==\"hub:T26-31\" and .loop.stage==\"PR review\")] | length==1)' <<<\"\$lo2\" >/dev/null"
+L2 done hub:T26-31 >/dev/null
+python3 - "$FH/loop2.json" <<'PY'
+import json, sys; rows = json.load(open(sys.argv[1])); rows[1]["qa"] = json.dumps(dict(json.loads(rows[1]["qa"]), sha="s2")); json.dump(rows, open(sys.argv[1], "w"))
+PY
+check "a new review round on the same PR brings Review and merge back" \
+  "L2 list --json --refresh | jq -e '.items[] | select(.uid==\"hub:T26-31\") | .open' >/dev/null"
+printf '## DB steps\n- Run the backfill:\n```sh\n# back up first\npg_dump x\n```\n- Then check the counts\n' > "$HH/fence.md"
+check "a code block's # comment doesn't end a DB steps section" \
+  "HOME=$HH python3 -c 'import importlib.machinery as m, importlib.util as u, sys; l=m.SourceFileLoader(\"jh\", sys.argv[1]); mod=u.module_from_spec(u.spec_from_loader(\"jh\", l)); l.exec_module(mod); s=[t for _k, t, _u, _h in mod.steps_in(open(sys.argv[2]).read(), \"Sam\")]; sys.exit(not (len(s)==2 and s[1].startswith(\"Then check\")))' '$JH' '$HH/fence.md'"

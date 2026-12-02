@@ -206,7 +206,13 @@ def steps_in(markdown, who):
             raw.append([sect[0], sect[1], sect[3], " ".join(para)])
         para = []
 
+    fence = False
     for line in markdown.splitlines() + ["# end"]:
+        if re.match(r"^\s*(```|~~~)", line):   # a code block: its "# comments" aren't headings, its lines aren't steps
+            fence = not fence
+            continue
+        if fence:
+            continue
         h = HEADING.match(line)
         b = None if h else BOLD_HEAD.match(line.strip())
         if h or b:
@@ -280,6 +286,11 @@ def scan(d, who):
     added = 0
     sources = []
     for f in sorted((SHARE / "jobs").glob("*/result.md")):
+        try:   # an agent-loop run: its steps come from the Hub card (loop_steps), not twice from here
+            if json.loads((f.parent / "job.json").read_text()).get("loop"):
+                continue
+        except (OSError, ValueError):
+            pass
         sources.append((f, f.parent.name, job_project(f.parent)))
     for f in sorted((SHARE / "night").glob("*.md")):
         sources.append((f, "night-" + f.stem, ""))
@@ -328,9 +339,16 @@ def hub_call(tool, args):
         headers={**conf.get("headers", {}), "Content-Type": "application/json",
                  "Accept": "application/json, text/event-stream"})
     raw = urllib.request.urlopen(req, timeout=30).read().decode()
-    data = [l[5:].strip() for l in raw.splitlines() if l.startswith("data:")] or [raw]
-    msg = json.loads(data[-1])
-    if "error" in msg or msg.get("result", {}).get("isError"):
+    msg = {}
+    for f in reversed([l[5:].strip() for l in raw.splitlines() if l.startswith("data:")] or [raw]):
+        try:   # the frame with our answer (a stream may end with a notification or keep-alive)
+            m = json.loads(f)
+        except ValueError:
+            continue
+        if isinstance(m, dict) and ("result" in m or "error" in m):
+            msg = m
+            break
+    if not msg or "error" in msg or msg.get("result", {}).get("isError"):
         raise RuntimeError(f"Hub {tool} failed")
     return "".join(x.get("text", "") for x in msg["result"].get("content", []))
 
@@ -398,24 +416,43 @@ def when(v):
     return v if isinstance(v, str) else ""
 
 
-LOOP_WORKING = ("Approved", "Shaping", "Building", "Checking", "Releasing", "Measuring", "Done", "Reverted", "Idea", "Bet")
-
-
-def loop_view(r):
-    """An agent-loop card as a step: (kind, text, url, detail, signature), or None when it needs nothing from you."""
-    code, title, qa = r.get("code") or r.get("id"), r.get("title") or "", r.get("qa") or {}
+def qa_of(r):
+    """A card's qa as a dict (the Hub may hand it back as a JSON string)."""
+    qa = (r or {}).get("qa") or {}
     if isinstance(qa, str):
         try:
             qa = json.loads(qa)
         except ValueError:
             qa = {}
-    asks = [h.get("text", "") for h in qa.get("human") or []]
+    return qa if isinstance(qa, dict) else {}
+
+
+def sig_of(*parts):
+    return hashlib.sha1("|".join(str(p) for p in parts).encode()).hexdigest()[:12]
+
+
+def loop_view(r):
+    """An agent-loop card as a step: (kind, text, url, detail, signature, extra), or None when it needs nothing from you.
+    The signature changes when the card needs you for something new (a new question, a new review round), so a step
+    you ticked off comes back then."""
+    code, title, qa = r.get("code") or r.get("id"), r.get("title") or "", qa_of(r)
+    asks = [h.get("text", "") for h in qa.get("human") or [] if isinstance(h, dict)]
+    review, preview = qa.get("review") or {}, qa.get("preview") or {}
+    extra = {"stage": r.get("stage") or "", "product": r.get("product") or "", "pr": r.get("pr_url") or "",
+             "attempts": r.get("loop_attempts") or 0, "why": qa.get("blocked_reason") or "",
+             "since": qa.get("waiting_since") or qa.get("at") or "", "verdict": review.get("verdict") or "",
+             "preview": preview.get("url") if preview.get("found") else "", "flags": qa.get("flags") or [],
+             "asks": asks, "feedback": (qa.get("feedback") or "")[:600]}
     if r.get("blocked"):
+        why = {"person": "the agent needs your answer", "attempts": "the loop gave up after its attempts",
+               "size": "it's size L: split it, or unblock it to build it as it is"}.get(qa.get("blocked_reason"), "")
         detail = "\n".join(f"- {a}" for a in asks) or (qa.get("feedback") or "The loop stopped: see the card's comments.")[:600]
-        return "unblock", f"Unblock {code}: {title}", r.get("pr_url") or "", detail, f"blocked|{r.get('stage')}|{len(asks)}"
+        return ("unblock", f"Unblock {code}: {title}", r.get("pr_url") or "", (why + "\n" if why else "") + detail,
+                "blocked|" + sig_of(qa.get("blocked_reason"), asks, qa.get("feedback", "")[:200], qa.get("waiting_since"),
+                                   r.get("loop_attempts")), extra)
     if r.get("stage") == "PR review":
-        return "review", f"Review and merge: {title}", r.get("pr_url") or "", (qa.get("review") or {}).get("summary", ""), \
-            f"review|{r.get('pr_url')}"
+        return ("review", f"Review and merge: {title}", r.get("pr_url") or "", review.get("summary", ""),
+                "review|" + sig_of(r.get("pr_url"), qa.get("sha")), extra)
     return None
 
 
@@ -423,14 +460,20 @@ def loop_steps(d, rows, who):
     """Copy the agent's steps for you on loop cards (qa.human) into your list once. Returns how many."""
     seen, added = set(d["scanned"]), 0
     for r in rows:
-        qa = r.get("qa") or {}
-        if not r.get("stage") or not isinstance(qa, dict):
+        qa = qa_of(r)
+        if not r.get("stage"):
             continue
         for h in qa.get("human") or []:
+            if not isinstance(h, dict) or not h.get("text"):
+                continue
             if h.get("for") and who and not same_person(h["for"].split("@")[0], who):
                 continue
-            uid = f"hub:{r.get('code')}:{h.get('id')}"
-            if uid in seen or r.get("blocked"):   # a blocked card's asks are on its Unblock item; answer them there
+            # A hold's questions belong to its Unblock item (answered there, and handed to the next build), also in the
+            # moments after it's unblocked and before the build runs; decisions likewise. DB steps are always yours.
+            if h.get("kind") != "db" and (r.get("blocked") or qa.get("waiting_since") or h.get("kind") == "decision"):
+                continue
+            uid = f"hub:{r.get('code')}:{h.get('id') or hashlib.sha1(h['text'].encode()).hexdigest()[:8]}"
+            if uid in seen:
                 continue
             seen.add(uid)
             d["scanned"].append(uid)
@@ -459,12 +502,12 @@ def items(d, rows):
             v = loop_view(r)
             if not v:
                 continue
-            kind, text, url, detail, sig = v
+            kind, text, url, detail, sig, extra = v
             done = st.get("done", "") if st.get("sig") == sig else ""   # a card that needs you again comes back
             out.append({"uid": f"hub:{code}", "text": text, "source": "hub", "kind": kind, "project": code, "ref": code,
                         "url": url, "report": "", "section": r.get("stage", ""), "added": added, "done": done,
                         "snooze": st.get("snooze", "") if st.get("sig") == sig else "", "status": r.get("status", ""),
-                        "priority": r.get("priority", ""), "detail": detail, "loop": True})
+                        "priority": r.get("priority", ""), "detail": detail, "loop": extra})
             continue
         out.append({"uid": f"hub:{code}", "text": r.get("title") or code, "source": "hub", "kind": "hub",
                     "project": code, "ref": code, "url": "", "report": "", "section": r.get("status", ""),
@@ -564,14 +607,22 @@ def main(a):
         if uid.startswith("hub:") and uid.count(":") == 1:
             code = uid[4:]
             st = d["hub"].setdefault(code, {})
-            state, rows = hub_tasks(who, False)
+            fresh = cmd in ("done", "undo")   # these may write to the Hub: read the card as it is now, not the cache
+            if fresh:
+                fcntl.flock(lock, fcntl.LOCK_UN)   # never hold the list while waiting on the Hub
+            state, rows = hub_tasks(who, fresh)
+            if fresh:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                d = load()
+                st = d["hub"].setdefault(code, {})
             row = next((r for r in rows if (r.get("code") or r.get("id")) == code), None)
-            v = loop_view(row) if row and row.get("stage") else None
-            if v and cmd in ("done", "undo"):   # an agent-loop card: never moved to Done from here
-                kind, sig = v[0], v[4]
+            is_loop = bool(row and row.get("stage")) or (row is None and st.get("loop"))
+            if is_loop:   # an agent-loop card: never moved on the Hub from here; the loop and the PR move it
+                v = loop_view(row) if row else None
+                kind, sig = (v[0], v[4]) if v else ("", st.get("sig", ""))
                 if cmd == "done" and kind == "unblock":
-                    answer = " ".join(rest[1:]).strip()
-                    qa = row.get("qa") if isinstance(row.get("qa"), dict) else {}
+                    answer = " ".join(rest[1:]).strip()[:2000]
+                    qa = qa_of(row)
                     qa = dict(qa, answers=(qa.get("answers") or []) + [{"by": who or "you", "text": answer, "at": now_str()}])
                     args = {"taskId": code, "blocked": False, "qa": json.dumps(qa, ensure_ascii=False)}
                     if ENV.get("JARVIS_HUB_EMAIL"):
@@ -591,20 +642,20 @@ def main(a):
                     except OSError:
                         pass
                 if cmd == "done":
-                    st.update(done=now_str(), sig=sig, title=v[1])
-                else:
+                    st.update(done=now_str(), sig=sig, title=(v[1] if v else st.get("title", code)), loop=True)
+                elif cmd == "undo":
                     st.pop("done", None)
-                save(d)
-                print(f"{cmd} {uid}" + ("" if kind == "unblock" or cmd == "undo" else
-                                        " (only here: merging the PR is what moves the card)"))
-                return 0
-            if v and cmd in ("snooze", "unsnooze"):
-                if cmd == "snooze":
-                    st.update(snooze=until, sig=v[4])
+                elif cmd == "snooze":
+                    st.update(snooze=until, sig=sig, loop=True)
                 else:
                     st.pop("snooze", None)
                 save(d)
-                print(f"{cmd} {uid}")
+                note = ""
+                if cmd == "done" and kind == "review":
+                    note = " (only here: merging the PR is what moves the card)"
+                elif cmd == "done" and not v:
+                    note = " (the card doesn't need you right now; nothing changed on the Hub)"
+                print(f"{cmd} {uid}{note}")
                 return 0
             if cmd in ("done", "undo"):
                 state, rows = hub_tasks(who, False)
