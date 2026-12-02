@@ -32,7 +32,10 @@ Popup {
     parent: Overlay.overlay
     width: Math.min(640, (parent ? parent.width : 640) - 48)
     x: parent ? Math.round((parent.width - width) / 2) : 0
-    y: 150
+    // 150 from the top; in a short window just under the toolbar, and the list
+    // never runs past the window's bottom
+    y: parent && parent.height < 640 ? Mac.size.toolbar + 12 : 150
+    readonly property real listRoom: (parent ? parent.height : 800) - y - 52 - 34 - 24
     padding: 0
     modal: false
     focus: true
@@ -357,7 +360,7 @@ Popup {
             id: list
             objectName: "paletteList"
             width: parent.width
-            height: root.rows.length === 0 ? 72 : Math.min(contentHeight + 12, 432)
+            height: root.rows.length === 0 ? 72 : Math.max(108, Math.min(contentHeight + 12, 432, root.listRoom))
             Accessible.role: Accessible.List
             topMargin: 6
             bottomMargin: 6
