@@ -16,8 +16,13 @@ Section → agent and section → GitHub repo come from ~/.config/jarvis/backlog
   {"sections": [{"match": "<regex on the ## heading>", "agent": "<name in agents.json>", "repo": "<org>/<repo>"}],
    "repos": {"<agent>": "<org>/<repo>"}}          (repos: where `prs` looks for open jarvis/* PRs)
 Items owned by you (e.g. "*Sam*" or "*Sam decides*") aren't startable; "*Jarvis*" and "*Jarvis drafts → Sam reviews*" are.
+
+Dated items: "re-check ~10 Dec", "compare about 10 Dec", "not before Wed 18 Nov", "on Mon 30 Nov" give the item a
+notBefore date, and "re-check …" / "a week after #175 is live" with no date marks it waiting. Either way the item is
+not "due": autopilot leaves it alone until the date (a person can still start it by hand). Optional "me" in
+backlog.json names you in agent prompts when there's no kit.env.
 """
-import hashlib, json, os, re, subprocess, sys
+import datetime as dt, hashlib, json, os, re, subprocess, sys
 
 H = os.path.expanduser("~")
 
@@ -37,15 +42,47 @@ def kit_env():
 
 
 KIT = kit_env()
-ME = KIT.get("JARVIS_USER_NAME") or "you"
 BACKLOG = KIT.get("JARVIS_BACKLOG") or f"{H}/Work/BACKLOG.md"
 try:
     CFG = json.load(open(f"{H}/.config/jarvis/backlog.json", encoding="utf-8"))
 except (OSError, ValueError):
     CFG = {}
+ME = KIT.get("JARVIS_USER_NAME") or CFG.get("me") or "you"
 SECTION_REPO = [(s["match"], s["repo"]) for s in CFG.get("sections", []) if s.get("match") and s.get("repo")]
 SECTION_AGENT = [(s["match"], s["agent"]) for s in CFG.get("sections", []) if s.get("match") and s.get("agent")]
 REPOS = CFG.get("repos", {})
+
+
+MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+# A date only counts after a word that means "wait until": ~ / about / around / not before / after / from / on, or a
+# re-check / compare. "by 15 Dec" is a deadline and "to 24 Nov" a baseline, so they don't hold an item back.
+DATE_GATE = re.compile(r"(?:~|\babout|\baround|\bnot before|\bafter|\bfrom|\bon|\bre-?check|\bcompare|\bcheck)\s*\**\s*"
+                       r"(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+(" + "|".join(MONTHS) + r")[a-z]*\b",
+                       re.I)
+WAIT_WORDS = re.compile(r"^\W*(?:re-?check|compare|(?:a|one|two|three|\d+)\s+(?:days?|weeks?)\s+after)\b", re.I)
+
+
+def not_before(text, today=None):
+    """(the latest "wait until" date in an item, as YYYY-MM-DD or None, waiting-without-a-date reason or None).
+    Dates have no year: the one nearest today is meant (in December, "5 Jan" is next January)."""
+    today = today or dt.date.today()
+    dates = []
+    for d, mon in DATE_GATE.findall(text):
+        try:
+            c = dt.date(today.year, MONTHS.index(mon.lower()[:3]) + 1, int(d))
+        except ValueError:
+            continue
+        if (c - today).days > 182:
+            c = c.replace(year=c.year - 1)
+        elif (today - c).days > 182:
+            c = c.replace(year=c.year + 1)
+        dates.append(c)
+    if dates:
+        return max(dates).isoformat(), None
+    plain = re.sub(r"\*+", "", text)
+    if WAIT_WORDS.search(plain):
+        return None, "waits for an earlier change to go live (no date given)"
+    return None, None
 
 
 def items():
@@ -69,8 +106,11 @@ def items():
             short = re.split(r"(?<=[:(])\s", short, maxsplit=1)[0].rstrip(":( ")
         iid = hashlib.sha1(text.encode()).hexdigest()[:8]
         startable = bool(agent) and "jarvis" in owner.lower()
+        nb, waiting = not_before(text)
+        due = startable and not waiting and (not nb or nb <= dt.date.today().isoformat())
         out.append({"id": iid, "section": section.split(":")[0].split("(")[0].strip(), "agent": agent, "owner": owner,
-                    "title": short[:90], "text": text, "startable": startable})
+                    "title": short[:90], "text": text, "startable": startable, "notBefore": nb, "waiting": waiting,
+                    "due": due})
     return out
 
 
@@ -201,7 +241,10 @@ if cmd == "list":
     if "--json" in args:
         print(json.dumps(its)); sys.exit(0)
     for i in its:
-        print(f"{i['id']}  {'▶' if i['startable'] else ' '} [{i['section']}] {i['title']}  ({i['owner']})")
+        mark = "▶" if i["due"] else "⏸" if i["startable"] else " "
+        when = f"  [not before {i['notBefore']}]" if i["startable"] and not i["due"] and i["notBefore"] else \
+               "  [waiting]" if i["startable"] and i["waiting"] else ""
+        print(f"{i['id']}  {mark} [{i['section']}] {i['title']}  ({i['owner']}){when}")
 elif cmd == "start":
     iid = args[1] if len(args) > 1 else ""
     it = next((i for i in items() if i["id"] == iid), None)

@@ -1,0 +1,28 @@
+{
+  "_comment": "Revenue Precision's Ops watchdog checks (jarvis-watchdog). Read-only; no secrets here. Owners are Hub assignee names.",
+  "hub_server": "hub",
+  "default_owner": "Alex",
+  "weekends": false,
+  "checks": [
+    {"key": "site:pdm", "kind": "http", "label": "consultaopdm.pt answers", "url": "https://www.consultaopdm.pt/", "owner": "Alex", "critical": true},
+    {"key": "site:pgou", "kind": "http", "label": "pgou.es answers", "url": "https://pgou.es/", "owner": "Alex", "critical": true},
+    {"key": "site:de", "kind": "http", "label": "bplaneinsehen.de answers", "url": "https://bplaneinsehen.de/", "owner": "Alex", "critical": true},
+    {"key": "site:fr", "kind": "http", "label": "consultezleplu.fr answers", "url": "https://consultezleplu.fr/", "owner": "Alex", "critical": true},
+    {"key": "site:emily", "kind": "http", "label": "call-emily.com answers", "url": "https://www.call-emily.com/", "owner": "Fil", "critical": true},
+    {"key": "site:hub", "kind": "http", "label": "the Hub answers", "url": "https://hub.revenueprecision.com/", "owner": "Alex", "critical": true},
+    {"key": "site:atilia", "kind": "http", "label": "atilia.io answers", "url": "https://atilia.io/", "owner": "Alex"},
+    {"key": "pay:de", "kind": "json_flag", "label": "bplaneinsehen.de payments on", "url": "https://bplaneinsehen.de/api/kauf/status", "path": "setup.payments", "expect": true, "owner": "Fil", "critical": true},
+    {"key": "pay:pdm", "kind": "json_flag", "label": "consultaopdm.pt payments on", "url": "https://www.consultaopdm.pt/api/consulta/status", "path": "setup.payments", "expect": true, "owner": "Fil", "critical": true},
+    {"key": "pay:pgou", "kind": "json_flag", "label": "pgou.es payments on", "url": "https://pgou.es/api/consulta/status", "path": "setup.payments", "expect": true, "owner": "Fil", "critical": true},
+    {"key": "pay:fr", "kind": "json_flag", "label": "consultezleplu.fr payments on", "url": "https://consultezleplu.fr/api/consulta/status", "path": "setup.payments", "expect": true, "owner": "Fil", "critical": true},
+    {"key": "cron:digest", "kind": "ssh_log", "label": "daily digest job", "host": "root@178.105.242.186", "ssh_key": "~/.ssh/rp",
+     "glob": "/var/log/rp-cron/digest-*.log", "name_re": "digest-(.+)\\.log", "ok": "HTTP 200", "due_utc": "08:15",
+     "owners": {"pdm": "Alex", "pgou": "Alex", "de": "Alex", "fr": "Alex"}, "owner": "Fil"},
+    {"key": "deploy:pdm", "kind": "gh_deploy", "label": "consultaopdm.pt production deploy", "repo": "Revenue-Precision/real-estate-explorer", "owner": "Alex"},
+    {"key": "deploy:emily", "kind": "gh_deploy", "label": "Emily production deploy", "repo": "Revenue-Precision/emily", "owner": "Fil"},
+    {"key": "deploy:hub", "kind": "gh_deploy", "label": "Hub production deploy", "repo": "Revenue-Precision/rp-builder", "owner": "Alex"},
+    {"key": "deploy:pgou", "kind": "gh_deploy", "label": "pgou.es production deploy", "repo": "Revenue-Precision/consultaelpgou", "owner": "Alex"},
+    {"key": "deploy:de", "kind": "gh_deploy", "label": "bplaneinsehen.de production deploy", "repo": "Revenue-Precision/consult-the-germany", "owner": "Alex"},
+    {"key": "gpu:argus", "kind": "ollama_gpu", "label": "Argus model on the GPU", "url": "", "owner": "Fil"}
+  ]
+}

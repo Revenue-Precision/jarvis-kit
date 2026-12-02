@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis Ops watchdog: critical checks only (sites up, payments on)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-watchdog --critical
+TimeoutStartSec=300
