@@ -20,6 +20,14 @@ Item {
     readonly property int inset: pageArea.width < 600 ? Mac.space.xl : Mac.space.xxl
     // In a narrow window the inspector floats over the page instead of taking room from it.
     readonly property bool inspectorFloats: width - 368 < 420
+    // Cards under the floating inspector lay out in the room left of it, when that room
+    // holds a card at its narrowest (one column of 240 pt); the selected card is then
+    // whole and in view. Where it doesn't (720 pt with the sidebar open), they keep the
+    // page's width and the selected card's leading edge and title stay in view.
+    readonly property int narrowestCard: 240
+    readonly property int titleRoom: 140   // a card's status dot and the start of its name
+    readonly property bool cardsBeside: inspectorOpen && inspectorFloats && tab.mode === "cards"
+                                        && width - inspector.width - 2 * inset >= narrowestCard
     readonly property bool askFocused: inspectorLoader.item && inspectorLoader.item.askFocused === true
     function focusAsk() { if (inspectorLoader.item && inspectorLoader.item.focusAsk) inspectorLoader.item.focusAsk() }
     function leaveAsk() { if (inspectorLoader.item && inspectorLoader.item.leaveAsk) inspectorLoader.item.leaveAsk() }
@@ -36,15 +44,21 @@ Item {
     // The floating inspector (a narrow window) covers the right of the page: when it
     // opens on an agent whose card is under it, the page scrolls sideways (and up or
     // down) so the card sits to its left; it scrolls back when the inspector closes.
+    // (With cardsBeside the cards are already left of it: it only scrolls up or down.)
     function keepBesideInspector() {
         let shift = 0
         if (inspectorOpen && inspectorFloats && tab.macInspector === "agent" && body.item && body.item.rowTop) {
             ensureVisible(tab.currentId)
             const r = body.item.rowTop(tab.currentId)
             if (r && r.x !== undefined) {
-                const right = body.x + r.x + r.w + Mac.space.m
-                // Only when the whole card then fits beside it (the card's leading edge stays on screen).
-                if (right > inspector.x && right - inspector.x <= body.x + r.x - Mac.space.l) shift = right - inspector.x
+                const left = body.x + r.x, right = left + r.w + Mac.space.m
+                if (right > inspector.x) {
+                    // The whole card beside it, when it then fits (its leading edge stays on screen);
+                    // else at least its leading edge and title, at the page's inset, the rest under
+                    // the inspector's shade (720 pt with the sidebar open has no room for a card).
+                    if (right - inspector.x <= left - Mac.space.l) shift = right - inspector.x
+                    else if (left + macAgents.titleRoom > inspector.x) shift = Math.max(0, left - macAgents.inset)
+                }
             }
         }
         flick.sideways = shift
@@ -52,9 +66,11 @@ Item {
     }
     // Once things have settled (the inspector laid out, the cards loaded); a timer, so
     // nothing runs after the page has gone.
-    Timer { id: besideLater; interval: 0; onTriggered: macAgents.keepBesideInspector() }
+    Timer { id: besideLater; interval: 30; onTriggered: macAgents.keepBesideInspector() }
     onInspectorOpenChanged: besideLater.restart()
     onInspectorFloatsChanged: besideLater.restart()
+    // and again when the window or the cards change under the floating inspector
+    onWidthChanged: if (inspectorOpen && inspectorFloats) besideLater.start()
     Connections {
         target: tab
         function onCurrentIdChanged() { besideLater.restart() }
@@ -180,7 +196,10 @@ Item {
             Loader {
                 id: body
                 x: macAgents.inset
-                width: Math.max(0, Math.min(Mac.size.dashboard, flick.width - 2 * macAgents.inset))
+                width: Math.max(0, Math.min(Mac.size.dashboard, (macAgents.cardsBeside ? macAgents.width - inspector.width
+                                                                                          : flick.width) - 2 * macAgents.inset))
+                // the cards laid out again: keep the selected one in view
+                onWidthChanged: if (macAgents.inspectorOpen && macAgents.inspectorFloats) besideLater.start()
                 source: tab.mode === "cards" ? "MacAgentCards.qml" : "MacAgentsMap.qml"
                 onLoaded: item.width = Qt.binding(function () { return body.width })
             }
