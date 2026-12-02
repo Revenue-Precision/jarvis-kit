@@ -267,13 +267,17 @@ function overflow(){
   const hidden = rows().filter(r => r.getBoundingClientRect().top >= bottom - FADE - 1).length;
   chip.hidden = !(cut && hidden >= 2);
   chip.textContent = hidden + " more";
-  // the row whose top line is level with the chip: room for the chip at that line's end (its age moves left of the chip)
-  const c = chip.hidden ? null : chip.getBoundingClientRect();
+  // the row whose top line is level with the chip: room for the chip at that line's end (its age moves left of the chip).
+  // The room opens as the line comes within LEAD px of the chip and is whole by the time they meet, so while you scroll
+  // the age glides aside with the list (never under the chip, never in one jump); at rest (scroll snap) it is whole
+  const c = chip.hidden ? null : chip.getBoundingClientRect(), LEAD = 12;
   rows().forEach(r => {
     const t = r.querySelector(".top").getBoundingClientRect();
-    const level = !!c && t.top < c.bottom && t.bottom > c.top;
+    const gap = c ? Math.max(c.top - t.bottom, t.top - c.bottom, 0) : LEAD, level = gap < LEAD;
     r.classList.toggle("peek", level);
-    if (level) r.style.setProperty("--peek", Math.max(0, Math.ceil(t.right - c.left + 8)) + "px"); else r.style.removeProperty("--peek");
+    if (!level){ r.style.removeProperty("--peek"); return; }
+    const full = Math.max(0, Math.ceil(t.right - c.left + 8));
+    r.style.setProperty("--peek", (gap ? Math.round(full * (1 - gap / LEAD) * 10) / 10 : full) + "px");
   });
 }
 let sentHeight = 0;
