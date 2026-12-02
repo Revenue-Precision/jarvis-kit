@@ -1,8 +1,16 @@
 -- The Jarvis HUD on a Mac.
 --
--- The island: a small black capsule just under the notch (or the middle of the menu bar). It shows what Jarvis is
--- doing (listening, thinking, speaking, with the words) and, when something is going on around you, a quiet line:
--- how many things need you, jobs running, the next meeting, focus time left. Nothing to show, no island.
+-- The island grows out of the notch: pure black, its top edge flush with the screen, the menu bar's height, round
+-- bottom corners and the notch's own inverted corners where it meets the menu bar. On a screen without a notch it is a
+-- dark capsule just under the menu bar. The band either side of the notch (the wings) holds small symbols; words drop
+-- into a row under the notch.
+--   Listening   a live level on the left, the time on the right, your words as you say them (the word still forming
+--               is fainter, with a caret)
+--   Working     a spinner, a stop button (the same as ⌃⌥. Stop Talking), what Jarvis is doing, with a slow shimmer
+--   Answer      a waveform while Jarvis speaks and a tick when it is done; the answer in up to two balanced lines
+--   Quiet       at most two chips: what needs you (orange, the only colour) and the next meeting, focus time or jobs.
+--               It hides when nothing needs you and no meeting is near, in a full-screen app, and while the app in
+--               front has so many menus that they reach the island
 -- Click it: what needs you (or, when nothing does, what Jarvis said). Right-click: stop talking.
 --
 -- Modes (jarvis-theme island|overlay|on|off, kept in ~/.config/jarvis/hud-mode):
@@ -10,16 +18,16 @@
 --   overlay             the island plus the full-screen rings while Jarvis is active (clicks pass through)
 --   theme               the rings live behind your windows all the time
 --
--- It follows the Mac's Accessibility › Display switches: Reduce Motion stills the animation, Increase Contrast and
--- Reduce Transparency make the island solid with a clear edge.
+-- It follows the Mac's Accessibility › Display switches: Reduce Motion stills the level, the waveform and the shimmer
+-- (the spinner keeps turning, as macOS's own do); Increase Contrast and Reduce Transparency give it a clear edge.
 --
 -- It reads the same files the Omarchy HUD does: ~/.local/state/jarvis/hud.json  {state, text, ts}  written by
--- jarvis-hud, and `jarvis-hud info` for the quiet line.
+-- jarvis-hud, and `jarvis-hud info` for the quiet chips.
 local J = require("jarvis")
 local U = J.util
-local H = { state = "idle", text = "", ts = 0, info = {}, needs = 0, mode = "island", visible = false, phase = 0 }
+local H = { state = "idle", text = "", ts = 0, info = {}, needs = 0, mode = "island", visible = false, phase = 0, n = 0, shown = "" }
 
--- macOS's own colours for dark surfaces: the island is always dark, like the notch above it
+-- the rings' colours (overlay and theme modes); the island itself keeps colour for the accent and for what needs you
 local COLORS = {
   listening = { red = 0.04, green = 0.52, blue = 1.00 },   -- blue
   thinking = { red = 1.00, green = 0.84, blue = 0.04 },    -- yellow
@@ -29,14 +37,37 @@ local COLORS = {
 }
 local function rgba(c, a) return { red = c.red, green = c.green, blue = c.blue, alpha = a } end
 local function grey(w, a) return { red = w, green = w, blue = w, alpha = a } end
-local TEXT, SOFT, FAINT = grey(1, 0.96), grey(1, 0.66), grey(1, 0.34)
-local PILL_H, M = 32, 12            -- the island's height; the room around it for its shadow
-local TEXT_X, TEXT_PAD, SIZE = 34, 16, 13
+local WHITE, SOFT, CHIP, FAINT, TEXT = grey(1, 1), grey(1, 0.6), grey(1, 0.75), grey(1, 0.5), grey(1, 0.96)
+local ORANGE = { red = 1.00, green = 0.62, blue = 0.27, alpha = 1 }   -- warningText on dark: #FF9F45
+local GREEN = { red = 0.19, green = 0.82, blue = 0.35, alpha = 1 }
+local M, C = 14, 10                 -- the room around the island for its shadow; the inverted corners' radius
+local WING, QUIET_WING = 16, 52     -- the wings' inset; how far the quiet island reaches past the notch on each side
+
+-- the 20-unit symbols of the design, as paths (SF Symbols can't be had by name from Hammerspoon's canvas)
+local SYMBOLS = {
+  hand = {{{7.20,10.00},{7.20,5.00},{8.40,3.80,7.20,4.34,7.74,3.80},{9.60,5.00,9.06,3.80,9.60,4.34},{9.60,9.20},{9.60,3.80},{10.80,2.60,9.60,3.14,10.14,2.60},{12.00,3.80,11.46,2.60,12.00,3.14},{12.00,9.20},{12.00,5.20},{13.20,4.00,12.00,4.54,12.54,4.00},{14.40,5.20,13.86,4.00,14.40,4.54},{14.40,12.00},{9.40,17.00,14.40,14.76,12.16,17.00},{9.00,17.00},{5.10,15.10,7.48,17.00,6.05,16.30},{3.20,12.40},{3.37,10.73,2.81,11.86,2.88,11.11},{5.00,10.80,3.84,10.36,4.53,10.38},{7.20,12.70}}},
+  calendar = {{closed=true,{5.60,4.40},{14.40,4.40},{17.00,7.00,15.84,4.40,17.00,5.56},{17.00,14.40},{14.40,17.00,17.00,15.84,15.84,17.00},{5.60,17.00},{3.00,14.40,4.16,17.00,3.00,15.84},{3.00,7.00},{5.60,4.40,3.00,5.56,4.16,4.40}},{{3.20,8.40},{16.80,8.40}},{{7.00,2.80},{7.00,5.80}},{{13.00,2.80},{13.00,5.80}}},
+  bolt = {{closed=true,{11.20,2.60},{4.60,11.20},{9.70,11.20},{8.70,17.40},{15.40,8.80},{10.30,8.80}}},
+  timer = {{closed=true,{10.00,4.80},{16.20,11.00,13.42,4.80,16.20,7.58},{10.00,17.20,16.20,14.42,13.42,17.20},{3.80,11.00,6.58,17.20,3.80,14.42},{10.00,4.80,3.80,7.58,6.58,4.80}},{{10.00,11.00},{10.00,7.80}},{{8.00,2.80},{12.00,2.80}},{{15.00,5.60},{16.20,4.40}}},
+  mic = {{closed=true,{10.00,2.60},{12.60,5.20,11.44,2.60,12.60,3.76},{12.60,9.20},{10.00,11.80,12.60,10.64,11.44,11.80},{7.40,9.20,8.56,11.80,7.40,10.64},{7.40,5.20},{10.00,2.60,7.40,3.76,8.56,2.60}},{{4.80,9.60},{10.00,14.80,4.80,12.47,7.13,14.80},{15.20,9.60,12.87,14.80,15.20,12.47}},{{10.00,14.80},{10.00,17.40}}},
+  check = {{{4.60,10.40},{8.20,14.00},{15.40,6.20}}},
+  muted = {{closed=true,{3.60,8.00},{6.20,8.00},{9.80,4.90},{9.80,15.10},{6.20,12.00},{3.60,12.00}},{{12.60,8.00},{16.60,12.00}},{{16.60,8.00},{12.60,12.00}}},
+}
 
 local function readMode()
   local m = U.trim(U.read(J.config .. "hud-mode") or "")
   if m == "theme" or m == "overlay" then return m end
   return "island"
+end
+
+-- The system accent colour (System Settings › Appearance), for the level, the spinner and the caret
+local function accent()
+  if H.accentColor and os.time() - (H.accentAt or 0) < 60 then return H.accentColor end
+  local ok, c = pcall(function() return hs.drawing.color.lists()["System"]["controlAccentColor"] end)
+  H.accentColor = (ok and type(c) == "table" and c.red) and { red = c.red, green = c.green, blue = c.blue, alpha = 1 }
+    or { red = 0.24, green = 0.65, blue = 1.00, alpha = 1 }   -- #3DA5FF, the accent as it reads on black
+  H.accentAt = os.time()
+  return H.accentColor
 end
 
 -- ------------------------------------------------------------------------------------------------ state
@@ -51,167 +82,407 @@ local function note()   -- a short line Jarvis left with flash(), until it runs 
   return nil
 end
 
-local function plural(n, one, many) return n .. " " .. (n == 1 and one or many) end
-
--- the quiet line: what is going on around you
-local function chips()
-  local i, out = H.info or {}, {}
-  if J.cfg.hud.chips == false then i = {} end
-  if (H.needs or 0) > 0 then out[#out + 1] = { text = plural(H.needs, "needs you", "need you"), color = rgba(COLORS.needs, 1), bold = true } end
-  if (i.agents or 0) > 0 then out[#out + 1] = { text = plural(i.agents, "job running", "jobs running"), color = SOFT } end
-  if i.meeting and i.meeting ~= "" then out[#out + 1] = { text = (tostring(i.meeting):gsub("(%d+)m$", "%1 min")), color = SOFT } end
-  if (i.focus or 0) > 0 then out[#out + 1] = { text = "Focus " .. i.focus .. " min", color = SOFT } end
-  return out
-end
-
--- While the window in front is full screen (a film, a presentation), the island keeps the quiet line to itself
--- and only appears when Jarvis is actually doing something.
+-- While the window in front is full screen (a film, a presentation), the island keeps the quiet chips to itself and
+-- only appears when Jarvis is actually doing something.
 local function fullScreen()
   local ok, full = pcall(function() local w = hs.window.focusedWindow(); return w and w:isFullScreen() end)
   return ok and full == true
 end
 
--- parts(): what the island says now, as pieces { text, color, bold }
-local function parts()
-  local out, words = {}, ""
-  local line = note()
-  -- A short line that arrives while Jarvis is "thinking" is newer than the thinking (the answer, when nothing will be
-  -- spoken: muted, in a call, in focus time; or "Still working on the last command."): show it.
-  if H.active() and not (line and H.state == "thinking") then
-    if H.state == "listening" then words = (H.text ~= "" and H.text) or "Listening…"
-    elseif H.state == "thinking" then
-      -- your own words go in quotation marks; a status line from Jarvis ("Looking at Safari…") does not
-      words = (H.text == "" and "Thinking…") or (H.text:sub(-3) == "…" and H.text) or ("“" .. H.text .. "”")
-    else words = H.text end
-  else
-    words = line or ""
-  end
-  words = words:gsub("%s+", " ")
-  if words ~= "" then out[#out + 1] = { text = words, color = TEXT } end
-  if words ~= "" or not fullScreen() then
-    for _, c in ipairs(chips()) do
-      if #out > 0 then out[#out + 1] = { text = "  ·  ", color = FAINT } end
-      out[#out + 1] = c
-    end
-  end
+-- the next meeting from `jarvis-hud info` ("Pricing review in 12m"): minutes away, and its start as 11:00
+local function meeting()
+  local m = tostring((H.info or {}).meeting or "")
+  local mins = tonumber(m:match("in (%d+) ?m") or m:match("in (%d+) ?min"))
+  if not mins then return nil end
+  return mins, os.date("%H:%M", os.time() + mins * 60), m
+end
+
+-- the quiet chips, most important first: { sym, text, color, word (for the words a screen reader or a test reads) }
+local function chips()
+  local i, out = H.info or {}, {}
+  if J.cfg.hud.chips == false then i = {} end
+  if (H.needs or 0) > 0 then out[#out + 1] = { sym = "hand", text = tostring(H.needs), color = ORANGE, needs = true,
+    word = H.needs .. (H.needs == 1 and " needs you" or " need you") } end
+  local mins, at, full = meeting()
+  if mins and mins <= 15 then out[#out + 1] = { sym = "calendar", text = at, color = CHIP, word = (full:gsub("(%d+) ?m$", "%1 min")), soon = true } end
+  if (tonumber(i.focus) or 0) > 0 then out[#out + 1] = { sym = "timer", text = i.focus .. " min", color = CHIP, word = "Focus " .. i.focus .. " min", focus = true } end
+  if (tonumber(i.agents) or 0) > 0 then out[#out + 1] = { sym = "bolt", text = tostring(i.agents), color = CHIP,
+    word = i.agents .. (i.agents == 1 and " job running" or " jobs running") } end
+  if i.muted == true then out[#out + 1] = { sym = "muted", text = "", color = CHIP, word = "Muted" } end
   return out
 end
 
-local function plain(list)
-  local s = ""
-  for _, p in ipairs(list) do s = s .. p.text end
-  return s
+-- ------------------------------------------------------------------------------------------------ the shape
+local function screen()
+  local scr = hs.screen.primaryScreen()
+  if not scr then return nil end
+  local full, usable = scr:fullFrame(), scr:frame()
+  local bar = math.max(22, (usable.y - full.y) > 0 and (usable.y - full.y) or 24)
+  -- macOS gives a notched screen a taller menu bar (it fills the notch's height); hud.notch in mac.lua can say otherwise
+  local notched = J.cfg.hud.notch
+  if notched == nil then notched = bar >= 32 end
+  return { full = full, bar = bar, notched = notched, notch = notched and (J.cfg.hud.notchWidth or 190) or 0 }
 end
 
--- The words in the system font, each piece in its colour. A Hammerspoon without styled text gets them plain.
-local function styled(list)
+-- the island's outline as one closed path: square top flush with the screen, inverted corners into the menu bar,
+-- round bottom corners. (A rounded rectangle can't be square on top and round below.)
+local K = 0.5523
+local function outline(x0, w, h, r)
+  local x1, cr = x0 + w, C
+  r = math.min(r, h / 2)
+  return {
+    { x = x0 - cr, y = 0 }, { x = x1 + cr, y = 0 },
+    { x = x1, y = cr, c1x = x1 + cr - K * cr, c1y = 0, c2x = x1, c2y = cr - K * cr },
+    { x = x1, y = h - r },
+    { x = x1 - r, y = h, c1x = x1, c1y = h - r + K * r, c2x = x1 - r + K * r, c2y = h },
+    { x = x0 + r, y = h },
+    { x = x0, y = h - r, c1x = x0 + r - K * r, c1y = h, c2x = x0, c2y = h - r + K * r },
+    { x = x0, y = cr },
+    { x = x0 - cr, y = 0, c1x = x0, c1y = cr - K * cr, c2x = x0 - cr + K * cr, c2y = 0 },
+  }
+end
+
+-- a symbol at (x, y), size s points, in a colour: one segments element per stroke of the symbol
+local function symbol(els, name, x, y, s, col, width)
+  local k = s / 20
+  for _, path in ipairs(SYMBOLS[name] or {}) do
+    local co = {}
+    for _, p in ipairs(path) do
+      local pt = { x = x + p[1] * k, y = y + p[2] * k }
+      if p[3] then pt.c1x, pt.c1y, pt.c2x, pt.c2y = x + p[3] * k, y + p[4] * k, x + p[5] * k, y + p[6] * k end
+      co[#co + 1] = pt
+    end
+    els[#els + 1] = { type = "segments", action = "stroke", closed = path.closed == true, coordinates = co, strokeColor = col,
+      strokeWidth = width or 1.5, strokeCapStyle = "round", strokeJoinStyle = "round" }
+  end
+end
+
+local function font(bold) local f = U.fonts(); return bold and f.bold or f.regular end
+
+-- The words in the system font. A Hammerspoon without styled text gets them plain.
+local function styled(runs, size, align, wrap)
   local ok, text = pcall(function()
-    local f, out = U.fonts(), nil
-    for _, p in ipairs(list) do
-      local piece = hs.styledtext.new(p.text, { font = { name = p.bold and f.bold or f.regular, size = SIZE }, color = p.color,
-        paragraphStyle = { lineBreak = "truncateTail" } })
+    local out
+    for _, r in ipairs(runs) do
+      local piece = hs.styledtext.new(r[1], { font = { name = font(r.bold), size = size }, color = r[2],
+        paragraphStyle = { alignment = align or "center", lineBreak = wrap or "truncateTail" } })
       out = out and (out .. piece) or piece
     end
     return out
   end)
   if ok and text then return text end
-  return plain(list)
+  local s = ""; for _, r in ipairs(runs) do s = s .. r[1] end
+  return s
 end
 
-local function color()
-  if H.active() then return COLORS[H.state] or COLORS.idle end
-  if (H.needs or 0) > 0 then return COLORS.needs end
-  if (H.info.agents or 0) > 0 and J.cfg.hud.chips ~= false then return COLORS.thinking end
-  return COLORS.idle
+local function width(text, size, bold)
+  local probe = styled({ { text, WHITE, bold = bold } }, size)
+  local ok, s = pcall(function() return H.pill:minimumTextSize(probe) end)
+  if ok and type(s) == "table" and tonumber(s.w) then return s.w end
+  return (utf8.len(text) or #text) * size * 0.52
+end
+
+-- An answer in at most two lines at the reading width, broken at the space nearest the middle so the lines are even
+-- and no word sits alone. Longer than two full lines: the first line is filled and the second ends in "…" (the whole
+-- answer is in Needs You and in the chat).
+local function lines(text, size, maxw)
+  if width(text, size) <= maxw then return { text } end
+  local best, bestw
+  for pos in text:gmatch("() ") do
+    local a, b = text:sub(1, pos - 1), text:sub(pos + 1)
+    local w = math.max(width(a, size), width(b, size))
+    if not bestw or w <= bestw then best, bestw = { a, b }, w end   -- on a tie, the longer first line
+  end
+  if not best then return { text } end
+  if bestw <= maxw then return best end
+  -- too long for two even lines: fill the first, the rest goes on the second (cut at its end)
+  local first, rest = "", text
+  for word in text:gmatch("%S+") do
+    local try = first == "" and word or (first .. " " .. word)
+    if width(try, size) > maxw and first ~= "" then break end
+    first = try
+  end
+  rest = U.trim(text:sub(#first + 1))
+  if width(rest, size) > maxw then   -- cut the second line at a word, and say so
+    while rest:find(" ") and width(rest .. "…", size) > maxw do rest = rest:gsub("%s+%S+$", "") end
+    rest = rest:gsub("[%s,;:.]+$", "") .. "…"
+  end
+  return { first, rest }
+end
+
+-- ------------------------------------------------------------------------------------------------ what to show
+-- view(): what the island shows now: { kind, words (plain, as read aloud), left, right, rows, w, h }
+local function view(scr)
+  local line = note()
+  local active = H.active() and not (line and H.state == "thinking")
+  local quiet = chips()
+  local maxw = math.max(300, math.min(1200, tonumber(J.cfg.hud.width) or 460))
+  local minw = scr.notch + 2 * 64
+  if active and H.state == "listening" then
+    local words = (H.text ~= "" and H.text) or "Listening…"
+    return { kind = "listening", words = words, w = math.min(maxw, math.max(420, minw)), rows = 1, size = 14 }
+  elseif active and H.state == "thinking" then
+    -- your own words go in quotation marks; a status line from Jarvis ("Looking at Safari…") does not
+    local words = (H.text == "" and "Thinking…") or (H.text:sub(-3) == "…" and H.text) or ("“" .. H.text .. "”")
+    words = words:gsub("%s+", " ")
+    local w = math.max(340, minw, math.min(maxw, math.ceil(width(words, 13, true)) + 48))
+    return { kind = "working", words = words, w = math.min(w, maxw), rows = 1, size = 13 }
+  end
+  local said = (active and H.state == "speaking") and U.trim(H.text) or ""
+  if said == "" then said = line or "" end
+  if said ~= "" then
+    local words = said:gsub("%s+", " ")
+    local ls = lines(words, 14, math.min(420, maxw - 40))
+    local wide = 0
+    for _, l in ipairs(ls) do wide = math.max(wide, width(l, 14)) end
+    local speaking = active and H.state == "speaking" and U.trim(H.text) ~= ""
+    return { kind = speaking and "speaking" or "said", words = words, lines = ls,
+      w = math.min(maxw, math.max(minw, 300, math.ceil(wide) + 48)), rows = #ls, size = 14, chips = quiet }
+  end
+  -- quiet: only when something needs you, a meeting is near or focus time is running, and never over a full-screen app
+  local show = false
+  for _, c in ipairs(quiet) do if c.needs or c.soon or c.focus then show = true end end
+  if not show or fullScreen() or H.menusReach then return nil end
+  local left, right
+  if quiet[1] and quiet[1].needs then left, right = quiet[1], quiet[2] else right = quiet[1] end
+  local words = {}
+  for _, c in ipairs(quiet) do words[#words + 1] = c.word end
+  return { kind = "quiet", words = table.concat(words, " · "), left = left, right = right,
+    w = scr.notched and (scr.notch + 2 * QUIET_WING) or 168, rows = 0 }
 end
 
 -- ------------------------------------------------------------------------------------------------ the island
-local function pillFrame(width)   -- the canvas: the island plus room for its shadow
-  local scr = hs.screen.primaryScreen()
-  if not scr then return { x = 0, y = 0, w = width + 2 * M, h = PILL_H + 2 + M } end   -- no screen attached just now
-  local full, usable = scr:fullFrame(), scr:frame()
-  local top = usable.y + 5            -- just under the menu bar (and so under the notch)
-  return { x = full.x + (full.w - width) / 2 - M, y = top - 2, w = width + 2 * M, h = PILL_H + 2 + M }
-end
-
-local function body(width)
-  return { x = M + 0.5, y = 2.5, w = width - 1, h = PILL_H - 1 }
+local function frameFor(scr, w, h)   -- the canvas: the island, its inverted corners and room for its shadow
+  local f = scr.full
+  return { x = f.x + (f.w - w) / 2 - C - M, y = f.y, w = w + 2 * (C + M), h = h + M + 8 }
 end
 
 local function build()
-  local c = hs.canvas.new(pillFrame(240))
+  local scr = screen() or { full = { x = 0, y = 0, w = 1512, h = 982 }, bar = 24, notched = false, notch = 0 }
+  local c = hs.canvas.new(frameFor(scr, 240, 32))
   U.opt(c, "level", hs.canvas.windowLevels.overlay)
   U.opt(c, "behavior", { "canJoinAllSpaces", "stationary", "fullScreenAuxiliary" })   -- every Space, full-screen apps too
   U.opt(c, "clickActivating", false)
-  local r = PILL_H / 2
-  c[1] = { id = "island", type = "rectangle", action = "fill", roundedRectRadii = { xRadius = r, yRadius = r },
-    fillColor = grey(0, 0.9), frame = body(240), trackMouseDown = true,
-    withShadow = true, shadow = { blurRadius = 9, color = grey(0, 0.32), offset = { h = -3, w = 0 } } }
-  c[2] = { type = "rectangle", action = "stroke", roundedRectRadii = { xRadius = r, yRadius = r },
-    strokeColor = grey(1, 0.14), strokeWidth = 1, frame = body(240) }
-  c[3] = { type = "circle", action = "fill", center = { x = M + 17, y = 2 + PILL_H / 2 }, radius = 9, fillColor = rgba(COLORS.idle, 0.22) }
-  c[4] = { type = "circle", action = "fill", center = { x = M + 17, y = 2 + PILL_H / 2 }, radius = 4.5, fillColor = rgba(COLORS.idle, 1) }
-  c[5] = { type = "text", text = "", textColor = TEXT, textSize = SIZE, textLineBreak = "truncateTail",
-    frame = { x = M + TEXT_X, y = 2 + 7.5, w = 190, h = 19 } }
-  U.opt(c, "mouseCallback", function(_, event)
+  U.opt(c, "mouseCallback", function(_, event, id)
     if event ~= "mouseDown" then return end
     local b = hs.eventtap.checkMouseButtons() or {}
     if b.right then U.run("say-stop")
+    elseif id == "stop" then U.run("jarvis-dismiss")   -- the stop button: what ⌃⌥. Stop Talking does
     elseif (H.needs or 0) > 0 and J.tray then J.tray.toggle()
     else U.run("jarvis-said") end
   end)
   return c
 end
 
-local function textWidth(text, list)
-  local ok, size = pcall(function() return H.pill:minimumTextSize(text) end)
-  if ok and type(size) == "table" and tonumber(size.w) then return size.w end
-  return (utf8.len(plain(list)) or #plain(list)) * 7
+-- the moving parts, laid out by place() and moved by tick(): their element numbers
+local live = {}
+
+local function place(v, scr)
+  local look = U.display()
+  local still = look.ReduceMotion == true
+  local solid = look.IncreaseContrast == true or look.ReduceTransparency == true
+  local notched = scr.notched
+  local band = notched and scr.bar or 32                 -- the wings' band: the menu bar's height, or the capsule's
+  local top = notched and 0 or (scr.bar + 6)             -- a capsule sits 6 under the menu bar
+  local rowTop = band + (v.kind == "working" and 3 or 4)
+  local rowH = v.rows > 0 and (v.rows * (v.size == 13 and 18 or 20)) or 0
+  local h = v.rows > 0 and (band + 4 + rowH + (v.rows > 1 and 8 or 10)) or band
+  local w = v.w
+  local x0 = C + M
+  local els = {}
+  -- 1: the island; 2: its edge (only with Increase Contrast, or round a capsule); 3: the words
+  if notched then
+    els[1] = { id = "island", type = "segments", action = "fill", closed = true, coordinates = outline(x0, w, h, v.rows > 0 and 22 or 14),
+      fillColor = grey(0, 1), trackMouseDown = true, withShadow = true, shadow = { blurRadius = 9, color = grey(0, 0.32), offset = { h = -3, w = 0 } } }
+    els[2] = { type = "segments", action = "stroke", closed = true, coordinates = outline(x0, w, h, v.rows > 0 and 22 or 14),
+      strokeColor = grey(1, solid and 0.75 or 0), strokeWidth = 1 }
+  else
+    local r = math.min(16, h / 2)
+    els[1] = { id = "island", type = "rectangle", action = "fill", frame = { x = x0, y = top, w = w, h = h }, roundedRectRadii = { xRadius = r, yRadius = r },
+      fillColor = grey(0, solid and 1 or 0.94), trackMouseDown = true, withShadow = true, shadow = { blurRadius = 14, color = grey(0, 0.28), offset = { h = -4, w = 0 } } }
+    els[2] = { type = "rectangle", action = "stroke", frame = { x = x0 + 0.5, y = top + 0.5, w = w - 1, h = h - 1 }, roundedRectRadii = { xRadius = r - 0.5, yRadius = r - 0.5 },
+      strokeColor = grey(1, solid and 0.75 or 0.14), strokeWidth = 1 }
+  end
+  local midY = top + band / 2
+  local acc = accent()
+  els[3] = { id = "words", type = "text", text = "", frame = { x = x0 + 20, y = top + rowTop, w = w - 40, h = math.max(1, rowH) } }
+  live = {}
+  local L, R = x0 + WING, x0 + w - WING
+  if v.kind == "listening" then
+    -- the words as they come, the last one (still forming) fainter, then a caret in the accent
+    local text = v.words
+    local done, forming = text:match("^(.*%s)(%S+)$")
+    if not done or text == "Listening…" then done, forming = text, "" end
+    els[3].text = styled({ { done, WHITE, bold = true }, { forming, FAINT, bold = true } }, 14, "center", "truncateHead")
+    local tw = math.min(w - 52, width(text, 14, true))
+    els[#els + 1] = { id = "caret", type = "rectangle", action = "fill", fillColor = { red = acc.red, green = acc.green, blue = acc.blue, alpha = 1 },
+      frame = { x = x0 + w / 2 + tw / 2 + 2, y = top + rowTop + 2, w = 2, h = 16 }, roundedRectRadii = { xRadius = 1, yRadius = 1 } }
+    if still then symbol(els, "mic", L, midY - 7.5, 15, acc, 1.5)
+    else
+      live.meter = {}
+      local hs7 = { 5, 9, 14, 8, 12, 6, 10 }
+      for i = 1, 7 do
+        els[#els + 1] = { type = "rectangle", action = "fill", fillColor = acc, roundedRectRadii = { xRadius = 1.5, yRadius = 1.5 },
+          frame = { x = L + (i - 1) * 5, y = midY - hs7[i] / 2, w = 3, h = hs7[i] } }
+        live.meter[i] = #els
+      end
+    end
+    local secs = math.max(0, os.time() - (H.since or os.time()))
+    els[#els + 1] = { id = "elapsed", type = "text", text = styled({ { string.format("%d:%02d", secs // 60, secs % 60), SOFT, bold = true } }, 13, "right"),
+      frame = { x = R - 60, y = midY - 8.5, w = 60, h = 18 } }
+    live.elapsed = #els
+  elseif v.kind == "working" then
+    els[3].text = styled({ { v.words, WHITE, bold = true } }, 13)
+    live.words = 3
+    -- the spinner: an accent arc on a faint ring, turned by tick() (it keeps turning with Reduce Motion, as macOS's do)
+    els[#els + 1] = { type = "circle", action = "stroke", center = { x = L + 7, y = midY }, radius = 6, strokeColor = grey(1, 0.18), strokeWidth = 2 }
+    els[#els + 1] = { type = "arc", action = "stroke", center = { x = L + 7, y = midY }, radius = 6, startAngle = 0, endAngle = 180, arcRadii = false,
+      strokeColor = acc, strokeWidth = 2, strokeCapStyle = "round" }
+    live.spin = #els
+    els[#els + 1] = { id = "stop", type = "circle", action = "fill", center = { x = R - 10, y = midY }, radius = 10, fillColor = grey(1, 0.14), trackMouseDown = true }
+    els[#els + 1] = { id = "stop", type = "rectangle", action = "fill", frame = { x = R - 13.5, y = midY - 3.5, w = 7, h = 7 },
+      roundedRectRadii = { xRadius = 1.5, yRadius = 1.5 }, fillColor = WHITE, trackMouseDown = true }
+  elseif v.kind == "speaking" or v.kind == "said" then
+    els[3].text = styled({ { table.concat(v.lines, "\n"), WHITE } }, 14, "center", "wordWrap")
+    if #v.lines > 1 then   -- each line its own: the second is cut at its end, never wrapped to a third
+      els[3].frame.h = 20
+      els[3].text = styled({ { v.lines[1], WHITE } }, 14)
+      els[#els + 1] = { id = "words2", type = "text", text = styled({ { v.lines[2], WHITE } }, 14),
+        frame = { x = x0 + 20, y = top + rowTop + 20, w = w - 40, h = 20 } }
+    end
+    if v.kind == "speaking" then
+      live.wave = {}
+      local hs6 = { 4, 8, 12, 7, 10, 5 }
+      for i = 1, 6 do
+        els[#els + 1] = { type = "rectangle", action = "fill", fillColor = WHITE, roundedRectRadii = { xRadius = 1.5, yRadius = 1.5 },
+          frame = { x = L + (i - 1) * 5, y = midY - hs6[i] / 2, w = 3, h = hs6[i] } }
+        live.wave[i] = #els
+      end
+      if still then live.wave = nil end
+    else
+      symbol(els, "check", R - 14, midY - 7, 14, GREEN, 1.8)   -- said and done
+    end
+  else   -- quiet: the chips in the wings
+    local function chip(c, right)
+      local tw = c.text ~= "" and width(c.text, 12, true) or 0
+      local cw = 14 + (tw > 0 and (4 + tw) or 0)
+      local x = right and (x0 + w - 12 - cw) or (x0 + 12)
+      if not notched then x = right and (x0 + w - 14 - cw) or (x0 + 14) end
+      symbol(els, c.sym, x, midY - 7, 14, c.color, 1.5)
+      if tw > 0 then
+        els[#els + 1] = { type = "text", text = styled({ { c.text, c.color, bold = true } }, 12, "left", "clip"),
+          frame = { x = x + 18, y = midY - 8, w = tw + 4, h = 16 } }
+      end
+    end
+    if v.left then chip(v.left, false) end
+    if v.right then chip(v.right, true) end
+  end
+  return els, w, h + top
 end
 
 function H.render()
   if not J.cfg.hud.island then return end
   if not H.pill then H.pill = build() end
-  local list = parts()
-  local show = #list > 0
-  local look = U.display()
-  local still = look.ReduceMotion == true
-  if show then
-    local text = styled(list)
-    local maxw = J.cfg.hud.width or 620
-    local w = math.max(96, math.min(maxw, math.ceil(textWidth(text, list)) + TEXT_X + TEXT_PAD))
-    local col, on = color(), H.active()
-    local solid = look.IncreaseContrast == true or look.ReduceTransparency == true
-    H.pill:frame(pillFrame(w))
-    H.pill[1].frame = body(w)
-    H.pill[1].fillColor = grey(0, solid and 1 or 0.9)
-    H.pill[2].frame = body(w)
-    H.pill[2].strokeColor = (look.IncreaseContrast == true and grey(1, 0.75)) or (on and rgba(col, 0.6)) or grey(1, 0.14)
-    H.pill[3].fillColor = rgba(col, 0.22)
-    H.pill[4].fillColor = rgba(col, 1)
-    H.pill[5].frame = { x = M + TEXT_X, y = 2 + 7.5, w = w - TEXT_X - TEXT_PAD + 6, h = 19 }
-    H.pill[5].text = text
+  local scr = screen()
+  local v = scr and view(scr) or nil
+  local still = U.display().ReduceMotion == true
+  if v then
+    local els, w, h = place(v, scr)
+    H.pill:frame(frameFor(scr, w, h))
+    for i, e in ipairs(els) do H.pill[i] = e end
+    for i = H.n, #els + 1, -1 do H.pill[i] = nil end   -- the elements of the last look that this one doesn't have
+    H.n = #els
+    H.kind, H.shown = v.kind, v.words or ""
     -- It fades in and goes at once. A fade-out that was still running when the island was wanted again would hide
     -- it after it had been shown; alpha(1) undoes any half-finished fade.
     if not H.visible then U.opt(H.pill, "alpha", 1); H.pill:show(still and 0 or 0.18); H.visible = true end
-  elseif H.visible then
-    H.pill:hide(); H.visible = false
+  else
+    H.kind, H.shown = nil, ""
+    if H.visible then H.pill:hide(); H.visible = false end
   end
-  -- the dot breathes while Jarvis is doing something; a still island costs nothing
-  if show and H.active() and not still then
-    if not H.pulse then
-      H.pulse = U.every(0.06, function()
-        H.phase = H.phase + (H.state == "listening" and 0.27 or 0.17)
-        local k = (math.sin(H.phase) + 1) / 2
-        if H.pill then H.pill[3].radius = 7 + 4.5 * k; H.pill[3].fillColor = rgba(color(), 0.1 + 0.2 * (1 - k)) end
-        if H.reactor and H.reactorShown then H.reactorTick() end
-      end)
-    end
+  -- the level, the waveform, the shimmer and the spinner move while Jarvis is doing something; a quiet island costs
+  -- nothing. With Reduce Motion only the spinner turns.
+  local moving = v and ((v.kind == "working") or (not still and (v.kind == "listening" or v.kind == "speaking")))
+  if moving or (H.reactor and H.reactorShown and not still) then
+    if not H.pulse then H.pulse = U.every(1 / 30, function() H.tick() end) end
   elseif H.pulse then
     H.pulse:stop(); H.pulse = nil
-    if H.pill then H.pill[3].radius = 9 end
   end
   H.renderReactor()
+end
+
+-- one frame of motion: only the moving elements change, nothing is rebuilt
+function H.tick()
+  H.phase = H.phase + 0.12
+  local p, still = H.pill, U.display().ReduceMotion == true
+  if p and H.visible then
+    if live.meter then
+      for i, n in ipairs(live.meter) do
+        local f = p[n] and p[n].frame
+        if f then
+          local hgt = 4 + 11 * math.abs(math.sin(H.phase * (1.3 + i * 0.37) + i))
+          p[n].frame = { x = f.x, y = f.y + f.h / 2 - hgt / 2, w = 3, h = hgt }
+        end
+      end
+    end
+    if live.wave then
+      for i, n in ipairs(live.wave) do
+        local f = p[n] and p[n].frame
+        if f then
+          local hgt = 3 + 10 * (0.5 + 0.5 * math.sin(H.phase * 1.6 + i * 0.9))
+          p[n].frame = { x = f.x, y = f.y + f.h / 2 - hgt / 2, w = 3, h = hgt }
+        end
+      end
+    end
+    if live.spin and p[live.spin] then
+      local a = (H.phase * 60) % 360
+      p[live.spin].startAngle = a; p[live.spin].endAngle = a + 180
+    end
+    -- the shimmer: a band of full white moving slowly across fainter words (every third frame)
+    if live.words and not still and math.floor(H.phase / 0.12) % 3 == 0 and H.kind == "working" then
+      local text = H.shown
+      local n = utf8.len(text) or #text
+      if n and n > 0 and n < 200 then
+        local at = (H.phase * 6) % (n + 12) - 6
+        local runs, i = {}, 0
+        for _, code in utf8.codes(text) do
+          local d = math.abs(i - at)
+          local a = 0.55 + 0.45 * math.max(0, 1 - d / 5)
+          runs[#runs + 1] = { utf8.char(code), grey(1, a), bold = true }
+          i = i + 1
+        end
+        p[live.words].text = styled(runs, 13)
+      end
+    end
+    if live.elapsed and p[live.elapsed] and math.floor(H.phase / 0.12) % 15 == 0 then
+      local secs = math.max(0, os.time() - (H.since or os.time()))
+      p[live.elapsed].text = styled({ { string.format("%d:%02d", secs // 60, secs % 60), SOFT, bold = true } }, 13, "right")
+    end
+  end
+  if H.reactor and H.reactorShown then H.reactorTick() end
+end
+
+-- saying(): what the island says right now, as plain words ("" when it is hidden)
+function H.saying() return H.visible and H.shown or "" end
+
+-- While the app in front has so many menus that they reach under the quiet island, the island steps aside. Read once
+-- when the app in front changes (one Accessibility read), never on a timer.
+function H.checkMenus()
+  local reach = false
+  pcall(function()
+    local app = hs.application.frontmostApplication()
+    local scr = screen()
+    if not (app and scr and scr.notched) then return end
+    local bar = hs.axuielement.applicationElement(app):attributeValue("AXMenuBar")
+    local edge = 0
+    for _, item in ipairs((bar and bar:attributeValue("AXChildren")) or {}) do
+      local f = item:attributeValue("AXFrame")
+      if f and f.x and f.w and f.x < scr.full.x + scr.full.w / 2 then edge = math.max(edge, f.x + f.w) end
+    end
+    local left = scr.full.x + (scr.full.w - (scr.notch + 2 * QUIET_WING)) / 2
+    reach = edge > left
+  end)
+  if reach ~= (H.menusReach == true) then H.menusReach = reach; H.render() end
 end
 
 -- flash(text, seconds): a short line from Jarvis in the island ("Muted.", an answer while the voice is off).
@@ -231,6 +502,7 @@ end
 -- show(state, text): put the island in a state at once, from inside Hammerspoon (a key was pressed). The script's own
 -- hud.json arrives a moment later and takes over.
 function H.show(state, text)
+  if state == "listening" and H.state ~= "listening" then H.since = os.time() end
   H.state, H.text, H.ts = state, text or "", os.time()
   H.note = nil
   H.render()
@@ -349,7 +621,9 @@ end
 -- ------------------------------------------------------------------------------------------------ inputs
 function H.readState()
   local st = U.readJSON(J.state .. "hud.json") or {}
+  local was = H.state
   H.state = st.state or "idle"; H.text = st.text or ""; H.ts = math.floor(tonumber(st.ts) or 0)
+  if H.state == "listening" and (was ~= "listening" or not H.since) then H.since = os.time() end   -- the listening clock
   -- Jarvis moved on: the short line has been said. (Unless what it is now speaking IS that line: then it stays up
   -- for its few seconds after the voice has finished, so a short answer isn't gone before you've read it.)
   if H.state ~= "idle" and not (H.note and H.text == H.note.text) then H.note = nil end
@@ -393,6 +667,13 @@ function H.start()
     H.render()
   end)
   H.screenWatcher:start()
+  -- the app in front changed: do its menus reach under the quiet island? (one Accessibility read, not a timer)
+  pcall(function()
+    H.appWatcher = hs.application.watcher.new(function(_, event)
+      if event == hs.application.watcher.activated then H.checkMenus() end
+    end)
+    H.appWatcher:start()
+  end)
   -- moving to or from a full-screen Space decides whether the quiet line shows
   pcall(function()
     H.spaceWatcher = hs.spaces.watcher.new(function() H.render() end)

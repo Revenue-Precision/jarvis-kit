@@ -50,7 +50,7 @@ end
 
 -- "v" → Jarvis modifier + v;  { shift = true, key = "m" } → modifier + shift + m;  { mods = {...}, key = "x" } → exactly that
 -- → mods (normalised), key; or nil, key, why (a modifier Hammerspoon doesn't know, or a key with no modifier)
-local CHANGE = "Choose another key: Jarvis menu › Settings › Edit Settings."
+local CHANGE = "Choose another key: Jarvis menu › Settings › Advanced › Edit Settings."
 
 -- normMods({ "ctrl", "opt" }) → { "ctrl", "alt" }: Hammerspoon's own names, in the order ⌃⌥⇧⌘, each once. Hammerspoon
 -- quietly drops a name it doesn't know (so { "ctrl", "opt" } would be ⌃ alone, and { "hyper" } no modifier at all):
@@ -148,7 +148,7 @@ local function set(entry, mods, key, pressed, released)
   else
     local asked, can = pcall(hs.hotkey.assignable, mods, key)
     if asked and can == false then
-      entry.why = "macOS already uses " .. entry.keys .. ". Turn that off in System Settings › Keyboard › Keyboard Shortcuts, or choose another key: Jarvis menu › Settings › Edit Settings."
+      entry.why = "macOS already uses " .. entry.keys .. ". Turn that off in System Settings › Keyboard › Keyboard Shortcuts, or choose another key: Jarvis menu › Settings › Advanced › Edit Settings."
     else
       local ok, hk = pcall(hs.hotkey.bind, mods, key, pressed, released)
       if ok and hk then
@@ -296,7 +296,7 @@ local function holdKey(which)
   local code = spec and hs.keycodes.map[which]
   local mask = spec and hs.eventtap.event.rawFlagMasks and hs.eventtap.event.rawFlagMasks[spec[2]]
   if not code or not mask then
-    entry.why = '"' .. tostring(which) .. '" can\'t be the hold key. Use "rightalt", "rightcmd", "rightctrl" or "fn": Jarvis menu › Settings › Edit Settings.'
+    entry.why = '"' .. tostring(which) .. '" can\'t be the hold key. Use "rightalt", "rightcmd", "rightctrl" or "fn": Jarvis menu › Settings › Advanced › Edit Settings.'
     K.skipped[#K.skipped + 1] = entry; return
   end
   local types = hs.eventtap.event.types
@@ -357,7 +357,7 @@ function K.start()
     if type(c.run) ~= "string" or U.trim(c.run) == "" or c.key == nil then
       local signs, text, spoken = K.write(c.mods or J.cfg.mod, c.key or "?")
       K.skipped[#K.skipped + 1] = { name = name, keys = text, spoken = spoken, signs = signs, label = label,
-        why = 'Each of your commands needs a key and something to run, like { key = "k", run = "open -a Slack" }. Jarvis menu › Settings › Edit Settings.' }
+        why = 'Each of your commands needs a key and something to run, like { key = "k", run = "open -a Slack" }. Jarvis menu › Settings › Advanced › Edit Settings.' }
     else
       local run = c.run
       local ok, entry = bindSpec(name, label, c, function() U.run("/bin/sh", { "-c", run }) end)

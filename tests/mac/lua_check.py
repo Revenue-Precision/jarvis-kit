@@ -135,7 +135,19 @@ def hud(state, text=""):
 
 hud("speaking", "Your brief is ready.")
 pill = J.hud.pill
-words = lambda: str(pill[5].text or "")
+words = lambda: str(J.hud.saying() or "")
+
+
+def els():
+    """the island's canvas elements, in order"""
+    out, i = [], 1
+    while pill[i] is not None:
+        out.append(pill[i]); i += 1
+    return out
+
+
+def kinds(t):
+    return [e for e in els() if e.type == t]
 
 
 def plain_mac_text(s):
@@ -144,20 +156,46 @@ def plain_mac_text(s):
 
 
 check("speaking: the island shows with the words", pill is not None and pill._shown and "Your brief is ready." in words(), words())
-check("the dot breathes while active", J.hud.pulse is not None)
+check("...and its waveform moves while Jarvis speaks", J.hud.pulse is not None and J.hud.kind == "speaking")
+check("it grows out of the notch: flush with the top of the screen, one black shape with the notch's inverted corners",
+      pill._frame.y == 0 and pill[1].type == "segments" and pill[1].fillColor.alpha == 1 and pill[1].fillColor.red == 0
+      and pill[1].coordinates[1].y == 0 and pill[1].coordinates[1].x < pill[1].coordinates[4].x - 300)
+check("...with no coloured outline round it, ever", pill[2].strokeColor.alpha == 0)
+check("...and never wider than 460", pill._frame.w - 2 * (10 + 14) <= 460, str(pill._frame.w))
+hud("speaking", "The billing agent has opened a pull request for the VAT fix, the tests pass, and it is waiting for you to review it before it goes any further than that.")
+rows = [e for e in kinds("text") if e.id in ("words", "words2")]
+check("a long answer: two lines at the reading width, the second cut at its end, never a third", len(rows) == 2
+      and all(e.frame.w <= 420 for e in rows) and pill._frame.w - 48 <= 460 and "\n" not in str(rows[1].text), str([str(e.text) for e in rows]))
+hud("speaking", "Safari is on the left. Your next meeting is the pricing review at eleven.")
+rows = [str(e.text) for e in kinds("text") if e.id in ("words", "words2")]
+check("...broken near the middle so the two lines are even", len(rows) == 2 and abs(len(rows[0]) - len(rows[1])) <= 12, str(rows))
 check("the island shows in every Space, full-screen apps too",
       any(c[1] == "behavior" and "fullScreenAuxiliary" in (from_lua(c[2]) or []) for c in pill._calls.values()))
 hud("idle")
 check("idle with nothing going on: the island goes away, the timer stops", not pill._shown and J.hud.pulse is None)
 J.hud.setNeeds(2)
 check("things need you: the island says so", pill._shown and "2 need you" in words(), words())
+check("...as a quiet island: the notch and 52 points each side, no row under it, an orange hand and the count",
+      J.hud.kind == "quiet" and pill._frame.w - 48 == 190 + 104 and any(e.strokeColor is not None and e.strokeColor.green < 0.7 and e.strokeColor.red == 1 for e in kinds("segments")[2:])
+      and [str(e.text) for e in kinds("text") if str(e.text)] == ["2"], str([str(e.text) for e in kinds("text")]))
 J.hud.info = to_lua({"agents": 1, "meeting": "Pricing review in 12m", "focus": 18}); J.hud.render()
 check("the quiet line is words, not emoji", plain_mac_text(words()) and "1 job running" in words() and "Pricing review in 12 min" in words() and "Focus 18 min" in words(), words())
+import time as _t
+check("...but at most two chips: what needs you, and the next meeting (as its time)",
+      [str(e.text) for e in kinds("text") if str(e.text)] == ["2", _t.strftime("%H:%M", _t.localtime(_t.time() + 12 * 60))], str([str(e.text) for e in kinds("text")]))
+J.hud.setNeeds(0); J.hud.info = to_lua({"agents": 2}); J.hud.render()
+check("only jobs running: the island stays out of the way", not pill._shown)
+J.hud.info = to_lua({"agents": 1, "meeting": "Pricing review in 12m", "focus": 18}); J.hud.setNeeds(2)
 MOCK.wins[1].isFullScreen = lambda *a: True
 J.hud.render()
 check("in a full-screen app the quiet line keeps to itself", not pill._shown)
 hud("listening")
 check("...but Jarvis listening still shows there", pill._shown and "Listening" in words(), words())
+check("listening: a live level of seven bars on the left and the time on the right", len([e for e in kinds("rectangle") if e.frame.w == 3]) == 7
+      and any(e.id == "elapsed" and str(e.text) == "0:00" for e in kinds("text")), str([str(e.text) for e in kinds("text")]))
+hud("listening", "put Safari on the left half")
+check("...and your words as you say them, the word still forming fainter, then a caret", words() == "put Safari on the left half"
+      and any(e.id == "caret" for e in els()) and [r.attrs.color.alpha for r in [e for e in kinds("text") if e.id == "words"][0].text.runs.values()] == [1, 0.5])
 MOCK.wins[1].isFullScreen = lambda *a: False
 hud("idle"); J.hud.info = to_lua({}); J.hud.setNeeds(0)
 json.dump({"state": "listening", "text": "", "ts": time.time() - 120}, open(os.path.join(ST, "hud.json"), "w"))
@@ -177,14 +215,27 @@ hud("idle")
 check("...and stays for its few seconds once Jarvis is idle", pill._shown and words() == "Focus on. 25 minutes.", words())
 hud("thinking", "Looking at Quarterly numbers…")
 check("a status line from Jarvis is not put in quotation marks", words() == "Looking at Quarterly numbers…", words())
+check("working: a spinner, and a stop button that does what Stop Talking does", len(kinds("arc")) == 1 and any(e.id == "stop" for e in els()))
+n0 = len(calls("task")); pill._mouse(pill, "mouseDown", "stop", 300, 18)
+check("...clicking stop runs jarvis-dismiss", any(c[0].endswith("/jarvis-dismiss") for c in calls("task")[n0:]))
 hud("idle")
 MOCK.display.ReduceMotion = True
 hud("speaking", "Still.")
 check("Reduce Motion: the island shows without the animation", pill._shown and J.hud.pulse is None)
+hud("listening")
+check("...listening shows a still microphone instead of the level", pill._shown and J.hud.pulse is None and len([e for e in kinds("rectangle") if e.frame.w == 3]) == 0)
+hud("thinking", "Looking at Safari…")
+check("...but the spinner keeps turning, as macOS's own do", J.hud.pulse is not None and len(kinds("arc")) == 1)
 MOCK.display.ReduceMotion = False
 MOCK.display.IncreaseContrast = True
 hud("speaking", "Clear.")
 check("Increase Contrast: a solid island with a clear edge", pill[1].fillColor.alpha == 1 and pill[2].strokeColor.alpha >= 0.7)
+MOCK.display.IncreaseContrast = False
+J.cfg.hud.notch = False
+hud("idle"); J.hud.setNeeds(2)
+check("a screen without a notch: a dark capsule 32 tall, 6 under the menu bar, with a faint edge",
+      pill._shown and pill[1].type == "rectangle" and pill[1].frame.h == 32 and pill[1].frame.y == 38 + 6 and abs(pill[2].strokeColor.alpha - 0.14) < 0.01)
+J.hud.setNeeds(0); J.cfg.hud.notch = None
 MOCK.display.IncreaseContrast = False
 hud("idle")
 J.hud.reload("overlay"); hud("thinking", "open safari")
@@ -341,21 +392,6 @@ rebind(holdKey=False)
 print("Lua: menu bar")
 menu = from_lua(J.menubar.menu())
 titles = [m.get("title", "") for m in menu]
-check("the menu builds, with what Jarvis is doing on top", len(menu) > 20 and titles[0].startswith("Jarvis is "), str(titles[:3]))
-for want in ("Needs You", "Type to Jarvis…", "Open Jarvis", "Sessions", "Agents", "Jobs", "Routines", "Focus", "Voice Replies", "Pause Jarvis",
-             "Stop Talking", "Set Up Jarvis…", "Settings", "Your First 10 Minutes", "Jarvis Guide", "Check Jarvis"):
-    check(f"menu has: {want}", any(t.startswith(want) for t in titles))
-check("an item that asks nothing more before it acts has no dots after its name", "Check Jarvis" in titles and "Check Jarvis…" not in titles)
-check("without the Jarvis Chat app the item doesn't promise it (it opens Jarvis in a terminal window)", "Open Jarvis" in titles and "Open Jarvis Chat" not in titles, str(titles[:6]))
-app = os.path.join(HOME, "Applications", "Jarvis Chat.app", "Contents")
-os.makedirs(app, exist_ok=True); open(os.path.join(app, "Info.plist"), "w").write("<plist/>\n")
-with_app = [m.get("title", "") for m in from_lua(J.menubar.menu())]
-check("...and with the app built it says Open Jarvis Chat", "Open Jarvis Chat" in with_app and "Open Jarvis" not in with_app)
-shutil.rmtree(os.path.join(HOME, "Applications"))
-check("every entry is something to click, a submenu, a note or a line",
-      all(m.get("title") == "-" or callable(m.get("fn")) or m.get("menu") or m.get("disabled") for m in menu))
-
-
 def all_titles(items):
     out = []
     for m in items:
@@ -365,12 +401,38 @@ def all_titles(items):
     return out
 
 
+def submenu(items, title):
+    return [m for m in items if m.get("title") == title][0]["menu"]
+
+
 every = all_titles(menu)
+check("the menu builds, with what Jarvis is doing on top", len(menu) > 15 and titles[0].startswith("Jarvis is "), str(titles[:3]))
+for want in ("Needs You…", "Type to Jarvis…", "Open Jarvis", "Sessions", "Agents", "Jobs", "Routines", "Focus", "Voice Replies", "Pause Jarvis",
+             "Stop Talking", "Stop Everything Now…", "Set Up Jarvis…", "Settings", "Your First 10 Minutes", "Jarvis Guide", "Check Jarvis",
+             "Where Was I?", "Look at This Window", "Morning Brief", "Day Wrap", "This Mac", "About Jarvis", "Quit Jarvis"):
+    check(f"menu has: {want}", any(t.startswith(want) for t in every))
+check("the top level is short: the day's things fold into Today, the two ways to stop into Stop, help into Help",
+      [t for t in titles if t != "-"][1:] == ["Needs You…", "Type to Jarvis…", "Open Jarvis", "Sessions", "Agents", "Jobs", "Routines", "Today",
+       "Pause Jarvis", "Voice Replies", "Wake Word (“Hey Jarvis”, Experimental)", "Task Nudges", "Stop", "This Mac", "Set Up Jarvis…", "Settings", "Help",
+       "About Jarvis", "Quit Jarvis"], str(titles))
+check("...Today has Focus, Where Was I?, Look at This Window, Morning Brief and Day Wrap",
+      [m["title"] for m in submenu(menu, "Today") if m["title"] != "-"] == ["Focus", "Where Was I?", "Look at This Window", "Morning Brief", "Day Wrap"])
+check("...Stop says the difference in the names", [m["title"] for m in submenu(menu, "Stop")] == ["Stop Talking", "Stop Everything Now…"])
+check("an item that asks nothing more before it acts has no dots after its name", "Check Jarvis" in every and "Check Jarvis…" not in every)
+check("the status line reads plainly: one space either side of a dot", "  " not in titles[0] and "(" not in titles[0], titles[0])
+check("without the Jarvis Chat app the item doesn't promise it (it opens Jarvis in a terminal window)", "Open Jarvis" in titles and "Open Jarvis Chat" not in titles, str(titles[:6]))
+app = os.path.join(HOME, "Applications", "Jarvis Chat.app", "Contents")
+os.makedirs(app, exist_ok=True); open(os.path.join(app, "Info.plist"), "w").write("<plist/>\n")
+with_app = [m.get("title", "") for m in from_lua(J.menubar.menu())]
+check("...and with the app built it says Open Jarvis Chat", "Open Jarvis Chat" in with_app and "Open Jarvis" not in with_app)
+shutil.rmtree(os.path.join(HOME, "Applications"))
+check("every entry is something to click, a submenu, a note or a line",
+      all(m.get("title") == "-" or callable(m.get("fn")) or m.get("menu") or m.get("disabled") for m in menu))
 check("no emoji anywhere in the menu", all(plain_mac_text(t) for t in every), str([t for t in every if not plain_mac_text(t)]))
 settings = [m for m in menu if m.get("title") == "Settings"][0]["menu"]
 short = [m for m in settings if m.get("title") == "Keyboard Shortcuts"][0]["menu"]
 check("Settings lists the keys as they are set", any(m["title"].startswith("⌃⌥V") and "Hold to talk" in m["title"] for m in short), str([m["title"] for m in short]))
-check("...and has the way to change them", any(m["title"] == "Edit Settings" for m in settings) and any(m["title"] == "Change the Keys in Settings" for m in short))
+check("...and has the way to change them", any(m["title"] == "Edit Settings" for m in submenu(settings, "Advanced")) and any(m["title"] == "Change the Keys in Settings" for m in short))
 
 
 def shortcut_rows():
@@ -407,6 +469,16 @@ icon = [c for c in MOCK.menubar._calls.values() if c[1] == "setIcon"]
 check("the menu bar icon is a template image (macOS tints it for light and dark)", len(icon) >= 1 and icon[-1][3] is True and icon[-1][2] is not None)
 titles_set = [c[2] for c in MOCK.menubar._calls.values() if c[1] == "setTitle"]
 check("with nothing waiting, the menu bar shows just the icon", titles_set[-1] == "", str(titles_set[-3:]))
+n_icons = len(icon)
+J.menubar.setCount(3)
+icon = [c for c in MOCK.menubar._calls.values() if c[1] == "setIcon"]
+titles_set = [c[2] for c in MOCK.menubar._calls.values() if c[1] == "setTitle"]
+dotted = [c for c in MOCK.canvases.values() if c._frame.w == 22 and c._frame.h == 22][-1]
+check("something waiting: a dot is cut into the icon (still one template image), and no number beside it, so it never changes width",
+      len(icon) == n_icons + 1 and icon[-1][3] is True and titles_set[-1] == "" and dotted[5] is not None and dotted[4].compositeRule == "clear")
+waiting_menu = [m.get("title", "") for m in from_lua(J.menubar.menu())]
+check("...and the menu says how many, under the status line", waiting_menu[1] == "3 things need you", str(waiting_menu[:3]))
+J.menubar.setCount(0)
 
 print("Lua: Needs-you tray")
 os.makedirs(os.path.join(ST, "needs"), exist_ok=True)
@@ -417,7 +489,7 @@ J.tray.refresh()
 check("the tray reads jarvis-needs", J.tray.count == 1 and J.tray["items"][1].kind == "decision", f"count={J.tray.count}")
 check("...and the island and menu bar show the count", J.hud.needs == 1 and J.menubar.count == 1)
 titles_set = [c[2] for c in MOCK.menubar._calls.values() if c[1] == "setTitle"]
-check("...the menu bar as a number beside the icon", titles_set[-1] == " 1", str(titles_set[-3:]))
+check("...the menu bar as a dot cut into the icon, with no number beside it", titles_set[-1] == "" and J.menubar.dotted is True, str(titles_set[-3:]))
 J.tray.toggle()
 html = MOCK.webview._html if MOCK.webview else ""
 check("the panel opens with the item in it", J.tray.shown and "Price the Team plan" in (html or "") and "/*DATA*/" not in (html or ""))
@@ -445,6 +517,16 @@ check("...with the other answers one click away, not behind click-and-hold", not
 note.kind = 4; note.chosen = "Another 25 min"; note.fn(note)
 res = os.path.join(ST, "notify/77.result")
 check("clicking one writes its key for the waiting script", os.path.exists(res) and open(res).read() == "again")
+J.notify.send(to_lua({"id": 78, "title": "Jarvis: the inbox triage report is ready to read now", "body": "x " * 200, "app": "Inbox agent"}))
+note = list(MOCK.notes.values())[-1]
+check("a banner's title says what happened in 40 characters or fewer, without \"Jarvis:\" in front", len(note.attrs.title) <= 40
+      and note.attrs.title.startswith("The inbox triage") and note.attrs.title.endswith("…"), note.attrs.title)
+check("...its body is two lines at most, and the agent is the subtitle", len(note.attrs.informativeText) <= 121 and note.attrs.subTitle == "Inbox agent")
+J.notify.send(to_lua({"id": 79, "title": "Report ready: Inbox triage", "body": "Three need a reply.", "app": "Inbox agent"}))
+check("one banner per agent: the next one from the same agent takes the last one's place", note._withdraw is True and list(MOCK.notes.values())[-1].attrs.title == "Report ready: Inbox triage")
+n0 = len(MOCK.notes); J.hud.flash("Saved the draft.", 4)
+J.notify.send(to_lua({"id": 80, "title": "Saved the draft.", "body": ""}))
+check("nothing is sent about what the island is already saying", len(MOCK.notes) == n0)
 
 print("Lua: the set-up window")
 W = J.welcome

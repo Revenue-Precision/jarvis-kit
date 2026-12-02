@@ -7,7 +7,7 @@ that is waiting on you, and recurring jobs you set up in a sentence.
 
 This page is the install guide and the reference for what is different on a Mac. Everything Jarvis for Mac can do,
 with who may use each thing and how it is checked, is in [MAC-CAPABILITIES.md](MAC-CAPABILITIES.md). What to say on day one is in
-[FIRST-10-MINUTES-MAC.md](FIRST-10-MINUTES-MAC.md): Jarvis menu › **Your First 10 Minutes**, or `jarvis tips`.
+[FIRST-10-MINUTES-MAC.md](FIRST-10-MINUTES-MAC.md): Jarvis menu › Help › **Your First 10 Minutes**, or `jarvis tips`.
 
 ![The island under the notch, showing what needs you, a job running and the next meeting](img/mac/island.png)
 
@@ -23,7 +23,7 @@ chat. Fixes go back into the kit for everyone.
 | On Omarchy | On a Mac |
 |---|---|
 | Hyprland keys (`~/.config/hypr/jarvis-kit.lua`) | **Hammerspoon**, a free Mac automation app: `~/.hammerspoon/jarvis/keys.lua` |
-| HUD and bar panel (Omarchy shell plugins) | The **island** under the notch, the **Jarvis menu** in the menu bar (a J in a ring), the **Needs you** tray and the set-up window (also Hammerspoon) |
+| HUD and bar panel (Omarchy shell plugins) | The **island** under the notch, the **Jarvis menu** in the menu bar (a dot in two rings), the **Needs you** tray and the set-up window (also Hammerspoon) |
 | `hyprctl`, `omarchy ...` to drive the desktop | **`jarvis-mac`**: windows, apps, buttons and menus inside apps, keys, volume, screen |
 | systemd timers and services | **launchd** agents, made from the kit's own unit files (`systemctl --user ...` works the same) |
 | Superwhisper for speech to text | **whisper.cpp** on the Mac itself (or a `superwhisper` command if you have one) |
@@ -134,7 +134,7 @@ model (about 150 MB) and for Jarvis's own voice (340 MB; until then it uses your
 understands many languages; for better accuracy at the cost of speed, set `JARVIS_STT_MODEL="small"` (or
 `large-v3-turbo`) in `~/.config/jarvis/kit.env` and run `jarvis-kit setup-stt`.
 
-**You should see:** a **J in a ring** in the menu bar. Click it for the Jarvis menu. Can't see it? On a MacBook with a
+**You should see:** a **dot in two rings** in the menu bar. Click it for the Jarvis menu. Can't see it? On a MacBook with a
 notch macOS hides icons that don't fit in the menu bar: quit an app or two that has an icon up there. Meanwhile
 `⌃⌥H` and `jarvis setup` work without it. (Jarvis also sets Hammerspoon to open at login, once, because it lives
 there; `autoLaunch = false` in `~/.config/jarvis/mac.lua` leaves that alone.)
@@ -145,7 +145,7 @@ buttons on notifications that stay on screen: System Settings › Notifications 
 (macOS 13 and 14) or **Persistent** (macOS 15). With the other style nothing is lost: *Needs you* (`⌃⌥N`) always has
 the buttons.
 
-**6. Check everything.** Jarvis menu › **Check Jarvis**, or:
+**6. Check everything.** Jarvis menu › Help › **Check Jarvis**, or:
 
 ```sh
 jarvis doctor
@@ -230,32 +230,39 @@ None of these is a key that macOS, Rectangle or Magnet uses out of the box. A ke
 **Settings › Keyboard Shortcuts**, and says when one couldn't be set. So does `jarvis-mac keys`.
 
 To change a key, hold a single key to talk (`holdKey = "rightalt"` is Right Option), or switch on window snapping
-(`⌃⌥` + arrows): Jarvis menu › **Settings › Edit Settings**. That opens `~/.config/jarvis/mac.lua` in your text
-editor; the lines explain themselves, and updates never touch the file. Then **Settings › Reload Jarvis**.
+(`⌃⌥` + arrows): Jarvis menu › **Settings › Advanced › Edit Settings**. That opens `~/.config/jarvis/mac.lua` in your text
+editor; the lines explain themselves, and updates never touch the file. Then **Settings › Advanced › Reload Jarvis**.
 
 ## The island, the menu and the look
 
-The **island** is a small black capsule under the notch. It appears when Jarvis is doing something (blue: listening,
-yellow: thinking, green: speaking, with the words) or when something is going on around you: how many things need
-you, jobs running, the next meeting, focus time left. Nothing to say, no island. Click it for *Needs you* (or, when
-nothing does, what Jarvis last said); right-click to stop it talking. It shows over full-screen apps too, where it
-keeps the quiet line to itself and appears only while Jarvis is active.
+The **island** grows out of the notch: the same black, flush with the top of the screen. While Jarvis listens it
+shows a live level, the time and your words as you say them; while it works, a spinner, a stop button and what it is
+doing ("Looking at Safari…"); when it answers, the answer in up to two lines and a tick when it is done. When nothing is
+happening it keeps to two small chips either side of the notch: how many things need you (orange, the only colour)
+and the next meeting, focus time left or jobs running. Nothing needs you and no meeting soon: no island. Click it for
+*Needs you* (or, when nothing does, what Jarvis last said); right-click to stop it talking. It shows over full-screen
+apps too, where it keeps the chips to itself and appears only while Jarvis is active. On a screen without a notch it is
+a dark capsule just under the menu bar.
 
 ![The island while Jarvis listens](img/mac/island-listening.png)
 
-The **Jarvis menu** is the J in a ring in the menu bar; a number beside it is how many things need you. It has the
-same switches as Jarvis Chat's Controls (voice replies, wake word, task nudges), your sessions, agents, jobs and
-routines, focus, the briefs, and at the bottom Set Up Jarvis…, Settings, Your First 10 Minutes, this guide and Check
-Jarvis.
+The **Jarvis menu** is the dot in two rings in the menu bar; a small dot on its corner means something needs you (the
+menu says how many). It has Needs You…, Type to Jarvis… and Jarvis Chat; your sessions, agents, jobs and routines;
+**Today** (focus, Where Was I?, Look at This Window, the briefs); the same switches as Jarvis Chat's Controls (voice
+replies, wake word, task nudges); **Stop** (Stop Talking, Stop Everything Now…); This Mac; Set Up Jarvis…, Settings and
+**Help** (Your First 10 Minutes, this guide, Check Jarvis); About Jarvis and Quit Jarvis. Anything that can't be undone
+(deleting a routine, stopping everything) asks first.
 
 Everything follows your Mac: light or dark, and the switches under System Settings › Accessibility (Reduce Motion
 stills the animation, Increase Contrast and Reduce Transparency make the island solid with a clear edge).
 
 ## Needs you
 
-One list of everything that is waiting on you. It drops from the notch with `⌃⌥N`, or by clicking the island when it
-says "2 need you". In it: `↑` `↓` choose a row, Return does that row's main button, esc closes it. Return only acts
-on a row you chose with the arrows, so a stray Return never approves anything.
+One list of everything that is waiting on you, in two parts: **Waiting on you** (permissions, approvals, agents'
+questions) and **Updates** (failed and finished jobs, pull requests). It drops from the notch with `⌃⌥N`, or by
+clicking the island when it shows the orange hand. In it: `↑` `↓` choose a row, Return opens it (its session, report or
+pull request), `⌘↩` does its main button (Allow Once, Approve), esc closes it. Return never answers anything, so a
+stray Return from a glance can't run a command or send an email. The ⋯ menu dismisses all the updates at once.
 
 ![The Needs you tray: an approval, a session, a failed job and a pull request, each with its buttons](img/mac/needs-you.png)
 
@@ -411,7 +418,7 @@ can only be changed there. `jarvis-mac persona add "always answer in one sentenc
 | What | Where |
 |---|---|
 | Your name, voice, work settings | `~/.config/jarvis/kit.env`, then `jarvis-kit render` (it refills the files you haven't edited; next to one you edited it writes `<file>.kit-new`; kit.env keeps your comments) |
-| Keys, hold-to-talk key, window snapping, the island, the click ring, focus length and music, the Mac voice | Jarvis menu › Settings, or `jarvis-mac setting set <name> <value>`; by hand: Settings › Edit Settings (`~/.config/jarvis/mac.lua`), then Settings › Reload Jarvis |
+| Keys, hold-to-talk key, window snapping, the island, the click ring, focus length and music, the Mac voice | Jarvis menu › Settings, or `jarvis-mac setting set <name> <value>`; by hand: Settings › Advanced › Edit Settings (`~/.config/jarvis/mac.lua`), then Settings › Advanced › Reload Jarvis |
 | Your own keys | `commands = { { key = "k", run = "open -a Slack", label = "Open Slack" } }` in mac.lua |
 | Your own Lua | `~/.config/jarvis/mac.d/*.lua`: loads after Jarvis, and can add a `jarvis-mac` verb with `require("jarvis").api.add(...)` |
 | Your own instant voice commands | `~/.config/voice-command/fast.d/*.tsv` (pattern, command, reply), read before `fast.tsv`; updates never touch them |
@@ -459,7 +466,7 @@ off, and later brings back only what was on. `jarvis-kit uninstall` removes the 
 
 ## When something is off
 
-Start with Jarvis menu › **Check Jarvis**. From Terminal:
+Start with Jarvis menu › Help › **Check Jarvis**. From Terminal:
 
 ```sh
 jarvis doctor                 # Homebrew tools, Hammerspoon, the three permissions, the keys, the schedule, the hooks

@@ -247,7 +247,9 @@ hs.keycodes = { map = setmetatable({}, { __index = function(_, k)
   return CODES[k] or 1
 end }) }
 hs.focus = function() end
-hs.dialog = { textPrompt = function() return "Cancel", "" end }
+-- blockAlert: the button M.alertAnswer names, else the first (Jarvis puts Cancel first, so a stray Return is safe)
+hs.dialog = { textPrompt = function() return "Cancel", "" end,
+  blockAlert = function(msg, info, one, two, style) M.alerted = msg; return M.alertAnswer or one end }
 M.autoLaunch = false
 hs.autoLaunch = function(v) if v ~= nil then M.autoLaunch = v end; return M.autoLaunch end
 

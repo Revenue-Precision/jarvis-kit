@@ -5,8 +5,9 @@
 -- Each row has its buttons (Approve / Reject, Open session, Read report, ...). The list comes from
 -- `jarvis-needs list --json`, and a click runs `jarvis-needs act <id> <key>`: the tray itself decides nothing.
 -- Key: ⌃⌥N (keys.lua). Also: click the island, or Needs You in the Jarvis menu. Inside it: ↑ ↓ choose a row, Return
--- does that row's main button, esc or a click anywhere else puts it away.
--- It follows the Mac: light or dark, Increase Contrast, Reduce Motion (the page is web/tray.html).
+-- opens it (its session, report or pull request), ⌘Return does its main button (Allow Once, Approve: never a plain
+-- Return), esc or a click anywhere else puts it away. Two sections: Waiting on you, then Updates.
+-- It follows the Mac: light or dark, the system accent colour, Increase Contrast, Reduce Motion (web/tray.html).
 local J = require("jarvis")
 local U = J.util
 local T = { items = {}, count = 0, shown = false }
@@ -38,11 +39,21 @@ local function page()
   return (tpl:gsub("/%*DATA%*/null", function() return (T.data():gsub("</", "<\\/")) end, 1))
 end
 
+-- The system accent colour (System Settings › Appearance) as "#rrggbb", or nil when Hammerspoon can't say
+function T.accent()
+  local ok, hex = pcall(function()
+    local c = hs.drawing.color.lists()["System"]["controlAccentColor"]
+    local function h(v) return string.format("%02x", math.floor(math.max(0, math.min(1, tonumber(v) or 0)) * 255 + 0.5)) end
+    return "#" .. h(c.red) .. h(c.green) .. h(c.blue)
+  end)
+  return ok and hex or nil
+end
+
 -- what the page is given: the list, and how this Mac is set to look
 function T.data()
   local look = U.display()
   return U.json({ count = T.count, items = U.list(T.items), dark = U.dark(), contrast = look.IncreaseContrast == true,
-    still = look.ReduceMotion == true, maxh = room() })
+    still = look.ReduceMotion == true, maxh = room(), accent = T.accent() or U.null })
 end
 
 -- the list changed while the tray is open: hand the page the new one (it keeps your place); reload it if that fails
@@ -59,6 +70,7 @@ local function ensureView()
     local b = msg and msg.body
     if type(b) ~= "table" then return end
     if b.close then T.hide()
+    elseif b.chat then T.hide(); U.run("jarvis", {})   -- the ⋯ menu's Open Jarvis Chat (a terminal window without the app)
     elseif b.height then
       local h = math.max(90, math.min(room(), math.floor(tonumber(b.height) or 200)))
       if T.view then T.view:frame(position(h)) end

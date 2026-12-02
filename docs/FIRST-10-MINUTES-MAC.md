@@ -1,6 +1,6 @@
 # Your first 10 minutes with Jarvis on a Mac
 
-Jarvis lives in the menu bar: the **J in a ring** at the top right of your screen. Click it and you have everything
+Jarvis lives in the menu bar: the **dot in two rings** at the top right of your screen. Click it and you have everything
 Jarvis can do. The keys below are all **Control + Option (⌃⌥) plus one more key**.
 
 Not set up yet? Click the J and choose **Set Up Jarvis…**. It lists three things macOS has to allow, each with a
@@ -75,7 +75,7 @@ this Mac under **Sessions**.
 
 **⌃⌥N** opens *Needs you*: one list of everything waiting for your yes. An agent that stopped on a question, a
 draft Jarvis wants your OK for before it sends, a finished report, a pull request to review. One click each:
-Approve, Reject, Open, Read. The number beside the J in the menu bar is how many are waiting.
+Approve, Reject, Open, Read. A small dot on the Jarvis icon in the menu bar means something is waiting.
 
 Nothing goes out without your yes.
 
@@ -104,11 +104,11 @@ Turn any of these off by asking: "turn off the day wrap".
 | ⌃⌥⇧P | Camera and mic listening off or on |
 
 - **Your keys may differ** if you changed them: the Jarvis menu lists them under Settings › Keyboard Shortcuts, and
-  Settings › Edit Settings is where you change one.
+  Settings › Advanced › Edit Settings is where you change one.
 - **It acts, not just answers.** It can open apps, press buttons, edit files and run commands. Ask for what you want done.
 - **It sends emails or messages only when you say "send"**, or when you click Approve in *Needs you*.
 - **Stop it:** ⌃⌥. stops it talking; say "mute" or press ⌃⌥⇧M to keep it quiet. **Pause Jarvis** in the menu stops
   every Claude call until you choose Resume.
 - **Something off?** Click the J and choose **Check Jarvis**. It ends with a numbered list of fixes.
-- **More:** the Jarvis menu's **Jarvis Guide** (docs/MAC.md) has the install steps, the permissions and what differs
+- **More:** the Jarvis menu's Help › **Jarvis Guide** (docs/MAC.md) has the install steps, the permissions and what differs
   from the Omarchy version.

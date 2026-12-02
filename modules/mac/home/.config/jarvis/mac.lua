@@ -1,5 +1,5 @@
 -- Your Jarvis settings on this Mac. This file is yours: updates never touch it.
--- After a change: Jarvis menu › Settings › Reload Jarvis   (or run: jarvis-mac reload)
+-- After a change: Jarvis menu › Settings › Advanced › Reload Jarvis   (or run: jarvis-mac reload)
 -- Everything here is optional: take the "--" off the front of a line to switch it on. What you see after the "--" is
 -- how Jarvis is set when the line is left alone. A name Jarvis doesn't know, or a value of the wrong kind, is listed
 -- under Check Jarvis in the Jarvis menu (and by jarvis-mac errors), and Jarvis uses its own value for it.
@@ -43,7 +43,7 @@ return {
 
   -- The island under the notch: switch it off, set its widest size in points, or keep the quiet line
   -- (jobs running, next meeting, focus time) out of it with chips = false.
-  -- hud = { island = true, width = 620, chips = true },
+  -- hud = { island = true, width = 460, chips = true },
 
   -- Keys of your own, each running a command (as you, like a line in Terminal). The key is written as above, and is
   -- listed with the Jarvis keys (Jarvis menu › Settings › Keyboard Shortcuts).
