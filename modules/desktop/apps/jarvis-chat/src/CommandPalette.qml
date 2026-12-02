@@ -463,7 +463,7 @@ Popup {
                     }
                 }
                 Row {
-                    visible: !!(root.current && root.current.alt)
+                    visible: !!(root.current && root.current.alt && root.current.alt !== root.current.run)
                     spacing: 3
                     MacKeycap { text: "⌘"; small: true }
                     MacKeycap { text: "↩"; small: true }

@@ -273,7 +273,8 @@ Column {
                              : qsTr("from a plugin"))
                 SettingsStatus {
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: !server.confirming
+                    // on hover, Remove takes the status's place
+                    visible: !server.confirming && !(server.hovered && (server.modelData.scope || "").length > 0)
                     status: server.modelData.status === "ok" ? "done" : server.modelData.status === "auth" ? "needs" : "failed"
                     text: server.modelData.status === "ok" ? qsTr("Connected")
                         : server.modelData.status === "auth" ? qsTr("Sign in with /mcp in the terminal")
@@ -281,8 +282,7 @@ Column {
                 }
                 MacIconButton {
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: (server.modelData.scope || "").length > 0 && !server.confirming
-                    opacity: server.hovered ? 1 : 0
+                    visible: (server.modelData.scope || "").length > 0 && !server.confirming && server.hovered
                     small: true
                     icon: "trash"
                     toolTip: qsTr("Remove")
