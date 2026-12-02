@@ -37,10 +37,13 @@ Item {
 
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.horizontalCenterOffset: isMac ? (contentLeft - contentRight) / 2 : 0
+    // Mac, the empty chat: the composer sits under the hello and the Try rows reach the
+    // window's bottom, so the toast sits 16 under the toolbar, above the hello.
+    readonly property bool underToolbar: isMac && overComposer && ChatLayout.welcomeShown
     anchors.bottom: parent.bottom
-    // Mac: the composer card floats 16 above the window's bottom; the toast 16 above it
-    // (the empty chat holds its composer under the hello instead).
+    // Mac: the composer card floats 16 above the window's bottom; the toast 16 above it.
     anchors.bottomMargin: !isMac ? 120
+                        : underToolbar ? parent.height - Mac.size.toolbar - 16 - height
                         : overComposer && !ChatLayout.welcomeShown ? ChatLayout.composerHeight + 32
                         : bottomClear > 0 ? bottomClear + 16 : 32
     width: isMac ? Math.min((macLook.item ? macLook.item.rowWidth : 0) + 28, parent.width - contentLeft - contentRight - 48)

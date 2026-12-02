@@ -2297,6 +2297,98 @@ ApplicationWindow {
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
+    // On a Mac the toast keeps clear of what you click: in the empty chat (the composer
+    // under the hello, the Try rows down to the window's bottom) it sits under the toolbar,
+    // above the hello; on the Agents page it stays left of the inspector, whose width the
+    // page itself gives.
+    void macToastKeepsClearOfControls()
+    {
+        MacKit mk;
+        script(mk.paths.bin + "/jarvis-agents",
+               "#!/bin/sh\ncase \"$1\" in\n"
+               "list) echo '{\"agents\": [{\"id\": \"metrics\", \"name\": \"Metrics review\", \"state\": \"ok\", "
+               "\"schedule\": \"Weekdays 07:30\", \"report\": \"r.md\"}, {\"id\": \"eod\", \"name\": \"End-of-day wrap\", "
+               "\"state\": \"off\"}], \"theme\": \"plain\"}';;\n"
+               "suggestions) echo '{\"items\": []}';;\n*) echo ok;;\nesac\n");
+        QTemporaryDir dir;
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(mk.paths);
+        Connections connections(connectionPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlApplicationEngine engine;
+        QQuickWindow *window = loadRealMain(engine, true, theme, backend, kit, connections, translator);
+        QVERIFY(window);
+        auto eval = [&](const QString &code) {
+            QQmlExpression expression(qmlContext(window), window, code);
+            const QVariant value = expression.evaluate();
+            if (expression.hasError())
+                qWarning() << "qrc:/ test expression:" << expression.error().toString();
+            return value;
+        };
+        auto rect = [&](const QString &code) {
+            QQuickItem *it = qvariant_cast<QQuickItem *>(eval(code));
+            return it ? it->mapRectToScene(QRectF(0, 0, it->width(), it->height())) : QRectF();
+        };
+        const QString message = "Couldn't reach Claude. Check the internet connection and try again.";
+
+        // the empty chat: under the toolbar, above the hello and the composer under it
+        eval("backend.newChat(); win.showView('chat')");
+        QTRY_VERIFY(eval("toast.underToolbar").toBool());
+        eval("toast.show(\"" + message + "\")");
+        QTRY_COMPARE(eval("toast.opacity").toReal(), 1.0);
+        QRectF toast = rect("toast");
+        const qreal toolbar = rect("macToolbarLoader").bottom();
+        QVERIFY2(toast.top() >= toolbar + 8, qPrintable(QString("toast %1 toolbar %2").arg(toast.top()).arg(toolbar)));
+        // the composer card's top: the welcome's slot for it (chat/MacWelcome.qml)
+        QQuickItem *welcome = nullptr;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
+            if (QString::fromLatin1(it->metaObject()->className()).startsWith("MacWelcome") && it->isVisible())
+                welcome = it;
+            for (QQuickItem *child : it->childItems())
+                walk(child);
+        };
+        walk(window->contentItem());
+        QVERIFY(welcome);
+        const qreal composerTop = welcome->mapToScene(QPointF(0, eval("ChatLayout.welcomeSlotY").toReal())).y();
+        QVERIFY2(composerTop > toolbar && toast.bottom() + 8 <= composerTop,
+                 qPrintable(QString("toast bottom %1 composer top %2").arg(toast.bottom()).arg(composerTop)));
+        eval("toast.opacity = 0");
+        QTRY_VERIFY(!eval("toast.visible").toBool());
+
+        // the Agents page with the inspector open: the toast stays left of it
+        eval("win.agentsMode = 'cards'; win.showView('agents')");
+        QTRY_VERIFY(kit.agentsView().value("agents").toList().size() > 0);
+        QObject *tab = nullptr;
+        QTRY_VERIFY((tab = eval("viewLoader.item").value<QObject *>()) != nullptr);
+        QTRY_VERIFY(tab->property("macPlain").toBool());
+        QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
+        QTRY_VERIFY(tab->property("panelShown").toBool());
+        QObject *page = nullptr;
+        for (QObject *o : tab->findChildren<QObject *>())
+            if (QString::fromLatin1(o->metaObject()->className()).startsWith("MacAgents_"))
+                page = o;
+        QVERIFY(page);
+        const qreal inspector = page->property("inspectorWidth").toReal();
+        QVERIFY(inspector >= 300);
+        QTRY_COMPARE(eval("win.macInspectorWidth").toReal(), inspector);
+        eval("toast.show(\"" + message + "\")");
+        QTRY_COMPARE(eval("toast.opacity").toReal(), 1.0);
+        toast = rect("toast");
+        QVERIFY2(toast.right() <= window->width() - inspector,
+                 qPrintable(QString("toast right %1 inspector left %2").arg(toast.right()).arg(window->width() - inspector)));
+        eval("toast.opacity = 0");
+
+        qInstallMessageHandler(previous);
+        problems.removeIf([](const QString &p) {
+            return p.contains("Binding loop detected for property \"target\"") || p.contains("containerStyle");
+        });
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
     // Every key is in the Portuguese catalog once: the JSON reader keeps only
     // one of two equal keys, so a second (merged) translation would be lost.
     void portugueseHasEachKeyOnce()
