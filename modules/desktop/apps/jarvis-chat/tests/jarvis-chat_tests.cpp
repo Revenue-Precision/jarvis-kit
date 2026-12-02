@@ -10,6 +10,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -2058,6 +2059,8 @@ ApplicationWindow {
         Translator translator(dir.path() + "/language", ":/i18n");
         QStringList problems;
         QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        // put back even when a check fails (the next test's warnings would reach a dead list)
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
         QQmlApplicationEngine engine;
         QQuickWindow *window = loadRealMain(engine, true, theme, backend, kit, connections, translator);
         QVERIFY(window);
@@ -2219,6 +2222,64 @@ ApplicationWindow {
         QVERIFY(confirm->property("visible").toBool());
         QCOMPARE(backend.conversations().size(), 1);
         QVERIFY(QMetaObject::invokeMethod(confirm, "close"));
+    }
+
+    // On a Mac, Tab (and VoiceOver, which reads the items in the same order)
+    // goes sidebar, toolbar, then the chat or the view, on the chat and on a page
+    // (as at f70f8e6; the toolbar hangs off a slot just before the content, Main.qml).
+    void macTabGoesSidebarToolbarContent()
+    {
+        MacKit mk;
+        QTemporaryDir dir;
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(mk.paths);
+        Connections connections(connectionPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlApplicationEngine engine;
+        QQuickWindow *window = loadRealMain(engine, true, theme, backend, kit, connections, translator);
+        QVERIFY(window);
+        auto item = [&](const QString &code) {
+            QQmlExpression expression(qmlContext(window), window, code);
+            return qvariant_cast<QQuickItem *>(expression.evaluate());
+        };
+        QQuickItem *sidebar = item("macSidebarLoader");
+        QQuickItem *toolbar = item("macToolbarLoader");
+        QVERIFY(sidebar && toolbar);
+        // the regions the focus chain passes through, each once in a row, from the sidebar on
+        auto regions = [&](QQuickItem *content) {
+            QStringList seen;
+            QQuickItem *start = window->contentItem()->nextItemInFocusChain(true);
+            QQuickItem *it = start;
+            for (int n = 0; it && n < 500; ++n) {
+                const QString region = sidebar->isAncestorOf(it) ? "sidebar"
+                                     : toolbar->isAncestorOf(it) ? "toolbar"
+                                     : content->isAncestorOf(it) ? "content" : "other";
+                if (it->isVisible() && (seen.isEmpty() || seen.last() != region))
+                    seen << region;
+                it = it->nextItemInFocusChain(true);
+                if (it == start)
+                    break;
+            }
+            if (seen.size() > 1 && seen.first() == seen.last())
+                seen.removeLast();
+            const qsizetype at = seen.indexOf("sidebar");
+            return at < 0 ? seen : seen.mid(at) + seen.mid(0, at);
+        };
+        const QStringList order{"sidebar", "toolbar", "content"};
+        QTRY_COMPARE(regions(item("chatArea")), order);
+        // a page with controls of its own (Controls' switches)
+        QQmlExpression(qmlContext(window), window, "win.showView('controls')").evaluate();
+        QTRY_VERIFY(item("viewLoader.item") != nullptr);
+        QTRY_COMPARE(regions(item("viewLoader")), order);
+        qInstallMessageHandler(previous);
+        problems.removeIf([](const QString &p) {
+            return p.contains("Binding loop detected for property \"target\"") || p.contains("containerStyle");
+        });
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
     // Every key is in the Portuguese catalog once: the JSON reader keeps only

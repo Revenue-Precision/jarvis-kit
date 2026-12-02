@@ -116,15 +116,16 @@ ApplicationWindow {
     }
 
     // ---- Mac: where a toast may sit (Toast.qml) ----
-    // The Agents page in the Plain look and its inspector pane (pages/MacAgents.qml:
-    // at most 368 and at least 300 wide; it floats over a page narrower than 788).
+    // The Agents page in the Plain look and its inspector pane (pages/MacAgents.qml:276 makes
+    // it min(368, max(300, 45% of the page)) wide, docked or floating at the page's right).
     readonly property var macAgentsPage: isMac && view === "agents" && viewLoader.item && viewLoader.item.macPlain ? viewLoader.item : null
     readonly property bool macInspectorOpen: macAgentsPage !== null && (macAgentsPage.panelShown || macAgentsPage.suggestionsShown)
-    readonly property bool macInspectorFloats: macInspectorOpen && macAgentsPage.width - 368 < 420
     readonly property real macInspectorWidth: macInspectorOpen ? Math.min(368, Math.max(300, macAgentsPage.width * 0.45)) : 0
-    // The toast takes the page left of the inspector, docked or floating, when that is wide
-    // enough for a sentence; else (a narrow window) it sits above the floating inspector's Ask bar.
-    readonly property bool macToastBesideInspector: macInspectorOpen && macAgentsPage.width - macInspectorWidth >= 320
+    // The toast never sits on the inspector: it is centred on the page left of it, or, when
+    // that is too narrow for a sentence (a small window with the sidebar open, the inspector
+    // floating), on everything left of the inspector, over the sidebar's list with the
+    // sidebar's footer kept clear.
+    readonly property bool macToastOverSidebar: macInspectorOpen && macSidebarOpen && macAgentsPage.width - macInspectorWidth < 320
     // The chat: while a toast shows, the conversation makes room for it (and 8 above it) over
     // the composer, so the last reply's Copy, Ask Again, Read Aloud and time stay in sight.
     readonly property real macToastRoom: isMac && view === "chat" && toast.visible && !ChatLayout.welcomeShown ? toast.height + 8 : 0
@@ -245,37 +246,6 @@ ApplicationWindow {
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
-        // Mac: the content's own background and, above the view or the chat, the toolbar row
-        // (they lie under the row's views; the view or the chat starts below the toolbar).
-        Rectangle {
-            visible: isMac
-            x: win.macContent.x
-            width: win.macContent.width
-            height: parent.height
-            color: win.macViewItem && win.macViewItem.macBackground !== undefined ? win.macViewItem.macBackground
-                                                                                  : theme.background
-        }
-        Loader {
-            id: macToolbarLoader
-            active: isMac
-            visible: isMac
-            x: win.macContent.x
-            width: win.macContent.width
-            height: Mac.size.toolbar
-            sourceComponent: MacToolbar {
-                // a chat without a title yet is a "New Chat", as the window's title says
-                title: win.view === "chat" ? win.macTitle
-                                           : (win.macViewItem && win.macViewItem.macTitle ? win.macViewItem.macTitle : "")
-                trailing: win.view === "chat" ? macChatToolbar
-                        : win.macViewItem && win.macViewItem.macToolbar ? win.macViewItem.macToolbar : null
-                scrolled: win.view === "chat" ? false : !!(win.macViewItem && win.macViewItem.macScrolled)
-                sidebarOpen: win.macSidebarOpen
-                leadingInset: !win.macSidebarOpen && macUnifiedTitleBar ? Mac.size.trafficLightsInset : 12
-                onSidebarToggled: win.toggleMacSidebar()
-                onPaletteRequested: win.openPalette()
-            }
-        }
-
         RowLayout {
             anchors.fill: parent
             spacing: 0
@@ -328,6 +298,46 @@ ApplicationWindow {
                 Layout.preferredWidth: 1
                 color: theme.selection
                 visible: sidebar.visible
+            }
+
+            // Mac: the content's own background and, above the view or the chat, the toolbar
+            // row. They hang off this empty slot just before the content, so Tab and VoiceOver
+            // go sidebar, toolbar, content (in the same item order as at f70f8e6), while the
+            // views and the chat stay direct children of this row, as on Linux at e4f88d8.
+            Item {
+                id: macTopSlot
+                visible: isMac
+                Layout.fillHeight: true
+                Layout.preferredWidth: 0
+                Layout.maximumWidth: 0
+                Rectangle {
+                    visible: isMac
+                    x: win.macContent.x - parent.x
+                    width: win.macContent.width
+                    height: parent.height
+                    color: win.macViewItem && win.macViewItem.macBackground !== undefined ? win.macViewItem.macBackground
+                                                                                          : theme.background
+                }
+                Loader {
+                    id: macToolbarLoader
+                    active: isMac
+                    visible: isMac
+                    x: win.macContent.x - parent.x
+                    width: win.macContent.width
+                    height: Mac.size.toolbar
+                    sourceComponent: MacToolbar {
+                        // a chat without a title yet is a "New Chat", as the window's title says
+                        title: win.view === "chat" ? win.macTitle
+                                                   : (win.macViewItem && win.macViewItem.macTitle ? win.macViewItem.macTitle : "")
+                        trailing: win.view === "chat" ? macChatToolbar
+                                : win.macViewItem && win.macViewItem.macToolbar ? win.macViewItem.macToolbar : null
+                        scrolled: win.view === "chat" ? false : !!(win.macViewItem && win.macViewItem.macScrolled)
+                        sidebarOpen: win.macSidebarOpen
+                        leadingInset: !win.macSidebarOpen && macUnifiedTitleBar ? Mac.size.trafficLightsInset : 12
+                        onSidebarToggled: win.toggleMacSidebar()
+                        onPaletteRequested: win.openPalette()
+                    }
+                }
             }
 
             // The content (Linux keeps e4f88d8's layout: the view or the chat fills the row).
@@ -430,11 +440,11 @@ ApplicationWindow {
         Toast {
             id: toast
             // Mac: centred on the content, right of the sidebar, and in the chat 16 above the composer.
-            contentLeft: isMac && win.macSidebarOpen ? Mac.size.sidebar : 0
+            contentLeft: isMac && win.macSidebarOpen && !win.macToastOverSidebar ? Mac.size.sidebar : 0
             overComposer: win.view === "chat"
-            // Mac, Agents: left of the inspector, or 16 above a floating inspector's Ask bar (56 tall).
-            contentRight: win.macToastBesideInspector ? win.macInspectorWidth : 0
-            bottomClear: win.macInspectorOpen && !win.macToastBesideInspector && win.macAgentsPage.panelShown ? 56 : 0
+            // Mac, Agents: left of the inspector, docked or floating, never on it.
+            contentRight: win.macInspectorWidth
+            bottomClear: win.macToastOverSidebar ? Mac.size.sidebarFooter : 0
         }
     }
     Component { id: macChatToolbar; MacChatToolbar {} }

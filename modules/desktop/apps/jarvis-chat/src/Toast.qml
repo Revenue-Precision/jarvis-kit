@@ -8,20 +8,19 @@ import "chat"
 // tall, radius 12, a popover with its shadow, a symbol in the state colour and
 // an optional quiet action: show(message, ok, actionText, action) keeps it 6 s
 // instead of 4. On a Mac it is centred on the content (right of the sidebar,
-// left of a docked inspector), in the chat it sits 16 above the composer card
-// (the conversation makes room for it, Main.qml), and over a floating
-// inspector 16 above its Ask bar.
+// left of the Agents inspector, docked or floating), and in the chat it sits
+// 16 above the composer card (the conversation makes room for it, Main.qml).
 Item {
     id: root
     // Mac: where the content starts (the sidebar's width while it shows).
     property real contentLeft: 0
-    // Mac: the room a pane takes on the content's right (a docked inspector):
+    // Mac: the room a pane takes on the content's right (the Agents inspector):
     // the toast is centred on what is left.
     property real contentRight: 0
     // Mac: the chat is on screen, its composer at the bottom.
     property bool overComposer: false
-    // Mac, outside the chat: this much at the bottom stays clear (the Ask bar
-    // under a floating inspector); the toast sits 16 above it.
+    // Mac, outside the chat: this much at the bottom stays clear (the sidebar's
+    // footer, when the toast reaches over the sidebar); the toast sits 16 above it.
     property real bottomClear: 0
     property bool good: false
     property string actionText: ""
