@@ -18,6 +18,7 @@ struct KitPaths {
     QString share;        // ~/.local/share/jarvis: jobs/, night/
     QString briefs;       // $JARVIS_BRIEFS_DIR, else ~/Work/briefs
     QString claudeHome;   // ~/.claude: commands/ and skills/
+    QString state;        // ~/.local/state: brief/done, brief-watch's once-a-day stamp (empty: none)
 
     static KitPaths defaults();
     // A value from kit.env (KEY=value lines, $HOME expanded), or empty.
@@ -63,6 +64,9 @@ class Kit : public QObject {
     Q_PROPERTY(QStringList agentPending READ agentPending NOTIFY agentsViewChanged)
     // "plain" (the app's own look) or "hud"; changes at once when switched.
     Q_PROPERTY(QString agentsTheme READ agentsTheme NOTIFY agentsViewChanged)
+    // Make It Now on Today's empty brief: morning-brief is there, and it is running.
+    Q_PROPERTY(bool canMakeBrief READ canMakeBrief CONSTANT)
+    Q_PROPERTY(bool makingBrief READ makingBrief NOTIFY briefsChanged)
 
 public:
     explicit Kit(const KitPaths &paths = KitPaths::defaults(), QObject *parent = nullptr);
@@ -98,6 +102,8 @@ public:
     bool reviewRunning() const { return m_reviewStarted || m_agentsView.value("reviewRunning").toBool(); }
     QString agentsTheme() const { return m_agentsTheme; }
     QStringList agentPending() const { return m_agentPending; }
+    bool canMakeBrief() const { return isProgram("morning-brief"); }
+    bool makingBrief() const { return m_briefPid > 0; }
 
     // ---- loading (each one is cheap to call again) ----
     Q_INVOKABLE void refresh();          // jarvis-ctl status
@@ -137,6 +143,9 @@ public:
     Q_INVOKABLE void whereWasI();        // jarvis-whereami
     Q_INVOKABLE void look();             // jarvis-look
     Q_INVOKABLE void readBriefAloud();   // jarvis-brief say today
+    // morning-brief now, as brief-watch runs it each morning (detached: it finishes
+    // even if the window closes); the briefs reload once today's is written.
+    Q_INVOKABLE void makeBrief();
     Q_INVOKABLE void startBacklogItem(const QString &id);
     Q_INVOKABLE void openAgent(const QString &name);  // jarvis-agent open <name>: its terminal session
     Q_INVOKABLE void openJarvisTerminal();            // jarvis-session
@@ -235,4 +244,11 @@ private:
     QTimer m_settle;
     QFileSystemWatcher m_configWatch;   // agents-view.json and its folder (it is replaced, not rewritten)
     QList<QPointer<QProcess>> m_running;
+    // Make It Now: the detached morning-brief's process id while it runs, and the
+    // timer that looks for today's brief (and for the process ending without one).
+    qint64 m_briefPid = 0;
+    int m_briefTicks = 0;
+    QTimer m_briefWatch;
+    bool todaysBriefWritten() const;
+    void briefTick();
 };

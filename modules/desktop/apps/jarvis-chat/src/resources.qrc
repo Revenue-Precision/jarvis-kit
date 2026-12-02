@@ -90,10 +90,12 @@
         <file>chat/MacThinking.qml</file>
         <file>chat/MacWelcome.qml</file>
         <file>chat/qmldir</file>
+        <file>pages/AgentText.js</file>
         <file>pages/ListRow.qml</file>
         <file>pages/ListSection.qml</file>
         <file>pages/MacAgentCards.qml</file>
         <file>pages/MacAgentPanel.qml</file>
+        <file>pages/MacAgentsList.qml</file>
         <file>pages/MacAgents.qml</file>
         <file>pages/MacAgentsMap.qml</file>
         <file>pages/MacAgentsToolbar.qml</file>

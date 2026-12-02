@@ -32,7 +32,7 @@ Item {
     readonly property var blocks: {
         const out = []
         for (const g of tab.groups) {
-            const agents = tab.agents.filter(function (a) { return a.group === g.key })
+            const agents = tab.agentsIn(g.key)
             if (agents.length) out.push({ key: g.key, title: blockTitle(g), side: stacked ? 0 : (g.side === 1 ? 1 : 0), agents: agents })
         }
         return out
@@ -57,7 +57,7 @@ Item {
     function rowTop(id) {
         for (const p of placed) {
             const i = p.block.agents.findIndex(function (a) { return a.id === id })
-            if (i >= 0) return { y: p.y + 4 + headHeight + i * rowHeight, h: rowHeight }
+            if (i >= 0) return { y: p.y + 4 + headHeight + i * rowHeight, h: rowHeight, x: p.x, w: cardWidth }
         }
         return null
     }
@@ -231,6 +231,9 @@ Item {
             }
             HoverHandler { id: coreHover }
             TapHandler { onTapped: tab.openSuggestions() }
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Suggestions: improvements, notes between agents and questions for you")
+            Accessible.onPressAction: tab.openSuggestions()
             MacToolTip { visible: coreHover.hovered; text: qsTr("Suggestions: improvements, notes between agents and questions for you") }
         }
     }
@@ -405,5 +408,9 @@ Item {
         }
         HoverHandler { id: hover }
         TapHandler { onTapped: { tab.forceActiveFocus(); tab.openPanel(row.agent.id) } }
+        Accessible.role: Accessible.Button
+        Accessible.name: [row.agent.name, macAgents.runLine(row.agent), tab.summaryOf(row.agent)].filter(function (x) { return !!x }).join(", ")
+        Accessible.selected: row.selected
+        Accessible.onPressAction: { tab.forceActiveFocus(); tab.openPanel(row.agent.id) }
     }
 }

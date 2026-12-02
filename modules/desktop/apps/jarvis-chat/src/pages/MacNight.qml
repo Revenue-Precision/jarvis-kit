@@ -86,6 +86,11 @@ Item {
                     first: index === 0
                     previousHovered: index > 0 && tasks.itemAt(index - 1) !== null && tasks.itemAt(index - 1).hovered
                     title: ""
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: [task.modelData.text, task.modelData.project].filter(function (x) { return !!x }).join(", ")
+                    Accessible.checkable: true
+                    Accessible.checked: !!task.modelData.done
+                    Accessible.readOnly: true
                     lead: [ Rectangle {
                         anchors.centerIn: parent
                         width: 16; height: 16; radius: 8
@@ -122,6 +127,9 @@ Item {
             first: true
             clickable: true
             onClicked: page.readRequested(qsTr("Night shift"), kit.readFile(kit.nightReport))
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Night report") + ", " + night.reportDay
+            Accessible.onPressAction: page.readRequested(qsTr("Night shift"), kit.readFile(kit.nightReport))
             title: ""
             lead: [ IconGlyph { anchors.centerIn: parent; name: "doc"; size: 16; color: theme.accentText } ]
             Row {

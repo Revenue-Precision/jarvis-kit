@@ -1,5 +1,6 @@
 import QtQuick
 import "../mac"
+import "../pages/AgentText.js" as AgentText
 
 // Settings › Agents: how agents work together (notes and improvements go
 // ahead or wait), the Agents tab's look, suggestions, and which agents run on
@@ -79,7 +80,7 @@ Column {
                 id: agentRow
                 required property var modelData
                 title: modelData.name
-                description: modelData.schedule || ""
+                description: AgentText.scheduleWords(modelData.schedule, translator.language)
                 value: modelData.state !== "off"
                 onToggled: (on) => on ? kit.agentEnable(modelData.id) : kit.agentDisable(modelData.id)
                 status: pane.statusOf(modelData)

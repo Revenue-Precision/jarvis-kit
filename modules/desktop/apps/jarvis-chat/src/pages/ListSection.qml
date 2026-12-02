@@ -17,6 +17,7 @@ Column {
         width: section.width
         height: 22
         Row {
+            id: titleRow
             x: 0
             anchors.verticalCenter: parent.verticalCenter
             spacing: 8
@@ -29,10 +30,15 @@ Column {
                 text: String(section.count)
             }
         }
+        // The hint takes only the room left of the title (right-aligned, elided)
+        // and steps aside when that is too little to read.
         MacText {
-            visible: section.hint.length > 0
+            visible: section.hint.length > 0 && width > 160
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(0, section.width - titleRow.width - 16)
+            horizontalAlignment: Text.AlignRight
+            elide: Text.ElideRight
             role: "callout"
             secondary: true
             text: section.hint

@@ -29,7 +29,7 @@ Item {
         for (let side = 0; side < 2; ++side)
             for (const g of tab.groups) {
                 if ((g.side === 1 ? 1 : 0) !== side) continue
-                const agents = tab.agents.filter(function (a) { return a.group === g.key })
+                const agents = tab.agentsIn(g.key)
                 if (agents.length) out.push({ key: g.key, title: blockTitle(g), agents: agents })
             }
         return out
@@ -38,7 +38,8 @@ Item {
         for (let i = 0; i < sections.count; ++i) {
             const sec = sections.itemAt(i)
             const k = sec ? sec.agentIds.indexOf(id) : -1
-            if (k >= 0) return { y: sec.y + 30 + Math.floor(k / columns) * (cardHeight + 12), h: cardHeight }
+            if (k >= 0) return { y: sec.y + 30 + Math.floor(k / columns) * (cardHeight + 12), h: cardHeight,
+                                 x: (k % columns) * (cardWidth + 12), w: cardWidth }
         }
         return null
     }
@@ -180,6 +181,10 @@ Item {
         }
         HoverHandler { id: hover }
         TapHandler { onTapped: { tab.forceActiveFocus(); tab.openPanel(card.agent.id) } }
+        Accessible.role: Accessible.Button
+        Accessible.name: [card.agent.name, macAgents.runLine(card.agent), tab.summaryOf(card.agent)].filter(function (x) { return !!x }).join(", ")
+        Accessible.selected: card.selected
+        Accessible.onPressAction: { tab.forceActiveFocus(); tab.openPanel(card.agent.id) }
         MacMenu {
             id: more
             model: [

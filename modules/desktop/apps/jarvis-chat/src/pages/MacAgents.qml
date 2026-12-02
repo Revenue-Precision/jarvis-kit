@@ -2,9 +2,10 @@ import QtQuick
 import QtQuick.Controls
 import ".."
 import "../mac"
+import "AgentText.js" as AgentText
 
 // The Agents tab on a Mac, Plain look (SPEC 4.5 to 4.7): the head ("Agents"
-// and one status line), the Map or the Cards (the List as before), and the
+// and one status line), the Map, the Cards or the List (MacAgentsList.qml), and the
 // inspector pane on the right with one agent's panel or the suggestions.
 // Made by AgentsView.qml, whose `tab` holds the state and does the work.
 Item {
@@ -13,7 +14,7 @@ Item {
     // and its Mac controls read the window's own theme, with the Mac tokens.
     readonly property var theme: tab.appTheme
 
-    readonly property bool scrolled: flick.visible && flick.contentY > 1
+    readonly property bool scrolled: (flick.visible && flick.contentY > 1) || (listFlick.visible && listFlick.contentY > 1)
     readonly property int cardColumns: body.item && body.item.columns ? body.item.columns : 3
     readonly property bool inspectorOpen: tab.macInspector === "suggestions" || (tab.macInspector === "agent" && tab.current !== null)
     readonly property int inset: pageArea.width < 600 ? Mac.space.xl : Mac.space.xxl
@@ -30,6 +31,34 @@ Item {
         const top = body.y + r.y, bottom = top + r.h
         if (top < flick.contentY) flick.contentY = Math.max(0, top - 12)
         else if (bottom > flick.contentY + flick.height) flick.contentY = Math.min(flick.contentHeight - flick.height, bottom - flick.height + 12)
+    }
+
+    // The floating inspector (a narrow window) covers the right of the page: when it
+    // opens on an agent whose card is under it, the page scrolls sideways (and up or
+    // down) so the card sits to its left; it scrolls back when the inspector closes.
+    function keepBesideInspector() {
+        let shift = 0
+        if (inspectorOpen && inspectorFloats && tab.macInspector === "agent" && body.item && body.item.rowTop) {
+            ensureVisible(tab.currentId)
+            const r = body.item.rowTop(tab.currentId)
+            if (r && r.x !== undefined) {
+                const right = body.x + r.x + r.w + Mac.space.m
+                // Only when the whole card then fits beside it (the card's leading edge stays on screen).
+                if (right > inspector.x && right - inspector.x <= body.x + r.x - Mac.space.l) shift = right - inspector.x
+            }
+        }
+        flick.sideways = shift
+        flick.contentX = shift
+    }
+    // Once things have settled (the inspector laid out, the cards loaded); a timer, so
+    // nothing runs after the page has gone.
+    Timer { id: besideLater; interval: 0; onTriggered: macAgents.keepBesideInspector() }
+    onInspectorOpenChanged: besideLater.restart()
+    onInspectorFloatsChanged: besideLater.restart()
+    Connections {
+        target: tab
+        function onCurrentIdChanged() { besideLater.restart() }
+        function onModeChanged() { besideLater.restart() }
     }
 
     // ---- words (the Mac's: "Ran 8 h ago · Next today 18:00") ----
@@ -62,30 +91,8 @@ Item {
         return a.state === "running" ? "working" : a.state === "failed" ? "failed" : a.state === "ok" ? "done"
              : a.state === "off" ? "off" : "idle"
     }
-    // The timer spec in words: "Mon..Fri 18:00" → "Weekdays at 18:00".
-    function scheduleWords(spec) {
-        void translator.language
-        const s = String(spec || "").trim()
-        if (!s) return ""
-        if (s === "daily") return qsTr("Every day")
-        if (s === "hourly") return qsTr("Every hour")
-        let m = s.match(/^\*:0\/(\d+)$/) || s.match(/^\*-\*-\* \*:0\/(\d+)(?::00)?$/)
-        if (m) return qsTr("Every %n minutes", "", parseInt(m[1]))
-        m = s.match(/^\*-\*-\* (\d{1,2})\.\.(\d{1,2}):(\d{2})\/(\d+)$/)
-        if (m) return qsTr("Every %n minutes", "", parseInt(m[4])) + ", " + qsTr("%1 to %2").arg(("0" + m[1]).slice(-2) + ":" + m[3]).arg(("0" + m[2]).slice(-2) + ":" + m[3])
-        m = s.match(/^(?:\*-\*-\* )?(\d{1,2}:\d{2})(?::00)?$/)
-        if (m) return qsTr("Every day at %1").arg(m[1])
-        m = s.match(/^([A-Za-z.,]+) (?:\*-\*-\* )?(\d{1,2}:\d{2})(?::00)?$/)
-        if (m) {
-            const days = m[1]
-            if (/^Mon\.\.Fri$/i.test(days)) return qsTr("Weekdays at %1").arg(m[2])
-            if (/^Sat(\.\.|,)Sun$/i.test(days)) return qsTr("Weekends at %1").arg(m[2])
-            const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-            const i = names.findIndex(function (n) { return n.toLowerCase() === days.toLowerCase() })
-            if (i >= 0) return qsTr("Every %1 at %2").arg(Qt.locale(translator.language).dayName(i, Locale.LongFormat)).arg(m[2])
-        }
-        return s
-    }
+    // The timer spec in words: "Mon..Fri 18:00" → "Weekdays at 18:00" (AgentText.js, shared with Settings › Agents).
+    function scheduleWords(spec) { return AgentText.scheduleWords(spec, translator.language) }
     // A path with the home folder as ~.
     function shortPath(p) { return String(p || "").replace(/^\/(?:Users|home)\/[^\/]+/, "~") }
 
@@ -163,7 +170,9 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            contentWidth: width
+            // How far the page has moved left to keep an agent beside the floating inspector.
+            property real sideways: 0
+            contentWidth: width + sideways
             contentHeight: body.height + Mac.space.x40
             boundsBehavior: Flickable.StopAtBounds
             clip: true
@@ -177,17 +186,28 @@ Item {
             }
         }
 
-        // The List: agent sessions and background jobs, as before.
-        Loader {
-            active: tab.mode === "list"
-            anchors.top: head.bottom
-            anchors.topMargin: Mac.space.s
+        // The List: agent sessions and background jobs, as list rows (a list page:
+        // max 880, from the page inset like the head).
+        Flickable {
+            id: listFlick
+            visible: tab.mode === "list"
+            anchors.top: problem.visible ? problem.bottom : head.bottom
+            anchors.topMargin: Mac.space.l20
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            sourceComponent: AgentsList {
-                showHeader: false
-                onReadRequested: (title, markdown) => tab.readRequested(title, markdown)
+            contentWidth: width
+            contentHeight: listBody.height + Mac.space.x40
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            Loader {
+                id: listBody
+                x: macAgents.inset
+                width: Math.max(0, Math.min(Mac.size.listPage, listFlick.width - 2 * macAgents.inset))
+                active: tab.mode === "list"
+                source: "MacAgentsList.qml"
+                onLoaded: item.width = Qt.binding(function () { return listBody.width })
             }
         }
 
@@ -227,10 +247,25 @@ Item {
     // 368 pt on the right (Asana's task pane): one agent, or the suggestions.
     // The toolbar's inspector button and Esc close it; it has no × of its own.
     MacShadow {
+        id: inspectorShadow
         visible: macAgents.inspectorOpen && macAgents.inspectorFloats
         anchors.fill: inspector
         radius: 0
         shadow: Mac.shadow.popover
+    }
+    // Where the blur can't be drawn (no RectangularShadow, or the software renderer)
+    // the stand-in is faint at the sides: a soft shade on the leading edge instead.
+    Rectangle {
+        visible: macAgents.inspectorOpen && macAgents.inspectorFloats && !inspectorShadow.effect
+        anchors.right: inspector.left
+        anchors.top: inspector.top
+        anchors.bottom: inspector.bottom
+        width: 14
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0; color: "transparent" }
+            GradientStop { position: 1; color: Qt.rgba(0, 0, 0, theme.dark ? 0.34 : 0.09) }
+        }
     }
     Rectangle {
         id: inspector

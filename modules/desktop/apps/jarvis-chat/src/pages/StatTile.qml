@@ -96,4 +96,7 @@ MacCard {
         elide: Text.ElideRight
     }
     TapHandler { enabled: tile.clickable; onTapped: tile.clicked() }
+    Accessible.role: tile.clickable ? Accessible.Button : Accessible.StaticText
+    Accessible.name: [tile.label, tile.value + (tile.unit ? " " + tile.unit : ""), tile.context].filter(function (x) { return !!x }).join(", ")
+    Accessible.onPressAction: if (tile.clickable) tile.clicked()
 }
