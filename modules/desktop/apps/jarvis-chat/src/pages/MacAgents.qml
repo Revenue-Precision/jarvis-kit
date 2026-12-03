@@ -55,10 +55,13 @@ Item {
             if (r && r.x !== undefined) {
                 const left = body.x + r.x, right = left + r.w + Mac.space.m
                 if (right > inspector.x) {
+                    // The Map: the agent's column moves to the page's inset (a short page puts
+                    // the groups in two columns even here), the column before it out of sight.
+                    if (tab.mode !== "cards") shift = Math.max(0, left - macAgents.inset)
                     // The whole card beside it, when it then fits (its leading edge stays on screen);
                     // else at least its leading edge and title, at the page's inset, the rest under
                     // the inspector's shade (720 pt with the sidebar open has no room for a card).
-                    if (right - inspector.x <= left - Mac.space.l) shift = right - inspector.x
+                    else if (right - inspector.x <= left - Mac.space.l) shift = right - inspector.x
                     else if (left + macAgents.titleRoom > inspector.x) shift = Math.max(0, left - macAgents.inset)
                 }
             }
@@ -85,6 +88,13 @@ Item {
         const ran = a.state === "running" ? qsTr("Running now")
                   : a.lastMs > 0 ? qsTr("Ran %1").arg(tab.ago(a.lastMs)) : qsTr("Hasn't run yet")
         return ran + " · " + (a.nextMs > 0 ? qsTr("Next %1").arg(nextWords(a.nextMs)) : qsTr("Not scheduled"))
+    }
+    // The short of it, for a row of one line: when it runs next, else when it last ran.
+    function shortLine(a) {
+        if (a.state === "off") return qsTr("Off")
+        if (a.state === "running") return qsTr("Running now")
+        return a.nextMs > 0 ? qsTr("Next %1").arg(nextWords(a.nextMs))
+             : a.lastMs > 0 ? qsTr("Ran %1").arg(tab.ago(a.lastMs)) : qsTr("Not scheduled")
     }
     function nextWords(ms) {
         void translator.language
@@ -191,26 +201,39 @@ Item {
             // How far the page has moved left to keep an agent beside the floating inspector.
             property real sideways: 0
             contentWidth: width + sideways
-            contentHeight: body.height + Mac.space.x40
+            // The Map and the Cards arrange themselves to fit the page in view (fitHeight),
+            // leaving at least `least` under them. 40 sits under them when there is room for
+            // it, and when they can't fit and the page scrolls.
+            readonly property int least: Mac.space.l
+            readonly property real under: height - body.height
+            contentHeight: body.height + (under >= least ? Math.min(Mac.space.x40, under) : Mac.space.x40)
+            // a layout that fits again takes the page back to its top
+            onContentHeightChanged: if (contentY > 0 && contentHeight <= height) contentY = 0
             boundsBehavior: Flickable.StopAtBounds
             clip: true
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
             Loader {
                 id: body
                 x: macAgents.inset
-                width: Math.max(0, Math.min(Mac.size.dashboard, (macAgents.cardsBeside ? macAgents.width - inspector.width
-                                                                                          : flick.width) - 2 * macAgents.inset))
+                // The page's whole width: the Map and the Cards keep to a dashboard's width
+                // themselves, and go wider only for a column that makes everything fit.
+                width: Math.max(0, (macAgents.cardsBeside ? macAgents.width - inspector.width : flick.width) - 2 * macAgents.inset)
                 // the cards laid out again: keep the selected one in view
                 onWidthChanged: if (macAgents.inspectorOpen && macAgents.inspectorFloats) besideLater.start()
                 source: tab.mode === "cards" ? "MacAgentCards.qml" : "MacAgentsMap.qml"
-                onLoaded: item.width = Qt.binding(function () { return body.width })
+                onLoaded: {
+                    item.width = Qt.binding(function () { return body.width })
+                    item.fitHeight = Qt.binding(function () { return Math.max(0, flick.height - flick.least) })
+                }
             }
             // While the Cards are moved sideways (720 pt with the sidebar open), the cut-off
             // column to the left of the selected card is hidden, and each group's title stays
             // at the page's inset, over its cards as before (a copy: VoiceOver reads the real one).
+            // The Map moved sideways hides the end of the column before the selected one the
+            // same way (its groups' titles are inside their cards, and move with them).
             Item {
                 id: sidewaysCover
-                visible: flick.sideways > 0 && tab.mode === "cards" && !!body.item && !!body.item.blocks
+                visible: flick.sideways > 0 && !!body.item && !!body.item.blocks
                 x: flick.sideways
                 width: inspector.x
                 height: flick.contentHeight
@@ -222,7 +245,7 @@ Item {
                     MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons }
                 }
                 Repeater {
-                    model: sidewaysCover.visible ? body.item.blocks : []
+                    model: sidewaysCover.visible && tab.mode === "cards" ? body.item.blocks : []
                     delegate: Rectangle {
                         required property var modelData
                         readonly property var first: body.item.rowTop(modelData.agents[0].id)
