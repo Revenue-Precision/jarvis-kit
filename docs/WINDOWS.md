@@ -9,6 +9,22 @@ the meeting guard) and the opt-in **self** module (the window timeline and the w
 Hyprland's and isn't for Windows. What each script does on Windows, and what comes in later slices, is in
 [WINDOWS-CAPABILITIES.md](WINDOWS-CAPABILITIES.md).
 
+## Install in 5 minutes
+
+1. Get the kit: `git clone https://github.com/Revenue-Precision/jarvis-kit.git` (the repository is private: your
+   GitHub account needs access), then `git checkout windows` in it.
+2. In PowerShell, in that folder: `powershell -ExecutionPolicy Bypass -File .\install-windows.ps1`. It adds Git, Python
+   and jq if they're missing (winget, no admin rights), then asks a few questions in Git Bash. Say yes to Jarvis Chat:
+   the window comes ready-made (a 40 MB download from the kit's `windows-v1` prerelease, checked against its SHA-256),
+   no Qt needed. The download uses the GitHub CLI's sign-in (`gh auth login`) since the repository is private.
+3. Install Claude Code and sign in, if you haven't: `irm https://claude.ai/install.ps1 | iex`, then `claude` once.
+4. Open **Jarvis Chat** from the Start menu. The first start may show SmartScreen (the .exe isn't signed yet): More
+   info, Run anyway.
+5. Check it: `jarvis-kit doctor` in Git Bash.
+
+Speech to text stays off until you ask for it: `jarvis-kit setup-stt` downloads it on your PC (about 157 MB, see
+"The voice on Windows"). The rest of this page is the long version.
+
 ## What you need
 
 - Windows 10 (1809) or newer, or Windows 11
@@ -271,17 +287,23 @@ runs were blocked on the PC it was built on): the first real install is its firs
 
 ## Jarvis Chat (the window)
 
-The chat window from Omarchy and the Mac, built on your PC. It needs Qt 6 for MinGW and Qt's MinGW once (about 1.5
-GB): Qt's online installer from qt.io (Qt 6.10 > MinGW 64-bit, and Developer and Designer Tools > MinGW 13.1), or
-`pip install aqtinstall` and the two `aqt` lines `bin/build-windows --check` prints. Then, in Git Bash:
+The chat window from Omarchy and the Mac. The installer offers it; later, in Git Bash:
 
 ```
 jarvis-kit apps
 ```
 
-It builds the window (a few minutes), copies it to `%LOCALAPPDATA%\Programs\Jarvis Chat` and adds "Jarvis Chat" to the
-Start menu. The first start may show SmartScreen (the .exe isn't signed): More info, Run anyway. `jarvis-kit apps`
-again after a kit update rebuilds it when its sources changed. Uninstalling the kit leaves the window, like an app on
+On a PC without Qt it downloads the ready-made window (Jarvis Chat 0.5, a 40 MB zip on the kit's `windows-v1`
+prerelease), checks it against the SHA-256 in `bin/jarvis-kit` and refuses anything else. The repository is private,
+so the download goes through the GitHub CLI's sign-in (`gh auth login` first). A zip you already have:
+`JARVIS_CHAT_ZIP=<path> jarvis-kit apps` (checked the same way). With Qt 6 for MinGW and Qt's MinGW on the PC (about
+1.5 GB: Qt's online installer from qt.io, Qt 6.10 > MinGW 64-bit and Developer and Designer Tools > MinGW 13.1, or
+`pip install aqtinstall` and the two `aqt` lines `bin/build-windows --check` prints), it builds the window from the
+sources instead (a minute or two).
+
+Either way it lands in `%LOCALAPPDATA%\Programs\Jarvis Chat` with "Jarvis Chat" in the Start menu. The first start may
+show SmartScreen (the .exe isn't signed): More info, Run anyway. `jarvis-kit apps` again after a kit update fetches a
+newer prerelease, or rebuilds when the sources changed (with Qt). Uninstalling the kit leaves the window, like an app on
 the Mac; delete that folder and its Start-menu entry to remove it. What it does differently on Windows:
 [WINDOWS-CAPABILITIES.md](WINDOWS-CAPABILITIES.md), "Jarvis Chat on Windows".
 

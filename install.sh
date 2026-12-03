@@ -995,6 +995,16 @@ if [ "$MAC" = 1 ]; then   # Jarvis Chat is the one desktop app on a Mac (Qt; bui
   fi
   [ "$BUILD_APPS" = 1 ] && { run "$KIT_SRC/bin/jarvis-kit" apps || warn "Jarvis Chat didn't build. Try again later with: jarvis-kit apps"; }
 fi
+if [ "$WIN" = 1 ]; then   # Jarvis Chat, the window: ready-made from the kit's prerelease (40 MB), or built if Qt is here
+  la=$(cygpath -u "${LOCALAPPDATA:-$HOME/AppData/Local}" 2>/dev/null || echo "$HOME/AppData/Local")
+  if [ "$BUILD_APPS" = 0 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$UPDATING" = 0 ] \
+     && [ ! -f "${JARVIS_CHAT_DEST:-$la/Programs/Jarvis Chat}/jarvis-chat.exe" ]; then
+    say_ ""
+    yesno "Install Jarvis Chat now (the chat window, in the Start menu; a 40 MB download)?" y && BUILD_APPS=1
+  fi
+  [ "$BUILD_APPS" = 1 ] && [ "$DRY" != 1 ] && { [ "$LIVE" = 1 ] || [ -n "${JARVIS_KIT_APPS_TEST:-}" ]; } \
+    && { run "$KIT_SRC/bin/jarvis-kit" apps || warn "Jarvis Chat isn't installed yet. Try again later with: jarvis-kit apps"; }
+fi
 if [ "$BUILD_APPS" = 1 ] && has_module desktop; then
   if [ "$DRY" != 1 ] && command -v omarchy-pkg-add >/dev/null; then   # what they're built with
     omarchy-pkg-add base-devel qt6-base qt6-declarative qt6-wayland layer-shell-qt || warn "couldn't install the build tools (qt6, base-devel)"

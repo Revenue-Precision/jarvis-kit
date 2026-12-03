@@ -431,12 +431,22 @@ CHAT=$KIT/modules/desktop/apps/jarvis-chat
 H5=$T/home5; mkdir -p "$H5"
 A5() { env HOME="$H5" JARVIS_KIT_APPS_TEST=1 JARVIS_CHAT_DEST="$T/chat-dest" "$@" bash "$KIT/bin/jarvis-kit" apps; }
 A5 QTDIR="$(cygpath -w "$T/no-qt")" > "$T/apps-noqt.log" 2>&1; rc5=$?
-check "jarvis-kit apps without Qt: says what's missing (Qt for MinGW, about 1.5 GB), downloads and copies nothing" '[ "$rc5" != 0 ] && grep -q "needs Qt for MinGW" "$T/apps-noqt.log" && grep -q "1.5 GB" "$T/apps-noqt.log" && [ ! -e "$T/chat-dest" ]'
+check "jarvis-kit apps without Qt, in a test: never downloads the ready-made window, copies nothing" '[ "$rc5" != 0 ] && grep -q "no Qt for MinGW here" "$T/apps-noqt.log" && grep -q "never download" "$T/apps-noqt.log" && [ ! -e "$T/chat-dest" ]'
 FQ=$T/fake-qt; mkdir -p "$FQ/6.8.3/mingw_64/bin" "$FQ/Tools/mingw1310_64/bin"
 for f in 6.8.3/mingw_64/bin/qmake.exe 6.8.3/mingw_64/bin/windeployqt.exe Tools/mingw1310_64/bin/mingw32-make.exe Tools/mingw1310_64/bin/g++.exe; do : > "$FQ/$f"; done
 check "bin/build-windows --check finds Qt and Qt's own MinGW next to it" "QTDIR='$(cygpath -w "$FQ/6.8.3/mingw_64")' sh '$CHAT/bin/build-windows' --check | grep -q 'mingw1310_64'"
 A5 QTDIR="$(cygpath -w "$FQ/6.8.3/mingw_64")" > "$T/apps-fail.log" 2>&1; rc5=$?
 check "...a build that fails says so with its log, and copies nothing into place" '[ "$rc5" != 0 ] && grep -q "didn.t build (log:" "$T/apps-fail.log" && [ ! -e "$T/chat-dest" ] && [ ! -e "$T/chat-dest.new" ]'
+# The ready-made window (the kit's prerelease zip) on a PC without Qt: a stand-in zip here, made with Windows' own tar.
+mkdir -p "$T/zipsrc/Jarvis Chat" && echo stand-in > "$T/zipsrc/Jarvis Chat/jarvis-chat.exe"
+(cd "$T/zipsrc" && /c/Windows/System32/tar.exe -a -c -f chat.zip "Jarvis Chat")
+ZSUM=$(sha256sum "$T/zipsrc/chat.zip" | cut -d' ' -f1)
+A5 QTDIR="$(cygpath -w "$T/no-qt")" JARVIS_CHAT_ZIP="$T/zipsrc/chat.zip" JARVIS_CHAT_ZIP_SHA256=0000 > "$T/apps-badzip.log" 2>&1; rc5=$?
+check "without Qt, a zip that isn't the one the kit expects (sha256) is refused: nothing installed" '[ "$rc5" != 0 ] && grep -q "expects (sha256" "$T/apps-badzip.log" && [ ! -e "$T/chat-dest" ]'
+A5 QTDIR="$(cygpath -w "$T/no-qt")" JARVIS_CHAT_ZIP="$T/zipsrc/chat.zip" JARVIS_CHAT_ZIP_SHA256="$ZSUM" > "$T/apps-zip.log" 2>&1; rc5=$?
+check "...the right one is unpacked into place, and remembered as the prerelease it came from" '[ "$rc5" = 0 ] && [ "$(cat "$T/chat-dest/jarvis-chat.exe")" = stand-in ] && grep -q "^release windows-v1 $ZSUM\$" "$H5/.local/share/jarvis-kit/apps/jarvis-chat.built" && [ ! -e "$T/chat-dest.new" ]'
+A5 QTDIR="$(cygpath -w "$T/no-qt")" JARVIS_CHAT_ZIP="$T/zipsrc/chat.zip" JARVIS_CHAT_ZIP_SHA256="$ZSUM" > "$T/apps-zip2.log" 2>&1; rc5=$?
+check "...run again: up to date, nothing fetched; and the kit pins a real sha256 for the prerelease" '[ "$rc5" = 0 ] && grep -q "up to date" "$T/apps-zip2.log" && grep -Eq "^WIN_CHAT_SHA256=[0-9a-f]{64}\$" "$KIT/bin/jarvis-kit"'
 check "the window's icon and version go into the .exe; the file dialog comes through Qt Widgets there (no D-Bus portal)" "grep -q 'RC_ICONS = \$\$PWD/windows/jarvis-chat.ico' '$CHAT/jarvis-chat.pro' && [ -s '$CHAT/windows/jarvis-chat.ico' ] && grep -A4 'else:win32' '$CHAT/jarvis-chat.pro' | grep -q dialogfilepicker"
 # How the window starts the kit's scripts on Windows: platform_win.cpp's own bash line, run here the way the window runs
 # it (a Windows program starting Git Bash with only Windows' PATH), with arguments Git Bash would change on a command line.

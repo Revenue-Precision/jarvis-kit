@@ -70,7 +70,7 @@ the Hyprland key bindings, Omarchy's voice shortcuts (`~/.config/voice-command`)
 | 4b | A Windows shortcuts file for the voice (`fast.tsv`: instant commands with no Claude call) | `jarvis-win` lines in place of `hyprctl` |
 | 5 | Look at this window (`jarvis-look`), clipboard watcher, `jarvis-focus`, `jarvis-nudge`, `jarvis-return` | Windows screenshot, clipboard listener, window titles and idle time through small PowerShell or Python helpers |
 | 5 | A tray icon and island in place of the HUD; media keys (`jarvis-spotify`, `jarvis-yt`); theme | a small tray app |
-| 5 | Jarvis Chat on Windows | built and opened (Qt 6.10.3, MinGW 13.1): below |
+| 5 | Jarvis Chat on Windows | ready-made on the `windows-v1` prerelease, or built with Qt: below |
 
 ## Jarvis Chat on Windows
 
@@ -91,11 +91,14 @@ files change by one call or one `#elif defined(Q_OS_WIN)` at each place:
 
 Light and dark follow Windows' own setting (Qt's colour scheme), as they do on a Mac without Omarchy.
 
-**Building it.** `jarvis-kit apps` builds it with `bin/build-windows` and copies it to
+**Getting it.** Without Qt, `jarvis-kit apps` downloads the zip `bin/build-windows` makes from the kit's `windows-v1`
+prerelease (WIN_CHAT_TAG, WIN_CHAT_ZIP and WIN_CHAT_SHA256 in `bin/jarvis-kit`; GitHub CLI's sign-in, the repository
+is private), checks its SHA-256 and unpacks it with Windows' own tar. A new zip means a new prerelease and those three
+lines. **Building it.** With Qt, `jarvis-kit apps` builds it with `bin/build-windows` and copies it to
 `%LOCALAPPDATA%\Programs\Jarvis Chat`, with a Start-menu entry "Jarvis Chat". It needs Qt 6 for MinGW and Qt's own
 MinGW (about 1.5 GB, a download the kit never makes for you): without them it says what to get and stops. First built
 and opened on 3 December 2026 with Qt 6.10.3 and MinGW 13.1 (1.8 GB on disk in `C:\Qt`); the build takes under
 a minute, the window folder is about 100 MB and its zip 40 MB. See WINDOWS.md, "Jarvis Chat".
 
 Still to do: the app's own tests (`tests/`) on Windows; `jarvis` and `jarvis agents` opening the window (today they
-open the terminal session); a signed `.exe` (SmartScreen asks once without it); a zip built by CI so nobody needs Qt.
+open the terminal session); a signed `.exe` (SmartScreen asks once without it); the zip built by CI instead of on a PC.
