@@ -210,6 +210,9 @@ PY
 check "every unit converts to a valid LaunchAgent (${conv%% *} units)${conv#* }" "[ -n '${conv%% *}' ] && [ '${conv%% *}' -gt 15 ] && [ -z '${conv#* }' ]"
 cal() { M python3 "$MS/launchd.py" calendar "$1"; }
 check "Mon..Fri 18:00 → five weekday entries" "[ \"\$(cal 'Mon..Fri 18:00' | jq -c '[.[] | [.Weekday,.Hour,.Minute]]')\" = '[[1,18,0],[2,18,0],[3,18,0],[4,18,0],[5,18,0]]' ]"
+check "Mon..Fri 10,16:00 → 10:00 and 16:00 on each weekday (the Mac doctor's times)" "[ \"\$(cal 'Mon..Fri 10,16:00' | jq -c '[.[] | [.Weekday,.Hour,.Minute]] | .[0:2]')\" = '[[1,10,0],[1,16,0]]' ]"
+# Two times written as HH:MM,HH:MM read as one hour with two minutes (10:00,16:00 is 10:00 and 10:16, for systemd too)
+check "no Mac timer writes two times as HH:MM,HH:MM (write the hours as a list: 10,16:00)" "! grep -hE '^OnCalendar=.*[0-9]:[0-9]{2},[0-9]' '$KIT'/modules/mac/home/.config/systemd/user/*.timer"
 check "*:0/5 → every five minutes" "[ \"\$(cal '*:0/5' | jq 'length')\" = 12 ]"
 check "*-*-* 02:00:00 → daily at 02:00" "[ \"\$(cal '*-*-* 02:00:00' | jq -c .)\" = '[{\"Hour\":2,\"Minute\":0}]' ]"
 check "an expression it can't honour is refused, not guessed" "! cal '2027-01-01 09:00' && ! cal 'Mon..Fri 9am'"
