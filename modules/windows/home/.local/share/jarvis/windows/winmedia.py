@@ -90,7 +90,8 @@ def media(what):
     enc = base64.b64encode(PS.replace("@WHAT@", what).encode("utf-16-le")).decode()
     try:
         r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
-                           capture_output=True, text=True, timeout=20, creationflags=0x08000000)
+                           capture_output=True, text=True, encoding="oem", errors="replace", timeout=20,
+                           creationflags=0x08000000)
     except Exception as e:
         print(f"winmedia: {e}", file=sys.stderr); return 1
     sys.stdout.write(r.stdout)

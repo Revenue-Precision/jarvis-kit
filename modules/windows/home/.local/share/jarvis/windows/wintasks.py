@@ -93,8 +93,20 @@ def schtasks(*args):
         with open(TASKS / "schtasks.log", "a", encoding="utf-8") as f:
             f.write("schtasks " + " ".join(args) + "\n")
         return 0, ""
-    r = subprocess.run(["schtasks.exe", *args], capture_output=True, text=True, creationflags=NO_WINDOW)
-    return r.returncode, (r.stdout + r.stderr).strip()
+    r = subprocess.run(["schtasks.exe", *args], capture_output=True, creationflags=NO_WINDOW)
+    return r.returncode, console_text(r.stdout + r.stderr).strip()
+
+
+def console_text(b):
+    """What a Windows console tool printed, as text. It writes in the console's code page (850 on a Portuguese
+    Windows, where the "ã" of "não" is byte C6), not UTF-8: decoding it as UTF-8 (Python's UTF-8 mode, which env.sh
+    sets) failed in a reader thread and left no output at all, so a task was never made."""
+    for enc in ("oem", "mbcs", "utf-8"):
+        try:
+            return b.decode(enc, errors="replace")
+        except LookupError:   # "oem" and "mbcs" exist on Windows only
+            continue
+    return b.decode("latin-1")
 
 
 def bash():
@@ -577,6 +589,9 @@ def systemctl(argv):
                         install(u)
                     except Unsupported as e:
                         print(f"systemctl: {e}", file=sys.stderr); rc = 1; continue
+                    except Exception as e:   # anything else still says which unit and why, instead of a traceback
+                        print(f"systemctl: {u}: couldn't register its task ({type(e).__name__}: {e})", file=sys.stderr)
+                        rc = 1; continue
                     if u not in en:
                         en.append(u)
                     write_enabled(en)

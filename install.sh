@@ -947,14 +947,16 @@ fi
 if [ "$DO_SYSTEMD" = 1 ]; then
   run systemctl --user daemon-reload
   for u in "${UNITS[@]}"; do
-    if run systemctl --user enable --now "$u" >/dev/null 2>&1; then
+    if en_out=$(run systemctl --user enable --now "$u" 2>&1); then
       grep -qxF "unit $u" "$MANIFEST" 2>/dev/null || manifest_add unit "$u"; ok "enabled $u"
     elif [ "$MAC" = 1 ] && systemctl --user is-enabled --quiet "$u" 2>/dev/null; then
       # written and enabled, but launchd wouldn't load it now (no desktop session, as over ssh, or switched off under Login Items)
       grep -qxF "unit $u" "$MANIFEST" 2>/dev/null || manifest_add unit "$u"
       warn "$u is set up, but macOS didn't start it now. It starts at your next login; if you switched it off, turn it back on in System Settings › General › Login Items."
-    else warn "couldn't enable $u (see: systemctl --user status $u)"; fi
+    else warn "couldn't enable $u: $(printf '%s
+' "$en_out" | grep -v '^[[:space:]]*$' | tail -1)"; fi
   done
+  unset en_out
 else
   say_ "  unit files copied; not enabled (--no-systemd). To enable later:"
   say_ "    systemctl --user daemon-reload && systemctl --user enable --now ${UNITS[*]}"

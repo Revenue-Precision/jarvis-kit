@@ -338,6 +338,18 @@ check "jarvis-kit, the command on PATH, runs: a launcher into the kit's copy (Gi
 check "jarvis-kit doctor: the Windows checks (Python, line endings, Git Bash launchers, hooks, Task Scheduler, keys, voice)" "grep -q '==> Windows' '$T/doctor.log' && grep -q 'the real Python is remembered' '$T/doctor.log' && grep -q 'Linux line endings' '$T/doctor.log' && grep -q \"Jarvis's hooks are in\" '$T/doctor.log' && grep -q '==> Task Scheduler' '$T/doctor.log' && grep -q '==> Voice' '$T/doctor.log'"
 check "...no Omarchy, Hyprland or pacman advice on Windows" "! grep -qiE 'omarchy|hyprland|pacman|SUPER\\+' '$T/doctor.log'"
 check "...it ends with what to fix, numbered, or says all is well" "grep -qE 'thing\\(s\\) to fix|All good|all good' '$T/doctor.log'"
+check "...the talk key's task is checked on its own (every install switches it on)" "grep -q 'the talk key has its task' '$T/doctor.log'"
+cat > "$T/oem.py" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+import wintasks
+print(sys.flags.utf8_mode, wintasks.console_text(bytes([0x6e, 0xc6, 0x6f])))
+PYEOF
+check "a console tool's own code page (850: the ã of não is byte C6) is read as such, even in Python's UTF-8 mode" "[ \"\$(E \"python3 '\$(cygpath -w '$T/oem.py')' '\$(cygpath -w '$WS')'\")\" = '1 não' ]"
+E "systemctl --user disable jarvis-talkkey.service" >/dev/null 2>&1
+E "jarvis-kit doctor" > "$T/doctor-tk.log" 2>&1
+E "systemctl --user enable jarvis-talkkey.service" >/dev/null 2>&1
+check "...a talk key without its task is something to fix, with the command that makes it" "grep -q 'systemctl --user enable --now jarvis-talkkey.service' '$T/doctor-tk.log' && grep -qE 'thing\\(s\\) to fix' '$T/doctor-tk.log' && E 'systemctl --user is-enabled --quiet jarvis-talkkey.service'"
 bash "$KIT/tests/windows-sandbox.sh" "$T/sbx" > "$T/sbx.log" 2>&1
 check "tests/windows-sandbox.sh: a Sandbox config with the kit, Git and Python mapped read-only, and a start script" "'$PYW' -c 'import sys,xml.etree.ElementTree as E; E.parse(sys.argv[1])' \"\$(cygpath -w '$T/sbx/jarvis-sandbox.wsb')\" && [ \$(grep -c '<ReadOnly>true</ReadOnly>' '$T/sbx/jarvis-sandbox.wsb') = 4 ] && grep -qF '<Command>C:\jarvis-sandbox\start.cmd</Command>' '$T/sbx/jarvis-sandbox.wsb' && grep -q 'install-windows.ps1' '$T/sbx/start.cmd' && [ \$(tr -cd '\r' < '$T/sbx/start.cmd' | wc -c) -gt 0 ]"   # CRLF for cmd.exe (Git Bash's grep hides \r, so count them)
 

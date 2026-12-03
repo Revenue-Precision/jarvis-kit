@@ -177,6 +177,10 @@ doctor)
     [ -z "$bad_t" ] && ok "every enabled job has its task in Task Scheduler (folder Jarvis)" \
       || fail "jobs without a task: $(tr '\n' ';' <<<"$bad_t" | sed 's/;$//; s/;/; /g')" "run ./install.sh again; if a task is refused, ~/.local/state/jarvis/windows/tasks/schtasks.log says why"
   else note "this HOME isn't your Windows login profile (or JARVIS_WIN_TASKS=off): no tasks are registered from it"; fi
+  # the talk key is the one job every install switches on: if its task was never made, nothing else says so
+  if [ -f "$HOME/.config/systemd/user/jarvis-talkkey.service" ]; then
+    chk "the talk key has its task (it starts at each login)" "systemctl --user is-enabled --quiet jarvis-talkkey.service"       "run: systemctl --user enable --now jarvis-talkkey.service   (if that fails, it says why)"
+  fi
   info "Voice"
   tk=$HOME/.local/state/jarvis/windows/talkkey.log
   if [ -s "$tk" ]; then
