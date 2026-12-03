@@ -124,10 +124,18 @@ local function screen()
   if not scr then return nil end
   local full, usable = scr:fullFrame(), scr:frame()
   local bar = math.max(22, (usable.y - full.y) > 0 and (usable.y - full.y) or 24)
-  -- macOS gives a notched screen a taller menu bar (it fills the notch's height); hud.notch in mac.lua can say otherwise
+  -- macOS usually gives a notched screen a taller menu bar (it fills the notch's height), but not always (some Macs
+  -- keep a 29 pt bar). A notched built-in screen is also taller for its width than 16:10 when the picture uses the
+  -- notch's strip (1440 x 932, 1512 x 982); a 16:10 size leaves the strip black and has no notch to grow out of.
+  -- hud.notch in mac.lua (true or false) says otherwise; hud.notchWidth sets the notch's width in points.
   local notched = J.cfg.hud.notch
-  if notched == nil then notched = bar >= 32 end
-  return { full = full, bar = bar, notched = notched, notch = notched and (J.cfg.hud.notchWidth or 190) or 0 }
+  if notched == nil or notched == "auto" then
+    local builtIn = false
+    pcall(function() builtIn = tostring(scr:name() or ""):find("Built%-in") ~= nil end)
+    notched = bar >= 32 or (builtIn and full.w > 0 and full.h / full.w >= 0.64)
+  end
+  local nw = tonumber(J.cfg.hud.notchWidth) or 190
+  return { full = full, bar = bar, notched = notched, notch = notched and nw or 0 }
 end
 
 -- the island's outline as one closed path: square top flush with the screen, inverted corners into the menu bar,
