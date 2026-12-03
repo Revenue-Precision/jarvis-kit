@@ -9,7 +9,11 @@ install-windows.ps1 — Jarvis on Windows, from nothing. Run this in PowerShell 
   .\install-windows.ps1 -- <options>    anything after -- goes to install.sh (--yes, --name Sam, --no-claude-hooks ...)
 
 It installs, per user and only when missing: Git for Windows (Jarvis's scripts run in its Git Bash), Python 3, jq and the
-GitHub CLI. Nothing is removed. No administrator rights are needed. Claude Code itself is installed the way Anthropic
+GitHub CLI. Nothing is removed. No administrator rights are needed. Without winget (Windows Sandbox, some company PCs)
+jq is downloaded from its GitHub release instead and checked against its published SHA-256; Git and Python then have
+to be there already (tests/windows-sandbox.sh maps them into a Sandbox).
+A fresh Windows may not run scripts: start it with  powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
+(that allows this one run only; nothing is changed for other scripts). Claude Code itself is installed the way Anthropic
 says (irm https://claude.ai/install.ps1 | iex); this script tells you if it's missing.
 What a real install changes in your home is listed in docs/WINDOWS.md ("What the installer changes"), and
 `jarvis-kit uninstall` takes it all out again.
@@ -59,10 +63,33 @@ else { Say "To install with winget (for you only, no admin):"; $want.GetEnumerat
 if (-not $haveClaude) { Say "Claude Code isn't installed yet: irm https://claude.ai/install.ps1 | iex   (then run claude once and sign in)" }
 if ($Check) { exit 0 }
 
+# jq without winget: its own release, pinned to 1.7.1 and checked against the SHA-256 the release publishes
+function Install-JqDirect {
+  $dir = Join-Path $env:LOCALAPPDATA 'Programs\jq'; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $exe = Join-Path $dir 'jq.exe'
+  Say "Downloading jq 1.7.1 from github.com/jqlang/jq (about 1 MB)"
+  Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-windows-amd64.exe' -OutFile "$exe.part"
+  if ((Get-FileHash "$exe.part" -Algorithm SHA256).Hash -ne '7451FBBF37FEFFB9BF262BD97C54F0DA558C63F0748E64152DD87B0A07B6D6AB') {
+    Remove-Item -Force "$exe.part"; Say "The jq download doesn't match its published checksum, so it was deleted. Install jq by hand."; exit 1
+  }
+  Move-Item -Force "$exe.part" $exe
+  $u = [Environment]::GetEnvironmentVariable('Path', 'User')
+  if (-not (($u -split ';') -contains $dir)) { [Environment]::SetEnvironmentVariable('Path', (($u.TrimEnd(';') + ';' + $dir).TrimStart(';')), 'User') }
+  $env:Path += ";$dir"
+}
+
 # --- install what's missing
 if ($want.Count -gt 0) {
   if ($DryRun) { Say "[dry-run] nothing installed." }
-  elseif (-not $haveWinget) { Say "winget isn't here (it comes with the App Installer from the Microsoft Store). Install the list above by hand, then run this again."; exit 1 }
+  elseif (-not $haveWinget) {
+    if ($want.Contains('jq')) { Install-JqDirect; $want.Remove('jq') }
+    $need = @($want.Keys | Where-Object { $_ -notlike 'GitHub CLI*' })
+    if ($need.Count -gt 0) {
+      Say "winget isn't here (it comes with the App Installer from the Microsoft Store). Install these by hand, then run this again:"
+      Say "  Git for Windows: https://git-scm.com/download/win    Python 3: https://www.python.org/downloads/windows/"
+      exit 1
+    }
+  }
   else {
     foreach ($id in $want.Values) {
       & winget.exe install -e --id $id --scope user --accept-package-agreements --accept-source-agreements --disable-interactivity

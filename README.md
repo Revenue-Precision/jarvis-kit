@@ -1,7 +1,7 @@
 # jarvis-kit
 
 > **Setting up Jarvis for the first time? Go to [docs/START-HERE.md](docs/START-HERE.md)** (Omarchy) **or
-> [docs/MAC.md](docs/MAC.md)** (a Mac). Each step says what you should see. Then [docs/FIRST-10-MINUTES.md](docs/FIRST-10-MINUTES.md) ([on a Mac](docs/FIRST-10-MINUTES-MAC.md)) for what to say on day one. The rest
+> [docs/MAC.md](docs/MAC.md)** (a Mac). Each step says what you should see. Then [docs/FIRST-10-MINUTES.md](docs/FIRST-10-MINUTES.md) ([on a Mac](docs/FIRST-10-MINUTES-MAC.md), [on Windows](docs/FIRST-10-MINUTES-WINDOWS.md)) for what to say on day one. The rest
 > of this page is reference.
 
 Jarvis is a voice and keyboard assistant for an [Omarchy](https://omarchy.org) laptop (Arch + Hyprland), built
@@ -212,7 +212,7 @@ docs/MAC.md             Jarvis for Mac: install, first-run checklist, keys, Need
 docs/WINDOWS.md         Jarvis for Windows: install, what it changes, how schedules become Task Scheduler tasks, tests
 docs/WINDOWS-CAPABILITIES.md  what runs on Windows, what has a Windows version, what's left out, later slices
 docs/START-HERE.md      start here: seven setup steps, each with what you should see
-docs/FIRST-10-MINUTES.md what to say on day one (partner/sales and developer examples); FIRST-10-MINUTES-MAC.md is the same for a Mac
+docs/FIRST-10-MINUTES.md what to say on day one (partner/sales and developer examples); FIRST-10-MINUTES-MAC.md is the same for a Mac; FIRST-10-MINUTES-WINDOWS.md for Windows (with a throwaway-Windows install test first)
 docs/USABILITY-AUDIT-*  where first-time users got stuck, what was fixed, what's left
 docs/start-here-mac.md  coming from a Mac: new users (from macOS/Windows), OS-level control, customising, running agents
 docs/GETTING-STARTED.md one-page day-one tutorial: quick box vs Jarvis terminal, agents, doctor/take, voice, when stuck

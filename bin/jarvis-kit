@@ -7,7 +7,8 @@
 #   jarvis-kit render [--dry-run] [--force]
 #                                  refill the config templates from ~/.config/jarvis/kit.env. A file you edited stays as
 #                                  it is: the kit's version goes next to it as <file>.kit-new (--force replaces it, backed up)
-#   jarvis-kit uninstall [--dry-run] [--yes] [--no-systemd]
+#   jarvis-kit uninstall [--dry-run] [--yes] [--no-systemd] [--purge]
+#                                  --purge: your Jarvis data and the kit's records too (a test or throwaway machine)
 #                                  stop/disable the units it enabled, disable its shell plugins, remove its include from
 #                                  hyprland.lua, delete the files it installed and put back everything it replaced
 #   jarvis-kit setup-voice         Kokoro text-to-speech: venv + model (~340 MB download) in ~/.local/share/kokoro
@@ -22,7 +23,7 @@
 #   jarvis-kit apps [--all]        build and install the desktop apps (Jarvis Chat, switcher, swipes) that have a newer
 #                                  version in the kit (asks your password once). An open app keeps running: reopen it
 #
-# Your data (tasks, briefs, jobs, agent notes in ~/.local/share/jarvis) is never touched by uninstall.
+# Your data (tasks, briefs, jobs, agent notes in ~/.local/share/jarvis) is never touched by uninstall, unless --purge.
 set -uo pipefail
 SELF=$(readlink -f "${BASH_SOURCE[0]}")
 KIT_SRC=$(cd "$(dirname "$SELF")/.." && pwd)
@@ -143,6 +144,48 @@ doctor)
     chk "linger on (timers run when nobody is logged in)" "[ \"\$(loginctl show-user \"\$(id -un)\" -p Linger --value 2>/dev/null)\" = yes ] || [ '$NOSYS' = 1 ]" "sudo loginctl enable-linger $(id -un)"
     ~/.local/bin/jarvis-ctl paused >/dev/null 2>&1 && say_ "  ${c_yel}!${c_off} $(~/.local/bin/jarvis-ctl paused)"
     say_ "  more: jarvis-server check   (repos, tokens, tools)"
+  elif is_windows; then   # Jarvis for Windows: Git Bash, Task Scheduler and the talk key instead of Hyprland (docs/WINDOWS.md)
+  WSH=$HOME/.local/share/jarvis/windows
+  info "Windows"
+  chk "the real Python is remembered (not the Microsoft Store placeholder)" "p=\$(cat '$HOME/.config/jarvis/windows-python'); [ -x \"\$p\" ] && [[ \$p != */WindowsApps/* ]]" "run install-windows.ps1 again (it installs Python with winget), then ./install.sh"
+  chk "the kit's scripts have Linux line endings (Git's autocrlf didn't touch them)" "! grep -q \$'\\r' '$HOME/.local/bin/jarvis-do'" "in the kit folder: git config core.autocrlf false, git checkout -- ., then ./install.sh"
+  chk "Jarvis's commands start through Git Bash (jrun)" "head -1 '$HOME/.local/bin/jarvis-do' | grep -q '/jrun\$'" "re-run ./install.sh from Git Bash"
+  info "Accounts"
+  chk "Claude Code is installed" "command -v claude" "$(fix_of claude)"
+  if command -v claude >/dev/null && [ "$NOSYS" = 0 ]; then
+    chk "Claude is signed in" "timeout 25 claude auth status --json 2>/dev/null | grep -Eq '\"loggedIn\": *true'" "run claude in a terminal and /login with your Claude account"
+  fi
+  if command -v claude >/dev/null; then
+    # Task Scheduler and the hooks start with Windows' PATH, not your terminal's: can they find claude too?
+    chk "the background jobs and the keys can find Claude Code too" "env -i HOME='$HOME' SYSTEMROOT=\"\$SYSTEMROOT\" PATH=/usr/bin:/bin /usr/bin/bash -c '. \"\$HOME/.local/share/jarvis/windows/env.sh\"; command -v claude'" "they don't start with your terminal's PATH. Run ./install.sh again from Git Bash (it remembers where your tools are)"
+  fi
+  if [[ " $MODULES " == *" agents "* || " $MODULES " == *" work "* ]] && command -v gh >/dev/null; then
+    chk "GitHub is signed in (agents open pull requests)" "gh auth status" "run gh auth login (pick GitHub.com, HTTPS, and sign in with the browser)"
+  fi
+  [[ " $MODULES " == *" work "* ]] && note "the work brief and meeting alerts read Gmail and Google Calendar: connect both at claude.ai, Settings, Connectors (once)"
+  info "Needs you and Claude Code sessions"
+  chk "Jarvis's hooks are in ~/.claude/settings.json (sessions waiting for you, permission requests)" "grep -q jarvis-session-hook '$HOME/.claude/settings.json'" "run: python3 ~/.local/share/jarvis/mac/claude-hooks.py install"
+  info "Task Scheduler"
+  if "$HOME/.local/share/jarvis/windows/shims/python3" "$(cygpath -w "$WSH/wintasks.py")" live 2>/dev/null; then
+    bad_t=$("$HOME/.local/share/jarvis/windows/shims/python3" "$(cygpath -w "$WSH/wintasks.py")" check 2>&1)
+    [ -z "$bad_t" ] && ok "every enabled job has its task in Task Scheduler (folder Jarvis)" \
+      || fail "jobs without a task: $(tr '\n' ';' <<<"$bad_t" | sed 's/;$//; s/;/; /g')" "run ./install.sh again; if a task is refused, ~/.local/state/jarvis/windows/tasks/schtasks.log says why"
+  else note "this HOME isn't your Windows login profile (or JARVIS_WIN_TASKS=off): no tasks are registered from it"; fi
+  info "Voice"
+  tk=$HOME/.local/state/jarvis/windows/talkkey.log
+  if [ -s "$tk" ]; then
+    nk=$(grep 'not set:' "$tk" | tail -1 | cut -f2-)
+    if [ -n "$nk" ] && [ "$(grep -n 'not set:' "$tk" | tail -1 | cut -d: -f1)" -ge "$(grep -n 'listening for' "$tk" | tail -1 | cut -d: -f1)" ]; then
+      fail "some Jarvis keys aren't set (${nk#not set: })" "pick others in kit.env (JARVIS_WIN_KEY_TALK=\"ctrl+alt+space\" ...), then: systemctl --user restart jarvis-talkkey.service"
+    else ok "the Jarvis keys are set: $("$HOME/.local/bin/jarvis-talkkey" keys 2>/dev/null | awk -F'\t' '{printf "%s%s %s", (NR>1?", ":""), $1, $2}')"; fi
+  else note "the Jarvis keys haven't started yet (they start at your next login, or: systemctl --user start jarvis-talkkey.service)"; fi
+  if [ -x "$HOME/.local/share/jarvis/whisper/bin/whisper-cli.exe" ] || [ -x "$HOME/.local/share/jarvis/whisper/bin/Release/whisper-cli.exe" ] || command -v whisper-cli >/dev/null; then
+    chk "speech to text: whisper.cpp and its model" "ls '$HOME'/.local/share/jarvis/whisper/ggml-*.bin" "run jarvis-kit setup-stt (about 150 MB, once)"
+  else note "speech to text isn't set up: run jarvis-kit setup-stt (about 160 MB, once). Until then the talk key only works if Windows has its own speech recognition"; fi
+  if [ -s "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] && [ -x "$HOME/.local/share/kokoro/venv/Scripts/python.exe" ]; then ok "Jarvis's own voice (Kokoro) is downloaded"
+  else note "Jarvis speaks with Windows' own voice. For its own voice: jarvis-kit setup-voice (about 350 MB, once)"; fi
+  [ -e "$HOME/.config/say/muted" ] && note "Jarvis is muted: say \"talk to me\" or press the mute key (Win+Alt+H)"
+  [ -e "$HOME/.local/state/jarvis/privacy" ] && note "Jarvis's microphone is off (privacy): the privacy key (Win+Alt+P) turns it back on"
   elif [ "$MAC" = 1 ]; then   # Jarvis for Mac: Hammerspoon instead of Hyprland + the Omarchy shell (docs/MAC.md)
   JM=$HOME/.local/bin/jarvis-mac
   info "Accounts"
@@ -307,7 +350,7 @@ doctor)
   else say_ "  (no install checksums yet)"; fi
   info "Background jobs"
   [ -f "$HOME/.local/bin/jarvis-do" ] && chk "jobs may send Gmail when asked (jarvis-do)" "grep -q mcp__claude_ai_Gmail__send_message '$HOME/.local/bin/jarvis-do'" "jarvis-kit take jarvis-do"
-  if [ "${JARVIS_HEADLESS:-0}" != 1 ] && [ "$MAC" != 1 ]; then
+  if [ "${JARVIS_HEADLESS:-0}" != 1 ] && [ "$MAC" != 1 ] && ! is_windows; then   # pacman: Omarchy only
     if sudo -n true 2>/dev/null || sudo -n -l /usr/bin/pacman -S --needed --noconfirm jq >/dev/null 2>&1; then ok "background jobs can install a missing package"
     else note "optional: background jobs ask you to install missing packages. To let them do it themselves, run once: echo \"$(id -un) ALL=(root) NOPASSWD: /usr/bin/pacman -S --needed --noconfirm *\" | sudo tee /etc/sudoers.d/jarvis"; fi
   fi
@@ -362,13 +405,26 @@ render)
 # ------------------------------------------------------------------------------------------------ uninstall
 uninstall)
   [ -f "$MANIFEST" ] || die "nothing to uninstall (no $MANIFEST)"
+  PURGE=0; for a in "$@"; do [ "$a" = --purge ] && PURGE=1; done
+  # what --purge also deletes: everything Jarvis wrote for you (not your briefs folder or your repos)
+  PURGE_DIRS=(.local/share/jarvis .local/state/jarvis .local/state/voice-command .local/share/kokoro .local/share/jarvis-wake
+              .local/share/jarvis-gestures .config/jarvis .config/say .config/voice-command "${KIT_STATE#"$HOME"/}")
   info "Uninstalling jarvis-kit$([ "$DRY" = 1 ] && echo ' (dry run)')"
   say_ "  $(mf file | wc -l) files, $(mf unit | wc -l) units, $(mf plugin | wc -l) plugins, $(mf backup | wc -l) backups to restore"
+  [ "$PURGE" = 1 ] && say_ "  --purge: also deletes your Jarvis data, settings and the kit's backups: $(printf '~/%s ' "${PURGE_DIRS[@]}")"
   if [ "$YES" != 1 ] && [ "$DRY" != 1 ] && [ -t 0 ]; then
     read -r -p "  Go ahead? [y/N]: " a; [[ ${a:-n} =~ ^[Yy] ]] || exit 1
   fi
   if [ "$NOSYS" = 0 ]; then
     for u in $(mf unit); do run systemctl --user disable --now "$u" >/dev/null 2>&1 && ok "disabled $u"; done
+  fi
+  # Windows: every task Jarvis registered, also ones enabled later (jarvis-agents enable, systemctl enable), by its own
+  # records; runs in progress stopped. Before the files go: wintasks.py is one of them. From a test HOME it runs too:
+  # wintasks never touches Task Scheduler from one (it only writes down what it would do), so the tests can see it.
+  WT=$HOME/.local/share/jarvis/windows/wintasks.py
+  if is_windows && [ -f "$WT" ] && { [ "$NOSYS" = 0 ] || [ "$HOME" != "$(real_home)" ]; }; then
+    if [ "$DRY" = 1 ]; then say_ "  [dry-run] delete Jarvis's Task Scheduler tasks"
+    else r=$("$HOME/.local/share/jarvis/windows/shims/python3" "$(cygpath -w "$WT")" remove-all 2>&1) && ok "Task Scheduler: $r"; fi
   fi
   for p in $(mf plugin); do
     if [ "$NOSYS" = 0 ] && command -v omarchy-plugin-disable >/dev/null; then run omarchy-plugin-disable "$p" >/dev/null 2>&1 && ok "disabled plugin $p"; fi
@@ -395,7 +451,24 @@ uninstall)
     if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove Jarvis's hooks from $h"
     elif [ -f "$HOME/.local/share/jarvis/mac/claude-hooks.py" ]; then python3 "$HOME/.local/share/jarvis/mac/claude-hooks.py" remove && ok "removed Jarvis's hooks from $h"; fi
   done
+  # the kit's import lines in ~/.claude/CLAUDE.md (the rest of the file stays); the file goes when the installer made it
+  CMD=$HOME/.claude/CLAUDE.md
+  if [ -f "$CMD" ] && grep -qE '^@~/\.config/jarvis/(kit|mac)-rules\.md$|^# Jarvis (kit|for Mac) rules \(added by jarvis-kit\)$' "$CMD"; then
+    if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove the Jarvis rules lines from ~/.claude/CLAUDE.md"
+    else
+      awk '/^# Jarvis (kit|for Mac) rules \(added by jarvis-kit\)$/ || /^@~\/\.config\/jarvis\/(kit|mac)-rules\.md$/ { if (blank) blank--; next }
+           /^$/ { blank++; next } { while (blank) { print ""; blank-- } print }' "$CMD" > "$CMD.jarvis-tmp" && mv "$CMD.jarvis-tmp" "$CMD"
+      ok "removed the Jarvis rules lines from ~/.claude/CLAUDE.md"
+      grep -qxF "claudemdnew $CMD" "$MANIFEST" && ! grep -q '[^[:space:]]' "$CMD" && rm -f "$CMD" && ok "removed ~/.claude/CLAUDE.md (the installer made it)"
+    fi
+  fi
+  CS=$HOME/.claude/settings.json   # made by the installer for the hooks, and nothing else in it now: it goes too
+  if [ "$DRY" != 1 ] && grep -qxF "claudesettingsnew $CS" "$MANIFEST" && [ -f "$CS" ] && [ "$(tr -d '[:space:]' < "$CS")" = '{}' ]; then
+    rm -f "$CS"; ok "removed ~/.claude/settings.json (the installer made it for the hooks)"
+  fi
   mf file | while IFS= read -r f; do { [ -e "$f" ] || [ -L "$f" ]; } && run rm -f "$f"; [ -e "$f.kit-new" ] && run rm -f "$f.kit-new"; done
+  [ "$DRY" = 1 ] || rm -rf "$HOME/.local/share/jarvis/windows/__pycache__" "$HOME/.local/share/jarvis/windows/py/__pycache__" \
+                           "$HOME/.local/share/jarvis/mac/__pycache__" "$SUMS"   # Python's caches; the checksums are only for updates
   ok "removed installed files"
   mf backup | while read -r orig bkp; do
     # these two were edited in place and already put back line by line; restoring the old copy would drop your later changes
@@ -411,6 +484,15 @@ uninstall)
            .hammerspoon/jarvis/web .hammerspoon/jarvis .local/share/jarvis/mac/shims .local/share/jarvis/mac; do
     [ -d "$HOME/$d" ] && [ -z "$(ls -A "$HOME/$d")" ] && run rmdir "$HOME/$d"
   done
+  # ...and every other folder an installed file was in, once it's empty (deepest first). The usual top folders stay.
+  if [ "$DRY" != 1 ]; then
+    { mf file; mf unit | sed "s|^|$HOME/.config/systemd/user/|"; } | while IFS= read -r f; do
+      d=$(dirname "$f"); while [ "${#d}" -gt "${#HOME}" ] && [[ $d == "$HOME"/* ]]; do echo "$d"; d=$(dirname "$d"); done
+    done | sort -u | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2- | while IFS= read -r d; do
+      case $d in "$HOME/.claude"|"$HOME/.config"|"$HOME/.local"|"$HOME/.local/share"|"$HOME/.local/state"|"$KIT_STATE"*) continue ;; esac
+      [ -d "$d" ] && [ -z "$(ls -A "$d")" ] && rmdir "$d"
+    done
+  fi
   if [ "$MAC" = 1 ] && [ "$NOSYS" = 0 ] && [ "$DRY" != 1 ]; then
     hs=$(command -v hs || ls /Applications/Hammerspoon.app/Contents/Frameworks/hs/hs 2>/dev/null); [ -n "$hs" ] && "$hs" -a -t 5 -c 'hs.reload()' >/dev/null 2>&1 </dev/null   # -a: if Hammerspoon isn't running, don't ask to launch it
   elif [ "$NOSYS" = 0 ] && [ "$DRY" != 1 ]; then
@@ -422,9 +504,19 @@ uninstall)
     for d in $(grep '^dir ' "$MANIFEST".uninstalled-* 2>/dev/null | cut -d' ' -f2- | sort -u); do
       case $d in "$KIT_STATE"/kit) rm -rf "$d" ;; esac
     done
+    if [ "$PURGE" = 1 ]; then
+      for d in "${PURGE_DIRS[@]}"; do [ -n "$d" ] && [ -e "$HOME/$d" ] && rm -rf "${HOME:?}/$d"; done
+      for d in .local/state .local/share .local/bin .local .config/systemd/user .config/systemd .config; do
+        [ -d "$HOME/$d" ] && [ -z "$(ls -A "$HOME/$d")" ] && rmdir "$HOME/$d"
+      done
+      ok "purged: Jarvis's data, settings and the kit's records and backups"
+      say_ "  Kept: your briefs folder, your repos and ~/.claude (only Jarvis's lines were taken out of it)."
+      exit 0
+    fi
     ok "kit removed; backups kept in $KIT_STATE/backups"
   fi
   say_ "  Your data is untouched: ~/.local/share/jarvis (tasks, jobs, agent notes), your briefs folder, ~/.local/share/kokoro."
+  say_ "  To delete those too (a test or throwaway machine): jarvis-kit uninstall --purge"
   [ -d "$HOME/jarvis-data" ] && say_ "  Server: ~/jarvis-data (memory, reports, queue, logs) and ~/.config/jarvis/secrets.env are kept too."
   exit 0 ;;
 

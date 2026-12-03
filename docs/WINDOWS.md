@@ -15,11 +15,18 @@ Hyprland's and isn't for Windows. What each script does on Windows, and what com
 - Git for Windows (its Git Bash runs Jarvis), Python 3.9+, jq; the GitHub CLI is optional
 - Claude Code, signed in (`irm https://claude.ai/install.ps1 | iex`, then `claude` once)
 
-`install-windows.ps1` installs the first three with winget, for your user only, without admin rights.
+`install-windows.ps1` installs the first three with winget, for your user only, without admin rights. With no winget
+(Windows Sandbox, some company PCs) it downloads jq from its GitHub release, checked against the published SHA-256;
+Git and Python then have to be there already.
+
+**First time? Use a throwaway Windows.** [FIRST-10-MINUTES-WINDOWS.md](FIRST-10-MINUTES-WINDOWS.md) walks through it:
+`bash tests/windows-sandbox.sh` writes a Windows Sandbox file with the kit, Git and Python lent read-only; double-click
+it and install inside. Nothing in it reaches your own setup, and closing it wipes it.
 
 ## Install
 
-In PowerShell, from the kit folder:
+In PowerShell, from the kit folder. A fresh Windows may refuse to run scripts; then start each of these as
+`powershell -ExecutionPolicy Bypass -File .\install-windows.ps1 ...` (that allows this one run, nothing else).
 
 ```powershell
 .\install-windows.ps1 -Check
@@ -39,6 +46,15 @@ says what it would install, then runs `install.sh --dry-run` (changes nothing).
 
 installs what's missing, then runs `install.sh` in Git Bash. Anything after `--` goes to install.sh
 (`-- --yes --name Sam`). Later updates and changes run from Git Bash as on Linux: `./install.sh`, `jarvis-kit doctor`.
+
+## Check it: `jarvis-kit doctor`
+
+In Git Bash. On Windows it checks: the commands each module needs (Git Bash, Python, jq, Claude Code, Task
+Scheduler); every installed file; the real Python remembered (not the Store placeholder); the scripts' line endings
+and launchers; Claude Code installed and signed in, and findable from Task Scheduler's shorter PATH; the GitHub CLI's
+sign-in; Jarvis's hooks in `~/.claude/settings.json`; every enabled job's task in Task Scheduler; the keys (none taken
+by another program); speech to text and Jarvis's voice; mute and privacy. It ends with a numbered list of fixes.
+`jarvis-kit doctor --summary` prints only that list.
 
 To try it without touching your own setup:
 
@@ -63,8 +79,19 @@ Any HOME that isn't your Windows profile behaves this way, so the tests can neve
 | `~/.claude/CLAUDE.md` | one line linking the kit's rules |
 | Task Scheduler, folder `\Jarvis\` | one task per scheduled job, for your user only, without admin rights; nothing runs at boot before you log in |
 
-Every file is in the install manifest, with a backup of anything it replaced. `jarvis-kit uninstall` deletes the
-tasks, takes the hooks out of `settings.json`, removes the files and puts the backups back.
+Every file is in the install manifest, with a backup of anything it replaced. `jarvis-kit uninstall`:
+
+- deletes every task Jarvis registered, from its own records (also jobs switched on after the install), stops the runs
+  in progress, and removes the `\Jarvis\` folder in Task Scheduler once it is empty. A task Jarvis has no record of
+  is never touched;
+- takes the hooks out of `settings.json` and the rules line out of `CLAUDE.md` (and deletes either file if the
+  installer made it and nothing else is in it now);
+- removes every installed file and the folders that held only them, and puts the backups back.
+
+Your data (tasks, jobs, briefs, logs, what Jarvis said) is kept. `jarvis-kit uninstall --purge` deletes that too, and
+the kit's own records and backups: on a test or throwaway machine, nothing of Jarvis is left in your home but your
+briefs folder and repos. The tools `install-windows.ps1` added (Git, Python, jq, the GitHub CLI) stay; `winget
+uninstall` removes them.
 
 ## How it works
 
@@ -173,7 +200,9 @@ bash tests/windows.sh
 installs into a throwaway HOME (no task registered, your own `~/.claude` checked unchanged at the end) and checks the
 install, `PARITY.tsv` against the skip list, every stand-in, all of the kit's timers and paths turned into tasks, the
 runner (start, stop, restart, later), Needs You and approvals, the jobs and the morning brief with a pretend Claude,
-the voice with a pretend key, microphone and whisper.cpp, and uninstall. `JQ_DIR=<folder>` points it at a jq that isn't on PATH; with no jq the job and brief checks are skipped.
+the voice with a pretend key, microphone and whisper.cpp, `jarvis-kit doctor`, the Windows Sandbox file, and
+uninstall (every installed file gone, a task switched on later deleted too, the Claude Code files cleaned) and
+`uninstall --purge` (nothing left in a fresh HOME). `JQ_DIR=<folder>` points it at a jq that isn't on PATH; with no jq the job and brief checks are skipped.
 
 ### Not run yet
 
@@ -189,7 +218,11 @@ transcribed by a real whisper.cpp, Kokoro or Windows' speech recognition. Those 
 
 ### What only a real install shows
 
-The tests never register a task, show a toast or speak. After a real install, check once:
+The tests never register a task, show a toast or speak, and `install-windows.ps1` itself has not run yet (PowerShell
+runs were blocked on the PC it was built on): the first real install is its first run. Do it in a throwaway Windows
+(above), then check once:
+
+0. `jarvis-kit doctor` ends with no fixes left (or only optional ones).
 
 1. `schtasks /Query /TN \Jarvis\ /FO LIST` lists the tasks, and Task Scheduler accepted each one
    (`~/.local/state/jarvis/windows/tasks/schtasks.log` has no errors).
@@ -206,6 +239,8 @@ The tests never register a task, show a toast or speak. After a real install, ch
 11. After `jarvis-kit setup-stt`: hold Win+Alt+V, say "open Notepad", let go: Notepad opens and Jarvis says so.
 12. Win+Alt+P, then the talk key: nothing records; Win+Alt+P again turns it back on.
 13. After `jarvis-kit setup-voice`: `say "Good evening, sir."` speaks in Kokoro's voice; Win+Alt+. cuts it off.
+14. `jarvis-kit uninstall --purge`: Task Scheduler has no Jarvis folder left; `~/.claude/settings.json` has no Jarvis
+    hooks; nothing of Jarvis is left in your home.
 
 ## Not on Windows yet
 

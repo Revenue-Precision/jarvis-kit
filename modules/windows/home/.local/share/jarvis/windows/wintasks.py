@@ -13,6 +13,9 @@ stand-ins (shims/) call it, so `systemctl --user enable --now jarvis-eod.timer` 
   wintasks.py run BASE              what a task runs: BASE.service's ExecStart, with its Restart= (no window)
   wintasks.py watch BASE            what a .path unit's task runs: watch its folders, start BASE.service on a change
   wintasks.py live                  exit 0 when this HOME is your real profile (tasks really get registered)
+  wintasks.py check                 every enabled unit has its task (jarvis-kit doctor); prints the ones that don't
+  wintasks.py remove-all            stop Jarvis's runs, delete every task it registered and the empty \\Jarvis folder
+                                    (jarvis-kit uninstall); tasks it has no record of are never touched
 
 One task per unit base name (jarvis-eod.timer + .service = \\Jarvis\\jarvis-eod); a watched folder (.path) gets its own
 task, \\Jarvis\\<base>-watch, as it runs something else. A task runs `pythonw wintasks.py run <base>`: no console window.
@@ -730,10 +733,61 @@ def setsid(argv):
     return 0
 
 
+DROP_FOLDER = r"""
+$s = New-Object -ComObject Schedule.Service; $s.Connect()
+try { $f = $s.GetFolder('\Jarvis') } catch { exit 0 }
+if ($f.GetTasks(1).Count -eq 0 -and $f.GetFolders(0).Count -eq 0) { $s.GetFolder('\').DeleteFolder('Jarvis', 0) }
+"""
+
+
+def remove_all():
+    """Uninstall: stop every run in progress and delete every task Jarvis registered (by its own records, so a task
+    someone else keeps in \\Jarvis is never touched); then the \\Jarvis folder, if that left it empty."""
+    n = 0
+    if RUN.is_dir():
+        for f in RUN.glob("*.pid"):
+            p = pid_of(f.stem)
+            if p and alive(p):
+                kill_tree(p)
+            f.unlink(missing_ok=True)
+    if TASKS.is_dir():
+        for f in TASKS.glob("*.xml"):
+            schtasks("/Delete", "/F", "/TN", FOLDER + f.stem)
+            f.unlink(missing_ok=True); n += 1
+    ENABLED.unlink(missing_ok=True)
+    if live():
+        import base64
+        enc = base64.b64encode(DROP_FOLDER.encode("utf-16-le")).decode()
+        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
+                       capture_output=True, timeout=30, creationflags=NO_WINDOW)
+    print(f"removed {n} task(s)")
+    return 0
+
+
+def check():
+    """For jarvis-kit doctor: every enabled unit has its task in Task Scheduler. Prints the missing ones, exit 1 if any.
+    From a test HOME (no real tasks) it checks the records only."""
+    bad = []
+    for u in read_enabled():
+        if not registered(u):
+            bad.append(f"{u}: not registered")
+        elif live():
+            rc, _ = schtasks("/Query", "/TN", FOLDER + task_of(u))
+            if rc:
+                bad.append(f"{u}: missing from Task Scheduler")
+    for b in bad:
+        print(b)
+    return 1 if bad else 0
+
+
 def main(argv):
     if not argv:
         print(__doc__, file=sys.stderr); return 2
     cmd, rest = argv[0], argv[1:]
+    if cmd == "remove-all":
+        return remove_all()
+    if cmd == "check":
+        return check()
     if cmd == "systemctl":
         return systemctl(rest)
     if cmd == "systemd-run":

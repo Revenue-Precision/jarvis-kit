@@ -64,7 +64,7 @@ the Hyprland key bindings, Omarchy's voice shortcuts (`~/.config/voice-command`)
 
 | Slice | What | How on Windows |
 |---|---|---|
-| 3b | A real install on a test PC, then Tommy's | the checklist in WINDOWS.md |
+| 5 (now) | Installable end to end: `jarvis-kit doctor` on Windows, an uninstall that leaves nothing (`--purge`), a Windows Sandbox file for the first real install | done in the sandbox HOME tests; the first real install (in a Sandbox or VM, then Tommy's) is the checklist in WINDOWS.md |
 | 3b | Do Not Disturb while in a meeting | Windows has no public switch for Focus; today Jarvis only goes quiet itself |
 | 4b | Wake word ("Hey Jarvis") | openWakeWord in a Windows venv, the same `wake.py` with the waveIn recorder |
 | 4b | A Windows shortcuts file for the voice (`fast.tsv`: instant commands with no Claude call) | `jarvis-win` lines in place of `hyprctl` |

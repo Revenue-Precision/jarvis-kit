@@ -470,7 +470,14 @@ elif [ "$KIT_SRC" != "$KIT_STATE/kit" ]; then
   (cd "$KIT_SRC" && tar --exclude=.git --exclude='*/build' --exclude=__pycache__ --exclude='*.pyc' --exclude=./.claude -cf - .) \
     | tar -C "$KIT_STATE/kit.new" -xf -
   rm -rf "$KIT_STATE/kit"; mv "$KIT_STATE/kit.new" "$KIT_STATE/kit"
-  mkdir -p "$HOME/.local/bin"; ln -sfn "$KIT_STATE/kit/bin/jarvis-kit" "$HOME/.local/bin/jarvis-kit"
+  mkdir -p "$HOME/.local/bin"
+  if [ "$WIN" = 1 ]; then   # Git Bash copies a symlink instead of linking: the copy wouldn't find the kit beside it
+    rm -f "$HOME/.local/bin/jarvis-kit"
+    printf '#!/bin/bash
+# jarvis-kit, the kit'"'"'s own command (on Windows a launcher: Git Bash can'"'"'t link it)
+exec bash %q "$@"
+'       "$KIT_STATE/kit/bin/jarvis-kit" > "$HOME/.local/bin/jarvis-kit" && chmod +x "$HOME/.local/bin/jarvis-kit"
+  else ln -sfn "$KIT_STATE/kit/bin/jarvis-kit" "$HOME/.local/bin/jarvis-kit"; fi
   grep -qxF "file $HOME/.local/bin/jarvis-kit" "$MANIFEST" || manifest_add file "$HOME/.local/bin/jarvis-kit"
   grep -qxF "dir $KIT_STATE/kit" "$MANIFEST" || manifest_add dir "$KIT_STATE/kit"
   ok "jarvis-kit → $KIT_STATE/kit"
@@ -483,6 +490,7 @@ RULES_IMPORT="@~/.config/jarvis/kit-rules.md"
 if [ "$DRY" = 1 ]; then say_ "  [dry-run] add $RULES_IMPORT to ~/.claude/CLAUDE.md"
 elif ! grep -qxF "$RULES_IMPORT" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
   mkdir -p "$HOME/.claude"; [ -f "$HOME/.claude/CLAUDE.md" ] && cp -p "$HOME/.claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md.bak.$(date +%s)"
+  [ -f "$HOME/.claude/CLAUDE.md" ] || manifest_add claudemdnew "$HOME/.claude/CLAUDE.md"   # uninstall takes a file it made away again
   printf '\n# Jarvis kit rules (added by jarvis-kit)\n%s\n' "$RULES_IMPORT" >> "$HOME/.claude/CLAUDE.md" && ok "kit rules linked in ~/.claude/CLAUDE.md"
 fi
 # On a Mac, also what every Claude session there should know (jarvis-mac, who may do what, asking before anything
@@ -546,6 +554,7 @@ if [ "$MAC" = 1 ]; then
     if [ "$DRY" = 1 ]; then say_ "  [dry-run] add Jarvis's hooks to ~/.claude/settings.json (backed up first)"
     elif [ -f "$CH" ]; then
       [ -f "$HOME/.claude/settings.json" ] && { grep -q '^claudehooks ' "$MANIFEST" 2>/dev/null || backup_file "$HOME/.claude/settings.json"; }
+      [ -f "$HOME/.claude/settings.json" ] || manifest_add claudesettingsnew "$HOME/.claude/settings.json"
       if python3 "$CH" install; then grep -q '^claudehooks ' "$MANIFEST" 2>/dev/null || manifest_add claudehooks "$HOME/.claude/settings.json"
       else warn "couldn't add the hooks: run python3 $CH install"; fi
     fi
@@ -581,6 +590,7 @@ if [ "$WIN" = 1 ]; then
     if [ "$DRY" = 1 ]; then say_ "  [dry-run] add Jarvis's hooks to ${CS/#$HOME/\~} (backed up first)"
     elif [ -f "$CH" ]; then
       [ -f "$CS" ] && { grep -q '^claudehooks ' "$MANIFEST" 2>/dev/null || backup_file "$CS"; }
+      [ -f "$CS" ] || manifest_add claudesettingsnew "$CS"
       if CLAUDE_SETTINGS=$(cygpath -w "$CS") "$HOME/.local/share/jarvis/windows/shims/python3" "$(cygpath -w "$CH")" install; then
         grep -q '^claudehooks ' "$MANIFEST" 2>/dev/null || manifest_add claudehooks "$CS"
       else warn "couldn't add the hooks: run python3 $CH install"; fi

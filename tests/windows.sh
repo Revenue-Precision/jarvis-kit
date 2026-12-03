@@ -332,10 +332,29 @@ else
   E "'$B/jarvis-ctl' resume" >/dev/null 2>&1
 fi
 
+echo "== 7b. jarvis-kit doctor and the Windows Sandbox kit"
+E "jarvis-kit doctor" > "$T/doctor.log" 2>&1
+check "jarvis-kit, the command on PATH, runs: a launcher into the kit's copy (Git Bash can't link it)" "grep -q 'exec bash .*jarvis-kit/kit/bin/jarvis-kit' '$B/jarvis-kit' && grep -q '==> Settings' '$T/doctor.log'"
+check "jarvis-kit doctor: the Windows checks (Python, line endings, Git Bash launchers, hooks, Task Scheduler, keys, voice)" "grep -q '==> Windows' '$T/doctor.log' && grep -q 'the real Python is remembered' '$T/doctor.log' && grep -q 'Linux line endings' '$T/doctor.log' && grep -q \"Jarvis's hooks are in\" '$T/doctor.log' && grep -q '==> Task Scheduler' '$T/doctor.log' && grep -q '==> Voice' '$T/doctor.log'"
+check "...no Omarchy, Hyprland or pacman advice on Windows" "! grep -qiE 'omarchy|hyprland|pacman|SUPER\\+' '$T/doctor.log'"
+check "...it ends with what to fix, numbered, or says all is well" "grep -qE 'thing\\(s\\) to fix|All good|all good' '$T/doctor.log'"
+bash "$KIT/tests/windows-sandbox.sh" "$T/sbx" > "$T/sbx.log" 2>&1
+check "tests/windows-sandbox.sh: a Sandbox config with the kit, Git and Python mapped read-only, and a start script" "'$PYW' -c 'import sys,xml.etree.ElementTree as E; E.parse(sys.argv[1])' \"\$(cygpath -w '$T/sbx/jarvis-sandbox.wsb')\" && [ \$(grep -c '<ReadOnly>true</ReadOnly>' '$T/sbx/jarvis-sandbox.wsb') = 4 ] && grep -qF '<Command>C:\jarvis-sandbox\start.cmd</Command>' '$T/sbx/jarvis-sandbox.wsb' && grep -q 'install-windows.ps1' '$T/sbx/start.cmd' && [ \$(tr -cd '\r' < '$T/sbx/start.cmd' | wc -c) -gt 0 ]"   # CRLF for cmd.exe (Git Bash's grep hides \r, so count them)
+
 echo "== 8. uninstall"
-W "$H/.local/share/jarvis-kit/kit/bin/jarvis-kit" uninstall --yes > "$T/uninstall.log" 2>&1
-check "uninstall takes the kit's files out" "[ ! -e '$B/jarvis-do' ] && [ ! -e '$WS/wintasks.py' ]"
-check "...and Jarvis's hooks out of this HOME's Claude settings" "! grep -q jarvis-session-hook '$H/.claude/settings.json' 2>/dev/null"
+E "systemctl --user enable jarvis-eod.timer" >/dev/null 2>&1   # a job switched on after the install: uninstall must find it too
+check "(a job switched on after the install is recorded as a task)" "[ -f '$ST/windows/tasks/jarvis-eod.xml' ]"
+E "jarvis-kit uninstall --yes" > "$T/uninstall.log" 2>&1
+check "jarvis-kit uninstall (the command on PATH) takes the kit's files out, the jarvis-kit command too" "[ ! -e '$B/jarvis-do' ] && [ ! -e '$WS/wintasks.py' ] && [ ! -e '$B/jarvis-kit' ] && [ ! -e '$H/.local/share/jarvis-kit/kit' ]"
+check "...deletes every task Jarvis registered, by its own records (here: only written down)" "grep -q 'schtasks /Delete /F /TN .Jarvis.jarvis-eod' '$ST/windows/tasks/schtasks.log' && ! ls '$ST/windows/tasks/'*.xml"
+check "...and Jarvis's hooks and rules line out of this HOME's Claude settings" "! grep -q jarvis-session-hook '$H/.claude/settings.json' 2>/dev/null && ! grep -q 'kit-rules.md' '$H/.claude/CLAUDE.md' 2>/dev/null"
+left=$(cd "$H" && while IFS= read -r f; do [ -e "$f" ] && echo "$f"; done < <(grep -h '^file ' "$H"/.local/share/jarvis-kit/manifest.uninstalled-* | cut -d' ' -f2-))
+check "...not one installed file is left" "[ -z '$left' ]"
+check "...what Jarvis wrote for you is kept (without --purge)" "[ -s '$ST/windows/said.log' ]"
+H2=$T/home2; mkdir -p "$H2"
+env HOME="$H2" bash "$KIT/install.sh" --yes --no-setup-voice --name Sam --modules core > "$T/install2.log" 2>&1
+env HOME="$H2" bash -c ". '$H2/.local/share/jarvis/windows/env.sh'; jarvis-kit uninstall --yes --purge" > "$T/purge.log" 2>&1
+check "uninstall --purge on a fresh install: nothing of Jarvis is left (only the empty ~/.claude Claude Code uses)" "[ \"\$(cd '$H2' && find . -mindepth 1 | sort | tr '\\n' ' ')\" = './.claude ' ]"
 
 echo "== your own setup"
 check "your real ~/.claude/settings.json and CLAUDE.md are exactly as before" "[ \"\$(real_sums)\" = '$REAL_BEFORE' ]"
