@@ -3,7 +3,7 @@
 KIT_STATE=${KIT_STATE:-$HOME/.local/share/jarvis-kit}     # installed copy of the kit, manifest, backups
 KIT_ENV=${KIT_ENV:-$HOME/.config/jarvis/kit.env}
 MANIFEST=$KIT_STATE/manifest
-ALL_MODULES="core agents work desktop self server mac"
+ALL_MODULES="core agents work desktop self server mac windows"
 DRY=${DRY:-0}
 
 c_bold=$'\e[1m'; c_dim=$'\e[2m'; c_red=$'\e[31m'; c_grn=$'\e[32m'; c_yel=$'\e[33m'; c_off=$'\e[0m'
@@ -46,6 +46,8 @@ has_module() { [[ " $MODULES " == *" $1 "* ]]; }
 # Which system this is: Darwin on a Mac (JARVIS_OS_OVERRIDE lets the tests pretend).
 kit_os() { printf '%s' "${JARVIS_OS_OVERRIDE:-$(uname -s)}"; }
 is_mac() { [ "$(kit_os)" = Darwin ]; }
+# Windows: Git Bash (MSYS2) reports MINGW64_NT-10.0-... ; the tests pretend with JARVIS_OS_OVERRIDE=Windows
+is_windows() { case "$(kit_os)" in MINGW*|MSYS*|CYGWIN*|Windows*) return 0 ;; esac; return 1; }
 # chat_has TEXT: does the Jarvis Chat on this computer have TEXT in it? On a Mac, the app in /Applications or
 # ~/Applications. On Linux, the jarvis-chat on PATH and any of yours still running (even one an update has replaced
 # since it started: /proc keeps what it runs). No Jarvis Chat: no.
@@ -83,6 +85,11 @@ chat_open_older() {
 # real_home — your login home (a HOME that differs from it is a test or a container: files only)
 real_home() {
   local h=""
+  if is_windows && command -v cygpath >/dev/null 2>&1; then
+    # Windows: the profile folder from the shell API (CSIDL_PROFILE = 40), not from HOME or USERPROFILE, which a test sets
+    h=$(cygpath -u "$(cygpath -F 40 2>/dev/null)" 2>/dev/null) || true
+    [ -n "$h" ] && [ "$h" != / ] && { printf '%s' "$h"; return 0; }
+  fi
   h=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6) || true
   [ -n "$h" ] || h=$(python3 -I -c 'import os,pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null) || true
   printf '%s' "${h:-$HOME}"
@@ -116,9 +123,31 @@ mac_shebang() {
   { printf '#!/bin/bash %s\n' "$run"; tail -n +2 "$f"; } > "$f.jrun" && cat "$f.jrun" > "$f" && rm -f "$f.jrun"
 }
 
+# win_shebang FILE — on Windows, kit scripts start through jrun (bash) or jrun-py (Python) in
+# ~/.local/share/jarvis/windows: they get the kit PATH (the stand-ins for Linux commands), a real Python (the python3 on a
+# fresh Windows is a Microsoft Store placeholder) and UTF-8, wherever they're started from (Task Scheduler, a Claude Code
+# hook, a terminal). Only line 1 changes.
+win_shebang() {
+  local f=$1 first run=$HOME/.local/share/jarvis/windows/jrun
+  [[ $HOME == *" "* ]] && return 0
+  IFS= read -r first < "$f" || true
+  case $first in
+    '#!/usr/bin/env bash'|'#!/bin/bash'|'#!/usr/bin/bash') ;;
+    '#!/usr/bin/env python3'|'#!/usr/bin/python3') run=$run-py ;;
+    *) return 0 ;;
+  esac
+  { printf '#!/bin/bash %s\n' "$run"; tail -n +2 "$f"; } > "$f.jrun" && cat "$f.jrun" > "$f" && rm -f "$f.jrun"
+}
+
 # pkg_of <command> — the Arch package (on a Mac: the Homebrew formula) that provides a command, or empty when a
 # package install isn't the fix
 pkg_of() {
+  if is_windows; then   # winget package ids
+    case $1 in
+      jq) echo jqlang.jq ;;  gh) echo GitHub.cli ;;  python3|python) echo Python.Python.3.12 ;;  git|bash) echo Git.Git ;;
+      *) ;;
+    esac; return 0
+  fi
   if is_mac; then
     case $1 in
       sox|rec|play) echo sox ;;  whisper-cli) echo whisper-cpp ;;  gh) echo gh ;;  python3) echo python ;;
@@ -138,6 +167,10 @@ pkg_of() {
 }
 # fix_of <command> — one plain line saying how to get a command that isn't a plain package install
 fix_of() {
+  if is_windows; then case $1 in
+    claude) echo "install Claude Code: irm https://claude.ai/install.ps1 | iex   (in PowerShell; then run: claude, and log in)"; return 0 ;;
+    powershell.exe|schtasks.exe|cygpath) echo "this comes with Windows and Git for Windows: run install-windows.ps1 again"; return 0 ;;
+  esac; fi
   if is_mac; then case $1 in
     hs) echo "install Hammerspoon: brew install --cask hammerspoon   (then open it once and allow Accessibility)"; return 0 ;;
     jarvis-chat) echo "build Jarvis Chat: jarvis-kit apps   (needs: brew install qt)"; return 0 ;;
@@ -154,6 +187,7 @@ fix_of() {
 }
 pkg_cmd() {   # how to install a package on this machine
   if is_mac; then echo "brew install"
+  elif is_windows; then echo "winget install -e --id"
   elif command -v omarchy-pkg-add >/dev/null 2>&1; then echo "omarchy pkg add"
   elif command -v pacman >/dev/null 2>&1; then echo "sudo pacman -S --needed"
   else echo "sudo apt install"; fi
@@ -166,14 +200,15 @@ pkg_cmd() {   # how to install a package on this machine
 have_dep() {
   case $1 in
     pyyaml) (cd / && "${JARVIS_PYTHON:-python3}" -c 'import yaml') ;;
+    python3) if is_windows; then (cd / && python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'); else command -v python3; fi ;;   # Windows: not the Store placeholder
     *) command -v "$1" ;;
   esac >/dev/null 2>&1
 }
 
 module_conf() {   # module_conf <module> <VAR>
-  ( DESC=""; DEPS=""; OPTDEPS=""; UNITS_ENABLE=""; UNITS_OPTIONAL=""; PLUGINS=""; BORROW=""; DEPS_MAC=""; OPTDEPS_MAC=""
+  ( DESC=""; DEPS=""; OPTDEPS=""; UNITS_ENABLE=""; UNITS_OPTIONAL=""; PLUGINS=""; BORROW=""; DEPS_MAC=""; OPTDEPS_MAC=""; DEPS_WIN=""; OPTDEPS_WIN=""
     # shellcheck disable=SC1090
     . "$KIT_SRC/modules/$1/module.conf"; eval "printf '%s' \"\${$2}\"" )
 }
 # module_deps <module> DEPS|OPTDEPS — the commands a module needs on this system (module.conf DEPS_MAC on a Mac)
-module_deps() { if is_mac; then module_conf "$1" "$2_MAC"; else module_conf "$1" "$2"; fi; }
+module_deps() { if is_mac; then module_conf "$1" "$2_MAC"; elif is_windows; then module_conf "$1" "$2_WIN"; else module_conf "$1" "$2"; fi; }

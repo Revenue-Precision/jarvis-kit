@@ -1,0 +1,7 @@
+#!/bin/bash
+# xdg-open for Windows: open a file or link with its default app. JARVIS_WIN_NO_OPEN=1 (the tests): only write it down.
+mkdir -p "$HOME/.local/state/jarvis/windows"
+printf '%s\t%s\n' "$(date '+%F %T')" "$1" >> "$HOME/.local/state/jarvis/windows/opened.log"
+[ -n "${JARVIS_WIN_NO_OPEN:-}" ] && exit 0
+t=$1; case $t in *://*) ;; *) t=$(cygpath -w "$t") ;; esac
+exec cmd.exe //c start "" "$t"

@@ -1,0 +1,3 @@
+#!/bin/bash
+# systemctl for Windows: see ../wintasks.py (the kit's unit files run by Task Scheduler instead of systemd)
+d=$(dirname "$0"); exec "$d/python3" "$(cygpath -w "$d/../wintasks.py")" systemctl "$@"

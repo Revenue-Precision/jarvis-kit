@@ -1,0 +1,8 @@
+# The kit is bash, Python and Lua run as they are: LF everywhere, even on a Windows clone (Git for Windows defaults to
+# core.autocrlf=true, which would give every script a CR at the end of each line and break it). PowerShell keeps CRLF.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.wav binary
+*.icns binary
+*.onnx binary

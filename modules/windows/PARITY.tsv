@@ -1,0 +1,72 @@
+# Where every kit script stands on Windows. tests/windows.sh fails if a script of core, agents, work or self is missing
+# here, or if a "skipped" or "later" one isn't in modules/windows/skip (or its module isn't held back on Windows).
+#   shared   the same file runs on both: it only needs commands Git Bash has or that Jarvis for Windows stands in for
+#            (~/.local/share/jarvis/windows/shims: systemctl, systemd-run, setsid, flock, notify-send, python3, ps ...)
+#   ported   a Windows version with the same name and command line: modules/windows/home/
+#   skipped  never on Windows (Omarchy/Hyprland only)
+#   later    not on Windows yet: a planned slice (docs/WINDOWS-CAPABILITIES.md says which)
+# Slice 1 (03/12/2026) installs the core module only; "tested" in a note means tests/windows.sh ran it on Windows and it passed.
+# module <tab> script <tab> class <tab> note
+core	brief-watch	shared	asks jarvis-locked (LogonUI.exe, tested) whether the screen is locked; runs at logon from Task Scheduler; test written (tests/windows.sh part 7), not run yet: this PC has no jq
+core	jarvis	shared	no Jarvis Chat on Windows yet: opens Claude Code in ~/Work in this terminal
+core	jarvis-afternoon	shared
+core	jarvis-ask	shared
+core	jarvis-brief	shared	the reader is mdview's browser page (one-line seam: JARVIS_OS=windows); test written (tests/windows.sh part 7), not run yet: this PC has no jq
+core	jarvis-claude	shared	the slot lock goes through the flock stand-in (tested); test written (tests/windows.sh part 7), not run yet: this PC has no jq
+core	jarvis-clip-hook	later	clipboard watcher: needs a Windows clipboard listener
+core	jarvis-crashfix	skipped	reads systemd's journal and core dumps
+core	jarvis-agents	shared	installed, not yet checked on Windows: schedules come from the systemctl stand-in (Task Scheduler)
+core	jarvis-ctl	shared	wake and gestures switches do nothing (not on Windows); pause/resume: test written (tests/windows.sh part 7), not run yet: this PC has no jq
+core	jarvis-dismiss	later	part of the voice path
+core	jarvis-do	shared	a background job, its record, report, notification and spoken line; the checkout lock through the flock stand-in; test written (tests/windows.sh part 7), not run yet: this PC has no jq
+core	jarvis-eod	shared	tested: its Task Scheduler task (weekdays 18:00), enable and disable
+core	jarvis-focus	later	hides windows on Hyprland; needs a Windows version
+core	jarvis-hud	skipped	the Omarchy HUD; a Windows tray icon and island are a later slice
+core	jarvis-insights	shared
+core	jarvis-jobs	shared	process checks through the ps and pgrep stand-ins (tested); list, log, stop: test written (tests/windows.sh part 7), not run yet: this PC has no jq
+core	jarvis-locked	ported	LogonUI.exe runs only while the session is locked
+core	jarvis-log	shared	tested (the task runner logs through it)
+core	jarvis-look	later	screenshot of the active window
+core	jarvis-notify	shared	a Windows toast (notify-send stand-in tested; the toast itself only shows on a real install); a decision also goes on the Needs-you list
+core	jarvis-nudge	later	follows window titles (Hyprland's socket on Omarchy)
+core	jarvis-privacy	later	part of the voice path
+core	jarvis-return	later	"where was I" after a break: needs Windows idle time
+core	jarvis-said	shared	opens in the reading page
+core	jarvis-spotify	later	MPRIS on Linux; Windows media keys later
+core	jarvis-stats	shared
+core	jarvis-tell	shared
+core	jarvis-theme	later	the live background is Hyprland's
+core	jarvis-trust	shared	tested: its Task Scheduler task (logon + every 30 min) and folder watch
+core	jarvis-whereami	shared	window history is empty until jarvis-nudge comes to Windows
+core	jarvis-yt	later	needs mpv and a browser launcher
+core	jtask	shared	test written (tests/windows.sh part 7), not run yet: this PC has no jq
+core	jtask-menu	skipped	a bar widget for Omarchy's menu
+core	mdview	ported	a plain HTML page in the default browser instead of a Chromium app window
+core	morning-brief	shared	brief file, spoken line, notification with a stand-in Claude: test written (tests/windows.sh part 7), not run yet: this PC has no jq
+core	say	ported	Windows' own voice (System.Speech) until Kokoro comes to Windows
+core	say-mute	ported
+core	say-stop	ported
+core	say-toggle	ported
+core	voice-command	later	the talk key and speech to text (carrier-voice style helper, or whisper.cpp)
+agents	jarvis-agent	later	the agents module isn't on Windows yet (slice 2)
+agents	jarvis-recent	later	the agents module isn't on Windows yet
+agents	jarvis-session	later	finds a session by window class on Hyprland
+work	jarvis-autopilot	later	the work module isn't on Windows yet
+work	jarvis-backlog	later	the work module isn't on Windows yet
+work	jarvis-deploy	later	the work module isn't on Windows yet
+work	jarvis-deploy-status	later	the work module isn't on Windows yet
+work	jarvis-discord	skipped	drives the Discord window key by key (skipped on the Mac too)
+work	jarvis-meetings	later	"am I in a call" needs a Windows check
+work	jarvis-metrics-review	later	the work module isn't on Windows yet
+work	jarvis-night	later	the work module isn't on Windows yet
+work	jarvis-parity-daily	later	the work module isn't on Windows yet
+work	jarvis-pr-review	later	the work module isn't on Windows yet
+work	jarvis-release	later	the work module isn't on Windows yet
+work	jarvis-reply	skipped	drives the Discord window key by key (skipped on the Mac too)
+work	jarvis-report-fixer	later	the work module isn't on Windows yet
+work	jarvis-seo-daily	later	the work module isn't on Windows yet
+work	jarvis-watch	later	the work module isn't on Windows yet
+self	jarvis-autonomy-report	later	the self module isn't on Windows yet
+self	jarvis-personal	later	the self module isn't on Windows yet
+self	jarvis-self-report	later	the self module isn't on Windows yet
+self	jarvis-self-timeline	skipped	Hyprland window timeline

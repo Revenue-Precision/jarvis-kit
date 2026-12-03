@@ -1,0 +1,31 @@
+#!/bin/bash
+# ps for Windows: Git Bash's ps has no -o. The forms the kit uses, read from /proc:
+#   ps -o args= -p PID    ps -o comm= -p PID    ps -o ppid= -p PID    ps -eo pid,args   (a field= has no header)
+# Anything else goes to Git Bash's own ps.
+fields=""; pids=""; all=0; rest=()
+while [ $# -gt 0 ]; do case $1 in
+  -o) fields="${fields:+$fields,}$2"; shift 2 ;; -o*) fields="${fields:+$fields,}${1#-o}"; shift ;;
+  -eo|-Ao) all=1; fields="${fields:+$fields,}$2"; shift 2 ;; -e|-A|-ax|ax|-ef) all=1; shift ;;
+  -p) pids="$pids ${2//,/ }"; shift 2 ;; -p*) pids="$pids ${1#-p}"; shift ;;
+  *) rest+=("$1"); shift ;; esac; done
+if [ -z "$fields" ]; then [ $all = 1 ] && rest=(-e "${rest[@]}"); exec /usr/bin/ps "${rest[@]}"; fi
+[ $all = 1 ] && pids=$(cd /proc && ls -d [0-9]* 2>/dev/null)
+heads=1; [[ $fields == *=* ]] && heads=0; fields=${fields//=/}
+IFS=, read -ra F <<<"$fields"
+if [ $heads = 1 ]; then for f in "${F[@]}"; do printf '%s ' "${f^^}"; done; echo; fi
+none=1
+for p in $pids; do
+  [ -r "/proc/$p/cmdline" ] || continue; none=0; line=""
+  for f in "${F[@]}"; do
+    case $f in
+      pid) v=$p ;;
+      ppid) v=$(cat "/proc/$p/ppid" 2>/dev/null) ;;
+      args|cmd|command) v=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null); v=${v% } ;;
+      comm|ucomm) v=$(tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null | head -1); v=${v##*/}; v=${v%.exe} ;;
+      *) v="" ;;
+    esac
+    line="${line:+$line }$v"
+  done
+  echo "$line"
+done
+exit $none

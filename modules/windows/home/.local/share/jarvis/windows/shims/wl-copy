@@ -1,0 +1,3 @@
+#!/bin/bash
+# wl-copy for Windows: stdin (or the arguments) onto the clipboard
+if [ $# -gt 0 ]; then printf '%s' "$*"; else cat; fi | clip.exe

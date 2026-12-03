@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# say "text"  |  echo text | say   — speak with Windows' own voice (System.Speech, built into Windows; Jarvis's own
+# Kokoro voice comes in a later Windows slice). The voice: ~/.config/say/windows-voice (a name from
+# "jarvis-kit voices" later; empty = the Windows default). Quiet during meetings, focus and when muted is up to the callers,
+# as on Omarchy. Everything said is also written to ~/.local/state/jarvis/windows/said.log.
+# JARVIS_WIN_SILENT=1 (the tests): only write it down.
+{ [ -e ~/.local/state/jarvis/in-meeting ] || [ -e ~/.local/state/jarvis/focus ]; } && [ -z "${JARVIS_FORCE:-}" ] && exit 0
+if [ $# -gt 0 ]; then text="$*"; elif [ ! -t 0 ]; then text=$(timeout 2 cat); else text=""; fi
+[ -z "$text" ] && exit 0
+S=~/.local/state/jarvis/windows; mkdir -p "$S"
+printf '%s\t%s\n' "$(date '+%F %T')" "$text" >> "$S/said.log"
+[ -n "${JARVIS_WIN_SILENT:-}" ] && exit 0
+voice=$(head -1 ~/.config/say/windows-voice 2>/dev/null)
+JARVIS_SAY_TEXT=$text JARVIS_SAY_VOICE=$voice powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command '
+  Add-Type -AssemblyName System.Speech
+  $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+  if ($env:JARVIS_SAY_VOICE) { try { $s.SelectVoice($env:JARVIS_SAY_VOICE) } catch {} }
+  $s.Speak($env:JARVIS_SAY_TEXT)' >/dev/null 2>&1 &
+p=$!
+cat "/proc/$p/winpid" > "$S/say.pid" 2>/dev/null
+wait "$p"; rm -f "$S/say.pid"

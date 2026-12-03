@@ -1,0 +1,7 @@
+#!/bin/bash
+# jrun SCRIPT [args...] — how every kit bash script starts on Windows. install.sh points each script's first line here
+# ("#!/bin/bash <home>/.local/share/jarvis/windows/jrun"), so the script itself is untouched from line 2 on: it gets the
+# kit PATH and Python (env.sh) whether Task Scheduler, a Claude Code hook, a terminal or another script started it.
+. "$HOME/.local/share/jarvis/windows/env.sh"
+s=$1; shift
+exec /usr/bin/bash "$s" "$@"

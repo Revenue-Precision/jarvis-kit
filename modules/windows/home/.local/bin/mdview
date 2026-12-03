@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# mdview FILE [TITLE] — show a Markdown report (a brief, a job's result) in a reading window. On Windows: turned into a
+# plain HTML page (cmark-gfm when it is installed, else Python's markdown package, else the text as it is) in
+# ~/.local/state/jarvis/windows/view/ and opened in your default browser.
+f=${1:-}; [ -f "$f" ] || { echo "mdview: no file ${f:-given}" >&2; exit 1; }
+title=${2:-$(basename "$f" .md)}
+V=~/.local/state/jarvis/windows/view; mkdir -p "$V"
+name=$(basename "$f" .md); out=$V/$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '-').html
+if command -v cmark-gfm >/dev/null 2>&1; then body=$(cmark-gfm -e table -e strikethrough -e autolink "$f")
+else
+  body=$(python3 -I - "$(cygpath -w "$f")" <<'PY' 2>/dev/null
+import html, sys
+t = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+try:
+    import markdown
+    print(markdown.markdown(t, extensions=["tables", "fenced_code"]))
+except ImportError:
+    print("<pre>" + html.escape(t) + "</pre>")
+PY
+)
+fi
+esc() { printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
+{ printf '<!doctype html><meta charset="utf-8"><title>%s</title>' "$(esc "$title")"
+  printf '<style>body{font:16px/1.55 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#1d1d1f;background:#fbfbfa}'
+  printf 'pre{white-space:pre-wrap;background:#f0f0ee;padding:.8rem;border-radius:6px}code{font-size:.92em}'
+  printf '@media(prefers-color-scheme:dark){body{color:#e8e8e6;background:#1b1b1d}pre{background:#26262a}a{color:#8ab4ff}}</style>\n'
+  printf '%s\n' "$body"; } > "$out"
+exec xdg-open "$out"

@@ -1,0 +1,129 @@
+# Jarvis for Windows
+
+Jarvis for Windows runs the same kit scripts as Omarchy and the Mac, in Git Bash, with small Windows stand-ins for the
+few Linux commands they use, and Task Scheduler in place of systemd. This is **slice 1**: the core module (Claude
+jobs, the morning brief, Needs You, the scheduled jobs, the voice through Windows' own speech). What each script does
+on Windows, and what comes in later slices, is in [WINDOWS-CAPABILITIES.md](WINDOWS-CAPABILITIES.md).
+
+## What you need
+
+- Windows 10 (1809) or newer, or Windows 11
+- Git for Windows (its Git Bash runs Jarvis), Python 3.9+, jq; the GitHub CLI is optional
+- Claude Code, signed in (`irm https://claude.ai/install.ps1 | iex`, then `claude` once)
+
+`install-windows.ps1` installs the first three with winget, for your user only, without admin rights.
+
+## Install
+
+In PowerShell, from the kit folder:
+
+```powershell
+.\install-windows.ps1 -Check
+```
+
+says what's missing and changes nothing.
+
+```powershell
+.\install-windows.ps1 -DryRun
+```
+
+says what it would install, then runs `install.sh --dry-run` (changes nothing).
+
+```powershell
+.\install-windows.ps1
+```
+
+installs what's missing, then runs `install.sh` in Git Bash. Anything after `--` goes to install.sh
+(`-- --yes --name Sam`). Later updates and changes run from Git Bash as on Linux: `./install.sh`, `jarvis-kit doctor`.
+
+To try it without touching your own setup:
+
+```powershell
+.\install-windows.ps1 -SandboxHome C:\temp\jarvis-try
+```
+
+installs Jarvis's files into that folder instead of your home. No scheduled task is made and your own `~/.claude` is
+not touched; the tasks Jarvis would have made are written to `<folder>\.local\state\jarvis\windows\tasks\` instead.
+Any HOME that isn't your Windows profile behaves this way, so the tests can never register a task.
+
+## What the installer changes
+
+| Where | What |
+|---|---|
+| `~/.local/bin/` | the kit's commands (`jarvis-do`, `jarvis-brief`, `jtask`, `say`, ...); their first line runs them through Git Bash (`jrun`) or Python (`jrun-py`) |
+| `~/.local/share/jarvis/windows/` | the stand-ins (`shims/`), `wintasks.py` (the Task Scheduler side), `notify.py` (toasts), `env.sh` |
+| `~/.local/share/jarvis/mac/claude-hooks.py` | shared with the Mac: adds and removes Jarvis's Claude Code hooks |
+| `~/.config/jarvis/` | `kit.env` (with `JARVIS_OS=windows`), `windows-python`, `windows-path`, your settings |
+| `~/.config/systemd/user/` | the kit's unit files: Jarvis reads its schedules from them |
+| `~/.claude/settings.json` | Jarvis's hooks (permission requests and finished sessions go to Needs You); everything else in it stays |
+| `~/.claude/CLAUDE.md` | one line linking the kit's rules |
+| Task Scheduler, folder `\Jarvis\` | one task per scheduled job, for your user only, without admin rights; nothing runs at boot before you log in |
+
+Every file is in the install manifest, with a backup of anything it replaced. `jarvis-kit uninstall` deletes the
+tasks, takes the hooks out of `settings.json`, removes the files and puts the backups back.
+
+## How it works
+
+- **Git Bash.** The kit's scripts are bash and run unchanged. `.gitattributes` keeps them with Unix line endings,
+  whatever Git's `autocrlf` says (with Windows line endings no script would run).
+- **Stand-ins** (`~/.local/share/jarvis/windows/shims/`, first on PATH): `systemctl`, `systemd-run`, `setsid`,
+  `flock`, `ps`, `pgrep`, `pkill`, `notify-send`, `python3`, `uuidgen`, `xdg-open`, `wl-copy`, `wl-paste`. Each does
+  the part the kit uses, with the same options and exit codes.
+- **Python.** `python3` in Git Bash is the Microsoft Store's placeholder, so the stand-in finds a real Python (saved
+  in `~/.config/jarvis/windows-python`). Two Windows differences are fixed for every Jarvis Python script
+  (`py/sitecustomize.py`): `os.kill(pid, 0)`, the usual "is it still running" check, would *end* the process on
+  Windows, so it only asks; and a script starting with `#!/bin/bash` can be run directly.
+- **Your home.** Windows Python finds your home from `USERPROFILE`, not `HOME`; Jarvis sets one from the other, so a
+  test HOME really is separate from your own.
+
+### Schedules: systemd units to Task Scheduler
+
+`systemctl --user enable jarvis-eod.timer` turns the unit into a task `\Jarvis\jarvis-eod`, which runs
+`pythonw wintasks.py run jarvis-eod` (no window). The runner reads the `.service`, runs it in Git Bash with its
+`Environment=`, restarts it per `Restart=`, and logs to `~/.local/state/jarvis/logs/jarvis-eod.log`.
+
+| systemd | Task Scheduler |
+|---|---|
+| `OnCalendar=Mon..Fri 18:00` | a weekly trigger, Monday to Friday, 18:00 |
+| `OnCalendar=*-*-* 09:00,14:00` | a daily trigger per time (at most 48) |
+| `OnCalendar=*:0/5` | a daily trigger repeating every 5 minutes |
+| `OnBootSec=`, `OnStartupSec=` | at logon, after that delay |
+| `OnUnitActiveSec=30min` | at logon, repeating every 30 minutes |
+| `Persistent=true` | run a missed start when the PC is back |
+| `RandomizedDelaySec=` | random delay |
+| `TimeoutStartSec=` | execution time limit |
+| a `.path` unit | its own task `<name>-watch`, at logon, that checks the paths every 3 seconds |
+| an enabled `.service` (no timer) | at logon |
+
+`systemctl --user list-timers`, `is-active`, `status`, `start`, `stop` and `restart` work as on Linux, from
+Task Scheduler and the runner's own records. `systemd-run --on-active=` (a job later) runs detached.
+
+## Tests
+
+In Git Bash, from the kit folder:
+
+```bash
+bash tests/windows.sh
+```
+
+installs into a throwaway HOME (no task registered, your own `~/.claude` checked unchanged at the end) and checks the
+install, `PARITY.tsv` against the skip list, every stand-in, all of the kit's timers and paths turned into tasks, the
+runner (start, stop, restart, later), Needs You and approvals, the jobs and the morning brief with a pretend Claude,
+and uninstall. `JQ_DIR=<folder>` points it at a jq that isn't on PATH; with no jq the job and brief checks are skipped.
+
+### What only a real install shows
+
+The tests never register a task, show a toast or speak. After a real install, check once:
+
+1. `schtasks /Query /TN \Jarvis\ /FO LIST` lists the tasks, and Task Scheduler accepted each one
+   (`~/.local/state/jarvis/windows/tasks/schtasks.log` has no errors).
+2. `systemctl --user start jarvis-trust.service` runs, and `systemctl --user status jarvis-trust.service` says so.
+3. `notify-send -a Jarvis "Hello" "from Jarvis"` shows a Windows notification.
+4. `say "Good evening, sir."` speaks.
+5. `jarvis-do "say hello in one line"` runs a real Claude job; `jarvis-jobs` lists it.
+6. A Claude Code session that asks permission shows in `jarvis-needs`.
+
+## Not on Windows yet
+
+The agents, work and self modules; the voice path (talk key, wake word, Kokoro); the HUD; Jarvis Chat; window
+control. [WINDOWS-CAPABILITIES.md](WINDOWS-CAPABILITIES.md) has the list and the plan.

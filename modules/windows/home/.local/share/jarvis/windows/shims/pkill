@@ -1,0 +1,8 @@
+#!/bin/bash
+# pkill for Windows: pgrep's matching (see pgrep), then kill. A signal goes first: -TERM, -9 or --signal NAME.
+sig=TERM; args=()
+while [ $# -gt 0 ]; do case $1 in
+  --signal) sig=$2; shift 2 ;; -[A-Z]*|-[0-9]*) sig=${1#-}; shift ;; *) args+=("$1"); shift ;; esac; done
+pids=$("$(dirname "$0")/pgrep" "${args[@]}") || exit 1
+# shellcheck disable=SC2086
+kill -s "$sig" $pids 2>/dev/null; exit 0

@@ -28,6 +28,8 @@ SELF=$(readlink -f "${BASH_SOURCE[0]}")
 KIT_SRC=$(cd "$(dirname "$SELF")/.." && pwd)
 # shellcheck source=../lib/mac-boot.sh
 . "$KIT_SRC/lib/mac-boot.sh"   # a Mac: Homebrew bash + GNU tools on PATH (does nothing on Linux)
+# shellcheck source=../lib/windows-boot.sh
+. "$KIT_SRC/lib/windows-boot.sh"   # Windows: the stand-ins for Linux commands and a real Python on PATH
 # shellcheck source=../lib/common.sh
 . "$KIT_SRC/lib/common.sh"
 MAC=0; is_mac && MAC=1

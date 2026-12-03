@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Stop Jarvis talking right now (doesn't mute future replies).
+p=$(cat ~/.local/state/jarvis/windows/say.pid 2>/dev/null)
+[ -n "$p" ] && taskkill.exe //PID "$p" //T //F >/dev/null 2>&1
+rm -f ~/.local/state/jarvis/windows/say.pid; true

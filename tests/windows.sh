@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# tests/windows.sh — Jarvis for Windows, run on Windows in Git Bash.
+#
+# Installs into a throwaway HOME, with a stand-in for Claude Code (no Claude call is made, nothing is billed). Nothing
+# touches your real home: no scheduled task is registered (JARVIS_WIN_TASKS=off, and a throwaway HOME never registers
+# any), no toast is shown, nothing is spoken or opened, and your own ~/.claude is checked to be byte-for-byte the same
+# afterwards. It proves: what gets installed and what is left out (and that PARITY.tsv and skip agree); the scripts
+# start through the Windows launchers; the stand-ins for the Linux commands (flock, ps, pgrep, python3, uuidgen,
+# notify-send); every unit file in the kit turned into a Task Scheduler task, with the right triggers; the task runner;
+# the Needs-you list, notification buttons and approvals; a background job, the morning brief and the pause switch
+# end to end (these need jq); and uninstall.
+# What it can't prove: what Task Scheduler itself accepts and runs at the set times (that needs a real install, with
+# your yes), toasts and the voice as you see and hear them. docs/WINDOWS.md lists those checks.
+#
+#   tests/windows.sh            run everything
+#   JARVIS_TEST_KEEP=1 ...      keep the throwaway folder (its path is printed)
+#   JQ_DIR=<folder with jq.exe> use that jq (the job tests are skipped when there is none)
+set -uo pipefail
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) echo "tests/windows.sh runs on Windows, in Git Bash"; exit 0 ;; esac
+KIT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+T=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-win-test.XXXXXX"); H=$T/home; FAKE=$T/fake; mkdir -p "$H" "$FAKE"
+trap '[ -n "${JARVIS_TEST_KEEP:-}" ] && echo "kept: $T" || rm -rf "${T:?}"' EXIT
+pass=0; fail=0; skip=0
+check() { if eval "$2" >/dev/null 2>&1; then pass=$((pass+1)); echo "  PASS $1"; else fail=$((fail+1)); echo "  FAIL $1"; fi; }
+skipped() { skip=$((skip+1)); echo "  SKIP $1"; }
+waitfor() { local _i; for _i in $(seq 60); do eval "$1" >/dev/null 2>&1 && return 0; sleep 0.25; done; return 1; }   # up to 15 s
+B=$H/.local/bin; WS=$H/.local/share/jarvis/windows; ST=$H/.local/state/jarvis
+
+# your real profile's Claude settings: must be exactly the same at the end
+REAL=$(cygpath -u "$(cygpath -F 40)")
+real_sums() { for f in "$REAL/.claude/settings.json" "$REAL/.claude/CLAUDE.md"; do [ -f "$f" ] && sha256sum "$f"; done; }
+REAL_BEFORE=$(real_sums)
+TASKS_BEFORE=$(schtasks.exe //Query //FO CSV //NH 2>/dev/null | grep -ci '\\Jarvis\\' || true)
+
+# ---------------------------------------------------------------- a stand-in for Claude Code
+cat > "$FAKE/claude" <<'EOF'
+#!/bin/bash
+# logs how it was called; answers by what the prompt looks like
+in=""; [ -t 0 ] || in=$(cat)
+{ echo "ARGS $*"; echo "STDIN ${in:0:200}"; } >> "${FAKE_STATE:?}/claude.log"
+all="$* $in"
+case $all in
+  *"auth status"*) echo '{"loggedIn": true}'; exit 0 ;;
+  *"delegated job"*) res=$'SPOKEN: The job is done, sir.\n---\n# Report\nAll good.' ;;
+  *"===MD==="*|*"morning brief"*|*"Morning brief"*) res=$'Good morning. Two things today.\n===MD===\n# Brief\n## Today\'s three\n- one\n===TASKS===\nReview the release notes today | x' ;;
+  *) res="ok" ;;
+esac
+if [[ " $* " == *" --output-format json "* || " $* " == *" --output-format=json "* ]]; then
+  jq -cn --arg r "$res" '{type:"result", subtype:"success", is_error:false, result:$r, total_cost_usd:0.001, duration_ms:5, usage:{input_tokens:1, output_tokens:1}, modelUsage:{"claude-haiku-5-5":{}}}'
+else printf '%s\n' "$res"; fi
+EOF
+chmod +x "$FAKE/claude"
+[ -n "${JQ_DIR:-}" ] && PATH="$(cygpath -u "$JQ_DIR"):$PATH"
+export PATH="$FAKE:$PATH" FAKE_STATE=$T JARVIS_WIN_TASKS=off JARVIS_WIN_NO_TOAST=1 JARVIS_WIN_SILENT=1 JARVIS_WIN_NO_OPEN=1
+HAVE_JQ=0; command -v jq >/dev/null 2>&1 && HAVE_JQ=1
+W() { env HOME="$H" "$@"; }
+
+echo "== 1. install into a throwaway HOME"
+W bash "$KIT/install.sh" --yes --no-setup-voice --name Sam > "$T/install.log" 2>&1
+check "install.sh finishes" "grep -q 'Done. Backups and the manifest' '$T/install.log'"
+check "...core and the windows module, nothing else" "grep -q 'Modules: core windows' '$T/install.log'"
+check "...a test HOME: files only, no scheduled tasks" "grep -q \"isn't your login home: files only\" '$T/install.log' && [ ! -e '$WS/../../../state/jarvis/windows/tasks/schtasks.log' ]"
+check "kit.env says Windows" "grep -qx 'JARVIS_OS=\"windows\"' '$H/.config/jarvis/kit.env'"
+check "the real Python is remembered (not the Store placeholder)" "[ -x \"\$(cat '$H/.config/jarvis/windows-python')\" ] && ! grep -q WindowsApps '$H/.config/jarvis/windows-python'"
+check "bash scripts start through jrun" "head -1 '$B/jarvis-do' | grep -qx '#!/bin/bash $WS/jrun'"
+check "python scripts start through jrun-py" "head -1 '$B/jarvis-needs' | grep -qx '#!/bin/bash $WS/jrun-py'"
+check "the Windows versions replace the Linux ones (say, mdview, jarvis-locked)" "grep -q System.Speech '$B/say' && grep -q LogonUI '$B/jarvis-locked' && grep -q 'default browser' '$B/mdview'"
+check "Needs you, approvals and the Claude Code hooks come from the Mac module" "[ -x '$B/jarvis-needs' ] && [ -x '$B/jarvis-approve' ] && [ -x '$B/jarvis-session-hook' ] && [ -f '$H/.local/share/jarvis/mac/claude-hooks.py' ]"
+check "nothing Omarchy-only is installed (HUD, crash fixer, voice-command, Hyprland keys)" "[ ! -e '$B/jarvis-hud' ] && [ ! -e '$B/jarvis-crashfix' ] && [ ! -e '$B/voice-command' ] && [ ! -d '$H/.config/omarchy' ] && [ ! -d '$H/.config/hypr' ]"
+check "the units Windows runs are installed; the skipped ones aren't" "[ -f '$H/.config/systemd/user/jarvis-eod.timer' ] && [ -f '$H/.config/systemd/user/brief-watch.service' ] && [ ! -e '$H/.config/systemd/user/jarvis-nudge.service' ] && [ ! -e '$H/.config/systemd/user/jarvis-kit-update.timer' ]"
+check "the enable list names only units Windows runs" "grep -q 'enable --now brief-watch.service jarvis-trust.path jarvis-trust.timer jarvis-eod.timer jarvis-afternoon.timer\$' '$T/install.log'"
+check "the hooks went into this HOME's Claude settings" "grep -q jarvis-session-hook '$H/.claude/settings.json' && grep -q jarvis-permission-hook '$H/.claude/settings.json'"
+check "the kit rules are linked in this HOME's CLAUDE.md" "grep -q '@~/.config/jarvis/kit-rules.md' '$H/.claude/CLAUDE.md'"
+W bash "$KIT/install.sh" --yes --no-setup-voice --name Sam --modules core,work > "$T/install-work.log" 2>&1
+check "a module that isn't on Windows yet is refused, with the reason" "grep -q \"the work module isn't on Windows yet\" '$T/install-work.log'"
+
+echo "== 2. PARITY.tsv and skip agree"
+P=$KIT/modules/windows/PARITY.tsv
+missing=""; for m in core agents work self; do for f in "$KIT"/modules/$m/home/.local/bin/*; do
+  n=$(basename "$f"); awk -F'\t' -v m="$m" -v n="$n" '$1==m && $2==n {f=1} END {exit !f}' "$P" || missing="$missing $m/$n"; done; done
+check "every script of core, agents, work and self has a line${missing:+ (missing:$missing)}" "[ -z '$missing' ]"
+bad=""; while IFS=$'\t' read -r m n c _; do
+  case $m in ''|\#*) continue ;; esac
+  [ "$m" = core ] || continue
+  case $c in
+    skipped|later) [ -e "$B/$n" ] && bad="$bad $n(installed)" ;;
+    ported) [ -f "$KIT/modules/windows/home/.local/bin/$n" ] || bad="$bad $n(no port)"; [ -e "$B/$n" ] || bad="$bad $n(not installed)" ;;
+    shared) [ -e "$B/$n" ] || bad="$bad $n(not installed)" ;;
+    *) bad="$bad $n(class $c)" ;;
+  esac
+done < "$P"
+check "core: skipped/later are not installed, ported and shared are${bad:+ (wrong:$bad)}" "[ -z '$bad' ]"
+
+echo "== 3. the stand-ins"
+E() { env HOME="$H" bash -c ". '$WS/env.sh'; $1"; }
+check "python3 is the real Python, with HOME as its home" "[ \"\$(E 'python3 -c \"import pathlib; print(pathlib.Path.home())\"')\" = \"\$(cygpath -w '$H')\" ]"
+E 'sleep 30 & echo $! > '"'$T/sleep.pid'"'; cat /proc/$!/winpid > '"'$T/sleep.winpid'"'; disown' ; sp=$(cat "$T/sleep.pid")
+E "python3 -c 'import os; os.kill(int(open(r\"$(cygpath -w "$T/sleep.winpid")\").read()), 0)'"
+check "os.kill(pid, 0) only asks (on Windows Python it would kill the process)" "kill -0 $sp"
+E "python3 -c 'import os,sys; os.kill(4000000, 0)'" 2>/dev/null; check "...and says when it is gone" "[ \$? -ne 0 ]"
+check "ps -o args= -p reads the command line" "E 'ps -o args= -p $sp' | grep -qx 'sleep 30'"
+check "pgrep -f and pgrep -x find it" "E 'pgrep -f \"^sleep 30\$\"' | grep -qx $sp && E 'pgrep -x sleep' | grep -qx $sp"
+kill "$sp" 2>/dev/null
+L=$T/x.lock
+E "flock '$L' sleep 2" & sleep 0.6
+check "flock FILE CMD holds the lock while CMD runs (-n then fails)" "! E \"flock -n '$L' true\""
+wait; check "...and lets go after" "E \"flock -n '$L' true\""
+E "exec 8>'$L'; flock -n 8; sleep 2" & sleep 0.8
+check "flock FD: a second shell can't take it" "! E \"exec 8>'$L'; flock -n 8\""
+wait; check "...and takes it once the owner has gone" "E \"exec 8>'$L'; flock -w 3 8\""
+check "uuidgen gives a UUID" "E uuidgen | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-'"
+E "notify-send -a Jarvis 'Hello ✅' 'a body'"
+check "notify-send writes the notification down (UTF-8 kept)" "grep -q 'Hello ✅' '$ST/windows/notified.log'"
+E "'$B/say' 'Good morning, sir.'"
+check "say: what was said is written down (nothing spoken in the tests)" "grep -q 'Good morning, sir.' '$ST/windows/said.log'"
+check "jarvis-locked answers (LogonUI.exe check runs)" "E \"'$B/jarvis-locked'; [ \\\$? -le 1 ]\""
+printf '# Title\n\nSome *text*\n' > "$T/r.md"; E "'$B/mdview' '$T/r.md' 'A report'"
+check "mdview makes a reading page and opens it" "grep -q '<title>A report</title>' '$ST/windows/view/r.html' && grep -q 'r.html' '$ST/windows/opened.log'"
+
+echo "== 4. unit files → Task Scheduler tasks"
+WT() { E "python3 \"\$(cygpath -w '$WS/wintasks.py')\" $*"; }
+check "a test HOME is never live (no task can be registered from it)" "! WT live"
+mkdir -p "$H/.config/systemd/user"; cp -n "$KIT"/modules/*/home/.config/systemd/user/*.{timer,service,path} "$H/.config/systemd/user/" 2>/dev/null
+bad=""; n=0
+for f in "$KIT"/modules/*/home/.config/systemd/user/*.timer "$KIT"/modules/*/home/.config/systemd/user/*.path; do
+  u=$(basename "$f"); n=$((n+1))
+  WT xml "$u" > "$T/$u.xml" 2>"$T/$u.err" || { bad="$bad $u"; continue; }
+  E "python3 -c 'import sys, xml.dom.minidom as m; m.parseString(open(sys.argv[1], encoding=\"utf-8\").read().replace(\"encoding=\\\"UTF-16\\\"\", \"\"))' \"\$(cygpath -w '$T/$u.xml')\"" || bad="$bad $u(xml)"
+done
+check "all $n timers and watched folders in the kit become a well-formed task${bad:+ (failed:$bad)}" "[ -z '$bad' ]"
+check "jarvis-eod.timer: weekdays at 18:00, at most 4 hours" "grep -q '<StartBoundary>2026-01-01T18:00:00</StartBoundary>' '$T/jarvis-eod.timer.xml' && grep -q '<Monday /><Tuesday /><Wednesday /><Thursday /><Friday /></DaysOfWeek>' '$T/jarvis-eod.timer.xml' && grep -q '<ExecutionTimeLimit>PT4H</ExecutionTimeLimit>' '$T/jarvis-eod.timer.xml'"
+check "jarvis-afternoon.timer: every day at 15:00" "grep -q 'T15:00:00</StartBoundary><Enabled>true</Enabled><ScheduleByDay>' '$T/jarvis-afternoon.timer.xml'"
+check "jarvis-trust.timer: at logon after 30 s, then every 30 min" "grep -q '<LogonTrigger><Repetition><Interval>PT30M</Interval>' '$T/jarvis-trust.timer.xml' && grep -q '<Delay>PT30S</Delay>' '$T/jarvis-trust.timer.xml'"
+check "jarvis-trust.path: its own task that watches the folders" "grep -q '<URI>\\\\Jarvis\\\\jarvis-trust-watch</URI>' '$T/jarvis-trust.path.xml' && grep -q 'wintasks.py&quot;\\? watch jarvis-trust\\|wintasks.py\" watch jarvis-trust' '$T/jarvis-trust.path.xml'"
+check "every 5 minutes (*:0/5) is one trigger repeating every 5 min" "[ \"\$(grep -o '<CalendarTrigger>' '$T/jarvis-personal.timer.xml' | wc -l)\" = 1 ] && grep -q '<Interval>PT5M</Interval>' '$T/jarvis-personal.timer.xml'"
+check "a range of hours (Mon..Fri 07..19:05) is one trigger per hour" "[ \"\$(grep -o '<CalendarTrigger>' '$T/jarvis-meetings-refresh.timer.xml' | wc -l)\" = 13 ]"
+check "Persistent=true runs a missed start when the PC is back (StartWhenAvailable)" "grep -q '<StartWhenAvailable>true' '$T/jarvis-night.timer.xml'"
+check "a task runs pythonw (no window) for this user only, without admin" "grep -q 'pythonw.exe</Command>' '$T/jarvis-eod.timer.xml' && grep -q '<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>' '$T/jarvis-eod.timer.xml'"
+E "systemctl --user enable jarvis-eod.timer"
+check "systemctl enable: on the list, the task written, Task Scheduler only written down" "E 'systemctl --user is-enabled --quiet jarvis-eod.timer' && [ -f '$ST/windows/tasks/jarvis-eod.xml' ] && grep -q 'schtasks /Create /F /TN \\\\Jarvis\\\\jarvis-eod /XML' '$ST/windows/tasks/schtasks.log'"
+E "systemctl --user disable jarvis-eod.timer"
+check "systemctl disable: off the list, the task deleted (written down)" "! E 'systemctl --user is-enabled --quiet jarvis-eod.timer' && [ ! -f '$ST/windows/tasks/jarvis-eod.xml' ] && grep -q 'schtasks /Delete /F /TN \\\\Jarvis\\\\jarvis-eod' '$ST/windows/tasks/schtasks.log'"
+
+echo "== 5. the task runner"
+U=$H/.config/systemd/user
+printf '[Unit]\nDescription=t\n[Service]\nType=oneshot\nExecStart=%%h/.local/bin/jarvis-log wintest "ran by the runner"\n' > "$U/jarvis-wintest.service"
+E "systemctl --user start jarvis-wintest.service"
+check "systemctl start runs the service in the background, through Git Bash, and logs it" "waitfor \"grep -q 'exit 0' '$ST/logs/jarvis-wintest.log'\" && grep -q 'ran by the runner' '$ST/events.tsv'"
+printf '[Unit]\nDescription=t\n[Service]\nExecStart=/usr/bin/sleep 60\n[Install]\nWantedBy=default.target\n' > "$U/jarvis-winsleep.service"
+E "systemctl --user start jarvis-winsleep.service"
+check "a long-running service is active while it runs" "waitfor \"E 'systemctl --user is-active --quiet jarvis-winsleep.service'\""
+E "systemctl --user stop jarvis-winsleep.service"
+check "...and stop ends it (and what it started)" "waitfor \"! E 'systemctl --user is-active --quiet jarvis-winsleep.service'\" && ! E 'pgrep -f \"^/usr/bin/sleep 60\"'"
+printf '[Unit]\nDescription=t\n[Service]\nType=oneshot\nExecStart=/usr/bin/bash -c "echo once >> %%h/restarts; exit 3"\nRestart=on-failure\nRestartSec=1\n' > "$U/jarvis-winfail.service"
+E "systemctl --user start jarvis-winfail.service"
+check "Restart=on-failure starts it again" "waitfor \"[ \\\$(wc -l < '$H/restarts' 2>/dev/null || echo 0) -ge 2 ]\""
+E "systemctl --user stop jarvis-winfail.service"
+E "systemd-run --user --unit=jarvis-oneoff --on-active=1s '$B/jarvis-log' oneoff 'later, detached'"
+check "systemd-run --on-active runs it later, detached" "waitfor \"grep -q 'later, detached' '$ST/events.tsv'\""
+
+echo "== 6. Needs you"
+E "'$B/jarvis-needs' add --kind decision --title 'Pick the release date' --detail 'Friday or Monday' --source test" >/dev/null
+check "an item goes on the list" "E \"'$B/jarvis-needs' list\" | grep -q 'Pick the release date'"
+( E "notify-send -a Jarvis -t 20000 -A yes=Yes -A no=No 'Ship it?' 'the build is green'" > "$T/ans.txt" ) &
+waitfor "E \"'$B/jarvis-needs' list --json\" | grep -q 'Ship it'"
+nid=$(E "'$B/jarvis-needs' list --json" | E "python3 -c 'import json,sys; d=json.load(sys.stdin); d=d if isinstance(d,list) else d.get(\"items\",[]); print(next(i[\"id\"] for i in d if i.get(\"kind\")==\"notify\"))'")
+E "'$B/jarvis-needs' act '$nid' yes" >/dev/null; wait
+check "a notification with buttons waits on the list; the answer comes back to notify-send" "[ \"\$(cat '$T/ans.txt')\" = yes ]"
+( E "JARVIS_APPROVE_SLICE=20 '$B/jarvis-approve' 'Send the quote to Acme?'"; echo "rc=$?" ) > "$T/appr.txt" 2>&1 &
+waitfor "E \"'$B/jarvis-needs' list --json\" | grep -q 'Send the quote'"
+aid=$(E "'$B/jarvis-needs' list --json" | E "python3 -c 'import json,sys; d=json.load(sys.stdin); d=d if isinstance(d,list) else d.get(\"items\",[]); print(next(i[\"id\"] for i in d if i.get(\"kind\")==\"approval\"))'")
+E "'$B/jarvis-needs' act '$aid' approve" >/dev/null; wait
+check "jarvis-approve: Approve in Needs you is exit 0" "grep -q approved '$T/appr.txt' && grep -q 'rc=0' '$T/appr.txt'"
+
+echo "== 7. jobs, the morning brief and the pause switch (stand-in Claude)"
+if [ "$HAVE_JQ" = 0 ]; then
+  skipped "no jq on this PC (install-windows.ps1 installs it; or JQ_DIR=<folder with jq.exe>)"
+else
+  check "the stand-in Claude is the one found (never the real one)" "[ \"\$(E 'command -v claude')\" = '$FAKE/claude' ]"
+  id=$(E "'$B/jarvis-do' --quiet --wait 'research the cheapest 1TB NVMe'" | head -1)
+  check "jarvis-do: a job runs in the background and finishes" "[ -n '$id' ] && grep -q '\"status\": *\"done\"' '$H/.local/share/jarvis/jobs/$id/job.json'"
+  check "...its report and spoken line are kept" "grep -q 'All good.' '$H/.local/share/jarvis/jobs/$id/result.md' && grep -q 'The job is done, sir.' '$H/.local/share/jarvis/jobs/$id/job.json'"
+  check "...Claude was asked as a delegated job, with the Windows rule" "grep -q 'This is Windows, in Git Bash' '$H/.local/share/jarvis/jobs/$id/prompt.txt'"
+  check "jarvis-jobs lists it" "E \"'$B/jarvis-jobs' list\" | grep -q 'research the cheapest'"
+  id2=$(E "'$B/jarvis-do' --wait 'tell me when done'" | head -1)
+  check "a job that isn't quiet notifies and speaks its line" "grep -q 'The job is done, sir.' '$ST/windows/said.log' && grep -q 'tell me when done' '$ST/windows/notified.log'"
+  E "JARVIS_WIN_LOCKED=0 '$B/morning-brief'" > "$T/brief.log" 2>&1
+  check "morning-brief writes today's brief and speaks it" "ls '$H/Work/briefs/'\$(date +%F).md && grep -q 'Good morning. Two things today.' '$ST/windows/said.log'"
+  E "'$B/jarvis-ctl' pause" >/dev/null 2>&1
+  id3=$(E "'$B/jarvis-do' --quiet --wait 'should not run'" | head -1)
+  check "paused (jarvis-ctl pause): a job is skipped, Claude isn't called" "grep -q '\"status\": *\"skipped\"' '$H/.local/share/jarvis/jobs/$id3/job.json' && ! grep -q 'should not run' '$T/claude.log'"
+  E "'$B/jarvis-ctl' resume" >/dev/null 2>&1
+fi
+
+echo "== 8. uninstall"
+W "$H/.local/share/jarvis-kit/kit/bin/jarvis-kit" uninstall --yes > "$T/uninstall.log" 2>&1
+check "uninstall takes the kit's files out" "[ ! -e '$B/jarvis-do' ] && [ ! -e '$WS/wintasks.py' ]"
+check "...and Jarvis's hooks out of this HOME's Claude settings" "! grep -q jarvis-session-hook '$H/.claude/settings.json' 2>/dev/null"
+
+echo "== your own setup"
+check "your real ~/.claude/settings.json and CLAUDE.md are exactly as before" "[ \"\$(real_sums)\" = '$REAL_BEFORE' ]"
+check "no task was added to Task Scheduler's Jarvis folder" "[ \"\$(schtasks.exe //Query //FO CSV //NH 2>/dev/null | grep -ci '\\\\Jarvis\\\\' || true)\" = '$TASKS_BEFORE' ]"
+
+echo; echo "windows: $pass passed, $fail failed, $skip skipped"
+[ "$fail" = 0 ]
