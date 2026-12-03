@@ -197,8 +197,13 @@ void Kit::refresh() {
         m_statusLoading = false;
         const QJsonDocument doc = QJsonDocument::fromJson(out);
         if (doc.isObject()) {
-            m_status = doc.object().toVariantMap();
-            emit statusChanged();
+            // Asked every few seconds, and nearly always the same: only a change is news
+            // (everything showing a switch or a count would be worked out again for nothing).
+            const QVariantMap status = doc.object().toVariantMap();
+            if (status != m_status) {
+                m_status = status;
+                emit statusChanged();
+            }
         }
     });
 }
@@ -928,18 +933,26 @@ void Kit::loadAgentsView() {
         runFull("jarvis-agents", {"list", "--json"}, 30000,
                 [this, themeAsked](const QByteArray &out, const QByteArray &err, bool) {
             m_agentsViewLoading = false;
+            // The page asks again every half minute: the same answer isn't news, and
+            // telling it so would have the whole map drawn again each time.
+            bool changed = !m_agentsViewLoaded;
+            const QString themeBefore = m_agentsTheme;
             const QVariantMap parsed = parseAgentsView(out);
             if (parsed.value("ok").toBool()) {
+                changed = changed || parsed != m_agentsView || !m_agentsViewError.isEmpty();
                 m_agentsView = parsed;
                 m_agentsViewError.clear();
                 // A list read before the person last switched the look still says the old one.
                 if (themeAsked == m_themeAsked && m_themeWrites == 0)
                     setShownAgentsTheme(parsed.value("theme").toString());
             } else {
-                m_agentsViewError = agentsReason({}, err, tr("Couldn't list the agents."));
+                const QString reason = agentsReason({}, err, tr("Couldn't list the agents."));
+                changed = changed || reason != m_agentsViewError;
+                m_agentsViewError = reason;
             }
             m_agentsViewLoaded = true;
-            emit agentsViewChanged();
+            if (changed || m_agentsTheme != themeBefore)
+                emit agentsViewChanged();
             if (std::exchange(m_agentsViewReloadAgain, false))
                 loadAgentsView();
         });
@@ -952,9 +965,13 @@ void Kit::loadAgentsView() {
             m_suggestionsLoading = false;
             const QVariantMap parsed = parseAgentSuggestions(out);
             if (parsed.value("ok").toBool()) {
-                m_agentSuggestions = parsed.value("items").toList();
-                m_agentSettings = parsed.value("settings").toMap();
-                emit agentsViewChanged();
+                const QVariantList items = parsed.value("items").toList();
+                const QVariantMap settings = parsed.value("settings").toMap();
+                if (items != m_agentSuggestions || settings != m_agentSettings) {
+                    m_agentSuggestions = items;
+                    m_agentSettings = settings;
+                    emit agentsViewChanged();
+                }
             }
             if (std::exchange(m_suggestionsReloadAgain, false))
                 loadAgentsView();

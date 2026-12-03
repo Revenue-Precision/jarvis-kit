@@ -19,21 +19,26 @@ Rectangle {
     signal newChatRequested()
     signal settingsRequested()
 
-    readonly property bool filtering: filter.visible
+    // The search field is in the list's header (the list makes the header; null until it has).
+    readonly property var filterField: flick.headerItem ? flick.headerItem.filter : null
+    readonly property bool filtering: filterField !== null && filterField.visible
     function showFilter() {
-        filter.visible = true
-        filter.forceActiveFocus()
-        filter.selectAll()
+        if (!filterField) return
+        filterField.visible = true
+        filterField.forceActiveFocus()
+        filterField.selectAll()
     }
     // Renderer only (Main.renderConfirmDelete, for the harness's pictures and the tests): the delete sheet for the first chat.
     function askDeleteFirst() {
-        const first = backend.conversations[0]
+        const first = root.chats[0]
         if (first) confirmDelete.ask(first.id, first.title)
     }
     function closeOverlays() { confirmDelete.close(); chatMenu.close() }
     function hideFilter() {
-        filter.clear()
-        filter.visible = false
+        if (filterField) {
+            filterField.clear()
+            filterField.visible = false
+        }
         backend.searchQuery = ""
     }
 
@@ -63,26 +68,70 @@ Rectangle {
         return 3
     }
     readonly property var groupNames: ["", qsTr("Yesterday"), qsTr("Previous 7 Days"), qsTr("Older")]
+    // The chats, read once each time the list changes (reading it asks the store again).
+    readonly property var chats: backend.conversations
+    // What the list shows, top to bottom. Each row has every key (`shown` is a ListModel).
     readonly property var rows: {
-        const list = backend.conversations
+        const list = root.chats
         const out = []
         let last = -1
+        function row(kind, key, title, chat) {
+            return { kind: kind, key: key, chatId: chat ? chat.id : "", title: title,
+                     running: !!(chat && chat.running), unread: !!(chat && chat.unread) }
+        }
         // the unsent draft, once there are chats to put it above (with none, only
         // "Your chats show up here." shows)
         if (root.current === "chat" && backend.currentId.length === 0 && !root.filtering && list.length > 0)
-            out.push({ kind: "draft" })
+            out.push(row("draft", "draft", ""))
         for (let i = 0; i < list.length; ++i) {
             const g = root.filtering ? 0 : dayGroup(list[i].updated || 0)
-            if (g !== last && g > 0) out.push({ kind: "group", label: root.groupNames[g] })
+            if (g !== last && g > 0) out.push(row("group", "group:" + g, root.groupNames[g]))
             last = g
-            out.push({ kind: "chat", id: list[i].id, title: list[i].title,
-                       running: !!list[i].running, unread: !!list[i].unread })
+            out.push(row("chat", "chat:" + list[i].id, list[i].title || "", list[i]))
         }
         return out
+    }
+    // The rows on screen follow `rows` one change at a time: a row comes, goes, moves or
+    // takes a new title. The others stay as they are, so opening a chat, starting a new one
+    // or a reply arriving never rebuilds the list under the pointer (a row being clicked is
+    // still there when the button comes up), however many chats there are.
+    ListModel { id: shown }
+    // What `shown` holds, row for row, as plain objects (cheaper to look through than the model).
+    property var shownRows: []
+    onRowsChanged: followRows()
+    function followRows() {
+        const want = root.rows, have = root.shownRows
+        for (let i = 0; i < want.length; ++i) {
+            const w = want[i]
+            if (i < have.length && have[i].key === w.key) {
+                const h = have[i]
+                if (h.title !== w.title) shown.setProperty(i, "title", w.title)
+                if (h.running !== w.running) shown.setProperty(i, "running", w.running)
+                if (h.unread !== w.unread) shown.setProperty(i, "unread", w.unread)
+                have[i] = w
+                continue
+            }
+            let at = -1
+            for (let j = i + 1; j < have.length && at < 0; ++j)
+                if (have[j].key === w.key) at = j
+            if (at < 0) {
+                shown.insert(i, w)
+                have.splice(i, 0, w)
+            } else {
+                shown.move(at, i, 1)
+                have.splice(i, 0, have.splice(at, 1)[0])
+                --i   // now in place: compare its title and marks
+            }
+        }
+        if (have.length > want.length) {
+            shown.remove(want.length, have.length - want.length)
+            have.length = want.length
+        }
     }
 
     // The counts come in without visiting the views first.
     Component.onCompleted: {
+        followRows()
         if (kit.available) kit.refresh()
         if (kit.hasWork) kit.loadWork()
         if (kit.hasNight) kit.loadNight()
@@ -102,7 +151,11 @@ Rectangle {
         color: theme.separator
     }
 
-    Flickable {
+    // The chats are a list view: only the rows in view, and a few either side, exist, so the
+    // window is as light with a thousand chats as with ten (every row used to be made at
+    // start-up, and anything that walks the window's items walked them all). New Chat, the
+    // views and the "Chats" label are the list's header and scroll with it, as before.
+    ListView {
         id: flick
         anchors.top: parent.top
         anchors.topMargin: root.topInset
@@ -110,126 +163,146 @@ Rectangle {
         anchors.right: parent.right
         anchors.rightMargin: 1
         anchors.bottom: footer.top
-        contentHeight: column.implicitHeight + 8
+        bottomMargin: 8
         boundsBehavior: Flickable.StopAtBounds
         clip: true
+        currentIndex: -1
+        highlightFollowsCurrentItem: false
+        keyNavigationEnabled: false
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 7 }
+        model: shown
 
-        Column {
-            id: column
-            x: 10
-            width: flick.width - 20
-
-            MacSidebarRow {
-                width: parent.width
-                icon: "compose"
-                text: qsTr("New Chat")
-                shortcut: "⌘N"
-                windowActive: root.windowActive
-                onClicked: root.newChatRequested()
-            }
-            Repeater {
-                model: root.views.filter(v => v.show)
-                MacSidebarRow {
-                    required property var modelData
-                    width: column.width
-                    icon: modelData.icon
-                    text: modelData.label
-                    selected: root.current === modelData.id
-                    count: modelData.count || 0
-                    badge: modelData.badge || 0
-                    windowActive: root.windowActive
-                    onClicked: root.viewChosen(modelData.id)
-                }
-            }
-
-            // "Chats"
-            Item {
-                width: parent.width
-                height: 40
-                Text {
-                    x: 10
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 7
-                    text: qsTr("Chats")
-                    color: theme.text2
-                    font: Mac.font.sectionLabel
-                }
-            }
-            MacSearchField {
-                id: filter
-                visible: false
-                width: parent.width
-                placeholderText: qsTr("Find a Chat")
-                onTextChanged: backend.searchQuery = text
-                onEscapePressed: root.hideFilter()
-                onAccepted: {
-                    const first = root.rows.find(r => r.kind === "chat")
-                    if (first) root.chatChosen(first.id)
-                }
-            }
-            Item { width: 1; height: filter.visible ? 6 : 0 }
-
-            Repeater {
-                model: root.rows
-                Loader {
-                    id: rowLoader
-                    required property var modelData
-                    width: column.width
-                    sourceComponent: modelData.kind === "group" ? groupLabel
-                                   : modelData.kind === "draft" ? draftRow : chatRow
-                    Component {
-                        id: groupLabel
-                        Item {
-                            height: 28
-                            Text {
-                                x: 10
-                                anchors.bottom: parent.bottom
-                                anchors.bottomMargin: 3
-                                text: rowLoader.modelData.label
-                                color: theme.text2
-                                font.pixelSize: 11
-                                font.weight: Font.Medium
-                            }
-                        }
-                    }
-                    Component {
-                        id: draftRow
-                        MacSidebarRow {
-                            text: qsTr("New Chat")
-                            selected: true
-                            windowActive: root.windowActive
-                        }
-                    }
-                    Component {
-                        id: chatRow
-                        MacSidebarRow {
-                            text: rowLoader.modelData.title || qsTr("Untitled chat")
-                            toolTip: text
-                            selected: root.current === "chat" && rowLoader.modelData.id === backend.currentId
-                            // still answering, or answered while another chat was open
-                            running: rowLoader.modelData.running
-                            unread: rowLoader.modelData.unread && !selected
-                            windowActive: root.windowActive
-                            onClicked: root.chatChosen(rowLoader.modelData.id)
-                            onContextMenu: (x, y) => {
-                                chatMenu.chatId = rowLoader.modelData.id
-                                chatMenu.chatTitle = rowLoader.modelData.title
-                                chatMenu.chatRunning = rowLoader.modelData.running === true
-                                chatMenu.popupAt(this, x, y)
-                            }
-                        }
-                    }
-                }
-            }
-
-            Text {
+        header: Item {
+            width: flick.width
+            height: column.implicitHeight
+            property alias filter: filter
+            Column {
+                id: column
                 x: 10
                 width: parent.width - 20
-                visible: backend.conversations.length === 0
+
+                MacSidebarRow {
+                    width: parent.width
+                    icon: "compose"
+                    text: qsTr("New Chat")
+                    shortcut: "⌘N"
+                    windowActive: root.windowActive
+                    onClicked: root.newChatRequested()
+                }
+                Repeater {
+                    model: root.views.filter(v => v.show)
+                    MacSidebarRow {
+                        required property var modelData
+                        width: column.width
+                        icon: modelData.icon
+                        text: modelData.label
+                        selected: root.current === modelData.id
+                        count: modelData.count || 0
+                        badge: modelData.badge || 0
+                        windowActive: root.windowActive
+                        onClicked: root.viewChosen(modelData.id)
+                    }
+                }
+
+                // "Chats"
+                Item {
+                    width: parent.width
+                    height: 40
+                    Text {
+                        x: 10
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 7
+                        text: qsTr("Chats")
+                        color: theme.text2
+                        font: Mac.font.sectionLabel
+                    }
+                }
+                MacSearchField {
+                    id: filter
+                    visible: false
+                    width: parent.width
+                    placeholderText: qsTr("Find a Chat")
+                    onTextChanged: backend.searchQuery = text
+                    onEscapePressed: root.hideFilter()
+                    onAccepted: {
+                        const first = root.rows.find(r => r.kind === "chat")
+                        if (first) root.chatChosen(first.chatId)
+                    }
+                }
+                Item { width: 1; height: filter.visible ? 6 : 0 }
+            }
+        }
+
+        delegate: Item {
+            id: rowLoader
+            required property string kind
+            required property string chatId
+            required property string title
+            required property bool running
+            required property bool unread
+            width: flick.width
+            height: rowBody.height
+            Loader {
+                id: rowBody
+                x: 10
+                width: parent.width - 20
+                sourceComponent: rowLoader.kind === "group" ? groupLabel : rowLoader.kind === "draft" ? draftRow : chatRow
+            }
+            Component {
+                id: groupLabel
+                Item {
+                    height: 28
+                    Text {
+                        x: 10
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 3
+                        text: rowLoader.title
+                        color: theme.text2
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
+                }
+            }
+            Component {
+                id: draftRow
+                MacSidebarRow {
+                    text: qsTr("New Chat")
+                    selected: true
+                    windowActive: root.windowActive
+                }
+            }
+            Component {
+                id: chatRow
+                MacSidebarRow {
+                    text: rowLoader.title || qsTr("Untitled chat")
+                    toolTip: text
+                    selected: root.current === "chat" && rowLoader.chatId === backend.currentId
+                    // still answering, or answered while another chat was open
+                    running: rowLoader.running
+                    unread: rowLoader.unread && !selected
+                    windowActive: root.windowActive
+                    onClicked: root.chatChosen(rowLoader.chatId)
+                    onContextMenu: (x, y) => {
+                        chatMenu.chatId = rowLoader.chatId
+                        chatMenu.chatTitle = rowLoader.title
+                        chatMenu.chatRunning = rowLoader.running
+                        chatMenu.popupAt(this, x, y)
+                    }
+                }
+            }
+        }
+
+        footer: Item {
+            width: flick.width
+            height: none.visible ? none.implicitHeight : 0
+            Text {
+                id: none
+                x: 20
+                width: parent.width - 40
+                visible: root.chats.length === 0
                 topPadding: 2
-                text: root.filtering && filter.text.length > 0 ? qsTr("No chats match “%1”.").arg(filter.text)
-                                                               : qsTr("Your chats show up here.")
+                text: root.filtering && root.filterField.text.length > 0 ? qsTr("No chats match “%1”.").arg(root.filterField.text)
+                                                                          : qsTr("Your chats show up here.")
                 color: theme.text2
                 font: Mac.font.callout
                 wrapMode: Text.Wrap

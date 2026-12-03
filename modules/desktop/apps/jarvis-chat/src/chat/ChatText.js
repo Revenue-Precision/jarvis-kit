@@ -111,6 +111,25 @@ const KEYWORDS = ("if else elif for while do return function const let var class
     + "struct public private protected static void int float double bool char auto fn pub use mod match impl "
     + "lambda pass with as echo then fi done esac local readonly property signal import package func go defer").split(" ")
 
+const KEYWORD = Object.create(null)
+for (const word of KEYWORDS) KEYWORD[word] = true
+
+// What highlight() looks for, each tried at one place in the code (sticky: `y`), so a
+// block of n characters is read once, not copied once per word.
+const AT = {
+    blockComment: /\/\*[\s\S]*?(\*\/|$)/y, lineComment: /\/\/[^\n]*/y, hashComment: /#[^\n]*/y,
+    markupComment: /<!--[\s\S]*?(-->|$)/y,
+    string: /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)/y,
+    atRule: /@[\w-]+/y, property: /[\w-]+(?=\s*:)/y, selector: /[.#]?[A-Za-z_][\w-]*/y, colon: /\s*:/y,
+    nested: /[.#][A-Za-z_][\w-]*(?=[^;{}]*\{)/y,
+    number: /-?\d+(\.\d+)?(px|em|rem|%|fr|vh|vw|ms|s|pt|deg)?\b/y, word: /[A-Za-z_$][\w$]*/y
+}
+function at(pattern, code, i) {
+    pattern.lastIndex = i
+    const m = pattern.exec(code)
+    return m ? m[0] : ""
+}
+
 // Code as rich text with muted syntax colours.
 //   syn: { keyword, property, number, string, selector, comment }
 function highlight(code, language, syn) {
@@ -121,42 +140,51 @@ function highlight(code, language, syn) {
     let out = ""
     let i = 0
     let depth = 0   // CSS: inside a { } block
+    let open = 0    // CSS: the ( and ) so far (a name inside parentheses is not a selector)
+    let closed = 0
     const n = code.length
+    // moves past what was just read, counting its parentheses
+    const past = (text) => {
+        if (css)
+            for (let k = 0; k < text.length; ++k) {
+                const c = text.charCodeAt(k)
+                if (c === 40) ++open
+                else if (c === 41) ++closed
+            }
+        i += text.length
+    }
     while (i < n) {
-        const rest = code.slice(i)
         let m
-        if ((m = rest.match(/^\/\*[\s\S]*?(\*\/|$)/)) || (!css && (m = rest.match(/^\/\/[^\n]*/)))
-                || (hashComments && (m = rest.match(/^#[^\n]*/))) || (m = rest.match(/^<!--[\s\S]*?(-->|$)/))) {
-            out += span(syn.comment, m[0]); i += m[0].length; continue
+        if ((m = at(AT.blockComment, code, i)) || (!css && (m = at(AT.lineComment, code, i)))
+                || (hashComments && (m = at(AT.hashComment, code, i))) || (m = at(AT.markupComment, code, i))) {
+            out += span(syn.comment, m); past(m); continue
         }
-        if ((m = rest.match(/^("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)/))) {
-            out += span(syn.string, m[0]); i += m[0].length; continue
+        if ((m = at(AT.string, code, i))) {
+            out += span(syn.string, m); past(m); continue
         }
         if (css) {
-            if ((m = rest.match(/^@[\w-]+/))) { out += span(syn.keyword, m[0]); i += m[0].length; continue }
-            if (rest[0] === "{") { depth++; out += "{"; i++; continue }
-            if (rest[0] === "}") { depth = Math.max(0, depth - 1); out += "}"; i++; continue }
-            if ((m = rest.match(/^[\w-]+(?=\s*:)/)) && (depth > 0 || /^\s*\(/.test(code.slice(Math.max(0, i - 1), i)) || code[i - 1] === "(")) {
-                out += span(syn.property, m[0]); i += m[0].length; continue
+            if ((m = at(AT.atRule, code, i))) { out += span(syn.keyword, m); past(m); continue }
+            if (code[i] === "{") { depth++; out += "{"; i++; continue }
+            if (code[i] === "}") { depth = Math.max(0, depth - 1); out += "}"; i++; continue }
+            if ((m = at(AT.property, code, i)) && (depth > 0 || code[i - 1] === "(")) {
+                out += span(syn.property, m); past(m); continue
             }
-            if (depth === 0 && (m = rest.match(/^[.#]?[A-Za-z_][\w-]*/)) && !/^\s*:/.test(code.slice(i + m[0].length))) {
-                const before = code.slice(0, i)
-                const inParens = (before.match(/\(/g) || []).length > (before.match(/\)/g) || []).length
-                out += inParens ? escape(m[0]) : span(syn.selector, m[0]); i += m[0].length; continue
+            if (depth === 0 && (m = at(AT.selector, code, i)) && !at(AT.colon, code, i + m.length)) {
+                out += open > closed ? escape(m) : span(syn.selector, m); past(m); continue
             }
-            if (depth > 0 && (m = rest.match(/^[.#][A-Za-z_][\w-]*(?=[^;{}]*\{)/))) {
-                out += span(syn.selector, m[0]); i += m[0].length; continue
+            if (depth > 0 && (m = at(AT.nested, code, i))) {
+                out += span(syn.selector, m); past(m); continue
             }
         }
-        if ((m = rest.match(/^-?\d+(\.\d+)?(px|em|rem|%|fr|vh|vw|ms|s|pt|deg)?\b/)) && !/[\w$]/.test(code[i - 1] || "")) {
-            out += span(syn.number, m[0]); i += m[0].length; continue
+        if ((m = at(AT.number, code, i)) && !/[\w$]/.test(code[i - 1] || "")) {
+            out += span(syn.number, m); past(m); continue
         }
-        if ((m = rest.match(/^[A-Za-z_$][\w$]*/))) {
-            const word = m[0]
-            out += !css && KEYWORDS.indexOf(word) >= 0 ? span(syn.keyword, word) : escape(word)
-            i += word.length; continue
+        if ((m = at(AT.word, code, i))) {
+            out += !css && KEYWORD[m] === true ? span(syn.keyword, m) : escape(m)
+            past(m); continue
         }
-        out += escape(rest[0]); i++
+        const c = code[i]
+        out += escape(c); past(c)
     }
     return out
 }

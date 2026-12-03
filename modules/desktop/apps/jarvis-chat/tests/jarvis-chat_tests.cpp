@@ -13,6 +13,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QScopeGuard>
+#include <QPointer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -4321,7 +4322,532 @@ ApplicationWindow {
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
+    // New Chat is on every page of the Mac window: it always shows the new chat, from the
+    // Agents page too, and while another chat is still answering.
+    void macNewChatShowsTheChatFromAnyPage()
+    {
+        MacShell shell;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QVERIFY(shell.chat("20260102-000000-aaaaaaaa", "Plan the launch", now - 2000));
+        QVERIFY(shell.open());
+        Backend &backend = *shell.backend;
+
+        // on the Agents page, the sidebar's New Chat row, with the mouse
+        shell.eval("win.showView('agents')");
+        QCOMPARE(shell.view(), QString("agents"));
+        QQuickItem *newChat = nullptr;
+        QTRY_VERIFY((newChat = shell.row("New Chat")));
+        shell.click(newChat);
+        QCOMPARE(shell.view(), QString("chat"));
+        QCOMPARE(backend.currentId(), QString());
+
+        // with a saved chat open on another page: New Chat leaves it for a new one, on screen
+        shell.eval("win.openChat('20260102-000000-aaaaaaaa')");
+        QCOMPARE(backend.currentId(), QString("20260102-000000-aaaaaaaa"));
+        shell.eval("win.showView('usage')");
+        QTRY_VERIFY((newChat = shell.row("New Chat")));
+        shell.click(newChat);
+        QCOMPARE(shell.view(), QString("chat"));
+        QCOMPARE(backend.currentId(), QString());
+
+        // while a chat answers: ⌘N from the Agents page (the palette's New Chat is the same call)
+        QVERIFY(backend.send("a long job"));
+        const QString answering = backend.currentId();
+        shell.eval("win.showView('agents')");
+        shell.eval("win.startNewChat()");
+        QCOMPARE(shell.view(), QString("chat"));
+        QCOMPARE(backend.currentId(), QString());
+        QVERIFY(backend.isRunning(answering));
+        QVERIFY(!backend.busy());   // the chat on screen is free to type in
+
+        // and an old chat opens from any page, while that one is still answering
+        shell.eval("win.showView('agents')");
+        QQuickItem *old = nullptr;
+        QTRY_VERIFY((old = shell.row("Plan the launch")));
+        shell.click(old);
+        QCOMPARE(shell.view(), QString("chat"));
+        QCOMPARE(backend.currentId(), QString("20260102-000000-aaaaaaaa"));
+        QVERIFY(backend.isRunning(answering));
+        QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
+    }
+
+    // The chat list changes one row at a time. Opening a chat, starting a new one, or another
+    // chat stopping or answering leaves the other rows as they are: a row that is being clicked
+    // is still there when the button comes up, so the click isn't lost.
+    void macSidebarKeepsItsRowsWhileTheListChanges()
+    {
+        MacShell shell;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QVERIFY(shell.chat("20260102-000000-aaaaaaaa", "Plan the launch", now - 3000));
+        QVERIFY(shell.chat("20260102-000000-bbbbbbbb", "Invoices for March", now - 2000));
+        QVERIFY(shell.chat("20260102-000000-cccccccc", "Reply to the landlord", now - 1000));
+        QVERIFY(shell.open());
+        Backend &backend = *shell.backend;
+        QQuickItem *launch = nullptr, *invoices = nullptr, *landlord = nullptr;
+        QTRY_VERIFY((launch = shell.row("Plan the launch")) && (invoices = shell.row("Invoices for March"))
+                    && (landlord = shell.row("Reply to the landlord")));
+        const QPointer<QQuickItem> keptLaunch(launch), keptInvoices(invoices), keptLandlord(landlord);
+
+        // opening one chat, then another, then a new one: every row is the row it was
+        shell.click(invoices);
+        QCOMPARE(backend.currentId(), QString("20260102-000000-bbbbbbbb"));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(keptLaunch && keptInvoices && keptLandlord);
+        shell.click(landlord);
+        QCOMPARE(backend.currentId(), QString("20260102-000000-cccccccc"));
+        shell.eval("win.startNewChat()");
+        QTRY_VERIFY(shell.row("New Chat") != nullptr);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(keptLaunch && keptInvoices && keptLandlord);
+        QCOMPARE(shell.row("Plan the launch"), launch);
+        QCOMPARE(shell.row("Invoices for March"), invoices);
+        QCOMPARE(shell.row("Reply to the landlord"), landlord);
+        // each chat once, in the store's order, under the unsent one
+        const QVariantList rows = shell.sidebar()->property("rows").toList();
+        QStringList titles;
+        for (const QVariant &row : rows)
+            titles << row.toMap().value("kind").toString() + ":" + row.toMap().value("title").toString();
+        QCOMPARE(titles, (QStringList{"draft:", "chat:Reply to the landlord", "chat:Invoices for March", "chat:Plan the launch"}));
+
+        // a chat answering in the background gets its spinner, and loses it when it stops:
+        // the rows of the other chats are still the rows they were
+        QVERIFY(backend.send("a long job"));
+        const QString answering = backend.currentId();
+        backend.newChat();
+        QQuickItem *job = nullptr;
+        QTRY_VERIFY((job = shell.row("a long job")) && job->property("running").toBool());
+        QSignalSpy elsewhere(&backend, &Backend::finishedElsewhere);
+        backend.stopConversation(answering);
+        QVERIFY(elsewhere.count() > 0 || elsewhere.wait(5000));
+        QTRY_VERIFY(!job->property("running").toBool());
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(keptLaunch && keptInvoices && keptLandlord);
+        QCOMPARE(shell.row("a long job"), job);
+
+        // the button goes down on a chat's row, the list changes (a chat further down is
+        // deleted), the button comes up: the chat opens
+        QTRY_COMPARE(shell.row("Reply to the landlord"), landlord);
+        const QPoint at = shell.middleOf(landlord);
+        QTest::mousePress(shell.window, Qt::LeftButton, Qt::NoModifier, at);
+        backend.deleteConversation("20260102-000000-aaaaaaaa");
+        QTRY_VERIFY(shell.row("Plan the launch") == nullptr);
+        QTest::mouseRelease(shell.window, Qt::LeftButton, Qt::NoModifier, at);
+        QCOMPARE(backend.currentId(), QString("20260102-000000-cccccccc"));
+        QCOMPARE(shell.view(), QString("chat"));
+        QVERIFY(keptInvoices && keptLandlord);
+
+        // the chats that are left, each once
+        QCOMPARE(shell.row("Invoices for March"), invoices);
+        QCOMPARE(shell.sidebar()->property("rows").toList().size(), 3);   // the stopped job, the landlord, the invoices
+        QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
+    }
+
+    // The Mac window's palette takes the theme's colours (the Basic controls draw with it) and
+    // follows a change of theme. Each colour is set once: bound to `win.palette` itself they
+    // set one another off ("Binding loop detected"), walking every item in the window each
+    // round, which took seconds at start-up with a few hundred chats in the sidebar.
+    void macWindowPaletteFollowsTheTheme()
+    {
+        MacShell shell;
+        QDir(shell.dir.path()).mkpath("theme");
+        write(shell.dir.path() + "/theme/colors.toml", "accent = \"#112233\"\nbackground = \"#fafafa\"\nforeground = '#222222'\n");
+        QVERIFY(shell.open());
+        const QString follows = "Qt.colorEqual(win.palette.window, theme.background) && Qt.colorEqual(win.palette.windowText, theme.text)"
+                                " && Qt.colorEqual(win.palette.base, theme.surface) && Qt.colorEqual(win.palette.text, theme.text)"
+                                " && Qt.colorEqual(win.palette.highlight, theme.accent) && Qt.colorEqual(win.palette.highlightedText, theme.onAccent)"
+                                " && Qt.colorEqual(win.palette.buttonText, theme.text) && Qt.colorEqual(win.palette.placeholderText, theme.text3)";
+        QTRY_VERIFY(shell.eval(follows).toBool());
+        QVERIFY(shell.eval("Qt.colorEqual(win.palette.window, '#fafafa') && Qt.colorEqual(win.palette.highlight, '#112233')").toBool());
+
+        // another theme: the palette follows
+        write(shell.dir.path() + "/theme/colors.toml", "accent = \"#445566\"\nbackground = \"#101010\"\nforeground = '#eeeeee'\n");
+        QTRY_COMPARE_WITH_TIMEOUT(shell.theme->background(), QString("#101010"), 10000);
+        QTRY_VERIFY(shell.eval(follows).toBool());
+        QVERIFY(shell.eval("Qt.colorEqual(win.palette.window, '#101010') && Qt.colorEqual(win.palette.highlight, '#445566')").toBool());
+
+        QVERIFY2(!shell.problems.join("\n").contains("Binding loop"), qPrintable(shell.problems.join("\n")));
+        QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
+    }
+
+    // Switching chats must not freeze the window, however many chats there are. QML reads a
+    // list property afresh at every list[i]; the sidebar reads several things per row. The
+    // backend therefore keeps the list until it changes: opening a chat or starting a new one
+    // builds nothing, and a change builds it once, not once per row read.
+    // The command palette's chat search is its own: a chat is found by what was said in it,
+    // no chat the words aren't in is shown as a match, and the sidebar keeps its own filter
+    // and its list (the search used to borrow the sidebar's filter, and what it got back
+    // was the sidebar's list again: every chat, three of them marked as mentioning the words).
+    void macPaletteFindsChatsByWhatWasSaid()
+    {
+        MacShell shell;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QVERIFY(shell.chat("20260102-000000-00000001", "Plan the launch", now - 1000,
+                           QJsonArray{QJsonObject{{"kind", "user"}, {"text", "when do the quarterly numbers come out"}}}));
+        QVERIFY(shell.chat("20260102-000000-00000002", "Invoices for March", now - 2000));
+        QVERIFY(shell.chat("20260102-000000-00000003", "Standup notes", now - 3000));
+        QVERIFY(shell.chat("20260102-000000-00000004", "Holiday rota", now - 4000));
+        QVERIFY(shell.open());
+        Backend &backend = *shell.backend;
+        QTRY_VERIFY(shell.row("Standup notes") != nullptr);
+        backend.setSearchQuery("standup");
+        QTRY_VERIFY(shell.row("Plan the launch") == nullptr);
+        QVERIFY(shell.row("Standup notes") != nullptr);
+        QCoreApplication::processEvents();
+        const int builds = backend.listBuilds();
+
+        shell.eval("win.openPalette()");
+        QObject *palette = shell.window->findChild<QObject *>("palette");
+        QVERIFY(palette);
+        QTRY_VERIFY(palette->property("opened").toBool());
+        // the rows under "Chats": "title" or "title (subtitle)"
+        auto chats = [&]() {
+            QStringList out;
+            bool inChats = false;
+            for (const QVariant &r : palette->property("rows").toList()) {
+                const QVariantMap row = r.toMap();
+                if (row.contains("header")) {
+                    inChats = row.value("header").toString() == "Chats";
+                    continue;
+                }
+                if (inChats)
+                    out << row.value("title").toString()
+                               + (row.value("subtitle").toString().isEmpty() ? QString() : " (" + row.value("subtitle").toString() + ")");
+            }
+            return out;
+        };
+        auto search = [&](const QString &text) { QMetaObject::invokeMethod(palette, "search", Q_ARG(QVariant, text)); };
+        // nothing typed: the newest chats, whatever the sidebar is filtered by
+        QTRY_COMPARE(chats(), QStringList({"Plan the launch", "Invoices for March", "Standup notes", "Holiday rota"}));
+        search("quarterly");
+        QTRY_COMPARE(chats(), QStringList({"Plan the launch (Mentioned in the chat)"}));
+        search("invoices");
+        QTRY_COMPARE(chats(), QStringList({"Invoices for March"}));
+        search("zebra crossing");
+        QTRY_COMPARE(chats(), QStringList());
+
+        // the sidebar: its words, its rows, and its list not built again for any of that
+        QCOMPARE(backend.searchQuery(), QString("standup"));
+        QCoreApplication::processEvents();
+        QCOMPARE(backend.listBuilds(), builds);
+        QVERIFY(shell.row("Standup notes") != nullptr);
+        QVERIFY(shell.row("Plan the launch") == nullptr);
+        QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
+    }
+
+    void switchingChatsDoesNotRebuildTheChatList()
+    {
+        MacShell shell;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        for (int i = 0; i < 40; ++i)
+            QVERIFY(shell.chat(QString("20260102-000000-%1").arg(i, 8, 16, QLatin1Char('0')), QString("Chat %1").arg(i), now - 1000 * (i + 1)));
+        QVERIFY(shell.open());
+        Backend &backend = *shell.backend;
+        QTRY_VERIFY(shell.row("Chat 0") != nullptr);
+        QCOMPARE(backend.conversations().size(), 40);
+        QCOMPARE(shell.sidebar()->property("rows").toList().size(), 41);   // and the unsent one, at the top
+
+        // opening chats, and a new one: the list is as it was
+        int builds = backend.listBuilds();
+        for (const int i : {3, 17, 39, 3}) {
+            shell.eval(QString("win.openChat('20260102-000000-%1')").arg(i, 8, 16, QLatin1Char('0')));
+            QCOMPARE(backend.currentId(), QString("20260102-000000-%1").arg(i, 8, 16, QLatin1Char('0')));
+        }
+        shell.eval("win.startNewChat()");
+        QCoreApplication::processEvents();
+        QCOMPARE(backend.listBuilds(), builds);
+
+        // QML reading every row of it, twice over
+        QCOMPARE(shell.eval("(function () { const list = backend.conversations; let n = 0;"
+                            " for (let pass = 0; pass < 2; ++pass) for (let i = 0; i < list.length; ++i)"
+                            " if (list[i].id.length > 0 && list[i].title.length > 0 && !list[i].running) ++n; return n })()").toInt(), 80);
+        QCOMPARE(backend.listBuilds(), builds);
+
+        // a change is seen, and costs one build each time the list changes, not one per row:
+        // sending makes the chat (saved, then answering); deleting one takes it away
+        QVERIFY(backend.send("a new question"));
+        QTRY_VERIFY(shell.row("a new question") != nullptr);
+        QCoreApplication::processEvents();
+        QCOMPARE(backend.conversations().size(), 41);
+        QVERIFY2(backend.listBuilds() - builds <= 3, qPrintable(QString::number(backend.listBuilds() - builds)));
+        builds = backend.listBuilds();
+        QVERIFY(shell.row("Chat 5") != nullptr);
+        backend.deleteConversation("20260102-000000-00000005");
+        QTRY_VERIFY(shell.row("Chat 5") == nullptr);
+        QCOMPARE(backend.conversations().size(), 40);
+        QCOMPARE(backend.listBuilds() - builds, 1);
+
+        // a chat another program put in the folder shows up the next time the list is asked for
+        builds = backend.listBuilds();
+        QTest::qWait(20);   // (the folder's time of change moves on)
+        QVERIFY(shell.chat("20260102-000000-eeeeeeee", "From elsewhere", now + 5000));
+        QCOMPARE(backend.conversations().size(), 41);
+        QCOMPARE(backend.listBuilds() - builds, 1);
+        QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
+    }
+
     // The sidebar's list doesn't read every chat file again each time it is asked.
+    // A reply comes in hundreds of small pieces. Each is in the entry at once (nothing is
+    // lost, and a save or a copy has all of it), but the views hear of them a few at a
+    // time: one that heard of every piece laid the whole reply out again each time, and on
+    // a long reply the window fell behind and stopped responding.
+    void streamedTextIsToldAFewPiecesAtATime()
+    {
+        EntryModel entries;
+        entries.append({{"kind", "user"}, {"text", "hello"}});
+        entries.appendText("One", false);   // the reply's row begins
+        QCOMPARE(entries.count(), 2);
+        QSignalSpy told(&entries, &QAbstractItemModel::dataChanged);
+        QString all = "One";
+        for (int i = 0; i < 400; ++i) {
+            const QString piece = QString(" w%1").arg(i);
+            entries.appendText(piece, false);
+            all += piece;
+        }
+        QCOMPARE(entries.at(1).value("text").toString(), all);   // there already
+        QCOMPARE(entries.data(entries.index(1), EntryModel::TextRole).toString(), all);
+        QCOMPARE(told.size(), 0);                                // and not 400 tellings
+        QTRY_COMPARE(told.size(), 1);                            // one, a moment later, for all of it
+        QCOMPARE(told.first().at(0).toModelIndex().row(), 1);
+        QVERIFY(told.first().at(2).value<QList<int>>().contains(EntryModel::TextRole));
+        QTest::qWait(EntryModel::kTextNoticeMs * 3);
+        QCOMPARE(told.size(), 1);                                // nothing new: nothing told
+
+        // what comes next is never told ahead of the text before it: a step added, or a row
+        // changed, tells the waiting text first
+        entries.appendText(" more", false);
+        QCOMPARE(told.size(), 1);
+        QSignalSpy added(&entries, &QAbstractItemModel::rowsInserted);
+        int toldBeforeTheStep = -1;
+        const auto watching = QObject::connect(&entries, &QAbstractItemModel::rowsAboutToBeInserted, &entries,
+                                               [&] { toldBeforeTheStep = told.size(); });
+        entries.append({{"kind", "tool"}, {"label", "Reading a file"}, {"running", true}});
+        QObject::disconnect(watching);
+        QCOMPARE(added.size(), 1);
+        QCOMPARE(toldBeforeTheStep, 2);
+        QCOMPARE(told.size(), 2);
+        QCOMPARE(entries.at(1).value("text").toString(), all + " more");
+
+        // a chat shown in its place (reset) drops the telling that was waiting for the old one
+        entries.appendText("A second reply", false);
+        entries.appendText(", going on", false);
+        const int before = told.size();
+        entries.reset(QJsonArray{QJsonObject{{"kind", "user"}, {"text", "another chat"}}});
+        QTest::qWait(EntryModel::kTextNoticeMs * 3);
+        QCOMPARE(told.size(), before);
+        QCOMPARE(entries.count(), 1);
+    }
+
+    // A reply being written keeps the paragraphs it has: only the last one changes, or a new
+    // one comes. (Every word used to build every paragraph, list item and coloured code
+    // block of the reply again, so a long reply cost more with each word.)
+    void macReplyKeepsItsPiecesWhileItGrows()
+    {
+        QTemporaryDir dir;
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nimport \"qrc:/chat\"\nMacReply { width: 600 }\n", QUrl("qrc:/ReplyGrowsTest.qml"));
+        QScopedPointer<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        QQuickItem *reply = qobject_cast<QQuickItem *>(object.data());
+        QVERIFY(reply);
+        // the pieces on screen, top to bottom (the reply's own children that have a piece's fields)
+        auto pieces = [&]() {
+            QList<QQuickItem *> out;
+            for (QQuickItem *child : reply->childItems())
+                if (child->property("modelData").isValid())
+                    out << child;
+            return out;
+        };
+        auto shows = [&](QQuickItem *piece, const QString &words) {
+            QList<QQuickItem *> todo{piece};
+            while (!todo.isEmpty()) {
+                QQuickItem *item = todo.takeFirst();
+                if (item->property("text").toString().contains(words) || item->property("code").toString().contains(words))
+                    return true;
+                todo += item->childItems();
+            }
+            return false;
+        };
+        const QString first = "The first paragraph, which is done.", list = "\n\n- one thing\n- another thing";
+        reply->setProperty("markdown", first + list);
+        QTRY_COMPARE(pieces().size(), 3);
+        const QList<QPointer<QQuickItem>> kept{pieces().at(0), pieces().at(1), pieces().at(2)};
+        QVERIFY(shows(kept.at(0), "first paragraph"));
+        QVERIFY(shows(kept.at(2), "another thing"));
+        const qreal firstHeight = kept.at(0)->height();
+        QVERIFY(firstHeight > 0);
+
+        // the last item grows a word at a time; then a paragraph and a code block follow
+        QString text = first + list;
+        for (const QString &more : {QString(" that"), QString(" grows"), QString(" as it is written"),
+                                    QString("\n\nThen a closing"), QString(" paragraph."),
+                                    QString("\n\n```js\nconst a = 1\n"), QString("const b = 2\n```\n")}) {
+            text += more;
+            reply->setProperty("markdown", text);
+            QCoreApplication::processEvents();
+            for (const QPointer<QQuickItem> &piece : kept)
+                QVERIFY2(!piece.isNull(), qPrintable("rebuilt after: " + more));
+        }
+        const QList<QQuickItem *> now = pieces();
+        QCOMPARE(now.size(), 5);
+        for (int i = 0; i < 3; ++i)
+            QCOMPARE(now.at(i), kept.at(i).data());
+        QVERIFY(shows(now.at(2), "another thing that grows as it is written"));
+        QVERIFY(shows(now.at(3), "Then a closing paragraph."));
+        QVERIFY(shows(now.at(4), "const a = 1\nconst b = 2"));
+        QCOMPARE(kept.at(0)->height(), firstHeight);
+
+        // a reply swapped for a shorter one (the row reused for another message) loses the rest
+        reply->setProperty("markdown", "Just this.");
+        QTRY_COMPARE(pieces().size(), 1);
+        QVERIFY(shows(pieces().first(), "Just this."));
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // The kit is asked how things stand every few seconds, and the agents every half
+    // minute. The same answer is not news: telling it had the sidebar's counts, the command
+    // palette's rows and the whole Agents map worked out and drawn again each time.
+    void kitTellsOnlyWhatChanged()
+    {
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        const QString status = dir.filePath("status.json"), list = dir.filePath("list.json"),
+                      suggestions = dir.filePath("suggestions.json"), log = dir.filePath("asked.log");
+        write(status, "{\"voice\": true, \"agents\": 2}\n");
+        write(list, agentsListNow("agents/list-many.json"));
+        write(suggestions, "{\"items\": [], \"settings\": {\"review\": \"weekly\"}}\n");
+        script(paths.bin + "/jarvis-ctl", QString("#!/bin/sh\necho \"ctl $1\" >> '%2'\n[ \"$1\" = status ] && cat '%1'\nexit 0\n").arg(status, log));
+        script(paths.bin + "/jarvis-agents", QString("#!/bin/sh\necho \"agents $1\" >> '%3'\ncase \"$1\" in\nlist) cat '%1';;\n"
+                                                     "suggestions) cat '%2';;\n*) echo ok;;\nesac\n").arg(list, suggestions, log));
+        Kit kit(paths);
+        QVERIFY(kit.available());
+        QVERIFY(kit.hasAgentsView());
+        auto asked = [&](const char *what) { return readFile(log).count(what); };
+
+        QSignalSpy statusTold(&kit, &Kit::statusChanged);
+        kit.refresh();
+        QTRY_COMPARE(kit.status().value("agents").toInt(), 2);
+        QCOMPARE(statusTold.size(), 1);
+        for (int round = 2; round <= 3; ++round) {   // asked again, same answer
+            kit.refresh();
+            QTRY_COMPARE(asked("ctl status"), round);
+            QTest::qWait(300);
+            QCOMPARE(statusTold.size(), 1);
+        }
+        write(status, "{\"voice\": true, \"agents\": 3}\n");
+        kit.refresh();
+        QTRY_COMPARE(kit.status().value("agents").toInt(), 3);
+        QCOMPARE(statusTold.size(), 2);
+        // a switch shows at once, and an answer that says otherwise puts it back
+        kit.setSwitch("voice", false);
+        QCOMPARE(statusTold.size(), 3);
+        QCOMPARE(kit.status().value("voice").toBool(), false);
+        QTRY_COMPARE(kit.status().value("voice").toBool(), true);
+        QVERIFY(statusTold.size() >= 4);
+
+        kit.loadAgentsView();
+        QTRY_VERIFY(kit.agentsViewLoaded());
+        QTRY_COMPARE(asked("agents suggestions"), 1);
+        QTest::qWait(300);
+        const int agents = kit.agentsView().value("agents").toList().size();
+        QVERIFY(agents > 10);
+        QSignalSpy agentsTold(&kit, &Kit::agentsViewChanged);
+        for (int round = 2; round <= 3; ++round) {
+            kit.loadAgentsView();
+            QTRY_COMPARE(asked("agents list"), round);
+            QTRY_COMPARE(asked("agents suggestions"), round);
+            QTest::qWait(300);
+            QCOMPARE(agentsTold.size(), 0);
+        }
+        // one agent starts running: told once for the list
+        QJsonObject all = QJsonDocument::fromJson(readFile(list)).object();
+        QJsonArray changed = all.value("agents").toArray();
+        QJsonObject first = changed.at(0).toObject();
+        first["running"] = !first.value("running").toBool();
+        changed[0] = first;
+        all["agents"] = changed;
+        write(list, QJsonDocument(all).toJson());
+        kit.loadAgentsView();
+        QTRY_COMPARE(agentsTold.size(), 1);
+        QCOMPARE(kit.agentsView().value("agents").toList().size(), agents);
+        // and a list that can't be read is told (once), then one that can be again
+        write(list, "not a list\n");
+        kit.loadAgentsView();
+        QTRY_VERIFY(!kit.agentsViewError().isEmpty());
+        QCOMPARE(agentsTold.size(), 2);
+        kit.loadAgentsView();
+        QTRY_COMPARE(asked("agents list"), 6);
+        QTest::qWait(300);
+        QCOMPARE(agentsTold.size(), 2);
+        write(list, QJsonDocument(all).toJson());
+        kit.loadAgentsView();
+        QTRY_VERIFY(kit.agentsViewError().isEmpty());
+        QCOMPARE(agentsTold.size(), 3);
+    }
+
+    // Finding a chat by what was said in it doesn't open every chat's file for every
+    // letter typed: the words are kept from the one read, and a chat that changes is
+    // read again.
+    void chatSearchReadsNoFileTwice()
+    {
+        QTemporaryDir dir;
+        const QString folder = dir.filePath("conversations");
+        ConversationStore store(folder);
+        auto said = [](const QString &text) { return QJsonArray{QJsonObject{{"kind", "user"}, {"text", text}}}; };
+        QVERIFY(store.save({"20260101-000000-aaaaaaaa", "Trip", "", dir.path(), 1, 10, said("the Lisbon flights are booked")}));
+        QVERIFY(store.save({"20260101-000000-bbbbbbbb", "Budget", "", dir.path(), 1, 20, said("numbers for the quarter")}));
+        ConversationStore reader(folder);   // as the app after a restart: nothing kept yet
+        QCOMPARE(reader.search("lisbon").size(), 1);
+        QCOMPARE(reader.search("LISBON").first().title, QString("Trip"));
+        QCOMPARE(reader.search("budget").size(), 1);       // by title too
+        QCOMPARE(reader.search("nothing here").size(), 0);
+        QVERIFY(reader.search("lisbon").first().entries.isEmpty());   // rows for a list: no entries
+
+        // the files made unreadable (no words in them any more): what was read is still what
+        // is searched, since nothing says they changed (same size, same time)
+        for (const QString &name : {QString("20260101-000000-aaaaaaaa.json"), QString("20260101-000000-bbbbbbbb.json")}) {
+            const QString path = folder + "/" + name;
+            const QFileInfo info(path);
+            const QDateTime modified = info.lastModified();
+            const qint64 size = info.size();
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QCOMPARE(file.write(QByteArray(int(size), ' ')), size);
+            file.close();
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(modified, QFileDevice::FileModificationTime));
+            file.close();
+        }
+        QCOMPARE(reader.search("lisbon").size(), 1);
+        QCOMPARE(reader.search("quarter").size(), 1);
+        QCOMPARE(reader.summaries().size(), 2);
+
+        // a chat saved with other words is found by them at once, and no longer by the old ones
+        QVERIFY(reader.save({"20260101-000000-aaaaaaaa", "Trip", "", dir.path(), 1, 30, said("Porto instead, by train")}));
+        QCOMPARE(reader.search("lisbon").size(), 0);
+        QCOMPARE(reader.search("porto").size(), 1);
+        QCOMPARE(reader.summaries().first().title, QString("Trip"));
+        // one changed by something else (another window, the kit) is read again
+        QVERIFY(store.save({"20260101-000000-bbbbbbbb", "Budget, second draft", "", dir.path(), 1, 40, said("totals for the whole year")}));
+        QCOMPARE(reader.search("whole year").size(), 1);
+        QCOMPARE(reader.search("second draft").size(), 1);
+        QCOMPARE(reader.search("quarter").size(), 0);
+        QVERIFY(store.remove("20260101-000000-aaaaaaaa"));
+        QCOMPARE(reader.search("porto").size(), 0);
+    }
+
     void theChatListReadsEachFileOnce()
     {
         QTemporaryDir dir;
@@ -6534,6 +7060,114 @@ private:
                 "suggestions) echo '{\"items\": []}';;\n*) echo ok;;\nesac\n").arg(log));
             QDir().mkpath(paths.claudeHome + "/commands");
             write(paths.claudeHome + "/commands/review-pr.md", "---\ndescription: Review a pull request and list what to change\n---\nReview it.\n");
+        }
+    };
+
+    // The window as it ships on a Mac (the real Main.qml), with a fake kit and a fake claude.
+    // On a Qt older than 6.5 (this test machine's 6.4) without the Linux settings and reading
+    // pop-ups and Material's corner scale, which need 6.5 (as in macShellEscClosesPopupsFirst).
+    struct MacShell {
+        QTemporaryDir dir;
+        MacKit mk;   // the kit's programs (a test may write another over one before open())
+        std::unique_ptr<Backend> backend;
+        std::unique_ptr<Kit> kit;
+        std::unique_ptr<Connections> connections;
+        std::unique_ptr<Theme> theme;
+        std::unique_ptr<Translator> translator;
+        QStringList problems;
+        QtMessageHandler previous = nullptr;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *window = nullptr;
+
+        ~MacShell()
+        {
+            engine.reset();
+            if (previous)
+                qInstallMessageHandler(previous);
+        }
+        QString chatsFolder() const { return dir.filePath("data") + "/conversations"; }
+        // A saved chat, before the window opens (newer ones come first in the list).
+        bool chat(const QString &id, const QString &title, qint64 updated, const QJsonArray &entries = {})
+        {
+            ConversationStore store(chatsFolder());
+            return store.save(Conversation{id, title, "", dir.path(), updated, updated, entries});
+        }
+        bool open(const QString &claudeScript = "#!/bin/sh\ncat > /dev/null\nexec sleep 30\n", const QSize &size = QSize())
+        {
+            backend = std::make_unique<Backend>(fakePaths(dir, claudeScript));
+            kit = std::make_unique<Kit>(mk.paths);
+            connections = std::make_unique<Connections>(connectionPaths(dir));
+            theme = std::make_unique<Theme>(dir.path());
+            translator = std::make_unique<Translator>(dir.path() + "/language", ":/i18n");
+            previous = installQmlProblemCatcher(&problems);
+            engine = std::make_unique<QQmlApplicationEngine>();
+            QQmlContext *context = engine->rootContext();
+            context->setContextProperty("translator", translator.get());
+            context->setContextProperty("theme", theme.get());
+            context->setContextProperty("backend", backend.get());
+            context->setContextProperty("kit", kit.get());
+            context->setContextProperty("connections", connections.get());
+            context->setContextProperty("mod", QStringLiteral("⌘"));
+            context->setContextProperty("isMac", true);
+            context->setContextProperty("macUnifiedTitleBar", true);
+            context->setContextProperty("monoFont", QStringLiteral("monospace"));
+            QFile mainFile(":/Main.qml");
+            if (!mainFile.open(QIODevice::ReadOnly))
+                return false;
+            QString main = QString::fromUtf8(mainFile.readAll());
+            if (QLibraryInfo::version() < QVersionNumber(6, 5)) {
+                for (const auto &[from, to] : std::vector<std::pair<QString, QString>>{
+                         {"    Material.roundedScale: theme.radius\n", ""},
+                         {"    SettingsPanel { id: settings;", "    Popup { id: settings;"},
+                         {"    ReaderPopup { id: reader;", "    Popup { function show(title, text) { open() } id: reader;"}}) {
+                    if (!main.contains(from))
+                        return false;
+                    main.replace(from, to);
+                }
+            }
+            engine->loadData(main.toUtf8(), QUrl("qrc:/Main.qml"));
+            if (engine->rootObjects().isEmpty())
+                return false;
+            window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+            if (!window)
+                return false;
+            if (size.isValid())
+                window->resize(size);
+            return QTest::qWaitForWindowExposed(window);
+        }
+        QVariant eval(const QString &code)
+        {
+            QQmlExpression expression(qmlContext(window), window, code);
+            const QVariant value = expression.evaluate();
+            if (expression.hasError())
+                qWarning() << "qrc:/ test expression:" << expression.error().toString();
+            return value;
+        }
+        QString view() { return eval("win.view").toString(); }
+        QQuickItem *sidebar() { return eval("macSidebarLoader.item").value<QQuickItem *>(); }
+        // The sidebar's row with this title (a chat's, or New Chat's own row at the top).
+        QQuickItem *row(const QString &title)
+        {
+            QList<QQuickItem *> todo{sidebar()};
+            while (!todo.isEmpty()) {
+                QQuickItem *item = todo.takeFirst();
+                if (!item)
+                    continue;
+                if (item->property("unread").isValid() && item->property("running").isValid() && item->isVisible()
+                    && item->property("text").toString() == title)
+                    return item;
+                todo += item->childItems();
+            }
+            return nullptr;
+        }
+        QPoint middleOf(QQuickItem *item) const { return item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint(); }
+        void click(QQuickItem *item) { QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, middleOf(item)); }
+        // What QML said that it shouldn't have. (This test machine's older Qt says this one
+        // about Main.qml; the shell's other tests leave it out too.)
+        QString said()
+        {
+            problems.removeIf([](const QString &p) { return p.contains("containerStyle"); });
+            return problems.join("\n");
         }
     };
 

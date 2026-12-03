@@ -50,17 +50,10 @@ Popup {
     onOpened: { field.forceActiveFocus(); selected = firstSelectable(0, 1) }
     onQueryChanged: if (opened) chatSearch.restart()
 
-    // The chat search is the backend's (it looks inside the chats too). It is
-    // the sidebar's filter as well, so it is borrowed and given back at once:
-    // the sidebar never shows the palette's words.
-    function searchChats(words) {
-        const kept = backend.searchQuery
-        if (kept === words) return backend.conversations
-        backend.searchQuery = words
-        const found = backend.conversations
-        backend.searchQuery = kept
-        return found
-    }
+    // The chat search is the backend's (it looks inside the chats too), asked for these
+    // words alone: the sidebar's own filter is not touched, and the answer is the
+    // palette's to keep (the sidebar's list would change under it).
+    function searchChats(words) { return backend.findChats(words) }
     Timer {
         id: chatSearch
         interval: 120

@@ -51,7 +51,8 @@ public:
     Conversation load(const QString &id) const;
     bool save(const Conversation &conversation, QString *error = nullptr) const;
     bool remove(const QString &id) const;
-    // Conversations whose title or text contains every word of the query.
+    // Conversations whose title or text contains every word of the query, newest first,
+    // without their messages (as summaries() gives them).
     QList<Conversation> search(const QString &query) const;
 
     static QString newId();
@@ -65,6 +66,8 @@ private:
         qint64 modified = 0;
         qint64 size = 0;
         Conversation conversation;
+        QString words;   // the title and what was said: what a search looks through
     };
+    QList<Summary> refreshed() const;
     mutable QHash<QString, Summary> m_summaries;  // by file name
 };

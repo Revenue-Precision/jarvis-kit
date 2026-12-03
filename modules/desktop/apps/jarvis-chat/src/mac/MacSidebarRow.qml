@@ -128,8 +128,11 @@ Item {
         acceptedButtons: Qt.RightButton
         onTapped: (point) => root.contextMenu(point.position.x, point.position.y)
     }
-    MacToolTip {
-        visible: root.toolTip.length > 0 && hover.hovered && label.truncated
-        text: root.toolTip
+    // The tooltip (a pop-up of its own) is made only while the pointer rests on a row whose
+    // title is cut short, not once for every row of a long list.
+    Loader {
+        anchors.fill: parent
+        active: root.toolTip.length > 0 && hover.hovered && label.truncated
+        sourceComponent: MacToolTip { visible: true; text: root.toolTip }
     }
 }
