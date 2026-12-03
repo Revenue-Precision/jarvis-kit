@@ -9,9 +9,14 @@
 --   Working     a spinner, a stop button (the same as ⌃⌥. Stop Talking), what Jarvis is doing, with a slow shimmer
 --   Answer      a waveform while Jarvis speaks and a tick when it is done; the answer in up to two balanced lines
 --   Quiet       at most two chips: what needs you (orange, the only colour) and the next meeting, focus time or jobs.
---               It hides when nothing needs you and no meeting is near, in a full-screen app, and while the app in
---               front has so many menus that they reach the island
--- Click it: what needs you (or, when nothing does, what Jarvis said). Right-click: stop talking.
+--               It hides when nothing needs you and no meeting is near, and in a full-screen app. On a notch the chips
+--               sit in the menu bar, either side of the notch; when the menu bar has something there already (the
+--               menus of the app in front, or a menu bar icon, Jarvis's own included) they drop into a capsule under
+--               the notch, so the island never lies on anything in the menu bar that you might want to click
+-- Click it: what needs you (or, when nothing does, what Jarvis said). Right-click: stop talking. Only the island itself
+-- takes clicks: the picture (with the room round it for its shadow) is one canvas that lets every click through, and a
+-- second one, exactly the island's size and drawn with nothing, listens for them (see "the clicks" below). A capsule
+-- and everything round it start under the menu bar, so no part of Jarvis is over the menu bar on a screen with no notch.
 --
 -- Modes (jarvis-theme island|overlay|on|off, kept in ~/.config/jarvis/hud-mode):
 --   island   (default)  only the island
@@ -42,6 +47,7 @@ local ORANGE = { red = 1.00, green = 0.62, blue = 0.27, alpha = 1 }   -- warning
 local GREEN = { red = 0.19, green = 0.82, blue = 0.35, alpha = 1 }
 local M, C = 14, 10                 -- the room around the island for its shadow; the inverted corners' radius
 local WING, QUIET_WING = 16, 52     -- the wings' inset; how far the quiet island reaches past the notch on each side
+local GAP = 6                       -- a capsule sits 6 under the menu bar
 
 -- the 20-unit symbols of the design, as paths (SF Symbols can't be had by name from Hammerspoon's canvas)
 local SYMBOLS = {
@@ -210,8 +216,52 @@ local function lines(text, size, maxw)
   return { first, rest }
 end
 
+-- ------------------------------------------------------------------------------------------------ the menu bar's own
+-- iconsReach(scr): is a menu bar icon where the quiet island's right wing would be (the wing and its corner)?
+--   Jarvis's own icon first. macOS puts a new icon to the left of the ones already there, so on a full menu bar it is
+--   the one nearest the notch. Its frame comes from Hammerspoon in one cheap call; only its place across the screen is
+--   used (hs.menubar:frame() works its y out from the screen you are working on, which need not be this one).
+--   Then every other icon. Each is a small window at the menu bar's status level, and the window server lists all
+--   windows in one call (hs.window.list): no Accessibility and nothing asked of the apps themselves, so an app that is
+--   busy can't hold Hammerspoon up. That list is kept for 10 seconds, and read again when the app in front changes.
+-- An older Hammerspoon without one of these calls simply sees fewer icons. A mistake in either direction is small:
+-- seeing an icon that isn't there only means the capsule instead of the wings.
+local function iconsReach(scr)
+  local f = scr.full
+  local from = f.x + (f.w + scr.notch) / 2    -- the notch's right edge
+  local to = from + QUIET_WING + C
+  local function under(x, w) return type(x) == "number" and type(w) == "number" and w > 0 and x < to and x + w > from end
+  local own = false
+  pcall(function()
+    local item = J.menubar and J.menubar.item
+    local fr = item and item:frame()          -- nil while the icon is out of the menu bar
+    own = (fr and under(fr.x, fr.w)) == true
+  end)
+  if own then return true end
+  local now = os.time()
+  if not H.icons or math.abs(now - (H.iconsAt or 0)) > 10 then
+    local icons = {}
+    pcall(function()
+      local status = hs.canvas.windowLevels.status
+      for _, w in ipairs(hs.window.list(true) or {}) do
+        local b = w.kCGWindowBounds
+        -- an icon's window: at the status level, in this screen's menu bar, no taller than it, and not something as
+        -- wide as the bar itself
+        if w.kCGWindowLayer == status and type(b) == "table" and type(b.X) == "number" and type(b.Y) == "number"
+          and type(b.Width) == "number" and type(b.Height) == "number"
+          and b.Y >= f.y - 1 and b.Y < f.y + scr.bar and b.Height <= scr.bar + 2 and b.Width < f.w / 2 then
+          icons[#icons + 1] = { x = b.X, w = b.Width }
+        end
+      end
+    end)
+    H.icons, H.iconsAt = icons, now
+  end
+  for _, i in ipairs(H.icons) do if under(i.x, i.w) then return true end end
+  return false
+end
+
 -- ------------------------------------------------------------------------------------------------ what to show
--- view(): what the island shows now: { kind, words (plain, as read aloud), left, right, rows, w, h }
+-- view(): what the island shows now: { kind, words (plain, as read aloud), left, right, rows, w, h, capsule }
 local function view(scr)
   local line = note()
   local active = H.active() and not (line and H.state == "thinking")
@@ -242,35 +292,85 @@ local function view(scr)
   -- quiet: only when something needs you, a meeting is near or focus time is running, and never over a full-screen app
   local show = false
   for _, c in ipairs(quiet) do if c.needs or c.soon or c.focus then show = true end end
-  if not show or fullScreen() or H.menusReach then return nil end
+  if not show or fullScreen() then return nil end
   local left, right
   if quiet[1] and quiet[1].needs then left, right = quiet[1], quiet[2] else right = quiet[1] end
   local words = {}
   for _, c in ipairs(quiet) do words[#words + 1] = c.word end
+  -- On a notch the chips go in the wings, which are in the menu bar. When the menu bar has something there (menus on
+  -- the left, icons on the right) the quiet island leaves the menu bar to it and is the capsule under the notch, the
+  -- same one a screen without a notch gets: the chips still show and nothing in the menu bar is covered. Either side
+  -- reached moves the whole island, so it is never half a notch. (It used to hide for menus and did nothing for icons.)
+  local wings = scr.notched and not H.menusReach and not iconsReach(scr)
   return { kind = "quiet", words = table.concat(words, " · "), left = left, right = right,
-    w = scr.notched and (scr.notch + 2 * QUIET_WING) or 168, rows = 0 }
+    w = wings and (scr.notch + 2 * QUIET_WING) or 168, rows = 0, capsule = not wings }
 end
 
 -- ------------------------------------------------------------------------------------------------ the island
-local function frameFor(scr, w, h)   -- the canvas: the island, its inverted corners and room for its shadow
+-- frameFor(scr, w, h, notched) → the picture's canvas, and where the island lies in it (x0, top).
+--   On a notch: from the very top of the screen (the island is the notch, grown), with room for the inverted corners
+--   and the shadow either side and below.
+--   A capsule: the canvas starts where the menu bar ends, the capsule 6 under that, with room for its shadow either
+--   side and below. Nothing of it is over the menu bar: before, this canvas too began at the top of the screen, and
+--   the see-through strip of it above the capsule stopped clicks on the menu bar icons under it.
+local function frameFor(scr, w, h, notched)
   local f = scr.full
-  return { x = f.x + (f.w - w) / 2 - C - M, y = f.y, w = w + 2 * (C + M), h = h + M + 8 }
+  if notched then return { x = f.x + (f.w - w) / 2 - C - M, y = f.y, w = w + 2 * (C + M), h = h + M + 8 }, C + M, 0 end
+  return { x = f.x + (f.w - w) / 2 - M, y = f.y + scr.bar, w = w + 2 * M, h = GAP + h + M + 8 }, M, GAP
 end
 
-local function build()
-  local scr = screen() or { full = { x = 0, y = 0, w = 1512, h = 982 }, bar = 24, notched = false, notch = 0 }
-  local c = hs.canvas.new(frameFor(scr, 240, 32))
+-- ------------------------------------------------------------------------------------------------ the clicks
+-- A canvas that listens for the mouse takes every click inside its frame, on the parts where nothing is drawn too:
+-- Hammerspoon then switches the window's ignoresMouseEvents off, and from that moment macOS no longer lets clicks
+-- through where the window is clear. The picture needs room round the island (shadow, corners), and at the top of the
+-- screen that room is the menu bar: with the callback on the picture's canvas, a menu bar icon next to the island or
+-- above a capsule could not be clicked, Jarvis's own among them.
+-- So the picture (H.pill) never listens: every click goes through it. A second canvas (H.hit) lies exactly over the
+-- island, no wider and no taller, draws nothing, and holds the island's shape and the stop button's. Only a mouse
+-- button going down on one of those does anything; a click beside the island goes to whatever is there.
+local HOT = { island = true, stop = true }   -- the ids of the shapes that take clicks
+local function clicked(_, event, id)
+  if event ~= "mouseDown" or not HOT[id] then return end
+  local b = hs.eventtap.checkMouseButtons() or {}
+  if b.right then U.run("say-stop")
+  elseif id == "stop" then U.run("jarvis-dismiss")   -- the stop button: what ⌃⌥. Stop Talking does
+  elseif (H.needs or 0) > 0 and J.tray then J.tray.toggle()
+  else U.run("jarvis-said") end
+end
+
+-- a shape of the picture as the click canvas holds it: moved to that canvas's own corner, and filled with nothing
+local function ghost(e, dx, dy)
+  local g = { id = e.id, type = e.type, action = "fill", fillColor = grey(0, 0), trackMouseDown = true }
+  if e.frame then g.frame = { x = e.frame.x + dx, y = e.frame.y + dy, w = e.frame.w, h = e.frame.h } end
+  if e.roundedRectRadii then g.roundedRectRadii = e.roundedRectRadii end
+  if e.center then g.center, g.radius = { x = e.center.x + dx, y = e.center.y + dy }, e.radius end
+  if e.coordinates then
+    g.closed, g.coordinates = e.closed, {}
+    for i, p in ipairs(e.coordinates) do
+      local q = {}
+      for k, n in pairs(p) do q[k] = n + (k:sub(-1) == "x" and dx or dy) end   -- x, c1x, c2x across; y, c1y, c2y down
+      g.coordinates[i] = q
+    end
+  end
+  return g
+end
+
+local function canvas(frame)   -- above everything, in every Space and over full-screen apps, and never bringing Hammerspoon forward
+  local c = hs.canvas.new(frame)
   U.opt(c, "level", hs.canvas.windowLevels.overlay)
-  U.opt(c, "behavior", { "canJoinAllSpaces", "stationary", "fullScreenAuxiliary" })   -- every Space, full-screen apps too
+  U.opt(c, "behavior", { "canJoinAllSpaces", "stationary", "fullScreenAuxiliary" })
   U.opt(c, "clickActivating", false)
-  U.opt(c, "mouseCallback", function(_, event, id)
-    if event ~= "mouseDown" then return end
-    local b = hs.eventtap.checkMouseButtons() or {}
-    if b.right then U.run("say-stop")
-    elseif id == "stop" then U.run("jarvis-dismiss")   -- the stop button: what ⌃⌥. Stop Talking does
-    elseif (H.needs or 0) > 0 and J.tray then J.tray.toggle()
-    else U.run("jarvis-said") end
-  end)
+  return c
+end
+
+local function build()   -- the picture
+  local scr = screen() or { full = { x = 0, y = 0, w = 1512, h = 982 }, bar = 24, notched = false, notch = 0 }
+  return canvas((frameFor(scr, 240, 32, scr.notched)))
+end
+
+local function buildHit()   -- the clicks; render() gives it the island's place and shapes
+  local c = canvas({ x = 0, y = 0, w = 1, h = 1 })
+  U.opt(c, "mouseCallback", clicked)
   return c
 end
 
@@ -281,25 +381,25 @@ local function place(v, scr)
   local look = U.display()
   local still = look.ReduceMotion == true
   local solid = look.IncreaseContrast == true or look.ReduceTransparency == true
-  local notched = scr.notched
+  local notched = scr.notched and not v.capsule          -- out of the notch, or a capsule under the menu bar
   local band = notched and scr.bar or 32                 -- the wings' band: the menu bar's height, or the capsule's
-  local top = notched and 0 or (scr.bar + 6)             -- a capsule sits 6 under the menu bar
   local rowTop = band + (v.kind == "working" and 3 or 4)
   local rowH = v.rows > 0 and (v.rows * (v.size == 13 and 18 or 20)) or 0
   local h = v.rows > 0 and (band + 4 + rowH + (v.rows > 1 and 8 or 10)) or band
   local w = v.w
-  local x0 = C + M
+  local frame, x0, top = frameFor(scr, w, h, notched)    -- the canvas on the screen; the island's corner in the canvas
   local els = {}
   -- 1: the island; 2: its edge (only with Increase Contrast, or round a capsule); 3: the words
+  -- (the shapes with the ids "island" and "stop" are the ones that take clicks: render() copies them to the click canvas)
   if notched then
     els[1] = { id = "island", type = "segments", action = "fill", closed = true, coordinates = outline(x0, w, h, v.rows > 0 and 22 or 14),
-      fillColor = grey(0, 1), trackMouseDown = true, withShadow = true, shadow = { blurRadius = 9, color = grey(0, 0.32), offset = { h = -3, w = 0 } } }
+      fillColor = grey(0, 1), withShadow = true, shadow = { blurRadius = 9, color = grey(0, 0.32), offset = { h = -3, w = 0 } } }
     els[2] = { type = "segments", action = "stroke", closed = true, coordinates = outline(x0, w, h, v.rows > 0 and 22 or 14),
       strokeColor = grey(1, solid and 0.75 or 0), strokeWidth = 1 }
   else
     local r = math.min(16, h / 2)
     els[1] = { id = "island", type = "rectangle", action = "fill", frame = { x = x0, y = top, w = w, h = h }, roundedRectRadii = { xRadius = r, yRadius = r },
-      fillColor = grey(0, solid and 1 or 0.94), trackMouseDown = true, withShadow = true, shadow = { blurRadius = 14, color = grey(0, 0.28), offset = { h = -4, w = 0 } } }
+      fillColor = grey(0, solid and 1 or 0.94), withShadow = true, shadow = { blurRadius = 14, color = grey(0, 0.28), offset = { h = -4, w = 0 } } }
     els[2] = { type = "rectangle", action = "stroke", frame = { x = x0 + 0.5, y = top + 0.5, w = w - 1, h = h - 1 }, roundedRectRadii = { xRadius = r - 0.5, yRadius = r - 0.5 },
       strokeColor = grey(1, solid and 0.75 or 0.14), strokeWidth = 1 }
   end
@@ -339,9 +439,9 @@ local function place(v, scr)
     els[#els + 1] = { type = "arc", action = "stroke", center = { x = L + 7, y = midY }, radius = 6, startAngle = 0, endAngle = 180, arcRadii = false,
       strokeColor = acc, strokeWidth = 2, strokeCapStyle = "round" }
     live.spin = #els
-    els[#els + 1] = { id = "stop", type = "circle", action = "fill", center = { x = R - 10, y = midY }, radius = 10, fillColor = grey(1, 0.14), trackMouseDown = true }
-    els[#els + 1] = { id = "stop", type = "rectangle", action = "fill", frame = { x = R - 13.5, y = midY - 3.5, w = 7, h = 7 },
-      roundedRectRadii = { xRadius = 1.5, yRadius = 1.5 }, fillColor = WHITE, trackMouseDown = true }
+    els[#els + 1] = { id = "stop", type = "circle", action = "fill", center = { x = R - 10, y = midY }, radius = 10, fillColor = grey(1, 0.14) }
+    els[#els + 1] = { type = "rectangle", action = "fill", frame = { x = R - 13.5, y = midY - 3.5, w = 7, h = 7 },
+      roundedRectRadii = { xRadius = 1.5, yRadius = 1.5 }, fillColor = WHITE }
   elseif v.kind == "speaking" or v.kind == "said" then
     els[3].text = styled({ { table.concat(v.lines, "\n"), WHITE } }, 14, "center", "wordWrap")
     if #v.lines > 1 then   -- each line its own: the second is cut at its end, never wrapped to a third
@@ -377,28 +477,45 @@ local function place(v, scr)
     if v.left then chip(v.left, false) end
     if v.right then chip(v.right, true) end
   end
-  return els, w, h + top
+  -- the picture's canvas, and the island's own rectangle on the screen (what the click canvas covers)
+  return els, frame, { x = frame.x + x0, y = frame.y + top, w = w, h = h }
+end
+
+-- away(): take the island off the screen at once, the picture and the canvas that takes its clicks
+function H.away()
+  if H.pill then H.pill:hide() end
+  if H.hit then H.hit:hide() end
+  H.visible = false
 end
 
 function H.render()
   if not J.cfg.hud.island then return end
   if not H.pill then H.pill = build() end
+  if not H.hit then H.hit = buildHit() end
   local scr = screen()
   local v = scr and view(scr) or nil
   local still = U.display().ReduceMotion == true
   if v then
-    local els, w, h = place(v, scr)
-    H.pill:frame(frameFor(scr, w, h))
+    local els, frame, body = place(v, scr)
+    H.pill:frame(frame)
     for i, e in ipairs(els) do H.pill[i] = e end
     for i = H.n, #els + 1, -1 do H.pill[i] = nil end   -- the elements of the last look that this one doesn't have
     H.n = #els
+    -- the clicks: the island's own rectangle, with its shape and the stop button's where they are in the picture
+    H.hit:frame(body)
+    local n = 0
+    for _, e in ipairs(els) do
+      if HOT[e.id] then n = n + 1; H.hit[n] = ghost(e, frame.x - body.x, frame.y - body.y) end
+    end
+    for i = (H.hot or 0), n + 1, -1 do H.hit[i] = nil end
+    H.hot = n
     H.kind, H.shown = v.kind, v.words or ""
     -- It fades in and goes at once. A fade-out that was still running when the island was wanted again would hide
     -- it after it had been shown; alpha(1) undoes any half-finished fade.
-    if not H.visible then U.opt(H.pill, "alpha", 1); H.pill:show(still and 0 or 0.18); H.visible = true end
+    if not H.visible then U.opt(H.pill, "alpha", 1); H.pill:show(still and 0 or 0.18); H.hit:show(); H.visible = true end
   else
     H.kind, H.shown = nil, ""
-    if H.visible then H.pill:hide(); H.visible = false end
+    if H.visible then H.away() end
   end
   -- the level, the waveform, the shimmer and the spinner move while Jarvis is doing something; a quiet island costs
   -- nothing. With Reduce Motion only the spinner turns.
@@ -465,8 +582,9 @@ end
 -- saying(): what the island says right now, as plain words ("" when it is hidden)
 function H.saying() return H.visible and H.shown or "" end
 
--- While the app in front has so many menus that they reach under the quiet island, the island steps aside. Read once
--- when the app in front changes (one Accessibility read), never on a timer.
+-- While the app in front has so many menus that they reach under the quiet island's left wing (the wing and its
+-- corner), the island leaves the menu bar: view() then draws it as the capsule under the notch. Read once when the app
+-- in front changes (one Accessibility read), never on a timer. The icons on the right are looked at again then too.
 function H.checkMenus()
   local reach = false
   pcall(function()
@@ -479,10 +597,12 @@ function H.checkMenus()
       local f = item:attributeValue("AXFrame")
       if f and f.x and f.w and f.x < scr.full.x + scr.full.w / 2 then edge = math.max(edge, f.x + f.w) end
     end
-    local left = scr.full.x + (scr.full.w - (scr.notch + 2 * QUIET_WING)) / 2
+    local left = scr.full.x + (scr.full.w - scr.notch) / 2 - QUIET_WING - C
     reach = edge > left
   end)
-  if reach ~= (H.menusReach == true) then H.menusReach = reach; H.render() end
+  local changed = reach ~= (H.menusReach == true)
+  H.menusReach, H.icons = reach, nil
+  if changed or H.kind == "quiet" then H.render() end
 end
 
 -- flash(text, seconds): a short line from Jarvis in the island ("Muted.", an answer while the voice is off).
@@ -664,6 +784,7 @@ function H.start()
   H.infoTimer = U.every(20, H.pollInfo)
   H.screenWatcher = hs.screen.watcher.new(function()
     dropReactor()   -- the screens changed: draw the rings again for the new one
+    H.icons = nil   -- ...and look again at where the menu bar's icons are
     H.render()
   end)
   H.screenWatcher:start()

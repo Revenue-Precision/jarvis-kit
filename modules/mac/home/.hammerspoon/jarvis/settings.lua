@@ -183,7 +183,7 @@ end
 local function applyHud()
   local H = J.hud
   if not H then return end
-  if J.cfg.hud.island == false and H.pill and H.visible then pcall(function() H.pill:hide() end); H.visible = false end
+  if J.cfg.hud.island == false and H.visible then pcall(H.away) end   -- the picture, and the canvas that takes its clicks
   pcall(H.render)
 end
 

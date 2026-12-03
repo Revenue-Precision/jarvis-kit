@@ -210,6 +210,7 @@ Do these once, in order. Each line says what should happen.
 8. `jarvis-routine add "every weekday at 9, tell me what's on my calendar today"`. *"Routine added: ..."; it shows under Routines in the menu.*
 9. In Notes, with a note open: `jarvis-mac ui`. *A numbered list of the window's buttons and fields.* Then `jarvis-mac menu "File > New Note"`. *A new note, and your pointer didn't move.*
 10. Put an app in full screen and hold `⌃⌥V`. *The island still appears.* (If it doesn't: Hammerspoon's Dock icon is on; `jarvis doctor` says how to switch it off.)
+11. While the island shows a count (step 7), click the menu bar icon nearest to it, then the island itself. *The icon's menu opens as usual; the island opens Needs you. On a screen without a notch, every icon above the capsule works. On a notch with an icon right beside the notch, the chips sit in a capsule under the notch, not on the icon.*
 
 ## Keys
 
@@ -243,6 +244,12 @@ and the next meeting, focus time left or jobs running. Nothing needs you and no 
 *Needs you* (or, when nothing does, what Jarvis last said); right-click to stop it talking. It shows over full-screen
 apps too, where it keeps the chips to itself and appears only while Jarvis is active. On a screen without a notch it is
 a dark capsule just under the menu bar.
+
+The island keeps out of the menu bar's way. Only the island itself takes clicks: a click beside it, or on the menu bar
+above a capsule, goes where it would without Jarvis. On a notch, when something is already where the two chips would
+go (the menus of the app in front on the left, a menu bar icon on the right, Jarvis's own included), the chips move
+into a small capsule under the notch. While Jarvis listens, works or answers, the island does cover the menu bar either
+side of the notch for those few seconds.
 
 ![The island while Jarvis listens](img/mac/island-listening.png)
 
@@ -484,6 +491,10 @@ tail -50 ~/.local/state/voice-command/log.txt     # what the voice heard and did
   start with your Terminal's PATH. Open Terminal, go to the kit (`cd ~/Work/jarvis-kit`) and run `./install-mac.sh`
   again: it remembers where your tools are.
 - **Nothing shows over a full-screen app.** Hammerspoon's Dock icon is on (`jarvis doctor` says how to switch it off).
+- **A menu bar icon next to the island does nothing when clicked.** While Jarvis listens, works or answers, the
+  island covers that part of the menu bar for a few seconds: click again once it has shrunk. If it happens while the
+  island is quiet, that is a fault: tell Jarvis, and meanwhile `jarvis-mac setting set hud.island off` takes the island
+  away (its short lines come as notifications instead).
 - **Terminal says "systemctl: command not found" or "jarvis-agents: command not found".** The PATH line isn't in a
   file your shell reads. `jarvis doctor` says which file (run it as `~/.local/bin/jarvis doctor`); running
   `./install.sh` again from `~/Work/jarvis-kit` adds the line to `~/.zprofile` and to bash's login file. Then open a new

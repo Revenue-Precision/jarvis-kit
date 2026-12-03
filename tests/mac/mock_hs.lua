@@ -103,6 +103,61 @@ hs.canvas = { windowLevels = { overlay = 102, desktop = -2147483623, status = 25
     M.canvases[#M.canvases + 1] = c
     return c
   end }
+-- click(x, y [, "right"]): a mouse button goes down at a point of the screen. As on a Mac:
+--   * a canvas that is showing and has a mouse callback takes every click inside its frame, where it is drawn on and
+--     where it is clear alike (libcanvas.m: mouseCallback() switches the window's ignoresMouseEvents off); a canvas
+--     without a callback lets every click through;
+--   * the callback is called only for an element with trackMouseDown under the pointer, with that element's id
+--     (libcanvas.m mouseDown: the topmost such element whose shape holds the point). A click on the rest of the
+--     canvas is taken and nothing is called (canvasMouseEvents, which would report those as "_canvas_", is off unless
+--     asked for, and Jarvis never asks).
+-- Returns the canvas that took the click and the id it reported (nil: no element), or nothing at all when the click
+-- went through every Jarvis canvas to whatever is under them: the menu bar, a window. (Window levels aren't modelled:
+-- of two listening canvases at one point, the one made last takes it.)
+local function holds(e, c, px, py)
+  local f = e.frame or { x = 0, y = 0, w = c._frame.w, h = c._frame.h }
+  if e.type == "rectangle" then
+    if px < f.x or py < f.y or px > f.x + f.w or py > f.y + f.h then return false end
+    local r = e.roundedRectRadii and e.roundedRectRadii.xRadius or 0
+    local cx = math.max(f.x + r, math.min(f.x + f.w - r, px))     -- the nearest point of the rectangle its corners are rounded from
+    local cy = math.max(f.y + r, math.min(f.y + f.h - r, py))
+    return (px - cx) ^ 2 + (py - cy) ^ 2 <= r * r + 1e-9
+  elseif e.type == "circle" then
+    return (px - e.center.x) ^ 2 + (py - e.center.y) ^ 2 <= e.radius ^ 2
+  elseif e.type == "segments" then   -- a closed path, its curves taken as straight lines between their ends
+    local inside, pts = false, e.coordinates
+    local j = #pts
+    for i = 1, #pts do
+      local a, b = pts[i], pts[j]
+      if ((a.y > py) ~= (b.y > py)) and (px < (b.x - a.x) * (py - a.y) / (b.y - a.y) + a.x) then inside = not inside end
+      j = i
+    end
+    return inside
+  end
+  return false
+end
+function M.click(x, y, button)
+  local was = M.buttons
+  M.buttons = { [button or "left"] = true }
+  local took, id
+  for i = #M.canvases, 1, -1 do
+    local c = M.canvases[i]
+    local f = c._frame
+    if c._shown and rawget(c, "_mouse") and x >= f.x and x < f.x + f.w and y >= f.y and y < f.y + f.h then
+      took = c
+      local n = 0
+      while rawget(c, n + 1) do n = n + 1 end
+      for k = n, 1, -1 do
+        local e = rawget(c, k)
+        if e.trackMouseDown and e.action ~= "skip" and holds(e, c, x - f.x, y - f.y) then id = e.id or k; break end
+      end
+      if id then c._mouse(c, "mouseDown", id, x - f.x, y - f.y) end
+      break
+    end
+  end
+  M.buttons = was
+  return took, id
+end
 -- hs.drawing is deprecated in Hammerspoon and due to go: it is left out here so a new use fails the tests
 M.buttons = { left = true }
 hs.eventtap = {
@@ -132,7 +187,14 @@ hs.hotkey = {
   new = function(mods, key, fn) local h = obj("hotkey"); h.fn = fn; return h end,
   systemAssigned = function(mods, key) if key == "taken" then return { enabled = true } end; return false end,
 }
-hs.menubar = { new = function(inBar, autosave) local m = obj("menubar"); m.autosave = autosave; M.menubar = m; return m end }
+-- where Jarvis's icon is in the menu bar (hs.menubar:frame()): well to the right of the notch unless a test moves it;
+-- false = not in the menu bar (frame() then gives nil); "missing" = a Hammerspoon whose menu bar items have no frame()
+M.menubarFrame = { x = 1290, y = 0, w = 30, h = 38 }
+hs.menubar = { new = function(inBar, autosave)
+  local m = obj("menubar", { frame = function()
+    if M.menubarFrame == "missing" then error("attempt to call a nil value (method 'frame')") end
+    return M.menubarFrame or nil
+  end }); m.autosave = autosave; M.menubar = m; return m end }
 hs.chooser = { new = function(fn) local c = obj("chooser", { isVisible = function() return false end }); c.fn = fn; M.chooser = c; return c end }
 hs.webview = {
   usercontent = { new = function(name) local u = obj("usercontent"); rawset(u, "setCallback", function(self, fn) self.fn = fn; M.usercontent = self; return self end); return u end },
@@ -190,7 +252,11 @@ M.focused = M.wins[1]
 local filter = { windowFocused = "windowFocused", windowTitleChanged = "windowTitleChanged" }
 filter.new = function() local f = obj("filter"); f.subs = {}
   rawset(f, "subscribe", function(self, ev, fn) self.subs[ev] = fn; M.filter = self; return self end); return f end
-hs.window = { focusedWindow = function() return M.focused end, orderedWindows = function() return M.wins end,
+-- M.cgWindows: what the window server lists (hs.window.list), as CGWindowListCopyWindowInfo names things. Tests put
+-- other apps' menu bar icons here: { kCGWindowLayer = 25, kCGWindowOwnerName = "Dropbox", kCGWindowBounds = { X, Y, Width, Height } }
+M.cgWindows = {}
+hs.window = { list = function(all) rec("windowList", all); return M.cgWindows end,
+  focusedWindow = function() return M.focused end, orderedWindows = function() return M.wins end,
   allWindows = function() return M.wins end, get = function(id) for _, w in ipairs(M.wins) do if w:id() == id then return w end end end, filter = filter }
 -- M.running: the apps "open" right now (tests add to it). get() and find() are as loose as the real ones: part of a
 -- name is enough, then window titles, and then what comes back is a window, not an app.
