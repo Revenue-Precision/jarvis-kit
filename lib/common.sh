@@ -41,6 +41,22 @@ backup_file() {
   manifest_add backup "$p" "$dst"
 }
 
+# A file of yours the kit edits in place (~/.claude/settings.json, ~/.claude/CLAUDE.md): an exact copy from before its
+# first edit (pristine_save), and its checksum after each edit (pristine_mark). `jarvis-kit uninstall` puts the copy
+# back byte for byte when nothing else changed the file since; otherwise it takes out only Jarvis's lines.
+pristine_save() {   # pristine_save PATH   (before editing it)
+  local p=$1 dst
+  [ "$DRY" = 1 ] && return 0
+  grep -q "^pristine $p " "$MANIFEST" 2>/dev/null && return 0
+  grep -qxF "pristinenone $p" "$MANIFEST" 2>/dev/null && return 0
+  if [ -e "$p" ]; then
+    dst=$KIT_STATE/pristine/${p#"$HOME"/}; mkdir -p "$(dirname "$dst")"; cp -p "$p" "$dst"; manifest_add pristine "$p" "$dst"
+  else manifest_add pristinenone "$p"; fi
+}
+pristine_mark() {   # pristine_mark PATH   (after editing it)
+  [ "$DRY" = 1 ] || [ ! -f "$1" ] || manifest_add edited "$(sha256sum < "$1" | cut -c1-64)" "$1"
+}
+
 has_module() { [[ " $MODULES " == *" $1 "* ]]; }
 
 # Which system this is: Darwin on a Mac (JARVIS_OS_OVERRIDE lets the tests pretend).

@@ -8,6 +8,14 @@ install-windows.ps1 — Jarvis on Windows, from nothing. Run this in PowerShell 
                                         scheduled tasks, your own ~/.claude untouched (for trying it out, and the tests)
   .\install-windows.ps1 -- <options>    anything after -- goes to install.sh (--yes, --name Sam, --no-claude-hooks ...)
 
+On a PC that already has a Claude Code setup (other tools' hooks in ~/.claude/settings.json, a CLAUDE.md of your own),
+install.sh leaves those two files exactly as they are, keeps Jarvis's own Claude runs away from those hooks, switches
+on only the talk key, and replaces no file it didn't put there. -DryRun shows what it would change, as a diff. To allow more:
+  -AllowClaudeHooks       Jarvis's hooks in settings.json too (--allow-claude-hooks)
+  -AllowClaudeMd          the kit-rules line in CLAUDE.md too (--allow-claude-md)
+  -AllowBackgroundJobs    the timed jobs too: morning brief, day wrap, meetings (--allow-background-jobs)
+  -AllowReplace           replace files Jarvis didn't put there, backed up first (--allow-replace)
+
 It installs, per user and only when missing: Git for Windows (Jarvis's scripts run in its Git Bash), Python 3, jq and the
 GitHub CLI. Nothing is removed. No administrator rights are needed. Without winget (Windows Sandbox, some company PCs)
 jq is downloaded from its GitHub release instead and checked against its published SHA-256; Git and Python then have
@@ -23,6 +31,10 @@ param(
   [switch]$Check,
   [switch]$DryRun,
   [string]$SandboxHome = "",
+  [switch]$AllowClaudeHooks,
+  [switch]$AllowClaudeMd,
+  [switch]$AllowBackgroundJobs,
+  [switch]$AllowReplace,
   [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest = @()
 )
 $ErrorActionPreference = 'Stop'
@@ -113,6 +125,10 @@ if (-not $bash) {
 # --- hand over to install.sh, in Git Bash
 $args2 = @()
 if ($DryRun) { $args2 += '--dry-run' }
+if ($AllowClaudeHooks) { $args2 += '--allow-claude-hooks' }
+if ($AllowClaudeMd) { $args2 += '--allow-claude-md' }
+if ($AllowBackgroundJobs) { $args2 += '--allow-background-jobs' }
+if ($AllowReplace) { $args2 += '--allow-replace' }
 $args2 += $Rest | Where-Object { $_ -ne '--' }
 $env:JARVIS_TERMINAL_PATH = $null
 $py = Find-Python

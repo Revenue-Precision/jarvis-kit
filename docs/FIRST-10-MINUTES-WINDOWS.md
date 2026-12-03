@@ -36,6 +36,9 @@ powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
 - Then it runs the kit's installer in Git Bash: it asks your name, copies Jarvis's files into your home, makes its
   scheduled jobs (Task Scheduler, folder **Jarvis**) and adds its hooks to Claude Code.
 - `-Check` only says what's missing; `-DryRun` says what it would do. Neither changes anything.
+- Already use Claude Code with other tools' hooks, or your own `~/.claude/CLAUDE.md`? Then Jarvis leaves both files
+  exactly as they are, keeps its own Claude runs away from those hooks and switches on only the talk key. Run
+  `-DryRun` first to see it; [WINDOWS.md](WINDOWS.md#next-to-another-claude-code-setup) has the flags that allow more.
 
 ## 2. Check it
 

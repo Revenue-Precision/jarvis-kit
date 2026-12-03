@@ -356,6 +356,51 @@ env HOME="$H2" bash "$KIT/install.sh" --yes --no-setup-voice --name Sam --module
 env HOME="$H2" bash -c ". '$H2/.local/share/jarvis/windows/env.sh'; jarvis-kit uninstall --yes --purge" > "$T/purge.log" 2>&1
 check "uninstall --purge on a fresh install: nothing of Jarvis is left (only the empty ~/.claude Claude Code uses)" "[ \"\$(cd '$H2' && find . -mindepth 1 | sort | tr '\\n' ' ')\" = './.claude ' ]"
 
+echo "== 9. next to another Claude Code setup (other tools' hooks, a CLAUDE.md of your own)"
+# a PC that already has a working setup: settings.json with other tools' hooks (CRLF, an accent, an env block) and a
+# CLAUDE.md of its own (CRLF). Jarvis must leave both exactly as they are, unless told otherwise.
+H3=$T/home3; mkdir -p "$H3/.claude"
+printf '{\r\n  "env": {\r\n    "SOME_TOOL": "1"\r\n  },\r\n  "hooks": {\r\n    "SessionStart": [\r\n      {\r\n        "hooks": [\r\n          {\r\n            "type": "command",\r\n            "command": "python -I other-tool/boot.py caf\xc3\xa9"\r\n          }\r\n        ]\r\n      }\r\n    ],\r\n    "Stop": [\r\n      {\r\n        "hooks": [\r\n          {\r\n            "type": "command",\r\n            "command": "other-tool-gate"\r\n          }\r\n        ]\r\n      }\r\n    ]\r\n  }\r\n}\r\n' > "$H3/.claude/settings.json"
+printf '# My rules\r\n\r\n- keep it short\r\n' > "$H3/.claude/CLAUDE.md"
+sums3() { (cd "$H3/.claude" && sha256sum settings.json CLAUDE.md); }
+SUMS3=$(sums3)
+I3() { env HOME="$H3" bash "$KIT/install.sh" --yes --no-setup-voice --name Sam --modules core,work "$@"; }
+U3() { env HOME="$H3" bash -c ". '$H3/.local/share/jarvis/windows/env.sh'; jarvis-kit uninstall --yes"; }
+newer3() { find "$H3" -newer "$T/mark3"; }
+touch "$T/mark3"; sleep 1
+I3 --dry-run > "$T/dry3.log" 2>&1
+check "--dry-run next to it: nothing written in the home, both files as they were" '[ -z "$(newer3)" ] && [ "$(sums3)" = "$SUMS3" ]'
+check "...and it says so: both files left alone, Jarvis's runs without their hooks, only the talk key" "grep -q 'has 2 hook(s) of other tools: left exactly as it is' '$T/dry3.log' && grep -q 'CLAUDE.md is yours: left exactly as it is' '$T/dry3.log' && grep -q 'JARVIS_CLAUDE_ISOLATE=1' '$T/dry3.log' && grep -q 'held back.*jarvis-eod.timer.*jarvis-night.timer' '$T/dry3.log'"
+I3 --dry-run --allow-claude-hooks --allow-claude-md > "$T/dry3b.log" 2>&1
+check "--dry-run --allow-claude-hooks --allow-claude-md: the exact change to both files, as a diff, and still nothing written" "grep -q '^      +.*jarvis-session-hook' '$T/dry3b.log' && grep -q '^      +@~/.config/jarvis/kit-rules.md' '$T/dry3b.log' && grep -q '^      @@ ' '$T/dry3b.log' && [ -z \"\$(newer3)\" ]"
+I3 > "$T/inst3.log" 2>&1
+check "install next to it: settings.json and CLAUDE.md byte for byte as they were, nothing else in ~/.claude" '[ "$(sums3)" = "$SUMS3" ] && [ "$(ls -A "$H3/.claude" | tr "\n" " ")" = "CLAUDE.md settings.json " ]'
+check "...Jarvis's own Claude runs are set to skip their hooks (kit.env JARVIS_CLAUDE_ISOLATE=1)" "grep -qE '^JARVIS_CLAUDE_ISOLATE=\"?1\"?\$' '$H3/.config/jarvis/kit.env'"
+env HOME="$H3" FAKE_STATE="$T/iso" bash -c "mkdir -p \"\$FAKE_STATE\"; . '$H3/.local/share/jarvis/windows/env.sh'; PATH='$FAKE':\$PATH; cd ~; jarvis-claude test -p hello" >/dev/null 2>&1
+check "...jarvis-claude then calls Claude with --setting-sources \"\" (no settings files, so no other tool's hook fires)" "grep -q -- 'ARGS --setting-sources  -p hello' '$T/iso/claude.log'"
+env HOME="$H3" bash -c ". '$H3/.local/share/jarvis/windows/env.sh'; jarvis-kit doctor" > "$T/doctor3.log" 2>&1
+check "...jarvis-kit doctor: the missing hooks are a note, not something to fix" "grep -q \"hooks aren't in ~/.claude/settings.json: it was left alone\" '$T/doctor3.log' && ! grep -q 'claude-hooks.py install' '$T/doctor3.log'"
+U3 > "$T/un3.log" 2>&1
+check "uninstall: both files still byte for byte as they were" '[ "$(sums3)" = "$SUMS3" ]'
+I3 --allow-claude-hooks --allow-claude-md > "$T/inst3b.log" 2>&1
+check "with --allow-claude-hooks --allow-claude-md: Jarvis's entries added, the others' kept" "grep -q jarvis-session-hook '$H3/.claude/settings.json' && grep -q other-tool-gate '$H3/.claude/settings.json' && tr -d '\\r' < '$H3/.claude/CLAUDE.md' | grep -qx '@~/.config/jarvis/kit-rules.md'"
+crlf_all() { [ "$(tr -cd '\r' < "$1" | wc -c)" = "$(wc -l < "$1")" ]; }
+check "...each file keeps its form: CRLF on every line, the accent as it was (not \\u00e9), its exact copy kept outside ~/.claude" 'crlf_all "$H3/.claude/settings.json" && crlf_all "$H3/.claude/CLAUDE.md" && grep -q "caf"$'"'"'\xc3\xa9'"'"' "$H3/.claude/settings.json" && ! grep -q u00e9 "$H3/.claude/settings.json" && [ -f "$H3/.local/share/jarvis-kit/pristine/.claude/settings.json" ] && [ "$(ls -A "$H3/.claude" | tr "\n" " ")" = "CLAUDE.md settings.json " ]'
+check "...a Jarvis hook on a PC without Jarvis (settings.json copied over) does nothing instead of failing" 'grep -qF "[ -x \\\"\$f\\\" ] && \\\"\$f\\\" || true" "$H3/.claude/settings.json"'
+U3 > "$T/un3b.log" 2>&1
+check "...uninstall puts both back byte for byte" '[ "$(sums3)" = "$SUMS3" ] && grep -q "put ~/.claude/settings.json back exactly" "$T/un3b.log"'
+I3 --allow-claude-hooks --allow-claude-md > "$T/inst3c.log" 2>&1
+"$PYW" -c 'import json,sys; p=sys.argv[1]; d=json.loads(open(p,"rb").read().decode()); d["hooks"]["Stop"].append({"hooks":[{"type":"command","command":"added-later"}]}); open(p,"wb").write((json.dumps(d,indent=2,ensure_ascii=False)+"\n").replace("\n","\r\n").encode())' "$(cygpath -w "$H3/.claude/settings.json")"
+printf 'a later rule\r\n' >> "$H3/.claude/CLAUDE.md"
+U3 > "$T/un3c.log" 2>&1
+check "changed by another tool after the install: uninstall takes out only Jarvis's lines, keeps the change and CRLF" '! grep -q jarvis- "$H3/.claude/settings.json" && grep -q added-later "$H3/.claude/settings.json" && grep -q other-tool-gate "$H3/.claude/settings.json" && crlf_all "$H3/.claude/settings.json" && printf "# My rules\r\n\r\n- keep it short\r\na later rule\r\n" | cmp -s - "$H3/.claude/CLAUDE.md"'
+H4=$T/home4; mkdir -p "$H4/.local/bin"; echo 'mine' > "$H4/.local/bin/jarvis-do"
+env HOME="$H4" bash "$KIT/install.sh" --yes --no-setup-voice --name Sam --modules core > "$T/inst4.log" 2>&1; rc4=$?
+check "a file in your home that Jarvis didn't put there: install refuses and writes nothing" '[ "$rc4" != 0 ] && grep -q "nothing installed" "$T/inst4.log" && [ "$(cat "$H4/.local/bin/jarvis-do")" = mine ] && [ "$(cd "$H4" && find . -type f | tr "\n" " ")" = "./.local/bin/jarvis-do " ]'
+env HOME="$H4" bash "$KIT/install.sh" --yes --no-setup-voice --name Sam --modules core --allow-replace > "$T/inst4b.log" 2>&1
+env HOME="$H4" bash -c ". '$H4/.local/share/jarvis/windows/env.sh'; jarvis-kit uninstall --yes" > "$T/un4.log" 2>&1
+check "...with --allow-replace it is backed up first, and uninstall puts it back" '[ "$(cat "$H4/.local/bin/jarvis-do")" = mine ]'
+
 echo "== your own setup"
 check "your real ~/.claude/settings.json and CLAUDE.md are exactly as before" "[ \"\$(real_sums)\" = '$REAL_BEFORE' ]"
 check "no task was added to Task Scheduler's Jarvis folder" "[ \"\$(schtasks.exe //Query //FO CSV //NH 2>/dev/null | grep -ci '\\\\Jarvis\\\\' || true)\" = '$TASKS_BEFORE' ]"

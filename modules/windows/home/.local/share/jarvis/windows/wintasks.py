@@ -403,6 +403,11 @@ def install(unit):
     xml = task_xml(unit)
     TASKS.mkdir(parents=True, exist_ok=True)
     f = TASKS / f"{task_of(unit)}.xml"
+    # a task by that name that Jarvis didn't make (no record of it here) is someone else's: never overwritten
+    if live() and not f.exists() and os.environ.get("JARVIS_WIN_TASKS_REPLACE") != "1":
+        if schtasks("/Query", "/TN", FOLDER + task_of(unit))[0] == 0:
+            raise Unsupported(f"Task Scheduler already has {FOLDER}{task_of(unit)} and Jarvis didn't make it: left alone "
+                              "(JARVIS_WIN_TASKS_REPLACE=1 replaces it)")
     f.write_text(xml, encoding="utf-16")
     rc, out = schtasks("/Create", "/F", "/TN", FOLDER + task_of(unit), "/XML", str(f))
     if rc:

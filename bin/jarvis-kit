@@ -164,7 +164,13 @@ doctor)
   fi
   [[ " $MODULES " == *" work "* ]] && note "the work brief and meeting alerts read Gmail and Google Calendar: connect both at claude.ai, Settings, Connectors (once)"
   info "Needs you and Claude Code sessions"
-  chk "Jarvis's hooks are in ~/.claude/settings.json (sessions waiting for you, permission requests)" "grep -q jarvis-session-hook '$HOME/.claude/settings.json'" "run: python3 ~/.local/share/jarvis/mac/claude-hooks.py install"
+  if grep -q jarvis-session-hook "$HOME/.claude/settings.json" 2>/dev/null || grep -q '^claudehooks ' "$MANIFEST" 2>/dev/null || [ ! -f "$HOME/.claude/settings.json" ]; then
+    chk "Jarvis's hooks are in ~/.claude/settings.json (sessions waiting for you, permission requests)" "grep -q jarvis-session-hook '$HOME/.claude/settings.json'" "run: python3 ~/.local/share/jarvis/mac/claude-hooks.py install"
+  else
+    note "Jarvis's hooks aren't in ~/.claude/settings.json: it was left alone, next to other tools' hooks. The Needs-you list doesn't show your Claude Code sessions (everything else works). To add them: ./install.sh --allow-claude-hooks"
+  fi
+  [ "$(sed -n 's/^JARVIS_CLAUDE_ISOLATE="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$HOME/.config/jarvis/kit.env" 2>/dev/null)" = 1 ] \
+    && note "Jarvis's own Claude runs don't fire the hooks in your settings files (kit.env JARVIS_CLAUDE_ISOLATE=1)"
   info "Task Scheduler"
   if "$HOME/.local/share/jarvis/windows/shims/python3" "$(cygpath -w "$WSH/wintasks.py")" live 2>/dev/null; then
     bad_t=$("$HOME/.local/share/jarvis/windows/shims/python3" "$(cygpath -w "$WSH/wintasks.py")" check 2>&1)
@@ -447,17 +453,43 @@ uninstall)
     # would hide a ~/.profile made later)
     if grep -qxF "pathnew $h" "$MANIFEST" && ! grep -q '[^[:space:]]' "$h"; then rm -f "$h"; ok "removed $h (the installer made it)"; fi
   done
-  for h in $(mf claudehooks); do   # Mac: Jarvis's hooks in ~/.claude/settings.json (everything else in it stays)
-    if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove Jarvis's hooks from $h"
-    elif [ -f "$HOME/.local/share/jarvis/mac/claude-hooks.py" ]; then python3 "$HOME/.local/share/jarvis/mac/claude-hooks.py" remove && ok "removed Jarvis's hooks from $h"; fi
-  done
-  # the kit's import lines in ~/.claude/CLAUDE.md (the rest of the file stays); the file goes when the installer made it
+  # A file of yours the kit edited in place: put back byte for byte from the copy taken before its first edit, when
+  # nothing else changed it since (its checksum is still the one after Jarvis's last edit). Otherwise only Jarvis's
+  # entries come out, and your later changes stay.
+  restore_exact() {   # restore_exact PATH: 0 = put back exactly (or removed: the installer made it)
+    local p=$1 last now copy
+    last=$(awk -v f="$p" 'substr($0, 1, 7) == "edited " && substr($0, 73) == f { s = substr($0, 8, 64) } END { print s }' "$MANIFEST")
+    [ -n "$last" ] || return 1
+    [ -f "$p" ] && now=$(sha256sum < "$p" | cut -c1-64)
+    if [ "${now:-}" != "$last" ]; then say_ "  ~/${p#"$HOME"/} changed since Jarvis edited it: only Jarvis's lines come out, the rest stays"; return 1; fi
+    copy=$(mf pristine | awk -v f="$p" 'index($0, f " ") == 1 { print substr($0, length(f) + 2); exit }')
+    if [ -n "$copy" ] && [ -f "$copy" ]; then
+      if [ "$DRY" = 1 ]; then say_ "  [dry-run] put ~/${p#"$HOME"/} back exactly as it was before Jarvis"; return 0; fi
+      cp -p "$copy" "$p" && ok "put ~/${p#"$HOME"/} back exactly as it was before Jarvis"
+    elif grep -qxF "pristinenone $p" "$MANIFEST"; then
+      run rm -f "$p"; [ "$DRY" = 1 ] || ok "removed ~/${p#"$HOME"/} (the installer made it)"
+    else return 1; fi
+  }
+  CS=$HOME/.claude/settings.json
+  if [ -n "$(mf claudehooks)" ] && ! restore_exact "$CS"; then   # Jarvis's hooks (everything else in the file stays)
+    if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove Jarvis's hooks from $CS"
+    elif [ -f "$HOME/.local/share/jarvis/mac/claude-hooks.py" ]; then
+      csn=$CS; chn=$HOME/.local/share/jarvis/mac/claude-hooks.py
+      is_windows && { csn=$(cygpath -w "$csn"); chn=$(cygpath -w "$chn"); }
+      CLAUDE_SETTINGS=$csn PYTHONUTF8=1 python3 "$chn" remove && ok "removed Jarvis's hooks from $CS"
+    fi
+  fi
+  # the kit's import lines in ~/.claude/CLAUDE.md (the rest of the file stays, CRLF lines too); the file goes when the
+  # installer made it
   CMD=$HOME/.claude/CLAUDE.md
-  if [ -f "$CMD" ] && grep -qE '^@~/\.config/jarvis/(kit|mac)-rules\.md$|^# Jarvis (kit|for Mac) rules \(added by jarvis-kit\)$' "$CMD"; then
+  if [ -f "$CMD" ] && tr -d '\r' < "$CMD" | grep -qE '^@~/\.config/jarvis/(kit|mac)-rules\.md$|^# Jarvis (kit|for Mac) rules \(added by jarvis-kit\)$' && ! restore_exact "$CMD"; then
     if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove the Jarvis rules lines from ~/.claude/CLAUDE.md"
     else
-      awk '/^# Jarvis (kit|for Mac) rules \(added by jarvis-kit\)$/ || /^@~\/\.config\/jarvis\/(kit|mac)-rules\.md$/ { if (blank) blank--; next }
-           /^$/ { blank++; next } { while (blank) { print ""; blank-- } print }' "$CMD" > "$CMD.jarvis-tmp" && mv "$CMD.jarvis-tmp" "$CMD"
+      # (BINMODE=3: Git Bash's awk would turn CRLF lines into LF ones)
+      awk -v BINMODE=3 '{ l = $0; sub(/\r$/, "", l) }
+           l ~ /^# Jarvis (kit|for Mac) rules \(added by jarvis-kit\)$/ || l ~ /^@~\/\.config\/jarvis\/(kit|mac)-rules\.md$/ { if (nb) nb--; next }
+           l == "" { b[++nb] = $0; next }
+           { for (i = 1; i <= nb; i++) print b[i]; nb = 0; print }' "$CMD" > "$CMD.jarvis-tmp" && mv "$CMD.jarvis-tmp" "$CMD"
       ok "removed the Jarvis rules lines from ~/.claude/CLAUDE.md"
       grep -qxF "claudemdnew $CMD" "$MANIFEST" && ! grep -q '[^[:space:]]' "$CMD" && rm -f "$CMD" && ok "removed ~/.claude/CLAUDE.md (the installer made it)"
     fi

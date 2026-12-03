@@ -75,17 +75,39 @@ Any HOME that isn't your Windows profile behaves this way, so the tests can neve
 | `~/.local/share/jarvis/mac/claude-hooks.py` | shared with the Mac: adds and removes Jarvis's Claude Code hooks |
 | `~/.config/jarvis/` | `kit.env` (with `JARVIS_OS=windows`), `windows-python`, `windows-path`, your settings |
 | `~/.config/systemd/user/` | the kit's unit files: Jarvis reads its schedules from them |
-| `~/.claude/settings.json` | Jarvis's hooks (permission requests and finished sessions go to Needs You); everything else in it stays |
-| `~/.claude/CLAUDE.md` | one line linking the kit's rules |
-| Task Scheduler, folder `\Jarvis\` | one task per scheduled job, for your user only, without admin rights; nothing runs at boot before you log in |
+| `~/.claude/settings.json` | Jarvis's hooks (permission requests and finished sessions go to Needs You); everything else in it stays. Not on a PC with other tools' hooks (below) |
+| `~/.claude/CLAUDE.md` | one line linking the kit's rules. Not on a PC with a CLAUDE.md of your own (below) |
+| Task Scheduler, folder `\Jarvis\` | one task per scheduled job, for your user only, without admin rights; nothing runs at boot before you log in. A task Jarvis didn't make is never replaced |
+
+### Next to another Claude Code setup
+
+A PC whose `~/.claude/settings.json` already has other tools' hooks, or that has its own `~/.claude/CLAUDE.md`, is
+someone's working setup. There the installer:
+
+- leaves `settings.json` and `CLAUDE.md` exactly as they are (byte for byte). `--allow-claude-hooks` and
+  `--allow-claude-md` (`-AllowClaudeHooks`, `-AllowClaudeMd`) add Jarvis's entries anyway: only those, the file keeps
+  its own form (indent, CRLF, letters as they are), and an exact copy is kept in `~/.local/share/jarvis-kit/pristine/`;
+- runs Jarvis's own Claude calls without your settings files (`kit.env` `JARVIS_CLAUDE_ISOLATE=1`: `jarvis-claude`
+  adds `--setting-sources ""`), so the other tools' hooks never fire for Jarvis's work. Your sign-in still works;
+- switches on only the talk key. The timed jobs (morning brief, day wrap, afternoon, meetings, the night job) each
+  start Claude on their own; `--allow-background-jobs` switches them on;
+- refuses to replace any file in your home that Jarvis didn't put there (`--allow-replace`: backed up first, put back
+  on uninstall).
+
+Without Jarvis's hooks, the Needs-you list doesn't show your Claude Code sessions; everything else works. On Windows
+Jarvis's hooks do nothing on a PC without Jarvis, so a `settings.json` copied to another PC stays harmless.
+
+`install-windows.ps1 -DryRun` (or `./install.sh --dry-run`) prints what it would do on your real home and changes
+nothing: with the allow flags, the exact change to both files as a diff.
 
 Every file is in the install manifest, with a backup of anything it replaced. `jarvis-kit uninstall`:
 
 - deletes every task Jarvis registered, from its own records (also jobs switched on after the install), stops the runs
   in progress, and removes the `\Jarvis\` folder in Task Scheduler once it is empty. A task Jarvis has no record of
   is never touched;
-- takes the hooks out of `settings.json` and the rules line out of `CLAUDE.md` (and deletes either file if the
-  installer made it and nothing else is in it now);
+- puts `settings.json` and `CLAUDE.md` back byte for byte when nothing else changed them since Jarvis did; if
+  something did, it takes out only Jarvis's hooks and rules line and keeps the rest, CRLF lines too (and deletes either
+  file if the installer made it and nothing else is in it now);
 - removes every installed file and the folders that held only them, and puts the backups back.
 
 Your data (tasks, jobs, briefs, logs, what Jarvis said) is kept. `jarvis-kit uninstall --purge` deletes that too, and
@@ -201,8 +223,10 @@ installs into a throwaway HOME (no task registered, your own `~/.claude` checked
 install, `PARITY.tsv` against the skip list, every stand-in, all of the kit's timers and paths turned into tasks, the
 runner (start, stop, restart, later), Needs You and approvals, the jobs and the morning brief with a pretend Claude,
 the voice with a pretend key, microphone and whisper.cpp, `jarvis-kit doctor`, the Windows Sandbox file, and
-uninstall (every installed file gone, a task switched on later deleted too, the Claude Code files cleaned) and
-`uninstall --purge` (nothing left in a fresh HOME). `JQ_DIR=<folder>` points it at a jq that isn't on PATH; with no jq the job and brief checks are skipped.
+uninstall (every installed file gone, a task switched on later deleted too, the Claude Code files cleaned),
+`uninstall --purge` (nothing left in a fresh HOME), and an install next to another Claude Code setup (both files left
+byte for byte, Jarvis's Claude runs isolated, only the talk key, a dry run that writes nothing, the allow flags, exact
+restore, a foreign file refused). `JQ_DIR=<folder>` points it at a jq that isn't on PATH; with no jq the job and brief checks are skipped.
 
 ### Not run yet
 
@@ -241,6 +265,9 @@ runs were blocked on the PC it was built on): the first real install is its firs
 13. After `jarvis-kit setup-voice`: `say "Good evening, sir."` speaks in Kokoro's voice; Win+Alt+. cuts it off.
 14. `jarvis-kit uninstall --purge`: Task Scheduler has no Jarvis folder left; `~/.claude/settings.json` has no Jarvis
     hooks; nothing of Jarvis is left in your home.
+15. On a PC with another Claude Code setup: `install-windows.ps1 -DryRun` first; after the install, the checksums of
+    `~/.claude/settings.json` and `CLAUDE.md` are unchanged, and a `jarvis-do` job doesn't show up in the other tools'
+    hook logs (`--setting-sources ""` really keeps them out).
 
 ## Not on Windows yet
 
