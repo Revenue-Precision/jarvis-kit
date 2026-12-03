@@ -19,7 +19,14 @@ set -uo pipefail
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) echo "tests/windows.sh runs on Windows, in Git Bash"; exit 0 ;; esac
 KIT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-win-test.XXXXXX"); H=$T/home; FAKE=$T/fake; mkdir -p "$H" "$FAKE"
-trap '[ -n "${JARVIS_TEST_KEEP:-}" ] && echo "kept: $T" || rm -rf "${T:?}"' EXIT
+# At the end, stop what the tests left running from the throwaway folder (a notification with buttons waits up to six
+# hours for an answer nobody gives here, and Windows won't delete a folder a process still has a file open in)
+leftovers() { ps -ef | grep -F "${T##*/}" | grep -v grep | awk '{print $2}'; }
+cleanup() {
+  local p; for p in $(leftovers); do [ "$p" != $$ ] && kill "$p" 2>/dev/null; done
+  [ -n "${JARVIS_TEST_KEEP:-}" ] && echo "kept: $T" || { sleep 1; rm -rf "${T:?}"; }
+}
+trap cleanup EXIT
 pass=0; fail=0; skip=0
 check() { if eval "$2" >/dev/null 2>&1; then pass=$((pass+1)); echo "  PASS $1"; else fail=$((fail+1)); echo "  FAIL $1"; fi; }
 skipped() { skip=$((skip+1)); echo "  SKIP $1"; }
