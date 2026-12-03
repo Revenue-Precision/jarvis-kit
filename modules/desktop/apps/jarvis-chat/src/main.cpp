@@ -24,6 +24,11 @@
 using Application = QApplication;  // the native file panel comes through Qt Widgets
 using Picker = DialogFilePicker;
 bool jarvisMacUnifyTitleBar(QWindow *window);  // theme_mac.mm
+#elif defined(Q_OS_WIN)
+#include <QApplication>
+#include "dialogfilepicker.h"
+using Application = QApplication;  // Windows has no desktop portal: its own file dialog, through Qt Widgets
+using Picker = DialogFilePicker;
 #else
 #include "portalfilepicker.h"
 using Application = QGuiApplication;

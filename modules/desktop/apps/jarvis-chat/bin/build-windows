@@ -1,0 +1,82 @@
+#!/bin/sh
+# Builds Jarvis Chat for Windows, in Git Bash, with Qt for MinGW (Qt's online installer, or aqtinstall).
+#
+#   bin/build-windows          -> build/windows/Jarvis Chat/jarvis-chat.exe with the Qt files it needs,
+#                                 and build/windows/Jarvis-Chat-<version>-windows.zip to hand out
+#   bin/build-windows --check  says which Qt and MinGW it would use, builds nothing (exit 1 when one is missing)
+#
+# Qt: QTDIR (the folder with bin/qmake.exe, e.g. C:/Qt/6.8.3/mingw_64), else the newest C:/Qt/6.*/mingw_64 or
+# ~/Qt/6.*/mingw_64. MinGW: Qt's own (Tools/mingw*_64 next to it), the one its libraries were built with; MINGW_DIR
+# names another. Nothing is downloaded here.
+# The .exe isn't signed, so the first start of a copy from the internet gets Windows SmartScreen's "More info" > "Run
+# anyway" (the Windows twin of the Mac's "Open Anyway").
+set -eu
+
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) ;;
+  *) echo "bin/build-windows runs on Windows, in Git Bash (on Linux use bin/build, on a Mac bin/build-mac)." >&2; exit 1 ;;
+esac
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+CHECK=0; [ "${1:-}" = --check ] && CHECK=1
+
+newest() { ls -d "$@" 2>/dev/null | sort -V | tail -1; }
+
+QT=${QTDIR:-}
+[ -n "$QT" ] && QT=$(cygpath -u "$QT")
+[ -n "$QT" ] || QT=$(newest /c/Qt/6.*/mingw_64 "$HOME"/Qt/6.*/mingw_64)
+if [ -z "$QT" ] || [ ! -f "$QT/bin/qmake.exe" ]; then
+  echo "Qt for MinGW isn't installed (no C:/Qt/6.*/mingw_64/bin/qmake.exe; QTDIR names another folder)." >&2
+  echo "It's a download of about 1.5 GB: Qt's online installer (qt.io), or: pip install aqtinstall, then" >&2
+  echo "  aqt install-qt windows desktop 6.8.3 win64_mingw --outputdir C:/Qt" >&2
+  echo "  aqt install-tool windows desktop tools_mingw1310 --outputdir C:/Qt" >&2
+  exit 1
+fi
+DEPLOY=""; for d in windeployqt.exe windeployqt6.exe; do [ -f "$QT/bin/$d" ] && { DEPLOY=$QT/bin/$d; break; }; done
+[ -n "$DEPLOY" ] || { echo "$QT has no windeployqt: it isn't a whole Qt install." >&2; exit 1; }
+
+MINGW=${MINGW_DIR:-}
+[ -n "$MINGW" ] && MINGW=$(cygpath -u "$MINGW")
+[ -n "$MINGW" ] || MINGW=$(newest "$QT"/../../Tools/mingw*_64)
+if [ -z "$MINGW" ] || [ ! -f "$MINGW/bin/mingw32-make.exe" ] || [ ! -f "$MINGW/bin/g++.exe" ]; then
+  echo "Qt's MinGW isn't installed next to it (no Tools/mingw*_64/bin/mingw32-make.exe; MINGW_DIR names another)." >&2
+  echo "With aqtinstall: aqt install-tool windows desktop tools_mingw1310 --outputdir C:/Qt" >&2
+  exit 1
+fi
+MINGW=$(cd "$MINGW" && pwd)
+
+if [ "$CHECK" = 1 ]; then
+  echo "Qt:    $QT"
+  echo "MinGW: $MINGW"
+  exit 0
+fi
+
+VERSION="$(sed -n 's/^VERSION = //p' "$ROOT/jarvis-chat.pro")"
+OUT="$ROOT/build/windows"
+OBJ="$OUT/obj"
+APP="$OUT/Jarvis Chat"
+ZIP="$OUT/Jarvis-Chat-$VERSION-windows.zip"
+
+rm -rf "$OUT"
+mkdir -p "$OBJ"
+cd "$OBJ"
+
+# Only Qt's and MinGW's folders and Windows' own on PATH: with Git's sh.exe on it, mingw32-make would run the
+# Makefile's commands (written for cmd.exe) in sh, and they'd fail.
+BUILD_PATH="$QT/bin:$MINGW/bin:/c/Windows/System32:/c/Windows"
+PATH="$BUILD_PATH" qmake.exe "$ROOT/jarvis-chat.pro" "CONFIG-=debug_and_release" "CONFIG+=release" "DESTDIR=$OBJ/out"
+PATH="$BUILD_PATH" mingw32-make.exe -j"$(nproc 2>/dev/null || echo 4)"
+
+[ -f "$OBJ/out/jarvis-chat.exe" ] || { echo "The build ended without $OBJ/out/jarvis-chat.exe." >&2; exit 1; }
+mkdir -p "$APP"
+cp "$OBJ/out/jarvis-chat.exe" "$APP/"
+
+# Qt's libraries, plugins and the QML modules the window imports (src/*.qml), and MinGW's runtime DLLs, go next to
+# the .exe, so it runs on a PC without Qt.
+PATH="$BUILD_PATH" "$DEPLOY" --release --qmldir "$ROOT/src" --compiler-runtime --no-translations "$APP/jarvis-chat.exe"
+
+# The zip, with Windows' own tar (bsdtar, in every Windows 10 and 11): Git Bash has no zip.
+(cd "$OUT" && /c/Windows/System32/tar.exe -a -c -f "$(basename "$ZIP")" "Jarvis Chat")
+
+echo "Built $APP/jarvis-chat.exe"
+echo "and   $ZIP"

@@ -48,6 +48,9 @@ ConnectionPaths ConnectionPaths::defaults() {
     paths.gh = BackendPaths::findProgram("gh");
     paths.vercel = BackendPaths::findProgram("vercel");
     paths.script = BackendPaths::findProgram("script");
+#ifdef Q_OS_WIN
+    paths.script.clear();   // script(1)'s flags are Linux and macOS ones: vercel login runs as it is
+#endif
     paths.systemctl = QStandardPaths::findExecutable("systemctl");
     paths.secretsFile = home + "/.config/jarvis/secrets.env";
     paths.claudeJson = home + "/.claude.json";
@@ -267,6 +270,8 @@ QVariantList Connections::services() const {
         gh.insert("state", "missing");
 #ifdef Q_OS_MACOS
         gh.insert("detail", tr("The GitHub command line isn't installed. In Terminal: brew install gh"));
+#elif defined(Q_OS_WIN)
+        gh.insert("detail", tr("The GitHub command line isn't installed. In a terminal: winget install GitHub.cli"));
 #else
         gh.insert("detail", tr("The GitHub command line isn't installed. In a terminal: omarchy pkg add github-cli"));
 #endif

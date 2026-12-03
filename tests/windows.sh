@@ -426,6 +426,44 @@ env HOME="$H4" bash "$KIT/install.sh" --yes --no-setup-voice --name Sam --module
 env HOME="$H4" bash -c ". '$H4/.local/share/jarvis/windows/env.sh'; jarvis-kit uninstall --yes" > "$T/un4.log" 2>&1
 check "...with --allow-replace it is backed up first, and uninstall puts it back" '[ "$(cat "$H4/.local/bin/jarvis-do")" = mine ]'
 
+echo "== 10. Jarvis Chat for Windows (no Qt here: nothing is built, copied or downloaded)"
+CHAT=$KIT/modules/desktop/apps/jarvis-chat
+H5=$T/home5; mkdir -p "$H5"
+A5() { env HOME="$H5" JARVIS_KIT_APPS_TEST=1 JARVIS_CHAT_DEST="$T/chat-dest" "$@" bash "$KIT/bin/jarvis-kit" apps; }
+A5 QTDIR="$(cygpath -w "$T/no-qt")" > "$T/apps-noqt.log" 2>&1; rc5=$?
+check "jarvis-kit apps without Qt: says what's missing (Qt for MinGW, about 1.5 GB), downloads and copies nothing" '[ "$rc5" != 0 ] && grep -q "needs Qt for MinGW" "$T/apps-noqt.log" && grep -q "1.5 GB" "$T/apps-noqt.log" && [ ! -e "$T/chat-dest" ]'
+FQ=$T/fake-qt; mkdir -p "$FQ/6.8.3/mingw_64/bin" "$FQ/Tools/mingw1310_64/bin"
+for f in 6.8.3/mingw_64/bin/qmake.exe 6.8.3/mingw_64/bin/windeployqt.exe Tools/mingw1310_64/bin/mingw32-make.exe Tools/mingw1310_64/bin/g++.exe; do : > "$FQ/$f"; done
+check "bin/build-windows --check finds Qt and Qt's own MinGW next to it" "QTDIR='$(cygpath -w "$FQ/6.8.3/mingw_64")' sh '$CHAT/bin/build-windows' --check | grep -q 'mingw1310_64'"
+A5 QTDIR="$(cygpath -w "$FQ/6.8.3/mingw_64")" > "$T/apps-fail.log" 2>&1; rc5=$?
+check "...a build that fails says so with its log, and copies nothing into place" '[ "$rc5" != 0 ] && grep -q "didn.t build (log:" "$T/apps-fail.log" && [ ! -e "$T/chat-dest" ] && [ ! -e "$T/chat-dest.new" ]'
+check "the window's icon and version go into the .exe; the file dialog comes through Qt Widgets there (no D-Bus portal)" "grep -q 'RC_ICONS = \$\$PWD/windows/jarvis-chat.ico' '$CHAT/jarvis-chat.pro' && [ -s '$CHAT/windows/jarvis-chat.ico' ] && grep -A4 'else:win32' '$CHAT/jarvis-chat.pro' | grep -q dialogfilepicker"
+# How the window starts the kit's scripts on Windows: platform_win.cpp's own bash line, run here the way the window runs
+# it (a Windows program starting Git Bash with only Windows' PATH), with arguments Git Bash would change on a command line.
+cat > "$T/args.sh" <<'SHEOF'
+#!/bin/bash
+for a in "$@"; do printf '<%s>\n' "$a"; done
+command -v sed
+SHEOF
+chmod +x "$T/args.sh"
+cat > "$T/runner.py" <<'PYEOF'
+import os, re, subprocess, sys
+src, bash, script = sys.argv[1:4]
+text = open(src, encoding="utf-8").read()
+block = re.search(r'kRunArguments =\s*((?:"(?:[^"\\]|\\.)*"\s*)+);', text).group(1)
+run = "".join(p.encode().decode("unicode_escape") for p in re.findall(r'"((?:[^"\\]|\\.)*)"', block))
+args = [script, "don't", "*.md", "two\nlines", 'say "hi" \\ there', ""]
+env = {k: os.environ[k] for k in ("SYSTEMROOT", "USERPROFILE", "TEMP", "TMP") if k in os.environ}
+env["PATH"] = os.environ["SYSTEMROOT"] + "\\System32"
+env["JARVIS_CHAT_ARGC"] = str(len(args))
+env.update({f"JARVIS_CHAT_ARG{i}": a for i, a in enumerate(args)})
+out = subprocess.run([bash, "-c", run], env=env, capture_output=True).stdout.decode()
+want = "".join(f"<{a}>\n" for a in args[1:]) + "/usr/bin/sed\n"
+sys.exit(0 if out == want else 1)
+PYEOF
+BASHW=$(cygpath -w /usr/bin/bash.exe)
+check "a kit script started by the window gets its arguments exactly (a ', a *, a new line, quotes, an empty one) and Git's tools" "'$PYW' '$(cygpath -w "$T/runner.py")' '$(cygpath -w "$CHAT/src/platform_win.cpp")' '$BASHW' '$T/args.sh'"
+
 echo "== your own setup"
 check "your real ~/.claude/settings.json and CLAUDE.md are exactly as before" "[ \"\$(real_sums)\" = '$REAL_BEFORE' ]"
 check "no task was added to Task Scheduler's Jarvis folder" "[ \"\$(schtasks.exe //Query //FO CSV //NH 2>/dev/null | grep -ci '\\\\Jarvis\\\\' || true)\" = '$TASKS_BEFORE' ]"

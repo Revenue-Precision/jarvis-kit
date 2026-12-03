@@ -456,6 +456,7 @@
   "Turn the volume down": "Baixa o volume",
   "Something off? Ask Jarvis “what's wrong with my setup?”, or choose Check Jarvis in the Jarvis menu (the J in the menu bar).": "Alguma coisa não está bem? Pergunte ao Jarvis “o que se passa com a minha configuração?”, ou escolha Check Jarvis no menu do Jarvis (o J na barra de menus).",
   "The GitHub command line isn't installed. In Terminal: brew install gh": "A linha de comandos do GitHub não está instalada. No Terminal: brew install gh",
+  "The GitHub command line isn't installed. In a terminal: winget install GitHub.cli": "A linha de comandos do GitHub não está instalada. Num terminal: winget install GitHub.cli",
   "just now": "agora mesmo",
   "%n min ago": "há %n min",
   "%n h ago": "há %n h",

@@ -269,7 +269,23 @@ runs were blocked on the PC it was built on): the first real install is its firs
     `~/.claude/settings.json` and `CLAUDE.md` are unchanged, and a `jarvis-do` job doesn't show up in the other tools'
     hook logs (`--setting-sources ""` really keeps them out).
 
+## Jarvis Chat (the window)
+
+The chat window from Omarchy and the Mac, built on your PC. It needs Qt 6 for MinGW and Qt's MinGW once (about 1.5
+GB): Qt's online installer from qt.io (Qt 6.8 > MinGW 64-bit, and Developer and Designer Tools > MinGW), or
+`pip install aqtinstall` and the two `aqt` lines `bin/build-windows --check` prints. Then, in Git Bash:
+
+```
+jarvis-kit apps
+```
+
+It builds the window (a few minutes), copies it to `%LOCALAPPDATA%\Programs\Jarvis Chat` and adds "Jarvis Chat" to the
+Start menu. The first start may show SmartScreen (the .exe isn't signed): More info, Run anyway. `jarvis-kit apps`
+again after a kit update rebuilds it when its sources changed. Uninstalling the kit leaves the window, like an app on
+the Mac; delete that folder and its Start-menu entry to remove it. What it does differently on Windows:
+[WINDOWS-CAPABILITIES.md](WINDOWS-CAPABILITIES.md), "Jarvis Chat on Windows".
+
 ## Not on Windows yet
 
-The Discord drivers; the wake word and gestures; the HUD's island and tray; Jarvis Chat; look-at-this, focus,
+The Discord drivers; the wake word and gestures; the HUD's island and tray; look-at-this, focus,
 nudge and return. [WINDOWS-CAPABILITIES.md](WINDOWS-CAPABILITIES.md) has the list and the plan.

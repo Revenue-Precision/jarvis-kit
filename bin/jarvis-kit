@@ -82,6 +82,11 @@ app_want() {   # pkgver-pkgrel of the kit's PKGBUILD
   [ -f "$p" ] && echo "$(sed -n 's/^pkgver=//p' "$p" | head -1)-$(sed -n 's/^pkgrel=//p' "$p" | head -1)"
 }
 app_tree() { git -C "$1" rev-parse -q --verify "HEAD:modules/desktop/apps/$2" 2>/dev/null; }
+win_chat_dir() {   # Windows: where jarvis-kit apps puts Jarvis Chat (per user, no admin rights): %LOCALAPPDATA%\Programs
+  if [ -n "${JARVIS_CHAT_DEST:-}" ]; then echo "$JARVIS_CHAT_DEST"; return; fi
+  local la=${LOCALAPPDATA:-}; [ -n "$la" ] && la=$(cygpath -u "$la") || la=$HOME/AppData/Local
+  echo "$la/Programs/Jarvis Chat"
+}
 ver_gt() {   # is $1 a newer package version than $2?
   if command -v vercmp >/dev/null; then [ "$(vercmp "$1" "$2")" -gt 0 ]
   else [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; fi
@@ -150,6 +155,7 @@ doctor)
   chk "the real Python is remembered (not the Microsoft Store placeholder)" "p=\$(cat '$HOME/.config/jarvis/windows-python'); [ -x \"\$p\" ] && [[ \$p != */WindowsApps/* ]]" "run install-windows.ps1 again (it installs Python with winget), then ./install.sh"
   chk "the kit's scripts have Linux line endings (Git's autocrlf didn't touch them)" "! grep -q \$'\\r' '$HOME/.local/bin/jarvis-do'" "in the kit folder: git config core.autocrlf false, git checkout -- ., then ./install.sh"
   chk "Jarvis's commands start through Git Bash (jrun)" "head -1 '$HOME/.local/bin/jarvis-do' | grep -q '/jrun\$'" "re-run ./install.sh from Git Bash"
+  [ -f "$(win_chat_dir)/jarvis-chat.exe" ] || note "the Jarvis Chat window isn't built yet (optional; it needs Qt for MinGW, about 1.5 GB): jarvis-kit apps"
   info "Accounts"
   chk "Claude Code is installed" "command -v claude" "$(fix_of claude)"
   if command -v claude >/dev/null && [ "$NOSYS" = 0 ]; then
@@ -674,6 +680,42 @@ apps)
   #                           password; otherwise leaves the built package and a notification to run `jarvis-kit apps`.
   AUTO=0; ALL=0; for a in "$@"; do case $a in --auto) AUTO=1 ;; --all) ALL=1 ;; esac; done
   quit() { [ "$AUTO" = 1 ] && exit 0; die "$1"; }
+  if is_windows; then   # Windows: Jarvis Chat, built with Qt for MinGW (bin/build-windows) into %LOCALAPPDATA%\Programs
+    # Never downloads Qt: without it, it says what to get and stops. The Start-menu entry is made for your login HOME only.
+    [ "$HOME" != "$(real_home)" ] && [ -z "${JARVIS_KIT_APPS_TEST:-}" ] && quit "not your login HOME: skipping the apps"
+    REPO=$(app_repo); A=$REPO/modules/desktop/apps/jarvis-chat; mkdir -p "$APPST"; LOG=$APPST/build.log
+    DEST=$(win_chat_dir); tree=$(app_tree "$REPO" jarvis-chat)
+    { echo; echo "== $(date '+%F %H:%M') jarvis-kit apps $*"; } >> "$LOG"
+    if [ "$AUTO" = 1 ]; then   # updates: only rebuild an app you already have, and only when its sources changed
+      [ -f "$DEST/jarvis-chat.exe" ] && [ -n "$tree" ] && [ "$tree" != "$(cat "$APPST/jarvis-chat.built" 2>/dev/null)" ] || exit 0
+    elif [ "$ALL" = 0 ] && [ -f "$DEST/jarvis-chat.exe" ] && [ -n "$tree" ] && [ "$tree" = "$(cat "$APPST/jarvis-chat.built" 2>/dev/null)" ]; then
+      ok "Jarvis Chat is up to date"; exit 0
+    fi
+    if ! qt=$(cd "$A" && sh bin/build-windows --check 2>&1); then
+      printf '%s\n' "$qt" >> "$LOG"; [ "$AUTO" = 1 ] && exit 0
+      quit "Jarvis Chat needs Qt for MinGW to build, a download of about 1.5 GB that isn't made for you (docs/WINDOWS.md, Jarvis Chat). $(printf '%s\n' "$qt" | head -1)"
+    fi
+    printf '%s\n' "$qt" >> "$LOG"
+    if tasklist.exe //FI "IMAGENAME eq jarvis-chat.exe" //NH 2>/dev/null | grep -qi 'jarvis-chat.exe'; then
+      [ "$AUTO" = 1 ] && exit 0
+      quit "Jarvis Chat is open: close it, then run jarvis-kit apps again (Windows can't replace a running program)"
+    fi
+    info "Building Jarvis Chat (a few minutes)"
+    if (cd "$A" && sh bin/build-windows) >> "$LOG" 2>&1 && [ -f "$A/build/windows/Jarvis Chat/jarvis-chat.exe" ]; then
+      mkdir -p "${DEST%/*}"; rm -rf "$DEST.new"
+      cp -R "$A/build/windows/Jarvis Chat" "$DEST.new" && rm -rf "$DEST" && mv "$DEST.new" "$DEST" || quit "couldn't copy Jarvis Chat into $DEST"
+      [ -n "$tree" ] && echo "$tree" > "$APPST/jarvis-chat.built"
+      if [ -z "${JARVIS_KIT_APPS_TEST:-}" ] && [ -n "${APPDATA:-}" ]; then   # a Start-menu entry, like any installed app
+        lnk=$(cygpath -w "$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs/Jarvis Chat.lnk")
+        JC_LNK=$lnk JC_EXE=$(cygpath -w "$DEST/jarvis-chat.exe") JC_DIR=$(cygpath -w "$DEST") powershell.exe -NoProfile -NonInteractive -Command \
+          '$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:JC_LNK); $s.TargetPath = $env:JC_EXE; $s.WorkingDirectory = $env:JC_DIR; $s.Description = "Jarvis Chat"; $s.Save()' >> "$LOG" 2>&1 \
+          || warn "Jarvis Chat is built, but its Start-menu entry wasn't made (log: $LOG)"
+      fi
+      ok "Jarvis Chat is in $DEST (Start menu: Jarvis Chat)"
+      exit 0
+    fi
+    warn "Jarvis Chat didn't build (log: $LOG). Paste the log into a Jarvis chat to get it fixed."; [ "$AUTO" = 1 ] && exit 0; exit 1
+  fi
   if [ "$MAC" = 1 ]; then   # a Mac has one desktop app: Jarvis Chat, built with Homebrew's Qt and copied into Applications
     [ "$HOME" != "$(real_home)" ] && [ -z "${JARVIS_KIT_APPS_TEST:-}" ] && quit "not your login HOME: skipping the apps"
     REPO=$(app_repo); A=$REPO/modules/desktop/apps/jarvis-chat; mkdir -p "$APPST"; LOG=$APPST/build.log

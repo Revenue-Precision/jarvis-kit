@@ -70,24 +70,31 @@ the Hyprland key bindings, Omarchy's voice shortcuts (`~/.config/voice-command`)
 | 4b | A Windows shortcuts file for the voice (`fast.tsv`: instant commands with no Claude call) | `jarvis-win` lines in place of `hyprctl` |
 | 5 | Look at this window (`jarvis-look`), clipboard watcher, `jarvis-focus`, `jarvis-nudge`, `jarvis-return` | Windows screenshot, clipboard listener, window titles and idle time through small PowerShell or Python helpers |
 | 5 | A tray icon and island in place of the HUD; media keys (`jarvis-spotify`, `jarvis-yt`); theme | a small tray app |
-| 5 | Jarvis Chat on Windows | below |
+| 5 | Jarvis Chat on Windows | code written, not built yet: below |
 
-## Jarvis Chat on Windows: what a Qt build would need
+## Jarvis Chat on Windows
 
-Jarvis Chat (`modules/desktop/apps/jarvis-chat`) is not changed by this branch. A Windows build would need:
+The same app as on Omarchy and the Mac (`modules/desktop/apps/jarvis-chat`), with its Omarchy look (Material). The
+Windows code is in files of its own, so the app's other work merges past it: `src/platform_win.cpp` (with
+`src/platform.h`), `bin/build-windows`, `windows/jarvis-chat.ico` and a `win32` block in `jarvis-chat.pro`. The shared
+files change by one call or one `#elif defined(Q_OS_WIN)` at each place:
 
-1. **Build.** Qt 6 for MSVC (core, gui, network, qml, quick, quickcontrols2) and a `win32 {}` block in
-   `jarvis-chat.pro`; `windeployqt` to bundle the Qt libraries; an icon (`.ico`) and version resource; an installer or
-   a zip that `install.sh` unpacks into `~/.local/share/jarvis`.
-2. **File picker.** The `.pro` uses the macOS panel on a Mac and the D-Bus desktop portal everywhere else; Windows has
-   no D-Bus, so it needs the Qt Widgets dialog there (as the Mac's `dialogfilepicker`).
-3. **Running the kit's scripts.** `backend.cpp` starts `/bin/bash`, `/bin/zsh`, `/usr/bin/say` and Unix PATH
-   entries; on Windows they go through Git Bash (`bash.exe -c`, or the `jrun` launcher) with the kit's
-   `env.sh` PATH. The "install Claude Code" button runs the PowerShell installer instead of `install.sh`.
-4. **Is the brief still running.** `kit.cpp` uses `pgrep` and `kill(pid, 0)` under `Q_OS_UNIX`; Windows falls back
-   to its 20-minute timeout already, or it can ask `OpenProcess` for the process.
-5. **Opening a terminal.** `jarvis-term` and the macOS `osascript` paths become Windows Terminal (`wt.exe`) running
-   Git Bash.
-6. **Theme.** No `hyprctl` and no AppKit: the light/dark setting from the registry (`AppsUseLightTheme`) and the
-   accent colour.
-7. **Its tests** (`tests/`) on a Windows runner.
+| Linux / Mac | Windows |
+|---|---|
+| file dialog: the D-Bus portal (Linux), the Qt Widgets panel (Mac) | the Qt Widgets dialog (`dialogfilepicker`), so a `QApplication` |
+| the kit's commands started directly (`~/.local/bin/jarvis-ctl`, `say`, `morning-brief`, ...) | through Git Bash's `usr\bin\bash.exe`: the script's own first line (the kit's `jrun`) gives it the kit's PATH and Python. Its arguments go in environment variables, not on the command line, where Git Bash would read a `'` or a `*` its own way |
+| `pgrep` and `kill(pid, 0)`: is the brief still running | `OpenProcess` on the bash that started it (it waits for it), and the 20-minute limit |
+| a terminal: `xdg-terminal-exec`, or Terminal through `osascript` | the kit's `jarvis-term` (Windows Terminal), else a console window of its own |
+| Install Claude Code: `curl ... install.sh \| bash` | Anthropic's `irm https://claude.ai/install.ps1 \| iex` |
+| the login shell's PATH (Mac) | `~/.local/bin` (where claude.exe goes) put on PATH |
+| GitHub CLI hint: `omarchy pkg add github-cli` / `brew install gh` | `winget install GitHub.cli` |
+
+Light and dark follow Windows' own setting (Qt's colour scheme), as they do on a Mac without Omarchy.
+
+**Building it.** `jarvis-kit apps` builds it with `bin/build-windows` and copies it to
+`%LOCALAPPDATA%\Programs\Jarvis Chat`, with a Start-menu entry "Jarvis Chat". It needs Qt 6 for MinGW and Qt's own
+MinGW (about 1.5 GB, a download the kit never makes for you): without them it says what to get and stops. Not built or
+run yet: see WINDOWS.md, "Jarvis Chat".
+
+Still to do: the app's own tests (`tests/`) on Windows; `jarvis` and `jarvis agents` opening the window (today they
+open the terminal session); a signed `.exe` (SmartScreen asks once without it); a zip built by CI so nobody needs Qt.
