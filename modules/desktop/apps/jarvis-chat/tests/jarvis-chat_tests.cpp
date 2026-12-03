@@ -2502,6 +2502,21 @@ ApplicationWindow {
             const Shown s = shown();
             QVERIFY2(!s.statics.isEmpty() || scrolled, qPrintable(where));
             QVERIFY2(signedIn == !s.card.isEmpty(), qPrintable(where + ": the composer card"));
+            // what the welcome tells the toast (ChatLayout) is where its first control is drawn: the
+            // composer card, or the Install / Sign In button (the top of the sign-in group), at most
+            // up to the toolbar's bottom once scrolled under it
+            QQuickItem *firstButton = signedIn ? nullptr : findItem(column, "MacButton");
+            QVERIFY2(signedIn || firstButton, qPrintable(where + ": the Sign In button"));
+            const qreal actionTop = signedIn ? s.card.top()
+                : std::max(toolbar, firstButton->mapRectToScene(QRectF(0, 0, firstButton->width(), firstButton->height())).top());
+            QVERIFY2(qAbs(eval("ChatLayout.welcomeActionTop").toReal() - actionTop) < 0.5,
+                     qPrintable(QString("%1: ChatLayout.welcomeActionTop %2, the first control at %3")
+                                    .arg(where).arg(eval("ChatLayout.welcomeActionTop").toReal()).arg(actionTop)));
+            QCOMPARE(eval("ChatLayout.welcomeCardShown").toBool(), signedIn);
+            if (signedIn) {
+                QVERIFY2(qAbs(eval("ChatLayout.welcomeCardTop").toReal() - s.card.top()) < 0.5, qPrintable(where + ": the card's top"));
+                QVERIFY2(qAbs(eval("ChatLayout.welcomeCardBottom").toReal() - s.card.bottom()) < 0.5, qPrintable(where + ": the card's bottom"));
+            }
             QVERIFY2(lineCount() == lines, qPrintable(QString("%1: drawn in %2 lines").arg(where).arg(lineCount())));
             const QList<QRectF> all = s.statics + s.rest;
             // its places: 16 under the toolbar, and 32 above the window's bottom
@@ -2623,6 +2638,396 @@ ApplicationWindow {
         QVERIFY2(toast.right() <= window->width() - inspector,
                  qPrintable(QString("toast right %1 inspector left %2").arg(toast.right()).arg(window->width() - inspector)));
         eval("toast.opacity = 0");
+
+        qInstallMessageHandler(previous);
+        problems.removeIf([](const QString &p) {
+            return p.contains("Binding loop detected for property \"target\"") || p.contains("containerStyle");
+        });
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // On a Mac, in the empty chat's smallest windows with a tall draft in the composer card
+    // (10 to 15 lines) and the welcome scrolled part way, a long toast fits none of the empty
+    // chat's first three places and the bottom place reaches the card. The toast then goes
+    // 8 under the card, or 8 above it, or, cut to the lines that fit (at least 2), to the side
+    // with more room; it never covers the card while 2 lines fit beside it. Only attached
+    // files can make the card so tall that not even 2 lines fit: then it shows 2 lines off the
+    // card's bottom row (Send, the model) and the caret's line. Typing, scrolling and resizing
+    // never leave it moving back and forth, and a move between places fades (Toast.qml).
+    void macToastKeepsOffATallDraft()
+    {
+        MacKit mk;
+        QTemporaryDir dir;
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(mk.paths);
+        Connections connections(connectionPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlApplicationEngine engine;
+        QQuickWindow *window = loadRealMain(engine, true, theme, backend, kit, connections, translator);
+        QVERIFY(window);
+        auto eval = [&](const QString &code) {
+            QQmlExpression expression(qmlContext(window), window, code);
+            const QVariant value = expression.evaluate();
+            if (expression.hasError())
+                qWarning() << "qrc:/ test expression:" << expression.error().toString();
+            return value;
+        };
+        auto className = [](const QObject *o) { return QString::fromLatin1(o->metaObject()->className()); };
+        auto findItem = [&](QQuickItem *root, const QString &prefix) {
+            QQuickItem *found = nullptr;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
+                if (!found && className(it).startsWith(prefix) && it->isVisible())
+                    found = it;
+                for (QQuickItem *child : it->childItems())
+                    walk(child);
+            };
+            walk(root);
+            return found;
+        };
+        auto sceneRect = [](QQuickItem *it) { return it->mapRectToScene(QRectF(0, 0, it->width(), it->height())); };
+
+        window->resize(720, 480);
+        QTRY_COMPARE(window->height(), 480);
+        eval("backend.newChat(); win.showView('chat')");
+        QQuickItem *welcome = nullptr;
+        QTRY_VERIFY((welcome = findItem(window->contentItem(), "MacWelcome")) != nullptr);
+        QTRY_COMPARE(welcome->property("step").toString(), QString("ready"));
+        QQuickItem *flick = findItem(welcome, "QQuickFlickable");
+        QQuickItem *composer = findItem(window->contentItem(), "MacComposer");
+        QQuickItem *toastItem = qvariant_cast<QQuickItem *>(eval("toast"));
+        QVERIFY(flick && composer && toastItem);
+        QTest::qWait(150);
+        // the composer card (MacComposer's rounded child as wide as the column), its message
+        // field's caret, and the toast's drawn text
+        auto card = [&] {
+            QRectF r;
+            for (QQuickItem *child : composer->childItems())
+                if (child->isVisible() && child->width() > 100 && child->property("radius").toReal() > 0)
+                    r = sceneRect(child);
+            return r;
+        };
+        auto caret = [&] {
+            QQuickItem *input = nullptr;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
+                if (!input && className(it).contains("TextArea") && it->isVisible())
+                    input = it;
+                for (QQuickItem *child : it->childItems())
+                    walk(child);
+            };
+            walk(composer);
+            const QRectF c = input ? input->property("cursorRectangle").toRectF() : QRectF();
+            QQuickItem *field = input ? input->parentItem() : nullptr;
+            while (field && !className(field).contains("ScrollView"))
+                field = field->parentItem();
+            if (!input || !field || c.height() <= 0)
+                qWarning() << "qrc:/ test: no caret in the composer";
+            const QRectF clip = field ? sceneRect(field) : QRectF();
+            const QRectF r = input ? input->mapRectToScene(c) : QRectF();
+            return QRectF(r.left(), std::clamp(r.top(), clip.top(), clip.bottom()), r.width(),
+                          std::clamp(r.bottom(), clip.top(), clip.bottom()) - std::clamp(r.top(), clip.top(), clip.bottom()));
+        };
+        auto toastText = [&] {
+            QQuickItem *text = nullptr;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
+                if (className(it).startsWith("QQuickText") && it->isVisible())
+                    text = it;
+                for (QQuickItem *child : it->childItems())
+                    walk(child);
+            };
+            walk(toastItem);
+            return text;
+        };
+        auto lineCount = [&] { QQuickItem *t = toastText(); return t ? t->property("lineCount").toInt() : 0; };
+        auto setDraft = [&](int lines) {
+            QStringList draft;
+            for (int i = 1; i <= lines; ++i)
+                draft << QString("Draft line %1 of the message").arg(i);
+            QVERIFY(QMetaObject::invokeMethod(composer, "setText", Q_ARG(QVariant, draft.join('\n'))));
+        };
+
+        // 1 to 5 lines at 720 wide (no draft: the toast keeps all five lines there), the very long
+        // one, and how tall the toast is at 1 to 5 lines
+        const QString head = "Signing in to Vercel didn't finish.";
+        const QString tailText =
+            "Error: the request to the sign-in service failed because the connection was reset before the reply "
+            "arrived, so nothing was saved. Check that this Mac is online and that no firewall or proxy blocks the "
+            "service, then try signing in again from Connections in Settings. If it keeps failing, sign out of "
+            "Vercel, quit Jarvis, open it again and sign in once more from the start.";
+        const QStringList tail = QString(tailText + " " + tailText).split(' ');
+        auto messageOf = [&](int words) { return words == 0 ? head : head + " " + tail.mid(0, words).join(' '); };
+        auto linesOf = [&](int words) {
+            eval("toast.show(\"" + messageOf(words) + "\")");
+            QTest::qWait(80);
+            return lineCount();
+        };
+        QStringList message;
+        QList<qreal> heightOf{0};
+        for (int n = 1; n <= 5; ++n) {
+            int lo = 0, hi = int(tail.size());
+            while (lo < hi) {
+                const int mid = (lo + hi) / 2;
+                if (linesOf(mid) >= n) hi = mid; else lo = mid + 1;
+            }
+            QCOMPARE(linesOf(lo), n);
+            message << messageOf(lo);
+            heightOf << toastItem->height();
+        }
+        message << messageOf(int(tail.size()));
+        eval("toast.opacity = 0");
+        QTRY_VERIFY(!eval("toast.visible").toBool());
+
+        // shows it (again: that keeps it up) and waits for it to settle (a new text is laid out, and
+        // a move between places starts, only at the next frame)
+        auto showSettled = [&](const QString &text) {
+            eval("toast.show(\"" + text + "\")");
+            QTRY_COMPARE(eval("toast.opacity").toReal(), 1.0);
+            QTest::qWait(60);
+            QTRY_VERIFY(eval("toast.placeFade === undefined || (toast.placeFade === 1 && !toast.placeHeld)").toBool());
+            QTest::qWait(30);
+        };
+        // where it must be, worked out from what is drawn: places 1-3 (the welcome's parts as
+        // ChatLayout has them, checked against the drawn rectangles by macToastKeepsClearOfControls),
+        // then beside the drawn card; and that it is there, in that many lines, off the card while
+        // two lines fit beside it
+        int beside = 0, cut = 0, offRow = 0, below = 0, above = 0;
+        auto check = [&](const QString &where, int n, int height) {
+            if (QTest::currentTestFailed())
+                return;
+            const QRectF toast = sceneRect(toastItem);
+            const QRectF c = card();
+            QVERIFY2(!c.isEmpty(), qPrintable(where));
+            const qreal toolbar = sceneRect(qvariant_cast<QQuickItem *>(eval("macToolbarLoader"))).bottom();
+            const qreal full = heightOf[std::min(n, 5)];
+            const qreal top = toolbar + 16;
+            const qreal bottom = std::max(top, height - 32 - full);
+            const bool place1 = bottom - 8 >= eval("ChatLayout.welcomeContentBottom").toReal();
+            const bool place23 = top + full + 8 <= eval("ChatLayout.welcomeContentTop").toReal()
+                                 || top + full + 16 <= eval("ChatLayout.welcomeActionTop").toReal();
+            const qreal roomBelow = height - 8 - (c.bottom() + 8);
+            const qreal roomAbove = (c.top() - 8) - (toolbar + 8);
+            const bool twoFit = std::max(roomBelow, roomAbove) >= heightOf[2];
+            qreal y = bottom;
+            int lines = std::min(n, 5);
+            QString rule = place1 ? "1" : place23 ? "2/3" : "a";
+            if (place23)
+                y = top;
+            else if (!place1 && bottom < c.bottom() && bottom + full > c.top()) {
+                if (full <= roomBelow) {
+                    rule = "b"; y = c.bottom() + 8;
+                } else if (full <= roomAbove) {
+                    rule = "c"; y = c.top() - 8 - full;
+                } else if (twoFit) {
+                    const qreal room = std::max(roomBelow, roomAbove);
+                    int k = 4;
+                    while (k > 2 && heightOf[k] > room)
+                        --k;
+                    lines = std::min(lines, k);
+                    rule = "d";
+                    y = roomBelow >= roomAbove ? c.bottom() + 8 : c.top() - 8 - heightOf[lines];
+                } else {
+                    // not even two lines fit beside the card: two lines, off its bottom row and the
+                    // caret's line where the window allows
+                    rule = "e";
+                    lines = std::min(lines, 2);
+                    const qreal h2 = heightOf[lines];
+                    const QRectF row(c.left(), c.bottom() - 40, c.width(), 40);
+                    const QRectF line = caret();
+                    auto fits = [&](qreal at) {
+                        const QRectF r(toast.left(), at, toast.width(), h2);
+                        return at >= toolbar + 8 && at + h2 <= height - 8 && !r.intersects(row)
+                               && (line.height() <= 0 || at >= line.bottom() || at + h2 <= line.top());
+                    };
+                    y = std::max(top, height - 32 - h2);
+                    bool found = false;
+                    for (const qreal at : {y, row.top() - 8 - h2, line.bottom() + 8, line.top() - 8 - h2})
+                        if (!found && fits(at)) { y = at; found = true; }
+                }
+            }
+            const QString detail = QString("%1: rule %2, toast %3..%4 in %5 lines (expected at %6 in %7); card %8..%9; "
+                                           "room below %10, above %11")
+                .arg(where, rule).arg(toast.top()).arg(toast.bottom()).arg(lineCount()).arg(y).arg(lines)
+                .arg(c.top()).arg(c.bottom()).arg(roomBelow).arg(roomAbove);
+            QVERIFY2(QRectF(0, 0, window->width(), height).contains(toast), qPrintable(detail + ": out of the window"));
+            if (twoFit)
+                QVERIFY2(!toast.intersects(c), qPrintable(detail + ": on the composer card"));
+            QVERIFY2(qAbs(toast.top() - y) < 0.5, qPrintable(detail));
+            QVERIFY2(lineCount() == lines, qPrintable(detail + ": the line count"));
+            // (the cap it chose, as Toast.qml says it: what the drawn text above follows)
+            const QVariant cap = eval("toast.lineCap");
+            if (cap.isValid())
+                QCOMPARE(cap.toInt(), rule == "d" || rule == "e" ? lines : 5);
+            if (n >= 5 && lines == 5)
+                QVERIFY2(toastText()->property("truncated").toBool() == (n == 6), qPrintable(detail + ": the ellipsis"));
+            if (lines < std::min(n, 5))
+                QVERIFY2(toastText()->property("truncated").toBool(), qPrintable(detail + ": cut without an ellipsis"));
+            // VoiceOver reads all of it, however few lines show
+            QQuickItem *look = nullptr;
+            for (QQuickItem *child : toastItem->childItems())
+                if (className(child).startsWith("QQuickLoader"))
+                    look = qvariant_cast<QQuickItem *>(child->property("item"));
+            QVERIFY2(look, qPrintable(where));
+            QQmlExpression spoken(qmlContext(look), look, "Accessible.name");
+            QCOMPARE(spoken.evaluate().toString(), message[n - 1]);
+            QVERIFY2(qAbs(toast.height() - heightOf[lines]) < 0.5, qPrintable(detail + QString(": %1 tall").arg(toast.height())));
+            beside += rule == "b" || rule == "c" || rule == "d";
+            below += rule == "b" || (rule == "d" && roomBelow >= roomAbove);
+            above += rule == "c" || (rule == "d" && roomBelow < roomAbove);
+            cut += rule == "d" && lines < std::min(n, 5);
+            offRow += rule == "e";
+        };
+
+        // each frame while it shows: where it is drawn, how strongly, and in how many lines
+        struct Frame { qreal y, opacity; int lines; qint64 ms; };
+        QList<Frame> frames;
+        QElapsedTimer clock;
+        clock.start();
+        const auto sample = [&] {
+            frames << Frame{toastItem->mapToScene(QPointF(0, 0)).y(),
+                            toastItem->opacity() * toastItem->property("placeFade").toReal(), lineCount(), clock.elapsed()};
+        };
+        const QMetaObject::Connection connection = connect(window, &QQuickWindow::afterAnimating, window, sample);
+        // a move of more than 24 pt from one drawn frame to the next happens out of sight
+        auto checkFades = [&](const QString &where) {
+            for (int i = 1; i < frames.size(); ++i) {
+                const Frame &a = frames[i - 1], &b = frames[i];
+                if (qAbs(b.y - a.y) > 24 && b.ms - a.ms <= 80 && a.opacity > 0 && b.opacity > 0)
+                    QVERIFY2(std::max(a.opacity, b.opacity) <= 0.25,
+                             qPrintable(QString("%1: jumped %2 -> %3 at opacity %4 -> %5").arg(where).arg(a.y).arg(b.y)
+                                            .arg(a.opacity).arg(b.opacity)));
+            }
+            frames.clear();
+        };
+        // settled: no change of place, height or lines over the next frames
+        auto checkSettled = [&](const QString &where) {
+            QTest::qWait(450);   // a fade out and back in takes 364 ms
+            frames.clear();
+            const QString before = eval("toast.y + ' ' + toast.height + ' ' + toast.lineCap + ' ' + toast.welcomePlace").toString();
+            QTest::qWait(250);
+            for (const Frame &f : frames)
+                QVERIFY2(qAbs(f.y - frames.first().y) < 0.01 && f.lines == frames.first().lines && f.opacity == 1,
+                         qPrintable(QString("%1: still moving (%2 at %3 in %4 lines, opacity %5)").arg(where).arg(f.ms)
+                                        .arg(f.y).arg(f.lines).arg(f.opacity)));
+            QCOMPARE(eval("toast.y + ' ' + toast.height + ' ' + toast.lineCap + ' ' + toast.welcomePlace").toString(), before);
+        };
+
+        struct Size { int width, height; };
+        for (const Size size : {Size{720, 480}, Size{720, 540}}) {
+            window->resize(size.width, size.height);
+            QTRY_COMPARE(window->height(), size.height);
+            for (const int draft : {10, 12, 15}) {
+                setDraft(draft);
+                QTest::qWait(100);
+                const qreal end = flick->property("contentHeight").toReal() - flick->height();
+                QVERIFY(end > 100);
+                for (const qreal scroll : {0.4, 0.45, 0.5}) {
+                    flick->setProperty("contentY", std::round(scroll * end));
+                    QTest::qWait(50);
+                    for (const int n : {3, 4, 5, 6}) {
+                        showSettled(message[n - 1]);
+                        check(QString("%1x%2, a %3-line draft, scrolled %4, %5").arg(size.width).arg(size.height).arg(draft)
+                                  .arg(scroll).arg(n <= 5 ? QString("%1 lines").arg(n) : QString("the long one")),
+                              n, size.height);
+                        if (QTest::currentTestFailed())
+                            return;
+                    }
+                }
+                // every 2 pt of the scroll, the toast kept up while the welcome scrolls under it
+                if (draft == 15 || (draft == 12 && size.height == 540)) {
+                    for (const int n : {3, 5, 6}) {
+                        showSettled(message[n - 1]);
+                        frames.clear();
+                        for (qreal y = 0; y <= end + 0.5; y += 2) {
+                            flick->setProperty("contentY", std::min(y, end));
+                            // (shown again, which keeps it up) a frame drawn (which lays the row out
+                            // anew), then any move between places done
+                            eval("toast.show(\"" + message[n - 1] + "\")");
+                            const qsizetype drawn = frames.size();
+                            QVERIFY(QTest::qWaitFor([&] { return frames.size() > drawn; }, 5000));
+                            QVERIFY(QTest::qWaitFor([&] {
+                                return eval("toast.placeFade === 1 && !toast.placeHeld && toast.opacity === 1").toBool();
+                            }, 5000));
+                            check(QString("%1x%2, a %3-line draft, scrolled to %4, %5").arg(size.width).arg(size.height)
+                                      .arg(draft).arg(std::min(y, end)).arg(n <= 5 ? QString("%1 lines").arg(n) : QString("the long one")),
+                                  n, size.height);
+                            if (QTest::currentTestFailed())
+                                return;
+                        }
+                        checkFades(QString("%1x%2, scrolling a %3-line draft").arg(size.width).arg(size.height).arg(draft));
+                        if (QTest::currentTestFailed())
+                            return;
+                    }
+                }
+            }
+            flick->setProperty("contentY", 0.0);
+        }
+        QVERIFY2(below > 0 && above > 0 && cut > 0,
+                 qPrintable(QString("beside the card %1 times (below %2, above %3), cut %4 times").arg(beside).arg(below).arg(above).arg(cut)));
+
+        // typing a draft line by line, scrolling and resizing with the long toast up: it settles
+        // after each step, and every move between places fades
+        window->resize(720, 480);
+        QTRY_COMPARE(window->height(), 480);
+        setDraft(0);
+        QTest::qWait(100);
+        flick->setProperty("contentY", std::round(0.45 * (flick->property("contentHeight").toReal() - flick->height())));
+        showSettled(message[5]);
+        frames.clear();
+        for (int lines = 1; lines <= 15; ++lines) {
+            setDraft(lines);
+            eval("toast.show(\"" + message[5] + "\")");
+            checkSettled(QString("typing, %1 lines").arg(lines));
+            check(QString("typing, %1 lines").arg(lines), 6, 480);
+            if (QTest::currentTestFailed())
+                return;
+        }
+        for (const qreal scroll : {0.0, 0.2, 0.4, 0.45, 0.5, 0.7, 1.0, 0.45}) {
+            flick->setProperty("contentY", std::round(scroll * (flick->property("contentHeight").toReal() - flick->height())));
+            eval("toast.show(\"" + message[5] + "\")");
+            checkSettled(QString("scrolled %1").arg(scroll));
+            check(QString("a 15-line draft, scrolled %1").arg(scroll), 6, 480);
+            if (QTest::currentTestFailed())
+                return;
+        }
+        for (const Size size : {Size{1280, 800}, Size{720, 480}, Size{1280, 800}, Size{720, 480}}) {
+            window->resize(size.width, size.height);
+            QTRY_COMPARE(window->height(), size.height);
+            eval("toast.show(\"" + message[5] + "\")");
+            checkSettled(QString("resized to %1x%2").arg(size.width).arg(size.height));
+            if (QTest::currentTestFailed())
+                return;
+        }
+        checkFades("typing, scrolling and resizing");
+        if (QTest::currentTestFailed())
+            return;
+
+        // files attached: the card grows until not even two lines fit beside it
+        QStringList files;
+        for (int i = 0; i < 24; ++i) {
+            files << dir.filePath(QString("Quarterly report part %1.pdf").arg(i + 1));
+            write(files.last(), "%PDF");
+        }
+        flick->setProperty("contentY", 0.0);
+        for (int count = 0; count <= files.size(); count += 4) {
+            QVariantList urls;
+            for (int i = 0; i < count; ++i)
+                urls << QUrl::fromLocalFile(files[i]);
+            QVERIFY(QMetaObject::invokeMethod(&backend, "attachUrls", Q_ARG(QVariantList, urls)));
+            QTest::qWait(100);
+            const qreal end = flick->property("contentHeight").toReal() - flick->height();
+            for (const qreal scroll : {0.45, 1.0}) {
+                flick->setProperty("contentY", std::round(scroll * std::max(0.0, end)));
+                showSettled(message[5]);
+                check(QString("720x480, a 15-line draft, %1 files, scrolled %2").arg(count).arg(scroll), 6, 480);
+                if (QTest::currentTestFailed())
+                    return;
+            }
+        }
+        QVERIFY2(offRow > 0, "never too tall for two lines");
+        disconnect(connection);
 
         qInstallMessageHandler(previous);
         problems.removeIf([](const QString &p) {

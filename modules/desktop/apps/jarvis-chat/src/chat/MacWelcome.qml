@@ -65,7 +65,21 @@ Item {
                    root.ready ? Math.max(Mac.space.s, column.y + slot.y - flick.contentY) + ChatLayout.composerHeight : 0))
         when: root.visible
     }
-    Component.onDestruction: { ChatLayout.welcomeShown = false; ChatLayout.welcomeVisible = false }
+    // the composer card in the slot (it stays in view while the welcome scrolls, MacComposer)
+    Binding { target: ChatLayout; property: "welcomeCardShown"; value: root.visible && root.ready }
+    Binding {
+        target: ChatLayout
+        property: "welcomeCardTop"
+        value: Mac.size.toolbar + Math.max(Mac.space.s, column.y + slot.y - flick.contentY)
+        when: root.visible && root.ready
+    }
+    Binding {
+        target: ChatLayout
+        property: "welcomeCardBottom"
+        value: Mac.size.toolbar + Math.max(Mac.space.s, column.y + slot.y - flick.contentY) + ChatLayout.composerHeight
+        when: root.visible && root.ready
+    }
+    Component.onDestruction: { ChatLayout.welcomeShown = false; ChatLayout.welcomeVisible = false; ChatLayout.welcomeCardShown = false }
 
     Flickable {
         id: flick

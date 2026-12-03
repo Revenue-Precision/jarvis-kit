@@ -19,11 +19,23 @@ import "chat"
 //   3. 16 under the toolbar when it covers only the mark, the title and the hello
 //      sentence and ends 16 above the first control (the composer card, or the
 //      Sign In / Install button);
-//   4. else the bottom place.
+//   4. else, in the sign-in and install steps (no composer card), the bottom place.
+//      In the ready step, where a tall draft can make the card reach the bottom
+//      place, the first of: the bottom place if it misses the card; 8 under the card
+//      if it ends 8 above the window's bottom; 8 above the card if it starts 8 under
+//      the toolbar; else 8 under or above the card, on the side with more room, with
+//      the text cut to the lines that fit there (at least 2). If not even 2 lines fit
+//      beside the card (only when attached files make the card taller than the window
+//      less 180), it shows 2 lines, kept off the card's bottom row (Send, the model)
+//      and the caret's line if any place allows, else at the bottom place.
+// The lines that fit are worked out from the room beside the card and the text as
+// laid out at 2 to 5 lines (hidden copies of it), never from the drawn text, so a
+// lower cap cannot move the toast back and forth. VoiceOver reads the whole message.
 // When its place changes while it shows (the first message sent, the welcome
 // scrolled, the window resized past a fit), it fades out (Mac.motion.fast, the exit
-// easing), moves while out of sight, and fades back in (Mac.motion.base, the base
-// easing) at the new place rather than jumping; with Reduce Motion it simply moves.
+// easing), waits 32 ms, moves (and takes its new line cap) while out of sight, waits
+// 32 ms, and fades back in (Mac.motion.base, the base easing) at the new place rather
+// than jumping; with Reduce Motion it simply moves.
 Item {
     id: root
     // Mac: where the content starts (the sidebar's width while it shows).
@@ -57,28 +69,79 @@ Item {
 
     // Mac: where it goes now (see the top of this file), worked out in one go so a
     // change never passes through a half-updated place. key names the place;
-    // welcome says which of the empty chat's four it took ("bottom", "top",
-    // "topOverText", "bottomFallback"; "" outside the empty chat).
+    // welcome says which of the empty chat's it took ("bottom", "top", "topOverText",
+    // "bottomFallback", "belowCard", "aboveCard", "offCardRow"; "" outside the empty
+    // chat); lines is the most lines its text may take there.
     readonly property var place: isMac ? root.findPlace() : null
     // Mac, the empty chat: the toast is 16 under the toolbar (places 2 and 3).
     readonly property bool underToolbar: !!place && place.key === "top"
     readonly property string welcomePlace: place ? place.welcome : ""
+    // Mac: the toast's height with its text cut at n lines (2 to 5), from the hidden copies
+    // of the text (macLook), which never depend on the cap the drawn text has now.
+    function heightAt(n) {
+        const look = macLook.item
+        if (!look)
+            return root.height
+        const text = look.textHeights[Math.max(2, Math.min(5, n)) - 2]
+        return Math.max(36, Math.max(look.otherHeight, text) + 16)
+    }
     function findPlace() {
-        const h = root.height
         const H = parent ? parent.height : 0
         const top = Mac.size.toolbar + 16
         if (overComposer && ChatLayout.welcomeVisible) {
+            const h = root.heightAt(5)
             const bottom = Math.max(top, H - 32 - h)
             const welcome = bottom - 8 >= ChatLayout.welcomeContentBottom ? "bottom"
                           : top + h + 8 <= ChatLayout.welcomeContentTop ? "top"
                           : top + h + 16 <= ChatLayout.welcomeActionTop ? "topOverText"
                           : "bottomFallback"
-            const up = welcome === "top" || welcome === "topOverText"
-            return { key: up ? "top" : "welcome", welcome: welcome, y: up ? top : bottom }
+            if (welcome === "top" || welcome === "topOverText")
+                return { key: "top", welcome: welcome, y: top, lines: 5 }
+            if (welcome === "bottom" || !ChatLayout.welcomeCardShown)
+                return { key: "welcome", welcome: welcome, y: bottom, lines: 5 }
+            return root.besideCard(H, h, bottom)
         }
         // the composer card floats 16 above the window's bottom; the toast 16 above it
+        const h = root.height
         const margin = overComposer ? ChatLayout.composerHeight + 32 : bottomClear > 0 ? bottomClear + 16 : 32
-        return { key: overComposer ? "chat" : "page", welcome: "", y: H - margin - h }
+        return { key: overComposer ? "chat" : "page", welcome: "", y: H - margin - h, lines: 5 }
+    }
+    // Mac, the empty chat's ready step, when places 1-3 don't fit: clear of the composer card
+    // (h is the toast's height at five lines, bottom the bottom place).
+    function besideCard(H, h, bottom) {
+        const cardTop = ChatLayout.welcomeCardTop
+        const cardBottom = ChatLayout.welcomeCardBottom
+        if (bottom >= cardBottom || bottom + h <= cardTop)
+            return { key: "welcome", welcome: "bottomFallback", y: bottom, lines: 5 }
+        const below = cardBottom + 8
+        const belowRoom = H - 8 - below
+        const aboveEnd = cardTop - 8
+        const aboveRoom = aboveEnd - (Mac.size.toolbar + 8)
+        if (h <= belowRoom)
+            return { key: "belowCard", welcome: "belowCard", y: below, lines: 5 }
+        if (h <= aboveRoom)
+            return { key: "aboveCard", welcome: "aboveCard", y: aboveEnd - h, lines: 5 }
+        // the side with more room, with the text cut to the lines that fit there
+        const room = Math.max(belowRoom, aboveRoom)
+        let lines = 4
+        while (lines >= 2 && root.heightAt(lines) > room)
+            --lines
+        if (lines >= 2)
+            return belowRoom >= aboveRoom ? { key: "belowCard", welcome: "belowCard", y: below, lines: lines }
+                                          : { key: "aboveCard", welcome: "aboveCard", y: aboveEnd - root.heightAt(lines), lines: lines }
+        // not even two lines fit beside the card: two lines, off its bottom row and the caret's
+        // line if anywhere in the window allows, else at the bottom place
+        const h2 = root.heightAt(2)
+        const bottom2 = Math.max(Mac.size.toolbar + 16, H - 32 - h2)
+        const keep = [[cardBottom - 40, cardBottom],
+                      [cardTop + ChatLayout.composerCaretTop, cardTop + ChatLayout.composerCaretBottom]]
+        const fits = y => y >= Mac.size.toolbar + 8 && y + h2 <= H - 8
+                          && keep.every(k => y >= k[1] || y + h2 <= k[0])
+        const tries = [bottom2, keep[0][0] - 8 - h2, keep[1][1] + 8, keep[1][0] - 8 - h2]
+        for (const y of tries)
+            if (fits(y))
+                return { key: "offCardRow", welcome: "offCardRow", y: y, lines: 2 }
+        return { key: "welcome", welcome: "bottomFallback", y: bottom2, lines: 2 }
     }
     // Mac: a move between places while it shows fades it out, moves it, and fades it back
     // in (placeFade dims the drawn toast); a change within a place (a window resize, the
@@ -86,8 +149,12 @@ Item {
     property real placeFade: 1
     property bool placeHeld: false
     property real heldY: 0
+    property int heldLines: 5
     property string lastKey: ""
     property real lastY: 0
+    property int lastLines: 5
+    // Mac: the most lines the drawn text takes now (held with the place while it fades out)
+    readonly property int lineCap: placeHeld ? heldLines : place ? place.lines : 5
     onPlaceChanged: {
         if (!place)
             return
@@ -95,11 +162,13 @@ Item {
                        && root.visible && Mac.motion.move > 0
         if (moving && !placeHeld) {
             heldY = lastY
+            heldLines = lastLines
             placeHeld = true
             placeMove.restart()
         }
         lastKey = place.key
         lastY = place.y
+        lastLines = place.lines
     }
     onVisibleChanged: if (isMac && !visible) { placeMove.stop(); placeHeld = false; placeFade = 1 }
     Binding {
@@ -161,8 +230,17 @@ Item {
         sourceComponent: Item {
             readonly property real rowWidth: macRow.implicitWidth
             readonly property real rowHeight: macRow.implicitHeight
+            // the text's height cut at 2, 3, 4 and 5 lines, and the height of the row's other
+            // parts (the symbol, the action), for Toast.heightAt
+            readonly property var textHeights: [cut2.height, cut3.height, cut4.height, cut5.height]
+            readonly property real otherHeight: Math.max(16, actionButton.visible ? actionButton.implicitHeight : 0)
             Accessible.role: Accessible.AlertMessage
             Accessible.name: label.text
+            // hidden copies of the text, as wide as the drawn one, cut at 2-5 lines
+            Text { id: cut2; visible: false; width: macText.width; text: label.text; font: Mac.font.body; wrapMode: Text.Wrap; elide: Text.ElideRight; maximumLineCount: 2 }
+            Text { id: cut3; visible: false; width: macText.width; text: label.text; font: Mac.font.body; wrapMode: Text.Wrap; elide: Text.ElideRight; maximumLineCount: 3 }
+            Text { id: cut4; visible: false; width: macText.width; text: label.text; font: Mac.font.body; wrapMode: Text.Wrap; elide: Text.ElideRight; maximumLineCount: 4 }
+            Text { id: cut5; visible: false; width: macText.width; text: label.text; font: Mac.font.body; wrapMode: Text.Wrap; elide: Text.ElideRight; maximumLineCount: 5 }
             MacShadow { anchors.fill: parent; radius: Mac.radius.popover; shadow: Mac.shadow.popover }
             Rectangle {
                 anchors.fill: parent
@@ -182,18 +260,24 @@ Item {
                     size: 16
                 }
                 Text {
+                    id: macText
                     Layout.fillWidth: true
                     Layout.maximumWidth: 520
+                    // as wide as at five lines whatever the cap (rounded up, as the layout rounds an
+                    // implicit width), so the cap never changes the toast's width
+                    Layout.preferredWidth: Math.ceil(cut5.implicitWidth)
                     text: label.text
                     color: theme.text
                     font: Mac.font.body
                     wrapMode: Text.Wrap
-                    // at most five lines, so that even in the smallest window it fits beside the
-                    // empty chat's composer card; VoiceOver still reads the whole message (above)
-                    maximumLineCount: 5
+                    // at most five lines; fewer in the empty chat when a tall draft leaves less room
+                    // beside the composer card (Toast.lineCap); VoiceOver still reads the whole
+                    // message (above)
+                    maximumLineCount: root.lineCap
                     elide: Text.ElideRight
                 }
                 MacButton {
+                    id: actionButton
                     visible: root.actionText.length > 0
                     kind: "link"
                     size: "small"

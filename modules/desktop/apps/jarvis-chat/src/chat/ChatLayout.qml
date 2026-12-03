@@ -21,4 +21,14 @@ QtObject {
     property real welcomeContentTop: 0
     property real welcomeActionTop: 0
     property real welcomeContentBottom: 0
+    // The empty chat's ready step: its composer card, in window coordinates as scrolled
+    // now (MacWelcome), so a toast keeps off it when a tall draft makes it reach the
+    // toast's places.
+    property bool welcomeCardShown: false
+    property real welcomeCardTop: 0
+    property real welcomeCardBottom: 0
+    // The line the caret is on in the composer card, from the card's top, clipped to the
+    // message field (MacComposer).
+    property real composerCaretTop: 0
+    property real composerCaretBottom: 0
 }

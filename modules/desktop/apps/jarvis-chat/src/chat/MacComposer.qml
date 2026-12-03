@@ -42,6 +42,14 @@ Item {
 
     visible: shown
     Binding { target: ChatLayout; property: "composerHeight"; value: card.height; when: root.shown }
+    // the caret's line, from the card's top, clipped to the message field (a toast keeps it
+    // clear when it cannot keep clear of the whole card, Toast.qml)
+    readonly property real caretTop: scroll.y + input.y + input.cursorRectangle.y
+                                     - (scroll.contentItem && scroll.contentItem.contentY !== undefined ? scroll.contentItem.contentY : 0)
+    Binding { target: ChatLayout; property: "composerCaretTop"; when: root.shown
+              value: Math.max(scroll.y, Math.min(scroll.y + scroll.height, root.caretTop)) }
+    Binding { target: ChatLayout; property: "composerCaretBottom"; when: root.shown
+              value: Math.max(scroll.y, Math.min(scroll.y + scroll.height, root.caretTop + input.cursorRectangle.height)) }
 
     // The fade above the card and the solid band under it, so the
     // conversation passes behind the composer, not through it.
