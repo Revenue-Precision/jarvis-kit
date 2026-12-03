@@ -242,9 +242,10 @@ function act(row, it, a, b){
 // Longer than the room: end the list so the first row that doesn't fit starts FADE above its bottom. The fade then
 // lies over that row alone (its title peeks through) and never over the buttons of the last whole row.
 const FADE = 36;
+let tall = false, calm = 0;   // tall: even the lowest end leaves a row taller than the space above the fade (settle())
 function fit(){
   const list = document.getElementById("list"), keep = list.scrollTop;
-  list.style.maxHeight = "";   // back to the room this screen has (--list)
+  list.style.maxHeight = ""; tall = false;   // back to the room this screen has (--list)
   const room = parseFloat(getComputedStyle(list).maxHeight) || 640;
   if (list.scrollHeight <= room + 1){ overflow(); return; }
   const top0 = list.getBoundingClientRect().top - list.scrollTop, kids = Array.from(list.children);
@@ -254,9 +255,43 @@ function fit(){
     if (top + FADE > room) break;
     if (!kids[k - 1].classList.contains("sh")) end = top + FADE;   // never a section's title alone above the fade
   }
+  // On a short screen a row can be taller than the space above the fade (a long title, a draft), and scroll snap lets
+  // such a row stop anywhere inside it, its buttons in the fade. Then the list ends lower: the space above the fade is at
+  // least that row's height, at the first height where the fade lies over no buttons, the first row fits whole and no
+  // section's title is alone above the fade. A screen too small even for that gets settle() instead
+  const box = e => { const b = e.getBoundingClientRect(); return { t: b.top - top0, b: b.bottom - top0 }; };
+  const items = kids.filter(e => e.classList.contains("item")), tallest = Math.max(0, ...items.map(e => e.getBoundingClientRect().height));
+  const above = (end > 0 ? end : room) - FADE;
+  if (items.length && above < tallest - 0.5){
+    const acts = Array.from(list.querySelectorAll(".item .actions")).map(box), first = box(items[0]).b;
+    const heads = kids.map((e, k) => e.classList.contains("sh") && kids[k + 1] ? [box(e).t, box(kids[k + 1]).t] : null).filter(Boolean);
+    const clean = s => first <= s + 0.5 && acts.every(a => a.b <= s + 1 || a.t >= s + FADE - 0.5) && heads.every(([h, next]) => h >= s || next < s - 1);
+    const most = Math.floor(room - FADE), from = Math.min(Math.ceil(tallest), most);
+    let s = from;
+    while (s <= most && !clean(s)) s++;
+    if (s > most) for (s = from - 1; s > above && !clean(s); s--);
+    if (s > above){ list.style.maxHeight = s + FADE + "px"; end = 0; }
+    tall = Math.max(s, above) < tallest - 0.5;
+  }
   if (end > 0) list.style.maxHeight = end + "px";
   list.scrollTop = keep;   // where you had scrolled to
   overflow();
+}
+// Only on a screen too small for the tallest row and the fade: once scrolling stops with a row's buttons in the fade,
+// glide to the nearer of the row's own rest (its bottom on the fade) and the one before it (its top on the fade)
+function settle(){
+  const list = document.getElementById("list");
+  if (!tall || !document.getElementById("wrap").classList.contains("cut")) return;
+  const edge = list.getBoundingClientRect().bottom - FADE, all = rows();
+  for (const r of all){
+    const a = r.querySelector(".actions"), b = a && a.getBoundingClientRect();
+    if (!b || b.bottom <= edge + 1 || b.top >= edge + FADE - 0.5) continue;
+    const rr = r.getBoundingClientRect(), before = all.map(q => q.getBoundingClientRect().bottom).filter(y => y <= rr.top + 0.5);
+    const down = rr.bottom - edge, up = before.length ? Math.max(...before) - edge : -Infinity;
+    const still = document.documentElement.dataset.motion === "less" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    list.scrollTo({ top: list.scrollTop + (-up < down ? up : down), behavior: still ? "auto" : "smooth" });
+    return;
+  }
 }
 // the fade and "N more": only when rows are hidden below, and the chip only when two or more are
 function overflow(){
@@ -271,9 +306,11 @@ function overflow(){
   // (the way it opens), so the age glides back into place and never passes under the chip
   const GONE = 6, past = cut && hidden === 1 && all.length >= 2 ? edge - all[all.length - 2].getBoundingClientRect().top : GONE + LEAD;
   const leaving = past < GONE + LEAD, strength = !leaving || past <= GONE ? 1 : Math.max(0, 1 - (past - GONE) / LEAD);
+  // While it fades it says what it said just before (one row left in the fade means two a moment ago), and it is only
+  // given words while it shows, so it never reads "1 more" or a count from before a jump
   chip.hidden = !(cut && (hidden >= 2 || leaving));
-  if (!leaving){ chip.textContent = hidden + " more"; chip.style.removeProperty("opacity"); }
-  else chip.style.opacity = String(Math.max(0, Math.round((1 - past / GONE) * 100) / 100));
+  if (!leaving){ if (hidden >= 2) chip.textContent = hidden + " more"; chip.style.removeProperty("opacity"); }
+  else { chip.textContent = "2 more"; chip.style.opacity = String(Math.max(0, Math.round((1 - past / GONE) * 100) / 100)); }
   // the row whose top line is level with the chip: room for the chip at that line's end (its age moves left of the chip).
   // The room opens as the line comes within LEAD px of the chip and is whole by the time they meet, so while you scroll
   // the age glides aside with the list (never under the chip, never in one jump); at rest (scroll snap) it is whole
@@ -401,6 +438,7 @@ document.getElementById("m-dismiss").addEventListener("click", e => {
 });
 document.getElementById("m-chat").addEventListener("click", e => { e.stopPropagation(); menu(false); send({chat: true}); });
 document.getElementById("list").addEventListener("scroll", overflow);
+document.getElementById("list").addEventListener("scroll", () => { if (tall){ clearTimeout(calm); calm = setTimeout(settle, 160); } });
 addEventListener("resize", () => { fit(); tell(); });
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { fit(); tell(); });
 document.addEventListener("click", e => {
