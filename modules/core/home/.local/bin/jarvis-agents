@@ -7,9 +7,13 @@
   jarvis-agents ask <id> "<message>"      a quick reply from that agent: on its own it may change only its own brief;
                                           anything else waits for your yes (a note for another agent goes ahead only
                                           when you let notes go ahead)
-  jarvis-agents talk <id>                 a terminal with a new Claude session that knows the agent (it asks you
-                                          before it changes or runs anything)
-  jarvis-agents resume <id>               the Claude session of the agent's last run, in a terminal (it asks you too)
+  jarvis-agents talk <id> [--terminal]    a chat in Jarvis Chat with a new Claude session that knows the agent (it
+                                          changes nothing until you ask). Without Jarvis Chat, or with --terminal, a
+                                          terminal instead (there it asks you before it changes or runs anything)
+  jarvis-agents resume <id> [--terminal]  the Claude session of the agent's last run, carried on in Jarvis Chat (or in
+                                          a terminal, as above)
+                                          JARVIS_AGENTS_OPEN=terminal in ~/.config/jarvis/kit.env keeps both in a
+                                          terminal; talk|resume <id> --json prints what Jarvis Chat opens
   jarvis-agents log <id> [lines]          what the agent printed: its journal, or on a Mac its log (only reads)
   jarvis-agents open <id>                 the agent's last report in the reading window
   jarvis-agents run <id>                  run the agent now
@@ -1746,11 +1750,61 @@ def slug(a):
     return re.sub(r"[^A-Za-z0-9_-]", "-", a["id"])
 
 
+CHAT_FLAG = b"--agent-chat"   # a Jarvis Chat that has this in it can open an agent as a chat
+
+
+def chat_app():
+    """The command that hands an agent to Jarvis Chat (--agent-chat is added to it), or None: the app isn't here, is
+    from before agents opened in a chat, there's no desktop, or you chose a terminal (JARVIS_AGENTS_OPEN=terminal)."""
+    if (os.environ.get("JARVIS_AGENTS_OPEN") or ENV.get("JARVIS_AGENTS_OPEN") or "chat") == "terminal":
+        return None
+    if os.environ.get("JARVIS_HEADLESS") == "1" or ENV.get("JARVIS_HEADLESS") == "1":
+        return None
+
+    def has(path):
+        try:
+            return os.path.isfile(path) and CHAT_FLAG in Path(path).read_bytes()
+        except OSError:
+            return False
+    if is_mac():
+        for app in ("/Applications/Jarvis Chat.app", str(HOME / "Applications/Jarvis Chat.app")):
+            try:
+                binaries = sorted(os.listdir(app + "/Contents/MacOS"))
+            except OSError:
+                continue
+            if any(has(f"{app}/Contents/MacOS/{b}") for b in binaries):
+                # -n: a second launch hands the request to the window that is open and ends
+                return ["open", "-n", "-a", app, "--args"]
+        return None
+    exe = shutil.which("jarvis-chat")
+    return [exe] if exe and has(exe) and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")) else None
+
+
+def open_in_chat(kind, aid):
+    """Opens the agent as a chat in Jarvis Chat (kind: talk or resume). False when that can't be done here."""
+    cmd = chat_app()
+    if not cmd:
+        return False
+    try:
+        subprocess.Popen([*cmd, "--agent-chat", f"{kind}:{aid}"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return False
+    return True
+
+
 def cmd_talk(argv):
     agent, _ = need_agent(argv[0] if argv else "")
     if not agent:
         return say_err(f"There's no agent called {argv[0] if argv else '(none given)'}.")
     title = f'{agent["name"]} agent'
+    if "--json" in argv[1:]:   # what Jarvis Chat opens as a chat: the same session, without a terminal
+        print(json.dumps({"mode": "talk", "key": f'agents:{agent["id"]}:talk', "id": agent["id"], "name": agent["name"],
+                          "title": title, "cwd": str(HOME), "prompt": talk_prompt(agent)}))
+        return 0
+    if "--terminal" not in argv[1:] and open_in_chat("talk", agent["id"]):
+        print(f"Opened a chat about {agent['name']} in Jarvis Chat.")
+        return 0
     # the default mode: the person is at the terminal and answers before anything is changed or run
     err = terminal(title, str(HOME), ["-n", title, "--permission-mode", "default", talk_prompt(agent)], f"org.omarchy.agents.{slug(agent)}")
     if err:
@@ -1771,6 +1825,13 @@ def cmd_resume(argv):
     if not os.path.isdir(cwd):
         cwd = agent.get("jobDir") or str(HOME)
     title = f'{agent["name"]}: last run'
+    if "--json" in argv[1:]:
+        print(json.dumps({"mode": "resume", "key": f'agents:{agent["id"]}:run', "id": agent["id"], "name": agent["name"],
+                          "title": title, "cwd": cwd, "sessionId": sid}))
+        return 0
+    if "--terminal" not in argv[1:] and open_in_chat("resume", agent["id"]):
+        print(f"Opened the last run of {agent['name']} in Jarvis Chat.")
+        return 0
     err = terminal(title, cwd, ["--resume", sid, "-n", title, "--permission-mode", "default"], f"org.omarchy.agents.run.{slug(agent)}")
     if err:
         return say_err(err)

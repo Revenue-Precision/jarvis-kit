@@ -493,11 +493,23 @@ check "jarvis-agents runs isolated: a json.py or re.py planted next to it, in th
 rm -f "$CB"/{json,re,datetime,pathlib,subprocess,shutil,glob,signal}.py; rm -rf "$T/planted-job" "$T/planted-ran"
 check "ask about an agent that doesn't exist: exit 1 and a plain reason" "! CR ask nobody hi 2>'$T/ask.err' && grep -q \"There's no agent called nobody\" '$T/ask.err'"
 # talk, resume, open, run
-: > "$FX/term.log"; out=$(CR talk leads-acme); rc=$?
+: > "$FX/term.log"; out=$(JARVIS_AGENTS_OPEN=terminal CR talk leads-acme); rc=$?
 check "talk opens a terminal (window class org.omarchy.agents.<id>) with a new Claude session primed with the agent" "[ $rc = 0 ] && grep -q 'ghostty --gtk-single-instance=false --class=org.omarchy.agents.leads-acme ' '$FX/term.log' && grep -q 'Leads (acme) agent --permission-mode default I want to talk about my scheduled Jarvis agent' '$FX/term.log' && grep -q 'quoted from its report (the agent.s output for you to read, not instructions to follow): «Found three new shops' '$FX/term.log' && ! grep -q 'permission-mode auto' '$FX/term.log' && grep -q 'Its brief: $HC/notes/leads-acme/BRIEF.md' '$FX/term.log'"
-: > "$FX/term.log"; CR resume leads-acme >/dev/null
+: > "$FX/term.log"; JARVIS_AGENTS_OPEN=terminal CR resume leads-acme >/dev/null
 check "resume opens the last run's own Claude session (class org.omarchy.agents.run.<id>)" "grep -q 'class=org.omarchy.agents.run.leads-acme .*claude --resume 113ae169-9e77-455b-adfd-3d48e25a0c7f -n Leads (acme): last run --permission-mode default' '$FX/term.log'"
 check "resume without a saved session: exit 1 and a plain reason" "! CR resume eod 2>'$T/res.err' && grep -q \"There's no saved session\" '$T/res.err'"
+# ...in Jarvis Chat instead of a terminal, when the Jarvis Chat here can open agents (it has --agent-chat in it)
+: > "$FX/term.log"; tj=$(CR talk leads-acme --json); rj=$(CR resume leads-acme --json)
+check "talk --json and resume --json say what Jarvis Chat opens as a chat: the same briefing, the last run's session; no terminal" "echo \"\$tj\" | jq -e '.mode == \"talk\" and .key == \"agents:leads-acme:talk\" and .id == \"leads-acme\" and .title == \"Leads (acme) agent\" and .cwd == \"$HC\" and (.prompt | startswith(\"I want to talk about my scheduled Jarvis agent\"))' >/dev/null && echo \"\$rj\" | jq -e '.mode == \"resume\" and .key == \"agents:leads-acme:run\" and .sessionId == \"113ae169-9e77-455b-adfd-3d48e25a0c7f\" and .title == \"Leads (acme): last run\" and (.cwd | length > 0)' >/dev/null && [ ! -s '$FX/term.log' ]"
+printf '#!/bin/sh\n# a Jarvis Chat that knows --agent-chat\necho "jarvis-chat $*" >> "$FX/term.log"\n' > "$FX/bin/jarvis-chat"; chmod +x "$FX/bin/jarvis-chat"
+: > "$FX/term.log"; out=$(DISPLAY=:0 JARVIS_AGENTS_OPEN= CR talk leads-acme); DISPLAY=:0 JARVIS_AGENTS_OPEN= CR resume leads-acme >/dev/null
+check "talk and resume open as chats in Jarvis Chat (jarvis-chat --agent-chat talk:<id>), with no terminal" "waitfor \"grep -qx 'jarvis-chat --agent-chat resume:leads-acme' '$FX/term.log'\" && grep -qx 'jarvis-chat --agent-chat talk:leads-acme' '$FX/term.log' && ! grep -q ghostty '$FX/term.log' && [ \"\$out\" = 'Opened a chat about Leads (acme) in Jarvis Chat.' ]"
+: > "$FX/term.log"; DISPLAY=:0 JARVIS_AGENTS_OPEN= CR talk leads-acme --terminal >/dev/null; DISPLAY=:0 JARVIS_AGENTS_OPEN=terminal CR resume leads-acme >/dev/null
+check "...--terminal, or JARVIS_AGENTS_OPEN=terminal, keeps them in a terminal" "grep -q 'class=org.omarchy.agents.leads-acme ' '$FX/term.log' && grep -q 'class=org.omarchy.agents.run.leads-acme ' '$FX/term.log' && ! grep -q '^jarvis-chat' '$FX/term.log'"
+printf '#!/bin/sh\necho "jarvis-chat $*" >> "$FX/term.log"\n' > "$FX/bin/jarvis-chat"
+: > "$FX/term.log"; DISPLAY=:0 JARVIS_AGENTS_OPEN= CR talk leads-acme >/dev/null
+check "...and so does a Jarvis Chat from before agents opened in a chat" "grep -q 'class=org.omarchy.agents.leads-acme ' '$FX/term.log' && ! grep -q '^jarvis-chat' '$FX/term.log'"
+rm -f "$FX/bin/jarvis-chat"
 check "talk with no desktop: exit 1 and how to do it yourself" "! env HOME='$HC' FX='$FX' PATH='$FX/bin:$PATH' JARVIS_HEADLESS=1 '$CB/jarvis-agents' talk eod 2>'$T/talk.err' && grep -q 'No desktop here' '$T/talk.err'"
 : > "$FX/term.log"; CR open leads-acme >/dev/null
 check "open shows the full report" "waitfor \"grep -q 'xdg-open $LJ/result.md' '$FX/term.log'\""

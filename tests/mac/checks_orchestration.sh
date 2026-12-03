@@ -122,7 +122,16 @@ M env JARVIS_WEEKEND=1 "$B/jarvis-agent" run demo "Fix the footer" --now > "$T/a
 aj=$(ls -1t "$OJ" | grep -- '-demo$' | head -1)
 check "an agent run while its session is open works on a copy (--fork-session) and says so" "grep -q -- '--resume sess-agent --fork-session --session-id' '$FAKE_STATE/claude.log' && grep -q 'working on a copy of its session' '$T/agent.out' && jq -e '.forked == true and .session != \"sess-agent\" and .agent == \"demo\" and .brief == \"Fix the footer\" and .pid > 0' '$OJ/$aj/job.json'"
 check "...and on a Mac the agent may ask you mid-run with jarvis-approve" "grep -q 'Bash(jarvis-approve:\*)' '$FAKE_STATE/claude.log' && grep -q 'jarvis-approve' \"\$(ls -1t '$H/.local/share/jarvis/agents/demo/runs/'*.prompt.txt | head -1)\""
+oj=$(M "$B/jarvis-agent" open demo --json)
+check "jarvis-agent open --json says what Jarvis Chat opens as a chat, and that its terminal is open right now" "echo '$oj' | jq -e --arg r '$T/agrepo' '.mode == \"session\" and .key == \"agent:demo\" and .title == \"Demo agent\" and .cwd == \$r and .sessionId == \"sess-agent\" and .live == true' >/dev/null"
 hook SessionEnd '{}' sess-agent
+# a product agent opens as a chat in Jarvis Chat, when the app here can open agents; else in a terminal as before
+mkdir -p "$H/Applications/Jarvis Chat.app/Contents/MacOS"; printf '#!/bin/sh\n# knows --agent-chat\n' > "$H/Applications/Jarvis Chat.app/Contents/MacOS/jarvis-chat"
+: > "$FAKE_STATE/misc.log"; M env JARVIS_AGENTS_OPEN= "$B/jarvis-agent" open demo >/dev/null 2>&1
+check "jarvis-agent open hands the agent to Jarvis Chat (--agent-chat session:<name>): no terminal" "grep -q 'open -n -a .*Jarvis Chat.app --args --agent-chat session:demo' '$FAKE_STATE/misc.log' && ! grep -q 'open -a Terminal' '$FAKE_STATE/misc.log'"
+: > "$FAKE_STATE/misc.log"; M env JARVIS_AGENTS_OPEN= "$B/jarvis-agent" open demo --terminal >/dev/null 2>&1; M env JARVIS_AGENTS_OPEN=terminal "$B/jarvis-agent" open demo >/dev/null 2>&1
+check "...--terminal, or JARVIS_AGENTS_OPEN=terminal, resumes it in a terminal" "[ \"\$(grep -c 'open -a Terminal' '$FAKE_STATE/misc.log')\" = 2 ] && ! grep -q 'agent-chat' '$FAKE_STATE/misc.log'"
+rm -rf "$H/Applications/Jarvis Chat.app"
 [ -f "$T/agents.json.orig" ] && cp "$T/agents.json.orig" "$H/.config/jarvis/agents.json" || rm -f "$H/.config/jarvis/agents.json"
 M "$B/jarvis-needs" act "job:$aj" dismiss >/dev/null 2>&1
 
