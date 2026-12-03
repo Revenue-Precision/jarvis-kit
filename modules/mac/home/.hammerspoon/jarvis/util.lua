@@ -232,7 +232,7 @@ U.defaults = {
     chat = false,                   -- open Jarvis Chat (off by default)
   },
   holdKey = false,                  -- "rightalt", "rightcmd", "rightctrl" or "fn": hold that one key to talk, as well as the keys above
-  hud = { island = true, width = 460, chips = true, notch = "auto", notchWidth = 190 },   -- notch: "auto", true or false
+  hud = { island = true, width = 460, chips = true, notch = "auto", notchWidth = 190, inBar = false },   -- notch: "auto", true or false
   tray = { webview = true },
   windows = false,                  -- true: ⌃⌥ + arrows snap windows (left/right half, maximise, centre)
   timeline = "auto",                -- self module's window timeline: "auto" = only when the self module is installed
