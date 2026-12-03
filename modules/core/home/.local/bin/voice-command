@@ -71,6 +71,14 @@ ALLOW=("Bash(hyprctl:*)" "Bash(omarchy-launch-or-focus:*)" "Bash(omarchy-launch-
 # Another system (a Mac) swaps in its own speech-to-text, prompt and allowed commands here; absent on Omarchy.
 # shellcheck disable=SC1091
 [ -r "$HOME/.local/share/jarvis/mac/voice.sh" ] && . "$HOME/.local/share/jarvis/mac/voice.sh"
+# Your own extra commands the quick brain may run (your own tools): ~/.config/voice-command/allow.d/*.txt, one Claude Code
+# permission per line, e.g. Bash(my-tool:*). Updates never touch them. They go first, ahead of any deny list in ALLOW.
+EXTRA=()
+for f in "$HOME"/.config/voice-command/allow.d/*.txt; do
+  [ -f "$f" ] || continue
+  while IFS= read -r l || [ -n "$l" ]; do [[ $l =~ ^Bash\([^\)]+\)$ ]] && EXTRA+=("$l"); done < "$f"
+done
+ALLOW=("${EXTRA[@]}" "${ALLOW[@]}")
 
 run_command() {
   local text="$1" reply

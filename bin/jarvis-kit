@@ -48,11 +48,24 @@ sum_set() {   # sum_set FILE: FILE is the kit's version now, so updates and rend
   { awk -v f="$1" 'substr($0, 67) != f' "$SUMS"; sha256sum "$1"; } > "$SUMS.tmp" && mv "$SUMS.tmp" "$SUMS"
 }
 
-venv_setup() {   # venv_setup <dir> <pip packages...>
-  local d=$1; shift
+py_minor() { "$1" -c 'import sys; print(sys.version_info[1])' 2>/dev/null; }
+pick_py() {   # pick_py [max minor]: python3, or the newest python3.N <= max when python3 is newer (wheels lag new Pythons)
+  local max=${1:-99} n
+  command -v python3 >/dev/null || return 1
+  n=$(py_minor python3); [ -n "$n" ] && [ "$n" -le "$max" ] && { echo python3; return; }
+  for ((n = max; n >= 9; n--)); do command -v "python3.$n" >/dev/null && { echo "python3.$n"; return; }; done
+  return 1
+}
+venv_setup() {   # venv_setup <dir> [--py-max N] <pip packages...>
+  local d=$1 max=99 py; shift
+  [ "${1:-}" = --py-max ] && { max=$2; shift 2; }
   command -v python3 >/dev/null || die "python3 is missing"
+  py=$(pick_py "$max") || die "needs Python 3.$max or older (brew install python@3.$max)"
   run mkdir -p "$d"
-  [ -x "$d/venv/bin/python" ] || run python3 -m venv "$d/venv"
+  if [ -x "$d/venv/bin/python" ] && [ "$(py_minor "$d/venv/bin/python")" -gt "$max" ]; then
+    info "rebuilding $d/venv with $py (its Python is too new for these packages)"; run rm -rf "$d/venv"
+  fi
+  [ -x "$d/venv/bin/python" ] || run "$py" -m venv "$d/venv"
   run "$d/venv/bin/pip" install --upgrade "$@"
 }
 fetch() {   # fetch <url> <dest>
@@ -430,7 +443,7 @@ uninstall)
 setup-voice)
   K=$HOME/.local/share/kokoro
   info "Kokoro text-to-speech in $K"
-  venv_setup "$K" kokoro-onnx==0.6.1   # the version known to work with speak.py
+  venv_setup "$K" --py-max 14 kokoro-onnx==0.6.1   # the version known to work with speak.py
   fetch https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx "$K/kokoro-v1.0.onnx"
   fetch https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin "$K/voices-v1.0.bin"
   [ "$DRY" = 1 ] || { "$HOME/.local/bin/say" "Hello. Jarvis can talk now." && ok "spoke a test line"; } ;;
@@ -443,12 +456,12 @@ setup-stt)   # Mac: the local speech-to-text model for whisper.cpp (JARVIS_STT_M
 setup-wake)
   W=$HOME/.local/share/jarvis-wake
   info "openWakeWord in $W"
-  venv_setup "$W" openwakeword==0.4.0 numpy onnxruntime   # 0.4.0 bundles hey_jarvis_v0.1.onnx and the wakeword_model_paths API wake.py uses
+  venv_setup "$W" --py-max 14 openwakeword==0.4.0 numpy onnxruntime   # 0.4.0 bundles hey_jarvis_v0.1.onnx and the wakeword_model_paths API wake.py uses
   say_ "  enable it: systemctl --user enable --now jarvis-wake.service" ;;
 setup-gestures)
   G=$HOME/.local/share/jarvis-gestures
   info "MediaPipe gestures in $G"
-  venv_setup "$G" mediapipe==0.10.14 opencv-python-headless
+  venv_setup "$G" --py-max 12 mediapipe==0.10.14 opencv-python-headless
   fetch https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task "$G/gesture_recognizer.task"
   say_ "  enable it: systemctl --user enable --now jarvis-gestures.service" ;;
 
