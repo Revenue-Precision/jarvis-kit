@@ -323,6 +323,8 @@ else
   check "...Claude was asked as a delegated job, with the Windows rule" "grep -q 'This is Windows, in Git Bash' '$H/.local/share/jarvis/jobs/$id/prompt.txt'"
   check "jarvis-jobs lists it" "E \"'$B/jarvis-jobs' list\" | grep -q 'research the cheapest'"
   id2=$(E "'$B/jarvis-do' --wait 'tell me when done'" | head -1)
+  # jarvis-notify writes its notification from a background subshell: give it a moment after the job ends
+  for _ in $(seq 40); do grep -q 'tell me when done' "$ST/windows/notified.log" 2>/dev/null && break; sleep 0.25; done
   check "a job that isn't quiet notifies and speaks its line" "grep -q 'The job is done, sir.' '$ST/windows/said.log' && grep -q 'tell me when done' '$ST/windows/notified.log'"
   E "JARVIS_WIN_LOCKED=0 '$B/morning-brief'" > "$T/brief.log" 2>&1
   check "morning-brief writes today's brief and speaks it" "ls '$H/Work/briefs/'\$(date +%F).md && grep -q 'Good morning. Two things today.' '$ST/windows/said.log'"
