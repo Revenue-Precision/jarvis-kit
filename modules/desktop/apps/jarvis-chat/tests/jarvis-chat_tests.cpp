@@ -3279,14 +3279,18 @@ ApplicationWindow {
         QVERIFY(wheelScrolls(strip));
     }
 
-    // Mac, Agents › Map (Plain) with 22 agents in five groups (Sales 2, Your day 5 and Other 11
-    // on the left; Reports 1 and System 3 on the right). On a page of 1260 x 1040 (a 1500 x 1100
-    // window beside the sidebar) every agent is in view without scrolling, at three lines a row:
-    // the groups go into three columns instead of two around the core. So it is with the
-    // inspector open. A shorter page keeps every agent in view by taking lines off the rows
-    // (three, two, one), and only when the roomier rows can't fit. The arrow keys walk the
-    // agents in the order they read, a click still opens the agent, and at every density a row
-    // keeps its status dot, its question badge, its selected state and its accessible name.
+    // Mac, Agents › Map (Plain) with 22 agents in five groups (agents-view.json puts Sales 2,
+    // Your day 5 and Other 11 on the left; Reports 1 and System 3 on the right). The Map keeps
+    // its picture (the Jarvis core, the groups around it, a line from the core's ring to every
+    // group) and shows every agent without scrolling. On a page of 1260 x 1040 (a 1500 x 1100
+    // window beside the sidebar) that is at three lines a row, in three columns: the core in
+    // the middle one with a group above it and one below. So it is with the inspector open.
+    // A shorter page takes lines off the rows (three, two, one), only when the roomier rows
+    // can't fit, and moves as few groups from their side as it takes. Columns further out
+    // come only when one line a row isn't enough, on a page wide enough for them. The arrow
+    // keys walk the agents in the order they read, a click still opens the agent, and at every
+    // density a row keeps its status dot, its question badge, its selected state and its
+    // accessible name.
     void macAgentsMapFitsThePage()
     {
         QStringList problems;
@@ -3312,13 +3316,43 @@ ApplicationWindow {
             QVERIFY2(typed(eod, "MacBadge_"), where);
             QVERIFY2(accessibleName(eod).startsWith("End-of-day wrap, "), qPrintable(accessibleName(eod)));
         };
+        // where the core's middle is, across the page
+        const auto coreMiddle = [&] {
+            return rig->body()->mapToScene(QPointF(rig->body()->property("cx").toReal(), 0)).x();
+        };
+        // the page's height that leaves the Map this much to fit in
+        const int chrome = 1040 - int(rig->body()->property("fitHeight").toReal());
+        QVERIFY2(chrome > 0 && chrome < 300, qPrintable(QString::number(chrome)));
 
         AgentsLook look = lookAt(*rig, 22);
         QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
         QVERIFY2(!look.scrolls, qPrintable(QString("content %1 in %2").arg(rig->flick()->property("contentHeight").toReal()).arg(look.viewHeight)));
         QCOMPARE(look.density, 0);   // three lines: nothing was taken off the rows
-        QVERIFY2(look.columns >= 3, qPrintable(QString::number(look.columns)));
+        QVERIFY(look.core);
+        QCOMPARE(look.links, 5);     // a line to every group
         rowIsWhole("three lines");
+
+        // 816 to fit in (a 1444 x 950 window): still three lines a row, which two columns
+        // can't hold. The core takes the middle column of three, with Sales above it and
+        // Your day below; Other keeps the left, Reports and System the right.
+        QVERIFY(rig->resize(QSize(1260, chrome + 816)));
+        look = lookAt(*rig, 22);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QVERIFY(look.core && !look.scrolls);
+        QCOMPARE(look.links, 5);
+        QCOMPARE(look.density, 0);
+        QCOMPARE(look.arrangement, QString("hub"));
+        QCOMPARE(look.columns, 3);
+        {
+            QQuickItem *map = rig->body();
+            const QRectF core = map->mapRectToScene(QRectF(map->property("cx").toReal() - 88, map->property("cy").toReal() - 88, 176, 176));
+            const QRectF leads = MacAgentsRig::inScene(rig->row("leads")), eod = MacAgentsRig::inScene(rig->row("eod"));
+            QVERIFY(leads.bottom() < core.top() && leads.left() < core.left() && leads.right() > core.right());
+            QVERIFY(eod.top() > core.bottom() && eod.left() < core.left() && eod.right() > core.right());
+            QVERIFY(MacAgentsRig::inScene(rig->row("journal")).right() < core.left());
+            for (const char *id : {"self-report", "mac-doctor"})
+                QVERIFY2(MacAgentsRig::inScene(rig->row(id)).left() > core.right(), id);
+        }
 
         // The arrow keys go through the agents as they read: down a column, then the next one.
         QPointF before(-1, -1);
@@ -3337,8 +3371,10 @@ ApplicationWindow {
         }
         QVERIFY(QMetaObject::invokeMethod(tab, "move", Q_ARG(QVariant, 1)));
         QCOMPARE(tab->property("currentId").toString(), walked.last());   // the last one: the keys stop there
+        QCOMPARE(walked, agentsMapOrder(rig->body()));
 
         // The inspector open on an agent: the page is narrower, and still shows everyone.
+        QVERIFY(rig->resize(QSize(1260, 1040)));
         QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
         QTRY_VERIFY(tab->property("panelShown").toBool());
         QQuickItem *page = rig->typed("MacAgents_");
@@ -3349,6 +3385,8 @@ ApplicationWindow {
         QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
         QVERIFY(!look.scrolls);
         QCOMPARE(look.density, 0);
+        QVERIFY(look.core);
+        QCOMPARE(look.links, 5);
         QVERIFY(MacAgentsRig::inScene(rig->flick()).right() <= 1260 - page->property("inspectorWidth").toReal() + 0.5);
         QVERIFY(rig->row("eod")->property("selected").toBool());
         QVERIFY(!rig->row("leads")->property("selected").toBool());
@@ -3357,7 +3395,7 @@ ApplicationWindow {
 
         // Shorter pages, with and without the inspector: lines come off the rows as the page
         // gets shorter, never the other way; while the page doesn't scroll every agent is in
-        // view; and it scrolls only at one line a row.
+        // view; it scrolls only at one line a row; and the core and its lines are always there.
         for (const bool inspector : {false, true}) {
             if (inspector) {
                 QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
@@ -3372,13 +3410,14 @@ ApplicationWindow {
                 look = lookAt(*rig, 22);
                 const QByteArray where = QString("1260 x %1%2").arg(height).arg(inspector ? " with the inspector" : "").toUtf8();
                 QVERIFY2(look.problems.isEmpty(), qPrintable(where + ": " + look.problems.join("\n")));
+                QVERIFY2(look.core && look.links == 5, where);
                 QVERIFY2(look.density >= density && look.density <= 2, where);
                 density = look.density;
                 if (!seen.contains(density))
                     seen << density;
                 tallest[density] = look.tallestGroup;
                 if (look.scrolls)
-                    QVERIFY2(look.density == 2, where);
+                    QVERIFY2(look.density == 2 && !look.legend, where);
                 // a line came off only because the roomier rows couldn't fit: the tallest group
                 // alone, drawn that way, would reach the page's bottom margin
                 if (density > 0) {
@@ -3397,6 +3436,41 @@ ApplicationWindow {
                 QTRY_VERIFY(!tab->property("panelShown").toBool());
             }
         }
+
+        // 746 to fit in (a 1444 x 880 window): two lines a row, on the two sides of the core.
+        // Other, too tall beside its neighbours, crosses to the right, where only Reports fits
+        // with it, so System comes over: Sales and Your day stay where agents-view.json has
+        // them (the same columns the other way round would move three groups, not two).
+        QVERIFY(rig->resize(QSize(1260, chrome + 746)));
+        look = lookAt(*rig, 22);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QVERIFY(look.core && !look.scrolls);
+        QCOMPARE(look.links, 5);
+        QCOMPARE(look.density, 1);
+        QCOMPARE(look.arrangement, QString("sides"));
+        QCOMPARE(look.columns, 2);
+        for (const char *id : {"leads", "eod", "mac-doctor"})
+            QVERIFY2(MacAgentsRig::inScene(rig->row(id)).right() < coreMiddle(), id);
+        for (const char *id : {"journal", "self-report"})
+            QVERIFY2(MacAgentsRig::inScene(rig->row(id)).left() > coreMiddle(), id);
+
+        // 386 to fit in: one line a row, and three columns can't hold it. A wide page gets
+        // a fourth column, its lines from the core passing behind the column between; a
+        // page with no room for a fourth scrolls, the core still there.
+        QVERIFY(rig->resize(QSize(1800, chrome + 386)));
+        look = lookAt(*rig, 22);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QVERIFY(look.core && !look.scrolls);
+        QCOMPARE(look.links, 5);
+        QCOMPARE(look.density, 2);
+        QCOMPARE(look.columns, 4);
+        QVERIFY(rig->resize(QSize(1100, chrome + 386)));
+        look = lookAt(*rig, 22);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QVERIFY(look.core && look.scrolls && !look.legend);
+        QCOMPARE(look.links, 5);
+        QCOMPARE(look.density, 2);
+        QVERIFY(look.columns <= 3);
 
         // One line a row (1260 x 560 holds everyone that way): a click on a row opens its agent.
         QVERIFY(rig->resize(QSize(1260, 560)));
@@ -3421,20 +3495,25 @@ ApplicationWindow {
     // Mac, Agents › Map (Plain) with the few agents of a new kit (six, in four groups): there is
     // room for the Map as it was drawn before, so nothing changes: two columns (Your day on the
     // left, the rest on the right) around the Jarvis core, three lines a row, the legend under
-    // them. A page too short for that gives up the legend first and the core only when it must.
-    void macAgentsMapKeepsItsCoreWhenThereIsRoom()
+    // them. A shorter page gives up the legend when there is no room left under the columns
+    // (it can come back with shorter rows or with the groups put another way), and never the
+    // core or its lines.
+    void macAgentsMapKeepsItsCore()
     {
         auto rig = macAgentsRig(agentsListNow("agents/list.json"), QSize(1260, 1040));
         QVERIFY(rig);
         const int agents = rig->kit->agentsView().value("agents").toList().size();
+        const int groups = 4;
         for (const QSize size : {QSize(1260, 1040), QSize(1120, 708), QSize(900, 600)}) {
             QVERIFY(rig->resize(size));
             const AgentsLook look = lookAt(*rig, agents);
             const QByteArray where = QString("%1 x %2").arg(size.width()).arg(size.height()).toUtf8();
             QVERIFY2(look.problems.isEmpty(), qPrintable(where + ": " + look.problems.join("\n")));
             QVERIFY2(look.core && look.legend && !look.scrolls, where);
+            QCOMPARE(look.links, groups);
             QCOMPARE(look.density, 0);
             QCOMPARE(look.columns, 2);
+            QCOMPARE(look.arrangement, QString("sides"));
             // the sides agents-view.json gives: Your day left of the core, Reports right of it
             QQuickItem *core = MacAgentsRig::shown(rig->body(), [](QQuickItem *item) {
                 return item->inherits("QQuickText") && item->property("text").toString() == "Jarvis"; }).first();
@@ -3442,33 +3521,42 @@ ApplicationWindow {
             QVERIFY2(MacAgentsRig::inScene(rig->row("eod")).right() < middle, where);
             QVERIFY2(MacAgentsRig::inScene(rig->row("self-report")).left() > middle, where);
         }
-        // shorter and shorter: the legend goes before the core does, and neither comes back
-        bool core = true, legend = true;
+        // shorter and shorter: the core stays; the legend goes only when there is no room
+        // for it, and doesn't come back while the rows and the groups stay as they are
+        bool legend = true;
         int density = 0;
+        QString places;
+        QSet<QString> arrangements;
         for (int height = 600; height >= 300; height -= 10) {
             QVERIFY(rig->resize(QSize(900, height)));
             const AgentsLook look = lookAt(*rig, agents);
             const QByteArray where = QString("900 x %1").arg(height).toUtf8();
             QVERIFY2(look.problems.isEmpty(), qPrintable(where + ": " + look.problems.join("\n")));
-            QVERIFY2(!look.legend || look.core, where);      // the legend explains the core's lines
+            QVERIFY2(look.core, where);
+            QVERIFY2(look.links == groups, where);
             QVERIFY2(look.density >= density, where);
-            if (look.density == density) {                   // with the same rows, neither comes back
+            if (look.density == density && look.places == places)
                 QVERIFY2(legend || !look.legend, where);
-                QVERIFY2(core || !look.core, where);
-            }
             if (look.scrolls)
-                QVERIFY2(look.density == 2, where);
-            core = look.core;
+                QVERIFY2(look.density == 2 && !look.legend, where);
+            else if (!look.legend)   // (24 over the legend and its line of 16)
+                QVERIFY2(rig->body()->height() + 40 > rig->body()->property("fitHeight").toReal(), where);
             legend = look.legend;
             density = look.density;
+            places = look.places;
+            arrangements << look.arrangement;
         }
-        QVERIFY(!legend && !core);   // 900 x 300 has no room for either
+        QVERIFY(!legend);   // 900 x 300 has no room for it
+        // on the way the groups went from their two sides to three columns, the core in the middle one
+        QVERIFY(arrangements.contains("sides") && arrangements.contains("hub"));
     }
 
     // Mac, Agents › Map (Plain) in the smallest window (720 x 480, with the sidebar open and
     // closed) with 22 agents: they can't all be in view, so the page scrolls, at one line a row.
-    // No row lies over another or is cut off at the side, and the arrow keys bring each agent
-    // into view.
+    // With the sidebar closed there is no room for a group each side of the core, so the core
+    // sits on top, its lines running down between two columns; with it open there is room for
+    // one column only, and the groups stack without the core. No row lies over another or is
+    // cut off at the side, and the arrow keys bring each agent into view.
     void macAgentsMapScrollsWhenNothingFits()
     {
         QStringList problems;
@@ -3484,12 +3572,16 @@ ApplicationWindow {
             QVERIFY2(look.problems.isEmpty(), qPrintable(where + ": " + look.problems.join("\n")));
             QVERIFY2(look.scrolls, where);
             QCOMPARE(look.density, 2);
-            QVERIFY2(!look.core && !look.legend, where);
+            QVERIFY2(!look.legend, where);
+            const bool wide = size.width() == 720;
+            QCOMPARE(look.core, wide);
+            QCOMPARE(look.links, wide ? 5 : 0);
+            QCOMPARE(look.arrangement, QString(wide ? "tree" : "stack"));
             QQuickItem *flick = rig->flick();
             const QRectF view = MacAgentsRig::inScene(flick);
             tab->setProperty("currentId", "");
             flick->setProperty("contentY", 0);
-            QSet<QString> walked;
+            QStringList walked;
             for (int i = 0; i < 22; ++i) {
                 QVERIFY(QMetaObject::invokeMethod(tab, "move", Q_ARG(QVariant, 1)));
                 const QString id = tab->property("currentId").toString();
@@ -3501,9 +3593,10 @@ ApplicationWindow {
                          qPrintable(where + QString(": %1 at %2 to %3, the view %4 to %5").arg(id).arg(r.top()).arg(r.bottom())
                                                 .arg(view.top()).arg(view.bottom())));
             }
-            QCOMPARE(walked.size(), 22);
+            QCOMPARE(QSet<QString>(walked.begin(), walked.end()).size(), 22);
+            QCOMPARE(walked, agentsMapOrder(rig->body()));
             QVERIFY(flick->property("contentY").toReal() > 0);
-            QCOMPARE(look.columns, size.width() == 720 ? 2 : 1);
+            QCOMPARE(look.columns, wide ? 2 : 1);
         }
 
         // Still 720 x 428, in two columns. The inspector floats over a window this narrow; open
@@ -3530,6 +3623,179 @@ ApplicationWindow {
         QTRY_VERIFY(!tab->property("panelShown").toBool());
         QTRY_COMPARE(flick->property("sideways").toReal(), 0.0);
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // Mac, Agents › Map (Plain) on a page too narrow for a group on each side of the core
+    // (the Map needs 720 for that; this page gives it 596), with 22 agents. The core goes on
+    // top of two columns, its lines running between them: over both columns while that fits,
+    // and when it doesn't, over the second one, the first starting beside the core. Each is
+    // tried with the roomier rows first, so lines come off the rows only as the page gets
+    // shorter. When neither fits at one line a row the page scrolls, the core over both.
+    void macAgentsMapPutsItsCoreOnTopOfANarrowPage()
+    {
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        auto rig = macAgentsRig(agentsListNow("agents/list-many.json"), QSize(660, 1040));
+        QVERIFY(rig);
+        QQuickItem *tab = rig->tab;
+        QCOMPARE(rig->body()->width(), 596.0);
+        const int chrome = 1040 - int(rig->body()->property("fitHeight").toReal());
+        // (the room each takes with these agents: over both columns 1144, 928 and 664 at three,
+        // two and one line a row; over the second 1014, 816 and 574)
+        struct Case { int room; const char *arrangement; int density; bool scrolls; };
+        for (const Case &c : {Case{1150, "tree", 0, false}, Case{1020, "corner", 0, false}, Case{930, "tree", 1, false},
+                              Case{820, "corner", 1, false}, Case{670, "tree", 2, false}, Case{580, "corner", 2, false},
+                              Case{560, "tree", 2, true}}) {
+            QVERIFY(rig->resize(QSize(660, chrome + c.room)));
+            const AgentsLook look = lookAt(*rig, 22);
+            const QByteArray where = QString("%1 to fit in").arg(c.room).toUtf8();
+            QVERIFY2(look.problems.isEmpty(), qPrintable(where + ": " + look.problems.join("\n")));
+            QVERIFY2(look.core, where);
+            QVERIFY2(look.links == 5, where);
+            QVERIFY2(look.columns == 2, where);
+            QVERIFY2(look.arrangement == c.arrangement, qPrintable(where + ": " + look.arrangement));
+            QVERIFY2(look.density == c.density, qPrintable(where + ": " + QString::number(look.density)));
+            QVERIFY2(look.scrolls == c.scrolls, where);
+            // where the core is: nothing beside it when it is over both columns; over the
+            // second, the first column's agents begin beside it and nothing is to its right
+            QQuickItem *map = rig->body();
+            const QRectF core = map->mapRectToScene(QRectF(map->property("cx").toReal() - 88, map->property("cy").toReal() - 88, 176, 176));
+            int beside = 0;
+            for (QQuickItem *row : rig->rows()) {
+                const QRectF r = MacAgentsRig::inScene(row);
+                if (r.top() >= core.bottom())
+                    continue;
+                ++beside;
+                QVERIFY2(r.right() < core.left(), qPrintable(where + ": " + MacAgentsRig::idOf(row)));
+            }
+            QVERIFY2(look.arrangement == "tree" ? beside == 0 : beside > 0, qPrintable(where + ": " + QString::number(beside)));
+            // the arrow keys: down the first column, then the second
+            tab->setProperty("currentId", "");
+            QPointF before(-1, -1);
+            QStringList walked;
+            for (int i = 0; i < 22; ++i) {
+                QVERIFY(QMetaObject::invokeMethod(tab, "move", Q_ARG(QVariant, 1)));
+                const QString id = tab->property("currentId").toString();
+                walked << id;
+                QQuickItem *row = rig->row(id);
+                QVERIFY2(row, qPrintable(where + ": " + id));
+                const QRectF r = MacAgentsRig::inScene(row);
+                const QPointF at(r.left(), r.top() + rig->flick()->property("contentY").toReal());
+                QVERIFY2(at.x() > before.x() || (at.x() == before.x() && at.y() > before.y()), qPrintable(where + ": " + id));
+                before = at;
+            }
+            QCOMPARE(walked, agentsMapOrder(map));
+            rig->flick()->setProperty("contentY", 0);
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // Mac, Agents › Map in the window as it ships (the real Main.qml) with those 22 agents, at
+    // the sizes the window was kept at when the Map last didn't fit: 1145 x 880, 1444 x 950,
+    // 1444 x 880 and 1200 x 760, each with the sidebar open and closed. At every one the Map
+    // is its picture (the Jarvis core, inside the page, with a line to every group), every
+    // agent is in view without scrolling, nothing lies over anything else, and the arrow keys
+    // walk the agents as they read: down each column, the columns from the left. All of it
+    // holds with an agent's panel open beside the page.
+    void macAgentsMapKeepsItsPictureInTheRealWindow()
+    {
+        MacShell shell;
+        QDir root(shell.mk.dir.path());
+        write(root.filePath("list.json"), agentsListNow("agents/list-many.json"));
+        write(root.filePath("suggestions.json"), agentsTabSuggestions());
+        script(shell.mk.paths.bin + "/jarvis-agents", QString("#!/bin/sh\ncase \"$1\" in\nlist) cat '%1';;\nsuggestions) cat '%2';;\n"
+                                                              "chat) echo '{\"messages\": []}';;\n*) echo ok;;\nesac\n")
+                                                          .arg(root.filePath("list.json"), root.filePath("suggestions.json")));
+        QVERIFY(shell.open("#!/bin/sh\nexit 0\n", QSize(1444, 950)));
+        shell.eval("win.agentsMode = 'map'; win.showView('agents')");
+        Kit *kit = shell.kit.get();
+        QVERIFY(QTest::qWaitFor([kit] { return kit->agentsView().value("agents").toList().size() == 22; }, 5000));
+        QQuickItem *content = shell.window->contentItem();
+        const auto one = [&](const std::function<bool(QQuickItem *)> &fits) {
+            const QList<QQuickItem *> found = MacAgentsRig::shown(content, fits);
+            return found.isEmpty() ? nullptr : found.first();
+        };
+        const auto typed = [&](const char *type) {
+            return one([type](QQuickItem *item) { return QString::fromLatin1(item->metaObject()->className()).startsWith(QLatin1String(type)); });
+        };
+        QTRY_VERIFY(typed("MacAgentsMap_"));
+        QQuickItem *tab = typed("AgentsView_");
+        QVERIFY(tab);
+        QVERIFY(tab->property("macPlain").toBool());
+        QCOMPARE(tab->property("mode").toString(), QString("map"));
+
+        for (const QSize size : {QSize(1145, 880), QSize(1444, 950), QSize(1444, 880), QSize(1200, 760)}) {
+            for (const bool open : {true, false}) {
+                const QByteArray where = QString("%1 x %2, the sidebar %3").arg(size.width()).arg(size.height())
+                                             .arg(open ? "open" : "closed").toUtf8();
+                shell.window->resize(size);
+                shell.eval(QString("win.macSidebarOpen = %1").arg(open ? "true" : "false"));
+                QTRY_COMPARE(shell.window->size(), size);
+                QTRY_COMPARE(tab->width(), qreal(size.width() - (open ? shell.sidebar()->width() : 0)));
+                QTest::qWait(150);
+                QQuickItem *map = typed("MacAgentsMap_");
+                QQuickItem *flick = one([](QQuickItem *item) { return item->property("sideways").isValid(); });
+                QVERIFY2(map && flick, where);
+                // the page ends inside the window, so what is in view on it is on the screen
+                const QRectF view = MacAgentsRig::inScene(flick);
+                QVERIFY2(view.left() >= (open ? shell.sidebar()->width() : 0) && view.right() <= size.width() + 0.5
+                         && view.bottom() <= size.height() + 0.5, where);
+                const AgentsLook look = lookAt(map, flick, 22);
+                QVERIFY2(look.problems.isEmpty(), qPrintable(where + ": " + look.problems.join("\n")));
+                QVERIFY2(look.core, where);
+                QVERIFY2(look.links == 5, qPrintable(where + ": " + QString::number(look.links)));
+                QVERIFY2(!look.scrolls && flick->property("contentHeight").toReal() <= flick->height() + 0.5,
+                         qPrintable(where + QString(": %1 in %2").arg(flick->property("contentHeight").toReal()).arg(flick->height())));
+                QVERIFY2(look.density >= 0 && look.density <= 2, where);
+                // 1444 x 950 has the room for three lines a row; none of these needs one line
+                QVERIFY2(look.density <= 1, where);
+                if (size == QSize(1444, 950))
+                    QVERIFY2(look.density == 0, where);
+
+                // the arrow keys, from the first agent to the last
+                tab->setProperty("currentId", "");
+                tab->forceActiveFocus();
+                QPointF before(-1, -1);
+                QStringList walked;
+                for (int i = 0; i < 22; ++i) {
+                    QTest::keyClick(shell.window, Qt::Key_Down);
+                    const QString id = tab->property("currentId").toString();
+                    QVERIFY2(!id.isEmpty() && !walked.contains(id), qPrintable(where + ": " + id));
+                    walked << id;
+                    QQuickItem *row = nullptr;
+                    for (QQuickItem *item : MacAgentsRig::shown(map, [](QQuickItem *item) {
+                             return item->property("agent").isValid() && item->property("selected").isValid(); }))
+                        if (MacAgentsRig::idOf(item) == id)
+                            row = item;
+                    QVERIFY2(row, qPrintable(where + ": " + id));
+                    QVERIFY2(row->property("selected").toBool(), qPrintable(where + ": " + id));
+                    const QPointF at = MacAgentsRig::inScene(row).topLeft();
+                    QVERIFY2(at.x() > before.x() || (at.x() == before.x() && at.y() > before.y()),
+                             qPrintable(where + QString(": %1 at %2,%3 after %4,%5").arg(id).arg(at.x()).arg(at.y()).arg(before.x()).arg(before.y())));
+                    before = at;
+                }
+                QCOMPARE(walked, agentsMapOrder(map));
+                QCOMPARE(flick->property("contentY").toReal(), 0.0);   // nothing had to scroll into view
+
+                // an agent's panel open beside the page: narrower, and still the whole picture
+                QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
+                QTRY_VERIFY2(tab->property("panelShown").toBool(), where);
+                QQuickItem *page = typed("MacAgents_");
+                QVERIFY2(page && !page->property("inspectorFloats").toBool(), where);
+                QTRY_VERIFY2(MacAgentsRig::inScene(flick).right() <= size.width() - page->property("inspectorWidth").toReal() + 0.5, where);
+                QTest::qWait(200);
+                const AgentsLook beside = lookAt(map, flick, 22);
+                QVERIFY2(beside.problems.isEmpty(), qPrintable(where + ", a panel open: " + beside.problems.join("\n")));
+                QVERIFY2(beside.core && beside.links == 5, where);
+                QVERIFY2(!beside.scrolls, qPrintable(where + QString(", a panel open: %1 in %2 (%3, %4 lines off)")
+                                                                 .arg(flick->property("contentHeight").toReal()).arg(flick->height())
+                                                                 .arg(beside.arrangement).arg(beside.density)));
+                QVERIFY2(QMetaObject::invokeMethod(tab, "closeTop"), where);
+                QTRY_VERIFY2(!tab->property("panelShown").toBool(), where);
+            }
+        }
+        QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
     }
 
     // Mac, Agents › Cards (Plain) with 22 agents: on a page of 1260 x 1040 every card is in
@@ -4585,7 +4851,6 @@ ApplicationWindow {
         QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
     }
 
-    // The sidebar's list doesn't read every chat file again each time it is asked.
     // A reply comes in hundreds of small pieces. Each is in the entry at once (nothing is
     // lost, and a save or a copy has all of it), but the views hear of them a few at a
     // time: one that heard of every piece laid the whole reply out again each time, and on
@@ -4848,6 +5113,7 @@ ApplicationWindow {
         QCOMPARE(reader.search("porto").size(), 0);
     }
 
+    // The sidebar's list doesn't read every chat file again each time it is asked.
     void theChatListReadsEachFileOnce()
     {
         QTemporaryDir dir;
@@ -6934,23 +7200,28 @@ private:
     // How the Agents page (Mac, Plain) has laid out its Map or its Cards, and anything wrong
     // with where the agents are: one missing, two overlapping, one too short to click, one out
     // of view on a page that doesn't scroll, or one that rowTop() (which the arrow keys use to
-    // keep an agent in view) places somewhere else.
+    // keep an agent in view) places somewhere else. For the Map, anything wrong with its
+    // picture too (see lookAtPicture).
     struct AgentsLook {
-        int density = -1, columns = 0;
+        int density = -1, columns = 0, links = 0;
+        QString arrangement;   // the Map's: sides, hub, tree, corner or stack
+        QString places;        // the Map's: where each group is
         bool core = false, legend = false, scrolls = false;
         qreal viewHeight = 0, tallestGroup = 0;
         QStringList problems;
     };
-    static AgentsLook lookAt(const MacAgentsRig &rig, int agents)
+    static AgentsLook lookAt(const MacAgentsRig &rig, int agents) { return lookAt(rig.body(), rig.flick(), agents); }
+    // `body` is the Map or the Cards, `flick` the Flickable around it.
+    static AgentsLook lookAt(QQuickItem *body, QQuickItem *flick, int agents)
     {
         AgentsLook look;
-        QQuickItem *body = rig.body(), *flick = rig.flick();
         if (!body || !flick) {
             look.problems << "no map or cards on the page";
             return look;
         }
         look.density = body->property("density").toInt();
         look.columns = body->property("columns").toInt();
+        look.arrangement = body->property("arrangement").toString();
         const auto text = [&](const QString &words) {
             return !MacAgentsRig::shown(body, [&](QQuickItem *item) {
                 return item->inherits("QQuickText") && item->property("text").toString() == words; }).isEmpty();
@@ -6963,7 +7234,8 @@ private:
         const QRectF view = MacAgentsRig::inScene(flick).adjusted(-0.5, -0.5, 0.5, 0.5);
         look.viewHeight = flick->height();
         look.scrolls = flick->property("contentHeight").toReal() > flick->height() + 0.5;
-        const QList<QQuickItem *> rows = rig.rows();
+        const QList<QQuickItem *> rows = MacAgentsRig::shown(body, [](QQuickItem *item) {
+            return item->property("agent").isValid() && item->property("selected").isValid(); });
         if (rows.size() != agents)
             look.problems << QString("%1 agents on the page, not %2").arg(rows.size()).arg(agents);
         for (int i = 0; i < rows.size(); ++i) {
@@ -6980,7 +7252,7 @@ private:
                     look.problems << QString("%1 overlaps %2").arg(id, MacAgentsRig::idOf(rows[j]));
             QVariant top;
             QMetaObject::invokeMethod(body, "rowTop", Q_RETURN_ARG(QVariant, top), Q_ARG(QVariant, id));
-            const QVariantMap t = (top.userType() == qMetaTypeId<QJSValue>() ? top.value<QJSValue>().toVariant() : top).toMap();
+            const QVariantMap t = plain(top).toMap();
             const QRectF told(t.value("x").toReal(), t.value("y").toReal(), t.value("w").toReal(), t.value("h").toReal());
             const QRectF in = rows[i]->mapRectToItem(body, QRectF(0, 0, rows[i]->width(), rows[i]->height()));
             if (qAbs(told.y() - in.y()) > 0.5 || qAbs(told.height() - in.height()) > 0.5
@@ -6989,7 +7261,78 @@ private:
                                      .arg(told.x()).arg(told.y()).arg(told.width()).arg(told.height())
                                      .arg(in.x()).arg(in.y()).arg(in.width()).arg(in.height());
         }
+        if (!look.arrangement.isEmpty())
+            lookAtPicture(body, view, look);
         return look;
+    }
+    // A value QML handed over, as plain lists and maps.
+    static QVariant plain(const QVariant &value)
+    {
+        return value.userType() == qMetaTypeId<QJSValue>() ? value.value<QJSValue>().toVariant() : value;
+    }
+    // The Map's picture, and anything wrong with it: a group over another, over the core or
+    // off the Map's side; the core out of view on a page that doesn't scroll; a group with no
+    // line from the core, or a line that doesn't start on the core's ring and end at its group.
+    static void lookAtPicture(QQuickItem *map, const QRectF &view, AgentsLook &look)
+    {
+        const qreal cardWidth = map->property("cardWidth").toReal(), ring = map->property("ring").toReal();
+        const QPointF centre(map->property("cx").toReal(), map->property("cy").toReal());
+        const QRectF core(centre.x() - 88, centre.y() - 88, 176, 176);
+        QMap<QString, QRectF> groups;
+        for (const QVariant &one : plain(map->property("placed")).toList()) {
+            const QVariantMap p = one.toMap();
+            const QString key = p.value("block").toMap().value("key").toString();
+            const QRectF r(p.value("x").toReal(), p.value("y").toReal(), cardWidth, p.value("h").toReal());
+            if (r.left() < -0.5 || r.right() > map->width() + 0.5)
+                look.problems << QString("the group %1 is off the map (%2 to %3 of %4)").arg(key).arg(r.left()).arg(r.right()).arg(map->width());
+            if (look.core && r.intersects(core))
+                look.problems << QString("the group %1 lies over the core").arg(key);
+            for (auto other = groups.cbegin(); other != groups.cend(); ++other)
+                if (r.intersects(other.value()))
+                    look.problems << QString("the group %1 lies over %2").arg(key, other.key());
+            groups.insert(key, r);
+        }
+        for (auto group = groups.cbegin(); group != groups.cend(); ++group)
+            look.places += QString("%1 %2,%3 ").arg(group.key()).arg(group.value().x()).arg(group.value().y());
+        const QList<QQuickItem *> links = MacAgentsRig::shown(map, [](QQuickItem *item) {
+            return item->property("path").isValid() && item->property("links").isValid(); });
+        look.links = links.size();
+        if (!look.core) {
+            if (!links.isEmpty())
+                look.problems << QString("%1 lines and no core").arg(links.size());
+            return;
+        }
+        if (!look.scrolls && !view.contains(map->mapRectToScene(core)))
+            look.problems << "the core is out of view";
+        static const QRegularExpression number("-?\\d+(?:\\.\\d+)?");
+        QSet<QString> linked;
+        for (QQuickItem *link : links) {
+            const QString key = link->property("key").toString();
+            QList<qreal> n;
+            for (auto found = number.globalMatch(link->property("path").toString()); found.hasNext();)
+                n << found.next().captured().toDouble();
+            if (n.size() < 4 || !groups.contains(key)) {
+                look.problems << QString("a line to %1: %2").arg(key, link->property("path").toString());
+                continue;
+            }
+            const QPointF from(n[0], n[1]), to(n[n.size() - 2], n[n.size() - 1]);
+            if (qAbs(QLineF(centre, from).length() - ring) > 1)
+                look.problems << QString("the line to %1 starts off the core's ring, at %2,%3").arg(key).arg(from.x()).arg(from.y());
+            if (!groups.value(key).adjusted(-0.5, -0.5, 0.5, 0.5).contains(to))
+                look.problems << QString("the line to %1 ends off it, at %2,%3").arg(key).arg(to.x()).arg(to.y());
+            linked << key;
+        }
+        for (auto group = groups.cbegin(); group != groups.cend(); ++group)
+            if (!linked.contains(group.key()))
+                look.problems << QString("no line to the group %1").arg(group.key());
+    }
+    // The agents' ids in the order the Map says they read (the arrow keys' order).
+    static QStringList agentsMapOrder(QQuickItem *map)
+    {
+        QStringList ids;
+        for (const QVariant &agent : plain(map->property("order")).toList())
+            ids << agent.toMap().value("id").toString();
+        return ids;
     }
 
     static QByteArray fixture(const QString &name)

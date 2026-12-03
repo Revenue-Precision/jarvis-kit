@@ -71,16 +71,19 @@ of them back in a terminal, and `jarvis-agents talk <id> --terminal` does it onc
 never goes ahead without you. **Suggestions · N** counts everything that wants something from you.
 
 On a Mac (Plain look) the Map and the Cards arrange themselves so that every agent is in view without scrolling,
-whenever the window can hold them. While there is room the Map is as above: two columns of groups around the core,
-three lines an agent (its name, when it ran and runs next, what it did). When that would be taller than the window,
-the groups go into as many columns as the width holds (a column is at least 240 wide), without the core and its
-lines. They keep the order they read in: the left side's groups, then the right side's, so `side` in
-`agents-view.json` then says which groups come first, not which column a group is in. If that is still too tall the
-rows give up a line: two lines (no line of what it did), then one (the name, and when it runs next). Each step is
-taken only when the roomier one can't fit; the status dot, the question badge and the selection stay, and clicking an
-agent shows the rest in its panel. Cards do the same with more columns, then shorter cards. All of it holds with an
-agent's panel open beside the page. Only when even one line an agent can't fit (a small window, very many agents)
-does the page scroll.
+whenever the window can hold them. The Map always keeps its picture: the core, the groups around it, and a line from
+the core to every group. While there is room it is as above: the groups on the sides `agents-view.json` gives them,
+three lines an agent (its name, when it ran and runs next, what it did). When that would be taller than the window it
+moves groups to the other side, as few as it takes; if two columns still can't hold them, the core takes the middle
+column of three, with a group above it and one below. If that is still too tall the rows give up a line: two lines (no
+line of what it did), then one (the name, and when it runs next); at one line, a wide window gets more columns before
+the page scrolls. Each step is taken only when the roomier one can't fit; the status dot, the question badge and the
+selection stay, and clicking an agent shows the rest in its panel. The arrow keys follow the columns as they are
+drawn. A page too narrow for a group on each side of the core (under 720 wide: a window under about 1020 with the
+sidebar open, 780 with it closed, or a wider one with an agent's panel open) puts the core on top of two columns: over
+both, or over the second when only that fits. Under 480 (the smallest window with the sidebar open) the groups stack
+without it. Cards fit with more columns, then shorter cards. All of it holds with an agent's panel open beside the
+page. Only when even one line an agent can't fit (a small window, very many agents) does the page scroll.
 
 Click an agent for its panel: last ran and next run, **Ask or tell** (a quick chat: a short reply in seconds, small
 changes made on the spot), the conversation or the last report (or, without one, the last lines the agent printed),

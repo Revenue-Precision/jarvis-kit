@@ -16,6 +16,8 @@ Item {
 
     readonly property bool scrolled: (flick.visible && flick.contentY > 1) || (listFlick.visible && listFlick.contentY > 1)
     readonly property int cardColumns: body.item && body.item.columns ? body.item.columns : 3
+    // The Map's agents in the order it has laid them out (the arrow keys walk them so).
+    readonly property var mapOrder: tab.mode === "map" && body.item && body.item.order ? body.item.order : null
     readonly property bool inspectorOpen: tab.macInspector === "suggestions" || (tab.macInspector === "agent" && tab.current !== null)
     readonly property int inset: pageArea.width < 600 ? Mac.space.xl : Mac.space.xxl
     // In a narrow window the inspector floats over the page instead of taking room from it.

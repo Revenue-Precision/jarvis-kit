@@ -160,8 +160,11 @@ FocusScope {
         for (const s of shownSuggestions) if (s.id === selectedSuggestion) return s
         return null
     }
-    // The agents in the order they're drawn: the left blocks, then the right.
+    // The agents in the order they're drawn: the left blocks, then the right. The Mac's Map
+    // puts the groups where they fit the page, and says the order they then read in.
     readonly property var ordered: {
+        const laidOut = macPlain && mode === "map" && macLoader.item ? macLoader.item.mapOrder : null
+        if (laidOut && laidOut.length === agents.length) return laidOut
         const out = []
         for (let side = 0; side < 2; ++side)
             for (const g of groups)
