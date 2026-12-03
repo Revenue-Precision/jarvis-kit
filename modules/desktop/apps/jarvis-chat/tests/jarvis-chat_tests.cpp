@@ -2196,7 +2196,9 @@ ApplicationWindow {
 
     // Linux keeps e4f88d8's Esc: the window's own steps, in order. An open
     // "Delete this chat?" dialog does not take Esc (it never did; Esc goes back
-    // to the chat, then to the composer, and the dialog stays).
+    // to the chat, then to the composer, and the dialog stays). Loading and using
+    // the Linux window logs no QML problem (a Mac-only binding that still runs there
+    // would show up here).
     void linuxEscKeepsItsOrder()
     {
         MacKit mk;
@@ -2212,6 +2214,9 @@ ApplicationWindow {
         Connections connections(connectionPaths(dir));
         Theme theme(dir.path());
         Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
         QQmlApplicationEngine engine;
         QQuickWindow *window = loadRealMain(engine, false, theme, backend, kit, connections, translator);
         QVERIFY(window);
@@ -2239,6 +2244,12 @@ ApplicationWindow {
         QVERIFY(confirm->property("visible").toBool());
         QCOMPARE(backend.conversations().size(), 1);
         QVERIFY(QMetaObject::invokeMethod(confirm, "close"));
+
+        qInstallMessageHandler(previous);
+        problems.removeIf([](const QString &p) {
+            return p.contains("Binding loop detected for property \"target\"") || p.contains("containerStyle");
+        });
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
     // On a Mac, Tab (and VoiceOver, which reads the items in the same order)
@@ -2301,8 +2312,9 @@ ApplicationWindow {
 
     // On a Mac the toast keeps clear of what you click (Toast.qml, SPEC 4.12). In the empty
     // chat, in the ready and the sign-in step, at the usual, a large and the smallest window,
-    // unscrolled and scrolled to the end, with messages of one to four lines, it takes the
-    // first place that fits: the bottom, when that (and 8 more) covers none of the welcome;
+    // unscrolled, half way and scrolled to the end (and, in the smallest window, at every few
+    // points of the scroll), with messages of one to five lines and a longer one (which stops
+    // at five lines), it takes the first place that fits: the bottom, when that (and 8 more) covers none of the welcome;
     // else under the toolbar, when it ends 8 above the welcome; else under the toolbar over
     // the mark, the title and the hello only, ending 16 above the first control; else the
     // bottom. It never leaves the window or covers the composer card, covers a control only
@@ -2369,8 +2381,8 @@ ApplicationWindow {
         QQuickItem *toastItem = qvariant_cast<QQuickItem *>(eval("toast"));
         QVERIFY(toastItem);
 
-        // the toast's lines, as drawn (the Mac look's text)
-        auto lineCount = [&] {
+        // the toast's text, as drawn (the Mac look's), and its lines
+        auto toastText = [&] {
             QQuickItem *text = nullptr;
             std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
                 if (className(it).startsWith("QQuickText") && it->isVisible())
@@ -2379,16 +2391,22 @@ ApplicationWindow {
                     walk(child);
             };
             walk(toastItem);
+            return text;
+        };
+        auto lineCount = [&] {
+            QQuickItem *text = toastText();
             return text ? text->property("lineCount").toInt() : 0;
         };
-        // one to four lines at this window's width: a sign-in error with a long tail
-        // (Connections, "Signing in to %1 didn't finish. %2")
+        // one to five lines at this window's width: a sign-in error with a long tail
+        // (Connections, "Signing in to %1 didn't finish. %2", the tail being the last line
+        // the sign-in printed, which can be any length); with all of it, far more than five
         const QString head = "Signing in to Vercel didn't finish.";
-        const QStringList tail = QString(
+        const QString tailText =
             "Error: the request to the sign-in service failed because the connection was reset before the reply "
             "arrived, so nothing was saved. Check that this Mac is online and that no firewall or proxy blocks the "
             "service, then try signing in again from Connections in Settings. If it keeps failing, sign out of "
-            "Vercel, quit Jarvis, open it again and sign in once more from the start.").split(' ');
+            "Vercel, quit Jarvis, open it again and sign in once more from the start.";
+        const QStringList tail = QString(tailText + " " + tailText).split(' ');
         auto messageOf = [&](int words) { return words == 0 ? head : head + " " + tail.mid(0, words).join(' '); };
         auto linesOf = [&](int words) {
             eval("toast.show(\"" + messageOf(words) + "\")");
@@ -2397,7 +2415,7 @@ ApplicationWindow {
         };
         auto messages = [&] {
             QStringList found;
-            for (int n = 1; n <= 4; ++n) {
+            for (int n = 1; n <= 5; ++n) {
                 int lo = 0, hi = int(tail.size());
                 while (lo < hi) {   // the fewest words that make n lines
                     const int mid = (lo + hi) / 2;
@@ -2405,6 +2423,7 @@ ApplicationWindow {
                 }
                 found << (linesOf(lo) == n ? messageOf(lo) : QString());
             }
+            found << messageOf(int(tail.size()));
             eval("toast.opacity = 0");
             return found;
         };
@@ -2474,6 +2493,50 @@ ApplicationWindow {
             return false;
         };
 
+        // the toast, shown now and settled in its place, against what the welcome shows
+        auto checkPlace = [&](const QString &where, int width, int height, bool signedIn, bool scrolled, int lines) {
+            if (QTest::currentTestFailed())
+                return;
+            const QRectF toast = rect("toast");
+            const qreal toolbar = rect("macToolbarLoader").bottom();
+            const Shown s = shown();
+            QVERIFY2(!s.statics.isEmpty() || scrolled, qPrintable(where));
+            QVERIFY2(signedIn == !s.card.isEmpty(), qPrintable(where + ": the composer card"));
+            QVERIFY2(lineCount() == lines, qPrintable(QString("%1: drawn in %2 lines").arg(where).arg(lineCount())));
+            const QList<QRectF> all = s.statics + s.rest;
+            // its places: 16 under the toolbar, and 32 above the window's bottom
+            const QRectF top(toast.left(), toolbar + 16, toast.width(), toast.height());
+            const QRectF bottom(toast.left(), std::max(top.top(), height - 32 - toast.height()), toast.width(), toast.height());
+            qreal firstControl = height;
+            for (const QRectF &c : s.controls)
+                firstControl = std::min(firstControl, c.top());
+            const bool place1 = !overlapsY(bottom.adjusted(0, -8, 0, 0), all);
+            const bool place2 = !overlapsY(top.adjusted(0, 0, 0, 8), all);
+            const bool place3 = !overlapsY(top, s.rest) && top.bottom() + 16 <= firstControl;
+            const QRectF expected = place1 ? bottom : place2 || place3 ? top : bottom;
+            const QString detail = QString("%1: toast %2..%3 (expected at %4; free: bottom %5, under the toolbar %6, "
+                                           "over the title %7; first control %8; card %9..%10)")
+                .arg(where).arg(toast.top()).arg(toast.bottom()).arg(expected.top())
+                .arg(place1).arg(place2).arg(place3).arg(firstControl).arg(s.card.top()).arg(s.card.bottom());
+            QVERIFY2(QRectF(0, 0, width, height).contains(toast), qPrintable(detail));
+            QVERIFY2(qAbs(toast.top() - expected.top()) < 0.5, qPrintable(detail));
+            QVERIFY2(!covers(toast, {s.card}), qPrintable(detail + ": on the composer card"));
+            if (place1 || place2 || place3)
+                QVERIFY2(!covers(toast, s.controls), qPrintable(detail + ": on a control"));
+            if (width >= 1120)
+                QVERIFY2(!covers(toast, all), qPrintable(detail + ": on the welcome"));
+            if (covers(toast, s.statics))
+                QVERIFY2(!place1 && !place2, qPrintable(detail + ": on the title or hello with room elsewhere"));
+        };
+        // shows it (again: that keeps it up) and waits for it to settle
+        auto showSettled = [&](const QString &message) {
+            eval("toast.show(\"" + message + "\")");
+            QTRY_COMPARE(eval("toast.opacity").toReal(), 1.0);
+            // (a move between places fades it out and back in)
+            QTRY_VERIFY(eval("toast.placeFade === 1 && !toast.placeHeld").toBool());
+            QTest::qWait(30);
+        };
+
         struct Size { int width, height; };
         for (const Size size : {Size{1120, 760}, Size{1280, 800}, Size{720, 480}}) {
             window->resize(size.width, size.height);
@@ -2481,7 +2544,7 @@ ApplicationWindow {
             QTRY_COMPARE(window->height(), size.height);
             QTest::qWait(150);
             const QStringList message = messages();
-            for (int n = 1; n <= 4; ++n)
+            for (int n = 1; n <= 5; ++n)
                 QVERIFY2(!message[n - 1].isEmpty(), qPrintable(QString("no %1-line message at %2").arg(n).arg(size.width)));
             QTRY_VERIFY(!eval("toast.visible").toBool());
             for (const bool signedIn : {true, false}) {
@@ -2493,49 +2556,40 @@ ApplicationWindow {
                 QTRY_COMPARE(welcome->property("step").toString(), QString(signedIn ? "ready" : "signin"));
                 QTest::qWait(150);
                 const qreal end = flick->property("contentHeight").toReal() - flick->height();
-                for (const bool scrolled : {false, true}) {
-                    if (scrolled && end < 1)
+                for (const qreal scroll : {0.0, 0.5, 1.0}) {
+                    if (scroll > 0 && end < 1)
                         continue;   // nothing to scroll
-                    flick->setProperty("contentY", scrolled ? end : 0.0);
+                    flick->setProperty("contentY", std::round(scroll * end));
                     QTest::qWait(50);
-                    for (int n = 1; n <= 4; ++n) {
-                        eval("toast.show(\"" + message[n - 1] + "\")");
-                        QTRY_COMPARE(eval("toast.opacity").toReal(), 1.0);
-                        // (a move between places fades it out and back in)
-                        QTRY_VERIFY(eval("toast.placeFade === undefined || (toast.placeFade === 1 && !toast.placeHeld)").toBool());
-                        QTest::qWait(30);
-                        const QString where = QString("%1x%2, %3, %4, %5 lines")
+                    for (int n = 1; n <= 6; ++n) {
+                        showSettled(message[n - 1]);
+                        const QString where = QString("%1x%2, %3, %4, %5")
                             .arg(size.width).arg(size.height).arg(signedIn ? "ready" : "signed out")
-                            .arg(scrolled ? "scrolled to the end" : "unscrolled").arg(n);
-                        const QRectF toast = rect("toast");
-                        const qreal toolbar = rect("macToolbarLoader").bottom();
-                        const Shown s = shown();
-                        QVERIFY2(!s.statics.isEmpty() || scrolled, qPrintable(where));
-                        QVERIFY2(signedIn == !s.card.isEmpty(), qPrintable(where + ": the composer card"));
-                        const QList<QRectF> all = s.statics + s.rest;
-                        // its places: 16 under the toolbar, and 32 above the window's bottom
-                        const QRectF top(toast.left(), toolbar + 16, toast.width(), toast.height());
-                        const QRectF bottom(toast.left(), std::max(top.top(), size.height - 32 - toast.height()), toast.width(), toast.height());
-                        qreal firstControl = size.height;
-                        for (const QRectF &c : s.controls)
-                            firstControl = std::min(firstControl, c.top());
-                        const bool place1 = !overlapsY(bottom.adjusted(0, -8, 0, 0), all);
-                        const bool place2 = !overlapsY(top.adjusted(0, 0, 0, 8), all);
-                        const bool place3 = !overlapsY(top, s.rest) && top.bottom() + 16 <= firstControl;
-                        const QRectF expected = place1 ? bottom : place2 || place3 ? top : bottom;
-                        const QString detail = QString("%1: toast %2..%3 (expected at %4; free: bottom %5, under the toolbar %6, "
-                                                       "over the title %7; first control %8)")
-                            .arg(where).arg(toast.top()).arg(toast.bottom()).arg(expected.top())
-                            .arg(place1).arg(place2).arg(place3).arg(firstControl);
-                        QVERIFY2(QRectF(0, 0, size.width, size.height).contains(toast), qPrintable(detail));
-                        QVERIFY2(qAbs(toast.top() - expected.top()) < 0.5, qPrintable(detail));
-                        QVERIFY2(!covers(toast, {s.card}), qPrintable(detail + ": on the composer card"));
-                        if (place1 || place2 || place3)
-                            QVERIFY2(!covers(toast, s.controls), qPrintable(detail + ": on a control"));
-                        if (size.width >= 1120)
-                            QVERIFY2(!covers(toast, all), qPrintable(detail + ": on the welcome"));
-                        if (covers(toast, s.statics))
-                            QVERIFY2(!place1 && !place2, qPrintable(detail + ": on the title or hello with room elsewhere"));
+                            .arg(scroll == 0 ? "unscrolled" : scroll == 1 ? "scrolled to the end" : "scrolled half way")
+                            .arg(n <= 5 ? QString("%1 lines").arg(n) : QString("a long message"));
+                        checkPlace(where, size.width, size.height, signedIn, scroll > 0, std::min(n, 5));
+                        if (QTest::currentTestFailed())
+                            return;
+                        if (n == 6)   // the long one stops at five lines, with an ellipsis
+                            QVERIFY2(toastText()->property("truncated").toBool(), qPrintable(where));
+                        eval("toast.opacity = 0");
+                        QTRY_VERIFY(!eval("toast.visible").toBool());
+                    }
+                }
+                // in the smallest window, the longest toasts at every few points of the scroll,
+                // kept up while the welcome scrolls under them
+                if (size.width == 720 && end >= 1) {
+                    for (const int n : {4, 5, 6}) {
+                        for (qreal y = 0; y <= end + 0.5; y += 2) {
+                            flick->setProperty("contentY", std::min(y, end));
+                            showSettled(message[n - 1]);
+                            checkPlace(QString("720x480, %1, scrolled to %2, %3")
+                                           .arg(signedIn ? "ready" : "signed out").arg(std::min(y, end))
+                                           .arg(n <= 5 ? QString("%1 lines").arg(n) : QString("a long message")),
+                                       size.width, size.height, signedIn, y > 0, std::min(n, 5));
+                            if (QTest::currentTestFailed())
+                                return;
+                        }
                         eval("toast.opacity = 0");
                         QTRY_VERIFY(!eval("toast.visible").toBool());
                     }

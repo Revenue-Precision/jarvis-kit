@@ -10,6 +10,7 @@ import "chat"
 // instead of 4. On a Mac it is centred on the content (right of the sidebar,
 // left of the Agents inspector, docked or floating), and in a conversation it
 // sits 16 above the composer card (the conversation makes room for it, Main.qml).
+// Its text wraps to at most five lines and ends in an ellipsis after that.
 // The empty chat (MacWelcome, in every step) has the composer under the hello and
 // controls further down, so there the toast takes the first of these that fits:
 //   1. the bottom place (32 above the window's bottom) when it, and 8 more, covers
@@ -20,8 +21,9 @@ import "chat"
 //      Sign In / Install button);
 //   4. else the bottom place.
 // When its place changes while it shows (the first message sent, the welcome
-// scrolled, the window resized past a fit), it fades out and back in at the new
-// place rather than jumping; with Reduce Motion it simply moves.
+// scrolled, the window resized past a fit), it fades out (Mac.motion.fast, the exit
+// easing), moves while out of sight, and fades back in (Mac.motion.base, the base
+// easing) at the new place rather than jumping; with Reduce Motion it simply moves.
 Item {
     id: root
     // Mac: where the content starts (the sidebar's width while it shows).
@@ -104,13 +106,19 @@ Item {
         target: root
         property: "y"
         when: isMac && !!root.place
-        value: root.placeHeld ? root.heldY : root.place.y
+        // (evaluated even while `when` is false, as on Linux, where place is null)
+        value: root.place ? (root.placeHeld ? root.heldY : root.place.y) : 0
     }
     SequentialAnimation {
         id: placeMove
-        NumberAnimation { target: root; property: "placeFade"; to: 0; duration: isMac ? Mac.motion.fast : 0; easing.type: Easing.OutCubic }
+        NumberAnimation { target: root; property: "placeFade"; to: 0; duration: isMac ? Mac.motion.fast : 0; easing.type: isMac ? Mac.motion.exitEasing : Easing.Linear }
+        // two frames out of sight on each side of the move, so it is never drawn half-faded at
+        // one place and then at the other (the exit easing drops fastest at its end, the base
+        // easing rises fastest at its start)
+        PauseAnimation { duration: isMac ? 32 : 0 }
         ScriptAction { script: root.placeHeld = false }
-        NumberAnimation { target: root; property: "placeFade"; to: 1; duration: isMac ? Mac.motion.base : 0; easing.type: Easing.InOutCubic }
+        PauseAnimation { duration: isMac ? 32 : 0 }
+        NumberAnimation { target: root; property: "placeFade"; to: 1; duration: isMac ? Mac.motion.base : 0; easing.type: isMac ? Mac.motion.baseEasing : Easing.Linear }
     }
 
     width: isMac ? Math.min((macLook.item ? macLook.item.rowWidth : 0) + 28, parent.width - contentLeft - contentRight - 48)
@@ -180,6 +188,10 @@ Item {
                     color: theme.text
                     font: Mac.font.body
                     wrapMode: Text.Wrap
+                    // at most five lines, so that even in the smallest window it fits beside the
+                    // empty chat's composer card; VoiceOver still reads the whole message (above)
+                    maximumLineCount: 5
+                    elide: Text.ElideRight
                 }
                 MacButton {
                     visible: root.actionText.length > 0
