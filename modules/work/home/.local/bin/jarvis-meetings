@@ -34,8 +34,13 @@ refresh)
   cd ~ && out=$(timeout 120 ~/.local/bin/jarvis-claude meetings -p "Use ToolSearch to load Google Calendar tools, then list ALL of $ME's events from now until the end of tomorrow (primary calendar plus any others they are attending). Output ONLY a JSON array, no prose: [{\"start\":\"ISO8601 with offset\",\"end\":\"ISO8601 with offset\",\"title\":\"...\",\"link\":\"video/meeting URL or empty\"}]. Skip all-day events and events $ME declined." \
       --model claude-haiku-5-5 --allowedTools ToolSearch mcp__claude_ai_Google_Calendar__list_events mcp__claude_ai_Google_Calendar__list_calendars mcp__claude_ai_Google_Calendar__get_event < /dev/null 2>/dev/null)
   json=$(sed -n '/^\[/,/^\]/p' <<<"$out"); [ -z "$json" ] && json=$(grep -oE '\[.*\]' <<<"$out" | head -1)
-  jq -e 'type=="array"' <<<"$json" >/dev/null 2>&1 && jq '[.[] | .s=(.start|sub("\\.[0-9]+";"")|fromdateiso8601? // (sub("(?<z>[+-][0-9]{2}):(?<m>[0-9]{2})$";"\(.z)\(.m)")|strptime("%Y-%m-%dT%H:%M:%S%z")|mktime)) | .e=(.end|sub("\\.[0-9]+";"")|fromdateiso8601? // (sub("(?<z>[+-][0-9]{2}):(?<m>[0-9]{2})$";"\(.z)\(.m)")|strptime("%Y-%m-%dT%H:%M:%S%z")|mktime))]' <<<"$json" > "$EV.tmp" 2>/dev/null && mv "$EV.tmp" "$EV"
-  jq -r '.[] | "\(.start)  \(.title)"' "$EV" 2>/dev/null ;;
+  if ! jq -e 'type=="array"' <<<"$json" >/dev/null 2>&1; then   # say why in the log, instead of an empty log and exit 2
+    if [ -z "$out" ]; then echo "jarvis-meetings refresh: no answer from Claude (signed in? at its limit?); the calendar was not updated" >&2
+    else echo "jarvis-meetings refresh: Claude's answer was not a list of events (is Google Calendar connected to your Claude account?); the calendar was not updated: $(head -c 300 <<<"$out" | tr '\n' ' ')" >&2; fi
+    exit 1
+  fi
+  jq '[.[] | .s=(.start|sub("\\.[0-9]+";"")|fromdateiso8601? // (sub("(?<z>[+-][0-9]{2}):(?<m>[0-9]{2})$";"\(.z)\(.m)")|strptime("%Y-%m-%dT%H:%M:%S%z")|mktime)) | .e=(.end|sub("\\.[0-9]+";"")|fromdateiso8601? // (sub("(?<z>[+-][0-9]{2}):(?<m>[0-9]{2})$";"\(.z)\(.m)")|strptime("%Y-%m-%dT%H:%M:%S%z")|mktime))]' <<<"$json" > "$EV.tmp" 2>/dev/null && mv "$EV.tmp" "$EV"
+  jq -r '.[] | "\(.start)  \(.title)"' "$EV" 2>/dev/null || true ;;
 watch)
   declare -A warned paused ended; in_call=0
   while :; do
