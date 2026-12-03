@@ -10,7 +10,7 @@ alone. "Tested" below means that suite ran it and it passed (84 checks on 03/12/
 `jarvis-agent` checks need jq, which that PC didn't have, so they are written but haven't run yet.
 What only a real install shows is the checklist at the end of [WINDOWS.md](WINDOWS.md).
 
-## Now: the core (slice 1), agents and sessions (2), work and self (3)
+## Now: the core (slice 1), agents and sessions (2), work and self (3), the voice (4)
 
 ### Runs as it is (shared)
 
@@ -28,6 +28,7 @@ The same bash scripts as on Omarchy and the Mac, through the Windows stand-ins.
 | Claude Code sessions: `jarvis-sessions` (from Jarvis for Mac) | tested: a session's state from the hooks, live while its claude process runs (a Windows process id), shown in Needs You; a closed one resumes in a new terminal |
 | Work: night shift, backlog, autopilot, PR watcher and reviewer, report fixer, metrics review, release merger, SEO and parity checks, the watcher | the same scripts on Task Scheduler (installed and checked against PARITY.tsv; their Claude runs need jq, like the jobs) |
 | Self: `jarvis-self-report`, `jarvis-personal`, `jarvis-autonomy-report` | the same scripts; the report reads the Windows timeline (Windows program names added) |
+| `voice-command`, `jarvis-hud` | `voice-command` runs as on Omarchy with the Windows part sourced (one-line seam next to the Mac's); `jarvis-hud` writes what Jarvis is doing for the island to come. A spoken command through a pretend Claude: test written, not run yet (no jq) |
 | Agents: `jarvis-agent`, `jarvis-recent` | `open` goes through `jarvis-term` and `jarvis-sessions` (tested); `jarvis-agent list` and `open`: test written, not run yet (no jq) |
 
 ### A Windows version (ported)
@@ -36,7 +37,12 @@ The same bash scripts as on Omarchy and the Mac, through the Windows stand-ins.
 |---|---|
 | systemd (`systemctl --user`, `systemd-run`) | Task Scheduler, folder `\Jarvis\`, for your user only; a runner for `Restart=` and logs (`wintasks.py`) |
 | `notify-send` (mako, or the Mac's notifications) | a Windows toast (PowerShell, WinRT); buttons answered through Needs You |
-| `say` (Kokoro or the Mac's voice) | Windows' own voice (System.Speech) until Kokoro comes to Windows; `say-stop`, `say-mute`, `say-toggle` |
+| `say` (Kokoro or the Mac's voice) | Kokoro after `jarvis-kit setup-voice` (played with Python's winsound), else Windows' own voice (System.Speech); `say-stop`, `say-mute`, `say-toggle` (the Kokoro path tested with a pretend Kokoro; nothing heard yet) |
+| the talk key, stop, mute and privacy keys (Hyprland binds; Hammerspoon on a Mac) | `jarvis-talkkey`, a task at logon: Win+Alt+V held to talk, Win+Alt+. stop, Win+Alt+H mute, Win+Alt+P privacy; registers only its own keys (tested with pretend key presses: hold, tap-tap, privacy) |
+| recording (`pw-record`; sox on a Mac) | `winrec.py`, Windows' own waveIn, stopped by a file so the last word is kept (tested with a pretend microphone) |
+| speech to text (Superwhisper; whisper.cpp or `hear` on a Mac) | whisper.cpp's Windows build and model from `jarvis-kit setup-stt` (pinned, SHA-256 checked), else Windows' own speech recognition (`winstt.py`); tested with a pretend whisper.cpp |
+| the quick brain's desktop commands (`hyprctl`, `omarchy`; `jarvis-mac` on a Mac) | `jarvis-win`: open apps from the Start menu, websites and files; windows; volume, media keys, lock (tested; nothing opened or changed). The Windows prompt and allowed commands: `windows/voice.sh`, sourced by `voice-command` |
+| `jarvis-dismiss`, `jarvis-privacy` | the stop key throws a recording away; privacy off = the talk key opens nothing (no wake word to stop on Windows) (tested) |
 | `jarvis-locked` (hyprlock, or the Mac's screen lock) | locked while `LogonUI.exe` runs |
 | `mdview` (a Chromium app window) | an HTML page in your default browser (cmark-gfm or Python's markdown if present) |
 | `flock`, `ps`, `pgrep`, `pkill`, `setsid`, `uuidgen`, `xdg-open`, `wl-copy`, `wl-paste` | small stand-ins with the options the kit uses; `ps -p` also reads Windows processes (claude.exe) |
@@ -50,7 +56,7 @@ The same bash scripts as on Omarchy and the Mac, through the Windows stand-ins.
 ### Never on Windows (skipped)
 
 Omarchy and Hyprland only: the HUD bar, `jtask-menu` (a bar widget), the gestures, the crash fixer (systemd's journal),
-the Hyprland key bindings, `jarvis-self-timeline` (Hyprland window timeline), and the Discord drivers
+the Hyprland key bindings, Omarchy's voice shortcuts (`~/.config/voice-command`), `jarvis-self-timeline` (Hyprland window timeline), and the Discord drivers
 (`jarvis-discord`, `jarvis-reply`, skipped on the Mac too). The kit's self-update timer is held back too: it pulls
 `main`, which has no Windows support yet.
 
@@ -60,8 +66,9 @@ the Hyprland key bindings, `jarvis-self-timeline` (Hyprland window timeline), an
 |---|---|---|
 | 3b | A real install on a test PC, then Tommy's | the checklist in WINDOWS.md |
 | 3b | Do Not Disturb while in a meeting | Windows has no public switch for Focus; today Jarvis only goes quiet itself |
-| 4 | Voice: talk key, speech to text, `jarvis-dismiss`, `jarvis-privacy` | a global hotkey helper plus whisper.cpp; Kokoro's Windows build for Jarvis's own voice |
-| 4 | Look at this window (`jarvis-look`), clipboard watcher, `jarvis-focus`, `jarvis-nudge`, `jarvis-return` | Windows screenshot, clipboard listener, window titles and idle time through small PowerShell or Python helpers |
+| 4b | Wake word ("Hey Jarvis") | openWakeWord in a Windows venv, the same `wake.py` with the waveIn recorder |
+| 4b | A Windows shortcuts file for the voice (`fast.tsv`: instant commands with no Claude call) | `jarvis-win` lines in place of `hyprctl` |
+| 5 | Look at this window (`jarvis-look`), clipboard watcher, `jarvis-focus`, `jarvis-nudge`, `jarvis-return` | Windows screenshot, clipboard listener, window titles and idle time through small PowerShell or Python helpers |
 | 5 | A tray icon and island in place of the HUD; media keys (`jarvis-spotify`, `jarvis-yt`); theme | a small tray app |
 | 5 | Jarvis Chat on Windows | below |
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Stop Jarvis talking right now (doesn't mute future replies).
+# Stop Jarvis talking right now (doesn't mute future replies): ends what say started (Windows' voice, or Kokoro and
+# its player), with everything it started.
 p=$(cat ~/.local/state/jarvis/windows/say.pid 2>/dev/null)
 [ -n "$p" ] && taskkill.exe //PID "$p" //T //F >/dev/null 2>&1
-rm -f ~/.local/state/jarvis/windows/say.pid; true
+rm -f ~/.local/state/jarvis/windows/say.pid; ~/.local/bin/jarvis-hud idle speaking 2>/dev/null; true

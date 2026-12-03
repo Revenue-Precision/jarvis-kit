@@ -2,7 +2,7 @@
 
 Jarvis for Windows runs the same kit scripts as Omarchy and the Mac, in Git Bash, with small Windows stand-ins for the
 few Linux commands they use, and Task Scheduler in place of systemd. So far: the **core** module (Claude jobs, the
-morning brief, Needs You, the scheduled jobs, the voice through Windows' own speech) and the **agents** module (one
+morning brief, Needs You, the scheduled jobs, and the voice: hold a key to talk, Jarvis answers aloud) and the **agents** module (one
 Claude Code session per product repo, your main Jarvis session, and every Claude Code session on the PC listed with
 what it's doing), the **work** module (night shift, backlog and autopilot, PR watcher and reviewer, report fixer,
 the meeting guard) and the opt-in **self** module (the window timeline and the weekly report). The desktop module is
@@ -112,6 +112,34 @@ tasks, takes the hooks out of `settings.json`, removes the files and puts the ba
 as on Omarchy (programs instead of window classes, locked screen counts as idle), so `jarvis-self-report` works
 unchanged. Terminal titles that look like a command line are cut to the program's name. Nothing leaves the PC.
 
+### The voice on Windows
+
+| Key (default) | What it does |
+|---|---|
+| Win+Alt+V, held | talk; let go and Jarvis acts on it. A quick tap keeps listening until the next tap |
+| Win+Alt+. | stop Jarvis talking; throws away a recording in progress (`jarvis-dismiss`) |
+| Win+Alt+H | mute or unmute Jarvis's voice (`say-toggle`) |
+| Win+Alt+P | Jarvis's microphone off or on (`jarvis-privacy`) |
+
+The keys come from `jarvis-talkkey`, a task at logon. It registers only those four keys with Windows and reads no
+other keys. Change one in `~/.config/jarvis/kit.env`, e.g. `JARVIS_WIN_KEY_TALK="ctrl+alt+space"`
+(`jarvis-talkkey keys` shows them); a key another program holds is written to
+`~/.local/state/jarvis/windows/talkkey.log` and shown once.
+
+- **Recording**: Windows' own audio input (waveIn), only while the talk key is down. Nothing listens all the time:
+  there is no wake word on Windows yet. With the privacy switch off, the talk key opens nothing.
+- **Speech to text**: whisper.cpp on this PC, like the Mac. `jarvis-kit setup-stt` downloads whisper.cpp's own
+  Windows build (about 9 MB) and the base model (about 148 MB) into `~/.local/share/jarvis/whisper`, each checked
+  against its published SHA-256. Without it, Windows' own speech recognition is tried, if this Windows has one
+  (weaker); without either, Jarvis says how to set it up.
+- **What Jarvis can do by voice**: `jarvis-win`: open an app by its Start menu name, a website or a file; list,
+  focus, minimize, maximize windows; volume, media keys, lock. Jobs go to `jarvis-do`, sessions to `jarvis-term`.
+  It never closes, deletes or sends anything.
+- **Jarvis's own voice**: Windows' built-in voice until `jarvis-kit setup-voice` downloads Kokoro (a Python venv
+  and about 350 MB of model), as on the Mac.
+- Each step shows as a notification (Listening…, then the answer). The island and tray come in a later slice;
+  `jarvis-hud` already writes what Jarvis is doing for them.
+
 ### Schedules: systemd units to Task Scheduler
 
 `systemctl --user enable jarvis-eod.timer` turns the unit into a task `\Jarvis\jarvis-eod`, which runs
@@ -145,7 +173,7 @@ bash tests/windows.sh
 installs into a throwaway HOME (no task registered, your own `~/.claude` checked unchanged at the end) and checks the
 install, `PARITY.tsv` against the skip list, every stand-in, all of the kit's timers and paths turned into tasks, the
 runner (start, stop, restart, later), Needs You and approvals, the jobs and the morning brief with a pretend Claude,
-and uninstall. `JQ_DIR=<folder>` points it at a jq that isn't on PATH; with no jq the job and brief checks are skipped.
+the voice with a pretend key, microphone and whisper.cpp, and uninstall. `JQ_DIR=<folder>` points it at a jq that isn't on PATH; with no jq the job and brief checks are skipped.
 
 ### Not run yet
 
@@ -153,7 +181,11 @@ Part 7 of `tests/windows.sh` (Claude jobs with `jarvis-do` and `jarvis-jobs`, th
 pause and resume, `jtask`) and the `jarvis-agent list` and `open` checks of part 6b are written but haven't run on
 Windows: the PC it was built on has no jq. Run it with jq on
 PATH, or `JQ_DIR=<folder with jq.exe>`. Until then those scripts count as untested on Windows (`PARITY.tsv` says so
-script by script).
+script by script). The same goes for the last voice check of part 6e: a spoken command sent to the quick brain (a
+pretend Claude) and its answer spoken.
+
+The voice itself has only run with pretend parts: no key was pressed, no microphone opened, nothing was heard or
+transcribed by a real whisper.cpp, Kokoro or Windows' speech recognition. Those are the real-install checks 10 to 13.
 
 ### What only a real install shows
 
@@ -170,8 +202,12 @@ The tests never register a task, show a toast or speak. After a real install, ch
    in front; `jarvis-session send "hello"` types into it.
 8. During a call (Zoom, Meet in a browser), `jarvis-meetings watch` pauses music once and keeps Jarvis quiet.
 9. With the self module: after a few hours, `jarvis-self-report` shows where your time went.
+10. `jarvis-talkkey.log` lists the four keys (none taken by another program).
+11. After `jarvis-kit setup-stt`: hold Win+Alt+V, say "open Notepad", let go: Notepad opens and Jarvis says so.
+12. Win+Alt+P, then the talk key: nothing records; Win+Alt+P again turns it back on.
+13. After `jarvis-kit setup-voice`: `say "Good evening, sir."` speaks in Kokoro's voice; Win+Alt+. cuts it off.
 
 ## Not on Windows yet
 
-The Discord drivers; the voice path (talk key, wake word, Kokoro); the HUD; Jarvis Chat; window
-control. [WINDOWS-CAPABILITIES.md](WINDOWS-CAPABILITIES.md) has the list and the plan.
+The Discord drivers; the wake word and gestures; the HUD's island and tray; Jarvis Chat; look-at-this, focus,
+nudge and return. [WINDOWS-CAPABILITIES.md](WINDOWS-CAPABILITIES.md) has the list and the plan.

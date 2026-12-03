@@ -2,27 +2,23 @@
 # under $HOME; * crosses folders). Each is Omarchy/Hyprland-only, replaced by something in this module, or not on
 # Windows yet. PARITY.tsv gives the reason per script; tests/windows.sh checks the two agree.
 
-# The HUD and bar panel are Omarchy shell plugins (a tray icon and island come in a later Windows slice)
+# The HUD and bar panel are Omarchy shell plugins (a tray icon and island come in a later Windows slice; jarvis-hud
+# itself is installed: it only writes what Jarvis is doing to a file, which they will read)
 .config/omarchy/*
-.local/bin/jarvis-hud
 .local/share/jarvis-gestures/*
 .local/share/jarvis-wake/*
 # Linux-only scripts
 .local/bin/jarvis-crashfix
 .local/bin/jtask-menu
-# Not on Windows yet: the voice path (talk key, speech to text), the desktop-bound helpers
-.local/bin/voice-command
-.local/bin/jarvis-dismiss
+# Not on Windows yet: the desktop-bound helpers
 .local/bin/jarvis-clip-hook
 .local/bin/jarvis-look
 .local/bin/jarvis-focus
 .local/bin/jarvis-nudge
 .local/bin/jarvis-return
-.local/bin/jarvis-privacy
 .local/bin/jarvis-spotify
 .local/bin/jarvis-theme
 .local/bin/jarvis-yt
-.local/share/kokoro/*
 # ...and their units. Every other unit file is installed as it is: Task Scheduler tasks are made from them.
 .config/systemd/user/jarvis-crashfix.service
 .config/systemd/user/jarvis-wake.service
@@ -35,6 +31,7 @@
 .local/bin/jarvis-discord
 .local/bin/jarvis-reply
 .config/systemd/user/jarvis-discord.service
+# Omarchy's voice shortcuts (hyprctl, gtk-launch): on Windows the quick brain uses jarvis-win instead
 .config/voice-command/*
 # Self: the idle watcher is a Quickshell instance (the Windows timeline asks Windows instead)
 .config/jarvis/self-idle/*

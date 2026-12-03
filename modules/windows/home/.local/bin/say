@@ -1,16 +1,33 @@
 #!/usr/bin/env bash
-# say "text"  |  echo text | say   — speak with Windows' own voice (System.Speech, built into Windows; Jarvis's own
-# Kokoro voice comes in a later Windows slice). The voice: ~/.config/say/windows-voice (a name from
-# "jarvis-kit voices" later; empty = the Windows default). Quiet during meetings, focus and when muted is up to the callers,
-# as on Omarchy. Everything said is also written to ~/.local/state/jarvis/windows/said.log.
-# JARVIS_WIN_SILENT=1 (the tests): only write it down.
+# say "text"  |  echo text | say   — speak. Jarvis's own voice (Kokoro, local) once jarvis-kit setup-voice has
+# downloaded it; until then Windows' own voice (System.Speech, built in), so Jarvis talks from the first minute.
+# VOICE env or ~/.config/say/voice picks the Kokoro voice; ~/.config/say/windows-voice the Windows one (empty = the
+# Windows default). Quiet during meetings and focus. Everything said is also written to
+# ~/.local/state/jarvis/windows/said.log. JARVIS_WIN_SILENT=1 (the tests): nothing is heard; with Kokoro the sound
+# goes to ~/.local/state/jarvis/windows/last-said.wav instead, without it only the line is written down.
+# JARVIS_KOKORO_PY: another Python for Kokoro (the tests' stand-in).
 { [ -e ~/.local/state/jarvis/in-meeting ] || [ -e ~/.local/state/jarvis/focus ]; } && [ -z "${JARVIS_FORCE:-}" ] && exit 0
 if [ $# -gt 0 ]; then text="$*"; elif [ ! -t 0 ]; then text=$(timeout 2 cat); else text=""; fi
 [ -z "$text" ] && exit 0
-S=~/.local/state/jarvis/windows; mkdir -p "$S"
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
+S=~/.local/state/jarvis/windows; mkdir -p "$S"; WS=~/.local/share/jarvis/windows; K=~/.local/share/kokoro
 printf '%s\t%s\n' "$(date '+%F %T')" "$text" >> "$S/said.log"
+KPY=${JARVIS_KOKORO_PY:-$K/venv/Scripts/python.exe}
+if [ -x "$KPY" ] && [ -s "$K/kokoro-v1.0.onnx" ] && [ -f "$K/speak.py" ]; then
+  VOICE=${VOICE:-$(cat ~/.config/say/voice 2>/dev/null || echo af_heart)}
+  ~/.local/bin/jarvis-hud speaking "$text" 2>/dev/null
+  # speak.py writes raw 24 kHz float samples; winplay.py plays them (its own process, so say-stop can end it)
+  ( USERPROFILE=$(cygpath -w "$HOME") "$KPY" "$(cygpath -w "$K/speak.py")" "$VOICE" "$text" 2>>"$S/say-errors.log" \
+      | python3 "$(cygpath -w "$WS/winplay.py")" 24000 ) &
+  p=$!
+  [ -n "${JARVIS_WIN_SILENT:-}" ] || cat "/proc/$p/winpid" > "$S/say.pid" 2>/dev/null
+  wait "$p"; rm -f "$S/say.pid"
+  ~/.local/bin/jarvis-hud idle speaking 2>/dev/null
+  exit 0
+fi
 [ -n "${JARVIS_WIN_SILENT:-}" ] && exit 0
 voice=$(head -1 ~/.config/say/windows-voice 2>/dev/null)
+~/.local/bin/jarvis-hud speaking "$text" 2>/dev/null
 JARVIS_SAY_TEXT=$text JARVIS_SAY_VOICE=$voice powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command '
   Add-Type -AssemblyName System.Speech
   $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
@@ -19,3 +36,4 @@ JARVIS_SAY_TEXT=$text JARVIS_SAY_VOICE=$voice powershell.exe -NoProfile -NonInte
 p=$!
 cat "/proc/$p/winpid" > "$S/say.pid" 2>/dev/null
 wait "$p"; rm -f "$S/say.pid"
+~/.local/bin/jarvis-hud idle speaking 2>/dev/null; true

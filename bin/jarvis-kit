@@ -3,7 +3,7 @@
 #
 #   jarvis-kit doctor [--summary]  check prerequisites, accounts, voice, keys, plugins, units; ends with a numbered list
 #                                  of plain fixes (--summary prints only that list)
-#   jarvis-kit setup-stt           (Mac) download the local speech-to-text model for whisper.cpp
+#   jarvis-kit setup-stt           (Mac, Windows) download the local speech-to-text model for whisper.cpp (and, on Windows, whisper.cpp)
 #   jarvis-kit render [--dry-run] [--force]
 #                                  refill the config templates from ~/.config/jarvis/kit.env. A file you edited stays as
 #                                  it is: the kit's version goes next to it as <file>.kit-new (--force replaces it, backed up)
@@ -54,12 +54,17 @@ venv_setup() {   # venv_setup <dir> <pip packages...>
   local d=$1; shift
   command -v python3 >/dev/null || die "python3 is missing"
   run mkdir -p "$d"
-  [ -x "$d/venv/bin/python" ] || run python3 -m venv "$d/venv"
-  run "$d/venv/bin/pip" install --upgrade "$@"
+  local py=$d/venv/bin/python; is_windows && py=$d/venv/Scripts/python.exe   # Windows venvs keep it in Scripts
+  [ -x "$py" ] || run python3 -m venv "$(is_windows && cygpath -w "$d/venv" || echo "$d/venv")"
+  run "$py" -m pip install --upgrade "$@"
 }
-fetch() {   # fetch <url> <dest>
+fetch() {   # fetch <url> <dest> [sha256]: with a checksum, a download that doesn't match it is deleted, not used
   [ -s "$2" ] && { ok "have $(basename "$2")"; return 0; }
-  run curl -fL --progress-bar -o "$2.part" "$1" && run mv "$2.part" "$2"
+  run curl -fL --progress-bar -o "$2.part" "$1" || return 1
+  if [ -n "${3:-}" ] && [ "$DRY" != 1 ]; then
+    [ "$(sha256sum "$2.part" | cut -d' ' -f1)" = "$3" ] || { rm -f "$2.part"; warn "$(basename "$2"): the download doesn't match its published checksum, so it was deleted"; return 1; }
+  fi
+  run mv "$2.part" "$2"
 }
 
 # ---- the desktop apps (Jarvis Chat, Alt+Tab switcher, swipes): built from the kit's sources, installed as pacman packages
@@ -431,12 +436,23 @@ setup-voice)
   fetch https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx "$K/kokoro-v1.0.onnx"
   fetch https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin "$K/voices-v1.0.bin"
   [ "$DRY" = 1 ] || { "$HOME/.local/bin/say" "Hello. Jarvis can talk now." && ok "spoke a test line"; } ;;
-setup-stt)   # Mac: the local speech-to-text model for whisper.cpp (JARVIS_STT_MODEL in kit.env picks another size)
+setup-stt)   # Mac, Windows: the local speech-to-text model for whisper.cpp (JARVIS_STT_MODEL in kit.env picks another size)
   W=$HOME/.local/share/jarvis/whisper; [ -f "$KIT_ENV" ] && . "$KIT_ENV"; M=${JARVIS_STT_MODEL:-base}
   info "whisper.cpp model '$M' in $W"
-  command -v whisper-cli >/dev/null || command -v whisper-cpp >/dev/null || warn "whisper.cpp isn't installed: $(pkg_cmd) whisper-cpp"
   run mkdir -p "$W"
-  fetch "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$M.bin" "$W/ggml-$M.bin" && ok "speech model ready" ;;
+  if is_windows; then
+    # whisper.cpp's own Windows build (CPU, x64), pinned with the SHA-256 GitHub publishes for it: about 9 MB
+    if command -v whisper-cli >/dev/null || [ -x "$W/bin/whisper-cli.exe" ] || [ -x "$W/bin/Release/whisper-cli.exe" ]; then ok "have whisper-cli"
+    else
+      fetch https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip "$W/whisper-bin-x64.zip"         ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b || die "whisper.cpp wasn't downloaded"
+      run python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$(cygpath -w "$W/whisper-bin-x64.zip")" "$(cygpath -w "$W/bin")"
+      run rm -f "$W/whisper-bin-x64.zip"
+    fi
+  else
+    command -v whisper-cli >/dev/null || command -v whisper-cpp >/dev/null || warn "whisper.cpp isn't installed: $(pkg_cmd) whisper-cpp"
+  fi
+  sum=""; [ "$M" = base ] && sum=60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe   # ggml-base.bin, about 148 MB
+  fetch "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$M.bin" "$W/ggml-$M.bin" $sum && ok "speech model ready" ;;
 setup-wake)
   W=$HOME/.local/share/jarvis-wake
   info "openWakeWord in $W"

@@ -5,7 +5,7 @@
 #   ported   a Windows version with the same name and command line: modules/windows/home/
 #   skipped  never on Windows (Omarchy/Hyprland only)
 #   later    not on Windows yet: a planned slice (docs/WINDOWS-CAPABILITIES.md says which)
-# Slice 1 (03/12/2026) installs the core module; slice 2 adds agents; slice 3 work and self; "tested" in a note means tests/windows.sh ran it on Windows and it passed.
+# Slice 1 (03/12/2026) installs the core module; slice 2 adds agents; slice 3 work and self; slice 4 the voice; "tested" in a note means tests/windows.sh ran it on Windows and it passed.
 # module <tab> script <tab> class <tab> note
 core	brief-watch	shared	asks jarvis-locked (LogonUI.exe, tested) whether the screen is locked; runs at logon from Task Scheduler; test written (tests/windows.sh part 7), not run yet: this PC has no jq
 core	jarvis	shared	no Jarvis Chat on Windows yet: opens Claude Code in ~/Work in this terminal
@@ -17,11 +17,11 @@ core	jarvis-clip-hook	later	clipboard watcher: needs a Windows clipboard listene
 core	jarvis-crashfix	skipped	reads systemd's journal and core dumps
 core	jarvis-agents	shared	installed, not yet checked on Windows: schedules come from the systemctl stand-in (Task Scheduler)
 core	jarvis-ctl	shared	wake and gestures switches do nothing (not on Windows); pause/resume: test written (tests/windows.sh part 7), not run yet: this PC has no jq
-core	jarvis-dismiss	later	part of the voice path
+core	jarvis-dismiss	ported	the stop key: stops the voice, throws away a recording in progress (tested)
 core	jarvis-do	shared	a background job, its record, report, notification and spoken line; the checkout lock through the flock stand-in; test written (tests/windows.sh part 7), not run yet: this PC has no jq
 core	jarvis-eod	shared	tested: its Task Scheduler task (weekdays 18:00), enable and disable
 core	jarvis-focus	later	hides windows on Hyprland; needs a Windows version
-core	jarvis-hud	skipped	the Omarchy HUD; a Windows tray icon and island are a later slice
+core	jarvis-hud	shared	writes what Jarvis is doing (listening, thinking, speaking) to hud.json; nothing shows it on Windows until the tray/island slice; needs jq
 core	jarvis-insights	shared
 core	jarvis-jobs	shared	process checks through the ps and pgrep stand-ins (tested); list, log, stop: test written (tests/windows.sh part 7), not run yet: this PC has no jq
 core	jarvis-locked	ported	LogonUI.exe runs only while the session is locked
@@ -29,7 +29,7 @@ core	jarvis-log	shared	tested (the task runner logs through it)
 core	jarvis-look	later	screenshot of the active window
 core	jarvis-notify	shared	a Windows toast (notify-send stand-in tested; the toast itself only shows on a real install); a decision also goes on the Needs-you list
 core	jarvis-nudge	later	follows window titles (Hyprland's socket on Omarchy)
-core	jarvis-privacy	later	part of the voice path
+core	jarvis-privacy	ported	microphone off/on for Jarvis: nothing listens all the time on Windows, so off = the talk key does nothing (tested)
 core	jarvis-return	later	"where was I" after a break: needs Windows idle time
 core	jarvis-said	shared	opens in the reading page
 core	jarvis-spotify	later	MPRIS on Linux; Windows media keys later
@@ -43,11 +43,11 @@ core	jtask	shared	test written (tests/windows.sh part 7), not run yet: this PC h
 core	jtask-menu	skipped	a bar widget for Omarchy's menu
 core	mdview	ported	a plain HTML page in the default browser instead of a Chromium app window
 core	morning-brief	shared	brief file, spoken line, notification with a stand-in Claude: test written (tests/windows.sh part 7), not run yet: this PC has no jq
-core	say	ported	Windows' own voice (System.Speech) until Kokoro comes to Windows
+core	say	ported	Kokoro (after jarvis-kit setup-voice) played with winplay.py, else Windows' own voice (System.Speech); the Kokoro path tested with a stand-in, neither heard yet
 core	say-mute	ported
 core	say-stop	ported
 core	say-toggle	ported
-core	voice-command	later	the talk key and speech to text (carrier-voice style helper, or whisper.cpp)
+core	voice-command	shared	sources windows/voice.sh (one-line seam next to the Mac's): the talk key (jarvis-talkkey), the microphone through winrec.py, whisper.cpp (jarvis-kit setup-stt), the Windows prompt and jarvis-win; tested with a pretend key, microphone and whisper
 agents	jarvis-agent	shared	`open` goes through jarvis-term (Windows Terminal) / jarvis-sessions; background runs through the systemd-run stand-in
 agents	jarvis-recent	shared	`open` goes through jarvis-sessions (one-line seam: win32 next to darwin)
 agents	jarvis-session	ported	the Mac's, with the Windows clipboard: finds the session through Jarvis's Claude Code hooks instead of a window class

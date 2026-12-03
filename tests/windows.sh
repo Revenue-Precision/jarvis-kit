@@ -66,9 +66,9 @@ check "bash scripts start through jrun" "head -1 '$B/jarvis-do' | grep -qx '#!/b
 check "python scripts start through jrun-py" "head -1 '$B/jarvis-needs' | grep -qx '#!/bin/bash $WS/jrun-py'"
 check "the Windows versions replace the Linux ones (say, mdview, jarvis-locked)" "grep -q System.Speech '$B/say' && grep -q LogonUI '$B/jarvis-locked' && grep -q 'default browser' '$B/mdview'"
 check "Needs you, approvals and the Claude Code hooks come from the Mac module" "[ -x '$B/jarvis-needs' ] && [ -x '$B/jarvis-approve' ] && [ -x '$B/jarvis-session-hook' ] && [ -f '$H/.local/share/jarvis/mac/claude-hooks.py' ]"
-check "nothing Omarchy-only is installed (HUD, crash fixer, voice-command, Hyprland keys)" "[ ! -e '$B/jarvis-hud' ] && [ ! -e '$B/jarvis-crashfix' ] && [ ! -e '$B/voice-command' ] && [ ! -d '$H/.config/omarchy' ] && [ ! -d '$H/.config/hypr' ]"
+check "nothing Omarchy-only is installed (the HUD plugins, crash fixer, Omarchy's voice shortcuts, Hyprland keys)" "[ ! -e '$B/jarvis-crashfix' ] && [ ! -e '$H/.config/voice-command/shortcuts.md' ] && [ ! -d '$H/.config/omarchy' ] && [ ! -d '$H/.config/hypr' ]"
 check "the units Windows runs are installed; the skipped ones aren't" "[ -f '$H/.config/systemd/user/jarvis-eod.timer' ] && [ -f '$H/.config/systemd/user/brief-watch.service' ] && [ ! -e '$H/.config/systemd/user/jarvis-nudge.service' ] && [ ! -e '$H/.config/systemd/user/jarvis-kit-update.timer' ]"
-check "the enable list names only units Windows runs" "grep -q 'enable --now brief-watch.service jarvis-trust.path jarvis-trust.timer jarvis-eod.timer jarvis-afternoon.timer jarvis-meetings.service jarvis-meetings-refresh.timer jarvis-night.timer jarvis-self-timeline.service jarvis-self-report.timer jarvis-autonomy-report.timer jarvis-personal.timer\$' '$T/install.log'"
+check "the enable list names only units Windows runs" "grep -q 'enable --now brief-watch.service jarvis-trust.path jarvis-trust.timer jarvis-eod.timer jarvis-afternoon.timer jarvis-meetings.service jarvis-meetings-refresh.timer jarvis-night.timer jarvis-self-timeline.service jarvis-self-report.timer jarvis-autonomy-report.timer jarvis-personal.timer jarvis-talkkey.service\$' '$T/install.log'"
 check "the hooks went into this HOME's Claude settings" "grep -q jarvis-session-hook '$H/.claude/settings.json' && grep -q jarvis-permission-hook '$H/.claude/settings.json'"
 check "the kit rules are linked in this HOME's CLAUDE.md" "grep -q '@~/.config/jarvis/kit-rules.md' '$H/.claude/CLAUDE.md'"
 W bash "$KIT/install.sh" --yes --no-setup-voice --name Sam --modules core,desktop > "$T/install-desktop.log" 2>&1
@@ -246,6 +246,71 @@ check "the self timeline writes focus changes in Omarchy's format" "grep -q '\"e
 check "...a terminal's command line is cut to the program (privacy)" "grep -q '\"cls\": \"WindowsTerminal\", \"title\": \"\\[cmd\\] git\"' '$TLF' && ! grep -q 'force' '$TLF'"
 check "...and no input for a while is idle" "grep -q '\"ev\": \"idle_start\"' '$TLF'"
 check "the timeline runs as a task at logon (from its .service)" "WT xml jarvis-self-timeline.service | grep -q '<LogonTrigger>'"
+
+echo "== 6e. the voice (pretend key, microphone and whisper: nothing is recorded, heard or downloaded)"
+rm -f "$ST/in-meeting"   # 6d's pretend call is over (Jarvis keeps quiet during one)
+check "the voice path is installed: voice-command, the keys, jarvis-win, the Windows dismiss and privacy, Kokoro's speak.py" "[ -x '$B/voice-command' ] && [ -x '$B/jarvis-talkkey' ] && [ -x '$B/jarvis-win' ] && grep -q 'thrown away' '$B/jarvis-dismiss' && grep -q 'talk key' '$B/jarvis-privacy' && [ -f '$H/.local/share/kokoro/speak.py' ] && [ -f '$WS/voice.sh' ]"
+check "the keys run as a task at logon (from jarvis-talkkey.service)" "WT xml jarvis-talkkey.service | grep -q '<LogonTrigger>'"
+W "$H/.local/share/jarvis-kit/kit/bin/jarvis-kit" setup-stt --dry-run > "$T/stt-dry.log" 2>&1
+check "jarvis-kit setup-stt --dry-run: whisper.cpp's Windows build and the base model, each with its checksum; nothing downloaded" "grep -q 'whisper.cpp/releases/download/b5907/whisper-bin-x64.zip' '$T/stt-dry.log' && grep -q 'ggml-base.bin' '$T/stt-dry.log' && [ ! -e '$H/.local/share/jarvis/whisper/ggml-base.bin' ] && [ ! -e '$H/.local/share/jarvis/whisper/whisper-bin-x64.zip' ] && grep -q ecca07b277d943e9 '$H/.local/share/jarvis-kit/kit/bin/jarvis-kit'"
+W "$H/.local/share/jarvis-kit/kit/bin/jarvis-kit" setup-voice --dry-run > "$T/voice-dry.log" 2>&1
+check "jarvis-kit setup-voice --dry-run: Kokoro in a Windows venv (Scripts), nothing downloaded" "grep -q 'venv/Scripts/python.exe' '$T/voice-dry.log' && grep -q 'kokoro-v1.0.onnx' '$T/voice-dry.log' && [ ! -e '$H/.local/share/kokoro/venv' ] && [ ! -e '$H/.local/share/kokoro/kokoro-v1.0.onnx' ]"
+check "the keys: Win+Alt+V to talk, Win+Alt+. to stop, by default" "E \"'$B/jarvis-talkkey' keys\" | grep -qP '^talk\twin\+alt\+v\$' && E \"'$B/jarvis-talkkey' keys\" | grep -qP '^stop\twin\+alt\+period\$'"
+cp "$H/.config/jarvis/kit.env" "$T/kit.env.bak"; printf 'JARVIS_WIN_KEY_TALK="ctrl+alt+space"\nJARVIS_WIN_KEY_MUTE="hyper+q"\n' >> "$H/.config/jarvis/kit.env"
+check "...another talk key from kit.env; one it doesn't know is flagged" "E \"'$B/jarvis-talkkey' keys\" | grep -qP '^talk\tctrl\+alt\+space\$' && E \"'$B/jarvis-talkkey' keys\" | grep -q 'hyper+q.*not a key'"
+cp "$T/kit.env.bak" "$H/.config/jarvis/kit.env"
+# a pretend recording, a pretend whisper.cpp (says what heard.txt says) and its model
+PYW=$(E 'echo "$JARVIS_PYTHON"')   # the real Python (a bare python3 here may be Windows' Store placeholder)
+"$PYW" -c "import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b'\x01\x00'*8000); w.close()" "$(cygpath -w "$T/hello.wav")"
+printf '%s\n' '#!/bin/bash' 'echo "ARGS $*" >> "${FAKE_STATE:?}/whisper.log"; cat "$FAKE_STATE/heard.txt"' > "$FAKE/whisper-cli"
+chmod +x "$FAKE/whisper-cli"; mkdir -p "$H/.local/share/jarvis/whisper"; echo model > "$H/.local/share/jarvis/whisper/ggml-base.bin"
+REC="JARVIS_WIN_FAKE_REC='$(cygpath -w "$T/hello.wav")'"
+E "$REC pw-record --rate 16000 --channels 1 '$T/rec.wav' & p=\$!; sleep 1.5; : > '$T/rec.wav.stop'; wait \$p"
+check "pw-record (winrec.py): records until FILE.stop, then tidies the stop file" "cmp -s '$T/hello.wav' '$T/rec.wav' && [ ! -e '$T/rec.wav.stop' ]"
+KEYS() { printf '%s\n' "$@" > "$T/keys.txt"; E "$REC JARVIS_WIN_FAKE_KEYS='$(cygpath -w "$T/keys.txt")' timeout 60 '$B/jarvis-talkkey'"; }
+echo "be quiet" > "$T/heard.txt"
+KEYS "talk 1.2"
+check "hold the talk key, let go: recorded, whisper.cpp hears it, Jarvis acts (\"be quiet\" = muted)" "[ -e '$H/.config/say/muted' ] && grep -q 'ggml-base.bin' '$T/whisper.log' && grep -q 'command.wav' '$T/whisper.log'"
+check "...the steps show as notifications (Listening…) and the recording is put away" "grep -q 'Listening' '$ST/windows/notified.log' && [ ! -e '$H/.local/state/voice-command/rec.pid' ]"
+echo "talk to me" > "$T/heard.txt"
+KEYS "talk 0.1" "wait 1" "talk 0.1"
+check "a quick tap keeps listening until the next tap (\"talk to me\" = unmuted, and it says so)" "[ ! -e '$H/.config/say/muted' ] && grep -q \"I'm back.\" '$ST/windows/said.log'"
+E "'$B/jarvis-privacy'" >/dev/null 2>&1; n=$(wc -l < "$T/whisper.log")
+KEYS "talk 0.8"
+check "privacy key: microphone off, the talk key records nothing and says why" "[ \"\$(E \"'$B/jarvis-privacy' status\")\" = off ] && [ \$(wc -l < '$T/whisper.log') = $n ] && grep -q 'The microphone is off' '$ST/windows/notified.log'"
+E "'$B/jarvis-privacy'" >/dev/null 2>&1
+check "...and back on" "[ \"\$(E \"'$B/jarvis-privacy' status\")\" = on ]"
+E "$REC '$B/voice-command' start" >/dev/null 2>&1; rp=$(cat "$H/.local/state/voice-command/rec.pid" 2>/dev/null)
+check "voice-command start: listening" "[ -n '$rp' ] && kill -0 '$rp'"
+E "'$B/jarvis-dismiss'" >/dev/null 2>&1; sleep 0.5
+check "the stop key (jarvis-dismiss) throws a recording away" "! kill -0 '$rp' 2>/dev/null && [ ! -e '$H/.local/state/voice-command/rec.pid' ] && [ ! -e '$H/.local/state/voice-command/command.wav' ]"
+mv "$H/.local/share/jarvis/whisper/ggml-base.bin" "$T/model.bak"
+echo "be quiet" > "$T/heard.txt"
+E "JARVIS_STT=whisper $REC '$B/voice-command' start; sleep 1; JARVIS_STT=whisper '$B/voice-command' stop" >/dev/null 2>&1
+check "no speech-to-text set up: Jarvis says how to get it (and does nothing)" "grep -q \"can't turn speech into text yet: run jarvis-kit setup-stt\" '$ST/windows/notified.log' && [ ! -e '$H/.config/say/muted' ]"
+E "JARVIS_WIN_FAKE_STT='be quiet' $REC '$B/voice-command' start; sleep 1; JARVIS_WIN_FAKE_STT='be quiet' '$B/voice-command' stop" >/dev/null 2>&1
+check "...without whisper.cpp, Windows' own speech recognition is asked (winstt.py)" "[ -e '$H/.config/say/muted' ]"
+rm -f "$H/.config/say/muted"; mv "$T/model.bak" "$H/.local/share/jarvis/whisper/ggml-base.bin"
+WE "'$B/jarvis-win' windows" > "$T/win.txt"
+check "jarvis-win windows lists them; focus brings one forward by title words" "grep -qP '^chrome\tBilling fixes - Docs\$' '$T/win.txt' && WE \"'$B/jarvis-win' focus 'fixes docs'\" && grep -qP 'focus\tBilling fixes - Docs' '$TY'"
+mkdir -p "$T/startmenu/Office"; : > "$T/startmenu/Spotify.lnk"; : > "$T/startmenu/Office/Microsoft Word.lnk"; : > "$T/startmenu/Uninstall Spotify.lnk"
+SM="JARVIS_WIN_START_MENU='$(cygpath -w "$T/startmenu")'"
+E "$SM '$B/jarvis-win' open spotify; $SM '$B/jarvis-win' open word; '$B/jarvis-win' open https://example.com/x" >/dev/null
+check "jarvis-win open: an app by its Start menu name (not its uninstaller), a website" "grep -qP '\tC:.*startmenu.Spotify.lnk\$' '$ST/windows/opened.log' && grep -q 'Microsoft Word.lnk' '$ST/windows/opened.log' && grep -q 'example.com/x' '$ST/windows/opened.log' && ! grep -q 'Uninstall' '$ST/windows/opened.log'"
+check "...an app it can't find: exit 1, nothing opened" "! E \"$SM '$B/jarvis-win' open 'no such app'\""
+E "JARVIS_WIN_NO_MEDIA=1 '$B/jarvis-win' volume 40; JARVIS_WIN_NO_MEDIA=1 '$B/jarvis-win' media next; '$B/jarvis-win' lock" >/dev/null
+check "jarvis-win volume, media keys, lock (written down, nothing changes)" "grep -q 'volume 40' '$ST/windows/media.log' && grep -qP '\tnext\$' '$ST/windows/media.log' && grep -qP '\tlock\$' '$ST/windows/opened.log'"
+printf '%s\n' '#!/bin/bash' 'echo "ARGS $*" >> "${FAKE_STATE:?}/kokoro.log"' "python3 -c \"import sys,array; sys.stdout.buffer.write(array.array('f',[0.25]*2400).tobytes())\"" > "$FAKE/kokoro-py"
+chmod +x "$FAKE/kokoro-py"; echo onnx > "$H/.local/share/kokoro/kokoro-v1.0.onnx"
+E "JARVIS_KOKORO_PY='$FAKE/kokoro-py' '$B/say' 'Hello from Kokoro'"
+check "say: with Kokoro downloaded it speaks with Kokoro (af_heart), played as 24 kHz sound (to a file in the tests)" "grep -q 'speak.py af_heart Hello from Kokoro' '$T/kokoro.log' && '$PYW' -c \"import wave,sys; w=wave.open(sys.argv[1]); sys.exit(not (w.getframerate()==24000 and w.getnframes()==2400))\" \"\$(cygpath -w '$ST/windows/last-said.wav')\""
+rm -f "$H/.local/share/kokoro/kokoro-v1.0.onnx"
+if [ "$HAVE_JQ" = 0 ]; then
+  skipped "a spoken command through the quick brain (stand-in Claude): needs jq"
+else
+  echo "open spotify" > "$T/heard.txt"; KEYS "talk 1.2"
+  check "a spoken command goes to the quick brain with the Windows prompt and jarvis-win allowed; the answer is spoken" "grep -q 'voice-command assistant on a Windows PC' '$T/claude.log' && grep -q 'Bash(jarvis-win:\*)' '$T/claude.log' && tail -1 '$ST/windows/said.log' | grep -q ok"
+fi
 
 echo "== 7. jobs, the morning brief and the pause switch (stand-in Claude)"
 if [ "$HAVE_JQ" = 0 ]; then
