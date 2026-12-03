@@ -594,6 +594,9 @@ void Backend::startRun(ChatSession *chat, const QString &prompt) {
     launch(chat);
 }
 
+// What a chat's lastPick holds after the kit gave no pick (never a model's label).
+static const QString kNoPick = QStringLiteral("-");
+
 // Auto (or a local model): the kit's jarvis-models says which model takes this
 // message and how to reach it. Without an answer the message goes to Claude's
 // default, and the chat says so.
@@ -616,14 +619,18 @@ void Backend::route(ChatSession *chat) {
         const QJsonObject pick = ran ? QJsonDocument::fromJson(process->readAllStandardOutput().trimmed()).object()
                                      : QJsonObject();
         Conversation &c = chat->conversation;
-        if (!pick.contains("engine")) {
+        // No answer, or one that names no model (the kit's models file can't be read): Claude's default.
+        if (!pick.contains("engine")
+            || (pick.value("model").toString().isEmpty() && pick.value("name").toString().isEmpty())) {
             chat->runEngine = "claude";
             chat->runModel.clear();
             chat->runEnv.clear();
-            chat->entries.append({{"kind", "notice"},
-                                  {"text", tr("The kit couldn't pick a model for this message, so it went to Claude's "
-                                              "default.")}});
-            c.lastPick.clear();
+            // said once, not under every message while it stays that way
+            if (c.lastPick != kNoPick)
+                chat->entries.append({{"kind", "notice"},
+                                      {"text", tr("The kit couldn't pick a model for this message, so it went to "
+                                                  "Claude's default.")}});
+            c.lastPick = kNoPick;
         } else {
             const QString engine = pick.value("engine").toString();
             const bool agy = (engine == "agy" || engine == "gemini") && !m_paths.agy.isEmpty();

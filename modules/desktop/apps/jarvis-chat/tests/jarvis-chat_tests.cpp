@@ -4729,6 +4729,7 @@ ApplicationWindow {
             "case \"$*\" in *'--asked local'*) cat '%5'; exit 0;; esac\n"
             "case \"$prompt\" in\n"
             "  *boom*) echo 'the file is broken' >&2; exit 1;;\n"
+            "  *'nothing to pick'*) echo '{\"name\": \"\", \"label\": \"\", \"engine\": \"claude\", \"model\": \"\", \"env\": {}}';;\n"
             "  *refactor*) cat '%4';;\n"
             "  *) cat '%3';;\n"
             "esac\n").arg(list, routeLog, fast, deep, local));
@@ -4810,6 +4811,14 @@ ApplicationWindow {
         QVERIFY(say("boom"));
         QVERIFY(!claudeRuns().last().contains("--model"));
         QVERIFY(notices().last().startsWith("The kit couldn't pick a model"));
+        // ...said once while it lasts, and the same when the answer names no model (a models file it can't read)
+        const int soFar = notices().size();
+        QVERIFY(say("boom again"));
+        QVERIFY(say("nothing to pick from"));
+        QVERIFY(!claudeRuns().last().contains("--model"));
+        QCOMPARE(notices().size(), soFar);
+        QVERIFY(say("hi once more"));
+        QCOMPARE(notices().last(), QString("Auto: Fast (Claude Haiku) (a short prompt)"));
 
         // The chat remembers it is on Auto.
         Backend again(paths);
