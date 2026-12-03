@@ -780,7 +780,9 @@ function H.start()
   end)
   H.modeWatcher:start()
   -- a listening/thinking state nobody cleared goes stale after 45 s; the quiet line refreshes on its own, slowly
-  H.tick = U.every(5, function() if H.state ~= "idle" or H.note then H.render() end end)
+  -- (kept under its own name: as H.tick it replaced the function of that name above, and every frame of the level,
+  -- the waveform, the shimmer and the spinner then failed instead of moving)
+  H.staleTimer = U.every(5, function() if H.state ~= "idle" or H.note then H.render() end end)
   H.infoTimer = U.every(20, H.pollInfo)
   H.screenWatcher = hs.screen.watcher.new(function()
     dropReactor()   -- the screens changed: draw the rings again for the new one

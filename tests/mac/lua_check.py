@@ -232,6 +232,9 @@ hud("listening")
 check("...but Jarvis listening still shows there", pill._shown and "Listening" in words(), words())
 check("listening: a live level of seven bars on the left and the time on the right", len([e for e in kinds("rectangle") if e.frame.w == 3]) == 7
       and any(e.id == "elapsed" and str(e.text) == "0:00" for e in kinds("text")), str([str(e.text) for e in kinds("text")]))
+bars = lambda: [round(float(e.frame.h), 3) for e in kinds("rectangle") if e.frame.w == 3]
+b0 = bars(); J.hud.pulse.fn()
+check("...and the level moves from frame to frame", len(bars()) == 7 and bars() != b0, f"{b0} {bars()}")
 hud("listening", "put Safari on the left half")
 check("...and your words as you say them, the word still forming fainter, then a caret", words() == "put Safari on the left half"
       and any(e.id == "caret" for e in els()) and [r.attrs.color.alpha for r in [e for e in kinds("text") if e.id == "words"][0].text.runs.values()] == [1, 0.5])
@@ -255,6 +258,9 @@ check("...and stays for its few seconds once Jarvis is idle", pill._shown and wo
 hud("thinking", "Looking at Quarterly numbers…")
 check("a status line from Jarvis is not put in quotation marks", words() == "Looking at Quarterly numbers…", words())
 check("working: a spinner, and a stop button that does what Stop Talking does", len(kinds("arc")) == 1 and any(e.id == "stop" for e in els()))
+a0 = kinds("arc")[0].startAngle; J.hud.pulse.fn(); J.hud.pulse.fn()   # two frames of the 30-a-second timer
+check("...the spinner turns: a frame of the animation moves it (start() used to replace the function that draws a frame with a timer)",
+      kinds("arc")[0].startAngle != a0, f"{a0} {kinds('arc')[0].startAngle}")
 stop = [e for e in els() if e.id == "stop"][0]
 n0 = len(calls("task")); took = click(pill._frame.x + stop.center.x, pill._frame.y + stop.center.y)
 check("...clicking stop runs jarvis-dismiss", took == ("hit", "stop") and any(c[0].endswith("/jarvis-dismiss") for c in calls("task")[n0:]), str(took))
