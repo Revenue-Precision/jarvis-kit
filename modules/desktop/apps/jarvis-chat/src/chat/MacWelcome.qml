@@ -41,7 +41,45 @@ Item {
         value: column.y + slot.y - flick.contentY
         when: root.visible && root.ready
     }
-    Component.onDestruction: ChatLayout.welcomeShown = false
+    // Where its parts are, in window coordinates (the chat starts under the toolbar), as
+    // scrolled now: the toast keeps clear of them (Toast.qml).
+    Binding { target: ChatLayout; property: "welcomeVisible"; value: root.visible }
+    Binding {
+        target: ChatLayout
+        property: "welcomeContentTop"
+        value: Mac.size.toolbar + Math.max(0, column.y - flick.contentY)
+        when: root.visible
+    }
+    Binding {
+        target: ChatLayout
+        property: "welcomeActionTop"
+        // the composer card stays in view while the welcome scrolls (MacComposer)
+        value: Mac.size.toolbar + (root.ready ? Math.max(Mac.space.s, column.y + slot.y - flick.contentY)
+                                              : Math.max(0, column.y + setup.y - flick.contentY))
+        when: root.visible
+    }
+    Binding {
+        target: ChatLayout
+        property: "welcomeContentBottom"
+        value: Mac.size.toolbar + Math.min(flick.height, Math.max(column.y + column.height - flick.contentY,
+                   root.ready ? Math.max(Mac.space.s, column.y + slot.y - flick.contentY) + ChatLayout.composerHeight : 0))
+        when: root.visible
+    }
+    // the composer card in the slot (it stays in view while the welcome scrolls, MacComposer)
+    Binding { target: ChatLayout; property: "welcomeCardShown"; value: root.visible && root.ready }
+    Binding {
+        target: ChatLayout
+        property: "welcomeCardTop"
+        value: Mac.size.toolbar + Math.max(Mac.space.s, column.y + slot.y - flick.contentY)
+        when: root.visible && root.ready
+    }
+    Binding {
+        target: ChatLayout
+        property: "welcomeCardBottom"
+        value: Mac.size.toolbar + Math.max(Mac.space.s, column.y + slot.y - flick.contentY) + ChatLayout.composerHeight
+        when: root.visible && root.ready
+    }
+    Component.onDestruction: { ChatLayout.welcomeShown = false; ChatLayout.welcomeVisible = false; ChatLayout.welcomeCardShown = false }
 
     Flickable {
         id: flick
@@ -178,6 +216,7 @@ Item {
 
             // ---- install or sign in: one primary button, then the three steps ----
             Column {
+                id: setup
                 visible: !root.ready
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: parent.width
