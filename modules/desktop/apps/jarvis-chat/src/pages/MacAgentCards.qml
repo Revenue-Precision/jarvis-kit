@@ -5,7 +5,7 @@ import "../mac"
 // Agents › Cards on a Mac, Plain look (SPEC 4.6): grouped by Your day,
 // Reports and System (title3 with a grey count), three columns of equal cards.
 // A card: the status dot and name, the question badge, when it ran and runs
-// next, and two lines of what it did. On hover: chat, terminal and ⋯.
+// next, and two lines of what it did. On hover: ask, talk and ⋯.
 // Selected (open in the inspector, or picked with the keys): the accent
 // border and the focus ring.
 //
@@ -201,8 +201,8 @@ Item {
                         onClicked: tab.openPanel(card.agent.id, true)
                     }
                     MacIconButton {
-                        width: 22; height: 20; small: true; icon: "terminal"
-                        toolTip: qsTr("Talk to %1 in a terminal: a Claude session that knows it").arg(card.agent.name)
+                        width: 22; height: 20; small: true; icon: "compose"
+                        toolTip: qsTr("Talk to %1 in a chat: a Claude session that knows it").arg(card.agent.name)
                         onClicked: tab.talk(card.agent.id)
                     }
                     MacIconButton {

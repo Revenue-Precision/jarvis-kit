@@ -36,7 +36,7 @@ See what's going on:
 | Command | Shows |
 |---|---|
 | `jarvis-agent list` | every agent, its repo and session |
-| `jarvis-agent open pdm` | the agent's own terminal, to talk to it directly |
+| `jarvis-agent open pdm` | the agent's own session, as a chat in Jarvis Chat (add `--terminal` for a terminal), to talk to it directly |
 | `jarvis-jobs` | recent background jobs (⏳ running, ✅ done); `jarvis-jobs open <id>` opens a report |
 | The bar panel | jobs running (top line), **Sessions** (one button per agent), **Jobs**, and the work view (PRs to review, backlog items to start) |
 

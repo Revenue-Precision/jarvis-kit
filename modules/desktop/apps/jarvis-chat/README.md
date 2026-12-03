@@ -11,7 +11,11 @@ the kit it is Claude with your files and the web.
 - What Jarvis is doing shows as small grey lines ("Reading notes.md", "Searching the web…"). Click one to see the
   details.
 - Past chats are in the list on the left. Each one keeps its Claude Code session, so Jarvis remembers it.
-- Paste or drop an image or a file to attach it. The microphone button dictates with Superwhisper, and the speaker
+- On a Mac a chat keeps answering while you open another one or start a new one: the list shows a spinner on the
+  chats that are answering and a dot on the ones that finished while you were elsewhere. Right-click a chat that
+  is answering for Stop Answering; Delete stops it first.
+- Paste or drop an image or a file to attach it. A file you sent opens again from its chip in the chat, and a
+  picture shows there as a thumbnail. The microphone button dictates with Superwhisper, and the speaker
   button reads replies aloud with the Jarvis kit's `say` (on a Mac: the Mac's own dictation and voice).
 - It follows the Omarchy theme and language (English and Portuguese so far); elsewhere, the system's light or dark
   mode and language. Settings, or the links on the first screen, switch the language.
@@ -53,7 +57,16 @@ line from the core to a block shows what is waiting there: blue for an improveme
 for a note one agent passes to another, amber for a question for you, and the text colour for your message while it
 waits for its reply (the same four colours whatever your theme's accent). **Cards** shows the same agents in a grid.
 Each card has a status dot (running, done, failed), when it ran and runs next (or that it's switched off), a line of
-what it did, how many questions wait, and a chat and a terminal button. **List** shows agent sessions and background jobs.
+what it did, how many questions wait, an ask button (a quick question or instruction, answered in the panel) and a
+talk button (a chat with a Claude session that knows the agent). **List** shows agent sessions and background jobs.
+
+**Agents open as chats.** Talk to Agent, Resume Last Run and an agent session's Open each open a conversation in the
+chat list instead of a terminal: the app asks the kit what to open (`jarvis-agents talk|resume <id> --json`,
+`jarvis-agent open <name> --json`) and resumes that Claude session in the agent's folder like any other chat. Asking
+again for the same agent goes back to the chat it already has (a Talk chat for twelve hours, a session for as long
+as it is that session). An agent session that is open in a terminal right now is brought forward there instead, so
+two windows never write to one session. `JARVIS_AGENTS_OPEN=terminal` in `~/.config/jarvis/kit.env` puts every one
+of them back in a terminal, and `jarvis-agents talk <id> --terminal` does it once.
 "Waiting", in the header, on a block and on the core ("for you"), always counts questions for you: the one thing that
 never goes ahead without you. **Suggestions · N** counts everything that wants something from you.
 
@@ -115,6 +128,10 @@ launch without `--view` opens a second window, as before. The socket is in a fol
 `$XDG_RUNTIME_DIR` on Linux, your own temporary folder on a Mac, else a folder of its own (mode 700) in the temporary
 folder. On a Mac: `open -n -a "Jarvis Chat" --args --view agents`.
 
+`jarvis-chat --agent-chat talk:<id>` (also `resume:<id>` for an agent's last run, and `session:<name>` for an agent
+session) opens that agent as a chat, in the window that is open when there is one. It is what `jarvis-agents talk`
+and `jarvis-agent open` run.
+
 Connections signs in with each tool's own browser flow: GitHub shows its one-time code in the window and opens
 github.com/login/device; Vercel's sign-in opens on its own; Gmail, Calendar, Vercel and Supabase connectors open
 claude.ai's Connectors page. Checks run in the background and again when you come back to the window. The Hub asks for
@@ -126,7 +143,8 @@ only the chat's folder (local scope).
 Some things only a terminal does: Claude Code asking before a step, its built-in commands (`/model`, `/compact`),
 and long sessions you keep an eye on. The terminal button in the chat's header resumes the chat's Claude session in
 a terminal (`xdg-terminal-exec`; Terminal on a Mac), and when Claude was refused a step it needed your OK for, the
-chat says so with a **Continue in the terminal** button. Agent sessions open in their own terminals from Agents.
+chat says so with a **Continue in the terminal** button. Agents open as chats (above); the same terminal button
+carries an agent's chat on in a terminal.
 
 ## Install on Omarchy
 
@@ -201,8 +219,26 @@ agy --model gemini-4-neon-<effort> --output-format stream-json [--conversation <
 session, so switching between Claude and Gemini in one chat shows a note that the other model hasn't seen those
 messages. The terminal button resumes whichever one answered last.
 
+**Auto and a model on this computer** appear in the list when the kit's `jarvis-models` is installed (see
+`docs/MODELS.md` in the kit). With **Auto**, each message is shown to `jarvis-models route --feature chat --tools some`,
+which answers with the model for it (a quick one for a short question, the strong one for heavy work) and why; the
+chat says so in a grey line whenever the pick changes. After its first reply a chat stays on the engine it began on
+(`--engine`), so the thread is kept. A **local model** you switched on (`jarvis-models local on`) is in the list by
+name: those messages run Claude Code pointed at the local server (the `ANTHROPIC_BASE_URL` and model names
+`jarvis-models` gives), with a thread of their own, and never leave the computer. A chat can use tools, so Auto sends
+a chat message to the local model only when you declared that model able to use them; picking it by hand always
+uses it. If `jarvis-models` can't answer, the message goes to Claude's default and the chat says so.
+
+**Several chats at once (Mac).** Each conversation that is answering has its own `claude` process; nothing is shared
+between them but the list. Quitting the app stops them all.
+
+**Long replies.** On a Mac, two or more tool steps in a row fold into one line ("12 steps"). The list is given only
+the rows that are showing (`FoldedEntries` in `src/entrymodel.cpp`), so a reply with hundreds of steps opens, stops
+and folds as fast as a short one.
+
 Chats are kept in `~/.local/share/jarvis-chat/conversations/` (one JSON file each, written atomically), pasted
-images in `~/.local/share/jarvis-chat/attachments/`, settings in `~/.config/jarvis-chat/settings.json`, and a
+images in `~/.local/share/jarvis-chat/attachments/` (with a copy of any file attached from a temporary folder, such
+as a screenshot dragged from its preview, so it can be opened again later), settings in `~/.config/jarvis-chat/settings.json`, and a
 language picked in Settings in `~/.config/jarvis-chat/language` (on a Mac, `~/Library/Application Support/jarvis-chat/`
 in place of `~/.local/share/jarvis-chat/`, and `~/Library/Preferences/jarvis-chat/` in place of
 `~/.config/jarvis-chat/`). Opened from the Finder, a Mac app gets a bare

@@ -4207,6 +4207,120 @@ ApplicationWindow {
         QCOMPARE(backend.conversations().size(), 1);
     }
 
+    // On a Mac the list's own menu stops a chat that is answering, without opening it.
+    void macSidebarStopsAChatFromItsMenu()
+    {
+        MacKit mk;
+        QTemporaryDir dir;
+        Backend backend(fakePaths(dir, "#!/bin/sh\ncat > /dev/null\nexec sleep 30\n"));
+        Kit kit(mk.paths);
+        Connections connections(connectionPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("kit", &kit);
+        context->setContextProperty("connections", &connections);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        QFile mainFile(":/Main.qml");
+        QVERIFY(mainFile.open(QIODevice::ReadOnly));
+        QString main = QString::fromUtf8(mainFile.readAll());
+        if (QLibraryInfo::version() < QVersionNumber(6, 5)) {   // as in macShellEscClosesPopupsFirst
+            for (const auto &[from, to] : std::vector<std::pair<QString, QString>>{
+                     {"    Material.roundedScale: theme.radius\n", ""},
+                     {"    SettingsPanel { id: settings;", "    Popup { id: settings;"},
+                     {"    ReaderPopup { id: reader;", "    Popup { function show(title, text) { open() } id: reader;"}}) {
+                QVERIFY2(main.contains(from), qPrintable(from));
+                main.replace(from, to);
+            }
+        }
+        engine.loadData(main.toUtf8(), QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto eval = [&](const QString &code) {
+            QQmlExpression expression(qmlContext(window), window, code);
+            const QVariant value = expression.evaluate();
+            if (expression.hasError())
+                qWarning() << "qrc:/ test expression:" << expression.error().toString();
+            return value;
+        };
+
+        // one chat answering in the background, a new one on screen
+        QVERIFY(backend.send("a long job"));
+        const QString answering = backend.currentId();
+        backend.newChat();
+        QVERIFY(backend.isRunning(answering));
+        auto *sidebar = eval("macSidebarLoader.item").value<QQuickItem *>();
+        QVERIFY(sidebar);
+
+        // its row in the list shows it is answering; the row of a quiet chat would not
+        const auto rowOf = [sidebar](const QString &title) {
+            QQuickItem *found = nullptr;
+            QList<QQuickItem *> todo{sidebar};
+            while (!todo.isEmpty() && !found) {
+                QQuickItem *item = todo.takeFirst();
+                if (item->property("unread").isValid() && item->property("running").isValid()
+                    && item->property("text").toString() == title)
+                    found = item;
+                todo += item->childItems();
+            }
+            return found;
+        };
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = rowOf("a long job")));
+        QCOMPARE(row->property("running").toBool(), true);
+
+        const auto texts = [](QObject *menu) {
+            QStringList found;
+            for (const QVariant &item : menu->property("model").toList())
+                if (!item.toMap().value("separator").toBool())
+                    found << item.toMap().value("text").toString();
+            return found;
+        };
+        QObject *menu = sidebar->findChild<QObject *>("chatMenu");
+        QVERIFY(menu);
+        QVERIFY(QMetaObject::invokeMethod(row, "contextMenu", Q_ARG(double, 10), Q_ARG(double, 10)));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(texts(menu), (QStringList{"Open", "Stop Answering", "Delete…"}));
+
+        // Stop Answering stops that chat; the one on screen is left alone
+        QSignalSpy elsewhere(&backend, &Backend::finishedElsewhere);
+        QVERIFY(QMetaObject::invokeMethod(menu, "activate", Q_ARG(QVariant, 1)));
+        QVERIFY(elsewhere.wait(5000));
+        QCOMPARE(elsewhere.first().at(0).toString(), answering);
+        QVERIFY(!backend.isRunning(answering));
+        QCOMPARE(backend.currentId(), QString());
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        // once it has stopped the menu has no Stop, and its Delete still asks first
+        QTRY_VERIFY((row = rowOf("a long job")) && !row->property("running").toBool());
+        QVERIFY(QMetaObject::invokeMethod(row, "contextMenu", Q_ARG(double, 10), Q_ARG(double, 10)));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(texts(menu), (QStringList{"Open", "Delete…"}));
+        QVERIFY(QMetaObject::invokeMethod(menu, "activate", Q_ARG(QVariant, 2)));
+        QObject *confirm = sidebar->findChild<QObject *>("confirmDelete");
+        QVERIFY(confirm);
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        QCOMPARE(backend.conversations().size(), 1);
+        // (this test machine's older Qt says these two about Main.qml; the shell's other tests leave them out too)
+        problems.removeIf([](const QString &p) {
+            return p.contains("Binding loop detected for property \"target\"") || p.contains("containerStyle");
+        });
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
     // The sidebar's list doesn't read every chat file again each time it is asked.
     void theChatListReadsEachFileOnce()
     {

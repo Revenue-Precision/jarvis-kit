@@ -431,6 +431,7 @@ can only be changed there. `jarvis-mac persona add "always answer in one sentenc
 | Your own instant voice commands | `~/.config/voice-command/fast.d/*.tsv` (pattern, command, reply), read before `fast.tsv`; updates never touch them |
 | Jarvis's personality and rules | `~/.config/jarvis/persona.md` |
 | Voice shortcuts ("open X" → command) | `~/.config/voice-command/shortcuts.md` and `fast.tsv` |
+| Where agents open | Jarvis Chat, as a chat (Talk to Agent, Resume Last Run, `jarvis-agent open`). `JARVIS_AGENTS_OPEN="terminal"` in kit.env puts them back in a terminal; `--terminal` on the command does it once |
 | Which terminal agents open in | `JARVIS_TERMINAL="ghostty"` (or `iterm`, `terminal`) in kit.env; unset = Ghostty if installed, else iTerm, else Terminal |
 | The Mac's voice (until Kokoro is downloaded) | `JARVIS_MAC_VOICE="Daniel"` in kit.env (`/usr/bin/say -v '?'` lists them) |
 | Speech-to-text model and language | `JARVIS_STT_MODEL`, `JARVIS_STT_LANG` in kit.env |

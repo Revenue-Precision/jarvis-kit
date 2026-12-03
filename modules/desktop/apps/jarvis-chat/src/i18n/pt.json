@@ -1067,5 +1067,6 @@
   "picks per message": "escolhe a cada mensagem",
   "not answering": "não responde",
   "Auto (Picks a Model per Message)": "Auto (escolhe um modelo a cada mensagem)",
-  "%1 (Not Answering)": "%1 (não responde)"
+  "%1 (Not Answering)": "%1 (não responde)",
+  "Stop Answering": "Parar a Resposta"
 }

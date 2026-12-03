@@ -433,7 +433,7 @@ Item {
     }
 
     // One agent in a group: three lines, or two or one when the page is short (map.density);
-    // chat and terminal on hover. With one line, when it runs next sits at the right of the
+    // ask and talk on hover. With one line, when it runs next sits at the right of the
     // name and makes way for the hover buttons. The dot, the question badge and the selected
     // fill are the same at every height, and so is what VoiceOver reads.
     component AgentRow: Item {
@@ -511,8 +511,8 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 22; height: 20
                         small: true
-                        icon: "terminal"
-                        toolTip: qsTr("Talk to %1 in a terminal: a Claude session that knows it").arg(row.agent.name)
+                        icon: "compose"
+                        toolTip: qsTr("Talk to %1 in a chat: a Claude session that knows it").arg(row.agent.name)
                         onClicked: tab.talk(row.agent.id)
                     }
                 }

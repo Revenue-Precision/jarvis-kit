@@ -53,8 +53,8 @@ Item {
                     onClicked: tab.openPanel(card.agent.id, true)
                 }
                 AgentIconButton {
-                    icon: "terminal"
-                    tip: qsTr("Talk to %1 in a terminal: a Claude session that knows it").arg(card.agent.name)
+                    icon: "external"
+                    tip: qsTr("Talk to %1 in a chat: a Claude session that knows it").arg(card.agent.name)
                     onClicked: tab.talk(card.agent.id)
                 }
             }

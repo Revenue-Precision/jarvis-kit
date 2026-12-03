@@ -215,6 +215,7 @@ Rectangle {
                             onContextMenu: (x, y) => {
                                 chatMenu.chatId = rowLoader.modelData.id
                                 chatMenu.chatTitle = rowLoader.modelData.title
+                                chatMenu.chatRunning = rowLoader.modelData.running === true
                                 chatMenu.popupAt(this, x, y)
                             }
                         }
@@ -293,14 +294,15 @@ Rectangle {
         objectName: "chatMenu"
         property string chatId
         property string chatTitle
-        model: [
-            { text: qsTr("Open") },
-            { separator: true },
-            { text: qsTr("Delete…"), destructive: true },
-        ]
-        onTriggered: (index) => {
-            if (index === 0) root.chatChosen(chatId)
-            else if (index === 2) confirmDelete.ask(chatId, chatTitle)
+        property bool chatRunning: false
+        // Stop Answering only for a chat that is answering: it can be stopped without opening it
+        model: [{ text: qsTr("Open"), action: "open" }]
+            .concat(chatRunning ? [{ text: qsTr("Stop Answering"), action: "stop" }] : [])
+            .concat([{ separator: true }, { text: qsTr("Delete…"), destructive: true, action: "delete" }])
+        onTriggered: (index, item) => {
+            if (item.action === "open") root.chatChosen(chatId)
+            else if (item.action === "stop") backend.stopConversation(chatId)
+            else if (item.action === "delete") confirmDelete.ask(chatId, chatTitle)
         }
     }
     ConfirmDelete { id: confirmDelete; objectName: "confirmDelete" }
