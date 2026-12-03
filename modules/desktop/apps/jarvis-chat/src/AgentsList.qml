@@ -11,7 +11,7 @@ KitPage {
     // A line above the list (why the map isn't there), or nothing.
     property string note: ""
     title: qsTr("Agents and jobs")
-    subtitle: qsTr("Each agent is a Claude Code session in its own terminal. Open one to talk to it, answer its questions or approve a step it's waiting on.")
+    subtitle: qsTr("Each agent is a Claude Code session of its own. Open one to talk to it here in a chat; Jarvis itself opens in its terminal.")
     canRefresh: true
     onRefreshRequested: { kit.loadAgents(); kit.refresh() }
     Component.onCompleted: { kit.loadAgents(); kit.refresh() }
@@ -82,8 +82,8 @@ KitPage {
                         }
                     }
                     ActionButton {
-                        primary: false; small: true; icon: "terminal"; text: qsTr("Open")
-                        onClicked: kit.openAgent(agent.modelData.name)
+                        primary: false; small: true; icon: "chat"; text: qsTr("Open")
+                        onClicked: kit.agentChat("session", agent.modelData.name)
                     }
                 }
             }

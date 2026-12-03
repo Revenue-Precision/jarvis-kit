@@ -27,6 +27,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <ctime>
 #include <functional>
 #include <memory>
 #include <thread>
@@ -3494,8 +3495,10 @@ ApplicationWindow {
                 QVERIFY(composer->property("implicitHeight").toReal() > 40);
                 QCOMPARE(messages->property("bottomMargin").toReal(), 12.0);
                 QTRY_VERIFY(call("rowHeight", 2).toReal() > 0);
+                // every entry is a row; opening steps is a Mac thing
+                QCOMPARE(messages->property("count").toInt(), 6);
                 QVERIFY(QMetaObject::invokeMethod(messages, "setStepsOpen", Q_ARG(QVariant, 1), Q_ARG(QVariant, true)));
-                QVERIFY(messages->property("openSteps").toMap().isEmpty());
+                QVERIFY(!backend.foldedEntries()->runOpen(1));
                 qInstallMessageHandler(previous);
                 QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
                 continue;
@@ -3506,13 +3509,20 @@ ApplicationWindow {
             QTRY_VERIFY(window->property("composerHeight").toReal() >= 75);
             QCOMPARE(messages->property("bottomMargin").toReal(), window->property("composerHeight").toReal() + 32);
 
-            // the finished turn's two steps fold under "2 steps"; opening shows both
-            QTRY_VERIFY(call("rowHeight", 1).toReal() > 0);
-            QCOMPARE(call("rowHeight", 2).toReal(), 0.0);
+            // the finished turn's two steps fold under "2 steps": one row for the
+            // run (the second step isn't in the list); opening shows both
+            QTRY_VERIFY(call("rowHeight", 1).toReal() >= 26);
+            const qreal folded = call("rowHeight", 1).toReal();   // "2 steps" under the gap above it
+            QCOMPARE(messages->property("count").toInt(), 5);
+            QCOMPARE(call("rowHeight", 2).toReal(), -1.0);
             QVERIFY(QMetaObject::invokeMethod(messages, "setStepsOpen", Q_ARG(QVariant, 1), Q_ARG(QVariant, true)));
+            QCOMPARE(messages->property("count").toInt(), 6);
             QTRY_COMPARE(call("rowHeight", 2).toReal(), 26.0);
-            QVERIFY(QMetaObject::invokeMethod(messages, "setStepsOpen", Q_ARG(QVariant, 1), Q_ARG(QVariant, false)));
-            QTRY_COMPARE(call("rowHeight", 2).toReal(), 0.0);
+            QTRY_COMPARE(call("rowHeight", 1).toReal(), folded + 26);   // "2 steps" and the first step
+            QVERIFY(QMetaObject::invokeMethod(messages, "setStepsOpen", Q_ARG(QVariant, 2), Q_ARG(QVariant, false)));
+            QCOMPARE(messages->property("count").toInt(), 5);
+            QTRY_COMPARE(call("rowHeight", 2).toReal(), -1.0);
+            QTRY_COMPARE(call("rowHeight", 1).toReal(), folded);
 
             // the text helpers
             const QStringList helpers = window->property("helpers").toStringList();
@@ -3649,6 +3659,726 @@ ApplicationWindow {
         QCOMPARE(mac.last(), QString("tell application \"Terminal\" to do script "
                                      "\"cd '/Users/x/it'\\\\''s' && env -u CLAUDE_CONFIG_DIR '/opt/claude' /login\""));
         QVERIFY(backend.metaObject()->indexOfMethod("signInInTerminal()") >= 0);
+    }
+
+    // Stop while Jarvis is in the middle of a long run of steps: the window keeps
+    // answering, and so does opening that chat again. (With every step of a
+    // folded run as an empty row, a run of 150 hung the list for a minute.)
+    void macAStoppedChatStaysResponsive()
+    {
+        QTemporaryDir dir;
+        const int steps = 180;
+        const BackendPaths paths = fakePaths(dir, QString(
+            "#!/bin/sh\ncat > /dev/null\ni=0\nwhile [ $i -lt %1 ]; do\n"
+            "printf '{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\","
+            "\"id\":\"toolu_%s\",\"name\":\"Read\",\"input\":{\"file_path\":\"/srv/demo/a%s.txt\"}}]}}\\n' $i $i\n"
+            "printf '{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"tool_use_id\":\"toolu_%s\","
+            "\"type\":\"tool_result\",\"content\":\"ok\"}]}}\\n' $i\n"
+            "i=$((i+1))\ndone\nexec sleep 30\n").arg(steps));
+        // a long chat already: many turns of text and steps, taller than the window
+        QJsonArray earlier;
+        for (int turn = 0; turn < 40; ++turn) {
+            earlier.append(QJsonObject{{"kind", "user"}, {"text", QString("Question %1 about the events table").arg(turn)}});
+            earlier.append(QJsonObject{{"kind", "text"}, {"text", "Looking at it now.\n\n- one thing\n- another `thing`"}});
+            for (int step = 0; step < 3; ++step)
+                earlier.append(QJsonObject{{"kind", "tool"}, {"name", "mcp__supabase__execute_sql"},
+                                           {"label", "Using Supabase (execute sql)"}, {"object", "Supabase (execute sql)"},
+                                           {"detail", "select 1"}, {"result", QString(600, 'x')}});
+            earlier.append(QJsonObject{{"kind", "text"},
+                                       {"text", "Here is what I found:\n\n```sql\nselect pid from pg_stat_activity;\n```\n\nThat shows it."}});
+        }
+        ConversationStore store(paths.dataDirectory + "/conversations");
+        QVERIFY(store.save({"20260101-000000-eeeeeeee", "Events", "", dir.path(), 1, 2, earlier}));
+        Backend backend(paths);
+        backend.openConversation("20260101-000000-eeeeeeee");
+        const int before = backend.entries()->count();
+        Kit kit(kitPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("kit", &kit);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        engine.loadData(fixture("mac-chat.qml"), QUrl("qrc:/ChatTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QObject *messages = window->findChild<QObject *>("messages");
+        QVERIFY(messages);
+        auto rowsMade = [&] {
+            QVariant out;
+            QMetaObject::invokeMethod(window, "rowCount", Q_RETURN_ARG(QVariant, out));
+            return out.toInt();
+        };
+        // each earlier turn is four rows: the question, a line, "3 steps", the answer
+        QTRY_COMPARE(messages->property("count").toInt(), 40 * 4);
+
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QVERIFY(backend.send("what's here?"));
+        // while the turn is under way its steps show one per line
+        QTRY_VERIFY_WITH_TIMEOUT(backend.entries()->count() >= before + 1 + steps, 20000);
+        QTRY_COMPARE(messages->property("count").toInt(), 40 * 4 + 1 + steps);
+        QTest::qWait(200);
+        QElapsedTimer clock;
+        clock.start();
+        backend.stop();
+        QVERIFY(finished.wait(5000));
+        QVERIFY(!backend.busy());
+        // the run folds into one row, and the list only made the rows it shows
+        QCOMPARE(messages->property("count").toInt(), 40 * 4 + 3);
+        QTest::qWait(1000);
+        QVERIFY2(clock.elapsed() < 5000, qPrintable(QString::number(clock.elapsed())));
+        QVERIFY2(rowsMade() < 120, qPrintable(QString::number(rowsMade())));
+
+        // and the same chat, opened again
+        const QString id = backend.currentId();
+        backend.newChat();
+        QTest::qWait(200);
+        clock.restart();
+        backend.openConversation(id);
+        QCOMPARE(messages->property("count").toInt(), 40 * 4 + 3);
+        QTest::qWait(1000);
+        QVERIFY2(clock.elapsed() < 4000, qPrintable(QString::number(clock.elapsed())));
+        QVERIFY2(rowsMade() < 120, qPrintable(QString::number(rowsMade())));
+        QCOMPARE(backend.entries()->at(backend.entries()->count() - 1).value("kind").toString(), QString("notice"));
+        // opening the long run shows its steps; the list still makes only what fits
+        backend.foldedEntries()->setRunOpen(before + 1, true);
+        QCOMPARE(messages->property("count").toInt(), 40 * 4 + 2 + steps);
+        QTest::qWait(300);
+        QVERIFY2(rowsMade() < 250, qPrintable(QString::number(rowsMade())));
+    }
+
+    // ---- More than one chat at a time ----
+
+    // A chat that is answering keeps going while another is opened and written
+    // to; when it finishes in the background it says so and is marked in the list.
+    void chatsAnswerSideBySide()
+    {
+        QTemporaryDir dir;
+        const QString gate = dir.filePath("go");
+        // "slow" messages wait for a file; anything else answers at once
+        const BackendPaths paths = fakePaths(dir, QString(
+            "#!/bin/sh\nprompt=$(cat)\ncase \"$prompt\" in *slow*) while [ ! -e '%1' ]; do sleep 0.05; done;; esac\n"
+            "cat '%2'\n").arg(gate, QString(FIXTURES "/say-hi.ndjson")));
+        Backend backend(paths);
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QSignalSpy elsewhere(&backend, &Backend::finishedElsewhere);
+        auto row = [&](const QString &id) {
+            for (const auto &c : backend.conversations())
+                if (c.toMap().value("id").toString() == id)
+                    return c.toMap();
+            return QVariantMap();
+        };
+
+        QVERIFY(backend.send("a slow one"));
+        const QString first = backend.currentId();
+        QVERIFY(backend.busy());
+        EntryModel *firstEntries = backend.entries();
+
+        // a new chat while the first answers
+        backend.newChat();
+        QVERIFY(!backend.busy());
+        QCOMPARE(backend.currentId(), QString());
+        QCOMPARE(backend.entries()->count(), 0);
+        QVERIFY(backend.entries() != firstEntries);
+        QCOMPARE(backend.runningCount(), 1);
+        QVERIFY(backend.isRunning(first));
+        QVERIFY(backend.send("a quick one"));
+        const QString second = backend.currentId();
+        QVERIFY(second != first);
+        QCOMPARE(backend.runningCount(), 2);
+        QVERIFY(finished.wait(5000));
+        QVERIFY(!backend.busy());
+        QCOMPARE(backend.entries()->lastReply(), QString("Hi! What can I help you with today?"));
+        QCOMPARE(backend.runningCount(), 1);
+        QCOMPARE(elsewhere.count(), 0);
+        QCOMPARE(row(first).value("running").toBool(), true);
+        QCOMPARE(row(second).value("running").toBool(), false);
+
+        // back to the first: still answering, its question there; and away again
+        backend.openConversation(first);
+        QVERIFY(backend.busy());
+        QCOMPARE(backend.entries(), firstEntries);
+        QCOMPARE(backend.entries()->count(), 1);
+        QVERIFY(!backend.send("not while it answers"));
+        backend.openConversation(second);
+        QVERIFY(!backend.busy());
+        QCOMPARE(backend.entries()->count(), 2);
+
+        // it finishes in the background
+        write(gate, "go");
+        QVERIFY(elsewhere.wait(5000));
+        QCOMPARE(elsewhere.first().at(0).toString(), first);
+        QCOMPARE(elsewhere.first().at(1).toString(), QString("a slow one"));
+        QCOMPARE(elsewhere.first().at(2).toBool(), true);
+        QCOMPARE(backend.runningCount(), 0);
+        QCOMPARE(backend.currentId(), second);
+        QCOMPARE(row(first).value("unread").toBool(), true);
+        QCOMPARE(row(first).value("running").toBool(), false);
+        QCOMPARE(row(second).value("unread").toBool(), false);
+        // opening it shows the answer and clears the mark
+        backend.openConversation(first);
+        QCOMPARE(backend.entries()->count(), 2);
+        QCOMPARE(backend.entries()->lastReply(), QString("Hi! What can I help you with today?"));
+        QCOMPARE(backend.current().sessionId, kHiSession);
+        QCOMPARE(row(first).value("unread").toBool(), false);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    void aChatInTheBackgroundCanBeStoppedOrDeleted()
+    {
+        QTemporaryDir dir;
+        const BackendPaths paths = fakePaths(dir, "#!/bin/sh\ncat > /dev/null\nexec sleep 30\n");
+        ConversationStore store(paths.dataDirectory + "/conversations");
+        Backend backend(paths);
+        QSignalSpy elsewhere(&backend, &Backend::finishedElsewhere);
+        QVERIFY(backend.send("first"));
+        const QString first = backend.currentId();
+        backend.newChat();
+        QVERIFY(backend.send("second"));
+        const QString second = backend.currentId();
+        backend.newChat();
+        QCOMPARE(backend.runningCount(), 2);
+
+        backend.stopConversation(first);
+        QVERIFY(elsewhere.wait(5000));
+        QCOMPARE(elsewhere.first().at(0).toString(), first);
+        QCOMPARE(elsewhere.first().at(2).toBool(), false);
+        QCOMPARE(backend.runningCount(), 1);
+        const QJsonArray saved = store.load(first).entries;
+        QCOMPARE(saved.last().toObject().value("text").toString(), QString("Stopped."));
+
+        // deleting one that is answering stops it, and nothing writes it back
+        backend.deleteConversation(second);
+        QCOMPARE(backend.runningCount(), 0);
+        QVERIFY(store.load(second).id.isEmpty());
+        QTest::qWait(300);
+        QVERIFY(store.load(second).id.isEmpty());
+        QCOMPARE(elsewhere.count(), 1);
+
+        // the one on screen, deleted while it answers: a new chat takes its place
+        QVERIFY(backend.send("third"));
+        const QString third = backend.currentId();
+        QVERIFY(backend.busy());
+        backend.deleteConversation(third);
+        QVERIFY(!backend.busy());
+        QCOMPARE(backend.currentId(), QString());
+        QVERIFY(store.load(third).id.isEmpty());
+        QCOMPARE(backend.conversations().size(), 1);
+    }
+
+    // The sidebar's list doesn't read every chat file again each time it is asked.
+    void theChatListReadsEachFileOnce()
+    {
+        QTemporaryDir dir;
+        ConversationStore store(dir.filePath("conversations"));
+        const QJsonArray entries{QJsonObject{{"kind", "user"}, {"text", "hello"}}};
+        QVERIFY(store.save({"20260101-000000-aaaaaaaa", "Older", "", dir.path(), 1, 10, entries}));
+        QVERIFY(store.save({"20260101-000000-bbbbbbbb", "Newer", "", dir.path(), 1, 20, entries}));
+        QList<Conversation> list = store.summaries();
+        QCOMPARE(list.size(), 2);
+        QCOMPARE(list.first().title, QString("Newer"));
+        QVERIFY(list.first().entries.isEmpty());   // titles only
+        // a file that changed is read again; one that went is dropped
+        Conversation older = store.load("20260101-000000-aaaaaaaa");
+        older.title = "Renamed and longer than it was";
+        older.updated = 30;
+        QVERIFY(store.save(older));
+        QVERIFY(store.remove("20260101-000000-bbbbbbbb"));
+        list = store.summaries();
+        QCOMPARE(list.size(), 1);
+        QCOMPARE(list.first().title, QString("Renamed and longer than it was"));
+        QCOMPARE(store.load("20260101-000000-aaaaaaaa").entries.size(), 1);
+    }
+
+    // ---- The steps of a turn, folded (the Mac chat's list) ----
+
+    void foldedEntriesLeaveClosedRunsOut()
+    {
+        EntryModel entries;
+        FoldedEntries folded(&entries);
+        auto tool = [](const QString &label) { return QJsonObject{{"kind", "tool"}, {"label", label}}; };
+        // user, 3 steps, text, 1 step, text
+        entries.reset({QJsonObject{{"kind", "user"}, {"text", "q"}}, tool("a"), tool("b"), tool("c"),
+                       QJsonObject{{"kind", "text"}, {"text", "one"}}, tool("d"),
+                       QJsonObject{{"kind", "text"}, {"text", "two"}}});
+        const QHash<int, QByteArray> names = folded.roleNames();
+        auto value = [&](int row, const char *role) { return folded.data(folded.index(row, 0), names.key(role)); };
+        // the run of three is one row; a single step is never folded
+        QCOMPARE(folded.count(), 5);
+        QCOMPARE(value(1, "sourceRow").toInt(), 1);
+        QCOMPARE(value(1, "runLength").toInt(), 3);
+        QCOMPARE(value(1, "runHeader").toBool(), true);
+        QCOMPARE(value(1, "runFolds").toBool(), true);
+        QCOMPARE(value(1, "runOpen").toBool(), false);
+        QCOMPARE(value(1, "label").toString(), QString("a"));
+        QCOMPARE(value(2, "kind").toString(), QString("text"));
+        QCOMPARE(value(2, "sourceRow").toInt(), 4);
+        QCOMPARE(value(2, "prevKind").toString(), QString("tool"));
+        QCOMPARE(value(3, "runFolds").toBool(), false);
+        QCOMPARE(value(4, "nextKind").toString(), QString());
+        QCOMPARE(value(0, "prevKind").toString(), QString());
+        QCOMPARE(folded.rowOf(2), -1);
+        QCOMPARE(folded.rowOf(4), 2);
+
+        // opened (by any of its steps), its rows come in; closed, they go
+        QSignalSpy inserted(&folded, &QAbstractItemModel::rowsInserted);
+        QSignalSpy removed(&folded, &QAbstractItemModel::rowsRemoved);
+        folded.setRunOpen(2, true);
+        QCOMPARE(folded.count(), 7);
+        QCOMPARE(inserted.count(), 1);
+        QCOMPARE(inserted.first().at(1).toInt(), 2);
+        QCOMPARE(inserted.first().at(2).toInt(), 3);
+        QCOMPARE(value(1, "runOpen").toBool(), true);
+        QCOMPARE(value(3, "label").toString(), QString("c"));
+        QCOMPARE(value(3, "runHeader").toBool(), false);
+        QVERIFY(folded.runOpen(3));
+        folded.setRunOpen(1, false);
+        QCOMPARE(folded.count(), 5);
+        QCOMPARE(removed.count(), 1);
+
+        // while the turn is under way its steps stay one per line; when it ends they fold
+        folded.setLive(true);
+        entries.append(QJsonObject{{"kind", "user"}, {"text", "again"}});
+        for (int i = 0; i < 200; ++i)
+            entries.append(tool(QString("step %1").arg(i)));
+        QCOMPARE(folded.count(), 5 + 1 + 200);
+        folded.setLive(false);
+        QCOMPARE(folded.count(), 5 + 1 + 1);
+        QCOMPARE(value(6, "runLength").toInt(), 200);
+        entries.append(QJsonObject{{"kind", "notice"}, {"text", "Stopped."}});
+        QCOMPARE(folded.count(), 8);
+        QCOMPARE(value(7, "prevKind").toString(), QString("tool"));
+
+        // what Copy and Ask Again read
+        QCOMPARE(entries.turnText(6), QString("one\n\ntwo"));
+        QCOMPARE(entries.questionBefore(6), QString("q"));
+        QCOMPARE(entries.questionBefore(300), QString("again"));
+
+        // another chat loaded: nothing stays open
+        folded.setRunOpen(8, true);
+        QCOMPARE(folded.count(), 8 + 199);
+        entries.reset({QJsonObject{{"kind", "user"}, {"text", "q"}}, tool("a"), tool("b")});
+        QCOMPARE(folded.count(), 2);
+        QVERIFY(!folded.runOpen(1));
+    }
+
+    // ---- Files sent in a chat open again ----
+
+    void sentFilesOpenAgain()
+    {
+        class Opening : public Backend {
+        public:
+            using Backend::Backend;
+            QStringList opened;
+        private:
+            void openLocalFile(const QString &path) override { opened << path; }
+        };
+        QTemporaryDir dir;
+        const BackendPaths paths = fakePaths(dir, "#!/bin/sh\nexit 0\n");
+        Opening backend(paths);
+        QVERIFY(backend.isImage("/x/Shot.PNG"));
+        QVERIFY(backend.isImage("photo.jpeg"));
+        QVERIFY(!backend.isImage("/x/notes.pdf"));
+        QVERIFY(Backend::isTemporaryPath("/var/folders/ab/c/T/TemporaryItems/NSIRD_screencaptureui_x/Screenshot.png"));
+        QVERIFY(Backend::isTemporaryPath("/private/var/folders/ab/c/T/x.png"));
+        QVERIFY(Backend::isTemporaryPath("/tmp/x.png"));
+        QVERIFY(!Backend::isTemporaryPath("/Users/x/Documents/plan.pdf"));
+        QVERIFY(!Backend::isTemporaryPath("/home/x/Work/a.txt"));
+
+        // a screenshot dragged from its thumbnail lives in a temporary folder that macOS
+        // empties: it is copied, so the chat can still open it
+        const QString shot = dir.filePath("Screenshot 1.png");
+        QImage image(64, 32, QImage::Format_RGB32);
+        image.fill(Qt::darkGreen);
+        QVERIFY(image.save(shot, "PNG"));
+        backend.attachUrls({QUrl::fromLocalFile(shot)});
+        QCOMPARE(backend.attachments().size(), 1);
+        const QString kept = backend.attachments().first();
+        QVERIFY2(kept.startsWith(paths.dataDirectory + "/attachments/Screenshot 1-"), qPrintable(kept));
+        QVERIFY(kept.endsWith(".png"));
+        QVERIFY(QFile::remove(shot));
+        QVERIFY(backend.fileExists(kept));
+        QCOMPARE(backend.fileUrl(kept), QUrl::fromLocalFile(kept).toString());
+
+        // the chip of a sent picture shows it and opens it; a plain file opens too
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        const QString notes = paths.dataDirectory + "/attachments/notes.txt";
+        write(notes, "hello");
+        for (const bool mac : {true, false}) {
+            QQmlEngine engine;
+            engine.rootContext()->setContextProperty("theme", &theme);
+            engine.rootContext()->setContextProperty("translator", &translator);
+            engine.rootContext()->setContextProperty("backend", &backend);
+            engine.rootContext()->setContextProperty("isMac", mac);
+            QQmlComponent component(&engine);
+            component.setData(QString("import QtQuick\nimport \"qrc:/\"\nItem {\n"
+                                      "    AttachmentChip { objectName: \"picture\"; path: \"%1\"; sent: true }\n"
+                                      "    AttachmentChip { objectName: \"file\"; path: \"%2\"; sent: true }\n"
+                                      "    AttachmentChip { objectName: \"gone\"; path: \"%3\"; sent: true }\n"
+                                      "    AttachmentChip { objectName: \"draft\"; path: \"%1\"; removable: true }\n}\n")
+                                  .arg(kept, notes, dir.filePath("gone.png")).toUtf8(), QUrl("qrc:/ChipTest.qml"));
+            QScopedPointer<QObject> root(component.create());
+            QVERIFY2(root, qPrintable(component.errorString()));
+            QObject *picture = root->findChild<QObject *>("picture");
+            QObject *file = root->findChild<QObject *>("file");
+            QObject *gone = root->findChild<QObject *>("gone");
+            QObject *draft = root->findChild<QObject *>("draft");
+            QVERIFY(picture && file && gone && draft);
+            QVERIFY(picture->property("picture").toBool());
+            QTRY_COMPARE(picture->property("implicitWidth").toReal(), 64.0);   // the picture, not its name
+            QCOMPARE(picture->property("implicitHeight").toReal(), 32.0);
+            QVERIFY(!file->property("picture").toBool());
+            QCOMPARE(file->property("implicitHeight").toReal(), 28.0);
+            QVERIFY(!gone->property("there").toBool());
+            QVERIFY(!gone->property("picture").toBool());
+            QVERIFY(!draft->property("picture").toBool());   // in the message box it is still a name
+            backend.opened.clear();
+            QVERIFY(QMetaObject::invokeMethod(picture, "open"));
+            QVERIFY(QMetaObject::invokeMethod(file, "open"));
+            QVERIFY(QMetaObject::invokeMethod(draft, "open"));
+            QCOMPARE(backend.opened, QStringList({kept, notes}));
+        }
+
+        // one that has since been deleted says so instead of doing nothing
+        QSignalSpy problems(&backend, &Backend::problem);
+        backend.opened.clear();
+        QVERIFY(QFile::remove(kept));
+        backend.openFile(kept);
+        QVERIFY(backend.opened.isEmpty());
+        QCOMPARE(problems.count(), 1);
+        QVERIFY(problems.first().first().toString().contains("moved or deleted"));
+    }
+
+    // ---- The kit's agents open as chats, not terminals ----
+
+    void agentsOpenAsChats()
+    {
+        QTemporaryDir dir;
+        const QString argsLog = dir.filePath("args.log");
+        const QString stdinLog = dir.filePath("stdin.txt");
+        const BackendPaths paths = fakePaths(dir, QString("#!/bin/sh\necho \"$PWD $*\" >> '%1'\ncat > '%2'\ncat '%3'\n")
+            .arg(argsLog, stdinLog, QString(FIXTURES "/say-hi.ndjson")));
+        const QString repo = dir.filePath("billing-api");
+        QVERIFY(QDir().mkpath(repo));
+        Backend backend(paths);
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QSignalSpy problems(&backend, &Backend::problem);
+
+        // what isn't an agent is refused
+        QVERIFY(!backend.startAgentChat({{"mode", "talk"}, {"key", "agents:eod:talk"}, {"title", "End-of-day wrap agent"}}));
+        QVERIFY(!backend.startAgentChat({{"mode", "resume"}, {"key", "agents:eod:run"}, {"title", "x"},
+                                         {"sessionId", "abc; rm -rf ~"}}));
+        QVERIFY(!backend.startAgentChat({{"mode", "shell"}, {"key", "k"}, {"title", "x"}, {"prompt", "hi"}}));
+        QCOMPARE(problems.count(), 3);
+        QCOMPARE(backend.currentId(), QString());
+
+        // Talk: a new session that is first told about the agent. The chat shows a line
+        // saying so and the reply, never the long briefing.
+        const QString briefing = "I want to talk about my scheduled Jarvis agent \"End-of-day wrap\" and maybe improve it.";
+        const QVariantMap talk{{"mode", "talk"}, {"key", "agents:eod:talk"}, {"id", "eod"}, {"name", "End-of-day wrap"},
+                               {"title", "End-of-day wrap agent"}, {"cwd", dir.path()}, {"prompt", briefing}};
+        QVERIFY(backend.startAgentChat(talk));
+        QVERIFY(backend.busy());
+        QCOMPARE(backend.currentTitle(), QString("End-of-day wrap agent"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(QString::fromUtf8(readFile(stdinLog)), briefing);
+        QVERIFY(!readFile(argsLog).contains("--resume"));
+        QVERIFY(readFile(argsLog).contains("--permission-mode auto"));
+        QCOMPARE(backend.entries()->count(), 2);
+        QCOMPARE(backend.entries()->at(0).value("kind").toString(), QString("notice"));
+        QVERIFY(backend.entries()->at(0).value("text").toString().contains("End-of-day wrap"));
+        QCOMPARE(backend.entries()->at(1).value("kind").toString(), QString("text"));
+        const QString talkId = backend.currentId();
+        QCOMPARE(backend.conversations().first().toMap().value("agent").toBool(), true);
+        // the next message carries the same session on
+        QVERIFY(backend.send("make it shorter"));
+        QVERIFY(finished.wait(5000));
+        QVERIFY(readFile(argsLog).trimmed().endsWith("--resume " + kHiSession.toUtf8()));
+
+        // Talk again the same day: that chat comes back, nothing is run
+        backend.newChat();
+        const int runs = readFile(argsLog).count('\n');
+        QVERIFY(backend.startAgentChat(talk));
+        QCOMPARE(backend.currentId(), talkId);
+        QVERIFY(!backend.busy());
+        QCOMPARE(readFile(argsLog).count('\n'), runs);
+
+        // Resume: the session of the agent's last run, in the folder it ran in; nothing is
+        // sent until the person writes
+        const QString lastRun = "0ae0f000-1111-2222-3333-444455556666";
+        const QVariantMap resume{{"mode", "resume"}, {"key", "agents:eod:run"}, {"id", "eod"},
+                                 {"name", "End-of-day wrap"}, {"title", "End-of-day wrap: last run"},
+                                 {"cwd", repo}, {"sessionId", lastRun}};
+        QVERIFY(backend.startAgentChat(resume));
+        QVERIFY(!backend.busy());
+        QVERIFY(backend.currentId() != talkId);
+        QCOMPARE(backend.entries()->count(), 1);
+        QCOMPARE(backend.currentFolder(), repo);
+        const QString resumeId = backend.currentId();
+        QVERIFY(backend.send("what did you do?"));
+        QVERIFY(finished.wait(5000));
+        const QByteArray last = readFile(argsLog).trimmed().split('\n').last();
+        QVERIFY2(last.startsWith(QFileInfo(repo).canonicalFilePath().toUtf8() + " "), last.constData());
+        QVERIFY2(last.endsWith("--resume " + lastRun.toUtf8()), last.constData());
+        // Resume again: the same chat, even though Claude gave the session a new number
+        backend.newChat();
+        QVERIFY(backend.startAgentChat(resume));
+        QCOMPARE(backend.currentId(), resumeId);
+        // a later run of the agent is another chat
+        QVariantMap next = resume;
+        next.insert("sessionId", "1be1f111-1111-2222-3333-444455556666");
+        QVERIFY(backend.startAgentChat(next));
+        QVERIFY(backend.currentId() != resumeId);
+
+        // a product agent's own session; a folder that is gone falls back to home
+        QVERIFY(backend.startAgentChat({{"mode", "session"}, {"key", "agent:billing"}, {"id", "billing"},
+                                        {"name", "Billing"}, {"title", "Billing agent"}, {"cwd", dir.filePath("gone")},
+                                        {"sessionId", ""}}));
+        QCOMPARE(backend.currentFolder(), QDir::homePath());
+        QCOMPARE(backend.currentTitle(), QString("Billing agent"));
+
+        // an agent chat can start while another chat is answering
+        QVERIFY(backend.model().isEmpty());
+    }
+
+    void agentChatsAreAskedForOnTheCommandLineAndFromTheKit()
+    {
+        QString error;
+        QCOMPARE(ViewRequests::parseAgent({"jarvis-chat"}, &error), QString());
+        QVERIFY(error.isEmpty());
+        QCOMPARE(ViewRequests::parseAgent({"jarvis-chat", "--agent-chat", "talk:eod"}, &error), QString("talk:eod"));
+        QCOMPARE(ViewRequests::parseAgent({"jarvis-chat", "--agent-chat=resume:leads-acme"}), QString("resume:leads-acme"));
+        QCOMPARE(ViewRequests::parseAgent({"jarvis-chat", "--agent-chat", "session:billing"}), QString("session:billing"));
+        QCOMPARE(ViewRequests::parseAgent({"jarvis-chat", "--agent-chat", "run:eod"}, &error), QString());
+        QVERIFY(error.contains("talk:<agent>"));
+        QVERIFY(!ViewRequests::isAgentRequest("talk:../x"));
+        QVERIFY(!ViewRequests::isAgentRequest("talk:eod; rm -rf ~"));
+        QVERIFY(!ViewRequests::isAgentRequest("talk:"));
+
+        // a second launch hands the agent to the window that is open
+        QTemporaryDir dir;
+        const QString name = dir.filePath("chat.sock");
+        ViewRequests first;
+        QCOMPARE(first.start(name), ViewRequests::Listening);
+        QSignalSpy asked(&first, &ViewRequests::agentRequested);
+        QSignalSpy views(&first, &ViewRequests::viewRequested);
+        ViewRequests::Start second = ViewRequests::Alone;
+        std::thread launch([&] {
+            ViewRequests other;
+            other.setInitialAgent("talk:eod");
+            second = other.start(name);
+        });
+        QTRY_COMPARE_WITH_TIMEOUT(asked.count(), 1, 5000);
+        launch.join();
+        QCOMPARE(second, ViewRequests::HandedOver);
+        QCOMPARE(asked.first().at(0).toString(), QString("talk"));
+        QCOMPARE(asked.first().at(1).toString(), QString("eod"));
+        QCOMPARE(views.count(), 0);
+        QVERIFY(!ViewRequests::forwardAgent("talk:../x", name, 300));
+
+        // the kit says what the agent is; an older kit just opens its terminal
+        const KitPaths paths = kitPaths(dir);
+        const QString log = dir.filePath("kit.log");
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        script(paths.bin + "/jarvis-agents", QString(
+            "#!/bin/sh\necho \"agents $*\" >> '%1'\ncase \"$1 $2\" in\n"
+            "'talk eod') echo '{\"mode\":\"talk\",\"key\":\"agents:eod:talk\",\"id\":\"eod\",\"name\":\"End-of-day wrap\","
+            "\"title\":\"End-of-day wrap agent\",\"cwd\":\"/tmp\",\"prompt\":\"I want to talk\"}';;\n"
+            "'talk old') echo 'Opened a Claude session about Old.';;\n"
+            "*) echo \"There is no agent called $2.\" >&2; exit 1;;\nesac\n").arg(log));
+        script(paths.bin + "/jarvis-agent", QString(
+            "#!/bin/sh\necho \"agent $*\" >> '%1'\n[ \"$3\" = --json ] || exit 0\n"
+            "[ \"$2\" = busy ] && live=true || live=false\n"
+            "echo \"{\\\"mode\\\":\\\"session\\\",\\\"key\\\":\\\"agent:$2\\\",\\\"id\\\":\\\"$2\\\",\\\"name\\\":\\\"Billing\\\","
+            "\\\"title\\\":\\\"Billing agent\\\",\\\"cwd\\\":\\\"/tmp\\\",\\\"sessionId\\\":\\\"\\\",\\\"live\\\":$live}\"\n").arg(log));
+        Kit kit(paths);
+        QSignalSpy ready(&kit, &Kit::agentChatReady);
+        QSignalSpy done(&kit, &Kit::done);
+        QSignalSpy problems(&kit, &Kit::problem);
+        kit.agentChat("talk", "eod");
+        QTRY_COMPARE(ready.count(), 1);
+        QCOMPARE(ready.first().first().toMap().value("title").toString(), QString("End-of-day wrap agent"));
+        QCOMPARE(ready.first().first().toMap().value("prompt").toString(), QString("I want to talk"));
+        QVERIFY(readFile(log).contains("agents talk eod --json"));
+        kit.agentChat("talk", "old");
+        QTRY_COMPARE(done.count(), 1);
+        QCOMPARE(done.first().first().toString(), QString("Opened a Claude session about Old."));
+        kit.agentChat("resume", "nobody");
+        QTRY_COMPARE(problems.count(), 1);
+        QCOMPARE(problems.first().first().toString(), QString("There is no agent called nobody."));
+        kit.agentChat("session", "billing");
+        QTRY_COMPARE(ready.count(), 2);
+        QCOMPARE(ready.last().first().toMap().value("mode").toString(), QString("session"));
+        // one whose terminal is open right now: that comes forward instead
+        kit.agentChat("session", "busy");
+        QTRY_VERIFY(readFile(log).contains("agent open busy --terminal"));
+        QCOMPARE(ready.count(), 2);
+        // nothing that isn't an agent's name reaches the kit
+        kit.agentChat("talk", "../x");
+        kit.agentChat("shell", "eod");
+        QTest::qWait(100);
+        QVERIFY(!readFile(log).contains("../x"));
+        QCOMPARE(ready.count(), 2);
+    }
+
+    // ---- Auto and the model on this computer: the kit's jarvis-models picks ----
+
+    void theKitPicksTheModelForAnAutoChat()
+    {
+        // JSON written with ' for ", to keep it readable here.
+        const auto json = [](const char *text) { return QByteArray(text).replace('\'', '"'); };
+        // What the chat reads from `jarvis-models list --json`, and what it asks `route` for.
+        const QVariantList choices = Backend::kitModelChoices(
+            json("{'models': [{'name': 'fast', 'engine': 'claude', 'label': 'Fast'}, "
+            "{'name': 'local', 'engine': 'local', 'label': 'Local (qwen3-coder)', 'enabled': true, "
+            "'available': false}, "
+            "{'name': 'spare', 'engine': 'local', 'label': 'Spare', 'enabled': false}]}"));
+        QCOMPARE(choices.size(), 2);   // Claude's are in the list already; one that is switched off isn't offered
+        QCOMPARE(choices[0].toMap().value("id").toString(), QString("auto"));
+        QCOMPARE(choices[1].toMap().value("id").toString(), QString("kit:local"));
+        QCOMPARE(choices[1].toMap().value("available").toBool(), false);
+        QVERIFY(Backend::kitModelChoices("not json").isEmpty());
+        QCOMPARE(Backend::routeArguments("auto", ""),
+                 (QStringList{"route", "--feature", "chat", "--tools", "some", "--json"}));
+        QCOMPARE(Backend::routeArguments("auto", "claude").mid(5), (QStringList{"--json", "--engine", "claude"}));
+        QCOMPARE(Backend::routeArguments("kit:local", "claude").mid(6), (QStringList{"--asked", "local"}));
+        QVERIFY(Backend::isRoutedModel("auto") && Backend::isRoutedModel("kit:local") && !Backend::isRoutedModel(""));
+
+        QTemporaryDir dir;
+        const QString claudeLog = dir.filePath("claude.log");
+        const QString routeLog = dir.filePath("route.log");
+        BackendPaths paths = fakePaths(dir, QString("#!/bin/sh\necho \"url=$ANTHROPIC_BASE_URL $*\" >> '%1'\ncat > /dev/null\ncat '%2'\n")
+            .arg(claudeLog, QString(FIXTURES "/say-hi.ndjson")));
+        const auto pick = [&dir](const QString &name, const QByteArray &text) {
+            write(dir.filePath(name), text);
+            return dir.filePath(name);
+        };
+        const QString list = pick("list.json", json("{'routing': 'off', 'models': [ "
+            "{'name': 'fast', 'label': 'Fast (Claude Haiku)', 'engine': 'claude', 'model': 'claude-haiku-5-5', 'enabled': true, 'available': true}, "
+            "{'name': 'deep', 'label': 'Deep (Claude Opus)', 'engine': 'claude', 'model': 'claude-opus-5-5', 'enabled': true, 'available': true}, "
+            "{'name': 'local', 'label': 'Local (qwen3-coder, on this computer)', 'engine': 'local', 'model': 'qwen3-coder', 'enabled': true, 'available': true}]}"));
+        const QString fast = pick("fast.json", json("{'name': 'fast', 'label': 'Fast (Claude Haiku)', 'engine': 'claude', "
+            "'model': 'claude-haiku-5-5', 'env': {}, 'why': 'a short prompt', 'changed': true}"));
+        const QString deep = pick("deep.json", json("{'name': 'deep', 'label': 'Deep (Claude Opus)', 'engine': 'claude', "
+            "'model': 'claude-opus-5-5', 'env': {}, 'why': 'heavy work (refactor)', 'changed': true}"));
+        const QString local = pick("local.json", json("{'name': 'local', 'label': 'Local (qwen3-coder, on this computer)', "
+            "'engine': 'local', 'model': 'qwen3-coder', 'why': 'the model asked for', 'asked': 'local', 'changed': true, "
+            "'env': {'ANTHROPIC_BASE_URL': 'http://localhost:11434', 'ANTHROPIC_AUTH_TOKEN': 'local', 'ANTHROPIC_MODEL': 'qwen3-coder'}}"));
+        paths.models = dir.filePath("jarvis-models");
+        script(paths.models, QString(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = list ]; then cat '%1'; exit 0; fi\n"
+            "echo \"$*\" >> '%2'\n"
+            "prompt=$(cat)\n"
+            "case \"$*\" in *'--asked local'*) cat '%5'; exit 0;; esac\n"
+            "case \"$prompt\" in\n"
+            "  *boom*) echo 'the file is broken' >&2; exit 1;;\n"
+            "  *refactor*) cat '%4';;\n"
+            "  *) cat '%3';;\n"
+            "esac\n").arg(list, routeLog, fast, deep, local));
+
+        Backend backend(paths);
+        QSignalSpy models(&backend, &Backend::modelsChanged);
+        QVERIFY(models.wait(5000));
+        QStringList ids;
+        for (const auto &choice : backend.models())
+            ids << choice.toMap().value("id").toString();
+        QVERIFY(ids.contains("auto") && ids.contains("kit:local"));
+        QVERIFY(!ids.contains("kit:fast"));
+
+        const auto notices = [&backend] {
+            QStringList found;
+            for (int i = 0; i < backend.entries()->count(); ++i)
+                if (backend.entries()->at(i).value("kind").toString() == "notice")
+                    found << backend.entries()->at(i).value("text").toString();
+            return found;
+        };
+        const auto claudeRuns = [&claudeLog] { return QString::fromUtf8(readFile(claudeLog)).trimmed().split('\n'); };
+        const auto routeRuns = [&routeLog] { return QString::fromUtf8(readFile(routeLog)).trimmed().split('\n'); };
+        // Claude's own server: whatever this machine has set, which is usually nothing.
+        const QString ownServer = "url=" + qEnvironmentVariable("ANTHROPIC_BASE_URL") + " ";
+        QVERIFY(ownServer != "url=http://localhost:11434 ");
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        const auto say = [&](const QString &text) {
+            if (!backend.send(text))
+                return false;
+            return finished.wait(5000) && finished.last().first().toBool();
+        };
+
+        // A short question goes to the quick model; the chat says which, and why.
+        backend.setModel("auto");
+        QCOMPARE(backend.model(), QString("auto"));
+        QVERIFY(say("hi"));
+        QVERIFY2(claudeRuns().last().startsWith(ownServer), qPrintable(claudeRuns().last()));
+        QVERIFY(claudeRuns().last().contains("--model claude-haiku-5-5"));
+        QVERIFY(!claudeRuns().last().contains("--resume"));
+        QCOMPARE(routeRuns().last(), QString("route --feature chat --tools some --json"));
+        QCOMPARE(notices(), QStringList{"Auto: Fast (Claude Haiku) (a short prompt)"});
+
+        // Heavy work moves to the strong one, inside the same engine so the thread is kept.
+        QVERIFY(say("refactor the billing module"));
+        QVERIFY(claudeRuns().last().contains("--model claude-opus-5-5"));
+        QVERIFY(claudeRuns().last().contains("--resume " + kHiSession));
+        QCOMPARE(routeRuns().last(), QString("route --feature chat --tools some --json --engine claude"));
+        QCOMPARE(notices().size(), 2);
+        QCOMPARE(notices().last(), QString("Auto: Deep (Claude Opus) (heavy work (refactor))"));
+
+        // The same pick twice in a row is said once.
+        QVERIFY(say("refactor the other one too"));
+        QCOMPARE(notices().size(), 2);
+
+        // The model on this computer: Claude Code pointed at it, with a thread of its own.
+        backend.setModel("kit:local");
+        QVERIFY(say("hello local"));
+        QVERIFY2(claudeRuns().last().startsWith("url=http://localhost:11434 "), qPrintable(claudeRuns().last()));
+        QVERIFY(claudeRuns().last().contains("--model qwen3-coder"));
+        QVERIFY(!claudeRuns().last().contains("--resume"));
+        QVERIFY(routeRuns().last().endsWith("--asked local"));
+        QCOMPARE(backend.current().localSessionId, kHiSession);
+        QCOMPARE(backend.current().sessionId, kHiSession);   // Claude's own thread is still there
+        QCOMPARE(notices().size(), 3);                       // no "answered by another model": it is the one asked for
+        QVERIFY2(notices().last().startsWith("The local model starts fresh here"), qPrintable(notices().last()));
+        QVERIFY(say("and again"));
+        QVERIFY(claudeRuns().last().contains("--resume " + kHiSession));
+        QCOMPARE(notices().size(), 3);
+
+        // Back on Auto the message stays out of the local server's way and Claude is told what it missed.
+        backend.setModel("auto");
+        QVERIFY(say("hi again"));
+        QVERIFY(claudeRuns().last().startsWith(ownServer));
+        QVERIFY(claudeRuns().last().contains("--model claude-haiku-5-5"));
+        QVERIFY(routeRuns().last().endsWith("--engine local"));   // the kit is told where the chat was; it decides
+        QVERIFY(notices().join('\n').contains("Claude hasn't seen what the other model wrote"));
+
+        // jarvis-models failing never loses the message: it goes to Claude's own default.
+        QVERIFY(say("boom"));
+        QVERIFY(!claudeRuns().last().contains("--model"));
+        QVERIFY(notices().last().startsWith("The kit couldn't pick a model"));
+
+        // The chat remembers it is on Auto.
+        Backend again(paths);
+        QSignalSpy againModels(&again, &Backend::modelsChanged);
+        QVERIFY(againModels.wait(5000));
+        again.openConversation(backend.currentId());
+        QCOMPARE(again.model(), QString("auto"));
+
+        // Without the kit's jarvis-models neither is offered, and such a chat answers on the default.
+        BackendPaths bare = paths;
+        bare.models.clear();
+        Backend without(bare);
+        QTest::qWait(100);
+        for (const auto &choice : without.models())
+            QVERIFY(!Backend::isRoutedModel(choice.toMap().value("id").toString()));
+        without.openConversation(backend.currentId());
+        QCOMPARE(without.model(), QString());
     }
 
     // ---- The kit pages on a Mac (src/pages): Today, Work, Night, Usage and Agents ----

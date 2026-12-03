@@ -14,8 +14,10 @@ import "ChatText.js" as ChatText
 //               "N steps" with a disclosure chevron, opened steps indent 18
 //   error, permission, notice
 // Under the last reply: Copy, Ask Again, Read Aloud and the time.
-// MessageList passes itself as `view`: neighbours (view.entry), the open
-// step runs (view.openSteps) and the revision that re-reads them.
+// The list's model (backend.foldedEntries) says what a row needs to know about
+// the others: its place in backend.entries (sourceRow), its run of steps
+// (runLength, runHeader, runFolds, runOpen) and the kinds on either side. A
+// folded run's steps aren't rows at all until it is opened.
 Item {
     id: row
     property var view: null
@@ -31,40 +33,29 @@ Item {
     property bool startsReply: false
     property string toolName              // a step's tool: its symbol
     property var stepObject               // the label's object, in any language
+    property int sourceRow: index         // the row in backend.entries
+    property int runLength: 1             // steps in this step's run
+    property bool runHeader: false        // the run's first step: carries "N steps"
+    property bool runFolds: false         // a finished run of two or more
+    property bool runOpen: false          // the person opened it
+    property string prevKind              // "" at the start of the chat
+    property string nextKind              // "" at its end
 
     readonly property real columnWidth: Math.min(Mac.size.chatColumn, width)
     readonly property real textX: (width - columnWidth) / 2 + Mac.space.xl
     readonly property real textWidth: columnWidth - 2 * Mac.space.xl
 
-    function at(r, field) { return view ? view.entry(r, field) : undefined }
-    readonly property var prevKind: { void (view ? view.revision : 0); return at(index - 1, "kind") }
-    readonly property var nextKind: { void (view ? view.revision : 0); return at(index + 1, "kind") }
-
     // ---- a run of tool steps ----
-    readonly property int runFirst: {
-        if (kind !== "tool") return index
-        let r = index
-        while (r > 0 && at(r - 1, "kind") === "tool") --r
-        return r
-    }
-    readonly property int runLast: {
-        if (kind !== "tool") return index
-        let r = index
-        while (at(r + 1, "kind") === "tool") ++r
-        return r
-    }
-    readonly property int runLength: runLast - runFirst + 1
-    // the steps of the turn still under way stay open, one per line
-    readonly property bool runLive: kind === "tool" && backend.busy && at(runLast + 1, "kind") === undefined
-    readonly property bool folds: kind === "tool" && !runLive && runLength >= 2
-    readonly property bool runOpen: !!(view && view.openSteps[runFirst])
-    readonly property bool showHeader: folds && index === runFirst
+    // (the steps of the turn still under way stay open, one per line: the
+    // model only folds a run once its turn is over)
+    readonly property bool folds: kind === "tool" && runFolds
+    readonly property bool showHeader: folds && runHeader
     readonly property bool showStep: kind === "tool" && (!folds || runOpen)
     property bool expanded: false
 
     // ---- the end of a turn: the last line before the person speaks again ----
-    readonly property bool turnEnd: kind === "text" && (nextKind === undefined || nextKind === "user")
-    readonly property bool lastTurn: turnEnd && nextKind === undefined
+    readonly property bool turnEnd: kind === "text" && (nextKind === "" || nextKind === "user")
+    readonly property bool lastTurn: turnEnd && nextKind === ""
 
     readonly property int topGap: index === 0 ? 0
                                 : kind === "user" || startsReply ? Mac.space.xl
@@ -139,7 +130,7 @@ Item {
                         spacing: 6
                         Repeater {
                             model: row.attachments
-                            AttachmentChip { required property string modelData; path: modelData }
+                            AttachmentChip { required property string modelData; path: modelData; sent: true }
                         }
                     }
                 }
@@ -230,31 +221,15 @@ Item {
         }
     }
     // the turn's reply text, for Copy
-    function turnText() {
-        const parts = []
-        for (let r = index; r >= 0; --r) {
-            const k = at(r, "kind")
-            if (k === "user") break
-            if (k === "text") parts.unshift(at(r, "text"))
-        }
-        return parts.join("\n\n")
-    }
+    function turnText() { return backend.entries.turnText(sourceRow) }
     // Retry: ask the last question again
     function retry() {
-        for (let r = index; r >= 0; --r)
-            if (at(r, "kind") === "user") {
-                const question = at(r, "text")
-                if (question && question.length > 0) backend.send(question)
-                return
-            }
+        const question = backend.entries.questionBefore(sourceRow)
+        if (question.length > 0) backend.send(question)
     }
     // when the chat was last written to (the last reply's time)
-    readonly property string time: {
-        if (!lastTurn) return ""
-        for (const c of backend.conversations)
-            if (c.id === backend.currentId && c.updated) return Qt.formatTime(new Date(c.updated), "HH:mm")
-        return ""
-    }
+    readonly property string time: lastTurn && backend.currentUpdated > 0
+                                   ? Qt.formatTime(new Date(backend.currentUpdated), "HH:mm") : ""
 
     // ---------------------------------------------------------------- tool
     Component {
@@ -285,11 +260,11 @@ Item {
                     }
                 }
                 HoverHandler { id: headerHover }
-                TapHandler { onTapped: row.view.setStepsOpen(row.runFirst, !row.runOpen) }
+                TapHandler { onTapped: backend.foldedEntries.setRunOpen(row.sourceRow, !row.runOpen) }
                 Accessible.role: Accessible.Button
                 Accessible.name: (row.runLength === 1 ? qsTr("1 step") : qsTr("%1 steps").arg(row.runLength))
                 Accessible.description: row.runOpen ? qsTr("Hide the Steps") : qsTr("Show the Steps")
-                Accessible.onPressAction: row.view.setStepsOpen(row.runFirst, !row.runOpen)
+                Accessible.onPressAction: backend.foldedEntries.setRunOpen(row.sourceRow, !row.runOpen)
             }
             // the step itself
             Item {

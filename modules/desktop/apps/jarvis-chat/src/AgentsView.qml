@@ -280,10 +280,12 @@ FocusScope {
         if (focusAsk) panel.focusAsk()
     }
     function openSuggestions() { if (macPlain) macInspector = "suggestions"; else suggestions.open() }
-    function talk(id) { if (id) kit.agentTalk(id) }
+    // Talk and Resume open as a chat here (Main.qml starts it once the kit has
+    // said what the agent is); the chat's Continue in Terminal still leads to a terminal.
+    function talk(id) { if (id) kit.agentChat("talk", id) }
     function resume(id) {
         const a = agents.find(function (x) { return x.id === id })
-        if (a && a.sessionId) kit.agentResume(id)
+        if (a && a.sessionId) kit.agentChat("resume", id)
     }
     function openReport(id) {
         const a = agents.find(function (x) { return x.id === id })
@@ -691,7 +693,7 @@ FocusScope {
                     ["← ↑ → ↓", qsTr("Pick an agent")],
                     [qsTr("Space / Enter"), qsTr("Open the agent: what it did last, in full")],
                     ["U", qsTr("Ask or tell the agent something")],
-                    ["T", qsTr("Talk to the agent in a terminal and change how it works")],
+                    ["T", qsTr("Talk to the agent in a chat and change how it works")],
                     ["L", qsTr("Resume the session that did its last run")],
                     ["O", qsTr("Open the full report")],
                     ["S", qsTr("Get suggestions (for the open agent, or all)")],

@@ -19,7 +19,11 @@ ApplicationWindow {
             if (kids[i].index !== undefined && kids[i].kind !== undefined) found.push(kids[i])
         return found.sort((a, b) => a.index - b.index)
     }
-    function rowHeight(i) { for (const r of rows()) if (r.index === i) return r.height; return -1 }
+    // A row by its place in backend.entries; -1 when the list has no row for it (a
+    // step of a folded run on a Mac isn't in the list at all).
+    function entryRow(r) { return r.model && r.model.sourceRow !== undefined ? r.model.sourceRow : r.index }
+    function rowHeight(i) { for (const r of rows()) if (entryRow(r) === i) return r.height; return -1 }
+    function rowCount() { return rows().length }
     readonly property var helpers: [
         ChatText.languageName("css", "Code"), ChatText.languageName("py", "Code"), ChatText.languageName("", "Code"),
         ChatText.splitStep("Reading src/Pricing.css").join("|"), ChatText.splitStep("Searching files…").join("|"),

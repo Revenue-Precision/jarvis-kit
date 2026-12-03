@@ -76,7 +76,9 @@ Rectangle {
                     required property var modelData
                     Layout.fillWidth: true
                     label: modelData.id === "" ? qsTr("Default (Claude Code's setting)") : modelData.label
-                    note: modelData.engine === "agy" ? qsTr("via Antigravity") : ""
+                    note: modelData.engine === "agy" ? qsTr("via Antigravity")
+                        : modelData.engine === "auto" ? qsTr("picks per message")
+                        : modelData.engine === "local" && modelData.available === false ? qsTr("not answering") : ""
                     chosen: backend.model === modelData.id
                     onPicked: backend.model = modelData.id
                 }

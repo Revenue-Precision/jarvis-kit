@@ -75,7 +75,8 @@ Rectangle {
             const g = root.filtering ? 0 : dayGroup(list[i].updated || 0)
             if (g !== last && g > 0) out.push({ kind: "group", label: root.groupNames[g] })
             last = g
-            out.push({ kind: "chat", id: list[i].id, title: list[i].title })
+            out.push({ kind: "chat", id: list[i].id, title: list[i].title,
+                       running: !!list[i].running, unread: !!list[i].unread })
         }
         return out
     }
@@ -124,9 +125,8 @@ Rectangle {
                 icon: "compose"
                 text: qsTr("New Chat")
                 shortcut: "⌘N"
-                dimmed: backend.busy
                 windowActive: root.windowActive
-                onClicked: if (!backend.busy) root.newChatRequested()
+                onClicked: root.newChatRequested()
             }
             Repeater {
                 model: root.views.filter(v => v.show)
@@ -207,9 +207,11 @@ Rectangle {
                             text: rowLoader.modelData.title || qsTr("Untitled chat")
                             toolTip: text
                             selected: root.current === "chat" && rowLoader.modelData.id === backend.currentId
-                            dimmed: backend.busy && !selected
+                            // still answering, or answered while another chat was open
+                            running: rowLoader.modelData.running
+                            unread: rowLoader.modelData.unread && !selected
                             windowActive: root.windowActive
-                            onClicked: if (!backend.busy) root.chatChosen(rowLoader.modelData.id)
+                            onClicked: root.chatChosen(rowLoader.modelData.id)
                             onContextMenu: (x, y) => {
                                 chatMenu.chatId = rowLoader.modelData.id
                                 chatMenu.chatTitle = rowLoader.modelData.title
@@ -294,10 +296,10 @@ Rectangle {
         model: [
             { text: qsTr("Open") },
             { separator: true },
-            { text: qsTr("Delete…"), destructive: true, enabled: !(backend.busy && chatMenu.chatId === backend.currentId) },
+            { text: qsTr("Delete…"), destructive: true },
         ]
         onTriggered: (index) => {
-            if (index === 0) { if (!backend.busy) root.chatChosen(chatId) }
+            if (index === 0) root.chatChosen(chatId)
             else if (index === 2) confirmDelete.ask(chatId, chatTitle)
         }
     }

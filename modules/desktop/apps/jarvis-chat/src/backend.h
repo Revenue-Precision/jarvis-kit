@@ -2,9 +2,12 @@
 
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QProcess>
+#include <QSet>
+#include <QSize>
 #include <QTimer>
 #include <QVariantList>
 
@@ -25,6 +28,7 @@ struct BackendPaths {
     QString agy;            // the Antigravity CLI, for Gemini; empty when it isn't installed
     QString defaultFolder;  // the working folder until one is picked
     QString kitConfig;      // ~/.config/jarvis/kit.env, there when the Jarvis kit is installed
+    QString models;         // the kit's jarvis-models (which model answers what); empty without it
 
     static BackendPaths defaults();
     // A program on PATH or in the places a desktop launch leaves off PATH
@@ -36,12 +40,46 @@ struct BackendPaths {
     static void adoptLoginShellPath();
 };
 
+// One chat while it is open or answering: its lines and the Claude (or Gemini)
+// run behind its last message. The window shows one of these; the others keep
+// running and are picked up again from the sidebar.
+class ChatSession : public QObject {
+public:
+    explicit ChatSession(QObject *parent = nullptr) : QObject(parent), folded(&entries) {}
+    bool busy() const { return running; }
+    bool agy() const { return runEngine == "agy"; }
+
+    Conversation conversation;
+    EntryModel entries;
+    FoldedEntries folded;
+
+    bool running = false;       // from send() until the reply (or the error) is in
+    QPointer<QProcess> process; // the model picker first (Auto), then Claude Code or agy
+    StreamParser parser;
+    QByteArray errorOutput;
+    QString runPrompt;
+    QString askedModel;         // the switcher's choice when the message was sent
+    QString runEngine;          // "claude", "agy" or "local": what the message went to
+    QString runModel;           // --model for this run ("" = the CLI's own default)
+    QString runEffort;
+    QVariantMap runEnv;         // extra environment (a local model's address)
+    QString resultText;
+    bool stopped = false;
+    bool retried = false;
+    bool retryFresh = false;
+    bool failed = false;
+    bool needsPermission = false;
+};
+
 // The app's one job: send a message to Jarvis (Claude Code) and show the
 // reply as it streams in. Runs `claude -p` once per message and resumes the
-// conversation's session after the first.
+// conversation's session after the first. Each chat has its own run, so one
+// can be left answering while another is read or written to.
 class Backend : public QObject {
     Q_OBJECT
-    Q_PROPERTY(EntryModel *entries READ entries CONSTANT)
+    Q_PROPERTY(EntryModel *entries READ entries NOTIFY currentChanged)
+    // The same lines with finished runs of steps folded (the Mac chat's list).
+    Q_PROPERTY(FoldedEntries *foldedEntries READ foldedEntries NOTIFY currentChanged)
     Q_PROPERTY(QVariantList conversations READ conversations NOTIFY conversationsChanged)
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY conversationsChanged)
     Q_PROPERTY(QString currentId READ currentId NOTIFY currentChanged)
@@ -68,10 +106,16 @@ class Backend : public QObject {
     // A terminal to carry a chat on in (approving a step, a long job, /commands).
     Q_PROPERTY(bool canOpenTerminal READ canOpenTerminal CONSTANT)
     Q_PROPERTY(QString displayDataDirectory READ displayDataDirectory CONSTANT)
+    // The chat on screen is answering. Other chats may be too: runningCount.
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(int runningCount READ runningCount NOTIFY conversationsChanged)
+    // When the chat on screen was last written to (ms since the epoch; 0 for a new one).
+    Q_PROPERTY(qint64 currentUpdated READ currentUpdated NOTIFY conversationsChanged)
     Q_PROPERTY(QStringList attachments READ attachments NOTIFY attachmentsChanged)
     // The model switcher: [{id, label, engine}], "" being the CLI's own default.
-    Q_PROPERTY(QVariantList models READ models CONSTANT)
+    // With the kit's jarvis-models: "auto" (the kit picks per message) and the
+    // models that run on this computer ("kit:<name>", engine "local").
+    Q_PROPERTY(QVariantList models READ models NOTIFY modelsChanged)
     Q_PROPERTY(QStringList efforts READ efforts CONSTANT)
     // This chat's choice (a new chat starts with the last one picked).
     Q_PROPERTY(QString model READ model WRITE setModel NOTIFY modelChanged)
@@ -83,12 +127,16 @@ public:
                      QObject *parent = nullptr);
     ~Backend() override;
 
-    EntryModel *entries() { return &m_entries; }
+    EntryModel *entries() { return &m_cur->entries; }
+    FoldedEntries *foldedEntries() { return &m_cur->folded; }
+    // [{id, title, updated, running, unread}], newest first. "unread": it finished
+    // answering while another chat was on screen.
     QVariantList conversations() const;
     QString searchQuery() const { return m_searchQuery; }
     void setSearchQuery(const QString &query);
-    QString currentId() const { return m_current.id; }
-    QString currentTitle() const { return m_current.title; }
+    QString currentId() const { return m_cur->conversation.id; }
+    QString currentTitle() const { return m_cur->conversation.title; }
+    qint64 currentUpdated() const { return m_cur->conversation.updated; }
     QString currentFolder() const;
     QString displayFolder() const;
     QString workingFolder() const { return m_workingFolder; }
@@ -108,10 +156,11 @@ public:
     bool kitInstalled() const { return !m_paths.kitConfig.isEmpty() && QFileInfo::exists(m_paths.kitConfig); }
     bool canOpenTerminal() const;
     QString displayDataDirectory() const { return tildePath(m_paths.dataDirectory); }
-    bool busy() const { return m_process != nullptr; }
+    bool busy() const { return m_cur->busy(); }
+    int runningCount() const { return m_running.size(); }
     QStringList attachments() const { return m_attachments; }
-    const Conversation &current() const { return m_current; }
-    QVariantList models() const { return modelChoices(!m_paths.agy.isEmpty()); }
+    const Conversation &current() const { return m_cur->conversation; }
+    QVariantList models() const { return modelChoices(!m_paths.agy.isEmpty()) + m_kitModels; }
     QStringList efforts() const { return {"", "low", "medium", "high", "xhigh", "max"}; }
     QString model() const { return m_model; }
     void setModel(const QString &model);
@@ -123,7 +172,18 @@ public:
     Q_INVOKABLE void openConversation(const QString &id);
     Q_INVOKABLE void deleteConversation(const QString &id);
     Q_INVOKABLE bool send(const QString &text);
+    // Stops the chat on screen; stopConversation stops any chat by its id.
     Q_INVOKABLE void stop();
+    Q_INVOKABLE void stopConversation(const QString &id);
+    Q_INVOKABLE bool isRunning(const QString &id) const { return m_running.contains(id); }
+    // A chat about one of the scheduled agents, in place of a terminal: `about` is
+    // what `jarvis-agents talk|resume <id> --json` printed ({mode, id, name, title,
+    // cwd, prompt, sessionId}). "talk" starts a chat that first reads how the agent
+    // works; "resume" carries on the Claude session of its last run. A chat already
+    // open on the same agent and mode from today is brought back instead.
+    Q_INVOKABLE bool startAgentChat(const QVariantMap &about);
+    // Reads the kit's model list again (jarvis-models list --json).
+    Q_INVOKABLE void reloadModels();
     Q_INVOKABLE void pickFolder();
     Q_INVOKABLE void setWorkingFolder(const QString &folder);
     Q_INVOKABLE void pickAttachments();
@@ -160,6 +220,16 @@ public:
     Q_INVOKABLE void copyText(const QString &text);
     Q_INVOKABLE QVariantList segments(const QString &markdown) const { return splitMarkdown(markdown); }
     Q_INVOKABLE QString fileName(const QString &path) const;
+    // A file sent with a message: whether it is a picture (shown small in the
+    // bubble), whether it is still there, and opening it (Preview, or whatever
+    // the system opens that kind of file with).
+    Q_INVOKABLE bool isImage(const QString &path) const;
+    // A picture's own size in pixels (0 by 0 when it can't be read as one).
+    Q_INVOKABLE QSize imageSize(const QString &path) const;
+    Q_INVOKABLE bool fileExists(const QString &path) const;
+    Q_INVOKABLE QString fileUrl(const QString &path) const;
+    Q_INVOKABLE void openFile(const QString &path);
+    Q_INVOKABLE void revealFile(const QString &path);
     // A reply's Markdown as rich text with room between paragraphs and links
     // and inline code in the theme's colors (Text.MarkdownText has neither).
     Q_INVOKABLE QString markdownHtml(const QString &markdown, const QString &linkColor,
@@ -175,6 +245,17 @@ public:
     // Claude's models, plus Gemini 4 Neon through the Antigravity CLI when it's there.
     static QVariantList modelChoices(bool withGemini);
     static bool isAgyModel(const QString &model) { return model.startsWith("gemini"); }
+    // "auto" and "kit:<name>" are answered by whatever jarvis-models route says.
+    static bool isRoutedModel(const QString &model) { return model == "auto" || model.startsWith("kit:"); }
+    // The switcher's extra entries from `jarvis-models list --json`.
+    static QVariantList kitModelChoices(const QByteArray &listJson);
+    // `jarvis-models route` for a chat message (the message goes in on stdin).
+    // `engine`: the one this chat is on, so a follow-up stays with what has seen the chat.
+    static QStringList routeArguments(const QString &asked, const QString &engine);
+    // Files in a temporary folder (a screenshot dragged from its thumbnail, a
+    // download not kept) are gone minutes later; those are copied into the app's
+    // own attachments folder when attached.
+    static bool isTemporaryPath(const QString &path);
     // `agy -p` for a Gemini chat. Gemini's effort is part of the model name
     // (gemini-4-neon-high); max maps to xhigh, its top level.
     static QStringList agyArguments(const QString &conversationId, const QString &effort, const QString &prompt);
@@ -216,29 +297,44 @@ signals:
     void busyChanged();
     void attachmentsChanged();
     void modelChanged();
+    void modelsChanged();
     void dictatingChanged();
     void setupChanged();
     // A reply finished (or failed); used by tests and to read aloud.
     void replyFinished(bool ok);
     void problem(const QString &message);
+    // A chat that isn't on screen finished answering (the toast says so).
+    void finishedElsewhere(const QString &id, const QString &title, bool ok);
 
 private:
-    void startRun(const QString &prompt);
-    void handleEvent(const ChatEvent &event);
-    void finishRun();
-    void save();
+    void startRun(ChatSession *chat, const QString &prompt);
+    void route(ChatSession *chat);
+    void launch(ChatSession *chat);
+    // The run is over: saved, and said to whoever is looking (or the sidebar).
+    void conclude(ChatSession *chat, bool ok);
+    void noteEngine(ChatSession *chat, const QString &engine);
+    static QString &sessionOf(ChatSession *chat);
+    QString keepAttachment(const QString &path);
+    void handleEvent(ChatSession *chat, const ChatEvent &event);
+    void finishRun(ChatSession *chat);
+    void stopRun(ChatSession *chat);
+    void save(ChatSession *chat);
+    // Puts a chat on screen; the one it replaces is let go unless it is answering.
+    void show(ChatSession *chat);
     void loadSettings();
     void saveSettings();
     void pollDictation();
     // Takes the chat's own model, or the last one picked for a new or older chat.
     void adoptModel();
     bool usesAgy() const { return isAgyModel(m_model) && !m_paths.agy.isEmpty(); }
+    virtual void openLocalFile(const QString &path);
 
     BackendPaths m_paths;
     ConversationStore m_store;
     FilePicker *m_picker = nullptr;
-    EntryModel m_entries;
-    Conversation m_current;
+    ChatSession *m_cur = nullptr;               // the chat on screen, never null
+    QHash<QString, ChatSession *> m_running;    // every chat that is answering, by id
+    QSet<QString> m_unread;                     // finished while another chat was on screen
     QString m_searchQuery;
     QString m_workingFolder;
     bool m_readAloud = false;
@@ -246,19 +342,8 @@ private:
     QString m_effort;
     QString m_lastModel;    // the last choice, for new chats
     QString m_lastEffort;
-    bool m_runAgy = false;  // the running message went to agy
     QStringList m_attachments;
-
-    QPointer<QProcess> m_process;
-    StreamParser m_parser;
-    QByteArray m_stderr;
-    QString m_runPrompt;
-    bool m_stopped = false;
-    bool m_retried = false;
-    bool m_retryFresh = false;
-    bool m_failed = false;
-    bool m_needsPermission = false;
-    QString m_resultText;
+    QVariantList m_kitModels;   // Auto and the local models, from jarvis-models
 
     void setAuthState(const QString &state, const QString &account = {});
     void runSignInCheck(bool quiet);

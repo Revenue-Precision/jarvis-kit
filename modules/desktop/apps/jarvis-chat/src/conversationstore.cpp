@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -20,8 +21,18 @@ QJsonObject Conversation::toJson() const {
     }
     if (!agySessionId.isEmpty())
         object.insert("agySessionId", agySessionId);
+    if (!localSessionId.isEmpty())
+        object.insert("localSessionId", localSessionId);
     if (!lastEngine.isEmpty())
         object.insert("lastEngine", lastEngine);
+    if (!lastPick.isEmpty())
+        object.insert("lastPick", lastPick);
+    if (!agentKey.isEmpty()) {
+        object.insert("agentKey", agentKey);
+        object.insert("agentName", agentName);
+        if (!agentSession.isEmpty())
+            object.insert("agentSession", agentSession);
+    }
     return object;
 }
 
@@ -38,7 +49,12 @@ Conversation Conversation::fromJson(const QJsonObject &object) {
     c.model = object.value("model").toString();
     c.effort = object.value("effort").toString();
     c.agySessionId = object.value("agySessionId").toString();
+    c.localSessionId = object.value("localSessionId").toString();
     c.lastEngine = object.value("lastEngine").toString();
+    c.lastPick = object.value("lastPick").toString();
+    c.agentKey = object.value("agentKey").toString();
+    c.agentName = object.value("agentName").toString();
+    c.agentSession = object.value("agentSession").toString();
     return c;
 }
 
@@ -65,6 +81,33 @@ QList<Conversation> ConversationStore::list() const {
         if (!c.id.isEmpty())
             conversations.append(c);
     }
+    std::sort(conversations.begin(), conversations.end(),
+              [](const Conversation &a, const Conversation &b) { return a.updated > b.updated; });
+    return conversations;
+}
+
+QList<Conversation> ConversationStore::summaries() const {
+    QList<Conversation> conversations;
+    QHash<QString, Summary> kept;
+    const QDir dir(m_directory);
+    for (const QFileInfo &info : dir.entryInfoList({"*.json"}, QDir::Files)) {
+        const qint64 modified = info.lastModified().toMSecsSinceEpoch();
+        Summary summary = m_summaries.value(info.fileName());
+        if (summary.conversation.id.isEmpty() || summary.modified != modified || summary.size != info.size()) {
+            QFile file(info.filePath());
+            if (!file.open(QIODevice::ReadOnly))
+                continue;
+            summary.conversation = Conversation::fromJson(QJsonDocument::fromJson(file.readAll()).object());
+            summary.conversation.entries = {};
+            summary.modified = modified;
+            summary.size = info.size();
+        }
+        if (summary.conversation.id.isEmpty())
+            continue;
+        kept.insert(info.fileName(), summary);
+        conversations.append(summary.conversation);
+    }
+    m_summaries = kept;
     std::sort(conversations.begin(), conversations.end(),
               [](const Conversation &a, const Conversation &b) { return a.updated > b.updated; });
     return conversations;

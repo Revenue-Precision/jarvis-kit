@@ -1042,6 +1042,34 @@ void Kit::agentsAction(const QStringList &args, int timeoutMs, std::function<voi
 void Kit::agentTalk(const QString &id) { if (isAgentId(id)) agentsAction({"talk", id}); }
 void Kit::agentResume(const QString &id) { if (isAgentId(id)) agentsAction({"resume", id}); }
 void Kit::agentOpen(const QString &id) { if (isAgentId(id)) agentsAction({"open", id}); }
+
+void Kit::agentChat(const QString &kind, const QString &id) {
+    if (!isAgentId(id) || !QStringList{"talk", "resume", "session"}.contains(kind))
+        return;
+    const bool session = kind == "session";
+    const QString tool = session ? QStringLiteral("jarvis-agent") : QStringLiteral("jarvis-agents");
+    if (!isProgram(tool)) {
+        emit problem(tr("%1 isn't installed (it comes with the Jarvis kit).").arg(tool));
+        return;
+    }
+    const QStringList args = session ? QStringList{"open", id, "--json"} : QStringList{kind, id, "--json"};
+    runFull(tool, args, 20000, [this, kind](const QByteArray &out, const QByteArray &err, bool ok) {
+        const QJsonObject about = QJsonDocument::fromJson(out.trimmed()).object();
+        if (ok && about.value("mode").toString() == kind && about.value("live").toBool()) {
+            // Its terminal is open right now: that comes forward, so one session isn't written from two windows.
+            launch("jarvis-agent", {"open", about.value("id").toString(), "--terminal"});
+        } else if (ok && about.value("mode").toString() == kind) {
+            emit agentChatReady(about.toVariantMap());
+        } else if (ok) {
+            // An older kit doesn't know --json: it has opened its terminal and said so.
+            const QString line = firstLine(out);
+            if (!line.isEmpty())
+                emit done(line);
+        } else {
+            emit problem(agentsReason(out, err, tr("That didn't work. Try again in a moment.")));
+        }
+    });
+}
 void Kit::agentRun(const QString &id) { if (isAgentId(id)) agentsAction({"run", id}, 60000); }
 void Kit::agentEnable(const QString &id) { if (isAgentId(id)) agentsAction({"enable", id}, 60000); }
 void Kit::agentDisable(const QString &id) { if (isAgentId(id)) agentsAction({"disable", id}, 60000); }

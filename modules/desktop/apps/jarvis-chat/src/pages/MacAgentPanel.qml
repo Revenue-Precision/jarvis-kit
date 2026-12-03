@@ -87,9 +87,9 @@ Item {
                 onClicked: kit.agentRun(insp.agent.id)
             }
             MacButton {
-                icon: "terminal"
+                icon: "compose"
                 text: qsTr("Talk to Agent")
-                toolTip: qsTr("A terminal with a new Claude session that knows this agent's schedule, script, brief and last report, to ask about it or change how it works")
+                toolTip: qsTr("A chat with a new Claude session that knows this agent's schedule, script, brief and last report, to ask about it or change how it works")
                 shortcut: "T"
                 onClicked: tab.talk(insp.agent.id)
             }

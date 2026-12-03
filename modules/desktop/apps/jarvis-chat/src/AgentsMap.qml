@@ -633,8 +633,8 @@ Item {
                     onClicked: tab.openPanel(tile.agent.id, true)
                 }
                 AgentIconButton {
-                    icon: "terminal"
-                    tip: qsTr("Talk to %1 in a terminal: a Claude session that knows it").arg(tile.agent.name)
+                    icon: "external"
+                    tip: qsTr("Talk to %1 in a chat: a Claude session that knows it").arg(tile.agent.name)
                     onClicked: tab.talk(tile.agent.id)
                 }
             }

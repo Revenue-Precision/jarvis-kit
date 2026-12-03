@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QLocalSocket>
 #include <QLockFile>
+#include <QRegularExpression>
 #include <QTimer>
 
 #ifdef Q_OS_UNIX
@@ -42,6 +43,36 @@ QString ViewRequests::parse(const QStringList &args, QString *error) {
         return {};
     }
     return view;
+}
+
+bool ViewRequests::isAgentRequest(const QString &request) {
+    static const QRegularExpression shape("^(talk|resume|session):[A-Za-z0-9][A-Za-z0-9_.@-]{0,79}$");
+    return shape.match(request).hasMatch();
+}
+
+QString ViewRequests::parseAgent(const QStringList &args, QString *error) {
+    QString request;
+    bool asked = false;
+    for (int i = 1; i < args.size(); ++i) {
+        const QString &arg = args.at(i);
+        if (arg == "--agent-chat") {
+            asked = true;
+            request = args.value(i + 1);
+            ++i;
+        } else if (arg.startsWith("--agent-chat=")) {
+            asked = true;
+            request = arg.mid(13);
+        }
+    }
+    request = request.trimmed();
+    if (!asked)
+        return {};
+    if (!isAgentRequest(request)) {
+        if (error)
+            *error = QStringLiteral("--agent-chat needs talk:<agent>, resume:<agent> or session:<agent>.");
+        return {};
+    }
+    return request;
 }
 
 #ifdef Q_OS_UNIX
@@ -89,13 +120,21 @@ QString ViewRequests::defaultName() {
 }
 
 bool ViewRequests::forward(const QString &view, const QString &name, int timeoutMs) {
-    if (!views().contains(view) || name.isEmpty())
+    return views().contains(view) && send(QByteArray("view ") + view.toUtf8() + "\n", name, timeoutMs);
+}
+
+bool ViewRequests::forwardAgent(const QString &request, const QString &name, int timeoutMs) {
+    return isAgentRequest(request) && send(QByteArray("agent ") + request.toUtf8() + "\n", name, timeoutMs);
+}
+
+bool ViewRequests::send(const QByteArray &line, const QString &name, int timeoutMs) {
+    if (name.isEmpty())
         return false;
     QLocalSocket socket;
     socket.connectToServer(name);
     if (!socket.waitForConnected(timeoutMs))
         return false;
-    socket.write(QByteArray("view ") + view.toUtf8() + "\n");
+    socket.write(line);
     if (!socket.waitForBytesWritten(timeoutMs))
         return false;
     // Wait for the window to say it has it, so a stale socket doesn't swallow the view.
@@ -144,7 +183,9 @@ ViewRequests::Start ViewRequests::start(const QString &name) {
     QLockFile lock(name + QStringLiteral(".lock"));
     lock.setStaleLockTime(30000);
     lock.tryLock(20000);
-    if (!m_initialView.isEmpty() && forward(m_initialView, name))
+    if (!m_initialAgent.isEmpty() && forwardAgent(m_initialAgent, name))
+        return HandedOver;
+    if (m_initialAgent.isEmpty() && !m_initialView.isEmpty() && forward(m_initialView, name))
         return HandedOver;
     return listen(name) ? Listening : Alone;
 }
@@ -156,6 +197,14 @@ void ViewRequests::readFrom(QLocalSocket *socket) {
         return;
     }
     const QString line = QString::fromUtf8(socket->readLine(256)).trimmed();
+    const QString agent = line.startsWith("agent ") ? line.mid(6).trimmed() : QString();
+    if (isAgentRequest(agent)) {
+        socket->write("ok\n");
+        socket->flush();
+        socket->disconnectFromServer();
+        emit agentRequested(agent.section(':', 0, 0), agent.section(':', 1));
+        return;
+    }
     const QString view = line.startsWith("view ") ? line.mid(5).trimmed() : QString();
     if (!views().contains(view)) {
         socket->write("no\n");

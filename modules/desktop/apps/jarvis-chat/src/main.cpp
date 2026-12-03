@@ -38,9 +38,12 @@ int main(int argc, char *argv[]) {
             return 0;
         }
         if (arg == "--help" || arg == "-h") {
-            std::printf("Usage: jarvis-chat [--view VIEW]\nA chat window over Jarvis (Claude Code). Settings shows "
-                        "where conversations are kept.\n  --view VIEW  open on one of the views (%s); when the "
-                        "window is already open, it comes forward on that view\n",
+            std::printf("Usage: jarvis-chat [--view VIEW] [--agent-chat KIND:AGENT]\nA chat window over Jarvis (Claude "
+                        "Code). Settings shows where conversations are kept.\n  --view VIEW  open on one of the views "
+                        "(%s); when the window is already open, it comes forward on that view\n"
+                        "  --agent-chat KIND:AGENT  open a chat with one of the kit's agents (talk:<id>, resume:<id> "
+                        "for a scheduled agent, session:<name> for a product agent); jarvis-agents and jarvis-agent "
+                        "use it\n",
                         qPrintable(ViewRequests::views().join(", ")));
             return 0;
         }
@@ -50,6 +53,7 @@ int main(int argc, char *argv[]) {
         arguments << QString::fromLocal8Bit(argv[i]);
     QString viewError;
     const QString initialView = ViewRequests::parse(arguments, &viewError);
+    const QString initialAgent = viewError.isEmpty() ? ViewRequests::parseAgent(arguments, &viewError) : QString();
     if (!viewError.isEmpty()) {
         std::fprintf(stderr, "jarvis-chat: %s\n", qPrintable(viewError));
         return 2;
@@ -61,6 +65,7 @@ int main(int argc, char *argv[]) {
     // login shell's PATH can take seconds on a Mac), so a launch made while
     // it starts is handed over instead of opening a second window.
     ViewRequests viewRequests(initialView);
+    viewRequests.setInitialAgent(initialAgent);
     if (viewRequests.start() == ViewRequests::HandedOver)
         return 0;
 

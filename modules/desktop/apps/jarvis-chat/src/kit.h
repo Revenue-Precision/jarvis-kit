@@ -124,6 +124,11 @@ public:
     Q_INVOKABLE bool agentAsk(const QString &id, const QString &message);  // ask <id> "<message>"
     Q_INVOKABLE void agentTalk(const QString &id);        // talk: a terminal, a new Claude session primed with the agent
     Q_INVOKABLE void agentResume(const QString &id);      // resume: the last run's Claude session
+    // The same in a chat, no terminal: asks the kit what to open (jarvis-agents
+    // talk|resume <id> --json, or jarvis-agent open <name> --json for kind
+    // "session") and hands it over with agentChatReady. A kit from before
+    // agents opened in a chat opens its terminal as it always did.
+    Q_INVOKABLE void agentChat(const QString &kind, const QString &id);
     Q_INVOKABLE void agentOpen(const QString &id);        // open: the full report in the reading window
     Q_INVOKABLE void agentRun(const QString &id);         // run: the agent now
     Q_INVOKABLE void agentEnable(const QString &id);      // enable: switch its timer on here
@@ -193,6 +198,8 @@ signals:
     void problem(const QString &message);
     // A short confirmation from jarvis-agents ("Opened a terminal for eod.").
     void done(const QString &message);
+    // What Backend::startAgentChat opens: {mode, key, id, name, title, cwd, prompt, sessionId}.
+    void agentChatReady(const QVariantMap &about);
 
 private:
     QString program(const QString &name) const { return m_paths.bin + "/" + name; }

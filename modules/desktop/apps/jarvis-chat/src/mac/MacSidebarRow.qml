@@ -8,6 +8,8 @@ import "."
 //     MacSidebarRow { icon: "sun"; text: "Today"; selected: win.view === "today"; onClicked: ... }
 //     MacSidebarRow { icon: "agents"; text: "Agents"; badge: 2 }
 //     MacSidebarRow { text: chat.title; onContextMenu: (x, y) => menu.popupAt(this, x, y) }   // a chat row
+//     MacSidebarRow { text: chat.title; running: true }    // a chat still answering: a small spinner
+//     MacSidebarRow { text: chat.title; unread: true }     // answered while you were elsewhere: a dot
 Item {
     id: root
     property string icon: ""
@@ -18,6 +20,8 @@ Item {
     property string shortcut: ""     // "⌘N", on hover or when selected
     property string toolTip: ""
     property bool dimmed: false
+    property bool running: false     // a spinner on the right
+    property bool unread: false      // an accent dot on the right
     // A window in the background draws its sidebar symbols grey.
     property bool windowActive: true
     readonly property bool hovered: hover.hovered
@@ -29,7 +33,8 @@ Item {
     Accessible.role: Accessible.Button
     Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
     Accessible.name: text
-    Accessible.description: badge > 0 ? qsTr("%1 need you").arg(badge) : count > 0 ? String(count) : shortcut
+    Accessible.description: running ? qsTr("Still answering") : unread ? qsTr("New reply")
+                          : badge > 0 ? qsTr("%1 need you").arg(badge) : count > 0 ? String(count) : shortcut
     Accessible.selected: selected
     Accessible.onPressAction: clicked()
 
@@ -70,14 +75,31 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: 10
         anchors.verticalCenter: parent.verticalCenter
-        width: shortcutText.visible ? shortcutText.implicitWidth
+        width: activity.visible ? activity.width : shortcutText.visible ? shortcutText.implicitWidth
              : pill.visible ? pill.width : countText.visible ? countText.implicitWidth : 0
         height: parent.height
+        Item {
+            id: activity
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            visible: root.running || root.unread
+            width: 12
+            height: 12
+            MacSpinner { visible: root.running; anchors.centerIn: parent; size: 12; color: theme.text3 }
+            Rectangle {
+                visible: !root.running && root.unread
+                anchors.centerIn: parent
+                width: 8
+                height: 8
+                radius: 4
+                color: root.windowActive ? theme.accent : theme.text3
+            }
+        }
         Text {
             id: shortcutText
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            visible: root.shortcut.length > 0 && (hover.hovered || root.selected)
+            visible: !activity.visible && root.shortcut.length > 0 && (hover.hovered || root.selected)
             text: root.shortcut
             color: theme.text2
             font: Mac.font.callout

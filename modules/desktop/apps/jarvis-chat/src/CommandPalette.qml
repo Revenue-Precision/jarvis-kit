@@ -163,7 +163,7 @@ Popup {
           subtitle: qsTr("How to use Jarvis"), keywords: "help" },
     ]
     readonly property var windowCommands: [
-        { title: qsTr("New Chat"), icon: "compose", keys: "⌘N", run: () => shell.startNewChat(), show: !backend.busy },
+        { title: qsTr("New Chat"), icon: "compose", keys: "⌘N", run: () => shell.startNewChat() },
         { title: qsTr("Show or Hide the Sidebar"), icon: "sidebar", keys: "⌃⌘S", run: () => shell.toggleSidebar(), show: true },
         { title: qsTr("Change Working Folder…"), icon: "folder", run: () => backend.pickFolder(), show: true,
           subtitle: backend.displayFolder, keywords: "directory project" },
@@ -209,8 +209,8 @@ Popup {
             const rows = [
                 { title: qsTr("Run %1 Now").arg(name), subtitle: status, icon: "play", keys: "⌘↩", run: run, alt: run,
                   verb: qsTr("Run"), keywords: "agent", show: a.state !== "running" },
-                { title: qsTr("Talk to %1").arg(name), subtitle: qsTr("A terminal with a Claude that knows this agent"), icon: "terminal",
-                  run: () => kit.agentTalk(a.id), alt: run, keywords: "agent chat", secondary: true },
+                { title: qsTr("Talk to %1").arg(name), subtitle: qsTr("A chat with a Claude that knows this agent"), icon: "compose",
+                  run: () => kit.agentChat("talk", a.id), alt: run, keywords: "agent chat", secondary: true },
                 { title: qsTr("Read %1’s Report").arg(name), subtitle: qsTr("The last run's full report"), icon: "doc",
                   run: () => kit.agentOpen(a.id), alt: run, keywords: "agent open", secondary: true, show: !!a.report },
                 a.state === "off"
