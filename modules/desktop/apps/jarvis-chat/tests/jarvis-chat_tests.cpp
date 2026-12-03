@@ -2334,7 +2334,7 @@ ApplicationWindow {
         const QString signedOut = dir.filePath("signed-out");
         Backend backend(fakePaths(dir, QString(
             "#!/bin/sh\nif [ \"$1\" = auth ]; then\n  if [ -f '%1' ]; then echo '{\"loggedIn\": false}'; "
-            "else echo '{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \"email\": \"sam@example.test\"}'; fi\nfi\nexit 0\n")
+            "else echo '{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \"email\": \"someone@example.com\"}'; fi\nfi\nexit 0\n")
             .arg(signedOut)));
         Kit kit(mk.paths);
         Connections connections(connectionPaths(dir));
