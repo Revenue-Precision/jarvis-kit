@@ -18,7 +18,14 @@
    "script": "/opt/kit/bin/jarvis-meetings-refresh",
    "brief": "",
    "questions": 0,
-   "suggestions": 1
+   "suggestions": 1,
+   "tools": [
+    {
+     "id": "calendar",
+     "name": "Google Calendar",
+     "used": true
+    }
+   ]
   },
   {
    "id": "afternoon",
@@ -38,7 +45,24 @@
    "script": "/opt/kit/bin/jarvis-afternoon",
    "brief": "",
    "questions": 0,
-   "suggestions": 1
+   "suggestions": 1,
+   "tools": [
+    {
+     "id": "gmail",
+     "name": "Gmail",
+     "used": true
+    },
+    {
+     "id": "calendar",
+     "name": "Google Calendar",
+     "used": true
+    },
+    {
+     "id": "slack",
+     "name": "Slack",
+     "used": false
+    }
+   ]
   },
   {
    "id": "eod",
@@ -58,7 +82,40 @@
    "script": "/opt/kit/bin/jarvis-eod",
    "brief": "/opt/kit/briefs/eod/BRIEF.md",
    "questions": 1,
-   "suggestions": 2
+   "suggestions": 2,
+   "tools": [
+    {
+     "id": "gmail",
+     "name": "Gmail",
+     "used": true
+    },
+    {
+     "id": "calendar",
+     "name": "Google Calendar",
+     "used": false
+    },
+    {
+     "id": "Not An Id",
+     "name": "x",
+     "used": true
+    },
+    {
+     "id": "gmail",
+     "name": "Gmail again",
+     "used": false
+    },
+    {
+     "id": "acme-crm",
+     "name": "  Acme   CRM ",
+     "used": false
+    },
+    "nonsense",
+    {
+     "id": "web",
+     "name": "",
+     "used": "yes"
+    }
+   ]
   },
   {
    "id": "self-report",
@@ -98,7 +155,14 @@
    "script": "/opt/kit/bin/jarvis-kit-update",
    "brief": "",
    "questions": 0,
-   "suggestions": 0
+   "suggestions": 0,
+   "tools": [
+    {
+     "id": "github",
+     "name": "GitHub",
+     "used": false
+    }
+   ]
   },
   {
    "id": "garden",

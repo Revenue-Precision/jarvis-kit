@@ -11,4 +11,4 @@ HEADERS += ../src/backend.h ../src/connections.h ../src/conversationstore.h ../s
            ../src/streamparser.h ../src/theme.h ../src/translator.h ../src/viewrequests.h
 SOURCES += jarvis-chat_tests.cpp ../src/backend.cpp ../src/connections.cpp ../src/conversationstore.cpp ../src/entrymodel.cpp ../src/kit.cpp \
            ../src/streamparser.cpp ../src/theme.cpp ../src/translator.cpp ../src/viewrequests.cpp
-RESOURCES += ../src/resources.qrc
+RESOURCES += ../src/resources.qrc ../src/logos.qrc

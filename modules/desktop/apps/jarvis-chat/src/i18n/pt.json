@@ -1087,5 +1087,19 @@
   "Couldn't read the agent templates. They come with the kit: update it, then try again.": "Não foi possível ler os modelos de agentes. Vêm com o kit: atualize-o e tente outra vez.",
   "The agent is on.": "O agente está ligado.",
   "%1 is on · %2": "%1 está ligado · %2",
-  "Messages and mentions (the Slack to tasks agent reads them)": "Mensagens e menções (o agente Slack para tarefas lê-as)"
+  "Messages and mentions (the Slack to tasks agent reads them)": "Mensagens e menções (o agente Slack para tarefas lê-as)",
+  "%1 · not connected": "%1 · não está ligado",
+  "%1 · used in its last run": "%1 · usado na última execução",
+  "and %n more": {
+    "one": "e mais %n",
+    "other": "e mais %n"
+  },
+  "Works with": "Trabalha com",
+  "Used in the last run": "Usado na última execução",
+  "May use it": "Pode usá-lo",
+  "1 agent": "1 agente",
+  "%1 agents": "%1 agentes",
+  "Your files: agents search and read them": "Os seus ficheiros: os agentes procuram-nos e leem-nos",
+  "Meeting notes, transcripts and action items": "Notas de reuniões, transcrições e ações",
+  "A connector from your Claude account": "Um conector da sua conta Claude"
 }

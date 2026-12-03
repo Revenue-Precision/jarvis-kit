@@ -657,12 +657,14 @@ Item {
         readonly property bool lit: hover.hovered || selected
         readonly property var last: tab.lastMessage(agent.id)
         readonly property bool busy: kit.agentAsking.indexOf(agent.id) >= 0
+        // the pointer is on a service's mark in the head, and this agent works with it
+        readonly property bool pointedAt: macAgents.pickedTool !== "" && macAgents.worksWith(agent, macAgents.pickedTool)
 
         Rectangle {
             anchors.fill: parent
             radius: Mac.radius.row
-            color: row.selected ? theme.fillSelected : theme.fillHover
-            visible: row.lit
+            color: row.selected ? theme.fillSelected : row.pointedAt && !hover.hovered ? theme.accentSubtle : theme.fillHover
+            visible: row.lit || row.pointedAt
         }
         Rectangle {
             visible: !row.first && !row.lit && !row.previousLit
@@ -701,6 +703,18 @@ Item {
                         text: row.busy ? qsTr("Thinking…") : macAgents.shortLine(row.agent)
                         elide: Text.ElideRight
                         Accessible.ignored: true   // the row's own name says when it ran and runs next
+                    }
+                    // what it works with: the services' marks (they make way for the hover buttons)
+                    BrandStack {
+                        id: marks
+                        objectName: "tools-" + row.agent.id
+                        visible: !hover.hovered && marks.tools.length > 0 && row.width >= 200
+                        anchors.verticalCenter: parent.verticalCenter
+                        tools: row.agent.tools || []
+                        max: row.lines === 1 ? 2 : row.width >= 300 ? 4 : 3
+                        size: 18
+                        stateOf: macAgents.toolState
+                        picked: macAgents.pickedTool
                     }
                     MacBadge {
                         id: badge

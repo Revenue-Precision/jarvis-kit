@@ -5,7 +5,8 @@ import "../mac"
 import "AgentText.js" as AgentText
 
 // The Agents tab on a Mac, Plain look (SPEC 4.5 to 4.7): the head ("Agents"
-// and one status line), the Map, the Cards or the List (MacAgentsList.qml), and the
+// and one status line, and at its right the marks of the services the agents work
+// with), the Map, the Cards or the List (MacAgentsList.qml), and the
 // inspector pane on the right with one agent's panel or the suggestions.
 // Made by AgentsView.qml, whose `tab` holds the state and does the work.
 Item {
@@ -84,6 +85,57 @@ Item {
         function onModeChanged() { besideLater.restart() }
     }
 
+    // ---- what the agents work with ----
+    // jarvis-agents gives each agent its tools ([{id, name, used}]): Gmail, Slack, GitHub, the
+    // web, a folder. Their marks sit on the agent's row, and all of them together in the head.
+    // Whether a tool's connection works, by the tool's id: "ok", "off" (not connected, signed
+    // out, not installed), or nothing when nobody knows (the web, a folder, a service that
+    // Settings › Connections doesn't list).
+    readonly property var connectionStates: {
+        const out = {}
+        if (typeof connections === "undefined" || !connections) return out
+        function put(id, ok) { if (ok) out[id] = "ok"; else if (out[id] !== "ok") out[id] = "off" }
+        const services = connections.services
+        for (let i = 0; i < services.length; ++i)
+            if (services[i].state !== "checking")
+                put(services[i].id === "vercel-mcp" ? "vercel" : services[i].id, services[i].state === "ok")
+        const servers = connections.servers   // the person's own MCP servers, by their names
+        for (let i = 0; i < servers.length; ++i)
+            put(String(servers[i].name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""), servers[i].status === "ok")
+        return out
+    }
+    function toolState(id) { return connectionStates[id] || "" }
+    // Every service the agents work with, the one most agents use first (a folder is one agent's own).
+    readonly property var toolsInUse: {
+        const seen = {}, out = []
+        const list = tab.agents
+        for (let i = 0; i < list.length; ++i) {
+            const tools = list[i].tools || []
+            for (let j = 0; j < tools.length; ++j) {
+                if (tools[j].id === "folder") continue
+                let row = seen[tools[j].id]
+                if (!row) { row = seen[tools[j].id] = { id: tools[j].id, name: tools[j].name, agents: 0, used: false }; out.push(row) }
+                row.agents += 1
+                row.used = row.used || tools[j].used === true
+            }
+        }
+        out.sort(function (a, b) { return b.agents - a.agents || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) })
+        return out
+    }
+    // The tool the pointer is on in the head: the agents that work with it light up.
+    property string pickedTool: ""
+    function worksWith(agent, tool) {
+        const tools = agent && agent.tools ? agent.tools : []
+        for (let i = 0; i < tools.length; ++i) if (tools[i].id === tool) return true
+        return false
+    }
+    function openConnections() { if (typeof win !== "undefined" && win.openSettings) win.openSettings("connections") }
+    // Ask once which connections work (Settings › Connections asks again whenever it opens).
+    Component.onCompleted: {
+        if (typeof connections === "undefined" || !connections || connections.checking) return
+        if (!connections.services.some(function (s) { return s.kind === "connector" && s.state !== "checking" })) connections.refresh()
+    }
+
     // ---- words (the Mac's: "Ran 8 h ago · Next today 18:00") ----
     function runLine(a) {
         if (a.state === "off") return qsTr("Off on this Mac")
@@ -143,7 +195,7 @@ Item {
             MacText { role: "pageTitle"; text: qsTr("Agents") }
             Row {
                 height: Mac.lineHeight.body
-                width: parent.width
+                width: parent.width - (rail.visible ? rail.width + Mac.space.l : 0)
                 clip: true
                 spacing: 6
                 readonly property int running: tab.agents.filter(function (a) { return a.state === "running" }).length
@@ -174,6 +226,56 @@ Item {
                     tabular: true
                     text: kit.reviewRunning ? qsTr("Reviewing your agents…") : qsTr("Next review %1").arg(macAgents.clockWords(tab.nextReviewMs))
                 }
+            }
+        }
+
+        // What the agents work with, all of it: the services' marks at the right of the head.
+        // Pointing at one lights up the agents that work with it; a click opens Settings ›
+        // Connections. One that isn't connected is faded. As many as the head has room for.
+        Row {
+            id: rail
+            objectName: "toolsRail"
+            readonly property int room: Math.floor((head.width - 300) / (22 + spacing))
+            readonly property int shown: macAgents.toolsInUse.length > room ? Math.max(0, room - 1) : macAgents.toolsInUse.length
+            visible: tab.mode !== "list" && tab.mode !== "templates" && tab.agents.length > 0 && shown > 0
+            anchors.right: head.right
+            anchors.bottom: head.bottom
+            anchors.bottomMargin: 1
+            spacing: 5
+            MacText {
+                anchors.verticalCenter: parent.verticalCenter
+                rightPadding: 3
+                role: "callout"
+                secondary: true
+                text: qsTr("Works with")
+            }
+            Repeater {
+                model: rail.visible ? macAgents.toolsInUse.slice(0, rail.shown) : []
+                delegate: BrandTile {
+                    required property var modelData
+                    objectName: "railTool-" + modelData.id
+                    anchors.verticalCenter: parent.verticalCenter
+                    size: 22
+                    brand: modelData.id
+                    label: modelData.name
+                    dimmed: macAgents.toolState(modelData.id) === "off"
+                    ring: macAgents.pickedTool === modelData.id
+                    toolTip: (macAgents.toolState(modelData.id) === "off" ? qsTr("%1 · not connected").arg(modelData.name) : modelData.name)
+                             + " · " + (modelData.agents === 1 ? qsTr("1 agent") : qsTr("%1 agents").arg(modelData.agents))
+                    onHoveredChanged: {
+                        if (hovered) macAgents.pickedTool = modelData.id
+                        else if (macAgents.pickedTool === modelData.id) macAgents.pickedTool = ""
+                    }
+                    TapHandler { onTapped: macAgents.openConnections() }
+                }
+            }
+            MacText {
+                visible: macAgents.toolsInUse.length > rail.shown
+                anchors.verticalCenter: parent.verticalCenter
+                role: "callout"
+                secondary: true
+                tabular: true
+                text: "+" + (macAgents.toolsInUse.length - rail.shown)
             }
         }
 

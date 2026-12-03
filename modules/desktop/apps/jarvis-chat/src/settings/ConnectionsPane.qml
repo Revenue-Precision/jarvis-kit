@@ -2,11 +2,13 @@ import QtQuick
 import ".."
 import "../mac"
 import "../chat"
+import "../Brands.js" as Brands
 
 // Settings › Connections (SPEC 4.10, the `settings-connections` picture): what
-// Jarvis can reach and whether it works, in three groups. Each service has a
-// tile, a name, one line of what it's for, and either a green "Connected" or
-// one action (Sign In…). The same backend as ConnectionsView, which Linux keeps.
+// Jarvis can reach and whether it works, in three groups. Each service has its
+// own mark on a tile (a letter when it has none), a name, one line of what it's
+// for, and either a green "Connected" or one action (Sign In…). A service that
+// isn't connected has its mark faded. The same backend as ConnectionsView, which Linux keeps.
 Column {
     id: pane
     spacing: 18
@@ -42,10 +44,6 @@ Column {
         if (action === qsTranslate("Connections", "Turn off")) return qsTr("Turn Off")
         return action
     }
-    function serviceIcon(id) {
-        return ({ github: "work", vercel: "globe", hub: "plug", discord: "bubble", slack: "bubble" })[id]
-               || (/mail/i.test(id) ? "tray" : /calendar/i.test(id) ? "calendar" : "globe")
-    }
     function addServer() {
         connections.folder = backend.currentFolder
         if (connections.addServer(serverName.text, serverTarget.text, folderOnly.checked)) {
@@ -70,7 +68,7 @@ Column {
         visible: connections.loginFor.length > 0
         title: qsTr("Signing in")
         SettingsRow {
-            icon: connections.loginFor === "github" ? "work" : "globe"
+            brand: connections.loginFor
             title: connections.loginFor === "github" ? qsTr("Finish signing in to GitHub in your browser.")
                                                      : qsTr("Finish signing in to Vercel in your browser.")
             description: connections.loginCode.length > 0 ? qsTr("If it asks for a code, enter this one:")
@@ -114,7 +112,10 @@ Column {
     component ServiceRow: SettingsRow {
         id: row
         required property var service
-        icon: pane.serviceIcon(service.id)
+        objectName: "service-" + service.id
+        brand: service.id
+        brandLabel: service.name
+        brandDimmed: service.state === "off" || service.state === "missing"
         title: service.name
         // one line of what it's for; what's wrong only when there's no action to fix it
         description: service.what
@@ -158,7 +159,9 @@ Column {
         title: qsTr("Accounts and services")
         // Claude itself: everything else goes through it.
         SettingsRow {
-            icon: "sparkle"
+            objectName: "service-claude"
+            brand: "claude"
+            brandDimmed: !backend.claudeFound || backend.authState === "signedOut"
             title: "Claude"
             description: !backend.claudeFound ? qsTr("Claude Code isn't installed. The chat's first screen installs it.")
                        : backend.authState === "signedOut" ? qsTr("Jarvis runs on your Claude account. Not signed in.")
@@ -268,7 +271,13 @@ Column {
                 id: server
                 required property var modelData
                 readonly property bool confirming: pane.removing === modelData.name
-                icon: /^https?:/.test(modelData.target) ? "plug" : "terminal"
+                // its mark, by its name or by what it runs (npx -y @notionhq/notion-mcp-server,
+                // https://mcp.linear.app/mcp); a letter of its own when it is nobody's
+                objectName: "server-" + modelData.name
+                brand: Brands.server(modelData.name, modelData.target)
+                brandLabel: modelData.name
+                brandByLabel: false
+                brandDimmed: modelData.status !== "ok"
                 singleLine: true
                 title: modelData.name
                 description: modelData.target + " · " + (modelData.scope === "user" ? qsTr("every chat")

@@ -84,6 +84,8 @@ public:
     // Parsing and argument building, exposed for tests.
     // `claude mcp list` → [{name, target, status: ok|auth|failed|unknown}]
     static QVariantList parseMcpList(const QString &output);
+    // "Google Drive" -> "drive": a claude.ai connector's id, the one jarvis-agents gives it
+    static QString connectorId(const QString &name);
     // `gh auth status` → the account name ("" when it can't tell)
     static QString parseGhAccount(const QString &output);
     // A sign-in's one-time code (ABCD-1234) and first https link, escapes removed.

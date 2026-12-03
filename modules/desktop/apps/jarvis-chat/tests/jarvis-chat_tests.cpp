@@ -793,6 +793,29 @@ private slots:
             "{\"agents\": [{\"id\": \"a\", \"group\": \"x\"}], \"groups\": [{\"key\": \"other\", \"title\": \"Misc\", \"side\": 1}]}");
         QCOMPARE(misc.value("groups").toList().last().toMap().value("title").toString(), QString("Misc"));
 
+        // What each agent works with: the page shows these services' marks. A thing that is
+        // no tool, an id that is no slug and a second "gmail" are dropped; a tool with no
+        // name goes by its id, and only `true` means its last run used it.
+        const auto toolLine = [](const QVariantMap &agent) {
+            QStringList line;
+            for (const auto &t : agent.value("tools").toList())
+                line << t.toMap().value("id").toString() + "=" + t.toMap().value("name").toString()
+                            + (t.toMap().value("used").toBool() ? "*" : "");
+            return line.join(", ");
+        };
+        QCOMPARE(toolLine(agents.at(0).toMap()), QString("calendar=Google Calendar*"));
+        QCOMPARE(toolLine(eod), QString("gmail=Gmail*, calendar=Google Calendar, acme-crm=Acme CRM, web=web"));
+        QCOMPARE(toolLine(report), QString());
+        QVERIFY(report.contains("tools"));
+        QVariantList many;
+        for (int i = 0; i < 12; ++i)
+            many << QVariantMap{{"id", QString("tool-%1").arg(i)}, {"name", QString("Tool %1").arg(i)}};
+        const QByteArray crowded = QJsonDocument(QJsonObject{{"agents", QJsonArray{QJsonObject{
+            {"id", "a"}, {"tools", QJsonArray::fromVariantList(many)}}}}}).toJson();
+        QCOMPARE(Kit::parseAgentsView(crowded).value("agents").toList().first().toMap().value("tools").toList().size(), 8);
+        QVERIFY(Kit::parseAgentsView("{\"agents\": [{\"id\": \"a\", \"tools\": \"gmail\"}]}")
+                    .value("agents").toList().first().toMap().value("tools").toList().isEmpty());
+
         QVERIFY(!Kit::parseAgentsView("not json").value("ok").toBool());
         QVERIFY(!Kit::parseAgentsView("[]").value("ok").toBool());
         QVERIFY(!Kit::parseAgentsView("{\"agents\": 3}").value("ok").toBool());
@@ -7175,6 +7198,322 @@ ApplicationWindow {
         QFile::remove(log);
         QVERIFY(QMetaObject::invokeMethod(picker, "switchOn", Q_ARG(QVariant, QString("slack-to-tasks"))));
         QTRY_VERIFY(readFile(log).startsWith("[add][--template][slack-to-tasks][--no-check][--lang][pt]\n"));
+    }
+
+    // ---- the marks of what agents and connections are (BrandTile, Brands.js, src/logos) ----
+
+    // The marks under `under` (BrandTile.qml), in the order they are drawn.
+    static QList<QQuickItem *> marksUnder(QQuickItem *under)
+    {
+        return MacAgentsRig::shown(under, [](QQuickItem *item) {
+            return QString::fromLatin1(item->metaObject()->className()).startsWith("BrandTile_"); });
+    }
+    // What a mark shows: "gmail" for a brand's drawing (which must have loaded), "(globe)" for
+    // a line icon, "[A]" for a letter; a faded one ends in "~", a ringed one in "!".
+    static QString markOf(QQuickItem *tile)
+    {
+        QString shows;
+        if (tile->property("known").toBool()) {
+            shows = tile->property("brandId").toString();
+            const auto drawings = MacAgentsRig::shown(tile, [](QQuickItem *item) { return item->inherits("QQuickImage"); });
+            if (drawings.size() != 1 || drawings.first()->property("status").toInt() != 1
+                || drawings.first()->property("source").toUrl() != QUrl("qrc:/logos/" + shows + ".png"))
+                shows += "(not drawn)";
+        } else if (!tile->property("kindGlyph").toString().isEmpty()) {
+            shows = "(" + tile->property("kindGlyph").toString() + ")";
+        } else {
+            shows = "[" + tile->property("letter").toString() + "]";
+        }
+        return shows + (tile->property("dimmed").toBool() ? "~" : "") + (tile->property("ring").toBool() ? "!" : "");
+    }
+    static QString marksOf(QQuickItem *under)
+    {
+        QStringList all;
+        for (QQuickItem *tile : marksUnder(under))
+            all << markOf(tile);
+        return all.join(" ");
+    }
+
+    // A picture of the window as drawn, for a person to look at: saved only when
+    // JARVIS_CHAT_SHOTS names a folder (QT_QUICK_BACKEND=software draws it without a GPU).
+    static void shot(QQuickWindow *window, const QString &name)
+    {
+        const QString folder = qEnvironmentVariable("JARVIS_CHAT_SHOTS");
+        if (folder.isEmpty() || !window)
+            return;
+        QTest::qWait(150);
+        window->grabWindow().save(QDir(folder).filePath(name + ".png"));
+    }
+
+    void everyBrandHasItsMark()
+    {
+        // logos/brands.json is the list; make-logos.js makes Brands.js and one drawing each from it.
+        QFile table(":/Brands.js");
+        QVERIFY(table.open(QIODevice::ReadOnly));
+        const QString js = QString::fromUtf8(table.readAll());
+        QRegularExpressionMatchIterator rows = QRegularExpression("^    \\[\"([a-z0-9]+)\",\"([^\"]+)\"", QRegularExpression::MultilineOption).globalMatch(js);
+        QStringList ids;
+        while (rows.hasNext()) {
+            const QString id = rows.next().captured(1);
+            ids << id;
+            QImage drawing(":/logos/" + id + ".png");
+            QVERIFY2(!drawing.isNull(), qPrintable(id + " has no drawing"));
+            QCOMPARE(drawing.size(), QSize(96, 96));
+            QVERIFY2(drawing.hasAlphaChannel(), qPrintable(id + " isn't on a clear ground"));
+        }
+        QVERIFY(ids.size() >= 80);
+        for (const char *id : {"gmail", "calendar", "drive", "slack", "github", "vercel", "supabase", "notion", "hubspot",
+                               "stripe", "linear", "discord", "claude", "openai", "gemini", "ollama"})
+            QVERIFY2(ids.contains(id), id);
+        // and no drawing that the list doesn't have
+        QCOMPARE(QDir(":/logos").entryList({"*.png"}).size(), ids.size());
+
+        // Which brand a thing is, by whatever names it.
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData("import QtQml\nimport \"qrc:/Brands.js\" as Brands\nQtObject {\n"
+                          " function find(t) { return Brands.find(t) }\n function server(n, t) { return Brands.server(n, t) }\n"
+                          " function name(i) { return Brands.name(i) }\n}\n", QUrl("qrc:/BrandsTest.qml"));
+        std::unique_ptr<QObject> brands(component.create());
+        QVERIFY2(brands, qPrintable(component.errorString()));
+        const auto find = [&](const QString &text) {
+            QVariant out;
+            QMetaObject::invokeMethod(brands.get(), "find", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, text));
+            return out.toString();
+        };
+        const auto server = [&](const QString &name, const QString &target) {
+            QVariant out;
+            QMetaObject::invokeMethod(brands.get(), "server", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, name), Q_ARG(QVariant, target));
+            return out.toString();
+        };
+        QCOMPARE(find("gmail"), QString("gmail"));
+        QCOMPARE(find("Google Calendar"), QString("calendar"));
+        QCOMPARE(find("claude.ai Google Drive"), QString("drive"));
+        QCOMPARE(find("vercel-mcp"), QString("vercel"));
+        QCOMPARE(find("meetings"), QString("claude"));       // Claude's own meeting notes
+        QCOMPARE(find("codex"), QString("openai"));
+        QCOMPARE(find("Google Tasks"), QString("google"));   // a Google product with no mark of its own
+        QCOMPARE(find("HeyReach"), QString());
+        QCOMPARE(find(""), QString());
+        // An MCP server: by its name, else by what it runs or where it is; never by a file's
+        // path, and a server somebody called "calendar" isn't Google's.
+        QCOMPARE(server("docs", "https://mcp.notion.com/mcp"), QString("notion"));
+        QCOMPARE(server("tickets", "npx -y mcp-remote https://mcp.linear.app/sse"), QString("linear"));
+        QCOMPARE(server("pw", "npx @playwright/mcp@latest"), QString("playwright"));
+        QCOMPARE(server("github", "/opt/mcp/server"), QString("github"));
+        QCOMPARE(server("mine", "/Users/sam/.claude/plugins/notion/server.js"), QString());
+        QCOMPARE(server("mine", "https://example.com/slack/mcp"), QString());
+        QCOMPARE(server("calendar", "node cal.js"), QString());
+        QCOMPARE(server("files", "npx -y @scope/files-server"), QString());
+    }
+
+    void macAgentsShowWhatTheyWorkWith()
+    {
+        // jarvis-agents says what each agent works with; the page shows those services' marks:
+        // on the agent's row, on its card, in its panel, and all of them in the head.
+        auto rig = macAgentsRig(agentsListNow("agents/list.json"), QSize(1260, 1040));
+        QVERIFY(rig);
+        QQuickWindow *window = rig->window;
+        const auto named = [&](const QString &name) { return itemsNamed(window, name).value(0); };
+        QQuickItem *page = nullptr;
+        for (QQuickItem *item : MacAgentsRig::shown(rig->tab, [](QQuickItem *i) { return i->property("pickedTool").isValid(); }))
+            page = item;
+        QVERIFY(page);
+
+        // The Map: each agent's marks at the right of its name, what its last run used first.
+        QTRY_VERIFY(named("tools-afternoon"));
+        QCOMPARE(marksOf(named("tools-afternoon")), QString("gmail calendar slack"));
+        QCOMPARE(marksOf(named("tools-meetings-refresh")), QString("calendar"));
+        // Four fit a row; a service with no mark is a letter, the web a globe.
+        QCOMPARE(marksOf(named("tools-eod")), QString("gmail calendar [A] (globe)"));
+        QCOMPARE(marksOf(named("tools-kit-update")), QString("github"));
+        QVERIFY(!named("tools-self-report"));   // it works with nothing: no marks, no gap
+        QQuickItem *afternoon = named("tools-afternoon");
+        QQuickItem *row = afternoon->parentItem();
+        while (row && !row->property("agent").isValid())
+            row = row->parentItem();
+        QVERIFY(row);
+        QVERIFY(MacAgentsRig::inScene(row).contains(MacAgentsRig::inScene(afternoon)));
+        const QString tip = marksUnder(afternoon).value(0)->property("toolTip").toString();
+        QCOMPARE(tip, QString::fromUtf8("Gmail · used in its last run"));
+        QCOMPARE(marksUnder(afternoon).value(2)->property("toolTip").toString(), QString("Slack"));
+
+        // The head: every service the agents work with, the one most agents use first.
+        QQuickItem *rail = named("toolsRail");
+        QVERIFY(rail);
+        QCOMPARE(marksOf(rail), QString("calendar gmail [A] github slack (globe)"));
+        QCOMPARE(named("railTool-calendar")->property("toolTip").toString(), QString::fromUtf8("Google Calendar · 3 agents"));
+        const QRectF head = MacAgentsRig::inScene(rail);
+        QVERIFY(head.right() <= window->width() && head.top() >= 0);
+        // It takes no room from the Map: the page is laid out as it was without it.
+        const AgentsLook look = lookAt(*rig, 6);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QCOMPARE(look.density, 0);
+        QVERIFY(look.core && !look.scrolls);
+        shot(window, "agents-map");
+        // Pointing at a service in the head picks out the agents that work with it.
+        QVERIFY(page->setProperty("pickedTool", "slack"));
+        QTRY_COMPARE(marksOf(named("tools-afternoon")), QString("gmail calendar slack!"));
+        QVERIFY(row->property("pointedAt").toBool());
+        QCOMPARE(marksOf(rail), QString("calendar gmail [A] github slack! (globe)"));
+        QVERIFY(page->setProperty("pickedTool", ""));
+        QTRY_VERIFY(!row->property("pointedAt").toBool());
+
+        // Which connections work: Settings › Connections knows. Gmail is connected; Slack needs
+        // signing in again, Calendar isn't connected and gh isn't signed in: those are faded, and say so.
+        const TemplatesShell shell = templatesShell(rig->engine.get(), rig->dir);
+        QVERIFY(shell.win && shell.connections);
+        shell.connections->refresh();
+        QTRY_VERIFY(!shell.connections->checking());
+        QTRY_COMPARE(marksOf(named("tools-afternoon")), QString("gmail calendar~ slack~"));
+        QCOMPARE(marksUnder(named("tools-afternoon")).value(2)->property("toolTip").toString(), QString::fromUtf8("Slack · not connected"));
+        QCOMPARE(marksOf(named("tools-kit-update")), QString("github~"));
+        QCOMPARE(marksOf(rail), QString("calendar~ gmail [A] github~ slack~ (globe)"));
+        // A click on a mark in the head opens Settings › Connections.
+        QQuickItem *slack = named("railTool-slack");
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, slack->mapToScene(QPointF(slack->width() / 2, slack->height() / 2)).toPoint());
+        QTRY_COMPARE(shell.win->property("calls").toStringList(), QStringList({"settings:connections"}));
+
+        // The agent's panel: each service by name, and whether the last run used it.
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
+        QTRY_VERIFY(named("worksWith"));
+        QCOMPARE(marksOf(named("worksWith")), QString("gmail calendar~ [A] (globe)"));
+        const auto words = [&](QQuickItem *under) {
+            QStringList all;
+            for (QQuickItem *text : MacAgentsRig::shown(under, [](QQuickItem *i) { return i->inherits("QQuickText") && !i->property("text").toString().isEmpty(); }))
+                all << text->property("text").toString();
+            return all.join(" | ");
+        };
+        QCOMPARE(words(named("worksWith-gmail")), QString("Gmail | Used in the last run"));
+        QCOMPARE(words(named("worksWith-calendar")), QString("Google Calendar | Not connected"));
+        QCOMPARE(words(named("worksWith-acme-crm")), QString("A | Acme CRM | May use it"));   // its letter, then its name
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "openPanel", Q_ARG(QVariant, "afternoon"), Q_ARG(QVariant, false)));
+        QTRY_VERIFY(named("worksWith-slack"));
+        QCOMPARE(words(named("worksWith-slack")), QString("Slack | Not connected"));
+        shot(window, "agents-panel");
+        QQuickItem *chip = named("worksWith-slack");
+        // (once the chips are laid out: no two in the same place)
+        QTRY_VERIFY(!MacAgentsRig::inScene(chip).intersects(MacAgentsRig::inScene(named("worksWith-calendar")))
+                    && !MacAgentsRig::inScene(chip).intersects(MacAgentsRig::inScene(named("worksWith-gmail"))));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, chip->mapToScene(QPointF(chip->width() / 2, chip->height() / 2)).toPoint());
+        QTRY_COMPARE(shell.win->property("calls").toStringList(), QStringList({"settings:connections", "settings:connections"}));
+        // An agent that works with nothing has no such section.
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "openPanel", Q_ARG(QVariant, "self-report"), Q_ARG(QVariant, false)));
+        QTRY_VERIFY(!named("worksWith"));
+        QVERIFY(rig->tab->setProperty("macInspector", ""));
+
+        // The Cards show the same marks; the List has no head strip.
+        QVERIFY(rig->tab->setProperty("mode", "cards"));
+        QTRY_VERIFY(named("tools-afternoon") && rig->body() && rig->body()->property("cardHeights").isValid());
+        QCOMPARE(marksOf(named("tools-afternoon")), QString("gmail calendar~ slack~"));
+        QCOMPARE(marksOf(named("tools-eod")), QString("gmail calendar~ [A] (globe)"));
+        QVERIFY(named("toolsRail"));
+        shot(window, "agents-cards");
+        QVERIFY(rig->tab->setProperty("mode", "list"));
+        QTRY_VERIFY(!named("toolsRail"));
+        QVERIFY(rig->tab->setProperty("mode", "map"));
+
+        // A narrow page: fewer marks in the head, then "+2"; none when there is no room.
+        QVERIFY(rig->resize(QSize(440, 800)));
+        QTRY_VERIFY(named("toolsRail"));
+        QVERIFY(marksUnder(named("toolsRail")).size() < 6);
+        QVERIFY(!MacAgentsRig::shown(named("toolsRail"), [](QQuickItem *i) { return i->property("text").toString().startsWith("+"); }).isEmpty());
+        QVERIFY(MacAgentsRig::inScene(named("toolsRail")).left() >= 0);
+        QVERIFY(rig->resize(QSize(330, 800)));
+        QTRY_VERIFY(!named("toolsRail"));
+    }
+
+    void macConnectionsShowEachServicesMark()
+    {
+        // Settings › Connections: every service, connector and MCP server has its own mark
+        // (a letter when it has none), faded while it isn't connected; and every connector the
+        // Claude account has is listed, not only Gmail, Calendar and Slack.
+        QTemporaryDir dir;
+        ConnectionPaths paths = connectionPaths(dir);
+        script(paths.claude, QString::fromUtf8(
+            "#!/bin/sh\n[ \"$2\" = list ] && printf 'claude.ai Gmail: https://g/mcp - ✔ Connected\\n"
+            "claude.ai Google Drive: https://d/mcp - ✔ Connected\\n"
+            "claude.ai Notion: https://mcp.notion.com/mcp - ! Needs authentication\\n"
+            "claude.ai HeyReach: https://h/mcp - ✔ Connected\\n"
+            "claude.ai Vercel: https://v/mcp - ✔ Connected\\n"
+            "claude.ai Hub: https://x/mcp - ✔ Connected\\n"
+            "notes: npx -y @notionhq/notion-mcp-server - ✔ Connected\\n"
+            "calendar: node /srv/cal.js - ✗ Failed to connect\\n'\nexit 0\n"));
+        script(paths.gh, "#!/bin/sh\necho '  ✓ Logged in to github.com account octo (keyring)'\n");
+        script(paths.vercel, "#!/bin/sh\nexit 1\n");
+        write(paths.claudeJson, R"({"mcpServers":{"notes":{"command":"npx"},"calendar":{"command":"node"}}})");
+        Connections connections(paths);
+        connections.refresh();
+        QTRY_VERIFY(!connections.checking());
+        QStringList connectors;
+        QHash<QString, QVariantMap> byId;
+        for (const auto &s : connections.services()) {
+            byId.insert(s.toMap().value("id").toString(), s.toMap());
+            if (s.toMap().value("kind").toString() == "connector")
+                connectors << s.toMap().value("id").toString() + "=" + s.toMap().value("state").toString();
+        }
+        // The ids are the ones jarvis-agents gives the same services as an agent's tools. A
+        // connector called "Hub" doesn't take the Hub's place.
+        QCOMPARE(connectors.join(" "), QString("gmail=ok calendar=off slack=off vercel-mcp=ok drive=ok notion=attention heyreach=ok"));
+        QCOMPARE(byId.value("drive").value("name").toString(), QString("Google Drive"));
+        QCOMPARE(byId.value("drive").value("what").toString(), QString("Your files: agents search and read them"));
+        QCOMPARE(byId.value("heyreach").value("what").toString(), QString("A connector from your Claude account"));
+        QCOMPARE(byId.value("notion").value("action").toString(), QString("Sign in"));
+        QCOMPARE(byId.value("hub").value("kind").toString(), QString("hub"));
+        QCOMPARE(Connections::connectorId("Google Calendar"), QString("calendar"));
+        QCOMPARE(Connections::connectorId("  Acme CRM (EU) "), QString("acme-crm-eu"));
+        QCOMPARE(Connections::connectorId("—"), QString());
+
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("connections", &connections);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\nimport \"qrc:/settings\"\n"
+                        "ApplicationWindow {\n width: 700; height: 1300; visible: true; color: theme.canvas\n"
+                        " ConnectionsPane { objectName: \"pane\"; x: 40; y: 20; width: 620 }\n}\n", QUrl("qrc:/MacConnectionsTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(!connections.checking());
+        const auto mark = [&](const QString &row) {
+            QQuickItem *item = itemsNamed(window, row).value(0);
+            const auto tiles = item ? marksUnder(item) : QList<QQuickItem *>();
+            return tiles.size() == 1 ? markOf(tiles.first()) : QString("(%1 marks)").arg(tiles.size());
+        };
+        QTRY_COMPARE(mark("service-drive"), QString("drive"));
+        QCOMPARE(mark("service-claude"), QString("claude"));
+        QCOMPARE(mark("service-gmail"), QString("gmail"));
+        QCOMPARE(mark("service-calendar"), QString("calendar~"));   // not connected: faded
+        QCOMPARE(mark("service-slack"), QString("slack~"));
+        QCOMPARE(mark("service-github"), QString("github"));
+        QCOMPARE(mark("service-vercel"), QString("vercel~"));
+        QCOMPARE(mark("service-vercel-mcp"), QString("vercel"));
+        QCOMPARE(mark("service-notion"), QString("notion"));        // needs a sign-in: its own row says so
+        QCOMPARE(mark("service-heyreach"), QString("[H]"));
+        QCOMPARE(mark("service-hub"), QString("(plug)~"));
+        // The person's own MCP servers: by what they run; "calendar" here is their own script.
+        QCOMPARE(mark("server-notes"), QString("notion"));
+        QCOMPARE(mark("server-calendar"), QString("[C]~"));
+        // The mark sits where the tile was: 28 pt, 12 from the row's edge, the words 52 in.
+        QQuickItem *gmail = itemsNamed(window, "service-gmail").value(0);
+        QQuickItem *tile = marksUnder(gmail).value(0);
+        QCOMPARE(tile->size(), QSizeF(28, 28));
+        QCOMPARE(tile->x(), 12.0);
+        QCOMPARE(qRound(tile->y() + tile->height() / 2), qRound(gmail->height() / 2));
+        shot(window, "connections");
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
     void macNewAgentIsASheetOfTemplates()

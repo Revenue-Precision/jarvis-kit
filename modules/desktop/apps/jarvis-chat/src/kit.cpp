@@ -723,6 +723,26 @@ bool Kit::isAgentId(const QString &id) {
     return safe.match(id).hasMatch();
 }
 
+// The services an agent works with, as the kit lists them ([{id, name, used}]): the page
+// shows their marks. An id is a short slug; anything else in the list is dropped.
+static QVariantList agentTools(const QJsonValue &value) {
+    static const QRegularExpression slug(QStringLiteral("^[a-z0-9][a-z0-9-]{0,39}$"));
+    QVariantList tools;
+    QStringList seen;
+    for (const auto &item : value.toArray()) {
+        const QJsonObject t = item.toObject();
+        const QString id = t.value("id").toString();
+        if (!slug.match(id).hasMatch() || seen.contains(id))
+            continue;
+        seen << id;
+        const QString name = t.value("name").toString().simplified().left(60);
+        tools.append(QVariantMap{{"id", id}, {"name", name.isEmpty() ? id : name}, {"used", t.value("used").toBool()}});
+        if (tools.size() == 8)
+            break;
+    }
+    return tools;
+}
+
 QVariantMap Kit::parseAgentsView(const QByteArray &json) {
     const QJsonDocument doc = QJsonDocument::fromJson(json);
     if (!doc.isObject() || !doc.object().value("agents").isArray())
@@ -792,6 +812,7 @@ QVariantMap Kit::parseAgentsView(const QByteArray &json) {
                                   {"sessionId", a.value("sessionId").toString()},
                                   {"script", a.value("script").toString()},
                                   {"brief", a.value("brief").toString()},
+                                  {"tools", agentTools(a.value("tools"))},
                                   {"questions", waiting},
                                   {"suggestions", qMax(0, a.value("suggestions").toInt())}});
     }

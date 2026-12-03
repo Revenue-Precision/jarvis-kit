@@ -49,4 +49,4 @@ macx {
     SOURCES += src/portalfilepicker.cpp
 }
 
-RESOURCES += src/resources.qrc
+RESOURCES += src/resources.qrc src/logos.qrc

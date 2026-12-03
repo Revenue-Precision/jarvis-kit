@@ -5,13 +5,18 @@ import "../mac"
 // One row of a SettingsGroup (SPEC 4.10): 40 pt or more, the label on the
 // left with an optional line under it in callout text2, the control on the
 // right (the row's children), and an optional 28 pt tile with a symbol in
-// front. A hairline inset 12 sits above every row but the first.
+// front (or, with `brand`, the service's own mark: Gmail, Slack, an MCP
+// server). A hairline inset 12 sits above every row but the first.
 //     SettingsRow { title: qsTr("Working folder"); MacButton { size: "small"; text: qsTr("Change…") } }
 Item {
     id: root
     property string title
     property string description
     property string icon: ""                 // a tile in front
+    property string brand: ""                // or the mark of the service this row is (BrandTile finds it)
+    property string brandLabel: ""           // its name, for a letter when it has no mark
+    property bool brandDimmed: false         // not connected
+    property bool brandByLabel: true         // false: only `brand` names the mark
     property string status: ""               // or a status mark in the tile (SPEC 2.4)
     property bool monoDescription: false     // a path or a command
     property bool singleLine: monoDescription // the description on one line, elided in the middle
@@ -28,7 +33,7 @@ Item {
     default property alias trailing: trail.data
 
     width: parent ? parent.width : Mac.size.settingsForm
-    implicitHeight: Math.max(40, Math.max(labels.implicitHeight, tile.visible ? 28 : 0, trail.implicitHeight) + 16)
+    implicitHeight: Math.max(40, Math.max(labels.implicitHeight, tile.visible || mark.visible ? 28 : 0, trail.implicitHeight) + 16)
 
     HoverHandler { id: hover }
     Rectangle {
@@ -54,7 +59,7 @@ Item {
     }
     Rectangle {
         id: tile
-        visible: root.icon.length > 0 || root.status.length > 0
+        visible: !mark.visible && (root.icon.length > 0 || root.status.length > 0)
         x: 12
         anchors.verticalCenter: parent.verticalCenter
         width: 28
@@ -64,9 +69,22 @@ Item {
         IconGlyph { visible: root.icon.length > 0; anchors.centerIn: parent; name: root.icon; size: 14; color: theme.text2 }
         MacStatusDot { visible: root.status.length > 0; anchors.centerIn: parent; status: root.status || "idle" }
     }
+    BrandTile {
+        id: mark
+        objectName: "brandTile"
+        visible: root.brand.length > 0 || root.brandLabel.length > 0
+        byLabel: root.brandByLabel
+        x: 12
+        anchors.verticalCenter: parent.verticalCenter
+        size: 28
+        brand: root.brand
+        label: root.brandLabel
+        glyph: root.icon
+        dimmed: root.brandDimmed
+    }
     Column {
         id: labels
-        x: tile.visible ? 52 : 12
+        x: tile.visible || mark.visible ? 52 : 12
         width: Math.max(80, trail.x - x - 12)
         anchors.verticalCenter: parent.verticalCenter
         spacing: 2
