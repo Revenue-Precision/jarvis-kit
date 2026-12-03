@@ -164,7 +164,10 @@ public:
     // add --template <key> [--at "08:30"] [--watch <folder>]: switches it on (no
     // Claude call), then the templates and the agents are read again. A line
     // saying what is on and when goes to done(); agentTemplateSwitched says how
-    // it went, with the kit's own words when it refused.
+    // it went, with the kit's own words when it refused. agentTemplateSet does the
+    // same with everything the person can make of a template (options: at, folder,
+    // weekends, name, note), and also changes one that is already on.
+    Q_INVOKABLE void agentTemplateSet(const QString &key, const QVariantMap &options, const QString &language = QString());
     Q_INVOKABLE void agentTemplateOn(const QString &key, const QString &at, const QString &folder,
                                      const QString &language = QString());
 

@@ -101,7 +101,7 @@ FocusScope {
     property string macInspector: ""
     onMacInspectorChanged: selectedSuggestion = ""
     // The HUD look has its own pop-ups: the inspector closes when the look changes.
-    onMacPlainChanged: if (!macPlain) macInspector = ""
+    onMacPlainChanged: if (!macPlain) { macInspector = ""; if (mode === "templates") mode = "map" }
     // Read by Main.qml's toolbar: no title in the toolbar, the canvas behind, the items below.
     readonly property string macTitle: ""
     readonly property var macBackground: macPlain ? (mode === "list" ? appTheme.background : appTheme.canvas) : undefined
@@ -130,8 +130,10 @@ FocusScope {
     // New Agent: the kit's ready-made agents to switch on (AgentTemplates.qml), where
     // it has them (jarvis-routine, with Jarvis for Mac). Without them, and from
     // "Describe Your Own…" there, Jarvis makes one in the chat from what you tell it.
+    // On the Templates page the ready-made ones are already in front of the person: there
+    // New Agent is one of their own.
     function newAgent() {
-        if (kit.hasAgentTemplates) templatePicker.show()
+        if (kit.hasAgentTemplates && !templatesMode) templatePicker.show()
         else describeAgent()
     }
     function describeAgent() {
@@ -139,12 +141,20 @@ FocusScope {
     }
 
     // ---- state ----
-    property string mode: "map"          // map, cards or list
+    property string mode: "map"          // map, cards or list; on a Mac (Plain) also templates
+    // The Templates tab: the kit's ready-made agents, as a page (pages/MacAgentTemplates.qml).
+    readonly property bool templatesMode: macPlain && mode === "templates"
+    onTemplatesModeChanged: if (templatesMode) { macInspector = ""; loadTemplates() }
+    function loadTemplates() {
+        kit.loadAgentTemplates(typeof translator !== "undefined" && translator.language ? translator.language : "")
+        // what is connected, so a template that needs Slack can say it isn't
+        if (typeof connections !== "undefined" && connections && !connections.checking) connections.refresh()
+    }
     property bool animate: true
     readonly property bool keysVisible: keys.opened
     property string currentId: ""
     property real now: Date.now()
-    readonly property bool viewMode: kit.hasAgentsView && mode !== "list"
+    readonly property bool viewMode: kit.hasAgentsView && mode !== "list" && mode !== "templates"
     readonly property var agents: kit.agentsView.agents || []
     readonly property var groups: kit.agentsView.groups || []
     readonly property real nextReviewMs: kit.agentsView.nextReviewMs || 0
@@ -370,7 +380,7 @@ FocusScope {
         let handled = true
         if (key === Qt.Key_R) refresh()
         else if (key === Qt.Key_H) setTheme(hud ? "plain" : "hud")
-        else if (mode === "list") handled = false
+        else if (mode === "list" || mode === "templates") handled = false   // no agents to move among
         // Up and down pick a suggestion in the open panel (when it has some) or the suggestions.
         else if ((key === Qt.Key_Up || key === Qt.Key_Down) && (suggestionsShown || (panelShown && panelSuggestions.length > 0)))
             moveSuggestion(key === Qt.Key_Up ? -1 : 1)

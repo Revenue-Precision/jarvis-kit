@@ -16,6 +16,8 @@ Item {
     readonly property var theme: tab.appTheme
 
     readonly property bool scrolled: (flick.visible && flick.contentY > 1) || (listFlick.visible && listFlick.contentY > 1)
+                                     || (templates.visible && !!templates.item && templates.item.scrolled === true)
+    readonly property bool templatesShown: tab.mode === "templates"
     readonly property int cardColumns: body.item && body.item.columns ? body.item.columns : 3
     // The Map's agents in the order it has laid them out (the arrow keys walk them so).
     readonly property var mapOrder: tab.mode === "map" && body.item && body.item.order ? body.item.order : null
@@ -192,8 +194,16 @@ Item {
             x: macAgents.inset
             y: Mac.space.xs
             width: pageArea.width - 2 * macAgents.inset
-            MacText { role: "pageTitle"; text: qsTr("Agents") }
+            MacText { role: "pageTitle"; text: macAgents.templatesShown ? qsTr("Agent Templates") : qsTr("Agents") }
+            MacText {
+                visible: macAgents.templatesShown
+                width: parent.width
+                secondary: true
+                elide: Text.ElideRight
+                text: qsTr("Ready-made agents. Switch one on as it is, or make it yours first.")
+            }
             Row {
+                visible: !macAgents.templatesShown
                 height: Mac.lineHeight.body
                 width: parent.width - (rail.visible ? rail.width + Mac.space.l : 0)
                 clip: true
@@ -282,7 +292,7 @@ Item {
         // A refresh that failed while agents are on screen: say the states may be old.
         MacText {
             id: problem
-            visible: kit.agentsViewError.length > 0 && tab.agents.length > 0
+            visible: kit.agentsViewError.length > 0 && tab.agents.length > 0 && !macAgents.templatesShown
             anchors.top: head.bottom
             anchors.topMargin: 4
             x: macAgents.inset
@@ -296,7 +306,7 @@ Item {
         // The Map or the Cards.
         Flickable {
             id: flick
-            visible: tab.mode !== "list" && tab.agents.length > 0
+            visible: tab.mode !== "list" && !macAgents.templatesShown && tab.agents.length > 0
             anchors.top: problem.visible ? problem.bottom : head.bottom
             anchors.topMargin: Mac.space.l
             anchors.left: parent.left
@@ -395,9 +405,22 @@ Item {
             }
         }
 
+        // The Templates: the kit's ready-made agents, as a page of cards (MacAgentTemplates.qml).
+        Loader {
+            id: templates
+            visible: macAgents.templatesShown
+            active: macAgents.templatesShown
+            anchors.top: head.bottom
+            anchors.topMargin: Mac.space.l
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            source: "MacAgentTemplates.qml"
+        }
+
         // No agents yet (or not read yet): the shared empty state, about 35% of the way down.
         Column {
-            visible: tab.mode !== "list" && tab.agents.length === 0
+            visible: tab.mode !== "list" && !macAgents.templatesShown && tab.agents.length === 0
             anchors.horizontalCenter: parent.horizontalCenter
             y: Math.max(head.y + head.height + 40, pageArea.height * 0.35 - height / 2)
             spacing: 14
@@ -417,6 +440,13 @@ Item {
                 kind: "primary"
                 text: qsTr("New Agent…")
                 onClicked: tab.newAgent()
+            }
+            MacButton {
+                visible: kit.agentsViewLoaded && kit.agentsViewError.length === 0 && kit.hasAgentTemplates
+                anchors.horizontalCenter: parent.horizontalCenter
+                kind: "link"
+                text: qsTr("Browse the Templates")
+                onClicked: tab.mode = "templates"
             }
             MacButton {
                 visible: kit.agentsViewLoaded && kit.agentsViewError.length > 0

@@ -99,6 +99,7 @@
         <file>pages/ListSection.qml</file>
         <file>pages/MacAgentCards.qml</file>
         <file>pages/MacAgentPanel.qml</file>
+        <file>pages/MacAgentTemplates.qml</file>
         <file>pages/MacAgentsList.qml</file>
         <file>pages/MacAgents.qml</file>
         <file>pages/MacAgentsMap.qml</file>

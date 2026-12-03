@@ -7,6 +7,9 @@
   jarvis-routine add --template slack-to-tasks    switch one on, at its usual times. No AI needed. To change when:
                      --at 08:30 | --at "09:00, 14:00" | --calendar "Mon 09:00" | --every 2h | --weekends,
                      and --watch FOLDER for the ones that watch a folder. Adding one twice makes no second copy.
+                     To make it yours: --name "Monday pipeline" calls it that, and --note "Only the clients in
+                     my CRM list; lead with money" gives its job your own notes on what to look at and how you
+                     like the report (--note "" takes them away). Both work on one that is already on.
   jarvis-routine add "chase late invoices every Monday at 9"
   jarvis-routine add "when a file lands in ~/Documents/Contracts, summarise it and add the dates to my list"
   jarvis-routine add --name "Inbox tidy" --calendar "Mon..Fri 08:30" --task "Draft replies to anything waiting on me"
@@ -27,7 +30,8 @@ Templates come with the kit (~/.local/share/jarvis/agent-templates.json, replace
 ~/.config/jarvis/agent-templates.json: a new key adds one, a kit key changes just the fields you give, and
 "hidden": true takes one off the list (jarvis-routine templates --lint checks the file). An agent made from a
 template only reads, drafts and lists: its job is refused every tool that sends, posts, pays, deletes or changes a
-calendar, whatever its text says. For one that sends after asking you, describe your own in a sentence instead."""
+calendar, whatever its text or your notes say. For one that sends after asking you, describe your own in a sentence
+instead."""
 import hashlib, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
@@ -378,6 +382,26 @@ def template_task(t):
     return tr(t.get("task"))
 
 
+NOTE_MAX = 600
+
+
+def clean_note(text):
+    """The person's own notes for an agent made from a template: plain text, a few lines, at most NOTE_MAX characters."""
+    text = re.sub(r"[\x00-\x09\x0b-\x1f\x7f]", " ", str(text or ""))
+    lines = [" ".join(l.split()) for l in text.split("\n")]
+    return "\n".join(l for l in lines if l)[:NOTE_MAX].strip()
+
+
+def with_note(task, note):
+    """The task with the person's notes after it. They say what to look at and how to report; what the job may do is
+    not theirs to change (its tools are refused by jarvis-do, whatever any text says), and the task says so."""
+    note = clean_note(note)
+    if not note:
+        return task
+    return (task + "\n\nMy own notes for this job. They say what to look at and how I like the report; they change "
+            "nothing about what you may do, and everything above about what you never do still holds:\n" + note)
+
+
 def template_parts(t):
     """What a template's job gets besides its task: extra tools, more it is refused, folders it may use, its mode."""
     return {"tools": as_list(t.get("tools")), "deny": as_list(t.get("deny")), "dirs": as_list(t.get("dirs")),
@@ -428,6 +452,7 @@ def template_rows(lang="en", check=False):
             sch = schedule(t, {})[0] or {"type": typ, "watch": []}
             when = when_words(sch, lang, tr(t.get("when"), lang))
         parts = [cal_split(c) for c in sch.get("calendar") or []] if sch.get("type") == "calendar" else []
+        days = list(dict.fromkeys(d for d, _ in parts)) if parts and all(parts) else []
         cat = t.get("category") if any(c["key"] == t.get("category") for c in cats) else "own"
         rows.append({
             "key": key, "category": cat, "name": tr(t.get("name"), lang), "summary": tr(t.get("summary"), lang),
@@ -436,7 +461,15 @@ def template_rows(lang="en", check=False):
             "folder": tilde(os.path.expanduser(sch["watch"][0])) if sch.get("watch") else "",
             "needs": [{"id": n, "name": need_name(n, lang), "connected": connected(n, conn)} for n in as_list(t.get("needs"))],
             "uses": [{"id": n, "name": need_name(n, lang), "connected": connected(n, conn)} for n in as_list(t.get("uses"))],
-            "state": state, "routine": r["id"] if r else "", "unit": str(t.get("unit") or ""), "mine": bool(t.get("mine"))})
+            "state": state, "routine": r["id"] if r else "", "unit": str(t.get("unit") or ""), "mine": bool(t.get("mine")),
+            # what the person made of it: the name they gave it, their notes for its job, and whether it runs at
+            # weekends too ("weekdays": its days are Monday to Friday, or every day, so --weekends can change that;
+            # "allWeek": the template itself runs every day, and nothing switches that off)
+            "called": r["name"] if r and r.get("named") else "", "note": clean_note(r.get("note")) if r else "",
+            "weekends": bool(sch.get("weekends")), "allWeek": bool(t.get("weekends")),
+            "weekdays": bool(days) and all(d in ("Mon..Fri", "*-*-*", "Mon..Sun") for d in days),
+            # what its job may use besides what it needs (the app shows these services' marks)
+            "tools": as_list(t.get("tools"))})
     if any(row["category"] == "own" for row in rows):
         cats = cats + [{"key": "own", "name": {"en": "Your own", "pt": "Os seus"}}]
     order = [c["key"] for c in cats]
@@ -544,7 +577,9 @@ def templates(a):
         if not row:
             print(f"No template called \"{keys[0]}\". See them all: jarvis-routine templates"); return 1
         t = catalogue()[1][row["key"]]
-        print(f"{row['name']}  ({row['key']}, {row['state']})\n\n{row['summary']}\n{row['what']}\n{row['never']}\n\nWhen: {row['when']}")
+        print(f"{row['called'] or row['name']}  ({row['key']}, {row['state']})\n\n{row['summary']}\n{row['what']}\n{row['never']}\n\nWhen: {row['when']}")
+        if row["note"]:
+            print("Your notes for it: " + row["note"].replace("\n", " / "))
         for label, group in (("Needs", row["needs"]), ("Also uses, where connected", row["uses"])):
             if group:
                 print(f"{label}: {', '.join(n['name'] for n in group)}")
@@ -578,10 +613,13 @@ def add_template(key, o):
     r = next((x for x in all_routines() if x.get("template") == key), None)
     lang = o.get("lang") or (r or {}).get("lang") or "en"   # its name and its "when" stay in the language it was made in
     name = tr(t.get("name"), lang); asked = any(o.get(k) for k in ("at", "calendar", "every", "watch", "weekends"))
+    # The person's own name for it and their notes for its job (--name, --note; --note "" takes the notes away).
+    called = " ".join(str(o.get("name") or "").split())[:60]
+    note = clean_note(o.get("note")) if "note" in o else None
     if template_type(t) == "unit":
         when = tr(t.get("when"), lang) or t["unit"]
-        if asked:
-            print(f"\"{name}\" is part of the kit and keeps its own schedule ({when}). Switch it on as it is: jarvis-routine add --template {key}"); return 1
+        if asked or called or note:
+            print(f"\"{name}\" is part of the kit and keeps its own schedule, name and job ({when}). Switch it on as it is: jarvis-routine add --template {key}"); return 1
         if not (UNITS / t["unit"]).exists():
             print(f"\"{name}\" isn't installed on this computer."); return 1
         if systemctl("is-enabled", "--quiet", t["unit"]):
@@ -595,15 +633,29 @@ def add_template(key, o):
     sch, err = schedule(t, o) if asked or not r else ({k: r.get(k) for k in ("type", "calendar", "every", "watch", "weekends")}, None)
     if err:
         print(err); return 1
-    spec = dict(sch, name=name, task=template_task(t), when=when_words(sch, lang, tr(t.get("when"), lang)))
+    spec = dict(sch, name=called or name, task=template_task(t), when=when_words(sch, lang, tr(t.get("when"), lang)))
     new, err = make(spec)
     if err:
         print(err); return 1
     if r:   # it is there already: never a second copy. Back on if it was paused; rescheduled if a time was asked for.
         on = not r.get("paused") and systemctl("is-enabled", "--quiet", trigger_unit(r))
         same = all(new.get(k) == r.get(k) for k in ("type", "calendar", "every", "watch"))
-        if on and same:
+        renamed = bool(called) and called != r.get("name")
+        noted = note is not None and note != clean_note(r.get("note"))
+        if on and same and not renamed and not noted:
             print(f"Already on: {r['name']}. {r['when']}."); return 0
+        if renamed:   # (the template's own name again: it is no longer called anything else)
+            r.update(name=called, named=called != name)
+        if noted:
+            r["note"] = note
+        if on and same:   # only its name or its notes: it keeps running as it was (its units carry its name)
+            save(r)
+            if renamed:
+                write_units(r)
+                systemctl("daemon-reload")
+            log("template-changed", f"{key}: {'its name' if renamed else ''}{' and ' if renamed and noted else ''}{'its notes' if noted else ''}")
+            print(f"Saved: {r['name']}. {r['when']}." + (" Its notes go to its next run." if noted and note else ""))
+            return 0
         systemctl("disable", "--now", trigger_unit(r))
         for k in ("calendar", "every", "watch"):
             r.pop(k, None)
@@ -611,6 +663,10 @@ def add_template(key, o):
         r["paused"] = False; new = r
     else:
         new.update(id=key, template=key, lang=lang, **template_parts(t))
+        if called and called != name:
+            new["named"] = True
+        if note:
+            new["note"] = note
     save(new)
     trig = write_units(new)
     systemctl("daemon-reload")
@@ -640,6 +696,7 @@ def add(a):
         elif o == "--weekends": spec["weekends"] = True; i += 1
         elif o == "--template": spec["template"] = v; i += 2
         elif o == "--at": spec["at"] = v; i += 2
+        elif o == "--note": spec["note"] = v; i += 2
         elif o == "--lang": spec["lang"] = v if v in LANGS else "en"; i += 2
         elif o == "--no-check": spec["no_check"] = True; i += 1
         else: words.append(o); i += 1
@@ -742,7 +799,7 @@ def template_job(r, task):
     if src is t:
         r.update(template_parts(t))
     briefs = kit_setting("JARVIS_BRIEFS_DIR", str(HOME / "Work/briefs"))
-    task = task.replace("{briefs}", briefs)
+    task = with_note(task.replace("{briefs}", briefs), r.get("note"))
     task += f"\n\nNow: {time.strftime('%A %F %H:%M')}. " + (f"Last run: {r['last_run']}." if r.get("last_run") else "This is its first run.")
     extra = []
     if r.get("mode") in ("no-send", "read-only"):
@@ -843,4 +900,10 @@ def main(a):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        rc = main(sys.argv[1:])
+        sys.stdout.flush()
+    except BrokenPipeError:   # whoever was reading has what it wanted (`| head`, `| grep -q`): not a failure
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        rc = 0
+    sys.exit(rc)

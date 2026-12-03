@@ -59,7 +59,7 @@ function brandsJs() {
 //
 // Which brand a connection, an MCP server, a model or an agent's tool is, and where its
 // mark is. find() takes whatever names the thing (an id like "gmail", "claude.ai Google
-// Calendar", "npx -y @modelcontextprotocol/server-github", "https://mcp.notion.com/mcp")
+// Calendar", "npx -y github-mcp-server", "https://mcp.notion.com/mcp")
 // and gives the brand's id, or "" when it is none of these.
 
 const list = [

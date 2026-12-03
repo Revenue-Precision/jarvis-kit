@@ -690,6 +690,7 @@ QString Kit::readFile(const QString &path) const {
 namespace {
 constexpr int kAgentReport = 256 * 1024;
 constexpr int kAgentMessage = 4000;
+constexpr int kAgentTemplateNote = 600;   // the person's notes for a template's job (jarvis-routine keeps as many)
 constexpr int kAgentLine = 240;
 constexpr int kAgentDetail = 3000;
 
@@ -1142,14 +1143,31 @@ void Kit::readAgentTemplates(const QString &language, std::function<void()> afte
 }
 
 void Kit::agentTemplateOn(const QString &key, const QString &at, const QString &folder, const QString &language) {
+    agentTemplateSet(key, {{"at", at}, {"folder", folder}}, language);
+}
+
+// Switches a template on, or changes one that is on, with what the person made of it:
+// "at" (its times of day), "folder" (the one it watches), "weekends" (true: Saturdays and
+// Sundays too), "name" (their own name for it) and "note" (their notes for its job; given
+// and empty takes the notes away). Each is one argument to jarvis-routine, never a shell line.
+void Kit::agentTemplateSet(const QString &key, const QVariantMap &options, const QString &language) {
     static const QRegularExpression shape("^[a-z0-9][a-z0-9-]{1,40}$");
     if (!hasAgentTemplates() || !shape.match(key).hasMatch() || !m_agentTemplateBusy.isEmpty())
         return;   // one at a time, and only a template's key reaches the command line
     QStringList args{"add", "--template", key, "--no-check"};   // this window knows what is connected already
-    if (!at.simplified().isEmpty())
-        args << "--at" << at.simplified();
-    if (!folder.trimmed().isEmpty())
-        args << "--watch" << folder.trimmed();
+    const QString at = options.value("at").toString().simplified();
+    const QString folder = options.value("folder").toString().trimmed();
+    const QString name = options.value("name").toString().simplified().left(60);
+    if (!at.isEmpty())
+        args << "--at" << at;
+    if (!folder.isEmpty())
+        args << "--watch" << folder;
+    if (options.value("weekends").toBool())
+        args << "--weekends";
+    if (!name.isEmpty())
+        args << "--name" << name;
+    if (options.contains("note"))
+        args << "--note" << options.value("note").toString().left(kAgentTemplateNote).trimmed();
     if (language.startsWith("pt"))
         args << "--lang" << "pt";
     m_agentTemplateBusy = key;
@@ -1171,8 +1189,10 @@ void Kit::agentTemplateOn(const QString &key, const QString &at, const QString &
             QString line = tr("The agent is on.");
             for (const QVariant &value : std::as_const(m_agentTemplates)) {
                 const QVariantMap row = value.toMap();
+                const QString called = row.value("called").toString();   // the person's own name for it
                 if (row.value("key").toString() == key && !row.value("name").toString().isEmpty())
-                    line = tr("%1 is on · %2").arg(row.value("name").toString(), row.value("when").toString());
+                    line = tr("%1 is on · %2").arg(called.isEmpty() ? row.value("name").toString() : called,
+                                                   row.value("when").toString());
             }
             emit done(line);
             emit agentTemplateSwitched(key, true, line);

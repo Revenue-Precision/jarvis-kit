@@ -6996,6 +6996,27 @@ ApplicationWindow {
         QVERIFY(readFile(log).startsWith("[add][--template][slack-to-tasks][--no-check][--lang][pt]\n"));
         QVERIFY(readFile(log).contains("[templates][--json][--lang][pt]\n"));
 
+        // Made theirs: a name, notes for its job, weekends. Each is one argument, as typed but
+        // for the spaces around it; notes may run over lines.
+        QFile::remove(log);
+        kit.agentTemplateSet("email-replier", {{"at", "07:30"}, {"weekends", true}, {"name", "  Morning   replies "},
+                                               {"note", " Only clients.\nLead with money. "}}, "");
+        QTRY_COMPARE(switched.count(), 4);
+        QCOMPARE(readFile(log), QByteArray("[add][--template][email-replier][--no-check][--at][07:30][--weekends][--name][Morning replies]"
+                                           "[--note][Only clients.\nLead with money.]\n[templates][--json]\n"));
+        // Notes given and empty take the notes away; with no "note" nothing is said of them.
+        QFile::remove(log);
+        kit.agentTemplateSet("email-replier", {{"note", ""}}, "");
+        QTRY_COMPARE(switched.count(), 5);
+        QVERIFY(readFile(log).startsWith("[add][--template][email-replier][--no-check][--note][]\n"));
+        // As long as the kit keeps: a name of 60 characters, notes of 600. Words that look like
+        // options are still the name and the notes.
+        QFile::remove(log);
+        kit.agentTemplateSet("email-replier", {{"name", QString("--weekends ") + QString(80, 'n')}, {"note", QString("--at 03:00 ") + QString(700, 'x')}}, "");
+        QTRY_COMPARE(switched.count(), 6);
+        QVERIFY(readFile(log).startsWith(QByteArray("[add][--template][email-replier][--no-check][--name][--weekends ") + QByteArray(49, 'n')
+                                         + "][--note][--at 03:00 " + QByteArray(589, 'x') + "]\n"));
+
         // A jarvis-routine from before templates prints its help: said so, in words to act on.
         script(paths.bin + "/jarvis-routine", "#!/bin/sh\necho 'usage: jarvis-routine add|list|run|rm'\nexit 1\n");
         kit.loadAgentTemplates();
@@ -7640,6 +7661,349 @@ ApplicationWindow {
         QCOMPARE(calls().last(), QString("prompt:Make me a new scheduled agent that "));
     }
 
+    // ---- Agents › Templates on a Mac: the ready-made agents as a page, and making one yours ----
+
+    // A templates listing with fields of one template changed (what the kit says after a change).
+    static QByteArray templatesWith(const QByteArray &json, const QString &key, const QJsonObject &fields)
+    {
+        QJsonObject all = QJsonDocument::fromJson(json).object();
+        QJsonArray rows;
+        for (const auto &value : all.value("templates").toArray()) {
+            QJsonObject row = value.toObject();
+            if (row.value("key").toString() == key)
+                for (auto it = fields.begin(); it != fields.end(); ++it)
+                    row[it.key()] = it.value();
+            rows.append(row);
+        }
+        all["templates"] = rows;
+        return QJsonDocument(all).toJson();
+    }
+
+    void macAgentsHaveATemplatesPage()
+    {
+        auto rig = macAgentsRig(agentsListNow("agents/list.json"), QSize(1100, 800));
+        QVERIFY(rig);
+        const TemplatesShell shell = templatesShell(rig->engine.get(), rig->dir);
+        QVERIFY(shell.win && shell.connections);
+        QString log = templatesKit(rig->dir, rig->paths);
+        QQuickWindow *window = rig->window;
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        const auto calls = [&] { return shell.win->property("calls").toStringList(); };
+        const auto named = [&](const QString &name, QQuickItem *in = nullptr) { return itemsNamed(window, name, in).value(0); };
+        const auto card = [&](const char *key) { return named(QString("galleryCard-") + key); };
+        const auto textOf = [&](const char *name, QQuickItem *in = nullptr) {
+            QQuickItem *item = named(name, in);
+            return item ? item->property("text").toString() : QString("(not there)");
+        };
+        const auto words = [&](QQuickItem *in) {
+            QStringList all;
+            if (in)
+                for (QQuickItem *text : MacAgentsRig::shown(in, [](QQuickItem *i) { return i->inherits("QQuickText") && !i->property("text").toString().isEmpty(); }))
+                    all << text->property("text").toString();
+            return all.join(" | ");
+        };
+        const auto shownCards = [&] {
+            QStringList keys;
+            for (const char *key : {"slack-to-tasks", "email-replier", "inbox-digest", "folder-summary"})
+                if (card(key))
+                    keys << key;
+            return keys.join(" ");
+        };
+        const auto logged = [&] { return QString::fromUtf8(readFile(log)).split('\n', Qt::SkipEmptyParts); };
+        QObject *sheet = nullptr;
+        const auto sheetOpen = [&] { return sheet && sheet->property("opened").toBool(); };
+        // (shut is gone from the screen: while it fades out it still takes the clicks)
+        const auto sheetShut = [&] { return sheet && !sheet->property("visible").toBool(); };
+
+        // The toolbar: Templates is the fourth of Map | Cards | List, where the kit has templates.
+        QObject *tools = QQmlExpression(qmlContext(rig->tab), rig->tab, "macToolbar.createObject(parent)").evaluate().value<QObject *>();
+        QVERIFY(tools);
+        QObject *modes = tools->findChild<QObject *>("agentsModes");
+        QVERIFY(modes);
+        QCOMPARE(modes->property("model").toStringList(), (QStringList{"Map", "Cards", "List", "Templates"}));
+        QVERIFY(rig->body());
+        QVERIFY(QMetaObject::invokeMethod(modes, "activated", Q_ARG(int, 3)));
+        QCOMPARE(rig->tab->property("mode").toString(), QString("templates"));
+        QCOMPARE(modes->property("currentIndex").toInt(), 3);
+        delete tools;
+
+        // The page: the kit's templates as cards under their categories, in place of the Map.
+        QTRY_COMPARE(shownCards(), QString("slack-to-tasks email-replier inbox-digest folder-summary"));
+        sheet = window->findChild<QObject *>("templateSheet");
+        QVERIFY(sheet);
+        QVERIFY(!rig->body());
+        QVERIFY(!named("toolsRail"));
+        QVERIFY(logged().contains("[templates][--json]"));
+        const QString page = words(rig->tab);
+        for (const char *expected : {"Agent Templates", "Ready-made agents. Switch one on as it is, or make it yours first.",
+                                     "Tasks", "Email", "Files and code", "All", "On · 1", "Slack to tasks", "Inbox digest",
+                                     "One short list of what came in today.", "Describe Your Own…"})
+            QVERIFY2(page.contains(QString::fromUtf8(expected)), expected);
+        // Each card: the marks of what it works with (what it needs first; one not connected is
+        // faded), when it runs, or what it still needs; and whether it is on.
+        QTRY_COMPARE(marksOf(card("slack-to-tasks")), QString("slack~ (check)"));
+        QCOMPARE(marksOf(card("email-replier")), QString("gmail"));
+        QCOMPARE(marksOf(card("inbox-digest")), QString("gmail (globe)"));
+        QCOMPARE(marksOf(card("folder-summary")), QString("(folder)"));
+        QCOMPARE(textOf("cardWhen", card("slack-to-tasks")), QString("Needs Slack"));
+        QCOMPARE(textOf("cardWhen", card("email-replier")), QString("Weekdays at 08:00 and 14:00"));   // Gmail is connected, whatever the kit thought
+        QCOMPARE(textOf("cardWhen", card("folder-summary")), QString("When a file lands in the folder"));
+        QCOMPARE(textOf("cardState", card("email-replier")), QString("On"));
+        QVERIFY(!named("cardState", card("inbox-digest")));
+        QVERIFY(!named("cardSwitchOn", card("email-replier")));   // it is on already
+        QCOMPARE(textOf("cardSwitchOn", card("inbox-digest")), QString("Switch On"));
+        QCOMPARE(textOf("cardCustomise", card("inbox-digest")), QString::fromUtf8("Customise…"));
+        const auto spoken = [](QQuickItem *item) { return QQmlExpression(qmlContext(item), item, "Accessible.name").evaluate().toString(); };
+        QCOMPARE(spoken(card("slack-to-tasks")),
+                 QString("Slack to tasks, Turns what people ask of you in Slack into tasks., Weekdays at 09:00, 13:00 and 17:00, Needs Slack"));
+        QCOMPARE(spoken(card("email-replier")), QString("Email replier, Drafts replies to the email that needs one., Weekdays at 08:00 and 14:00, On"));
+        // Side by side where there is room, and nothing past the page's edge.
+        QCOMPARE(card("email-replier")->mapToScene(QPointF()).y(), card("inbox-digest")->mapToScene(QPointF()).y());
+        QVERIFY(card("email-replier")->mapToScene(QPointF()).x() < card("inbox-digest")->mapToScene(QPointF()).x());
+        shot(window, "templates-page");
+
+        // The chips narrow it to a category, or to what is on; the search to what the words name
+        // (a service's name too).
+        clickOn(window, named("galleryChip-email"));
+        QTRY_COMPARE(shownCards(), QString("email-replier inbox-digest"));
+        clickOn(window, named("galleryChip-on"));
+        QTRY_COMPARE(shownCards(), QString("email-replier"));
+        clickOn(window, named("galleryChip-all"));
+        QTRY_COMPARE(shownCards(), QString("slack-to-tasks email-replier inbox-digest folder-summary"));
+        QQuickItem *search = named("gallerySearch");
+        QVERIFY(search);
+        search->setProperty("text", "gmail today");
+        QTRY_COMPARE(shownCards(), QString("inbox-digest"));
+        search->setProperty("text", "slack");
+        QTRY_COMPARE(shownCards(), QString("slack-to-tasks"));
+        search->setProperty("text", "payroll");
+        QTRY_COMPARE(shownCards(), QString());
+        QVERIFY(named("galleryNone"));
+        QVERIFY(words(rig->tab).contains("No template matches"));
+        QVERIFY(!named("galleryDescribe"));
+        search->setProperty("text", "");
+        QTRY_COMPARE(shownCards(), QString("slack-to-tasks email-replier inbox-digest folder-summary"));
+        QVERIFY(calls().isEmpty());
+
+        // When the kit says no to a card's Switch On, its words are where they can be read: the sheet.
+        script(rig->paths.bin + "/jarvis-routine", QString(
+            "#!/bin/sh\n[ \"$1\" = templates ] && cat '%1/templates.json' && exit 0\n"
+            "echo 'Gmail is not connected yet. Connect it in Settings, then try again.'\nexit 1\n").arg(rig->dir.path()));
+        clickOn(window, named("cardSwitchOn", card("inbox-digest")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);   // the sheet has faded in
+        QCOMPARE(textOf("sheetTitle"), QString("Inbox digest"));
+        QCOMPARE(textOf("sheetFailure"), QString("Gmail is not connected yet. Connect it in Settings, then try again."));
+        QCOMPARE(sheet->property("y").toInt(), 52);
+        QVERIFY(sheet->property("modal").toBool());
+        QVERIFY(sheet->property("height").toReal() <= window->height() - 52 - 24);
+        clickOn(window, named("sheetCancel"));
+        QTRY_VERIFY(sheetShut());
+        log = templatesKit(rig->dir, rig->paths);
+
+        // Switch On, on a card: the template as it is, in one fixed command.
+        QSignalSpy said(rig->kit.get(), &Kit::done);
+        QFile::remove(log);
+        clickOn(window, named("cardSwitchOn", card("inbox-digest")));
+        QTRY_COMPARE(said.count(), 1);
+        QCOMPARE(said.first().first().toString(), QString::fromUtf8("Inbox digest is on · Weekdays at 16:45"));
+        QCOMPARE(logged().value(0), QString("[add][--template][inbox-digest][--no-check]"));
+        QTRY_COMPARE(textOf("cardState", card("inbox-digest")), QString("On"));
+        QCOMPARE(textOf("cardWhen", card("inbox-digest")), QString("Weekdays at 16:45"));
+        QVERIFY(words(rig->tab).contains(QString::fromUtf8("On · 2")));
+        QVERIFY(sheetShut());   // the button's click was the button's: the card under it didn't open the sheet
+        // A click on the card itself, anywhere but its buttons, opens the sheet for it.
+        clickOn(window, named("cardWhen", card("email-replier")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        QCOMPARE(textOf("sheetTitle"), QString("Email replier"));
+        QCOMPARE(textOf("sheetApply"), QString("Save"));
+        clickOn(window, named("sheetCancel"));
+        QTRY_VERIFY(sheetShut());
+
+        // Customise…: what it does and never does, what it works with, and what can be made theirs.
+        clickOn(window, named("cardCustomise", card("slack-to-tasks")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        QCOMPARE(textOf("sheetTitle"), QString("Slack to tasks"));
+        QCOMPARE(textOf("sheetNever"), QString("Slack to tasks never sends, posts, pays or deletes without asking."));
+        QQuickItem *body = named("sheetTitle")->parentItem()->parentItem();
+        QVERIFY(words(body).contains("What Slack to tasks does, in a few lines."));
+        QCOMPARE(words(named("sheetMark-slack")), QString::fromUtf8("Slack | Not connected | Connect…"));
+        QCOMPARE(words(named("sheetMark-tasks")), QString("Your task list"));
+        QCOMPARE(marksOf(named("sheetWorksWith")), QString("slack~ (check)"));
+        QCOMPARE(textOf("sheetName"), QString());
+        QCOMPARE(named("sheetName")->property("placeholderText").toString(), QString("Slack to tasks"));
+        QCOMPARE(textOf("sheetAt"), QString("09:00, 13:00, 17:00"));
+        QVERIFY(named("sheetWeekends"));
+        QCOMPARE(named("sheetWeekends")->property("checked").toBool(), false);
+        QVERIFY(!named("sheetFolder"));
+        QVERIFY(!named("sheetFailure"));
+        QCOMPARE(textOf("sheetApply"), QString("Switch On"));
+        shot(window, "templates-sheet");
+        // The sheet is the only thing that listens: a click on the dimmed page beside it, where a
+        // card's button is, switches nothing on and opens nothing else.
+        QFile::remove(log);
+        const QPointF outside = card("folder-summary")->mapToScene(QPointF(30, 150));   // its Customise… button
+        QVERIFY(!QRectF(sheet->property("x").toReal(), sheet->property("y").toReal(), sheet->property("width").toReal(),
+                        sheet->property("height").toReal()).contains(outside));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, outside.toPoint());
+        QTest::qWait(150);
+        QVERIFY(sheetOpen());
+        QCOMPARE(textOf("sheetTitle"), QString("Slack to tasks"));
+        QVERIFY(!QFile::exists(log));
+        // A name, other times, weekends, notes: each goes to the kit as its own argument.
+        named("sheetName")->setProperty("text", "Asks from Slack");
+        named("sheetAt")->setProperty("text", "08:15, 12:00");
+        clickOn(window, named("sheetWeekends"));
+        QTRY_COMPARE(named("sheetWeekends")->property("checked").toBool(), true);
+        named("sheetNotes")->setProperty("text", "Only the #clients channel.");
+        const QJsonObject made{{"state", "on"}, {"routine", "slack-to-tasks"}, {"called", "Asks from Slack"},
+                               {"note", "Only the #clients channel."}, {"weekends", true}, {"when", "Every day at 08:15 and 12:00"},
+                               {"at", QJsonArray{"08:15", "12:00"}}};
+        write(rig->dir.filePath("after-slack-to-tasks.json"), templatesWith(readFile(rig->dir.filePath("templates.json")), "slack-to-tasks", made));
+        QFile::remove(log);
+        clickOn(window, named("sheetApply"));
+        QTRY_COMPARE(said.count(), 2);
+        QCOMPARE(said.last().first().toString(), QString::fromUtf8("Asks from Slack is on · Every day at 08:15 and 12:00"));
+        QCOMPARE(logged().value(0), QString("[add][--template][slack-to-tasks][--no-check][--at][08:15, 12:00][--weekends]"
+                                            "[--name][Asks from Slack][--note][Only the #clients channel.]"));
+        QTRY_VERIFY(sheetShut());
+        // The card goes by their name for it now (the search finds it by either).
+        QTRY_VERIFY(words(card("slack-to-tasks")).contains("Asks from Slack"));
+        QVERIFY(!words(card("slack-to-tasks")).contains("Slack to tasks"));
+        search->setProperty("text", "slack to tasks");
+        QTRY_COMPARE(shownCards(), QString("slack-to-tasks"));
+        search->setProperty("text", "");
+
+        // One that is on: the sheet shows what it was made, and Save sends only what changed.
+        QTRY_VERIFY(card("slack-to-tasks"));
+        clickOn(window, named("cardCustomise", card("slack-to-tasks")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        QCOMPARE(textOf("sheetTitle"), QString("Asks from Slack"));
+        QCOMPARE(textOf("sheetName"), QString("Asks from Slack"));
+        QCOMPARE(textOf("sheetAt"), QString("08:15, 12:00"));
+        QCOMPARE(named("sheetWeekends")->property("checked").toBool(), true);
+        QCOMPARE(textOf("sheetNotes"), QString("Only the #clients channel."));
+        QCOMPARE(textOf("sheetApply"), QString("Save"));
+        // (nothing changed: nothing is asked of the kit)
+        QFile::remove(log);
+        clickOn(window, named("sheetApply"));
+        QTRY_VERIFY(sheetShut());
+        QTest::qWait(150);
+        QVERIFY(!QFile::exists(log));
+        QCOMPARE(said.count(), 2);
+        // (other notes: the notes alone)
+        clickOn(window, named("cardCustomise", card("slack-to-tasks")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        named("sheetNotes")->setProperty("text", "Lead with what is urgent.");
+        clickOn(window, named("sheetApply"));
+        QTRY_COMPARE(said.count(), 3);
+        QCOMPARE(logged().value(0), QString("[add][--template][slack-to-tasks][--no-check][--note][Lead with what is urgent.]"));
+        QTRY_VERIFY(sheetShut());
+        // (the name and the notes taken away, and weekdays only again: the template's own name
+        // goes back, the notes go empty, and the times go with the days)
+        clickOn(window, named("cardCustomise", card("slack-to-tasks")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        named("sheetName")->setProperty("text", "");
+        named("sheetNotes")->setProperty("text", "");
+        clickOn(window, named("sheetWeekends"));
+        QTRY_COMPARE(named("sheetWeekends")->property("checked").toBool(), false);
+        QFile::remove(log);
+        clickOn(window, named("sheetApply"));
+        QTRY_COMPARE(said.count(), 4);
+        QCOMPARE(logged().value(0), QString("[add][--template][slack-to-tasks][--no-check][--at][08:15, 12:00][--name][Slack to tasks][--note][]"));
+        QTRY_VERIFY(sheetShut());
+        // Notes stop at what the kit keeps.
+        clickOn(window, named("cardCustomise", card("inbox-digest")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        named("sheetNotes")->setProperty("text", QString(700, 'x'));
+        QCOMPARE(textOf("sheetNotes").size(), 600);
+        // Esc closes the sheet, and nothing was asked.
+        QFile::remove(log);
+        QVERIFY(sheet->property("activeFocus").toBool());   // the keys are the sheet's, though a click on the page opened it
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(sheetShut());
+        QVERIFY(!QFile::exists(log));
+
+        // One that watches a folder asks for the folder first; what the kit says when it won't stays in the sheet.
+        clickOn(window, named("cardSwitchOn", card("folder-summary")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        QCOMPARE(textOf("sheetTitle"), QString("Folder summary"));
+        QVERIFY(named("sheetFolder"));
+        QVERIFY(!named("sheetAt"));
+        QVERIFY(!named("sheetWeekends"));
+        QVERIFY(!QFile::exists(log));
+        clickOn(window, named("sheetApply"));
+        QTRY_COMPARE(textOf("sheetFailure"), QString("Choose the folder it should watch, like ~/Downloads."));
+        QVERIFY(!QFile::exists(log));
+        named("sheetFolder")->setProperty("text", "/srv/demo/nowhere");
+        clickOn(window, named("sheetApply"));
+        QTRY_COMPARE(textOf("sheetFailure"), QString("I can't find that folder (/srv/demo/nowhere). Give the full path, like ~/Documents/Contracts."));
+        QCOMPARE(logged().value(0), QString("[add][--template][folder-summary][--no-check][--watch][/srv/demo/nowhere]"));
+        QVERIFY(sheetOpen());
+        QCOMPARE(said.count(), 4);
+        QVERIFY(calls().isEmpty());
+        // Make Your Own Version…: the chat, starting from this one.
+        clickOn(window, named("sheetOwnVersion"));
+        QTRY_VERIFY(sheetShut());
+        QCOMPARE(calls(), QStringList{QString::fromUtf8("prompt:Make me a new scheduled agent like the “Folder summary” template "
+                                                         "(Summarises what lands in a folder.) but ")});
+
+        // A connection it lacks: Connect… goes to Settings › Connections.
+        clickOn(window, named("cardCustomise", card("slack-to-tasks")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        QQuickItem *connect = nullptr;
+        for (QQuickItem *item : MacAgentsRig::shown(named("sheetMark-slack"), [](QQuickItem *i) { return i->property("kind").toString() == "link"; }))
+            connect = item;
+        clickOn(window, connect);
+        QTRY_VERIFY(sheetShut());
+        QCOMPARE(calls().last(), QString("settings:connections"));
+
+        // Describe Your Own…, and New Agent while the templates are in front of the person: the chat.
+        // (it is the last thing on the page: the page scrolls to it)
+        QQuickItem *describe = named("galleryDescribe");
+        QVERIFY(describe);
+        QQuickItem *gallery = describe->parentItem();
+        while (gallery && !gallery->inherits("QQuickFlickable"))
+            gallery = gallery->parentItem();
+        QVERIFY(gallery);
+        QVERIFY(gallery->property("contentHeight").toReal() > gallery->height());
+        gallery->setProperty("contentY", gallery->property("contentHeight").toReal() - gallery->height());
+        QTRY_VERIFY(MacAgentsRig::inScene(describe).bottom() <= window->height());
+        clickOn(window, describe);
+        QTRY_COMPARE(calls().last(), QString("prompt:Make me a new scheduled agent that "));
+        gallery->setProperty("contentY", 0);
+        const int before = calls().size();
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_COMPARE(calls().size(), before + 1);
+        QVERIFY(!rig->tab->findChild<QObject *>("agentTemplates")->property("opened").toBool());
+
+        // A narrow window: one column, each card whole and inside the page.
+        QVERIFY(rig->resize(QSize(520, 700)));
+        QTRY_VERIFY(card("email-replier") && card("inbox-digest"));
+        QTRY_VERIFY(card("email-replier")->mapToScene(QPointF()).y() < card("inbox-digest")->mapToScene(QPointF()).y());
+        for (const char *key : {"slack-to-tasks", "email-replier", "inbox-digest", "folder-summary"}) {
+            const QRectF at = MacAgentsRig::inScene(card(key));
+            QVERIFY2(at.left() >= 0 && at.right() <= 520, key);
+            for (const char *part : {"cardCustomise", "cardWhen"})
+                QVERIFY2(at.contains(MacAgentsRig::inScene(named(part, card(key)))), key);
+        }
+        shot(window, "templates-narrow");
+
+        // Back to the Map: the agents again, with the ones just switched on read from the kit.
+        rig->tab->setProperty("mode", "map");
+        QTRY_VERIFY(rig->body());
+        QVERIFY(!card("email-replier"));
+    }
+
     void slackIsAConnection()
     {
         // Slack is a claude.ai connector, listed with Gmail and Calendar: connected, needing a
@@ -8202,7 +8566,15 @@ private:
                                {"needs", QJsonArray{QJsonObject{{"id", needId}, {"name", needName},
                                                                 {"connected", alreadyOn ? QJsonValue(false) : QJsonValue()}}}},
                                {"uses", QJsonArray{}}, {"state", isOn ? "on" : "off"}, {"routine", isOn ? key : ""},
-                               {"unit", ""}, {"mine", false}};
+                               {"unit", ""}, {"mine", false},
+                               // made theirs (a name, notes, weekends), and the tools its job may use
+                               {"called", ""}, {"note", ""}, {"weekends", false}, {"allWeek", false},
+                               {"weekdays", QString(type) == "calendar"},
+                               {"tools", QJsonArray::fromStringList(
+                                    QString(key) == "slack-to-tasks" ? QStringList{"mcp__claude_ai_Slack__slack_search_public", "Bash(jtask add:*)"}
+                                    : QString(key) == "email-replier" ? QStringList{"mcp__claude_ai_Gmail__create_draft"}
+                                    : QString(key) == "inbox-digest" ? QStringList{"mcp__claude_ai_Gmail__search_threads", "WebSearch"}
+                                    : QStringList{"Read", "Glob"})}};
         };
         const QJsonArray templates{
             row("slack-to-tasks", "tasks", "Slack to tasks", "Turns what people ask of you in Slack into tasks.", "calendar",

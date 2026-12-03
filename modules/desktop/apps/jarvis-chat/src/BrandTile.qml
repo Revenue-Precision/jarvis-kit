@@ -24,7 +24,7 @@ Item {
     readonly property bool hovered: hover.hovered
 
     // kinds the kit names that are nobody's brand (a folder's name is never read for one)
-    readonly property string kind: ({ web: "globe", browser: "globe", folder: "folder", hub: "plug", tasks: "check" })[brand] || ""
+    readonly property string kind: ({ web: "globe", browser: "globe", folder: "folder", hub: "plug", tasks: "check", jarvis: "sparkle" })[brand] || ""
     readonly property string brandId: {
         if (root.kind !== "") return ""
         const byBrand = Brands.find(root.brand)

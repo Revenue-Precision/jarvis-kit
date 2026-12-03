@@ -309,12 +309,27 @@ otherwise, and stop while Jarvis is paused (`jarvis-ctl pause`).
 You don't have to describe the common ones. Jarvis comes with a list of agents for things people do most days;
 switching one on takes a click or one command, and uses no AI to set up.
 
-**In Jarvis Chat:** open **Agents** and click **New Agent…**. A sheet lists the templates by what they are for.
-Each says what it does, when it runs and what it needs. **Switch On** starts it at its usual times; click a
-template first to read more and change its time. One that needs a connection you don't have says so ("Needs Slack:
-connect it in Settings › Connections") with a button that takes you there. **Describe Your Own…** at the bottom is
-the old way: you tell Jarvis in the chat what the agent should do. Esc closes the sheet; the arrow keys and Return
-work too.
+**In Jarvis Chat:** open **Agents** and choose **Templates** in the toolbar (next to Map, Cards and List). The page
+shows every template as a card, under what it is for (Tasks, Email, Meetings, Your day, Clients and sales, Research,
+Files and code). A card has the marks of the services the agent works with (Gmail, Slack, Google Calendar, GitHub,
+your task list, the web), one line on what it does, when it runs, and whether it is on. One whose connection is
+missing says "Needs Slack" in place of its times, and its mark is faded. Search finds a template by its name, what it
+does or a service; the chips narrow the page to one kind, or to the ones that are on.
+
+- **Switch On** starts it at its usual times, as it is.
+- **Customise…** (or a click on the card) opens a sheet: what it does in full, what it never does, what it works
+  with and whether each is connected (with **Connect…**), and then **Make it yours**: a name of your own, the times
+  it runs, Saturdays and Sundays too, the folder it watches (for the folder one), and **Notes**: what to look at and
+  how you like the report ("only the clients on my list, and lead with what costs money"). The notes go to the
+  agent's job after the template's own instructions. They never change what it may do: a template's job still only
+  reads, drafts and lists, whatever the notes say. On one that is already on, Save changes only what you changed;
+  a new name or new notes don't restart its schedule.
+- **Make Your Own Version…** starts a chat with Jarvis from that template, for when you want something it doesn't do.
+- **Describe Your Own…** (at the end of the page, and New Agent while you are on the page) is the blank start: you
+  tell Jarvis in the chat what the agent should do.
+
+**New Agent…** on the Map, Cards or List still opens the short list as a sheet, with one Switch On button each. Esc
+closes it; the arrow keys and Return work too.
 
 **In Terminal** (and in the Jarvis menu under Routines › From a Template, which lists all but the folder one):
 
@@ -323,13 +338,16 @@ jarvis-routine templates                              # the list, and which are 
 jarvis-routine templates slack-to-tasks               # one in full, with the words its job is given
 jarvis-routine add --template slack-to-tasks          # switch it on, at its usual times
 jarvis-routine add --template email-replier --at 07:30
+jarvis-routine add --template quiet-clients --name "Monday pipeline" --note "Only the clients in my CRM export."
 ```
 
 `--at "09:00, 14:00"` changes the times and keeps the days; `--calendar "Mon 09:00"`, `--every 2h`, `--weekends` and
 `--watch FOLDER` (for the folder one) do the rest. Adding one twice makes no second copy: it says "Already on".
 `jarvis-routine templates --check` also asks Claude Code which connections work (a few seconds). A template is an
 ordinary routine once it is on: `jarvis-routine list | run | pause | resume | rm` and the Agents page treat it like
-any other. `--lang pt` gives it its Portuguese name and "when".
+any other. `--lang pt` gives it its Portuguese name and "when". `--name` calls it what you like (on the Agents page
+too) and `--note` gives its job your own notes, up to 600 characters; both also work on one that is already on,
+and `--note ""` takes the notes away. The kit's own two (the morning brief and the day wrap) keep their name and job.
 
 | Template | What it does | Runs | Needs |
 |---|---|---|---|
@@ -339,13 +357,28 @@ any other. `--lang pt` gives it its Portuguese name and "when".
 | `email-replier` | Draft replies to the mail waiting on you. You read them and press send | weekdays 08:00, 14:00 | Gmail |
 | `inbox-digest` | One short digest of the day's newsletters and automatic notifications | weekdays 17:00 | Gmail |
 | `invoices-receipts` | The week's invoices and receipts from your email: who, how much, due when | Mondays 09:00 | Gmail |
+| `renewals-watch` | Subscriptions, trials and contracts about to renew, before they charge you | Mondays 09:45 | Gmail |
 | `call-report` | After your meetings, the call report: who was there, what was decided, who does what next | weekdays 12:30, 17:30 | Google Calendar |
 | `meeting-prep` | A short prep note for each of the day's meetings | weekdays 07:45 | Google Calendar |
 | `calendar-check` | A week ahead: clashes, days with no break, meetings with no link, unanswered invitations | weekdays 16:30 | Google Calendar |
+| `meeting-actions` | The action items from the day's meeting notes, added to your list | weekdays 18:15 | Claude Meetings |
 | `morning-brief` | The kit's own morning brief (this only switches it on or shows that it is on) | first unlock after 07:00 | |
 | `day-wrap` | The kit's own end-of-day wrap, with the week in review on Fridays | weekdays 18:00 | |
+| `weekly-review` | The week on one page: what got done, what is still open, who is waiting on whom, next week | Fridays 16:00 | Google Calendar |
+| `slack-catch-up` | What you missed in Slack: decisions, questions for you, and what can wait | weekdays 11:30, 16:30 | Slack |
+| `quiet-clients` | The clients and prospects you have not heard from in a while, and a line to pick each thread up with | Mondays 09:30 | Gmail |
+| `meeting-background` | The afternoon before: a short background, from public pages, on the people and companies you are meeting for the first time | weekdays 16:45 | Google Calendar |
+| `topic-watch` | What is new on the topics you name in its notes, with links | Mondays 08:15 | |
+| `competitor-watch` | What the companies you name in its notes announced, changed or priced this week | Mondays 08:30 | |
 | `folder-summary` | When a file lands in a folder you choose: what it is and what matters in it | when a file arrives | a folder |
 | `prs-waiting` | Pull requests waiting for your review, and yours that are stuck | weekdays 09:15 | GitHub (`gh`) |
+| `drive-digest` | The documents that changed or were shared with you in Google Drive since yesterday | weekdays 08:45 | Google Drive |
+| `issues-triage` | The GitHub issues assigned to you or mentioning you, in the order to deal with them | weekdays 09:30 | GitHub (`gh`) |
+| `ci-failures` | The builds and checks that failed in your repositories, with the likely cause | weekdays 08:50 | GitHub (`gh`) |
+
+The two watches take what to watch from the notes: switch one on from Customise… with its topics or companies
+written there (`--note "Topics: ..."` in Terminal). With no notes they say so in their report and do nothing else.
+They search and read public web pages, and are told not to sign in, fill in a form or post anywhere.
 
 Where a call report gets its notes: it looks, in this order, at Claude Meetings (when that connector is on your
 account), at Google Drive for the notes or transcript Google Meet saves, and at your email for a summary a
@@ -363,9 +396,11 @@ asking you, describe your own in a sentence: that one goes through the ask-first
 already has changes only the fields you give (its time, say), and `"hidden": true` takes one off the list.
 `jarvis-routine templates --lint` checks the file. Your own templates get the same limits as the kit's.
 
-Honest status: the list, the command and the picker are tested against stand-ins (a pretend Mac, a pretend
-`claude`), not yet on a real Mac, and no template has run against a real Slack, Gmail, Calendar or Meetings
-account. The names of the Slack and Meetings connectors and of their tools are the kit's best reading of how
+Honest status: the list, the command, the Templates page and the picker are tested against stand-ins (a pretend
+Mac, a pretend `claude`, and for the app a pretend `jarvis-routine` on Qt 6.4 under Linux), not yet on a real Mac,
+and no template has run against a real Slack, Gmail, Calendar, Drive, GitHub or Meetings account. The eleven newer
+ones (the weekly review down to the failed builds) have had their instructions checked by the kit's linter and their
+limits by its tests; what their reports read like on real mail is not known yet. The names of the Slack and Meetings connectors and of their tools are the kit's best reading of how
 Claude Code names claude.ai connectors; if yours differ, the agent's report says "Needs Slack: connect it in
 Settings › Connections" even though it is connected. The names are in two places: each template's `tools` in
 `agent-templates.json`, and `NEEDS` at the top of `jarvis-routine`.
@@ -454,6 +489,14 @@ an update, not `jarvis-import`; if the in-between version of the Agents tab had 
 put back on Plain once); once you pick HUD, it stays. Click an agent for its last report, its questions, a chat with it, Run Now,
 Talk to Agent and Switch Off.
 
+- **What each agent works with:** in the Plain look on a Mac, an agent's row and card carry the marks of the
+  services it works with (Gmail, Slack, Google Calendar, GitHub, the web, a folder), the ones its last run used
+  first; its panel lists them by name under **Works with**, and the head of the page shows all of them (point at
+  one and the agents that use it light up). A service that isn't connected is faded; a click on it in the panel
+  opens Settings › Connections. `jarvis-agents list --json` gives the same as `tools` on each agent. Settings ›
+  Connections shows each connection's own mark too, and lists every connector your Claude account has, not only
+  Gmail, Calendar and Slack. The marks are their owners' trademarks, shown to say which service is meant (the
+  drawings come from two CC0 icon sets; see `modules/desktop/apps/jarvis-chat/logos/README.md`).
 - **Switched off:** an agent that is installed but not running on its schedule here (one you brought from Omarchy,
   say) shows as switched off, with a **Switch On** button and a reminder to switch it off on the other computer first.
   Switch On makes its LaunchAgent; Switch Off (or "switch off the leads agent") removes it and the agent stays in the
