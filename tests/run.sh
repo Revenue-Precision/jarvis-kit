@@ -1088,6 +1088,9 @@ for n in parses_only_prefixed_timers parses_systemctl_show maps_services_to_job_
   check "agents rule: ${n//_/ }" "grep -qx 'ok $n' '$T/agents-unit/out.txt'" || grep "FAILED $n" "$T/agents-unit/out.txt" | sed 's/^/      /'
 done
 
+echo "== 2f. model routing: jarvis-models, and jarvis-claude with routing off, suggesting and on (stand-ins for claude and a local model)"
+. "$KIT/tests/models.sh"
+
 echo "== 3. uninstall from that HOME restores it"
 mkdir -p "$T/home-pre/.config/jarvis"; H2=$T/home-pre; echo "my own persona" > "$H2/.config/jarvis/persona.md"
 mkdir -p "$H2/.config/hypr"; printf 'require("hypr.bindings")\n' > "$H2/.config/hypr/hyprland.lua"; cp "$H2/.config/hypr/hyprland.lua" "$T/hyprland.orig"
@@ -1117,7 +1120,7 @@ check "profile switches opt-in settings on (Antigravity panel button)" "grep -q 
 check "mcp config rendered with this HOME" "grep -q '$H3/.local/share/jarvis/browser' '$H3/.config/jarvis/mcp-browser.json'"
 check "self module files present" "[ -x '$H3/.local/bin/jarvis-self-timeline' ] && [ -f '$H3/.config/jarvis/self-idle/shell.qml' ] && [ -x '$H3/.local/bin/jarvis-personal' ] && [ -f '$H3/.config/systemd/user/jarvis-personal.timer' ]"
 l=$(leftovers "$H3"); check "no author paths / placeholders / secrets left" "[ -z \"\$l\" ]" || echo "$l" | sed 's/^/      /'
-check "python scripts compile" "for f in jtask jarvis-backlog jarvis-autopilot jarvis-self-report jarvis-self-timeline jarvis-personal jarvis-whereami jarvis-insights jarvis-stats jarvis-nudge jarvis-parity-daily; do python3 -c 'import ast,sys;ast.parse(open(sys.argv[1]).read())' '$H3/.local/bin/'\$f || exit 1; done"
+check "python scripts compile" "for f in jtask jarvis-backlog jarvis-autopilot jarvis-self-report jarvis-self-timeline jarvis-personal jarvis-whereami jarvis-insights jarvis-stats jarvis-models jarvis-nudge jarvis-parity-daily; do python3 -c 'import ast,sys;ast.parse(open(sys.argv[1]).read())' '$H3/.local/bin/'\$f || exit 1; done"
 check "bash scripts parse" "for f in \$(grep -lE '^#!.*bash' '$H3'/.local/bin/*); do bash -n \"\$f\" || exit 1; done"
 check "jarvis-backlog reads backlog.json" "HOME='$H3' python3 '$H3/.local/bin/jarvis-backlog' list --json | grep -qx '\\[\\]'"
 check "report fixer exits quietly when its repo is missing" "HOME='$H3' '$H3/.local/bin/jarvis-report-fixer' 2>&1 | grep -q \"isn't configured\""

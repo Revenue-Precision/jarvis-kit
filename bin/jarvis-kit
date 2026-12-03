@@ -304,6 +304,11 @@ doctor)
     if sudo -n true 2>/dev/null || sudo -n -l /usr/bin/pacman -S --needed --noconfirm jq >/dev/null 2>&1; then ok "background jobs can install a missing package"
     else note "optional: background jobs ask you to install missing packages. To let them do it themselves, run once: echo \"$(id -un) ALL=(root) NOPASSWD: /usr/bin/pacman -S --needed --noconfirm *\" | sudo tee /etc/sudoers.d/jarvis"; fi
   fi
+  if [ -x "$HOME/.local/bin/jarvis-models" ]; then   # which model does what (docs/MODELS.md); only reads
+    info "Models"
+    if ml=$("$HOME/.local/bin/jarvis-models" doctor 2>/dev/null) && [ -n "$ml" ]; then ok "$ml"
+    elif [ -n "$ml" ]; then note "$ml"; fi
+  fi
   info "Leftovers"
   # any /home/<someone-else> path in an installed file means something wasn't templated
   hits=$(mf file | xargs -r grep -oIE '/home/[a-z_][a-z0-9_-]*' 2>/dev/null | grep -v ":$HOME\$" | cut -d: -f1 | sort -u || true)

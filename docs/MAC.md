@@ -370,6 +370,11 @@ its title.
   never while the session waits on a question.
 - Every Claude session on the Mac reads `~/.config/jarvis/mac-rules.md` (linked from `~/.claude/CLAUDE.md`): the
   `jarvis-mac` tiers, never typing into a terminal, asking with `jarvis-approve` before anything irreversible.
+- **Which model does a job:** every job runs on Claude Opus unless you switch model routing on
+  (`jarvis-models set routing on`). Then each job is judged by what you asked: lighter work goes to a lighter model,
+  and small things that use no tools can go to a model on the Mac itself (Ollama or LM Studio). A routine or an agent
+  can be given its own model (`jarvis-models rule 'do:routine:*' balanced`). All of it, step by step:
+  [MODELS.md](MODELS.md).
 
 ## Your scheduled agents
 
@@ -435,6 +440,7 @@ can only be changed there. `jarvis-mac persona add "always answer in one sentenc
 | Which terminal agents open in | `JARVIS_TERMINAL="ghostty"` (or `iterm`, `terminal`) in kit.env; unset = Ghostty if installed, else iTerm, else Terminal |
 | The Mac's voice (until Kokoro is downloaded) | `JARVIS_MAC_VOICE="Daniel"` in kit.env (`/usr/bin/say -v '?'` lists them) |
 | Speech-to-text model and language | `JARVIS_STT_MODEL`, `JARVIS_STT_LANG` in kit.env |
+| Which model takes which task (fast, balanced, deep, one on this Mac) | `jarvis-models list`, `set routing on`, `local on`, `rule`; `~/.config/jarvis/models.json` is yours ([MODELS.md](MODELS.md)) |
 | The look | Jarvis menu › Settings › Display: Island Only (default), Island and Full-Screen Rings (while Jarvis is active), Rings Behind the Windows. Also `jarvis-theme island`, `overlay`, `on` |
 | What runs when | `systemctl --user list-timers`; the agents are in `~/Library/LaunchAgents/com.jarvis.*.plist`, logs in `~/.local/state/jarvis/logs` |
 | The Hammerspoon code | `~/.hammerspoon/jarvis/*.lua` (plain Lua: change it, or ask Jarvis to) |

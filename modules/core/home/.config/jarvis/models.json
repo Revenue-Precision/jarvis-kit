@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "routing": "off",
+  "override_callers": false,
+  "models": {
+    "fast": {
+      "engine": "claude",
+      "model": "claude-haiku-5-5",
+      "label": "Fast (Claude Haiku)",
+      "rank": 1
+    },
+    "balanced": {
+      "engine": "claude",
+      "model": "claude-sonnet-5-5",
+      "label": "Balanced (Claude Sonnet)",
+      "rank": 2
+    },
+    "deep": {
+      "engine": "claude",
+      "model": "claude-opus-5-5",
+      "label": "Deep (Claude Opus)",
+      "rank": 3
+    },
+    "local": {
+      "engine": "local",
+      "model": "qwen3-coder",
+      "url": "http://localhost:11434",
+      "enabled": false,
+      "tools": false,
+      "label": "Local (qwen3-coder, on this computer)",
+      "rank": 0
+    }
+  },
+  "table": {
+    "default": {
+      "simple": "fast",
+      "standard": "balanced",
+      "complex": "deep"
+    },
+    "chat": {
+      "simple": "fast",
+      "standard": "balanced",
+      "complex": "deep"
+    },
+    "summarise": {
+      "simple": "fast",
+      "standard": "fast",
+      "complex": "balanced"
+    },
+    "write": {
+      "simple": "fast",
+      "standard": "balanced",
+      "complex": "deep"
+    },
+    "code": {
+      "simple": "balanced",
+      "standard": "balanced",
+      "complex": "deep"
+    },
+    "research": {
+      "simple": "balanced",
+      "standard": "balanced",
+      "complex": "deep"
+    },
+    "ops": {
+      "simple": "fast",
+      "standard": "balanced",
+      "complex": "deep"
+    }
+  },
+  "local_rule": {
+    "tiers": [
+      "simple"
+    ],
+    "types": [
+      "*"
+    ],
+    "tools": "none"
+  },
+  "features": {
+    "do:*": "auto"
+  },
+  "floor": {
+    "do:*": "balanced"
+  },
+  "pin": [
+    "do:agents-*",
+    "agent:*",
+    "agent-seed:*",
+    "agent-compact:*"
+  ]
+}

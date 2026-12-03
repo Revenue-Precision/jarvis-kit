@@ -232,7 +232,9 @@ DENY=(); [ ${#DENYT[@]} -gt 0 ] && DENY=(--disallowedTools "${DENYT[@]}")
   fi
   cd "$WORKDIR"
   if [[ $ok = 1 ]]; then
-    ~/.local/bin/jarvis-claude "do:${SOURCE:-voice}" -p "$(cat "$J/prompt.txt")" --model claude-opus-5-5 --permission-mode "$MODE" "${SRC[@]}" "${DIRS[@]}" \
+    # Opus, unless model routing is on (jarvis-models set routing on): then the router judges the job itself (not
+    # the rules around it) and may hand a lighter job to a lighter model, never one that can't use tools (docs/MODELS.md)
+    JARVIS_ROUTE_TEXT=$TASK ~/.local/bin/jarvis-claude "do:${SOURCE:-voice}" -p "$(cat "$J/prompt.txt")" --model claude-opus-5-5 --permission-mode "$MODE" "${SRC[@]}" "${DIRS[@]}" \
       "${SESS[@]}" --allowedTools "${TOOLS[@]}" "${DENY[@]}" < /dev/null 8>&- > "$J/raw.txt" 2>>"$J/log.txt"
     rc=$?
   else rc=1; fi
