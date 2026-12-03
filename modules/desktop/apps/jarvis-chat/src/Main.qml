@@ -128,7 +128,7 @@ ApplicationWindow {
     readonly property bool macToastOverSidebar: macInspectorOpen && macSidebarOpen && macAgentsPage.width - macInspectorWidth < 320
     // The chat: while a toast shows, the conversation makes room for it (and 8 above it) over
     // the composer, so the last reply's Copy, Ask Again, Read Aloud and time stay in sight.
-    readonly property real macToastRoom: isMac && view === "chat" && toast.visible && !ChatLayout.welcomeShown ? toast.height + 8 : 0
+    readonly property real macToastRoom: isMac && view === "chat" && toast.visible && !ChatLayout.welcomeVisible ? toast.height + 8 : 0
     property real macToastRoomShown: macToastRoom
     Behavior on macToastRoomShown { enabled: isMac; NumberAnimation { duration: Mac.motion.base; easing.type: Easing.OutCubic } }
     onMacToastRoomShownChanged: if (isMac && messages.followEnd) messages.toEnd()
@@ -439,7 +439,9 @@ ApplicationWindow {
 
         Toast {
             id: toast
-            // Mac: centred on the content, right of the sidebar, and in the chat 16 above the composer.
+            // Mac: centred on the content, right of the sidebar; in a conversation 16 above the
+            // composer; in the empty chat at the bottom or under the toolbar, clear of the welcome's
+            // controls (Toast.qml).
             contentLeft: isMac && win.macSidebarOpen && !win.macToastOverSidebar ? Mac.size.sidebar : 0
             overComposer: win.view === "chat"
             // Mac, Agents: left of the inspector, docked or floating, never on it.

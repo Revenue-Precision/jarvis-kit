@@ -1,6 +1,8 @@
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
+#include <QJSValue>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QQmlApplicationEngine>
@@ -2297,10 +2299,15 @@ ApplicationWindow {
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
-    // On a Mac the toast keeps clear of what you click: in the empty chat (the composer
-    // under the hello, the Try rows down to the window's bottom) it sits under the toolbar,
-    // above the hello; on the Agents page it stays left of the inspector, whose width the
-    // page itself gives.
+    // On a Mac the toast keeps clear of what you click (Toast.qml, SPEC 4.12). In the empty
+    // chat, in the ready and the sign-in step, at the usual, a large and the smallest window,
+    // unscrolled and scrolled to the end, with messages of one to four lines, it takes the
+    // first place that fits: the bottom, when that (and 8 more) covers none of the welcome;
+    // else under the toolbar, when it ends 8 above the welcome; else under the toolbar over
+    // the mark, the title and the hello only, ending 16 above the first control; else the
+    // bottom. It never leaves the window or covers the composer card, covers a control only
+    // in that last place, and at the usual sizes covers none of the welcome at all. On the
+    // Agents page it stays left of the inspector, whose width the page itself gives.
     void macToastKeepsClearOfControls()
     {
         MacKit mk;
@@ -2311,7 +2318,12 @@ ApplicationWindow {
                "\"state\": \"off\"}], \"theme\": \"plain\"}';;\n"
                "suggestions) echo '{\"items\": []}';;\n*) echo ok;;\nesac\n");
         QTemporaryDir dir;
-        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        // claude: signed in, or signed out while this file is there
+        const QString signedOut = dir.filePath("signed-out");
+        Backend backend(fakePaths(dir, QString(
+            "#!/bin/sh\nif [ \"$1\" = auth ]; then\n  if [ -f '%1' ]; then echo '{\"loggedIn\": false}'; "
+            "else echo '{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \"email\": \"sam@example.test\"}'; fi\nfi\nexit 0\n")
+            .arg(signedOut)));
         Kit kit(mk.paths);
         Connections connections(connectionPaths(dir));
         Theme theme(dir.path());
@@ -2333,33 +2345,209 @@ ApplicationWindow {
             QQuickItem *it = qvariant_cast<QQuickItem *>(eval(code));
             return it ? it->mapRectToScene(QRectF(0, 0, it->width(), it->height())) : QRectF();
         };
-        const QString message = "Couldn't reach Claude. Check the internet connection and try again.";
-
-        // the empty chat: under the toolbar, above the hello and the composer under it
-        eval("backend.newChat(); win.showView('chat')");
-        QTRY_VERIFY(eval("toast.underToolbar").toBool());
-        eval("toast.show(\"" + message + "\")");
-        QTRY_COMPARE(eval("toast.opacity").toReal(), 1.0);
-        QRectF toast = rect("toast");
-        const qreal toolbar = rect("macToolbarLoader").bottom();
-        QVERIFY2(toast.top() >= toolbar + 8, qPrintable(QString("toast %1 toolbar %2").arg(toast.top()).arg(toolbar)));
-        // the composer card's top: the welcome's slot for it (chat/MacWelcome.qml)
-        QQuickItem *welcome = nullptr;
-        std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
-            if (QString::fromLatin1(it->metaObject()->className()).startsWith("MacWelcome") && it->isVisible())
-                welcome = it;
-            for (QQuickItem *child : it->childItems())
-                walk(child);
+        auto className = [](const QObject *o) { return QString::fromLatin1(o->metaObject()->className()); };
+        auto findItem = [&](QQuickItem *root, const QString &prefix) {
+            QQuickItem *found = nullptr;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
+                if (!found && className(it).startsWith(prefix) && it->isVisible())
+                    found = it;
+                for (QQuickItem *child : it->childItems())
+                    walk(child);
+            };
+            walk(root);
+            return found;
         };
-        walk(window->contentItem());
-        QVERIFY(welcome);
-        const qreal composerTop = welcome->mapToScene(QPointF(0, eval("ChatLayout.welcomeSlotY").toReal())).y();
-        QVERIFY2(composerTop > toolbar && toast.bottom() + 8 <= composerTop,
-                 qPrintable(QString("toast bottom %1 composer top %2").arg(toast.bottom()).arg(composerTop)));
-        eval("toast.opacity = 0");
-        QTRY_VERIFY(!eval("toast.visible").toBool());
+
+        eval("backend.newChat(); win.showView('chat')");
+        QQuickItem *welcome = nullptr;
+        QTRY_VERIFY((welcome = findItem(window->contentItem(), "MacWelcome")) != nullptr);
+        QQuickItem *flick = findItem(welcome, "QQuickFlickable");
+        QQuickItem *mark = findItem(welcome, "JarvisMark");
+        QVERIFY(flick && mark);
+        // the welcome's column: the mark, the title and the hello come first
+        QQuickItem *column = mark->parentItem();
+        QQuickItem *toastItem = qvariant_cast<QQuickItem *>(eval("toast"));
+        QVERIFY(toastItem);
+
+        // the toast's lines, as drawn (the Mac look's text)
+        auto lineCount = [&] {
+            QQuickItem *text = nullptr;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
+                if (className(it).startsWith("QQuickText") && it->isVisible())
+                    text = it;
+                for (QQuickItem *child : it->childItems())
+                    walk(child);
+            };
+            walk(toastItem);
+            return text ? text->property("lineCount").toInt() : 0;
+        };
+        // one to four lines at this window's width: a sign-in error with a long tail
+        // (Connections, "Signing in to %1 didn't finish. %2")
+        const QString head = "Signing in to Vercel didn't finish.";
+        const QStringList tail = QString(
+            "Error: the request to the sign-in service failed because the connection was reset before the reply "
+            "arrived, so nothing was saved. Check that this Mac is online and that no firewall or proxy blocks the "
+            "service, then try signing in again from Connections in Settings. If it keeps failing, sign out of "
+            "Vercel, quit Jarvis, open it again and sign in once more from the start.").split(' ');
+        auto messageOf = [&](int words) { return words == 0 ? head : head + " " + tail.mid(0, words).join(' '); };
+        auto linesOf = [&](int words) {
+            eval("toast.show(\"" + messageOf(words) + "\")");
+            QTest::qWait(80);
+            return lineCount();
+        };
+        auto messages = [&] {
+            QStringList found;
+            for (int n = 1; n <= 4; ++n) {
+                int lo = 0, hi = int(tail.size());
+                while (lo < hi) {   // the fewest words that make n lines
+                    const int mid = (lo + hi) / 2;
+                    if (linesOf(mid) >= n) hi = mid; else lo = mid + 1;
+                }
+                found << (linesOf(lo) == n ? messageOf(lo) : QString());
+            }
+            eval("toast.opacity = 0");
+            return found;
+        };
+
+        // what the welcome shows now, clipped to its scroller, in the window: the mark, the
+        // title and the hello; the rest (the Try label and hint, the steps, the quiet lines);
+        // and of those the controls (the composer card, the Try rows, the buttons, the link,
+        // the code field)
+        struct Shown { QList<QRectF> statics, rest, controls; QRectF card; };
+        auto shown = [&] {
+            Shown s;
+            const QRectF view = flick->mapRectToScene(QRectF(0, 0, flick->width(), flick->height()));
+            auto add = [&](QList<QRectF> &list, QQuickItem *it) {
+                const QRectF r = it->mapRectToScene(QRectF(0, 0, it->width(), it->height())).intersected(view);
+                if (r.width() > 0.5 && r.height() > 0.5)
+                    list << r;
+            };
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
+                if (!it->isVisible() || it->opacity() <= 0)
+                    return;
+                const QString n = className(it);
+                bool tappable = false;
+                for (QObject *child : it->children())
+                    tappable = tappable || className(child).contains("TapHandler");
+                if (n.startsWith("MacButton") || n.startsWith("MacTextField") || tappable) {
+                    add(s.controls, it);
+                    add(s.rest, it);
+                    return;
+                }
+                if (n.startsWith("QQuickText") || n.startsWith("MacText") || n.startsWith("IconGlyph")
+                    || n.startsWith("QQuickRectangle")) {
+                    add(s.rest, it);
+                    return;
+                }
+                for (QQuickItem *child : it->childItems())
+                    walk(child);
+            };
+            const QList<QQuickItem *> parts = column->childItems();
+            for (int i = 0; i < parts.size(); ++i) {
+                if (i == 0 || i == 2 || i == 4) {
+                    if (parts[i]->isVisible())
+                        add(s.statics, parts[i]);
+                } else if (i > 4) {
+                    walk(parts[i]);
+                }
+            }
+            if (QQuickItem *composer = findItem(window->contentItem(), "MacComposer"))
+                for (QQuickItem *child : composer->childItems())
+                    if (child->isVisible() && child->width() > 100 && child->property("radius").toReal() > 0)
+                        s.card = child->mapRectToScene(QRectF(0, 0, child->width(), child->height()));
+            if (!s.card.isEmpty()) {
+                s.controls << s.card;
+                s.rest << s.card;
+            }
+            return s;
+        };
+        auto overlapsY = [](const QRectF &a, const QList<QRectF> &list) {
+            for (const QRectF &b : list)
+                if (a.top() < b.bottom() - 0.5 && b.top() < a.bottom() - 0.5)
+                    return true;
+            return false;
+        };
+        auto covers = [](const QRectF &a, const QList<QRectF> &list) {
+            for (const QRectF &b : list)
+                if (a.intersected(b).width() > 0.5 && a.intersected(b).height() > 0.5)
+                    return true;
+            return false;
+        };
+
+        struct Size { int width, height; };
+        for (const Size size : {Size{1120, 760}, Size{1280, 800}, Size{720, 480}}) {
+            window->resize(size.width, size.height);
+            QTRY_COMPARE(window->width(), size.width);
+            QTRY_COMPARE(window->height(), size.height);
+            QTest::qWait(150);
+            const QStringList message = messages();
+            for (int n = 1; n <= 4; ++n)
+                QVERIFY2(!message[n - 1].isEmpty(), qPrintable(QString("no %1-line message at %2").arg(n).arg(size.width)));
+            QTRY_VERIFY(!eval("toast.visible").toBool());
+            for (const bool signedIn : {true, false}) {
+                if (signedIn)
+                    QFile::remove(signedOut);
+                else
+                    write(signedOut, "1");
+                eval("backend.checkSignIn()");
+                QTRY_COMPARE(welcome->property("step").toString(), QString(signedIn ? "ready" : "signin"));
+                QTest::qWait(150);
+                const qreal end = flick->property("contentHeight").toReal() - flick->height();
+                for (const bool scrolled : {false, true}) {
+                    if (scrolled && end < 1)
+                        continue;   // nothing to scroll
+                    flick->setProperty("contentY", scrolled ? end : 0.0);
+                    QTest::qWait(50);
+                    for (int n = 1; n <= 4; ++n) {
+                        eval("toast.show(\"" + message[n - 1] + "\")");
+                        QTRY_COMPARE(eval("toast.opacity").toReal(), 1.0);
+                        // (a move between places fades it out and back in)
+                        QTRY_VERIFY(eval("toast.placeFade === undefined || (toast.placeFade === 1 && !toast.placeHeld)").toBool());
+                        QTest::qWait(30);
+                        const QString where = QString("%1x%2, %3, %4, %5 lines")
+                            .arg(size.width).arg(size.height).arg(signedIn ? "ready" : "signed out")
+                            .arg(scrolled ? "scrolled to the end" : "unscrolled").arg(n);
+                        const QRectF toast = rect("toast");
+                        const qreal toolbar = rect("macToolbarLoader").bottom();
+                        const Shown s = shown();
+                        QVERIFY2(!s.statics.isEmpty() || scrolled, qPrintable(where));
+                        QVERIFY2(signedIn == !s.card.isEmpty(), qPrintable(where + ": the composer card"));
+                        const QList<QRectF> all = s.statics + s.rest;
+                        // its places: 16 under the toolbar, and 32 above the window's bottom
+                        const QRectF top(toast.left(), toolbar + 16, toast.width(), toast.height());
+                        const QRectF bottom(toast.left(), std::max(top.top(), size.height - 32 - toast.height()), toast.width(), toast.height());
+                        qreal firstControl = size.height;
+                        for (const QRectF &c : s.controls)
+                            firstControl = std::min(firstControl, c.top());
+                        const bool place1 = !overlapsY(bottom.adjusted(0, -8, 0, 0), all);
+                        const bool place2 = !overlapsY(top.adjusted(0, 0, 0, 8), all);
+                        const bool place3 = !overlapsY(top, s.rest) && top.bottom() + 16 <= firstControl;
+                        const QRectF expected = place1 ? bottom : place2 || place3 ? top : bottom;
+                        const QString detail = QString("%1: toast %2..%3 (expected at %4; free: bottom %5, under the toolbar %6, "
+                                                       "over the title %7; first control %8)")
+                            .arg(where).arg(toast.top()).arg(toast.bottom()).arg(expected.top())
+                            .arg(place1).arg(place2).arg(place3).arg(firstControl);
+                        QVERIFY2(QRectF(0, 0, size.width, size.height).contains(toast), qPrintable(detail));
+                        QVERIFY2(qAbs(toast.top() - expected.top()) < 0.5, qPrintable(detail));
+                        QVERIFY2(!covers(toast, {s.card}), qPrintable(detail + ": on the composer card"));
+                        if (place1 || place2 || place3)
+                            QVERIFY2(!covers(toast, s.controls), qPrintable(detail + ": on a control"));
+                        if (size.width >= 1120)
+                            QVERIFY2(!covers(toast, all), qPrintable(detail + ": on the welcome"));
+                        if (covers(toast, s.statics))
+                            QVERIFY2(!place1 && !place2, qPrintable(detail + ": on the title or hello with room elsewhere"));
+                        eval("toast.opacity = 0");
+                        QTRY_VERIFY(!eval("toast.visible").toBool());
+                    }
+                }
+                flick->setProperty("contentY", 0.0);
+            }
+        }
+        window->resize(1120, 760);
+        QTRY_COMPARE(window->width(), 1120);
 
         // the Agents page with the inspector open: the toast stays left of it
+        const QString message = "Couldn't reach Claude. Check the internet connection and try again.";
         eval("win.agentsMode = 'cards'; win.showView('agents')");
         QTRY_VERIFY(kit.agentsView().value("agents").toList().size() > 0);
         QObject *tab = nullptr;
@@ -2377,7 +2565,7 @@ ApplicationWindow {
         QTRY_COMPARE(eval("win.macInspectorWidth").toReal(), inspector);
         eval("toast.show(\"" + message + "\")");
         QTRY_COMPARE(eval("toast.opacity").toReal(), 1.0);
-        toast = rect("toast");
+        const QRectF toast = rect("toast");
         QVERIFY2(toast.right() <= window->width() - inspector,
                  qPrintable(QString("toast right %1 inspector left %2").arg(toast.right()).arg(window->width() - inspector)));
         eval("toast.opacity = 0");
@@ -2387,6 +2575,207 @@ ApplicationWindow {
             return p.contains("Binding loop detected for property \"target\"") || p.contains("containerStyle");
         });
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // On a Mac a toast that shows when the first message goes out doesn't jump from its
+    // place in the empty chat to its place over the composer: from one drawn frame to the
+    // next it moves at most 24 pt, or it is faded out while it moves (Toast.qml).
+    void macToastFadesToItsNewPlace()
+    {
+        MacKit mk;
+        QTemporaryDir dir;
+        // claude answers after a moment
+        Backend backend(fakePaths(dir, QString("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\ncat > /dev/null\nsleep 1\ncat '%1'\n")
+                                           .arg(QString(FIXTURES "/say-hi.ndjson"))));
+        Kit kit(mk.paths);
+        Connections connections(connectionPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlApplicationEngine engine;
+        QQuickWindow *window = loadRealMain(engine, true, theme, backend, kit, connections, translator);
+        QVERIFY(window);
+        auto eval = [&](const QString &code) {
+            QQmlExpression expression(qmlContext(window), window, code);
+            const QVariant value = expression.evaluate();
+            if (expression.hasError())
+                qWarning() << "qrc:/ test expression:" << expression.error().toString();
+            return value;
+        };
+        // the smallest window: the toast starts under the toolbar and ends over the composer
+        window->resize(720, 480);
+        QTRY_COMPARE(window->height(), 480);
+        eval("backend.newChat(); win.showView('chat')");
+        QTRY_VERIFY(eval("ChatLayout.welcomeShown").toBool());
+        QTest::qWait(200);
+        eval("toast.show(\"Couldn't reach Claude. Check the internet connection and try again.\")");
+        QTRY_COMPARE(eval("toast.opacity").toReal(), 1.0);
+        QQuickItem *toast = qvariant_cast<QQuickItem *>(eval("toast"));
+        QVERIFY(toast);
+        const qreal before = toast->mapToScene(QPointF(0, 0)).y();
+
+        // each frame: where the toast is drawn and how strongly
+        struct Frame { qreal y, opacity; qint64 ms; };
+        QList<Frame> frames;
+        QElapsedTimer clock;
+        clock.start();
+        const auto sample = [&] {
+            const QVariant fade = toast->property("placeFade");
+            frames << Frame{toast->mapToScene(QPointF(0, 0)).y(), toast->opacity() * (fade.isValid() ? fade.toReal() : 1.0),
+                            clock.elapsed()};
+        };
+        sample();
+        const QMetaObject::Connection connection = connect(window, &QQuickWindow::afterAnimating, window, sample);
+        QVERIFY(eval("backend.send('Hello there')").toBool());
+        QTest::qWait(700);
+        disconnect(connection);
+        sample();
+        const qreal after = frames.last().y;
+        QVERIFY2(after - before > 100, qPrintable(QString("the toast stayed at %1 (from %2)").arg(after).arg(before)));
+        for (int i = 1; i < frames.size(); ++i) {
+            const Frame &a = frames[i - 1], &b = frames[i];
+            if (qAbs(b.y - a.y) <= 24)
+                continue;
+            if (b.ms - a.ms > 80)
+                QSKIP("the frames came too far apart to judge the move");
+            QVERIFY2(std::max(a.opacity, b.opacity) <= 0.25,
+                     qPrintable(QString("jumped %1 -> %2 at opacity %3 -> %4").arg(a.y).arg(b.y).arg(a.opacity).arg(b.opacity)));
+        }
+
+        qInstallMessageHandler(previous);
+        problems.removeIf([](const QString &p) {
+            return p.contains("Binding loop detected for property \"target\"") || p.contains("containerStyle");
+        });
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // Mac, Agents, Cards at 720x480 with the sidebar open: the floating inspector on
+    // "afternoon" moves the page sideways, and the strip at the page's left edge covers the
+    // cut-off card under it. A click there selects nothing and leaves the page where it is,
+    // nor does that card light up under the pointer; a wheel there still scrolls the page.
+    void macSidewaysStripTakesClicks()
+    {
+        MacKit mk;
+        const QString list = mk.dir.filePath("list-strip.json");
+        write(list, fixture("agents/list.json").replace("REPORT_PATH", "").replace("\"theme\": \"hud\"", "\"theme\": \"plain\"")
+                       .replace("\"reviewRunning\": true", "\"reviewRunning\": false"));
+        script(mk.paths.bin + "/jarvis-agents", QString(
+               "#!/bin/sh\ncase \"$1\" in\nlist) cat '%1';;\n"
+               "suggestions) echo '{\"items\": []}';;\n*) echo ok;;\nesac\n").arg(list));
+        QTemporaryDir dir;
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(mk.paths);
+        Connections connections(connectionPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QQmlApplicationEngine engine;
+        QQuickWindow *window = loadRealMain(engine, true, theme, backend, kit, connections, translator);
+        QVERIFY(window);
+        window->resize(720, 480);
+        auto eval = [&](const QString &code) {
+            QQmlExpression expression(qmlContext(window), window, code);
+            const QVariant value = expression.evaluate();
+            if (expression.hasError())
+                qWarning() << "qrc:/ test expression:" << expression.error().toString();
+            return value;
+        };
+        QTRY_COMPARE(window->width(), 720);
+        QVERIFY(eval("win.macSidebarOpen").toBool());
+        eval("win.agentsMode = 'cards'; win.showView('agents')");
+        QTRY_VERIFY(kit.agentsView().value("agents").toList().size() > 3);
+        // (the Plain look: the HUD page would replace the page under the test)
+        QTRY_COMPARE(kit.agentsView().value("theme").toString(), QString("plain"));
+        QObject *tab = nullptr;
+        QTRY_VERIFY((tab = eval("viewLoader.item").value<QObject *>()) != nullptr);
+        QTRY_VERIFY(tab->property("macPlain").toBool());
+        QTest::qWait(300);
+        auto findChild = [](QObject *root, const char *prefix) {
+            QObject *found = nullptr;
+            for (QObject *o : root->findChildren<QObject *>())
+                if (QString::fromLatin1(o->metaObject()->className()).startsWith(prefix))
+                    found = o;
+            return found;
+        };
+        QObject *page = nullptr, *cards = nullptr;
+        QTRY_VERIFY((page = findChild(tab, "MacAgents_")) != nullptr);
+        QTRY_VERIFY((cards = findChild(page, "MacAgentCards_")) != nullptr);
+        QQuickItem *flick = nullptr;
+        for (QQuickItem *it : page->findChildren<QQuickItem *>())
+            if (it->property("sideways").isValid())
+                flick = it;
+        QVERIFY(flick);
+        QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "afternoon"), Q_ARG(QVariant, false)));
+        QTRY_VERIFY(tab->property("panelShown").toBool());
+        QVERIFY(page->property("inspectorFloats").toBool());
+        QVERIFY(!page->property("cardsBeside").toBool());
+        QTRY_VERIFY(flick->property("sideways").toReal() > 0);
+        QTest::qWait(300);
+        const qreal sideways = flick->property("sideways").toReal();
+        const qreal inset = page->property("inset").toReal();
+        auto rowTop = [&](const QString &id) {
+            QVariant r;
+            QMetaObject::invokeMethod(cards, "rowTop", Q_RETURN_ARG(QVariant, r), Q_ARG(QVariant, id));
+            if (r.userType() == qMetaTypeId<QJSValue>())
+                r = r.value<QJSValue>().toVariant();
+            return r.toMap();
+        };
+        const QVariantMap hidden = rowTop("meetings-refresh"), afternoon = rowTop("afternoon");
+        QVERIFY(!hidden.isEmpty() && !afternoon.isEmpty());
+        auto *cardsItem = qobject_cast<QQuickItem *>(cards);
+        // over the cut-off card itself (the strip also spans the gap between cards)
+        const QPointF hiddenRight = cardsItem->mapToScene(QPointF(hidden.value("x").toReal() + hidden.value("w").toReal(),
+                                                                  hidden.value("y").toReal() + hidden.value("h").toReal() / 2));
+        const qreal stripLeft = flick->mapToScene(QPointF(0, 0)).x();
+        const qreal stripRight = flick->mapToScene(QPointF(inset - 8, 0)).x();   // (Mac.space.s short of the inset)
+        const QPointF afternoonLeft = cardsItem->mapToScene(QPointF(afternoon.value("x").toReal(), 0));
+        QVERIFY2(hiddenRight.x() > stripLeft + 4, qPrintable(QString("card %1 strip %2").arg(hiddenRight.x()).arg(stripLeft)));
+        const QPoint strip(int(std::min(hiddenRight.x(), stripRight) - 4), int(hiddenRight.y()));
+        QVERIFY(strip.x() > stripLeft && strip.x() < stripRight);
+        auto hoveredCards = [&] {
+            QStringList ids;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
+                for (QObject *h : it->children())
+                    if (QString::fromLatin1(h->metaObject()->className()).contains("HoverHandler") && h->property("hovered").toBool()) {
+                        const QVariant agent = it->property("agent");
+                        const QVariantMap a = agent.userType() == qMetaTypeId<QJSValue>() ? agent.value<QJSValue>().toVariant().toMap()
+                                                                                         : agent.toMap();
+                        ids << (a.isEmpty() ? QString("?") : a.value("id").toString());
+                    }
+                for (QQuickItem *c : it->childItems())
+                    walk(c);
+            };
+            walk(cardsItem);
+            return ids;
+        };
+        const QPoint onAfternoon(int(afternoonLeft.x() + 60), strip.y());
+        QTest::mouseMove(window, onAfternoon);
+        QTest::qWait(150);
+        QVERIFY2(hoveredCards().contains("afternoon"), qPrintable(hoveredCards().join(",")));
+        QTest::mouseMove(window, strip);
+        QTest::qWait(150);
+        QVERIFY2(hoveredCards().isEmpty(), qPrintable(hoveredCards().join(",")));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, strip);
+        QTest::qWait(400);
+        QCOMPARE(tab->property("currentId").toString(), QString("afternoon"));
+        QCOMPARE(flick->property("sideways").toReal(), sideways);
+        // a wheel over the strip scrolls the page, as over the cards
+        QVERIFY(flick->property("contentHeight").toReal() > flick->height() + 1);
+        quint64 when = 1000;
+        auto wheelScrolls = [&](const QPoint &p) {
+            flick->setProperty("contentY", 0);
+            QTest::qWait(50);
+            QWheelEvent wheel(QPointF(p), window->mapToGlobal(QPointF(p)), QPoint(), QPoint(0, -120), Qt::NoButton,
+                              Qt::NoModifier, Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized);
+            wheel.setTimestamp(when += 1000);
+            QGuiApplication::sendEvent(window, &wheel);
+            QTest::qWait(600);
+            return flick->property("contentY").toReal() > 0;
+        };
+        wheelScrolls(onAfternoon);   // (Qt 6.4's Flickable lets the first wheel event pass)
+        QVERIFY(wheelScrolls(onAfternoon));
+        QVERIFY(wheelScrolls(strip));
     }
 
     // Every key is in the Portuguese catalog once: the JSON reader keeps only
@@ -2455,6 +2844,8 @@ ApplicationWindow {
             if (previous)
                 previous(type, context, message);
         });
+        // a failing check returns early: the handler goes back all the same
+        const auto restoreHandler = qScopeGuard([] { qInstallMessageHandler(previous); });
 
         QQmlApplicationEngine engine;
         QQmlContext *context = engine.rootContext();
@@ -2573,6 +2964,8 @@ ApplicationWindow {
                 if (previous)
                     previous(type, context, message);
             });
+            // a failing check returns early: the handler goes back all the same
+            const auto restoreHandler = qScopeGuard([] { qInstallMessageHandler(previous); });
 
             QQmlApplicationEngine engine;
             QQmlContext *context = engine.rootContext();
@@ -2781,6 +3174,8 @@ ApplicationWindow {
             if (previous)
                 previous(type, context, message);
         });
+        // a failing check returns early: the handler goes back all the same
+        const auto restoreHandler = qScopeGuard([] { qInstallMessageHandler(previous); });
 
         QQmlApplicationEngine engine;
         QQmlContext *context = engine.rootContext();
