@@ -65,6 +65,16 @@ class Kit : public QObject {
     Q_PROPERTY(QStringList agentPending READ agentPending NOTIFY agentsViewChanged)
     // "plain" (the app's own look) or "hud"; changes at once when switched.
     Q_PROPERTY(QString agentsTheme READ agentsTheme NOTIFY agentsViewChanged)
+    // Agent templates (jarvis-routine templates --json): the ready-made agents
+    // New Agent offers. hasAgentTemplates is false without jarvis-routine (it
+    // comes with Jarvis for Mac), and New Agent then asks in the chat as before.
+    Q_PROPERTY(bool hasAgentTemplates READ hasAgentTemplates NOTIFY agentTemplatesChanged)
+    Q_PROPERTY(QVariantList agentTemplates READ agentTemplates NOTIFY agentTemplatesChanged)
+    Q_PROPERTY(QVariantList agentTemplateCategories READ agentTemplateCategories NOTIFY agentTemplatesChanged)
+    Q_PROPERTY(bool agentTemplatesLoaded READ agentTemplatesLoaded NOTIFY agentTemplatesChanged)
+    Q_PROPERTY(QString agentTemplatesError READ agentTemplatesError NOTIFY agentTemplatesChanged)
+    // The key of the template being switched on, while jarvis-routine works.
+    Q_PROPERTY(QString agentTemplateBusy READ agentTemplateBusy NOTIFY agentTemplatesChanged)
     // Make It Now on Today's empty brief: morning-brief is there, and it is running
     // (started here, or by brief-watch or another window: see lookForBrief).
     Q_PROPERTY(bool canMakeBrief READ canMakeBrief CONSTANT)
@@ -104,6 +114,12 @@ public:
     bool reviewRunning() const { return m_reviewStarted || m_agentsView.value("reviewRunning").toBool(); }
     QString agentsTheme() const { return m_agentsTheme; }
     QStringList agentPending() const { return m_agentPending; }
+    bool hasAgentTemplates() const { return isProgram("jarvis-routine"); }
+    QVariantList agentTemplates() const { return m_agentTemplates; }
+    QVariantList agentTemplateCategories() const { return m_agentTemplateCategories; }
+    bool agentTemplatesLoaded() const { return m_agentTemplatesLoaded; }
+    QString agentTemplatesError() const { return m_agentTemplatesError; }
+    QString agentTemplateBusy() const { return m_agentTemplateBusy; }
     bool canMakeBrief() const { return isProgram("morning-brief"); }
     bool makingBrief() const { return m_briefPid > 0 || m_briefElsewhere || m_briefChecking; }
     // While pgrep is being asked whether a morning-brief is running (tests wait on it).
@@ -141,6 +157,16 @@ public:
     Q_INVOKABLE void setAgentsTheme(const QString &theme);        // settings theme plain|hud
     // The agent's last report, as text (at most 256 KB), or empty.
     Q_INVOKABLE QString agentReport(const QString &id) const;
+
+    // ---- agent templates (jarvis-routine) ----
+    // templates --json, in the window's language where the catalogue has it (pt).
+    Q_INVOKABLE void loadAgentTemplates(const QString &language = QString());
+    // add --template <key> [--at "08:30"] [--watch <folder>]: switches it on (no
+    // Claude call), then the templates and the agents are read again. A line
+    // saying what is on and when goes to done(); agentTemplateSwitched says how
+    // it went, with the kit's own words when it refused.
+    Q_INVOKABLE void agentTemplateOn(const QString &key, const QString &at, const QString &folder,
+                                     const QString &language = QString());
 
     // ---- the panel's switches and buttons ----
     // voice, wake, gestures, saver, theme, nudges (jarvis-ctl set <key> on|off)
@@ -195,6 +221,8 @@ signals:
     void briefsChanged();
     void agentsViewChanged();
     void agentChatsChanged();
+    void agentTemplatesChanged();
+    void agentTemplateSwitched(const QString &key, bool ok, const QString &message);
     void problem(const QString &message);
     // A short confirmation from jarvis-agents ("Opened a terminal for eod.").
     void done(const QString &message);
@@ -215,6 +243,7 @@ private:
     // view reloads; `after` hears whether it worked before that.
     void agentsAction(const QStringList &args, int timeoutMs = 30000, std::function<void(bool)> after = {});
     QString agentsReason(const QByteArray &out, const QByteArray &err, const QString &fallback) const;
+    void readAgentTemplates(const QString &language, std::function<void()> after);
     // Fire and forget, then read the switches again shortly after.
     void launch(const QString &name, const QStringList &args);
     // The Agents tab's look as ~/.config/jarvis/agents-view.json names it
@@ -258,6 +287,11 @@ private:
     QVariantMap m_agentChats;
     QStringList m_agentAsking;
     QStringList m_agentPending;   // suggestions being applied, skipped or answered
+    QVariantList m_agentTemplates;
+    QVariantList m_agentTemplateCategories;
+    bool m_agentTemplatesLoaded = false;
+    QString m_agentTemplatesError;
+    QString m_agentTemplateBusy;
     QTimer m_settle;
     QFileSystemWatcher m_configWatch;   // agents-view.json and its folder (it is replaced, not rewritten)
     QList<QPointer<QProcess>> m_running;

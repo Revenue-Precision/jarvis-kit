@@ -257,6 +257,9 @@ QVariantList Connections::services() const {
                              "claude.ai Gmail");
     list << connectorService("calendar", "Google Calendar", tr("Your meetings: the brief, heads-ups and Join buttons"),
                              "claude.ai Google Calendar");
+    // Slack: the agent templates that read it (Slack to tasks) say here whether they can.
+    list << connectorService("slack", "Slack", tr("Messages and mentions (the Slack to tasks agent reads them)"),
+                             "claude.ai Slack");
 
     QVariantMap gh{{"id", "github"}, {"name", "GitHub"}, {"kind", "cli"},
                    {"what", tr("Pull requests and the backlog; agents open PRs with it")}};
@@ -420,7 +423,7 @@ QString Connections::hubEmail() const {
 // ---- fixing ----
 
 void Connections::fix(const QString &id) {
-    if (id == "gmail" || id == "calendar" || id == "vercel-mcp" || id == "supabase") {
+    if (id == "gmail" || id == "calendar" || id == "slack" || id == "vercel-mcp" || id == "supabase") {
         QDesktopServices::openUrl(QUrl(kConnectorsPage));
         return;
     }

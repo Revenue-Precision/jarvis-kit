@@ -43,7 +43,7 @@ Column {
         return action
     }
     function serviceIcon(id) {
-        return ({ github: "work", vercel: "globe", hub: "plug", discord: "bubble" })[id]
+        return ({ github: "work", vercel: "globe", hub: "plug", discord: "bubble", slack: "bubble" })[id]
                || (/mail/i.test(id) ? "tray" : /calendar/i.test(id) ? "calendar" : "globe")
     }
     function addServer() {

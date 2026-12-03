@@ -5,7 +5,10 @@
 #include <QJSValue>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QMap>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlExpression>
 #include <QQmlPropertyMap>
@@ -6881,6 +6884,461 @@ ApplicationWindow {
         QTRY_VERIFY(readFile(dir.filePath("claude.log")).contains("[Authorization: Bearer s3cret-token]"));
     }
 
+    // ---- Agent templates: New Agent offers the kit's ready-made agents (jarvis-routine templates) ----
+
+    void agentTemplatesComeFromJarvisRoutine()
+    {
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        script(paths.bin + "/jarvis-agents", QString("#!/bin/sh\necho \"[$1]\" >> '%1'\n"
+                                                     "[ \"$1\" = list ] && echo '{\"agents\": [], \"groups\": []}'\nexit 0\n")
+                                                 .arg(dir.filePath("agents.log")));
+        Kit kit(paths);
+        QSignalSpy switched(&kit, &Kit::agentTemplateSwitched);
+        // Without jarvis-routine (Omarchy without Jarvis for Mac, or an older kit): no templates, nothing asked.
+        QVERIFY(!kit.hasAgentTemplates());
+        kit.loadAgentTemplates();
+        kit.agentTemplateOn("slack-to-tasks", "", "");
+        QTest::qWait(100);
+        QVERIFY(!kit.agentTemplatesLoaded());
+        QVERIFY(kit.agentTemplates().isEmpty());
+        QCOMPARE(kit.agentTemplateBusy(), QString());
+        QCOMPARE(switched.count(), 0);
+
+        // With it: what `jarvis-routine templates --json` lists, in its order.
+        const QString log = templatesKit(dir, paths);
+        QVERIFY(kit.hasAgentTemplates());
+        kit.loadAgentTemplates();
+        QTRY_VERIFY(kit.agentTemplatesLoaded());
+        QVERIFY(kit.agentTemplatesError().isEmpty());
+        QCOMPARE(kit.agentTemplates().size(), 4);
+        QCOMPARE(kit.agentTemplateCategories().size(), 3);
+        QCOMPARE(kit.agentTemplates().first().toMap().value("name").toString(), QString("Slack to tasks"));
+        QCOMPARE(kit.agentTemplates().at(1).toMap().value("state").toString(), QString("on"));
+        QCOMPARE(readFile(log), QByteArray("[templates][--json]\n"));
+        // In Portuguese where the window is.
+        kit.loadAgentTemplates("pt");
+        QTRY_VERIFY(readFile(log).contains("[templates][--json][--lang][pt]\n"));
+
+        // Switching one on: one fixed command, with the time asked for. Then what is on is read
+        // again, the Agents page reads its agents again, and one line says what is on and when.
+        QSignalSpy said(&kit, &Kit::done);
+        QSignalSpy problems(&kit, &Kit::problem);
+        QFile::remove(log);
+        kit.agentTemplateOn("inbox-digest", " 16:45 ", "");
+        QCOMPARE(kit.agentTemplateBusy(), QString("inbox-digest"));
+        kit.agentTemplateOn("slack-to-tasks", "", "");   // one at a time: this one isn't run
+        QTRY_COMPARE(switched.count(), 1);
+        QCOMPARE(kit.agentTemplateBusy(), QString());
+        QCOMPARE(switched.first().at(0).toString(), QString("inbox-digest"));
+        QCOMPARE(switched.first().at(1).toBool(), true);
+        QCOMPARE(said.count(), 1);
+        QCOMPARE(said.first().first().toString(), QString::fromUtf8("Inbox digest is on · Weekdays at 16:45"));
+        QCOMPARE(QString::fromUtf8(readFile(log)).split('\n', Qt::SkipEmptyParts),
+                 (QStringList{"[add][--template][inbox-digest][--no-check][--at][16:45]", "[templates][--json]"}));
+        QCOMPARE(kit.agentTemplates().at(2).toMap().value("key").toString(), QString("inbox-digest"));
+        QCOMPARE(kit.agentTemplates().at(2).toMap().value("state").toString(), QString("on"));
+        QTRY_VERIFY(readFile(dir.filePath("agents.log")).contains("[list]"));
+
+        // A folder goes as --watch. What jarvis-routine says when it won't is passed on as it is,
+        // and nothing is announced.
+        QFile::remove(log);
+        kit.agentTemplateOn("folder-summary", "", " /srv/demo/nowhere ");
+        QTRY_COMPARE(switched.count(), 2);
+        QCOMPARE(switched.last().at(0).toString(), QString("folder-summary"));
+        QCOMPARE(switched.last().at(1).toBool(), false);
+        QCOMPARE(switched.last().at(2).toString(),
+                 QString("I can't find that folder (/srv/demo/nowhere). Give the full path, like ~/Documents/Contracts."));
+        QCOMPARE(readFile(log), QByteArray("[add][--template][folder-summary][--no-check][--watch][/srv/demo/nowhere]\n"));
+        QCOMPARE(kit.agentTemplateBusy(), QString());
+        QCOMPARE(said.count(), 1);
+        QCOMPARE(problems.count(), 0);
+
+        // Only a template's key reaches the command line.
+        QFile::remove(log);
+        for (const QString &bad : {QString("../x"), QString("Slack To Tasks"), QString("--help"), QString("-x"), QString()})
+            kit.agentTemplateOn(bad, "09:00", "");
+        QTest::qWait(150);
+        QVERIFY(!QFile::exists(log));
+        QCOMPARE(switched.count(), 2);
+
+        // Portuguese: its name and its "when" are kept in Portuguese.
+        kit.agentTemplateOn("slack-to-tasks", "", "", "pt");
+        QTRY_COMPARE(switched.count(), 3);
+        QVERIFY(readFile(log).startsWith("[add][--template][slack-to-tasks][--no-check][--lang][pt]\n"));
+        QVERIFY(readFile(log).contains("[templates][--json][--lang][pt]\n"));
+
+        // A jarvis-routine from before templates prints its help: said so, in words to act on.
+        script(paths.bin + "/jarvis-routine", "#!/bin/sh\necho 'usage: jarvis-routine add|list|run|rm'\nexit 1\n");
+        kit.loadAgentTemplates();
+        QTRY_VERIFY(!kit.agentTemplatesError().isEmpty());
+        QVERIFY(kit.agentTemplatesError().contains("update it"));
+        QVERIFY(kit.agentTemplates().isEmpty());
+        QVERIFY(kit.agentTemplateCategories().isEmpty());
+    }
+
+    void newAgentOffersTheKitsTemplates()
+    {
+        auto rig = agentsTab(agentsTabSuggestions());
+        QVERIFY(rig);
+        const TemplatesShell shell = templatesShell(rig->engine.get(), rig->dir);
+        QVERIFY(shell.win && shell.connections);
+        QQuickWindow *window = rig->window;
+        QObject *picker = rig->tab->findChild<QObject *>("agentTemplates");
+        QVERIFY(picker);
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        const auto calls = [&] { return shell.win->property("calls").toStringList(); };
+        const auto row = [&](const char *key) { return itemsNamed(window, QString("template-") + key).value(0); };
+        const auto textOf = [&](const char *name, QQuickItem *under) {
+            const auto found = itemsNamed(window, name, under);
+            return found.isEmpty() ? QString() : found.first()->property("text").toString();
+        };
+        const auto shownTexts = [&] {
+            QStringList all;
+            for (QQuickItem *text : rig->visibleTexts())
+                all << text->property("text").toString();
+            return all;
+        };
+
+        // Without jarvis-routine (Omarchy without Jarvis for Mac): New Agent asks in the chat, as before.
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QCOMPARE(calls(), QStringList{"prompt:Make me a new scheduled agent that "});
+        QVERIFY(!picker->property("opened").toBool());
+
+        // With it: the kit's templates, by category, each with its line, when it runs and what it needs.
+        const QString log = templatesKit(rig->dir, kitPaths(rig->dir));
+        write(rig->dir.filePath("after-inbox-digest.json"),
+              agentTemplatesJson({{"slack-to-tasks", {"Weekdays at 09:00, 13:00 and 17:00", {"09:00", "13:00", "17:00"}}},
+                                  {"inbox-digest", {"Weekdays at 16:45", {"16:45"}}}}));
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QTRY_VERIFY(row("slack-to-tasks"));
+        QTest::qWait(250);   // the pop-up has faded in
+        QCOMPARE(calls().size(), 1);   // nothing more went to the chat
+        QCOMPARE(readFile(log), QByteArray("[templates][--json]\n"));
+        const QStringList texts = shownTexts();
+        for (const char *expected : {"New Agent", "Tasks", "Email", "Files and code", "Slack to tasks",
+                                     "Turns what people ask of you in Slack into tasks.", "Email replier", "Inbox digest",
+                                     "Folder summary", "Describe Your Own…", "Done"})
+            QVERIFY2(texts.contains(QString::fromUtf8(expected)), expected);
+        QVERIFY(row("email-replier") && row("inbox-digest") && row("folder-summary"));
+        const auto top = [&](const char *key) { return row(key)->mapToScene(QPointF(0, 0)).y(); };
+        QVERIFY(top("slack-to-tasks") < top("email-replier"));
+        QVERIFY(top("email-replier") < top("inbox-digest"));
+        QVERIFY(top("inbox-digest") < top("folder-summary"));
+        // What is on says On and has no button; what is off has the one button.
+        QCOMPARE(itemsNamed(window, "templateOn", row("email-replier")).size(), 1);
+        QVERIFY(itemsNamed(window, "templateSwitchOn", row("email-replier")).isEmpty());
+        QVERIFY(itemsNamed(window, "templateOn", row("slack-to-tasks")).isEmpty());
+        QCOMPARE(itemsNamed(window, "templateSwitchOn", row("slack-to-tasks")).size(), 1);
+        // Slack isn't connected: the template says so, with the way to Connections. Gmail is: no note.
+        QTRY_COMPARE(textOf("templateNeeds", row("slack-to-tasks")), QString("Needs Slack: connect it in Connections"));
+        QCOMPARE(itemsNamed(window, "templateConnect", row("slack-to-tasks")).size(), 1);
+        QCOMPARE(textOf("templateWhen", row("slack-to-tasks")), QString("Weekdays at 09:00, 13:00 and 17:00"));
+        QVERIFY(itemsNamed(window, "templateNeeds", row("email-replier")).isEmpty());
+        QCOMPARE(textOf("templateWhen", row("email-replier")), QString::fromUtf8("Weekdays at 08:00 and 14:00 · Needs Gmail"));
+        QVERIFY(itemsNamed(window, "templateNeeds", row("folder-summary")).isEmpty());
+
+        // A click in the picker stays in the picker: nothing on the page under it is picked or
+        // opened, and the keys still go to the picker afterwards.
+        const QRectF sheet = bodyOf(window)->mapRectToScene(QRectF(0, 0, bodyOf(window)->width(), bodyOf(window)->height()));
+        for (qreal y = sheet.top() + 6; y < sheet.bottom() - 6; y += 28) {
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPointF(sheet.center().x(), y).toPoint());
+            QTest::qWait(20);
+        }
+        QVERIFY(picker->property("opened").toBool());
+        QCOMPARE(rig->tab->property("currentId").toString(), QString());
+        QVERIFY(!rig->eval("panel.opened").toBool());
+        QCOMPARE(calls().size(), 1);
+        QCOMPARE(readFile(log), QByteArray("[templates][--json]\n"));
+        picker->setProperty("openKey", "");
+        picker->setProperty("currentKey", "");
+
+        // The keys: Down picks the first template, Return switches it on, at its own times.
+        QSignalSpy said(rig->kit.get(), &Kit::done);
+        const int listsBefore = readFile(rig->log).count("[list]");
+        QFile::remove(log);
+        QTest::keyClick(window, Qt::Key_Down);
+        QCOMPARE(picker->property("currentKey").toString(), QString("slack-to-tasks"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(said.count(), 1);
+        QCOMPARE(said.first().first().toString(), QString::fromUtf8("Slack to tasks is on · Weekdays at 09:00, 13:00 and 17:00"));
+        QCOMPARE(QString::fromUtf8(readFile(log)).split('\n', Qt::SkipEmptyParts),
+                 (QStringList{"[add][--template][slack-to-tasks][--no-check]", "[templates][--json]"}));
+        // It shows as on, the picker stays for the next one, and the Agents page reads its agents again.
+        QTRY_COMPARE(itemsNamed(window, "templateOn", row("slack-to-tasks")).size(), 1);
+        QVERIFY(itemsNamed(window, "templateSwitchOn", row("slack-to-tasks")).isEmpty());
+        QVERIFY(picker->property("opened").toBool());
+        QTRY_VERIFY(readFile(rig->log).count("[list]") > listsBefore);
+
+        // The time first: a click on a template shows its details, with its time to change.
+        QFile::remove(log);
+        clickOn(window, itemsNamed(window, "templateWhen", row("inbox-digest")).value(0));
+        QTRY_COMPARE(itemsNamed(window, "templateTime", row("inbox-digest")).size(), 1);
+        QQuickItem *time = itemsNamed(window, "templateTime", row("inbox-digest")).first();
+        QCOMPARE(time->property("text").toString(), QString("17:00"));
+        QVERIFY(shownTexts().contains("What Inbox digest does, in a few lines."));
+        QVERIFY(shownTexts().contains("Inbox digest never sends, posts, pays or deletes without asking."));
+        time->setProperty("text", "16:45");
+        clickOn(window, itemsNamed(window, "templateSwitchOn", row("inbox-digest")).value(0));
+        QTRY_COMPARE(said.count(), 2);
+        QCOMPARE(said.last().first().toString(), QString::fromUtf8("Inbox digest is on · Weekdays at 16:45"));
+        QCOMPARE(QString::fromUtf8(readFile(log)).split('\n', Qt::SkipEmptyParts).value(0),
+                 QString("[add][--template][inbox-digest][--no-check][--at][16:45]"));
+        QTRY_COMPARE(itemsNamed(window, "templateOn", row("inbox-digest")).size(), 1);
+        QCOMPARE(textOf("templateWhen", row("inbox-digest")), QString::fromUtf8("Weekdays at 16:45 · Needs Gmail"));
+
+        // One that watches a folder asks for the folder before anything runs. What jarvis-routine
+        // says when it won't is shown on the template, and nothing is announced.
+        QFile::remove(log);
+        clickOn(window, itemsNamed(window, "templateSwitchOn", row("folder-summary")).value(0));
+        QTRY_COMPARE(textOf("templateFailure", row("folder-summary")), QString("Say which folder it watches first."));
+        QVERIFY(!QFile::exists(log));
+        QTRY_COMPARE(itemsNamed(window, "templateFolder", row("folder-summary")).size(), 1);
+        itemsNamed(window, "templateFolder", row("folder-summary")).first()->setProperty("text", "/srv/demo/nowhere");
+        clickOn(window, itemsNamed(window, "templateSwitchOn", row("folder-summary")).value(0));
+        QTRY_COMPARE(textOf("templateFailure", row("folder-summary")),
+                     QString("I can't find that folder (/srv/demo/nowhere). Give the full path, like ~/Documents/Contracts."));
+        QCOMPARE(readFile(log), QByteArray("[add][--template][folder-summary][--no-check][--watch][/srv/demo/nowhere]\n"));
+        QCOMPARE(said.count(), 2);
+        QCOMPARE(itemsNamed(window, "templateSwitchOn", row("folder-summary")).size(), 1);   // still off
+
+        // Esc closes it. The way to Connections closes it and opens that view.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!picker->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        // (the email replier and the two just switched on are on; the folder one is not)
+        QTRY_VERIFY(row("slack-to-tasks") && itemsNamed(window, "templateOn").size() == 3);
+        QTest::qWait(250);
+        clickOn(window, itemsNamed(window, "templateConnect", row("slack-to-tasks")).value(0));
+        QTRY_VERIFY(!picker->property("opened").toBool());
+        QCOMPARE(calls().last(), QString("view:connections"));
+        // The agents view's own Esc (Main.qml's shortcut) closes it too.
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QVariant closed;
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "closeTop", Q_RETURN_ARG(QVariant, closed)));
+        QVERIFY(closed.toBool());
+        QTRY_VERIFY(!picker->property("opened").toBool());
+
+        // Describe Your Own…: the chat prompt New Agent always opened.
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QTRY_VERIFY(!itemsNamed(window, "templatesDescribe").isEmpty());
+        QTest::qWait(250);
+        const int before = calls().size();
+        clickOn(window, itemsNamed(window, "templatesDescribe").value(0));
+        QTRY_VERIFY(!picker->property("opened").toBool());
+        QCOMPARE(calls().size(), before + 1);
+        QCOMPARE(calls().last(), QString("prompt:Make me a new scheduled agent that "));
+
+        // A kit whose jarvis-routine can't list them: said in the picker, with Describe Your Own… still there.
+        script(kitPaths(rig->dir).bin + "/jarvis-routine", "#!/bin/sh\necho 'usage: jarvis-routine add|list|run|rm'\nexit 1\n");
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QTRY_VERIFY(textOf("templatesError", nullptr).contains("Couldn't read the agent templates"));
+        QVERIFY(!row("slack-to-tasks"));
+        QCOMPARE(itemsNamed(window, "templatesDescribe").size(), 1);
+    }
+
+    void newAgentTemplatesInPortuguese()
+    {
+        auto rig = agentsTab(agentsTabSuggestions(), QSize(1100, 760), "pt");
+        QVERIFY(rig);
+        const TemplatesShell shell = templatesShell(rig->engine.get(), rig->dir);
+        QVERIFY(shell.win && shell.connections);
+        const QString log = templatesKit(rig->dir, kitPaths(rig->dir));
+        QObject *picker = rig->tab->findChild<QObject *>("agentTemplates");
+        QVERIFY(picker);
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        // The kit is asked for its Portuguese, and the picker's own words are Portuguese.
+        QTRY_COMPARE(readFile(log), QByteArray("[templates][--json][--lang][pt]\n"));
+        QTRY_VERIFY(!itemsNamed(rig->window, "template-slack-to-tasks").isEmpty());
+        QQuickItem *slack = itemsNamed(rig->window, "template-slack-to-tasks").first();
+        QTRY_COMPARE(itemsNamed(rig->window, "templateNeeds", slack).size(), 1);
+        QCOMPARE(itemsNamed(rig->window, "templateNeeds", slack).first()->property("text").toString(),
+                 QString::fromUtf8("Precisa de Slack: ligue-o em Ligações"));
+        QStringList texts;
+        for (QQuickItem *text : rig->visibleTexts())
+            texts << text->property("text").toString();
+        for (const char *expected : {"Novo Agente", "Ligar", "Ligado", "Descrever o Seu…", "Concluído"})
+            QVERIFY2(texts.contains(QString::fromUtf8(expected)), expected);
+        // Switched on from here, the agent's name and "when" stay Portuguese.
+        QFile::remove(log);
+        QVERIFY(QMetaObject::invokeMethod(picker, "switchOn", Q_ARG(QVariant, QString("slack-to-tasks"))));
+        QTRY_VERIFY(readFile(log).startsWith("[add][--template][slack-to-tasks][--no-check][--lang][pt]\n"));
+    }
+
+    void macNewAgentIsASheetOfTemplates()
+    {
+        auto rig = macAgentsRig(agentsListNow("agents/list.json"), QSize(1100, 760));
+        QVERIFY(rig);
+        const TemplatesShell shell = templatesShell(rig->engine.get(), rig->dir);
+        QVERIFY(shell.win && shell.connections);
+        const QString log = templatesKit(rig->dir, rig->paths);
+        QQuickWindow *window = rig->window;
+        QObject *picker = rig->tab->findChild<QObject *>("agentTemplates");
+        QVERIFY(picker);
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        const auto calls = [&] { return shell.win->property("calls").toStringList(); };
+        const auto row = [&](const char *key) { return itemsNamed(window, QString("template-") + key).value(0); };
+        const auto textOf = [&](const char *name, QQuickItem *under) {
+            const auto found = itemsNamed(window, name, under);
+            return found.isEmpty() ? QString() : found.first()->property("text").toString();
+        };
+
+        // New Agent (the toolbar's button and the empty page's call the same): a sheet under the toolbar.
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QTRY_VERIFY(row("slack-to-tasks") && row("email-replier") && row("inbox-digest") && row("folder-summary"));
+        QTest::qWait(350);   // the sheet has faded in
+        QVERIFY(calls().isEmpty());
+        QCOMPARE(picker->property("y").toInt(), 52);
+        QVERIFY(picker->property("height").toReal() <= window->height() - 52 - 24);
+        QVERIFY(picker->property("modal").toBool());
+        // The Mac controls: a tag for what is on, Mac buttons for the rest, and Mac title case.
+        const auto typeOf = [](QQuickItem *item) { return QString::fromLatin1(item->metaObject()->className()); };
+        QCOMPARE(itemsNamed(window, "templateOn").size(), 1);
+        QVERIFY(typeOf(itemsNamed(window, "templateOn", row("email-replier")).value(0)).startsWith("MacTag_"));
+        QQuickItem *switchOn = itemsNamed(window, "templateSwitchOn", row("inbox-digest")).value(0);
+        QVERIFY(switchOn);
+        QVERIFY(typeOf(switchOn).startsWith("MacButton_"));
+        QCOMPARE(switchOn->property("text").toString(), QString("Switch On"));
+        QCOMPARE(switchOn->property("kind").toString(), QString("secondary"));
+        QCOMPARE(itemsNamed(window, "templatesDescribe").value(0)->property("text").toString(), QString::fromUtf8("Describe Your Own…"));
+        // VoiceOver: a template is a button named by what it is, when it runs and what it lacks.
+        QTRY_COMPARE(textOf("templateNeeds", row("slack-to-tasks")),
+                     QString::fromUtf8("Needs Slack: connect it in Settings › Connections"));
+        const auto spoken = [](QQuickItem *item) { return QQmlExpression(qmlContext(item), item, "Accessible.name").evaluate().toString(); };
+        QCOMPARE(spoken(row("slack-to-tasks")),
+                 QString::fromUtf8("Slack to tasks, Turns what people ask of you in Slack into tasks., Weekdays at 09:00, 13:00 and 17:00, "
+                                   "Needs Slack: connect it in Settings › Connections"));
+        QCOMPARE(spoken(row("email-replier")),
+                 QString::fromUtf8("Email replier, Drafts replies to the email that needs one., Weekdays at 08:00 and 14:00 · Needs Gmail, On"));
+
+        // A click in the sheet stays in the sheet: no agent on the page under it is picked or opened,
+        // and the keys still go to the sheet afterwards.
+        const QString pickedBefore = rig->tab->property("currentId").toString();
+        const QRectF sheet = bodyOf(window)->mapRectToScene(QRectF(0, 0, bodyOf(window)->width(), bodyOf(window)->height()));
+        for (qreal y = sheet.top() + 6; y < sheet.bottom() - 6; y += 28) {
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPointF(sheet.center().x(), y).toPoint());
+            QTest::qWait(20);
+        }
+        QVERIFY(picker->property("opened").toBool());
+        QCOMPARE(rig->tab->property("currentId").toString(), pickedBefore);
+        QCOMPARE(rig->tab->property("macInspector").toString(), QString());
+        QVERIFY(calls().isEmpty());
+        QCOMPARE(readFile(log), QByteArray("[templates][--json]\n"));
+        picker->setProperty("openKey", "");
+        picker->setProperty("currentKey", "");
+
+        // The arrow keys move through them; the one they are on has the filled button; Return switches it on.
+        QSignalSpy said(rig->kit.get(), &Kit::done);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Down);
+        QCOMPARE(picker->property("currentKey").toString(), QString("inbox-digest"));
+        QTRY_COMPARE(itemsNamed(window, "templateSwitchOn", row("inbox-digest")).value(0)->property("kind").toString(), QString("primary"));
+        QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(picker->property("currentKey").toString(), QString("email-replier"));
+        QTest::keyClick(window, Qt::Key_Down);
+        QFile::remove(log);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(said.count(), 1);
+        QCOMPARE(said.first().first().toString(), QString::fromUtf8("Inbox digest is on · Weekdays at 16:45"));
+        QCOMPARE(QString::fromUtf8(readFile(log)).split('\n', Qt::SkipEmptyParts).value(0),
+                 QString("[add][--template][inbox-digest][--no-check]"));
+        QTRY_COMPARE(itemsNamed(window, "templateOn").size(), 2);
+
+        // A click on Switch On, with the time changed first.
+        QFile::remove(log);
+        clickOn(window, itemsNamed(window, "templateWhen", row("slack-to-tasks")).value(0));
+        QTRY_COMPARE(itemsNamed(window, "templateTime", row("slack-to-tasks")).size(), 1);
+        QQuickItem *time = itemsNamed(window, "templateTime", row("slack-to-tasks")).first();
+        QVERIFY(typeOf(time).startsWith("MacTextField_"));
+        QCOMPARE(time->property("text").toString(), QString("09:00, 13:00, 17:00"));
+        time->setProperty("text", "08:15, 12:00");
+        clickOn(window, itemsNamed(window, "templateSwitchOn", row("slack-to-tasks")).value(0));
+        QTRY_COMPARE(said.count(), 2);
+        QCOMPARE(QString::fromUtf8(readFile(log)).split('\n', Qt::SkipEmptyParts).value(0),
+                 QString("[add][--template][slack-to-tasks][--no-check][--at][08:15, 12:00]"));
+
+        // What jarvis-routine says when it won't shows on the template.
+        clickOn(window, itemsNamed(window, "templateSwitchOn", row("folder-summary")).value(0));
+        QTRY_COMPARE(textOf("templateFailure", row("folder-summary")), QString("Say which folder it watches first."));
+        QTRY_COMPARE(itemsNamed(window, "templateFolder", row("folder-summary")).size(), 1);
+        itemsNamed(window, "templateFolder", row("folder-summary")).first()->setProperty("text", "/srv/demo/nowhere");
+        clickOn(window, itemsNamed(window, "templateSwitchOn", row("folder-summary")).value(0));
+        QTRY_COMPARE(textOf("templateFailure", row("folder-summary")),
+                     QString("I can't find that folder (/srv/demo/nowhere). Give the full path, like ~/Documents/Contracts."));
+        QCOMPARE(said.count(), 2);
+
+        // On a Mac, Connections is a pane of Settings: the note's button opens it there. Esc closes the sheet.
+        clickOn(window, itemsNamed(window, "templateConnect", row("slack-to-tasks")).value(0));
+        QTRY_VERIFY(!picker->property("opened").toBool());
+        QCOMPARE(calls(), QStringList{"settings:connections"});
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QTest::qWait(350);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!picker->property("opened").toBool());
+        // Describe Your Own… is the chat prompt.
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QTRY_VERIFY(!itemsNamed(window, "templatesDescribe").isEmpty());
+        QTest::qWait(350);
+        clickOn(window, itemsNamed(window, "templatesDescribe").value(0));
+        QTRY_VERIFY(!picker->property("opened").toBool());
+        QCOMPARE(calls().last(), QString("prompt:Make me a new scheduled agent that "));
+    }
+
+    void slackIsAConnection()
+    {
+        // Slack is a claude.ai connector, listed with Gmail and Calendar: connected, needing a
+        // sign-in, or not there yet, each with what to do about it.
+        const auto slackWith = [](const char *line) {
+            QTemporaryDir dir;
+            ConnectionPaths paths = connectionPaths(dir);
+            script(paths.claude, QString::fromUtf8("#!/bin/sh\n[ \"$2\" = list ] && printf 'claude.ai Gmail: https://g/mcp - ✔ Connected\\n%1'\nexit 0\n")
+                                     .arg(QString::fromUtf8(line)));
+            script(paths.gh, "#!/bin/sh\nexit 1\n");
+            script(paths.vercel, "#!/bin/sh\nexit 1\n");
+            write(paths.claudeJson, "{}");
+            Connections c(paths);
+            c.refresh();
+            if (!QTest::qWaitFor([&c] { return !c.checking(); }, 5000))
+                return QVariantMap();
+            QStringList order;
+            QVariantMap slack;
+            for (const auto &s : c.services()) {
+                order << s.toMap().value("id").toString();
+                if (order.last() == "slack")
+                    slack = s.toMap();
+            }
+            slack.insert("after", order.value(order.indexOf("slack") - 1));
+            return slack;
+        };
+        QVariantMap slack = slackWith("claude.ai Slack: https://s/mcp - ✔ Connected\\n");
+        QCOMPARE(slack.value("name").toString(), QString("Slack"));
+        QCOMPARE(slack.value("kind").toString(), QString("connector"));
+        QCOMPARE(slack.value("after").toString(), QString("calendar"));
+        QCOMPARE(slack.value("state").toString(), QString("ok"));
+        QCOMPARE(slack.value("detail").toString(), QString("Connected"));
+        QVERIFY(!slack.contains("action"));
+        slack = slackWith("claude.ai Slack: https://s/mcp - ! Needs authentication\\n");
+        QCOMPARE(slack.value("state").toString(), QString("attention"));
+        QCOMPARE(slack.value("action").toString(), QString("Sign in"));
+        slack = slackWith("");
+        QCOMPARE(slack.value("state").toString(), QString("off"));
+        QCOMPARE(slack.value("detail").toString(), QString("Not connected. Connect it on claude.ai, then come back."));
+        QCOMPARE(slack.value("action").toString(), QString("Connect"));
+    }
+
     void shippedCatalogsAreValid()
     {
         for (const auto &name : QDir(":/i18n").entryList({"*.json"})) {
@@ -7379,6 +7837,130 @@ private:
         paths.discordUnit = dir.filePath("units/jarvis-discord.service");
         paths.agentsProgram = dir.filePath("bin/jarvis-agent");
         return paths;
+    }
+
+    // ---- Agent templates: a fake jarvis-routine, and what stands in for the window and Connections ----
+
+    // What `jarvis-routine templates --json` prints: four templates in three categories, the email
+    // replier on. `on` names more that are on, each with when it now runs and at what times.
+    static QByteArray agentTemplatesJson(const QMap<QString, QPair<QString, QStringList>> &on)
+    {
+        const auto row = [&on](const char *key, const char *category, const char *name, const char *summary, const char *type,
+                               const char *when, const QStringList &at, const char *needId, const char *needName,
+                               bool alreadyOn = false) {
+            const bool isOn = alreadyOn || on.contains(key);
+            return QJsonObject{{"key", key}, {"category", category}, {"name", name}, {"summary", summary},
+                               {"what", QString("What %1 does, in a few lines.").arg(name)},
+                               {"never", QString("%1 never sends, posts, pays or deletes without asking.").arg(name)},
+                               {"type", type}, {"when", on.contains(key) ? on.value(key).first : QString(when)},
+                               {"at", QJsonArray::fromStringList(on.contains(key) ? on.value(key).second : at)}, {"folder", ""},
+                               // (the kit wasn't asked what is connected; for the one that is on it gives an
+                               // answer of its own, a wrong one, which what Connections sees now overrides)
+                               {"needs", QJsonArray{QJsonObject{{"id", needId}, {"name", needName},
+                                                                {"connected", alreadyOn ? QJsonValue(false) : QJsonValue()}}}},
+                               {"uses", QJsonArray{}}, {"state", isOn ? "on" : "off"}, {"routine", isOn ? key : ""},
+                               {"unit", ""}, {"mine", false}};
+        };
+        const QJsonArray templates{
+            row("slack-to-tasks", "tasks", "Slack to tasks", "Turns what people ask of you in Slack into tasks.", "calendar",
+                "Weekdays at 09:00, 13:00 and 17:00", {"09:00", "13:00", "17:00"}, "slack", "Slack"),
+            row("email-replier", "email", "Email replier", "Drafts replies to the email that needs one.", "calendar",
+                "Weekdays at 08:00 and 14:00", {"08:00", "14:00"}, "gmail", "Gmail", true),
+            row("inbox-digest", "email", "Inbox digest", "One short list of what came in today.", "calendar",
+                "Weekdays at 17:00", {"17:00"}, "gmail", "Gmail"),
+            row("folder-summary", "files", "Folder summary", "Summarises what lands in a folder.", "watch",
+                "When a file lands in the folder", {}, "folder", "a folder"),
+        };
+        const QJsonArray categories{QJsonObject{{"key", "tasks"}, {"name", "Tasks"}}, QJsonObject{{"key", "email"}, {"name", "Email"}},
+                                    QJsonObject{{"key", "files"}, {"name", "Files and code"}}};
+        return QJsonDocument(QJsonObject{{"lang", "en"}, {"checked", false}, {"categories", categories}, {"templates", templates}})
+            .toJson();
+    }
+
+    // A fake jarvis-routine in the kit's bin. `templates` prints templates.json. `add --template KEY`
+    // switches KEY on (templates.json becomes after-KEY.json), or for the folder one refuses in the
+    // kit's words. Every call is logged, a line each, an argument per [ ]. → the log.
+    static QString templatesKit(const QTemporaryDir &dir, const KitPaths &paths)
+    {
+        const QString log = dir.filePath("routine.log");
+        write(dir.filePath("templates.json"), agentTemplatesJson({}));
+        write(dir.filePath("after-slack-to-tasks.json"),
+              agentTemplatesJson({{"slack-to-tasks", {"Weekdays at 09:00, 13:00 and 17:00", {"09:00", "13:00", "17:00"}}}}));
+        write(dir.filePath("after-inbox-digest.json"), agentTemplatesJson({{"inbox-digest", {"Weekdays at 16:45", {"16:45"}}}}));
+        script(paths.bin + "/jarvis-routine", QString(
+            "#!/bin/sh\nline=; for a in \"$@\"; do line=\"$line[$a]\"; done\necho \"$line\" >> '%1'\ncase \"$1\" in\n"
+            "templates) cat '%2/templates.json';;\n"
+            "add) if [ \"$3\" = folder-summary ]; then\n"
+            "    echo \"I can't find that folder ($6). Give the full path, like ~/Documents/Contracts.\"; exit 1; fi\n"
+            "  [ -f \"%2/after-$3.json\" ] && cp \"%2/after-$3.json\" '%2/templates.json'\n"
+            "  echo \"Agent switched on: $3.\";;\n"
+            "*) echo ok;;\nesac\n").arg(log, dir.path()));
+        return log;
+    }
+
+    // The window (Main.qml) and Connections for a rig that has neither: what the Agents tab asks of
+    // the window is kept in its `calls`; Connections asks a fake claude, where Gmail is connected
+    // and Slack still needs its sign-in. Both live as long as the engine.
+    struct TemplatesShell {
+        QObject *win = nullptr;
+        Connections *connections = nullptr;
+    };
+    static TemplatesShell templatesShell(QQmlApplicationEngine *engine, const QTemporaryDir &dir)
+    {
+        TemplatesShell shell;
+        QQmlComponent window(engine);
+        window.setData("import QtQml\nQtObject {\n property var calls: []\n"
+                       " function usePrompt(text) { calls = calls.concat(['prompt:' + text]) }\n"
+                       " function showView(name) { calls = calls.concat(['view:' + name]) }\n"
+                       " function openSettings(pane) { calls = calls.concat(['settings:' + pane]) }\n}\n",
+                       QUrl("qrc:/TemplatesShellTest.qml"));
+        shell.win = window.create();
+        if (!shell.win) {
+            qWarning("%s", qPrintable(window.errorString()));
+            return shell;
+        }
+        shell.win->setParent(engine);
+        ConnectionPaths paths = connectionPaths(dir);
+        script(paths.claude, QString::fromUtf8("#!/bin/sh\n[ \"$2\" = list ] && printf 'claude.ai Gmail: https://g/mcp - ✔ Connected\\n"
+                                               "claude.ai Slack: https://s/mcp - ! Needs authentication\\n'\nexit 0\n"));
+        script(paths.gh, "#!/bin/sh\nexit 1\n");
+        script(paths.vercel, "#!/bin/sh\nexit 1\n");
+        write(paths.claudeJson, "{}");
+        shell.connections = new Connections(paths, engine);
+        engine->rootContext()->setContextProperty("win", shell.win);
+        engine->rootContext()->setContextProperty("connections", shell.connections);
+        return shell;
+    }
+
+    // The items on screen with this objectName, in the window and its pop-ups (under `under` when given).
+    static QList<QQuickItem *> itemsNamed(QQuickWindow *window, const QString &name, QQuickItem *under = nullptr)
+    {
+        QList<QQuickItem *> found;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+            if (!item->isVisible() || item->opacity() <= 0)
+                return;
+            if (item->objectName() == name)
+                found << item;
+            for (QQuickItem *child : item->childItems())
+                walk(child);
+        };
+        walk(under ? under : window->contentItem());
+        return found;
+    }
+    // The picker's body (AgentTemplates.qml): the item that holds everything in the pop-up.
+    static QQuickItem *bodyOf(QQuickWindow *window)
+    {
+        QQuickItem *row = itemsNamed(window, "templatesDescribe").value(0);
+        while (row && !row->property("sourceComponent").isValid())   // up to the Loader that is the pop-up's content
+            row = row->parentItem();
+        return row;
+    }
+    // A click in the middle of an item.
+    static void clickOn(QQuickWindow *window, QQuickItem *item)
+    {
+        QVERIFY(item);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
     }
 
     // A kit with one agent, one slash command and switches, for the Settings

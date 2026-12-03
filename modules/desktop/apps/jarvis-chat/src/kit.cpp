@@ -1087,6 +1087,78 @@ void Kit::agentChat(const QString &kind, const QString &id) {
         }
     });
 }
+// ---- agent templates (jarvis-routine) ----
+
+void Kit::loadAgentTemplates(const QString &language) { readAgentTemplates(language, {}); }
+
+void Kit::readAgentTemplates(const QString &language, std::function<void()> after) {
+    if (!hasAgentTemplates()) {
+        emit agentTemplatesChanged();   // so hasAgentTemplates is read again
+        if (after)
+            after();
+        return;
+    }
+    QStringList args{"templates", "--json"};
+    if (language.startsWith("pt"))   // the catalogue's languages: English, and European Portuguese
+        args << "--lang" << "pt";
+    runFull("jarvis-routine", args, 20000, [this, after](const QByteArray &out, const QByteArray &, bool ok) {
+        const QJsonObject root = QJsonDocument::fromJson(out.trimmed()).object();
+        if (ok && root.value("templates").isArray()) {
+            m_agentTemplates = root.value("templates").toArray().toVariantList();
+            m_agentTemplateCategories = root.value("categories").toArray().toVariantList();
+            m_agentTemplatesError.clear();
+        } else {
+            // A kit from before templates prints its help here: say what to do about it.
+            m_agentTemplates.clear();
+            m_agentTemplateCategories.clear();
+            m_agentTemplatesError = tr("Couldn't read the agent templates. They come with the kit: update it, then try again.");
+        }
+        m_agentTemplatesLoaded = true;
+        emit agentTemplatesChanged();
+        if (after)
+            after();
+    });
+}
+
+void Kit::agentTemplateOn(const QString &key, const QString &at, const QString &folder, const QString &language) {
+    static const QRegularExpression shape("^[a-z0-9][a-z0-9-]{1,40}$");
+    if (!hasAgentTemplates() || !shape.match(key).hasMatch() || !m_agentTemplateBusy.isEmpty())
+        return;   // one at a time, and only a template's key reaches the command line
+    QStringList args{"add", "--template", key, "--no-check"};   // this window knows what is connected already
+    if (!at.simplified().isEmpty())
+        args << "--at" << at.simplified();
+    if (!folder.trimmed().isEmpty())
+        args << "--watch" << folder.trimmed();
+    if (language.startsWith("pt"))
+        args << "--lang" << "pt";
+    m_agentTemplateBusy = key;
+    emit agentTemplatesChanged();
+    runFull("jarvis-routine", args, 60000, [this, key, language](const QByteArray &out, const QByteArray &err, bool ok) {
+        m_agentTemplateBusy.clear();
+        if (!ok) {
+            // jarvis-routine says why on standard output ("I can't find that folder ...").
+            QString why = agentsReason({}, out, QString());
+            if (why.isEmpty())
+                why = agentsReason({}, err, tr("That didn't work. Try again in a moment."));
+            emit agentTemplatesChanged();
+            emit agentTemplateSwitched(key, false, why);
+            return;
+        }
+        // Both again: the template now shows as on, and its agent is on the page.
+        loadAgentsView();
+        readAgentTemplates(language, [this, key] {
+            QString line = tr("The agent is on.");
+            for (const QVariant &value : std::as_const(m_agentTemplates)) {
+                const QVariantMap row = value.toMap();
+                if (row.value("key").toString() == key && !row.value("name").toString().isEmpty())
+                    line = tr("%1 is on · %2").arg(row.value("name").toString(), row.value("when").toString());
+            }
+            emit done(line);
+            emit agentTemplateSwitched(key, true, line);
+        });
+    });
+}
+
 void Kit::agentRun(const QString &id) { if (isAgentId(id)) agentsAction({"run", id}, 60000); }
 void Kit::agentEnable(const QString &id) { if (isAgentId(id)) agentsAction({"enable", id}, 60000); }
 void Kit::agentDisable(const QString &id) { if (isAgentId(id)) agentsAction({"disable", id}, 60000); }

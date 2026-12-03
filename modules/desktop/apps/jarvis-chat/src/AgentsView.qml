@@ -127,8 +127,14 @@ FocusScope {
     // ⌘R on a Mac (Main.qml calls it on the view).
     signal refreshRequested()
     onRefreshRequested: refresh()
-    // New Agent: Jarvis makes one in the chat, from what you tell it.
+    // New Agent: the kit's ready-made agents to switch on (AgentTemplates.qml), where
+    // it has them (jarvis-routine, with Jarvis for Mac). Without them, and from
+    // "Describe Your Own…" there, Jarvis makes one in the chat from what you tell it.
     function newAgent() {
+        if (kit.hasAgentTemplates) templatePicker.show()
+        else describeAgent()
+    }
+    function describeAgent() {
         if (typeof win !== "undefined" && win.usePrompt) win.usePrompt(qsTr("Make me a new scheduled agent that "))
     }
 
@@ -337,6 +343,7 @@ FocusScope {
     // Esc, from the window: the innermost thing open closes; false when nothing was.
     function closeTop() {
         if (keys.opened) { keys.close(); return true }
+        if (templatePicker.opened) { templatePicker.dismiss(); return true }
         if (macPlain && macInspector === "agent" && macLoader.item && macLoader.item.askFocused) { macLoader.item.leaveAsk(); return true }
         if (macPlain && macInspector !== "") { macInspector = ""; forceActiveFocus(); return true }
         if (panel.opened && panel.askFocused) { panel.leaveAsk(); return true }
@@ -634,6 +641,7 @@ FocusScope {
 
     AgentPanel { id: panel; objectName: "agentPanel" }
     AgentSuggestions { id: suggestions }
+    AgentTemplates { id: templatePicker }
 
     // The Mac toolbar's items (Plain look): Map | Cards | List, Suggestions,
     // New Agent, ⋯ and the inspector toggle (SPEC 4.5; pages/MacAgentsToolbar.qml).

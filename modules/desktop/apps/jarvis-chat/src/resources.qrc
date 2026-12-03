@@ -30,6 +30,7 @@
         <file alias="AgentPanel.qml">AgentPanel.qml</file>
         <file alias="AgentSuggestion.qml">AgentSuggestion.qml</file>
         <file alias="AgentSuggestions.qml">AgentSuggestions.qml</file>
+        <file alias="AgentTemplates.qml">AgentTemplates.qml</file>
         <file alias="AgentToggle.qml">AgentToggle.qml</file>
         <file alias="Card.qml">Card.qml</file>
         <file alias="CommandsView.qml">CommandsView.qml</file>
