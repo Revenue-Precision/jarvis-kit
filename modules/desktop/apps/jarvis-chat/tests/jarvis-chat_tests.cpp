@@ -4438,7 +4438,7 @@ ApplicationWindow {
         QVERIFY(Backend::isTemporaryPath("/private/var/folders/ab/c/T/x.png"));
         QVERIFY(Backend::isTemporaryPath("/tmp/x.png"));
         QVERIFY(!Backend::isTemporaryPath("/Users/x/Documents/plan.pdf"));
-        QVERIFY(!Backend::isTemporaryPath("/home/x/Work/a.txt"));
+        QVERIFY(!Backend::isTemporaryPath("/srv/demo/Work/a.txt"));
 
         // a screenshot dragged from its thumbnail lives in a temporary folder that macOS
         // empties: it is copied, so the chat can still open it
