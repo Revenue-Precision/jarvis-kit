@@ -820,7 +820,9 @@ if [ "$DRY" != 1 ]; then
 fi
 # An update can bring new versions of the desktop apps: rebuild the ones you have, never asking (jarvis-kit apps --auto).
 # Installed at once if sudo needs no password; otherwise an "Update ready" notification says to run jarvis-kit apps.
-if [ "$UPDATING" = 1 ] && [ "$DRY" != 1 ] && has_module desktop && { [ "$LIVE" = 1 ] || [ -n "${JARVIS_KIT_APPS_TEST:-}" ]; }; then
+# On a Mac that is Jarvis Chat alone (there is no desktop module there): rebuilt when you have it and the update
+# changed it. Before, a Mac's update left the app as it was and said nothing, so the kit and the app drifted apart.
+if [ "$UPDATING" = 1 ] && [ "$DRY" != 1 ] && { has_module desktop || [ "$MAC" = 1 ]; } && { [ "$LIVE" = 1 ] || [ -n "${JARVIS_KIT_APPS_TEST:-}" ]; }; then
   info "Desktop apps"
   "$KIT_SRC/bin/jarvis-kit" apps --auto || warn "the desktop apps check didn't finish: run jarvis-kit apps"
 fi

@@ -142,6 +142,10 @@ installed straight away; otherwise you get an **Update ready** notification ("Ja
 jarvis-kit apps to install") and `jarvis-kit doctor` lists it. An app that's open keeps running the old version until
 you close and reopen it (the switcher and swipes switch over at your next login); nothing is stopped for you.
 
+On a Mac the one desktop app is Jarvis Chat, and it needs no password: an update rebuilds the app you have when the
+update changed it (a few minutes, with Homebrew's Qt) and a notification says the new one is installed, or that it
+didn't build and where the log is. `jarvis apps` builds it by hand.
+
 ```sh
 jarvis-kit update --check   # what's new, without applying it
 jarvis-kit update           # apply now

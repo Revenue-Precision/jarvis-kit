@@ -531,33 +531,59 @@ apps)
   # jarvis-kit apps [--all]   build and install the desktop apps you have whose kit version is newer (asks your password)
   # jarvis-kit apps --auto    what `jarvis-kit update` runs: never asks. Installs with `sudo -n` when sudo needs no
   #                           password; otherwise leaves the built package and a notification to run `jarvis-kit apps`.
+  #                           On a Mac: rebuilds the Jarvis Chat you have when the update changed it, and says what came of it.
   AUTO=0; ALL=0; for a in "$@"; do case $a in --auto) AUTO=1 ;; --all) ALL=1 ;; esac; done
   quit() { [ "$AUTO" = 1 ] && exit 0; die "$1"; }
   if [ "$MAC" = 1 ]; then   # a Mac has one desktop app: Jarvis Chat, built with Homebrew's Qt and copied into Applications
     [ "$HOME" != "$(real_home)" ] && [ -z "${JARVIS_KIT_APPS_TEST:-}" ] && quit "not your login HOME: skipping the apps"
-    REPO=$(app_repo); A=$REPO/modules/desktop/apps/jarvis-chat; mkdir -p "$APPST"; LOG=$APPST/build.log
-    DEST=/Applications; [ -w "$DEST" ] || DEST=$HOME/Applications
+    REPO=$(app_repo); A=$REPO/modules/desktop/apps/jarvis-chat; mkdir -p "$APPST"; LOG=$APPST/build.log; RESULT=$APPST/last-run.md
+    DEST=/Applications; { [ -w "$DEST" ] && [ -z "${JARVIS_KIT_APPS_TEST:-}" ]; } || DEST=$HOME/Applications   # (a test never touches the real one)
     tree=$(app_tree "$REPO" jarvis-chat)
+    : > "$RESULT"
     if [ "$AUTO" = 1 ]; then   # updates: only rebuild an app you already have, and only when its sources changed
       [ -d "$DEST/Jarvis Chat.app" ] && [ -n "$tree" ] && [ "$tree" != "$(cat "$APPST/jarvis-chat.built" 2>/dev/null)" ] || exit 0
     elif [ "$ALL" = 0 ] && [ -d "$DEST/Jarvis Chat.app" ] && [ -n "$tree" ] && [ "$tree" = "$(cat "$APPST/jarvis-chat.built" 2>/dev/null)" ]; then
       ok "Jarvis Chat is up to date"; exit 0
     fi
-    command -v brew >/dev/null || quit "Homebrew is missing: run ./install-mac.sh"
-    if ! brew --prefix qt >/dev/null 2>&1 || [ ! -x "$(brew --prefix qt)/bin/qmake" ] && [ ! -x "$(brew --prefix qt)/bin/qmake6" ]; then
-      [ "$AUTO" = 1 ] && exit 0
+    # An update's rebuild has nobody watching: what came of it is a line in the update's report and a notification.
+    # (It used to end without a word when the app didn't build, and you kept the old Jarvis Chat without knowing.)
+    tellmac() {   # level title message
+      [ "$AUTO" = 1 ] || return 0
+      echo "- $3" >> "$RESULT"
+      [ -x "$HOME/.local/bin/jarvis-notify" ] && "$HOME/.local/bin/jarvis-notify" --source jarvis-kit --level "$1" --title "$2" "$3" >/dev/null 2>&1
+      return 0
+    }
+    OLDAPP="This update has changes for Jarvis Chat, but the app wasn't rebuilt, so the one you have is still the old one"
+    { echo; echo "== $(date '+%F %H:%M') jarvis-kit apps $*"; } >> "$LOG"
+    if ! command -v brew >/dev/null; then
+      tellmac warn "Jarvis Chat not updated" "$OLDAPP: Homebrew wasn't found. Run: jarvis apps"
+      quit "Homebrew is missing: run ./install-mac.sh"
+    fi
+    QTP=$(brew --prefix qt 2>/dev/null) || QTP=""
+    if [ -z "$QTP" ] || { [ ! -x "$QTP/bin/qmake" ] && [ ! -x "$QTP/bin/qmake6" ]; }; then
+      if [ "$AUTO" = 1 ]; then tellmac warn "Jarvis Chat not updated" "$OLDAPP: Homebrew's Qt isn't installed. Run: jarvis apps"; exit 0; fi
       info "Installing Qt (Homebrew; a few minutes, once)"; brew install qt >> "$LOG" 2>&1 || quit "couldn't install Qt: brew install qt"
     fi
     info "Building Jarvis Chat"
     if (cd "$A" && bin/build-mac) >> "$LOG" 2>&1 && [ -d "$A/build/mac/Jarvis Chat.app" ]; then
       mkdir -p "$DEST"; rm -rf "$DEST/Jarvis Chat.app.new"
-      cp -R "$A/build/mac/Jarvis Chat.app" "$DEST/Jarvis Chat.app.new" && rm -rf "$DEST/Jarvis Chat.app" && mv "$DEST/Jarvis Chat.app.new" "$DEST/Jarvis Chat.app"
-      [ -n "$tree" ] && echo "$tree" > "$APPST/jarvis-chat.built"
-      ok "Jarvis Chat is in $DEST (open it from Spotlight, or run: jarvis)"
-      pgrep -x jarvis-chat >/dev/null 2>&1 && say_ "  It's open now: close it and open it again to get the new version."
-      exit 0
+      if cp -R "$A/build/mac/Jarvis Chat.app" "$DEST/Jarvis Chat.app.new" && rm -rf "$DEST/Jarvis Chat.app" && mv "$DEST/Jarvis Chat.app.new" "$DEST/Jarvis Chat.app"; then
+        [ -n "$tree" ] && echo "$tree" > "$APPST/jarvis-chat.built"
+        ok "Jarvis Chat is in $DEST (open it from Spotlight, or run: jarvis)"
+        if pgrep -x jarvis-chat >/dev/null 2>&1; then
+          say_ "  It's open now: close it and open it again to get the new version."
+          tellmac ok "Jarvis Chat updated" "The new Jarvis Chat is installed. It's open now: close it and open it again to get the new version."
+        else tellmac ok "Jarvis Chat updated" "The new Jarvis Chat is installed."; fi
+        exit 0
+      fi
+      rm -rf "$DEST/Jarvis Chat.app.new"
+      warn "Jarvis Chat was built but couldn't be copied into $DEST."
+      tellmac warn "Jarvis Chat not updated" "$OLDAPP: it was built but couldn't be copied into $DEST. Run: jarvis apps"
+      [ "$AUTO" = 1 ] && exit 0; exit 1
     fi
-    warn "Jarvis Chat didn't build (log: $LOG). Paste the log into a Jarvis chat to get it fixed."; [ "$AUTO" = 1 ] && exit 0; exit 1
+    warn "Jarvis Chat didn't build (log: $LOG). Paste the log into a Jarvis chat to get it fixed."
+    tellmac warn "Jarvis Chat didn't build" "$OLDAPP: it didn't build. The log is $LOG; paste it into a Jarvis chat to get it fixed, or try again with: jarvis apps"
+    [ "$AUTO" = 1 ] && exit 0; exit 1
   fi
   command -v pacman >/dev/null || quit "the desktop apps are Arch packages: this needs pacman (Omarchy)"
   # shellcheck disable=SC1090
