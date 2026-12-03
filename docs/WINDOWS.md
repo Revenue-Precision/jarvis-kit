@@ -72,8 +72,8 @@ Any HOME that isn't your Windows profile behaves this way, so the tests can neve
 |---|---|
 | `~/.local/bin/` | the kit's commands (`jarvis-do`, `jarvis-brief`, `jtask`, `say`, ...); their first line runs them through Git Bash (`jrun`) or Python (`jrun-py`) |
 | `~/.local/share/jarvis/windows/` | the stand-ins (`shims/`), `wintasks.py` (the Task Scheduler side), `notify.py` (toasts), `env.sh` |
-| `~/.local/share/jarvis/mac/claude-hooks.py` | shared with the Mac: adds and removes Jarvis's Claude Code hooks |
-| `~/.config/jarvis/` | `kit.env` (with `JARVIS_OS=windows`), `windows-python`, `windows-path`, your settings |
+| `~/.local/share/jarvis/mac/claude-hooks.py` | shared with the Mac: adds and removes Jarvis's Claude Code hooks (not installed when other tools' hooks are left alone) |
+| `~/.config/jarvis/` | `kit.env` (with `JARVIS_OS=windows`; `JARVIS_CHROMIUM` = the agents' browser, Chrome if installed, else Edge), `windows-python`, `windows-path`, your settings |
 | `~/.config/systemd/user/` | the kit's unit files: Jarvis reads its schedules from them |
 | `~/.claude/settings.json` | Jarvis's hooks (permission requests and finished sessions go to Needs You); everything else in it stays. Not on a PC with other tools' hooks (below) |
 | `~/.claude/CLAUDE.md` | one line linking the kit's rules. Not on a PC with a CLAUDE.md of your own (below) |

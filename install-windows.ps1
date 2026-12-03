@@ -46,6 +46,29 @@ $build = [Environment]::OSVersion.Version.Build
 if ($build -lt 17763) { Say "Jarvis needs Windows 10 (1809) or newer; this is build $build."; exit 1 }
 
 # --- what's here
+# This window's PATH is the one it opened with: a tool installed since (by winget, by an earlier run of this script)
+# isn't on it yet. Add the folders the registry now lists, and winget's own, keeping what this window already has.
+function Update-SessionPath {
+  $dirs = @()
+  foreach ($scope in 'Machine', 'User') { $dirs += ([Environment]::GetEnvironmentVariable('Path', $scope) -split ';') }
+  $wg = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet'
+  $dirs += (Join-Path $wg 'Links')
+  $dirs += @(Get-ChildItem -Directory -Path (Join-Path $wg 'Packages') -Filter 'jqlang.jq_*' -ErrorAction SilentlyContinue |
+    Where-Object { Test-Path (Join-Path $_.FullName 'jq.exe') } | ForEach-Object { $_.FullName })
+  $have = $env:Path -split ';'
+  foreach ($d in $dirs) {
+    if (-not $d) { continue }
+    $d = [Environment]::ExpandEnvironmentVariables($d)
+    $there = $false; try { $there = Test-Path -LiteralPath $d } catch { }
+    if (($have -notcontains $d) -and $there) { $env:Path = $env:Path.TrimEnd(';') + ';' + $d; $have += $d }
+  }
+}
+function Find-Jq {
+  $c = Get-Command jq.exe -ErrorAction SilentlyContinue
+  if ($c) { return $c.Source }
+  return $null
+}
+Update-SessionPath
 function Find-Bash {
   foreach ($p in @("$env:ProgramFiles\Git\bin\bash.exe", "$env:LOCALAPPDATA\Programs\Git\bin\bash.exe", "${env:ProgramFiles(x86)}\Git\bin\bash.exe")) {
     if ($p -and (Test-Path $p)) { return $p }
@@ -65,7 +88,7 @@ function Find-Python {
 $want = [ordered]@{}
 if (-not (Find-Bash)) { $want['Git for Windows (Git Bash)'] = 'Git.Git' }
 if (-not (Find-Python)) { $want['Python 3'] = 'Python.Python.3.12' }
-if (-not (Get-Command jq.exe -ErrorAction SilentlyContinue)) { $want['jq'] = 'jqlang.jq' }
+if (-not (Find-Jq)) { $want['jq'] = 'jqlang.jq' }
 if (-not (Get-Command gh.exe -ErrorAction SilentlyContinue)) { $want['GitHub CLI (optional: agents open pull requests)'] = 'GitHub.cli' }
 $haveClaude = [bool](Get-Command claude -ErrorAction SilentlyContinue)
 $haveWinget = [bool](Get-Command winget.exe -ErrorAction SilentlyContinue)
@@ -103,16 +126,25 @@ if ($want.Count -gt 0) {
     }
   }
   else {
+    # winget's "already installed" and "no newer version" codes mean it's there: that's a success here
+    function Test-WingetOk([int]$code, [string]$id) {
+      if ($code -in 0, -1978335189, -1978335135) { return $true }   # 0x8A15002B no applicable update, 0x8A150061 already installed
+      & winget.exe list -e --id $id --accept-source-agreements --disable-interactivity *> $null
+      return ($LASTEXITCODE -eq 0)
+    }
     foreach ($id in $want.Values) {
       & winget.exe install -e --id $id --scope user --accept-package-agreements --accept-source-agreements --disable-interactivity
-      if ($LASTEXITCODE -ne 0 -and $id -ne 'GitHub.cli') {
+      if (-not (Test-WingetOk $LASTEXITCODE $id) -and $id -ne 'GitHub.cli') {
         # some packages have no per-user installer: try the default scope (it may ask for permission once)
         & winget.exe install -e --id $id --accept-package-agreements --accept-source-agreements --disable-interactivity
-        if ($LASTEXITCODE -ne 0) { Say "winget couldn't install $id. Fix what it says above, then run this again."; exit 1 }
+        if (-not (Test-WingetOk $LASTEXITCODE $id)) { Say "winget couldn't install $id. Fix what it says above, then run this again."; exit 1 }
       }
     }
     # winget's new folders reach PATH only in new windows: add them to this one
-    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    Update-SessionPath
+    if ($want.Contains('jq') -and -not (Find-Jq)) {
+      Say "winget installed jq, but this window can't find it yet. Open a new PowerShell window and run this again."; exit 1
+    }
   }
 }
 

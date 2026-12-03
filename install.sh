@@ -191,8 +191,26 @@ if [ "$MAC" = 1 ]; then
 fi
 if [ "$WIN" = 1 ]; then
   CFG[JARVIS_OS]=windows
-  [ "${CFG[JARVIS_CHROMIUM]}" = /usr/bin/chromium ] && [ -x "/c/Program Files/Google/Chrome/Application/chrome.exe" ] \
-    && CFG[JARVIS_CHROMIUM]="/c/Program Files/Google/Chrome/Application/chrome.exe"
+  # the agents' browser: Chrome if it's there, else Edge (on every Windows 10/11). Kept as C:/... so Node (Playwright
+  # MCP) and Git Bash both read it. An old /c/... value from an earlier install is turned into that form too.
+  win_browser() {
+    local k p
+    for k in 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe' \
+             'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe'; do
+      p=$(MSYS2_ARG_CONV_EXCL='*' reg query "$k" /ve 2>/dev/null | tr -d '\r' | sed -n 's/^ *(Default) *REG_[A-Z_]* *//p')
+      [ -n "$p" ] && [ -f "$(cygpath -u "$p")" ] && { cygpath -m "$p"; return; }
+    done
+    for p in "/c/Program Files/Google/Chrome/Application/chrome.exe" "/c/Program Files (x86)/Google/Chrome/Application/chrome.exe" \
+             "$(cygpath -u "${LOCALAPPDATA:-C:/nowhere}")/Google/Chrome/Application/chrome.exe" \
+             "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "/c/Program Files/Microsoft/Edge/Application/msedge.exe"; do
+      [ -f "$p" ] && { cygpath -m "$p"; return; }
+    done
+    return 1
+  }
+  case ${CFG[JARVIS_CHROMIUM]} in
+    /usr/bin/chromium|"") CFG[JARVIS_CHROMIUM]=$(win_browser) || CFG[JARVIS_CHROMIUM]="" ;;
+    /[a-z]/*) CFG[JARVIS_CHROMIUM]=$(cygpath -m "${CFG[JARVIS_CHROMIUM]}") ;;
+  esac
 fi
 [ -n "$ARG_NAME" ] && CFG[JARVIS_USER_NAME]=$ARG_NAME
 [ -n "$ARG_VOICE" ] && CFG[JARVIS_VOICE]=$ARG_VOICE
@@ -422,6 +440,10 @@ if [ "$WIN" = 1 ]; then
     [[ ${SRC_OF[$t]} == "$KIT_SRC/modules/windows/"* || ${SRC_OF[$t]} == "$KIT_SRC/modules/mac/"* ]] && continue
     mac_skipped "$t" && unset "SRC_OF[$t]"
   done
+  # Jarvis's hooks left out of settings.json (next to other tools'): the script that adds them has no use here. The
+  # kit's own copy adds them later (./install.sh --allow-claude-hooks), and that run installs it.
+  [ "$OTHERS_HOOKS" = 1 ] && [ "$ALLOW_HOOKS" != 1 ] && ! grep -q '^claudehooks ' "$MANIFEST" 2>/dev/null \
+    && unset "SRC_OF[.local/share/jarvis/mac/claude-hooks.py]"
   for m in $MODULES; do
     d=$KIT_SRC/modules/windows/home-$m; [ -d "$d" ] || continue
     while IFS= read -r -d '' f; do
@@ -1028,10 +1050,16 @@ elif [ "$DRY" != 1 ]; then
   fi
   say_ ""
   say_ "  ${c_bold}Next${c_off}"
+  [ "${CFG[JARVIS_COMPANY]}" = "your company" ] && say_ "    - Your company is \"your company\" for now (a placeholder): set JARVIS_COMPANY in ~/.config/jarvis/kit.env, then: jarvis-kit render"
   if [ "$WIN" = 1 ]; then
     say_ "    - Jarvis speaks with Windows' own voice for now; its own voice (Kokoro) comes in a later Windows version"
     command -v claude >/dev/null 2>&1 || say_ "    - Install Claude Code: in PowerShell, irm https://claude.ai/install.ps1 | iex   (then run: claude, and log in)"
-    say_ "    - Its schedule (the morning brief at your first unlock after 07:00, the 15:00 nudge, the 18:00 day wrap) is in Task Scheduler, folder Jarvis"
+    if [ "$COEXIST" = 1 ] && [ "$ALLOW_JOBS" != 1 ]; then
+      say_ "    - Only the talk key is on, next to your other Claude Code setup. The timed jobs (morning brief, 15:00 nudge, 18:00 day wrap, night run) are off: ./install.sh --allow-background-jobs"
+    else
+      say_ "    - Its schedule (the morning brief at your first unlock after 07:00, the 15:00 nudge, the 18:00 day wrap) is in Task Scheduler, folder Jarvis"
+    fi
+    [ -n "${CFG[JARVIS_CHROMIUM]}" ] || say_ "    - No Chrome or Edge found for the agents' browser: set JARVIS_CHROMIUM in ~/.config/jarvis/kit.env, then: jarvis-kit render"
     say_ "    - Hand it a job: jarvis-do \"research the cheapest 1TB NVMe\"   then: jarvis-jobs   What needs you: jarvis-needs"
     say_ "    - Open Jarvis: run jarvis   (a chat with Claude Code in this terminal; no Jarvis Chat on Windows yet)"
     say_ "    - What Jarvis for Windows does and doesn't do yet: docs/WINDOWS.md"

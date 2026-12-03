@@ -376,6 +376,9 @@ check "--dry-run --allow-claude-hooks --allow-claude-md: the exact change to bot
 I3 > "$T/inst3.log" 2>&1
 check "install next to it: settings.json and CLAUDE.md byte for byte as they were, nothing else in ~/.claude" '[ "$(sums3)" = "$SUMS3" ] && [ "$(ls -A "$H3/.claude" | tr "\n" " ")" = "CLAUDE.md settings.json " ]'
 check "...Jarvis's own Claude runs are set to skip their hooks (kit.env JARVIS_CLAUDE_ISOLATE=1)" "grep -qE '^JARVIS_CLAUDE_ISOLATE=\"?1\"?\$' '$H3/.config/jarvis/kit.env'"
+check "...the script that adds Jarvis's hooks isn't installed (no use there); the summary says the timed jobs are off" "[ ! -e '$H3/.local/share/jarvis/mac/claude-hooks.py' ] && grep -q 'The timed jobs (morning brief.*are off: ./install.sh --allow-background-jobs' '$T/inst3.log'"
+check "...the summary says the company is a placeholder (JARVIS_COMPANY, then jarvis-kit render)" "grep -q 'Your company is \"your company\" for now (a placeholder): set JARVIS_COMPANY' '$T/inst3.log'"
+check "...the agents' browser is this PC's Chrome or Edge, as C:/... (not /usr/bin/chromium)" "(. '$H3/.config/jarvis/kit.env'; [[ \$JARVIS_CHROMIUM =~ ^[A-Za-z]:/.*/(chrome|msedge)\.exe\$ ]] && [ -f \"\$JARVIS_CHROMIUM\" ])"
 env HOME="$H3" FAKE_STATE="$T/iso" bash -c "mkdir -p \"\$FAKE_STATE\"; . '$H3/.local/share/jarvis/windows/env.sh'; PATH='$FAKE':\$PATH; cd ~; jarvis-claude test -p hello" >/dev/null 2>&1
 check "...jarvis-claude then calls Claude with --setting-sources \"\" (no settings files, so no other tool's hook fires)" "grep -q -- 'ARGS --setting-sources  -p hello' '$T/iso/claude.log'"
 env HOME="$H3" bash -c ". '$H3/.local/share/jarvis/windows/env.sh'; jarvis-kit doctor" > "$T/doctor3.log" 2>&1
@@ -384,6 +387,7 @@ U3 > "$T/un3.log" 2>&1
 check "uninstall: both files still byte for byte as they were" '[ "$(sums3)" = "$SUMS3" ]'
 I3 --allow-claude-hooks --allow-claude-md > "$T/inst3b.log" 2>&1
 check "with --allow-claude-hooks --allow-claude-md: Jarvis's entries added, the others' kept" "grep -q jarvis-session-hook '$H3/.claude/settings.json' && grep -q other-tool-gate '$H3/.claude/settings.json' && tr -d '\\r' < '$H3/.claude/CLAUDE.md' | grep -qx '@~/.config/jarvis/kit-rules.md'"
+check "...and then the script that adds them is installed" "[ -f '$H3/.local/share/jarvis/mac/claude-hooks.py' ]"
 crlf_all() { [ "$(tr -cd '\r' < "$1" | wc -c)" = "$(wc -l < "$1")" ]; }
 check "...each file keeps its form: CRLF on every line, the accent as it was (not \\u00e9), its exact copy kept outside ~/.claude" 'crlf_all "$H3/.claude/settings.json" && crlf_all "$H3/.claude/CLAUDE.md" && grep -q "caf"$'"'"'\xc3\xa9'"'"' "$H3/.claude/settings.json" && ! grep -q u00e9 "$H3/.claude/settings.json" && [ -f "$H3/.local/share/jarvis-kit/pristine/.claude/settings.json" ] && [ "$(ls -A "$H3/.claude" | tr "\n" " ")" = "CLAUDE.md settings.json " ]'
 check "...a Jarvis hook on a PC without Jarvis (settings.json copied over) does nothing instead of failing" 'grep -qF "[ -x \\\"\$f\\\" ] && \\\"\$f\\\" || true" "$H3/.claude/settings.json"'
