@@ -2,9 +2,9 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Agent sessions and background jobs. Agents are Claude Code sessions in
-// their own terminals (jarvis-agent open); that's where they ask before a
-// step and where long work carries on. Jobs are the folders jarvis-jobs lists.
+// Agent sessions and background jobs. Agents are Claude Code sessions of
+// their own (jarvis-agent open): each opens as a chat here, or comes forward
+// in its terminal when it is open in one. Jobs are the folders jarvis-jobs lists.
 // It is the Agents tab's List, and the whole tab without the kit's jarvis-agents.
 KitPage {
     id: page
