@@ -5,12 +5,12 @@ what comes in a later slice. Script by script, the same list is `modules/windows
 fails if the two drift apart. Install steps are in [WINDOWS.md](WINDOWS.md).
 
 **How sure this is.** Built and tested on Windows 11 (Git Bash, Python 3.12) with `tests/windows.sh`: a throwaway
-HOME, a pretend Claude, no task registered, no toast shown, nothing spoken. "Tested" below means that suite ran it and
-it passed (55 checks on 03/12/2026). The job and brief checks need jq, which that PC didn't have, so they are written
-but haven't run yet.
+HOME, a pretend Claude, no task registered, no toast shown, nothing spoken, no window opened and your clipboard left
+alone. "Tested" below means that suite ran it and it passed (69 checks on 03/12/2026). The job, brief and
+`jarvis-agent` checks need jq, which that PC didn't have, so they are written but haven't run yet.
 What only a real install shows is the checklist at the end of [WINDOWS.md](WINDOWS.md).
 
-## Slice 1 (now): the core
+## Now: slice 1 (the core) and slice 2 (agents and sessions)
 
 ### Runs as it is (shared)
 
@@ -25,6 +25,8 @@ The same bash scripts as on Omarchy and the Mac, through the Windows stand-ins.
 | Scheduled jobs: `jarvis-eod`, `jarvis-afternoon`, `jarvis-trust`, the weekly ones | Task Scheduler tasks, turned from the unit files; all 20 of the kit's timers and paths tested |
 | `jtask`, `jarvis-log`, `jarvis-ctl pause/resume`, `jarvis-ask`, `jarvis-tell`, `jarvis-stats`, `jarvis-insights`, `jarvis-said`, `jarvis-whereami` | shared; `jarvis-whereami` has no window history until window tracking comes |
 | `jarvis` | no Jarvis Chat yet: opens Claude Code in `~/Work` in the terminal |
+| Claude Code sessions: `jarvis-sessions` (from Jarvis for Mac) | tested: a session's state from the hooks, live while its claude process runs (a Windows process id), shown in Needs You; a closed one resumes in a new terminal |
+| Agents: `jarvis-agent`, `jarvis-recent` | `open` goes through `jarvis-term` and `jarvis-sessions` (tested); `jarvis-agent list` and `open`: test written, not run yet (no jq) |
 
 ### A Windows version (ported)
 
@@ -35,7 +37,9 @@ The same bash scripts as on Omarchy and the Mac, through the Windows stand-ins.
 | `say` (Kokoro or the Mac's voice) | Windows' own voice (System.Speech) until Kokoro comes to Windows; `say-stop`, `say-mute`, `say-toggle` |
 | `jarvis-locked` (hyprlock, or the Mac's screen lock) | locked while `LogonUI.exe` runs |
 | `mdview` (a Chromium app window) | an HTML page in your default browser (cmark-gfm or Python's markdown if present) |
-| `flock`, `ps`, `pgrep`, `pkill`, `setsid`, `uuidgen`, `xdg-open`, `wl-copy`, `wl-paste` | small stand-ins with the options the kit uses |
+| `flock`, `ps`, `pgrep`, `pkill`, `setsid`, `uuidgen`, `xdg-open`, `wl-copy`, `wl-paste` | small stand-ins with the options the kit uses; `ps -p` also reads Windows processes (claude.exe) |
+| `jarvis-term` (Ghostty, iTerm or Terminal on a Mac; Ghostty classes on Omarchy) | Windows Terminal, or Git Bash's mintty; finds a window by its title (tested: launcher, resume, "not found") |
+| `jarvis-session` (your main Jarvis session) | the Mac's, with the Windows clipboard and Ctrl+V (tested: send with no session open) |
 
 ### Never on Windows (skipped)
 
@@ -48,8 +52,8 @@ the Hyprland key bindings, `jarvis-self-timeline` (Hyprland window timeline), an
 
 | Slice | What | How on Windows |
 |---|---|---|
-| 2 | The agents module (`jarvis-agent`, `jarvis-recent`, sessions in Needs You) | session hooks find the Claude process by a Windows process walk (Windows and Git Bash process ids differ) |
-| 2 | A real install on a test PC, then Tommy's | the checklist in WINDOWS.md |
+| 2b | Typing a message into a session's terminal (`jarvis-sessions send`) | today the text goes on the clipboard; a later slice types it into the right Windows Terminal tab |
+| 2b | A real install on a test PC, then Tommy's | the checklist in WINDOWS.md |
 | 3 | The work module (autopilot, night shift, PR review, deploys, reports) | mostly shared scripts; "am I in a call" needs a Windows check |
 | 3 | The self module | shared, minus the Hyprland timeline |
 | 4 | Voice: talk key, speech to text, `jarvis-dismiss`, `jarvis-privacy` | a global hotkey helper plus whisper.cpp; Kokoro's Windows build for Jarvis's own voice |

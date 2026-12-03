@@ -51,14 +51,14 @@ else printf '%s\n' "$res"; fi
 EOF
 chmod +x "$FAKE/claude"
 [ -n "${JQ_DIR:-}" ] && PATH="$(cygpath -u "$JQ_DIR"):$PATH"
-export PATH="$FAKE:$PATH" FAKE_STATE=$T JARVIS_WIN_TASKS=off JARVIS_WIN_NO_TOAST=1 JARVIS_WIN_SILENT=1 JARVIS_WIN_NO_OPEN=1
+export PATH="$FAKE:$PATH" FAKE_STATE=$T JARVIS_WIN_TASKS=off JARVIS_WIN_NO_TOAST=1 JARVIS_WIN_SILENT=1 JARVIS_WIN_NO_OPEN=1 JARVIS_WIN_NO_CLIP=1
 HAVE_JQ=0; command -v jq >/dev/null 2>&1 && HAVE_JQ=1
 W() { env HOME="$H" "$@"; }
 
 echo "== 1. install into a throwaway HOME"
 W bash "$KIT/install.sh" --yes --no-setup-voice --name Sam > "$T/install.log" 2>&1
 check "install.sh finishes" "grep -q 'Done. Backups and the manifest' '$T/install.log'"
-check "...core and the windows module, nothing else" "grep -q 'Modules: core windows' '$T/install.log'"
+check "...core, agents and the windows module, nothing else" "grep -q 'Modules: core agents windows' '$T/install.log'"
 check "...a test HOME: files only, no scheduled tasks" "grep -q \"isn't your login home: files only\" '$T/install.log' && [ ! -e '$WS/../../../state/jarvis/windows/tasks/schtasks.log' ]"
 check "kit.env says Windows" "grep -qx 'JARVIS_OS=\"windows\"' '$H/.config/jarvis/kit.env'"
 check "the real Python is remembered (not the Store placeholder)" "[ -x \"\$(cat '$H/.config/jarvis/windows-python')\" ] && ! grep -q WindowsApps '$H/.config/jarvis/windows-python'"
@@ -81,15 +81,15 @@ missing=""; for m in core agents work self; do for f in "$KIT"/modules/$m/home/.
 check "every script of core, agents, work and self has a line${missing:+ (missing:$missing)}" "[ -z '$missing' ]"
 bad=""; while IFS=$'\t' read -r m n c _; do
   case $m in ''|\#*) continue ;; esac
-  [ "$m" = core ] || continue
+  [[ $m == core || $m == agents ]] || continue
   case $c in
     skipped|later) [ -e "$B/$n" ] && bad="$bad $n(installed)" ;;
-    ported) [ -f "$KIT/modules/windows/home/.local/bin/$n" ] || bad="$bad $n(no port)"; [ -e "$B/$n" ] || bad="$bad $n(not installed)" ;;
+    ported) [ -f "$KIT/modules/windows/home/.local/bin/$n" ] || [ -f "$KIT/modules/windows/home-$m/.local/bin/$n" ] || bad="$bad $n(no port)"; [ -e "$B/$n" ] || bad="$bad $n(not installed)" ;;
     shared) [ -e "$B/$n" ] || bad="$bad $n(not installed)" ;;
     *) bad="$bad $n(class $c)" ;;
   esac
 done < "$P"
-check "core: skipped/later are not installed, ported and shared are${bad:+ (wrong:$bad)}" "[ -z '$bad' ]"
+check "core and agents: skipped/later are not installed, ported and shared are${bad:+ (wrong:$bad)}" "[ -z '$bad' ]"
 
 echo "== 3. the stand-ins"
 E() { env HOME="$H" bash -c ". '$WS/env.sh'; $1"; }
@@ -171,6 +171,44 @@ waitfor "E \"'$B/jarvis-needs' list --json\" | grep -q 'Send the quote'"
 aid=$(E "'$B/jarvis-needs' list --json" | E "python3 -c 'import json,sys; d=json.load(sys.stdin); d=d if isinstance(d,list) else d.get(\"items\",[]); print(next(i[\"id\"] for i in d if i.get(\"kind\")==\"approval\"))'")
 E "'$B/jarvis-needs' act '$aid' approve" >/dev/null; wait
 check "jarvis-approve: Approve in Needs you is exit 0" "grep -q approved '$T/appr.txt' && grep -q 'rc=0' '$T/appr.txt'"
+
+echo "== 6b. Claude Code sessions and the agents module"
+check "the agents module, jarvis-term and the session list are installed" "[ -x '$B/jarvis-agent' ] && [ -x '$B/jarvis-recent' ] && [ -x '$B/jarvis-sessions' ] && grep -q 'Windows Terminal' '$B/jarvis-term' && grep -q 'Windows clipboard' '$B/jarvis-session'"
+check "agents' Linux-only service drop-in isn't installed" "[ ! -e '$H/.config/systemd/user/service.d/jarvis-browser-cleanup.conf' ]"
+# a Windows process id (not one of Git Bash's): Claude Code's claude.exe is one of those
+sleep 60 & spid=$!; swin=$(cat /proc/$spid/winpid)
+check "ps reads a process Git Bash doesn't know by its number (a Windows process id)" "[ \"\$(E 'ps -o comm= -p $swin')\" = sleep ] && E 'ps -o args= -p $swin' | grep -q 'sleep.exe\"\\? 60'"
+check "...and its parent" "[ -n \"\$(E 'ps -o ppid= -p $swin')\" ]"
+hook() { printf '%s' "$2" | E "CLAUDE_PID=$1 env -u CLAUDE_CODE_ENTRYPOINT '$B/jarvis-session-hook'"; }
+SF=$H/.local/state/jarvis/sessions/w-11111111.json
+hook "$swin" '{"session_id":"w-11111111","hook_event_name":"SessionStart","cwd":"'"$(cygpath -m "$T")"'"}'
+check "the session hook writes the session down, with claude's Windows process id" "grep -q '\"pid\": $swin' '$SF'"
+hook "$swin" '{"session_id":"w-11111111","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"git push"}}'
+check "a permission request makes it 'needs you'" "grep -q '\"state\": \"needs-you\"' '$SF' && grep -q 'git push' '$SF'"
+check "jarvis-sessions lists it as live and waiting on you" "E \"JARVIS_NATIVE_SESSIONS=off '$B/jarvis-sessions' --json\" | grep -q '\"id\": \"w-11111111\".*\"state\": \"needs-you\".*\"live\": true'"
+check "...and it shows in Needs you" "E \"JARVIS_NATIVE_SESSIONS=off '$B/jarvis-needs' list --json\" | grep -q 'session:w-11111111'"
+E "JARVIS_NATIVE_SESSIONS=off '$B/jarvis-sessions' send w-11111111 'carry on'" > "$T/send.txt" 2>&1; rc=$?
+check "a message to a session waiting on a question is refused (exit 2)" "[ $rc = 2 ]"
+kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
+check "once claude's process has gone, the session is no longer live" "! E \"JARVIS_NATIVE_SESSIONS=off '$B/jarvis-sessions' --json\" | grep -q 'w-11111111' && [ ! -e '$SF' ]"
+# a closed session with a transcript: open resumes it in a new terminal (written down, nothing opens)
+mkdir -p "$H/.claude/projects/C--demo" "$T/demo"
+printf '{"type":"summary","customTitle":"Billing fixes"}\n' > "$H/.claude/projects/C--demo/w-22222222.jsonl"
+E "JARVIS_NATIVE_SESSIONS=off '$B/jarvis-sessions' open w-22222222" >/dev/null 2>&1
+check "jarvis-sessions open: a closed session resumes in a new terminal" "grep -q 'Billing fixes' '$ST/windows/term.log' && grep 'Billing fixes' '$ST/windows/term.log' | grep -q 'claude --resume w-22222222'"
+check "jarvis-term writes a launcher that runs it in Git Bash with Jarvis's PATH" "L=\$(ls -t '$ST/term/'*.sh | head -1) && grep -q 'windows/env.sh' \"\$L\" && grep -q '^exec env -u CLAUDE_CONFIG_DIR' \"\$L\" && bash -n \"\$L\""
+check "jarvis-term focus: no such window is exit 1 (asked of Windows, nothing changes)" "! E \"'$B/jarvis-term' focus 'no window is called this 7f3a'\""
+E "JARVIS_WIN_NO_CLIP=1 '$B/jarvis-session' send 'look at the billing tests'" > "$T/sess.txt" 2>&1
+waitfor "grep -q \"Jarvis\" '$ST/windows/term.log' && grep -q 'claude --session-id' '$ST/windows/term.log'"
+check "jarvis-session send, with no Jarvis session open: the text is copied and the session starts" "grep -q 'look at the billing tests' '$ST/windows/clip.log' && grep -q 'Ctrl+V' '$T/sess.txt' && grep -q 'claude --session-id' '$ST/windows/term.log'"
+if [ "$HAVE_JQ" = 1 ]; then
+  printf '{"demo":{"title":"Demo","product":"Demo","repo":"%s"}}\n' "$T/demo" > "$H/.config/jarvis/agents.json"
+  check "jarvis-agent list shows the agent" "E \"'$B/jarvis-agent' list\" | grep -q Demo"
+  E "'$B/jarvis-agent' open demo" >/dev/null 2>&1
+  check "jarvis-agent open: the agent's session opens in a new terminal" "grep -P '\\tDemo\\t' '$ST/windows/term.log' | grep -q 'claude -n Demo --permission-mode auto'"
+else
+  skipped "jarvis-agent list/open: no jq on this PC"
+fi
 
 echo "== 7. jobs, the morning brief and the pause switch (stand-in Claude)"
 if [ "$HAVE_JQ" = 0 ]; then

@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# jarvis-term — terminal windows for Jarvis on Windows (agent sessions, the main Jarvis session).
+#   jarvis-term run "<title>" <folder> <command> [args...]   open a new terminal window in <folder> running the command
+#   jarvis-term focus "<title>"                               bring forward the terminal window whose title contains it
+#   jarvis-term focus-tty TTY                                 (a Mac thing: Windows terminals have no tty; always exit 1)
+#   jarvis-term which                                         the terminal Jarvis uses
+# Terminal: JARVIS_TERMINAL in kit.env (wt | mintty); unset = Windows Terminal if installed, else Git Bash's own
+# (mintty). The command runs in Git Bash with Jarvis's PATH, so claude, jq and the kit's commands are all there.
+# JARVIS_WIN_NO_OPEN=1 (the tests): nothing opens; the command is written to ~/.local/state/jarvis/windows/term.log.
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
+W=$HOME/.local/state/jarvis/windows
+which_term() {
+  case "${JARVIS_TERMINAL:-}" in wt|mintty) echo "$JARVIS_TERMINAL"; return ;; esac
+  if command -v wt.exe >/dev/null 2>&1; then echo wt; else echo mintty; fi
+}
+TERM_PROCS='WindowsTerminal|mintty|wezterm-gui|alacritty|ConEmu64|ConEmu|Tabby|Hyper|conhost|OpenConsole'
+case "${1:-}" in
+which) which_term ;;
+run)
+  title=${2:?title}; dir=${3:?folder}; shift 3; [ $# -gt 0 ] || { echo "jarvis-term run: no command" >&2; exit 2; }
+  D=$HOME/.local/state/jarvis/term; mkdir -p "$D"
+  find "$D" -name '*.sh' -mtime +2 -delete 2>/dev/null
+  L=$D/$(date +%s)-$$.sh
+  { echo '#!/bin/bash'
+    printf '. %q 2>/dev/null\n' "$HOME/.local/share/jarvis/windows/env.sh"
+    printf 'cd %q 2>/dev/null || cd "$HOME"\n' "$dir"
+    printf "printf '\\\\033]0;%%s\\\\007' %q\n" "$title"
+    printf 'exec'; printf ' %q' "$@"; echo
+  } > "$L"; chmod +x "$L"
+  t=$(which_term); bash_w=${JARVIS_BASH_W:-$(cygpath -w /usr/bin/bash.exe)}
+  if [ -n "${JARVIS_WIN_NO_OPEN:-}" ]; then
+    mkdir -p "$W"; printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "$t" "$title" "$dir" "$*" >> "$W/term.log"; exit 0
+  fi
+  case $t in
+    wt) setsid wt.exe -w new new-tab --title "$title" --suppressApplicationTitle -d "$(cygpath -w "$dir" 2>/dev/null || cygpath -w "$HOME")" \
+          "$bash_w" -l "$(cygpath -w "$L")" >/dev/null 2>&1 ;;
+    *)  setsid /usr/bin/mintty -t "$title" -e /usr/bin/bash -l "$L" >/dev/null 2>&1 ;;
+  esac ;;
+focus)
+  t=${2:?title}
+  # the first terminal window whose title contains it (Windows Terminal: the title of its tab in front)
+  JT_TITLE=$t JT_PROCS=$TERM_PROCS powershell.exe -NoProfile -NonInteractive -Command '
+    $w = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -match ("^(" + $env:JT_PROCS + ")$") -and
+         $_.MainWindowTitle.ToLower().Contains($env:JT_TITLE.ToLower()) } | Select-Object -First 1
+    if (-not $w) { exit 1 }
+    if (-not (New-Object -ComObject WScript.Shell).AppActivate($w.Id)) { exit 1 }' >/dev/null 2>&1 ;;
+focus-tty) exit 1 ;;
+*) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

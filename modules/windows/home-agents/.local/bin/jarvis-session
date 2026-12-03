@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# (Windows: the Mac's jarvis-session with the Windows clipboard and paste key.)
+# jarvis-session — bring up the main "jarvis" Claude Code session (the one that runs this PC for you).
+# Focuses its terminal if it's already open; otherwise resumes it in a new terminal window (jarvis-term).
+#   jarvis-session                bring it up
+#   jarvis-session send "text"    hand a message to it (used when the quick box / voice gets real work): if its
+#                                 terminal is open and jarvis-sessions can deliver to it (its own tab or window), it
+#                                 arrives as a new prompt; otherwise the session is opened and the text copied to the
+#                                 clipboard, and nothing presses Return for you. Prints one short line to show or say.
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
+# Session id: ~/.config/jarvis/session-id.  Don't open the same session in two places at once.
+B=$HOME/.local/bin; NAME="Jarvis"
+id=$(cat ~/.config/jarvis/session-id 2>/dev/null)
+NEW=${JARVIS_SESSION_NEW:-0}   # set by `send` when it starts the terminal for a brand-new session
+if [ -z "$id" ]; then
+  # First time (or the file was lost): start a fresh main session and remember it, instead of failing.
+  id=$(uuidgen | tr 'A-Z' 'a-z'); mkdir -p ~/.config/jarvis; echo "$id" > ~/.config/jarvis/session-id; NEW=1
+fi
+# already open? Jarvis's hooks know every live Claude Code session (jarvis-sessions)
+live() { "$B/jarvis-sessions" --json 2>/dev/null | jq -e --arg id "$id" 'any(.[]; .id == $id and .live)' >/dev/null 2>&1; }
+if [ "${1:-}" = send ]; then
+  shift; text=$(tr '\n\t' '  ' <<<"$*"); text=${text% }
+  [ -n "${text// }" ] || exit 0
+  rc=1; live && { "$B/jarvis-sessions" send "$id" "$text" >/dev/null 2>&1; rc=$?; }
+  [ $rc = 0 ] && { echo "Sent to the Jarvis terminal. Carry on there."; exit 0; }
+  printf '%s' "$text" | wl-copy 2>/dev/null
+  if [ $rc = 2 ]; then   # it is waiting on a question or a permission: Return there would answer it
+    "$B/jarvis-sessions" open "$id" >/dev/null 2>&1
+    echo "The Jarvis terminal is waiting on a question. I've opened it and copied your message: answer the question first, then press Ctrl+V and Return."; exit 0
+  fi
+  if live; then "$B/jarvis-sessions" open "$id" >/dev/null 2>&1
+  else JARVIS_SESSION_NEW=$NEW "$0" >/dev/null 2>&1 </dev/null & disown; fi
+  echo "That's one for the Jarvis terminal. I've opened it and copied your message: press Ctrl+V there, then Return."; exit 0
+fi
+if live; then exec "$B/jarvis-sessions" open "$id"; fi
+[ "$NEW" = 1 ] && open=(--session-id "$id") || open=(--resume "$id")
+W=${JARVIS_WORK_DIR:-$HOME/Work}; [ -d "$W" ] || W=$HOME
+[ -x "$B/jarvis-trust" ] && "$B/jarvis-trust" -q "$W" 2>/dev/null   # no trust prompt
+exec "$B/jarvis-term" run "$NAME" "$W" env -u CLAUDE_CONFIG_DIR -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID \
+  -u CLAUDE_CODE_CHILD_NOTES_DIR -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN -u CLAUDE_CODE_SESSION_ATTENDED -u CLAUDE_CODE_ENTRYPOINT \
+  claude "${open[@]}" -n "$NAME" --permission-mode auto

@@ -1,7 +1,8 @@
 #!/bin/bash
 # ps for Windows: Git Bash's ps has no -o. The forms the kit uses, read from /proc:
 #   ps -o args= -p PID    ps -o comm= -p PID    ps -o ppid= -p PID    ps -eo pid,args   (a field= has no header)
-# Anything else goes to Git Bash's own ps.
+# A -p number that isn't one of Git Bash's processes is looked up as a Windows process id (winproc.py): Claude Code's
+# claude.exe, a Windows Python and the terminals are only known to Windows. Anything else goes to Git Bash's own ps.
 fields=""; pids=""; all=0; rest=()
 while [ $# -gt 0 ]; do case $1 in
   -o) fields="${fields:+$fields,}$2"; shift 2 ;; -o*) fields="${fields:+$fields,}${1#-o}"; shift ;;
@@ -13,9 +14,9 @@ if [ -z "$fields" ]; then [ $all = 1 ] && rest=(-e "${rest[@]}"); exec /usr/bin/
 heads=1; [[ $fields == *=* ]] && heads=0; fields=${fields//=/}
 IFS=, read -ra F <<<"$fields"
 if [ $heads = 1 ]; then for f in "${F[@]}"; do printf '%s ' "${f^^}"; done; echo; fi
-none=1
+none=1; winp=()
 for p in $pids; do
-  [ -r "/proc/$p/cmdline" ] || continue; none=0; line=""
+  [ -r "/proc/$p/cmdline" ] || { [ $all = 0 ] && [[ $p =~ ^[0-9]+$ ]] && winp+=("$p"); continue; }; none=0; line=""
   for f in "${F[@]}"; do
     case $f in
       pid) v=$p ;;
@@ -28,4 +29,8 @@ for p in $pids; do
   done
   echo "$line"
 done
+if [ ${#winp[@]} -gt 0 ]; then
+  py=$(cat "$HOME/.config/jarvis/windows-python" 2>/dev/null); [ -x "$py" ] || py=${JARVIS_PYTHON:-python3}
+  "$py" -I "$(cygpath -w "$(dirname "$0")/../winproc.py")" "$fields" "${winp[@]}" && none=0
+fi
 exit $none

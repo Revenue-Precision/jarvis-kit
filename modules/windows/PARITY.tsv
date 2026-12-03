@@ -5,7 +5,7 @@
 #   ported   a Windows version with the same name and command line: modules/windows/home/
 #   skipped  never on Windows (Omarchy/Hyprland only)
 #   later    not on Windows yet: a planned slice (docs/WINDOWS-CAPABILITIES.md says which)
-# Slice 1 (03/12/2026) installs the core module only; "tested" in a note means tests/windows.sh ran it on Windows and it passed.
+# Slice 1 (03/12/2026) installs the core module; slice 2 adds agents; "tested" in a note means tests/windows.sh ran it on Windows and it passed.
 # module <tab> script <tab> class <tab> note
 core	brief-watch	shared	asks jarvis-locked (LogonUI.exe, tested) whether the screen is locked; runs at logon from Task Scheduler; test written (tests/windows.sh part 7), not run yet: this PC has no jq
 core	jarvis	shared	no Jarvis Chat on Windows yet: opens Claude Code in ~/Work in this terminal
@@ -48,9 +48,9 @@ core	say-mute	ported
 core	say-stop	ported
 core	say-toggle	ported
 core	voice-command	later	the talk key and speech to text (carrier-voice style helper, or whisper.cpp)
-agents	jarvis-agent	later	the agents module isn't on Windows yet (slice 2)
-agents	jarvis-recent	later	the agents module isn't on Windows yet
-agents	jarvis-session	later	finds a session by window class on Hyprland
+agents	jarvis-agent	shared	`open` goes through jarvis-term (Windows Terminal) / jarvis-sessions; background runs through the systemd-run stand-in
+agents	jarvis-recent	shared	`open` goes through jarvis-sessions (one-line seam: win32 next to darwin)
+agents	jarvis-session	ported	the Mac's, with the Windows clipboard: finds the session through Jarvis's Claude Code hooks instead of a window class
 work	jarvis-autopilot	later	the work module isn't on Windows yet
 work	jarvis-backlog	later	the work module isn't on Windows yet
 work	jarvis-deploy	later	the work module isn't on Windows yet

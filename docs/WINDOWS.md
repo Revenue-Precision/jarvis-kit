@@ -1,9 +1,11 @@
 # Jarvis for Windows
 
 Jarvis for Windows runs the same kit scripts as Omarchy and the Mac, in Git Bash, with small Windows stand-ins for the
-few Linux commands they use, and Task Scheduler in place of systemd. This is **slice 1**: the core module (Claude
-jobs, the morning brief, Needs You, the scheduled jobs, the voice through Windows' own speech). What each script does
-on Windows, and what comes in later slices, is in [WINDOWS-CAPABILITIES.md](WINDOWS-CAPABILITIES.md).
+few Linux commands they use, and Task Scheduler in place of systemd. So far: the **core** module (Claude jobs, the
+morning brief, Needs You, the scheduled jobs, the voice through Windows' own speech) and the **agents** module (one
+Claude Code session per product repo, your main Jarvis session, and every Claude Code session on the PC listed with
+what it's doing). What each script does on Windows, and what comes in later slices, is in
+[WINDOWS-CAPABILITIES.md](WINDOWS-CAPABILITIES.md).
 
 ## What you need
 
@@ -76,6 +78,18 @@ tasks, takes the hooks out of `settings.json`, removes the files and puts the ba
 - **Your home.** Windows Python finds your home from `USERPROFILE`, not `HOME`; Jarvis sets one from the other, so a
   test HOME really is separate from your own.
 
+### Claude Code sessions and terminals
+
+- **Sessions.** Jarvis's Claude Code hooks (from Jarvis for Mac) write what each session is doing to
+  `~/.local/state/jarvis/sessions/`. `jarvis-sessions` lists them (working, needs you, done), and Needs You shows the
+  ones waiting on you. Claude Code on Windows is a Windows program, so its process id is a Windows one: the `ps`
+  stand-in looks such numbers up with Windows (`winproc.py`), and a session drops off the list once its process ends.
+- **Terminals.** `jarvis-term` opens agent sessions and your main Jarvis session in **Windows Terminal** (or Git
+  Bash's own window, mintty; `JARVIS_TERMINAL=wt|mintty` in kit.env), running in Git Bash with Jarvis's PATH.
+  `jarvis-sessions open <id>` brings a session's window forward by its title, or resumes a closed one in a new window.
+- **Sending a message to a session** (`jarvis-session send`, `jarvis-sessions send`) can't type into a Windows
+  terminal yet: the text goes on the clipboard and the window opens, for you to paste (Ctrl+V) and press Return.
+
 ### Schedules: systemd units to Task Scheduler
 
 `systemctl --user enable jarvis-eod.timer` turns the unit into a task `\Jarvis\jarvis-eod`, which runs
@@ -111,6 +125,14 @@ install, `PARITY.tsv` against the skip list, every stand-in, all of the kit's ti
 runner (start, stop, restart, later), Needs You and approvals, the jobs and the morning brief with a pretend Claude,
 and uninstall. `JQ_DIR=<folder>` points it at a jq that isn't on PATH; with no jq the job and brief checks are skipped.
 
+### Not run yet
+
+Part 7 of `tests/windows.sh` (Claude jobs with `jarvis-do` and `jarvis-jobs`, the morning brief, `jarvis-ctl`
+pause and resume, `jtask`) and the `jarvis-agent list` and `open` checks of part 6b are written but haven't run on
+Windows: the PC it was built on has no jq. Run it with jq on
+PATH, or `JQ_DIR=<folder with jq.exe>`. Until then those scripts count as untested on Windows (`PARITY.tsv` says so
+script by script).
+
 ### What only a real install shows
 
 The tests never register a task, show a toast or speak. After a real install, check once:
@@ -121,9 +143,11 @@ The tests never register a task, show a toast or speak. After a real install, ch
 3. `notify-send -a Jarvis "Hello" "from Jarvis"` shows a Windows notification.
 4. `say "Good evening, sir."` speaks.
 5. `jarvis-do "say hello in one line"` runs a real Claude job; `jarvis-jobs` lists it.
-6. A Claude Code session that asks permission shows in `jarvis-needs`.
+6. A Claude Code session that asks permission shows in `jarvis-needs` and `jarvis-sessions`.
+7. `jarvis-session` opens your main Jarvis session in Windows Terminal; `jarvis-term focus Jarvis` brings it back
+   in front.
 
 ## Not on Windows yet
 
-The agents, work and self modules; the voice path (talk key, wake word, Kokoro); the HUD; Jarvis Chat; window
+The work and self modules; typing into a session's terminal; the voice path (talk key, wake word, Kokoro); the HUD; Jarvis Chat; window
 control. [WINDOWS-CAPABILITIES.md](WINDOWS-CAPABILITIES.md) has the list and the plan.

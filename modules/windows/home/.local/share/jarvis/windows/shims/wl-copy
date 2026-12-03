@@ -1,3 +1,8 @@
 #!/bin/bash
-# wl-copy for Windows: stdin (or the arguments) onto the clipboard
+# wl-copy for Windows: stdin (or the arguments) onto the clipboard.
+# JARVIS_WIN_NO_CLIP=1 (the tests): your clipboard is left alone; the text goes to ~/.local/state/jarvis/windows/clip.log
+if [ -n "${JARVIS_WIN_NO_CLIP:-}" ]; then
+  mkdir -p "$HOME/.local/state/jarvis/windows"
+  { if [ $# -gt 0 ]; then printf '%s' "$*"; else cat; fi; echo; } >> "$HOME/.local/state/jarvis/windows/clip.log"; exit 0
+fi
 if [ $# -gt 0 ]; then printf '%s' "$*"; else cat; fi | clip.exe

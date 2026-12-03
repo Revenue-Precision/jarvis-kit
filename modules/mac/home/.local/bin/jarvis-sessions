@@ -320,7 +320,10 @@ def send(sid, text):
     text = " ".join(text.split())
     if (r.get("tty") and send_tty(r["tty"], text)) or send_window(r, text):
         print(f"Sent to {r['title']}."); return 0
-    mac("clipboard", "set", text)
+    if sys.platform == "win32":   # Jarvis for Windows borrows this file: its clipboard is wl-copy's stand-in
+        subprocess.run(["wl-copy"], input=text, text=True)
+    else:
+        mac("clipboard", "set", text)
     print("I couldn't reach that session's window, so your message is on the clipboard: paste it in."); return 1
 
 
