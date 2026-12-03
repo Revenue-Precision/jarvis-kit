@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
-"""jarvis-routine — recurring jobs, said in one sentence.
+"""jarvis-routine — recurring jobs, said in one sentence or switched on from a template.
 
+  jarvis-routine templates [--json] [--check]     ready-made agents and whether each is on (--check also asks Claude
+                                                  Code which connections work; it takes a few seconds)
+  jarvis-routine templates <key>                  one template in full: what it does, when, and the job's own words
+  jarvis-routine add --template slack-to-tasks    switch one on, at its usual times. No AI needed. To change when:
+                     --at 08:30 | --at "09:00, 14:00" | --calendar "Mon 09:00" | --every 2h | --weekends,
+                     and --watch FOLDER for the ones that watch a folder. Adding one twice makes no second copy.
   jarvis-routine add "chase late invoices every Monday at 9"
   jarvis-routine add "when a file lands in ~/Documents/Contracts, summarise it and add the dates to my list"
   jarvis-routine add --name "Inbox tidy" --calendar "Mon..Fri 08:30" --task "Draft replies to anything waiting on me"
@@ -15,8 +21,14 @@ A routine is a small file in ~/.config/jarvis/routines/ plus a timer (or a watch
 goes to a background job (jarvis-do): the result is spoken, lands in your jobs, and shows in the "Needs you" tray.
 Jobs keep their usual limits: they ask (jarvis-approve) before sending, buying or deleting. Routines stop while Jarvis
 is paused (jarvis-ctl pause), and skip Saturdays and Sundays unless the sentence says otherwise ("every day",
-"on Sundays")."""
-import hashlib, json, os, re, subprocess, sys, time
+"on Sundays").
+
+Templates come with the kit (~/.local/share/jarvis/agent-templates.json, replaced on every update). Your own go in
+~/.config/jarvis/agent-templates.json: a new key adds one, a kit key changes just the fields you give, and
+"hidden": true takes one off the list (jarvis-routine templates --lint checks the file). An agent made from a
+template only reads, drafts and lists: its job is refused every tool that sends, posts, pays, deletes or changes a
+calendar, whatever its text says. For one that sends after asking you, describe your own in a sentence instead."""
+import hashlib, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 HOME = Path.home()
@@ -24,6 +36,33 @@ DIR = HOME / ".config/jarvis/routines"
 UNITS = HOME / ".config/systemd/user"
 ST = HOME / ".local/state/jarvis/routines"
 BIN = HOME / ".local/bin"
+KIT_TEMPLATES = HOME / ".local/share/jarvis/agent-templates.json"   # the kit's catalogue: replaced on every update
+MY_TEMPLATES = HOME / ".config/jarvis/agent-templates.json"         # the person's own: adds, or changes the kit's by key
+LANGS = ("en", "pt")
+KEY = re.compile(r"[a-z0-9][a-z0-9-]{1,40}")
+CONNECT = "connect it in Settings \u203a Connections"
+
+# What a template can need: its name, and the claude.ai connector behind it as `claude mcp list` names it ("" where it
+# is checked another way). "folder" is a folder the person picks when they switch the template on.
+NEEDS = {"gmail": ("Gmail", "claude.ai Gmail"), "calendar": ("Google Calendar", "claude.ai Google Calendar"),
+         "slack": ("Slack", "claude.ai Slack"), "meetings": ("Claude Meetings", "claude.ai Meetings"),
+         "drive": ("Google Drive", "claude.ai Google Drive"), "github": ("GitHub", ""), "folder": ("a folder", "")}
+
+# An agent made from a template reads, drafts and lists. Whatever its text, a message it reads or the person's own
+# Claude settings say, its job is refused these outright (jarvis-do --deny): sending, posting, deleting, changing a
+# calendar, sharing a file, merging. A template can add to this list ("deny") and never take from it.
+TEMPLATE_DENY = [
+    "mcp__claude_ai_Gmail__send_message", "mcp__claude_ai_Gmail__reply", "mcp__claude_ai_Gmail__forward",
+    "mcp__claude_ai_Gmail__trash_message", "mcp__claude_ai_Gmail__trash_thread", "mcp__claude_ai_Gmail__delete_draft",
+    "mcp__claude_ai_Gmail__delete_label", "mcp__claude_ai_Gmail__mark_message_spam", "mcp__claude_ai_Gmail__mark_thread_spam",
+    "mcp__claude_ai_Google_Calendar__create_event", "mcp__claude_ai_Google_Calendar__update_event",
+    "mcp__claude_ai_Google_Calendar__delete_event", "mcp__claude_ai_Google_Calendar__respond_to_event",
+    "mcp__claude_ai_Slack__slack_send_message", "mcp__claude_ai_Slack__slack_schedule_message",
+    "mcp__claude_ai_Slack__slack_create_canvas", "mcp__claude_ai_Slack__slack_update_canvas",
+    "mcp__claude_ai_Google_Drive__create_file", "mcp__claude_ai_Google_Drive__update_file", "mcp__claude_ai_Google_Drive__copy_file",
+    "mcp__claude_ai_Google_Drive__share_file", "mcp__claude_ai_Google_Drive__trash_file",
+    "Bash(gh pr merge:*)", "Bash(gh pr review:*)", "Bash(gh pr comment:*)", "Bash(gh pr close:*)", "Bash(gh pr create:*)",
+    "Bash(gh api:*)", "Bash(git push:*)"]
 
 PROMPT = """Turn this sentence into a recurring job for a personal assistant. Reply with ONLY a JSON object, no prose:
 {"name": "<3-5 word name>", "task": "<the job, written as a full instruction for the assistant, in the user's words where possible>",
@@ -158,6 +197,436 @@ def make(spec, sentence=""):
     return r, None
 
 
+# ---------------------------------------------------------------------------------------------------- templates
+def tilde(p):
+    p = str(p)
+    return "~" + p[len(str(HOME)):] if p == str(HOME) or p.startswith(str(HOME) + "/") else p
+
+
+def tr(v, lang="en"):
+    """A catalogue text: one string, a list of lines, or {"en": ..., "pt": ...} (that language, else English)."""
+    if isinstance(v, dict):
+        v = v.get(lang) or v.get("en") or next((x for x in v.values() if x), "")
+    if isinstance(v, list):
+        return "\n".join(str(x) for x in v).strip()
+    return str(v or "").strip()
+
+
+def as_list(v):
+    return [v] if isinstance(v, str) and v else [str(x) for x in v] if isinstance(v, list) else []
+
+
+def read_templates(path):
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        print(f"jarvis-routine: {tilde(path)} isn't readable ({e}); left out", file=sys.stderr)
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def catalogue():
+    """→ (categories, {key: template}): the kit's templates, then the person's own on top. Theirs with a new key is
+    added, with a kit key it changes just the fields it gives, and "hidden": true takes one off the list."""
+    cats, temps = [], {}
+    for path, mine in ((KIT_TEMPLATES, False), (MY_TEMPLATES, True)):
+        d = read_templates(path)
+        for c in d.get("categories") or []:
+            if isinstance(c, dict) and c.get("key") and not any(x["key"] == str(c["key"]) for x in cats):
+                cats.append({"key": str(c["key"]), "name": c.get("name") or str(c["key"])})
+        for t in d.get("templates") or []:
+            if not isinstance(t, dict) or not KEY.fullmatch(str(t.get("key") or "")):
+                continue
+            if t.get("hidden"):
+                temps.pop(t["key"], None); continue
+            both = dict(temps.get(t["key"]) or {}); both.update(t); both["mine"] = mine
+            temps[t["key"]] = both
+    return cats, temps
+
+
+def template_type(t):
+    return str(t.get("type") or ("unit" if t.get("unit") else "watch" if "watch" in t else "interval" if t.get("every") else "calendar"))
+
+
+def cal_split(expr):
+    """"Mon..Fri 08:30" → ("Mon..Fri", "08:30"), "*-*-* 18:00" → ("*-*-*", "18:00"). Not days + one time of day → None."""
+    m = re.fullmatch(r"(?:(.*\S)\s+)?(\d{1,2}):(\d{2})", str(expr).strip())
+    if not m:
+        return None
+    days = re.sub(r"\s*\*-\*-\*$", "", (m.group(1) or "").strip()) or "*-*-*"
+    return days, f"{int(m.group(2)):02d}:{m.group(3)}"
+
+
+def clock_times(s):
+    """"8:30", "08:30, 14h00", "9" → ["08:30", "14:00"], ["09:00"]. Anything that isn't a time of day → None."""
+    out = []
+    for part in re.split(r"[,;\s]+", str(s).strip()):
+        if not part:
+            continue
+        m = re.fullmatch(r"(\d{1,2})(?:[:h.](\d{2}))?h?", part)
+        if not m or int(m.group(1)) > 23 or int(m.group(2) or 0) > 59:
+            return None
+        t = f"{int(m.group(1)):02d}:{m.group(2) or '00'}"
+        if t not in out:
+            out.append(t)
+    return sorted(out) or None
+
+
+DAY_WORDS = {"Mon..Fri": ("Weekdays", "Dias úteis"), "*-*-*": ("Every day", "Todos os dias"), "Mon..Sun": ("Every day", "Todos os dias"),
+             "Sat,Sun": ("Weekends", "Fins de semana"), "Mon": ("Mondays", "Segundas-feiras"), "Tue": ("Tuesdays", "Terças-feiras"),
+             "Wed": ("Wednesdays", "Quartas-feiras"), "Thu": ("Thursdays", "Quintas-feiras"), "Fri": ("Fridays", "Sextas-feiras"),
+             "Sat": ("Saturdays", "Sábados"), "Sun": ("Sundays", "Domingos")}
+
+
+def join_words(xs, lang):
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + (" e " if lang == "pt" else " and ") + xs[-1]
+
+
+def when_words(sch, lang="en", fallback=""):
+    """A schedule in plain words, in English or Portuguese ("Weekdays at 09:00 and 14:00")."""
+    pt = lang == "pt"; typ = sch.get("type")
+    if typ == "calendar":
+        parts = [cal_split(c) for c in sch.get("calendar") or []]
+        if parts and all(parts) and len({d for d, _ in parts}) == 1:
+            days = parts[0][0]
+            if days == "*-*-*" and not sch.get("weekends"):
+                days = "Mon..Fri"   # a routine skips Saturdays and Sundays unless it was told otherwise
+            if days in DAY_WORDS:
+                return f"{DAY_WORDS[days][pt]} {'às' if pt else 'at'} {join_words([t for _, t in parts], lang)}"
+        return fallback or ", ".join(sch.get("calendar") or [])
+    if typ == "interval":
+        m = re.fullmatch(r"(\d+)\s*([a-z]+)", str(sch.get("every") or ""))
+        unit = {"m": ("minute", "minuto"), "h": ("hour", "hora"), "d": ("day", "dia")}.get(m.group(2)[0]) if m else None
+        if unit:
+            return f"{'A cada' if pt else 'Every'} {int(m.group(1))} {unit[pt]}{'' if int(m.group(1)) == 1 else 's'}"
+        return fallback or f"every {sch.get('every')}"
+    if typ == "watch":
+        w = [tilde(os.path.expanduser(p)) for p in sch.get("watch") or []]
+        if not w:
+            return "Quando chega algo novo à pasta que escolher" if pt else "When something new lands in the folder you choose"
+        return ("Quando chega algo novo a " if pt else "When something new lands in ") + join_words(w, lang)
+    return fallback
+
+
+def schedule(t, o):
+    """A template's own schedule with what was asked on top (--at, --calendar, --every, --weekends, --watch).
+    → ({"type", "calendar" | "every" | "watch", "weekends"}, None), or (None, why not, in words for the person)."""
+    typ = template_type(t)
+    sch = {"type": typ, "weekends": bool(t.get("weekends")) or bool(o.get("weekends"))}
+    if typ == "watch":
+        if o.get("at") or o.get("calendar") or o.get("every"):
+            return None, "This one runs when a file lands in a folder, not at a time of day. Give the folder: --watch FOLDER."
+        sch["watch"] = o.get("watch") or as_list(t.get("watch"))
+        if not sch["watch"]:
+            return None, "This one watches a folder: say which, like --watch ~/Downloads."
+        sch["weekends"] = True
+        return sch, None
+    if o.get("watch"):
+        return None, "This one runs at set times, not when a folder changes. Leave --watch out; --at 08:30 changes the time."
+    if o.get("every"):
+        sch.update(type="interval", every=str(o["every"]))
+        return sch, None
+    if o.get("calendar"):
+        sch.update(type="calendar", calendar=list(o["calendar"]))
+    elif typ == "interval":
+        if o.get("at"):
+            return None, "This one runs every so often, not at a time of day. Change how often with --every 2h, or give days and a time: --calendar \"Mon..Fri 08:30\"."
+        sch["every"] = str(t.get("every") or "")
+        return sch, None
+    else:
+        sch["calendar"] = as_list(t.get("calendar"))
+    if o.get("at"):
+        times = clock_times(o["at"]); parts = [cal_split(c) for c in sch["calendar"]]
+        if not times:
+            return None, f"I need a time of day like 08:30, or a few: \"09:00, 14:00\" (got \"{o['at']}\")."
+        if not parts or not all(parts):
+            return None, "This schedule isn't days plus a time of day, so --at can't change it. Give the whole schedule: --calendar \"Mon..Fri 08:30\"."
+        sch["calendar"] = [f"{d} {tm}" for d in dict.fromkeys(d for d, _ in parts) for tm in times]
+    if sch["weekends"]:
+        sch["calendar"] = [re.sub(r"^Mon\.\.Fri\b", "*-*-*", c) for c in sch["calendar"]]   # every day, not Monday to Friday
+    return sch, None
+
+
+def connectors():
+    """The claude.ai connectors as Claude Code sees them: {"claude.ai Gmail": True (it works) | False}. Couldn't ask → None."""
+    res = sh("claude", "mcp", "list", timeout=25)
+    rows = {}
+    for line in res.stdout.splitlines():
+        m = re.match(r"(.+?): .* - (.+)$", re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line).strip())
+        if m:
+            rows[m.group(1).strip()] = "Connected" in m.group(2) and "authentication" not in m.group(2).lower()
+    return rows if rows or res.returncode == 0 else None
+
+
+def need_name(n, lang="en"):
+    if n == "folder":
+        return "uma pasta" if lang == "pt" else "a folder"
+    return NEEDS.get(n, (n, ""))[0]
+
+
+def connected(n, conn):
+    """Is what a template needs there? True, False, or None: not asked (connectors need --check), or no way to tell."""
+    if n == "github":   # cheap: the command is there and has signed in at some point
+        return bool(shutil.which("gh")) and bool(os.environ.get("GH_TOKEN") or (HOME / ".config/gh/hosts.yml").exists())
+    name = NEEDS.get(n, ("", ""))[1]
+    return bool(conn.get(name)) if name and conn is not None else None
+
+
+def template_task(t):
+    return tr(t.get("task"))
+
+
+def template_parts(t):
+    """What a template's job gets besides its task: extra tools, more it is refused, folders it may use, its mode."""
+    return {"tools": as_list(t.get("tools")), "deny": as_list(t.get("deny")), "dirs": as_list(t.get("dirs")),
+            "mode": str(t.get("mode") or "")}
+
+
+def unusable(t):
+    """Why a template can't be offered (quick checks; --lint and switching it on look harder). "" when it can."""
+    typ = template_type(t)
+    if not tr(t.get("name")):
+        return "it has no name"
+    if typ == "unit":
+        return "" if re.fullmatch(r"[A-Za-z0-9@_.-]+\.(timer|service|path)", str(t.get("unit") or "")) else "its unit isn't a timer, service or path unit"
+    if typ not in ("calendar", "interval", "watch"):
+        return f"\"{typ}\" isn't calendar, interval or watch"
+    if not template_task(t):
+        return "it has no task"
+    if typ == "calendar" and not as_list(t.get("calendar")):
+        return "it has no calendar"
+    if typ == "interval" and not t.get("every"):
+        return "it has no \"every\""
+    return ""
+
+
+def template_rows(lang="en", check=False):
+    """→ (categories that have templates, rows, whether connections were asked): the catalogue as the list and the app show it."""
+    cats, temps = catalogue()
+    made = {r.get("template"): r for r in all_routines() if r.get("template")}
+    conn = connectors() if check else None
+    rows = []
+    for key, t in temps.items():
+        why = unusable(t)
+        if why:
+            print(f"jarvis-routine: template \"{key}\" left out: {why}", file=sys.stderr)
+            continue
+        typ = template_type(t); r = made.get(key); sch = {}
+        if typ == "unit":
+            if not (UNITS / t["unit"]).exists():
+                continue   # that part of the kit isn't installed here
+            state = "on" if systemctl("is-enabled", "--quiet", t["unit"]) else "off"
+            when = tr(t.get("when"), lang) or t["unit"]
+        elif r:
+            state = "on" if not r.get("paused") and systemctl("is-enabled", "--quiet", trigger_unit(r)) else "paused"
+            sch = {k: r.get(k) for k in ("type", "calendar", "every", "watch", "weekends")}
+            when = when_words(sch, lang, r.get("when", ""))
+        else:
+            state = "off"
+            sch = schedule(t, {})[0] or {"type": typ, "watch": []}
+            when = when_words(sch, lang, tr(t.get("when"), lang))
+        parts = [cal_split(c) for c in sch.get("calendar") or []] if sch.get("type") == "calendar" else []
+        cat = t.get("category") if any(c["key"] == t.get("category") for c in cats) else "own"
+        rows.append({
+            "key": key, "category": cat, "name": tr(t.get("name"), lang), "summary": tr(t.get("summary"), lang),
+            "what": tr(t.get("what"), lang), "never": tr(t.get("never"), lang), "type": typ, "when": when,
+            "at": [tm for _, tm in parts] if parts and all(parts) else [],   # times of day --at can change; none: it can't
+            "folder": tilde(os.path.expanduser(sch["watch"][0])) if sch.get("watch") else "",
+            "needs": [{"id": n, "name": need_name(n, lang), "connected": connected(n, conn)} for n in as_list(t.get("needs"))],
+            "uses": [{"id": n, "name": need_name(n, lang), "connected": connected(n, conn)} for n in as_list(t.get("uses"))],
+            "state": state, "routine": r["id"] if r else "", "unit": str(t.get("unit") or ""), "mine": bool(t.get("mine"))})
+    if any(row["category"] == "own" for row in rows):
+        cats = cats + [{"key": "own", "name": {"en": "Your own", "pt": "Os seus"}}]
+    order = [c["key"] for c in cats]
+    rows.sort(key=lambda row: order.index(row["category"]))
+    used = [{"key": c["key"], "name": tr(c["name"], lang)} for c in cats if any(row["category"] == c["key"] for row in rows)]
+    return used, rows, conn is not None
+
+
+def needs_line(row):
+    """"Needs Slack: connect it in Settings › Connections" for what is known to be missing; else just what it needs."""
+    out = []
+    for n in row["needs"]:
+        if n["id"] == "folder":
+            continue
+        out.append(f"Needs {n['name']}: {CONNECT}." if n["connected"] is False else f"Needs {n['name']}.")
+    return " ".join(out)
+
+
+RISKY = r"(?:send|post|pay|delete|forward|publish|merge|approve|accept|decline|buy|book|archive|unsubscribe|trash|remove|reply)"
+
+
+def lint(t, cats, strict):
+    """What is wrong with a template, as a list of lines (empty: nothing). Strict is for the kit's own: both languages,
+    and a task that says where the result goes, what to do with nothing to do and with a connection missing."""
+    out = []; typ = template_type(t)
+    for f in ("name", "summary", "what", "never"):
+        v = t.get(f)
+        if strict and not (isinstance(v, dict) and all(str(v.get(l) or "").strip() for l in LANGS)):
+            out.append(f"{f}: needs both \"en\" and \"pt\"")
+        elif not tr(v) and f == "name":
+            out.append("name: missing")
+    if strict and not any(c["key"] == t.get("category") for c in cats):
+        out.append(f"category: \"{t.get('category')}\" isn't one of the catalogue's")
+    for f in ("needs", "uses"):
+        for n in as_list(t.get(f)):
+            if n not in NEEDS:
+                out.append(f"{f}: \"{n}\" isn't one of {', '.join(NEEDS)}")
+    if typ == "unit":
+        if not re.fullmatch(r"[A-Za-z0-9@_.-]+\.(timer|service|path)", str(t.get("unit") or "")):
+            out.append("unit: needs the name of a timer, service or path unit")
+        if strict and not (isinstance(t.get("when"), dict) and all(str(t["when"].get(l) or "").strip() for l in LANGS)):
+            out.append("when: a unit template says when it runs, in \"en\" and \"pt\"")
+        return out
+    if typ == "calendar":
+        cal = as_list(t.get("calendar"))
+        if not cal:
+            out.append("calendar: empty")
+        out += [f"calendar: the scheduler won't take \"{c}\"" for c in cal if not check_calendar(c)]
+    elif typ == "interval":
+        if not re.fullmatch(r"\d+\s*(min|m|h|hour|hours|d|day|days)", str(t.get("every") or "")):
+            out.append("every: needs how often, like 30min or 2h")
+    elif typ != "watch":
+        out.append(f"type: \"{typ}\" isn't calendar, interval, watch or unit")
+    if t.get("mode") not in (None, "", "no-send", "read-only"):
+        out.append(f"mode: \"{t.get('mode')}\" isn't no-send or read-only")
+    for tool in as_list(t.get("tools")):
+        if not re.fullmatch(r"mcp__[A-Za-z0-9_]+|Bash\([^()]+\)|[A-Z][A-Za-z]+", tool):
+            out.append(f"tools: \"{tool}\" isn't a tool name")
+        elif tool in TEMPLATE_DENY or re.search(r"(?i)send|reply|forward|trash|delete|schedule_message|create_event|update_event|respond|merge|share|publish|Bash\((rm|curl|wget|sudo|sh|bash|zsh|python3?|osascript)\b", tool):
+            out.append(f"tools: \"{tool}\" could send, post, delete or run anything; a template only reads, drafts and lists")
+    task = template_task(t)
+    if len(task) < 40:
+        out.append("task: missing, or too short to be an instruction")
+        return out
+    if not re.search(r"(?m)(^|[.:;]\s+)Never \w+", task):
+        out.append("task: needs a sentence that starts with \"Never\", saying what it never does without asking")
+    for s in re.split(r"(?<=[.!?;:])\s+|\n", task):
+        s = re.sub(r"^\s*(?:\d+\.|\([a-z]\)|[-*])\s*", "", s).strip()
+        said = re.match(rf"(?i){RISKY}\b", s) or (
+            not re.search(r"(?i)\b(never|not|don't|no|nothing|without)\b", s)
+            and re.search(rf"(?i)\b(?:then|and|now|please|go ahead and|you may|you can|feel free to|always)\s+{RISKY}\b", s))
+        if said:
+            out.append(f"task: \"{s[:70]}\" tells the job to {said.group(0).split()[-1].lower()}; a template only reads, drafts and lists")
+    if strict:
+        if "Report" not in task:
+            out.append("task: needs to say where the result goes (\"Report: ...\")")
+        if "one line" not in task:
+            out.append("task: needs to say what to do when there is nothing to do (\"... the whole report is one line saying so\")")
+        for n in as_list(t.get("needs")):
+            if n != "folder" and f"Needs {need_name(n)}: {CONNECT}" not in task:
+                out.append(f"task: needs to say what to report when {need_name(n)} isn't connected (\"Needs {need_name(n)}: {CONNECT}\")")
+    return out
+
+
+def templates(a):
+    lang = "en"; rest = []; i = 0
+    while i < len(a):
+        if a[i] == "--lang" and i + 1 < len(a):
+            lang = a[i + 1] if a[i + 1] in LANGS else "en"; i += 2
+        else:
+            rest.append(a[i]); i += 1
+    keys = [x for x in rest if not x.startswith("--")]
+    if "--lint" in rest:   # the kit's catalogue and the person's own, checked
+        cats, temps = catalogue(); bad = 0
+        for key, t in temps.items():
+            for line in lint(t, cats, strict=not t.get("mine")):
+                bad += 1; print(f"{key}: {line}")
+        print(f"{len(temps)} templates, {'no problems' if not bad else str(bad) + (' problem' if bad == 1 else ' problems')}.")
+        return 1 if bad else 0
+    cats, rows, checked = template_rows(lang, "--check" in rest)
+    if "--json" in rest:
+        print(json.dumps({"lang": lang, "checked": checked, "categories": cats, "templates": rows})); return 0
+    if keys:   # one template in full
+        row = next((r for r in rows if r["key"] == keys[0]), None)
+        if not row:
+            print(f"No template called \"{keys[0]}\". See them all: jarvis-routine templates"); return 1
+        t = catalogue()[1][row["key"]]
+        print(f"{row['name']}  ({row['key']}, {row['state']})\n\n{row['summary']}\n{row['what']}\n{row['never']}\n\nWhen: {row['when']}")
+        for label, group in (("Needs", row["needs"]), ("Also uses, where connected", row["uses"])):
+            if group:
+                print(f"{label}: {', '.join(n['name'] for n in group)}")
+        if row["type"] == "unit":
+            print(f"\nIt is part of the kit ({row['unit']}): switching it on here starts that, as it is.")
+        else:
+            print(f"\nWhat its job is told:\n{template_task(t)}")
+            if as_list(t.get("tools")):
+                print(f"\nExtra tools its job may use: {', '.join(as_list(t.get('tools')))}")
+        print(f"\nSwitch it on: jarvis-routine add --template {row['key']}" + (" --watch FOLDER" if row["type"] == "watch" else ""))
+        return 0
+    if not rows:
+        print("No templates here. They come with the kit: jarvis-kit update brings them."); return 0
+    print("Agent templates: ready-made agents. Switch one on: jarvis-routine add --template KEY   (--at 08:30 changes the time)")
+    for c in cats:
+        print(f"\n{c['name']}")
+        for row in (r for r in rows if r["category"] == c["key"]):
+            print(f"  {row['state']:<7} {row['key']:<19} {row['name']}")
+            print(f"  {'':<27} {row['summary']}")
+            print(f"  {'':<27} {' '.join(x for x in (row['when'] + '.', needs_line(row)) if x)}")
+    print("\nOne in full: jarvis-routine templates KEY." + ("" if checked else "   Which connections work: jarvis-routine templates --check."))
+    return 0
+
+
+def add_template(key, o):
+    """Switch a template on: a routine with the template's key (never a second one), or the kit's own unit."""
+    cats, temps = catalogue()
+    t = temps.get(key)
+    if not t or unusable(t):
+        print(f"No template called \"{key}\". See them all: jarvis-routine templates"); return 1
+    r = next((x for x in all_routines() if x.get("template") == key), None)
+    lang = o.get("lang") or (r or {}).get("lang") or "en"   # its name and its "when" stay in the language it was made in
+    name = tr(t.get("name"), lang); asked = any(o.get(k) for k in ("at", "calendar", "every", "watch", "weekends"))
+    if template_type(t) == "unit":
+        when = tr(t.get("when"), lang) or t["unit"]
+        if asked:
+            print(f"\"{name}\" is part of the kit and keeps its own schedule ({when}). Switch it on as it is: jarvis-routine add --template {key}"); return 1
+        if not (UNITS / t["unit"]).exists():
+            print(f"\"{name}\" isn't installed on this computer."); return 1
+        if systemctl("is-enabled", "--quiet", t["unit"]):
+            print(f"Already on: {name}. {when}."); return 0
+        systemctl("daemon-reload")
+        if not systemctl("enable", "--now", t["unit"]):
+            log("routine-trigger-failed", t["unit"])
+            print(f"\"{name}\" didn't start. Jarvis menu › Help › Check Jarvis shows what is wrong."); return 1
+        log("template-on", f"{key}: {t['unit']}")
+        print(f"Agent switched on: {name}. {when}."); return 0
+    sch, err = schedule(t, o) if asked or not r else ({k: r.get(k) for k in ("type", "calendar", "every", "watch", "weekends")}, None)
+    if err:
+        print(err); return 1
+    spec = dict(sch, name=name, task=template_task(t), when=when_words(sch, lang, tr(t.get("when"), lang)))
+    new, err = make(spec)
+    if err:
+        print(err); return 1
+    if r:   # it is there already: never a second copy. Back on if it was paused; rescheduled if a time was asked for.
+        on = not r.get("paused") and systemctl("is-enabled", "--quiet", trigger_unit(r))
+        same = all(new.get(k) == r.get(k) for k in ("type", "calendar", "every", "watch"))
+        if on and same:
+            print(f"Already on: {r['name']}. {r['when']}."); return 0
+        systemctl("disable", "--now", trigger_unit(r))
+        for k in ("calendar", "every", "watch"):
+            r.pop(k, None)
+        r.update({k: new[k] for k in ("type", "calendar", "every", "watch", "when", "weekends") if k in new})
+        r["paused"] = False; new = r
+    else:
+        new.update(id=key, template=key, lang=lang, **template_parts(t))
+    save(new)
+    trig = write_units(new)
+    systemctl("daemon-reload")
+    if not systemctl("enable", "--now", trig):
+        log("routine-trigger-failed", trig)
+        print(f"Saved \"{new['name']}\", but its schedule didn't start. Jarvis menu › Help › Check Jarvis shows what is wrong."); return 1
+    log("template-on", f"{key}: {new['when']}")
+    print(f"{'Already on, with a new time' if r and on else 'Agent switched on'}: {new['name']}. {new['when']}.")
+    if not o.get("no_check"):   # say plainly what it still needs (the job says it too, in its first report)
+        conn = connectors() if any(NEEDS.get(n, ("", ""))[1] for n in as_list(t.get("needs"))) else None
+        for n in as_list(t.get("needs")):
+            if n != "folder" and connected(n, conn) is False:
+                print(f"Needs {need_name(n)}: {CONNECT}. Until then it runs, and says so in its report.")
+    return 0
+
+
 def add(a):
     spec, words, i = {}, [], 0
     while i < len(a):
@@ -169,7 +638,13 @@ def add(a):
         elif o == "--watch": spec.setdefault("watch", []).append(v); i += 2
         elif o == "--cwd": spec["cwd"] = v; i += 2
         elif o == "--weekends": spec["weekends"] = True; i += 1
+        elif o == "--template": spec["template"] = v; i += 2
+        elif o == "--at": spec["at"] = v; i += 2
+        elif o == "--lang": spec["lang"] = v if v in LANGS else "en"; i += 2
+        elif o == "--no-check": spec["no_check"] = True; i += 1
         else: words.append(o); i += 1
+    if "template" in spec:   # a ready-made agent: no AI call, and never a second copy of the same one
+        return add_template(spec["template"], spec)
     sentence = " ".join(words).strip()
     if not spec.get("task"):
         if not sentence:
@@ -240,6 +715,53 @@ def new_files(r):
     return sorted(cur - known)
 
 
+def kit_setting(name, default=""):
+    """One KEY=value of ~/.config/jarvis/kit.env, with $HOME and ~ expanded."""
+    try:
+        lines = (HOME / ".config/jarvis/kit.env").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return default
+    for line in lines:
+        m = re.match(r"""^\s*(?:export\s+)?%s=["']?([^"'\n]*)["']?\s*$""" % re.escape(name), line)
+        if m and m.group(1):
+            v = m.group(1).replace("${HOME}", str(HOME)).replace("$HOME", str(HOME))
+            return re.sub(r"^~(?=/|$)", str(HOME), v)
+    return default
+
+
+def template_job(r, task):
+    """For a routine made from a template: its task as the catalogue has it today (a kit update or the person's own
+    file changes what it does; gone from the catalogue, it keeps what it was made with), when it last ran, and the
+    jarvis-do options: its extra tools and folders, its mode, and everything a template's job is refused."""
+    t = catalogue()[1].get(r["template"]) or {}
+    src = t if template_task(t) and template_type(t) != "unit" else r
+    fresh = template_task(src) if src is t else ""
+    if fresh and fresh != r.get("task"):
+        task = fresh + task[len(r.get("task") or ""):]   # keeps what run() added (the new files in a watched folder)
+        r["task"] = fresh
+    if src is t:
+        r.update(template_parts(t))
+    briefs = kit_setting("JARVIS_BRIEFS_DIR", str(HOME / "Work/briefs"))
+    task = task.replace("{briefs}", briefs)
+    task += f"\n\nNow: {time.strftime('%A %F %H:%M')}. " + (f"Last run: {r['last_run']}." if r.get("last_run") else "This is its first run.")
+    extra = []
+    if r.get("mode") in ("no-send", "read-only"):
+        extra.append(f"--{r['mode']}")
+    for d in as_list(r.get("dirs")):
+        d = os.path.expanduser(d.replace("{briefs}", briefs))
+        try:
+            os.makedirs(d, exist_ok=True)
+        except OSError:
+            continue
+        extra += ["--add-dir", d]
+    for tool in as_list(r.get("tools")):
+        if tool not in TEMPLATE_DENY:
+            extra += ["--tools", tool]
+    for tool in dict.fromkeys(TEMPLATE_DENY + as_list(r.get("deny"))):
+        extra += ["--deny", tool]
+    return task, extra
+
+
 def run(rid, scheduled):
     r = find(rid)
     if not r:
@@ -265,6 +787,9 @@ def run(rid, scheduled):
         cmd += ["--cwd", cwd]
     for p in r.get("watch", []):
         cmd += ["--add-dir", os.path.expanduser(p)]
+    if r.get("template"):
+        task, extra = template_job(r, task)
+        cmd += extra
     cmd.append(f"Routine \"{r['name']}\" ({r['when']}): {task}")
     res = sh(*cmd, timeout=120)
     r["last_run"] = time.strftime("%F %H:%M"); r["last_job"] = res.stdout.strip().splitlines()[0] if res.stdout.strip() else ""
@@ -282,10 +807,12 @@ def main(a):
         print(__doc__); return 0
     if cmd == "add":
         return add(a[1:])
+    if cmd == "templates":
+        return templates(a[1:])
     if cmd == "list":
         rs = all_routines()
         if "--json" in a:
-            print(json.dumps([{k: r.get(k) for k in ("id", "name", "when", "type", "paused", "last_run", "runs", "task")} for r in rs])); return 0
+            print(json.dumps([{k: r.get(k) for k in ("id", "name", "when", "type", "paused", "last_run", "runs", "task", "template")} for r in rs])); return 0
         if not rs:
             print('No routines yet. Add one: jarvis-routine add "chase late invoices every Monday at 9"'); return 0
         for r in rs:

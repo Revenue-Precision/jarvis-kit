@@ -5,7 +5,7 @@
 -- menu extras (the island carries the orange), and the item never changes width. How many is in the menu.
 local J = require("jarvis")
 local U = J.util
-local B = { status = {}, sessions = {}, routines = {}, count = 0 }
+local B = { status = {}, sessions = {}, routines = {}, templates = {}, count = 0 }
 local ask, confirm, toggle, holdKeys, voices, thisMac   -- defined further down
 
 local function run(name, ...)
@@ -260,6 +260,20 @@ local function routines()
     rows[#rows + 1] = { title = name, menu = items }
   end
   if #rows > 0 then rows[#rows + 1] = { title = "-" } end
+  -- ready-made agents (jarvis-routine templates): one click switches one on at its usual times. One that is on is
+  -- ticked. One that watches a folder needs the folder first: Jarvis Chat's New Agent asks for it.
+  local temps = {}
+  for _, t in ipairs((B.templates or {}).templates or {}) do
+    if t.type ~= "watch" then
+      local key, on = t.key, t.state == "on"
+      temps[#temps + 1] = { title = tostring(t.name or key), checked = on, disabled = on, fn = function()
+        U.run("jarvis-routine", { "add", "--template", key, "--no-check" }, function(code, out, err)
+          U.say(U.trim(out ~= "" and out or err), 6); B.refresh()
+        end)
+      end }
+    end
+  end
+  if #temps > 0 then rows[#rows + 1] = { title = "From a Template", menu = temps } end
   rows[#rows + 1] = { title = "New Routine…", fn = function()
     pcall(hs.focus)   -- Hammerspoon has no Dock icon: without this the question opens behind the app in front
     local btn, text = hs.dialog.textPrompt("New Routine", "Say it in one sentence. For example: chase late invoices every Monday at 9.", "", "Add", "Cancel")
@@ -507,6 +521,7 @@ function B.refresh()
   U.runJSON("jarvis-ctl", { "status" }, function(v) if type(v) == "table" then B.status = v end; paint() end)
   U.runJSON("jarvis-sessions", { "--json" }, function(v) if type(v) == "table" then B.sessions = v end end)
   U.runJSON("jarvis-routine", { "list", "--json" }, function(v) if type(v) == "table" then B.routines = v end end)
+  U.runJSON("jarvis-routine", { "templates", "--json" }, function(v) if type(v) == "table" then B.templates = v end end)
   U.runJSON("jarvis-agents", { "suggestions", "--json" }, function(v) if type(v) == "table" then B.agentsWaiting = v end end)
 end
 
