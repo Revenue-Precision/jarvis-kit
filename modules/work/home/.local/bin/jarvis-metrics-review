@@ -4,6 +4,7 @@
 #   "funnel": "<the funnel steps and where they're recorded>"}. Nothing configured → does nothing.
 #   Each agent gets a read-only review task and finishes with one quiet line (jarvis-tell via jarvis-agent).
 #   Re-checks after pricing/funnel merges are booked by jarvis-watch, not here. Timer: Monday 08:00. --dry prints the tasks.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 CFG=~/.config/jarvis/metrics-review.json; [ -s "$CFG" ] || exit 0
 WEEK="the last 7 days vs the 7 before (and vs the same 7 days 4 weeks ago if the data goes back that far)"

@@ -2,6 +2,7 @@
 # jarvis-log <event> [detail] — record something Jarvis did.
 #   events.tsv  (for jarvis-stats): voice-fast, typed, gesture, focus, reply-sent, discord-read, crash-fixed, usb-fixed, …
 #   audit.jsonl (every action, with anything key-shaped redacted): {ts, event, detail, unit}
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 D=~/.local/state/jarvis; mkdir -p "$D"
 d="${2:-}"; d=${d//$'\t'/ }; d=${d//$'\n'/ }
 # never write a secret into a log: key-shaped strings, bearer tokens, URLs with credentials, webhook URLs

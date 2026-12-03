@@ -12,6 +12,7 @@
 # Headless (JARVIS_HEADLESS=1, the server module): no windows; the agent commits on jarvis/* branches but cannot push or
 # open PRs (it has no GitHub credentials); jarvis-server publishes its branches as PRs into dev afterwards. Claude runs
 # with ~/.config/jarvis/server/claude-settings.json (deny rules) and a headless Playwright browser.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 ME=${JARVIS_USER_NAME:-the user}; OPS=${JARVIS_OPS_CONTACT:-$ME}; WORKDIR=${JARVIS_WORK_DIR:-$HOME/Work}

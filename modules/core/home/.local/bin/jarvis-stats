@@ -9,6 +9,7 @@ Sources: ~/.local/state/jarvis/usage.jsonl (every Claude call, via jarvis-claude
 the USB guardian's journal. "cost" is the API-equivalent price Claude reports;
 on the subscription nothing is billed per call, it counts toward usage limits.
 """
+if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
 import json, os, subprocess, sys, time
 from collections import Counter, defaultdict
 

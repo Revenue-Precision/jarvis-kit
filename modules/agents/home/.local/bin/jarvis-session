@@ -5,6 +5,7 @@
 #   jarvis-session send "text"    hand a message to it (used when the quick box / voice gets real work): if the
 #                                 terminal is open and wtype is installed, types it in as a new prompt; otherwise opens
 #                                 it and copies the text to the clipboard. Prints one short line to show or say.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 # Session id: ~/.config/jarvis/session-id.  Don't open the same session in two places at once.
 id=$(cat ~/.config/jarvis/session-id 2>/dev/null)

@@ -2,6 +2,7 @@
 # jarvis-claude-login — sign in to Claude, installing Claude Code first if it isn't there. Jarvis thinks with Claude
 # Code, on your own Claude account. The set-up window's "Sign In…" button opens this in a terminal window; you can
 # run it yourself any time.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 find_claude() { command -v claude 2>/dev/null || { [ -x "$HOME/.local/bin/claude" ] && echo "$HOME/.local/bin/claude"; }; }
 C=$(find_claude)

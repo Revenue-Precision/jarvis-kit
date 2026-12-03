@@ -10,6 +10,7 @@
 #   Data:        reads production (Supabase $JARVIS_FIXER_SUPABASE_PROJECT, Vercel logs). SELECT only.
 #   Output:      report in runs/, a notification + the voice, and a line in tomorrow's morning brief.
 #   jarvis-report-fixer [--force]     --force: run even if the latest report was already handled
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 # --- shared checkout (rule since 22 Nov 2026: never git worktrees, clones or extra repo copies; they fill the disk) ---
 # Work in the repo's own checkout: co_lock it (one job at a time, fd 8), co_save its branch and uncommitted work,

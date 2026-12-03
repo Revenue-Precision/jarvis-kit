@@ -5,6 +5,7 @@
 #   off: back to the overlay that appears only while Jarvis is active.
 #   motion auto|off|on: auto = still while idle, animated only while Jarvis listens/thinks/speaks
 #        (default, saves battery); off = always still; on = always animated.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 if [ "${1:-}" = motion ]; then
   case "${2:-}" in auto|off|on) echo "$2" > ~/.config/jarvis/hud-motion; echo "HUD motion: $2" ;;

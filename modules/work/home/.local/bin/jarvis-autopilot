@@ -9,6 +9,7 @@ Config ~/.config/jarvis/autopilot.json: agents it may use, active hours, max run
 Picks the first startable "- [ ]" item in each agent's section (file order = priority). Runs are quiet: results show
 in the panel's Work view and the morning brief; you're only notified when an agent needs a decision.
 """
+if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
 import fcntl, json, os, re, subprocess, sys, time
 H = os.path.expanduser("~")
 CFG = f"{H}/.config/jarvis/autopilot.json"
