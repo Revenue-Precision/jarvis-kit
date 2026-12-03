@@ -38,7 +38,7 @@ the panel always agree:
 | Usage | Asks, tokens, API-equivalent cost, Jarvis did, Used for, Tips (New tips), By feature; today / 7 days / all time | `jarvis-stats --json`, `jarvis-insights --json` |
 | Commands | Your slash commands and skills, and things to ask, as one-click prompts | `~/.claude/commands`, `~/.claude/skills`, the working folder's `.claude` |
 | Controls | Voice replies, wake word, hand gestures, battery saver, theme mode, animation, task nudges | `jarvis-ctl set <key> on\|off`, `jarvis-ctl motion` |
-| Connections | Whether Claude, Gmail, Google Calendar, GitHub, Vercel (CLI and connector), Supabase, the Hub and Discord alerts work, with a one-click fix each; your own MCP servers, added and removed | `claude mcp list/add/remove`, `gh auth status/login --web`, `vercel whoami/login`, `systemctl --user` (Discord), claude.ai connectors page |
+| Connections | Whether Claude, Gmail, Google Calendar, Slack, GitHub, Vercel (CLI and connector), Supabase, the Hub and Discord alerts work, with a one-click fix each; your own MCP servers, added and removed | `claude mcp list/add/remove`, `gh auth status/login --web`, `vercel whoami/login`, `systemctl --user` (Discord), claude.ai connectors page |
 | Guide | How to use Jarvis (EN/PT): the views, things to ask (one click into the message box), agents and the terminal, connections, voice, privacy, shortcuts | the kit's START-HERE and FIRST-10-MINUTES |
 
 Without the kit (a Mac, or Omarchy without it) the rail has only Chat, Commands, Connections and Guide.
@@ -59,6 +59,17 @@ waits for its reply (the same four colours whatever your theme's accent). **Card
 Each card has a status dot (running, done, failed), when it ran and runs next (or that it's switched off), a line of
 what it did, how many questions wait, an ask button (a quick question or instruction, answered in the panel) and a
 talk button (a chat with a Claude session that knows the agent). **List** shows agent sessions and background jobs.
+
+**New Agent…** opens the kit's ready-made agents (`jarvis-routine templates --json`, Jarvis for Mac), by category:
+each with one line of what it does, when it runs and what it needs, and one **Switch On** button. Click a template
+to read more and to change its time first; one that watches a folder asks for the folder. A template whose
+connection is missing says so ("Needs Slack: connect it in Settings › Connections") with a button to Connections.
+Switching on runs `jarvis-routine add --template <key> [--at …] [--watch …]`, which calls no model; the template
+then shows as On, the page reads its agents again, and a line says what is on and when. What `jarvis-routine` says
+when it refuses is shown on the template. **Describe Your Own…** puts "Make me a new scheduled agent that" in the
+chat, which is also all New Agent… does where `jarvis-routine` isn't installed. On a Mac in the Plain look the
+picker is a sheet with the Mac controls; in the HUD look and on Linux it is a pop-up in the tab's own look. Esc
+closes it, the arrow keys move through the templates, Return switches the chosen one on.
 
 **Agents open as chats.** Talk to Agent, Resume Last Run and an agent session's Open each open a conversation in the
 chat list instead of a terminal: the app asks the kit what to open (`jarvis-agents talk|resume <id> --json`,

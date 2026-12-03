@@ -207,7 +207,7 @@ Do these once, in order. Each line says what should happen.
 5. Press `⌃⌥L` in any window. *"Looking at …" in the island, then a short spoken answer about what's on screen.*
 6. `⌃⌥H`, then `research the three best standing desks under 500 and report back`. *"On it." Later: a spoken result, and the job under Jobs in the menu.*
 7. In a terminal run `claude` and ask it to run a command it must ask permission for. *The island says "1 needs you" and a 1 appears beside the J; `⌃⌥N` opens the tray with that session and an Open Session button.*
-8. `jarvis-routine add "every weekday at 9, tell me what's on my calendar today"`. *"Routine added: ..."; it shows under Routines in the menu.*
+8. `jarvis-routine add "every weekday at 9, tell me what's on my calendar today"`. *"Routine added: ..."; it shows under Routines in the menu.* Then `jarvis-routine add --template inbox-digest`. *"Agent switched on: Newsletter and notification digest. Weekdays at 17:00."; in Jarvis Chat, Agents › New Agent… shows it as On.*
 9. In Notes, with a note open: `jarvis-mac ui`. *A numbered list of the window's buttons and fields.* Then `jarvis-mac menu "File > New Note"`. *A new note, and your pointer didn't move.*
 10. Put an app in full screen and hold `⌃⌥V`. *The island still appears.* (If it doesn't: Hammerspoon's Dock icon is on; `jarvis doctor` says how to switch it off.)
 11. While the island shows a count (step 7), click the menu bar icon nearest to it, then the island itself. *The icon's menu opens as usual; the island opens Needs you. On a screen without a notch, every icon above the capsule works. On a notch with an icon right beside the notch, the chips sit in a capsule under the notch, not on the icon.*
@@ -303,6 +303,72 @@ Or say it: "every Friday at four, draft my week's summary". Jarvis turns the sen
 folder) and a task. When it fires, the task runs as a background job: the result is spoken, lands under Jobs and in
 the tray. `jarvis-routine list | run | pause | resume | rm`. Routines skip weekends unless the sentence says
 otherwise, and stop while Jarvis is paused (`jarvis-ctl pause`).
+
+### Ready-made agents (templates)
+
+You don't have to describe the common ones. Jarvis comes with a list of agents for things people do most days;
+switching one on takes a click or one command, and uses no AI to set up.
+
+**In Jarvis Chat:** open **Agents** and click **New Agent…**. A sheet lists the templates by what they are for.
+Each says what it does, when it runs and what it needs. **Switch On** starts it at its usual times; click a
+template first to read more and change its time. One that needs a connection you don't have says so ("Needs Slack:
+connect it in Settings › Connections") with a button that takes you there. **Describe Your Own…** at the bottom is
+the old way: you tell Jarvis in the chat what the agent should do. Esc closes the sheet; the arrow keys and Return
+work too.
+
+**In Terminal** (and in the Jarvis menu under Routines › From a Template, which lists all but the folder one):
+
+```sh
+jarvis-routine templates                              # the list, and which are on
+jarvis-routine templates slack-to-tasks               # one in full, with the words its job is given
+jarvis-routine add --template slack-to-tasks          # switch it on, at its usual times
+jarvis-routine add --template email-replier --at 07:30
+```
+
+`--at "09:00, 14:00"` changes the times and keeps the days; `--calendar "Mon 09:00"`, `--every 2h`, `--weekends` and
+`--watch FOLDER` (for the folder one) do the rest. Adding one twice makes no second copy: it says "Already on".
+`jarvis-routine templates --check` also asks Claude Code which connections work (a few seconds). A template is an
+ordinary routine once it is on: `jarvis-routine list | run | pause | resume | rm` and the Agents page treat it like
+any other. `--lang pt` gives it its Portuguese name and "when".
+
+| Template | What it does | Runs | Needs |
+|---|---|---|---|
+| `slack-to-tasks` | What people ask of you in Slack becomes tasks on your list, with who asked and a link | weekdays 09:00, 13:00, 17:00 | Slack |
+| `email-to-tasks` | What your email asks of you goes on your list, most urgent first | weekdays 08:30, 14:30 | Gmail |
+| `follow-up-chaser` | Emails you sent that got no answer, with a draft nudge for each | weekdays 10:00 | Gmail |
+| `email-replier` | Draft replies to the mail waiting on you. You read them and press send | weekdays 08:00, 14:00 | Gmail |
+| `inbox-digest` | One short digest of the day's newsletters and automatic notifications | weekdays 17:00 | Gmail |
+| `invoices-receipts` | The week's invoices and receipts from your email: who, how much, due when | Mondays 09:00 | Gmail |
+| `call-report` | After your meetings, the call report: who was there, what was decided, who does what next | weekdays 12:30, 17:30 | Google Calendar |
+| `meeting-prep` | A short prep note for each of the day's meetings | weekdays 07:45 | Google Calendar |
+| `calendar-check` | A week ahead: clashes, days with no break, meetings with no link, unanswered invitations | weekdays 16:30 | Google Calendar |
+| `morning-brief` | The kit's own morning brief (this only switches it on or shows that it is on) | first unlock after 07:00 | |
+| `day-wrap` | The kit's own end-of-day wrap, with the week in review on Fridays | weekdays 18:00 | |
+| `folder-summary` | When a file lands in a folder you choose: what it is and what matters in it | when a file arrives | a folder |
+| `prs-waiting` | Pull requests waiting for your review, and yours that are stuck | weekdays 09:15 | GitHub (`gh`) |
+
+Where a call report gets its notes: it looks, in this order, at Claude Meetings (when that connector is on your
+account), at Google Drive for the notes or transcript Google Meet saves, and at your email for a summary a
+note-taker sent. With none of those it writes down who met and when, and says plainly that it found no notes; it
+does not make up what was said. Reports are saved in `~/Work/briefs/call-reports/` (your briefs folder).
+
+**What a template may do.** Every one of them reads, drafts and lists. None sends, posts, pays, deletes, answers
+an invitation or changes a calendar by itself, and that isn't only a sentence in its instructions: its job is
+refused those tools outright (`jarvis-do --deny`), whatever the text of the template, a message it reads or your
+own Claude Code settings say. A draft waits in your Drafts for you to send. For an agent that should send after
+asking you, describe your own in a sentence: that one goes through the ask-first path (`jarvis-approve`).
+
+**Your own templates** go in `~/.config/jarvis/agent-templates.json` (the kit's own list is
+`~/.local/share/jarvis/agent-templates.json`, replaced on every update). A new key adds a template, a key the kit
+already has changes only the fields you give (its time, say), and `"hidden": true` takes one off the list.
+`jarvis-routine templates --lint` checks the file. Your own templates get the same limits as the kit's.
+
+Honest status: the list, the command and the picker are tested against stand-ins (a pretend Mac, a pretend
+`claude`), not yet on a real Mac, and no template has run against a real Slack, Gmail, Calendar or Meetings
+account. The names of the Slack and Meetings connectors and of their tools are the kit's best reading of how
+Claude Code names claude.ai connectors; if yours differ, the agent's report says "Needs Slack: connect it in
+Settings › Connections" even though it is connected. The names are in two places: each template's `tools` in
+`agent-templates.json`, and `NEEDS` at the top of `jarvis-routine`.
 
 ## Controlling the Mac: `jarvis-mac`
 
