@@ -12,12 +12,8 @@
 .local/bin/jtask-menu
 # Not on Windows yet: the desktop-bound helpers
 .local/bin/jarvis-clip-hook
-.local/bin/jarvis-look
-.local/bin/jarvis-focus
 .local/bin/jarvis-nudge
-.local/bin/jarvis-return
 .local/bin/jarvis-spotify
-.local/bin/jarvis-theme
 .local/bin/jarvis-yt
 # ...and their units. Every other unit file is installed as it is: Task Scheduler tasks are made from them.
 .config/systemd/user/jarvis-crashfix.service
@@ -25,7 +21,6 @@
 .config/systemd/user/jarvis-gestures.service
 .config/systemd/user/jarvis-power.service
 .config/systemd/user/jarvis-nudge.service
-.config/systemd/user/jarvis-return.service
 .config/systemd/user/service.d/*
 # Work: the Discord drivers read Omarchy's notifications and type through wtype (skipped on the Mac too)
 .local/bin/jarvis-discord

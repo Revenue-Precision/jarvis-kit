@@ -8,7 +8,7 @@
 # Slice 1 (03/12/2026) installs the core module; slice 2 adds agents; slice 3 work and self; slice 4 the voice; "tested" in a note means tests/windows.sh ran it on Windows and it passed.
 # module <tab> script <tab> class <tab> note
 core	brief-watch	shared	asks jarvis-locked (LogonUI.exe, tested) whether the screen is locked; runs at logon from Task Scheduler; test written (tests/windows.sh part 7), not run yet: this PC has no jq
-core	jarvis	shared	no Jarvis Chat on Windows yet: opens Claude Code in ~/Work in this terminal
+core	jarvis	ported	opens Jarvis Chat from %LOCALAPPDATA%\Programs (jarvis agents: on its Agents tab), else the Jarvis session or Claude Code; tips and the Windows guide in the reading page (tested)
 core	jarvis-afternoon	shared
 core	jarvis-ask	shared
 core	jarvis-brief	shared	the reader is mdview's browser page (one-line seam: JARVIS_OS=windows); test written (tests/windows.sh part 7), not run yet: this PC has no jq
@@ -20,22 +20,22 @@ core	jarvis-ctl	shared	wake and gestures switches do nothing (not on Windows); p
 core	jarvis-dismiss	ported	the stop key: stops the voice, throws away a recording in progress (tested)
 core	jarvis-do	shared	a background job, its record, report, notification and spoken line; the checkout lock through the flock stand-in; test written (tests/windows.sh part 7), not run yet: this PC has no jq
 core	jarvis-eod	shared	tested: its Task Scheduler task (weekdays 18:00), enable and disable
-core	jarvis-focus	later	hides windows on Hyprland; needs a Windows version
+core	jarvis-focus	ported	minimizes the programs in focus-distractions (jarvis-win park) and brings them back, Jarvis and the nudges quiet, the end through the systemd-run stand-in; no Windows Do Not Disturb (no public API) and no lo-fi yet (tested with pretend windows)
 core	jarvis-hud	shared	writes what Jarvis is doing (listening, thinking, speaking) to hud.json; nothing shows it on Windows until the tray/island slice; needs jq
 core	jarvis-insights	shared
 core	jarvis-jobs	shared	process checks through the ps and pgrep stand-ins (tested); list, log, stop: test written (tests/windows.sh part 7), not run yet: this PC has no jq
 core	jarvis-locked	ported	LogonUI.exe runs only while the session is locked
 core	jarvis-log	shared	tested (the task runner logs through it)
-core	jarvis-look	later	screenshot of the active window
+core	jarvis-look	ported	the window in front as a PNG (winshot.py: Windows' own screen copy), then Claude looks at it read-only (tested with a pretend window and picture)
 core	jarvis-notify	shared	a Windows toast (notify-send stand-in tested; the toast itself only shows on a real install); a decision also goes on the Needs-you list
 core	jarvis-nudge	later	follows window titles (Hyprland's socket on Omarchy)
 core	jarvis-privacy	ported	microphone off/on for Jarvis: nothing listens all the time on Windows, so off = the talk key does nothing (tested)
-core	jarvis-return	later	"where was I" after a break: needs Windows idle time
+core	jarvis-return	shared	jarvis-locked (LogonUI.exe) tells it when you come back; runs at logon from Task Scheduler
 core	jarvis-said	shared	opens in the reading page
 core	jarvis-spotify	later	MPRIS on Linux; Windows media keys later
 core	jarvis-stats	shared
 core	jarvis-tell	shared
-core	jarvis-theme	later	the live background is Hyprland's
+core	jarvis-theme	ported	keeps the island mode and motion (Controls switches) for the island to come; nothing shows it on Windows yet (tested)
 core	jarvis-trust	shared	tested: its Task Scheduler task (logon + every 30 min) and folder watch
 core	jarvis-whereami	shared	window history is empty until jarvis-nudge comes to Windows
 core	jarvis-yt	later	needs mpv and a browser launcher

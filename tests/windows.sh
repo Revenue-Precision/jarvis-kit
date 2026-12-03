@@ -75,7 +75,7 @@ check "the Windows versions replace the Linux ones (say, mdview, jarvis-locked)"
 check "Needs you, approvals and the Claude Code hooks come from the Mac module" "[ -x '$B/jarvis-needs' ] && [ -x '$B/jarvis-approve' ] && [ -x '$B/jarvis-session-hook' ] && [ -f '$H/.local/share/jarvis/mac/claude-hooks.py' ]"
 check "nothing Omarchy-only is installed (the HUD plugins, crash fixer, Omarchy's voice shortcuts, Hyprland keys)" "[ ! -e '$B/jarvis-crashfix' ] && [ ! -e '$H/.config/voice-command/shortcuts.md' ] && [ ! -d '$H/.config/omarchy' ] && [ ! -d '$H/.config/hypr' ]"
 check "the units Windows runs are installed; the skipped ones aren't" "[ -f '$H/.config/systemd/user/jarvis-eod.timer' ] && [ -f '$H/.config/systemd/user/brief-watch.service' ] && [ ! -e '$H/.config/systemd/user/jarvis-nudge.service' ] && [ ! -e '$H/.config/systemd/user/jarvis-kit-update.timer' ]"
-check "the enable list names only units Windows runs" "grep -q 'enable --now brief-watch.service jarvis-trust.path jarvis-trust.timer jarvis-eod.timer jarvis-afternoon.timer jarvis-meetings.service jarvis-meetings-refresh.timer jarvis-night.timer jarvis-self-timeline.service jarvis-self-report.timer jarvis-autonomy-report.timer jarvis-personal.timer jarvis-talkkey.service\$' '$T/install.log'"
+check "the enable list names only units Windows runs" "grep -q 'enable --now brief-watch.service jarvis-trust.path jarvis-trust.timer jarvis-return.service jarvis-eod.timer jarvis-afternoon.timer jarvis-meetings.service jarvis-meetings-refresh.timer jarvis-night.timer jarvis-self-timeline.service jarvis-self-report.timer jarvis-autonomy-report.timer jarvis-personal.timer jarvis-talkkey.service\$' '$T/install.log'"
 check "the hooks went into this HOME's Claude settings" "grep -q jarvis-session-hook '$H/.claude/settings.json' && grep -q jarvis-permission-hook '$H/.claude/settings.json'"
 check "the kit rules are linked in this HOME's CLAUDE.md" "grep -q '@~/.config/jarvis/kit-rules.md' '$H/.claude/CLAUDE.md'"
 W bash "$KIT/install.sh" --yes --no-setup-voice --name Sam --modules core,desktop > "$T/install-desktop.log" 2>&1
@@ -216,6 +216,82 @@ if [ "$HAVE_JQ" = 1 ]; then
 else
   skipped "jarvis-agent list/open: no jq on this PC"
 fi
+# The Agents view's cards (Jarvis Chat > Agents): jarvis-agents, a Python script with POSIX habits (it restarts itself
+# isolated with posix.execv, locks with fcntl, reads os.uname, puts the home folder into paths and regexes).
+E "'$B/jarvis-agents' list --json --fresh" > "$T/agents.json" 2> "$T/agents.err"; rc=$?
+check "jarvis-agents list --json (the Agents view's cards) runs on Windows: its scheduled agents, as JSON" "[ $rc = 0 ] && grep -q '^  \"agents\": \\[' '$T/agents.json' && grep -q '\"unit\": \"jarvis-' '$T/agents.json'"
+check "...their script paths keep the home folder whole (C:/..., never C:Users...)" "grep -q '\"script\": \"[A-Za-z]:/' '$T/agents.json' && ! grep -q '\"script\": \"[A-Za-z]:[A-Za-z]' '$T/agents.json'"
+check "jarvis-agents suggestions --json runs too" "E \"'$B/jarvis-agents' suggestions --json\" | grep -q '\"items\"'"
+cat > "$T/lock.py" <<'PYEOF'
+import fcntl, subprocess, sys
+path = sys.argv[1]
+other = """import fcntl, sys
+f = open(sys.argv[1], "a+")
+try:
+    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); print("got")
+except BlockingIOError:
+    print("busy")
+f.write("x"); f.flush(); f.seek(0); print(f.read())"""
+f = open(path, "a+")
+fcntl.flock(f, fcntl.LOCK_EX)
+held = subprocess.run([sys.executable, "-c", other, path], capture_output=True, text=True).stdout.split()
+fcntl.flock(f, fcntl.LOCK_UN)
+freed = subprocess.run([sys.executable, "-c", other, path], capture_output=True, text=True).stdout.split()
+sys.exit(0 if held[:2] == ["busy", "x"] and freed[:2] == ["got", "xx"] else 1)
+PYEOF
+check "the kit's fcntl on Windows: a held flock makes another process wait (LOCK_NB: busy), the file stays readable and writable, unlocking frees it" "E \"'$WS/jrun-py' '$(cygpath -w "$T/lock.py")' '$(cygpath -w "$T/lockfile")'\""
+# The Agents view's buttons (Jarvis Chat > Agents): each is a jarvis-agents command
+E "'$B/jarvis-agents' enable eod" > "$T/ag-en.txt" 2>&1; rc=$?
+check "Agents view: Switch On (jarvis-agents enable) works on Windows" "[ $rc = 0 ] && E \"'$B/jarvis-agents' list --json --fresh\" > '$T/ag-l1.json' && grep -A4 '\"id\": \"eod\"' '$T/ag-l1.json' | grep -c '\"state\": \"idle\"' >/dev/null"
+E "'$B/jarvis-agents' run eod" > "$T/ag-run.txt" 2>&1; rc=$?
+check "...Run now starts it in the background (the task runner) and returns at once" "[ $rc = 0 ] && grep -q 'Started' '$T/ag-run.txt' && waitfor 'ls \"$H\"/Work/briefs/*-eod.md'"
+E "'$B/jarvis-agents' open eod" > "$T/ag-open.txt" 2>&1; rc=$?
+check "...Open shows its last report in the reading page (the Windows path counts as inside its folder)" "[ $rc = 0 ] && grep -q 'Opened the last report' '$T/ag-open.txt'"
+E "'$B/jarvis-agents' talk eod" > "$T/ag-talk.txt" 2>&1; rc=$?
+check "...Talk opens the agent's Claude session in a terminal (jarvis-term), and Ask gets an answer (dates: no glibc %-d crash)" "[ $rc = 0 ] && grep -q 'End-of-day wrap agent' '$ST/windows/term.log' && E \"'$B/jarvis-agents' ask eod 'how did it go?'\" | grep -qx ok"
+E "'$B/jarvis-agents' review" > "$T/ag-rev.txt" 2>&1; rc=$?
+check "...Review starts in the background and finishes (Windows can't hand the lock over: the child waits for it)" "[ $rc = 0 ] && waitfor 'grep -q \"\\\"finished\\\"\" \"$H/.local/share/jarvis/agents-view/review.json\"' && grep -q '\"running\": false' '$H/.local/share/jarvis/agents-view/review.json'"
+E "'$B/jarvis-agents' disable eod" > /dev/null 2>&1
+check "...Switch Off" "E \"'$B/jarvis-agents' list --json --fresh\" > '$T/ag-l2.json' && grep -A4 '\"id\": \"eod\"' '$T/ag-l2.json' | grep -c '\"state\": \"off\"' >/dev/null"
+cat > "$T/wpy.py" <<'PYEOF'
+import datetime, os, subprocess, sys, time
+assert time.strftime("%-d %b", time.localtime(0)) in ("1 Jan", "31 Dec")
+assert datetime.date(2026, 12, 3).strftime("%-d.%-m 100%%") == "3.12 100%"
+p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+os.killpg(p.pid, 9)
+assert p.wait(10) is not None
+PYEOF
+check "the kit's Python on Windows: strftime's %-d (glibc's) works, os.killpg stops the process tree" "E \"'$WS/jrun-py' '$(cygpath -w "$T/wpy.py")'\""
+# jarvis, the one command: Jarvis Chat when it's installed (a stand-in .exe here; JARVIS_WIN_NO_OPEN: nothing starts)
+mkdir -p "$T/chat-app" && : > "$T/chat-app/jarvis-chat.exe"
+E "JARVIS_CHAT_DEST='$T/chat-app' '$B/jarvis'; JARVIS_CHAT_DEST='$T/chat-app' '$B/jarvis' agents"
+check "jarvis opens Jarvis Chat on Windows, and jarvis agents opens it on its Agents tab" "grep -q 'jarvis-chat \$' '$ST/windows/opened.log' && grep -q 'jarvis-chat --view agents' '$ST/windows/opened.log'"
+E "JARVIS_CHAT_DEST='$T/none' '$B/jarvis' agents" > /dev/null 2>&1 < /dev/null
+check "...without the app, jarvis agents shows their list in the reading page; jarvis help names the Windows guide" "grep -q 'End-of-day wrap' '$ST/agents-list.md' && E \"'$B/jarvis' help\" | grep -q 'jarvis windows'"
+# The Today and Controls views' helpers, ported: jarvis-theme, jarvis-focus, jarvis-look; jarvis-return; jarvis-routine
+E "'$B/jarvis-ctl' set theme on && '$B/jarvis-ctl' motion off"; rc=$?
+check "Controls view: the theme and animation switches hold on Windows (jarvis-theme keeps them for the island to come)" "[ $rc = 0 ] && [ \"\$(cat '$H/.config/jarvis/hud-mode')\" = theme ] && [ \"\$(cat '$H/.config/jarvis/hud-motion')\" = off ] && E \"'$B/jarvis-ctl' status\" | grep -q '\"theme\": true'"
+E "'$B/jarvis-ctl' set theme off" >/dev/null 2>&1
+FW2=$T/focus-windows.tsv; printf '201\tDiscord\tgeneral - Discord\n202\tchrome\tPricing page - Docs\n203\tslack\tSlack | team\n' > "$FW2"
+FE() { E "JARVIS_WIN_FAKE_WINDOWS='$(cygpath -w "$FW2")' $1"; }
+FE "'$B/jarvis-focus' start 25 'the pricing page'" > "$T/focus.txt" 2>&1; rc=$?
+check "Today view: Focus (jarvis-focus start) minimizes the distractions in its list (Discord, Slack), not your work" "[ $rc = 0 ] && grep -q '2 distractions minimized' '$T/focus.txt' && grep -q 'park	general - Discord' '$ST/windows/typed.log' && grep -q 'park	Slack | team' '$ST/windows/typed.log' && ! grep -q 'park	Pricing' '$ST/windows/typed.log'"
+check "...Jarvis goes quiet, the nudges pause, the status shows it, and its end is set (the systemd-run stand-in)" "[ -e '$ST/focus' ] && [ -e '$H/.config/jarvis/nudge-paused' ] && E \"'$B/jarvis-ctl' status\" | grep -q 'Focusing on the pricing page' && waitfor \"E 'systemctl --user is-active --quiet jarvis-focus-end.service'\""
+FE "'$B/jarvis-focus' stop" > "$T/focus2.txt" 2>&1
+check "...Stop brings the two back, ends the timer and lifts the quiet" "grep -q 'everything.s back' '$T/focus2.txt' && grep -q 'unpark	201' '$ST/windows/typed.log' && grep -q 'unpark	203' '$ST/windows/typed.log' && [ ! -e '$ST/focus' ] && [ ! -e '$H/.config/jarvis/nudge-paused' ] && ! E 'systemctl --user is-active --quiet jarvis-focus-end.service'"
+python -c "import sys,zlib,struct; c=lambda k,d: struct.pack('>I',len(d))+k+d+struct.pack('>I',zlib.crc32(k+d)); open(sys.argv[1],'wb').write(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',1,1,8,2,0,0,0))+c(b'IDAT',zlib.compress(b'\0\0\0\0'))+c(b'IEND',b''))" "$(cygpath -w "$T/shot.png")"
+E "JARVIS_WIN_FAKE_SHOT='$(cygpath -w "$T/shot.png")' JARVIS_WIN_FAKE_WINDOWS='$(cygpath -w "$FW2")' '$B/jarvis-look' 'what is this?'" > "$T/look.txt" 2>&1; rc=$?
+check "Today view: Look (jarvis-look) takes the window in front as a picture and asks Claude about it, read-only" "[ $rc = 0 ] && ls '$H'/.local/share/jarvis/look/*.png >/dev/null && ls '$H'/.local/share/jarvis/look/*.md >/dev/null && grep -q 'titled: general - Discord (Discord)' '$T/claude.log' && grep -q 'allowedTools Read WebSearch WebFetch' '$T/claude.log'"
+printf 'import sys
+sys.path.insert(0, sys.argv[1])
+import winshot
+assert callable(winshot.window) and callable(winshot.png)
+' > "$T/shotimp.py"
+check "...the picture is Windows' own screen copy, a PNG made with zlib (winshot.py; no real copy is taken in the tests)" "E \"'$WS/jrun-py' '$(cygpath -w "$T/shotimp.py")' '$(cygpath -w "$WS")'\""
+check "jarvis-return (welcome back after 20 minutes locked) is installed, with jarvis-locked as on Omarchy" "[ -x '$B/jarvis-return' ] && [ -f '$H/.config/systemd/user/jarvis-return.service' ]"
+E "'$B/jarvis-routine' add --name 'Inbox tidy' --calendar 'Mon..Fri 08:30' --task 'Draft replies to anything waiting on me'" > "$T/routine.txt" 2>&1; rc=$?
+rid=$(E "'$B/jarvis-routine' list --json" | grep -o '"id": "inbox-tidy-[0-9a-f]*"' | cut -d'"' -f4)
+check "jarvis-routine (from Jarvis for Mac): a routine said in one line becomes a scheduled job, a well-formed task" "[ $rc = 0 ] && [ -n '$rid' ] && WT xml jarvis-routine-$rid.timer | grep -q '<Monday /><Tuesday /><Wednesday /><Thursday /><Friday />' && E \"'$B/jarvis-routine' rm $rid\" >/dev/null && [ ! -e '$H/.config/systemd/user/jarvis-routine-$rid.timer' ]"
 
 echo "== 6c. typing into a session's terminal (pretend windows: nothing is brought forward or typed)"
 FW=$T/windows.tsv; TY=$ST/windows/typed.log
@@ -328,7 +404,8 @@ else
   check "jarvis-do: a job runs in the background and finishes" "[ -n '$id' ] && grep -q '\"status\": *\"done\"' '$H/.local/share/jarvis/jobs/$id/job.json'"
   check "...its report and spoken line are kept" "grep -q 'All good.' '$H/.local/share/jarvis/jobs/$id/result.md' && grep -q 'The job is done, sir.' '$H/.local/share/jarvis/jobs/$id/job.json'"
   check "...Claude was asked as a delegated job, with the Windows rule" "grep -q 'This is Windows, in Git Bash' '$H/.local/share/jarvis/jobs/$id/prompt.txt'"
-  check "jarvis-jobs lists it" "E \"'$B/jarvis-jobs' list\" | grep -q 'research the cheapest'"
+  E "'$B/jarvis-jobs' list" > "$T/jobs-list.txt" 2>&1   # to a file: grep -q quitting early would be a SIGPIPE under pipefail
+  check "jarvis-jobs lists it" "grep -q 'research the cheapest' '$T/jobs-list.txt'"
   id2=$(E "'$B/jarvis-do' --wait 'tell me when done'" | head -1)
   # jarvis-notify writes its notification from a background subshell: give it a moment after the job ends
   for _ in $(seq 40); do grep -q 'tell me when done' "$ST/windows/notified.log" 2>/dev/null && break; sleep 0.25; done
@@ -447,7 +524,15 @@ A5 QTDIR="$(cygpath -w "$T/no-qt")" JARVIS_CHAT_ZIP="$T/zipsrc/chat.zip" JARVIS_
 check "...the right one is unpacked into place, and remembered as the prerelease it came from" '[ "$rc5" = 0 ] && [ "$(cat "$T/chat-dest/jarvis-chat.exe")" = stand-in ] && grep -q "^release windows-v1 $ZSUM\$" "$H5/.local/share/jarvis-kit/apps/jarvis-chat.built" && [ ! -e "$T/chat-dest.new" ]'
 A5 QTDIR="$(cygpath -w "$T/no-qt")" JARVIS_CHAT_ZIP="$T/zipsrc/chat.zip" JARVIS_CHAT_ZIP_SHA256="$ZSUM" > "$T/apps-zip2.log" 2>&1; rc5=$?
 check "...run again: up to date, nothing fetched; and the kit pins a real sha256 for the prerelease" '[ "$rc5" = 0 ] && grep -q "up to date" "$T/apps-zip2.log" && grep -Eq "^WIN_CHAT_SHA256=[0-9a-f]{64}\$" "$KIT/bin/jarvis-kit"'
+# Jarvis Chat running from the folder it would replace: refused (a stand-in program holds the .exe); one running from
+# somewhere else (yours, while these tests run) doesn't count: the checks above ran with it open.
+cp /usr/bin/sleep.exe "$T/chat-dest/jarvis-chat.exe" && { "$T/chat-dest/jarvis-chat.exe" 20 & sp=$!; sleep 1; }
+rm -f "$H5/.local/share/jarvis-kit/apps/jarvis-chat.built"   # so it would install again
+A5 QTDIR="$(cygpath -w "$T/no-qt")" JARVIS_CHAT_ZIP="$T/zipsrc/chat.zip" JARVIS_CHAT_ZIP_SHA256="$ZSUM" > "$T/apps-open.log" 2>&1; rc5=$?
+kill $sp 2>/dev/null; wait $sp 2>/dev/null
+check "...while that copy of Jarvis Chat is running, it isn't replaced: close it first" '[ "$rc5" != 0 ] && grep -q "Jarvis Chat is open" "$T/apps-open.log"'
 check "the window's icon and version go into the .exe; the file dialog comes through Qt Widgets there (no D-Bus portal)" "grep -q 'RC_ICONS = \$\$PWD/windows/jarvis-chat.ico' '$CHAT/jarvis-chat.pro' && [ -s '$CHAT/windows/jarvis-chat.ico' ] && grep -A4 'else:win32' '$CHAT/jarvis-chat.pro' | grep -q dialogfilepicker"
+check "Controls and Guide on Windows: only the switches that work there, and the Win+Alt keys (Portuguese too)" "grep -A1 'ifdef Q_OS_WIN' '$CHAT/src/main.cpp' | grep -q 'isWindows\", true' && [ \"\$(grep -c 'visible: !isMac && !isWindows' '$CHAT/src/ControlsView.qml')\" -ge 7 ] && grep -q 'Win+Alt+. stops it talking' '$CHAT/src/GuideView.qml' && grep -q 'Win+Alt+. para' '$CHAT/src/i18n/pt.json'"
 # How the window starts the kit's scripts on Windows: platform_win.cpp's own bash line, run here the way the window runs
 # it (a Windows program starting Git Bash with only Windows' PATH), with arguments Git Bash would change on a command line.
 cat > "$T/args.sh" <<'SHEOF'

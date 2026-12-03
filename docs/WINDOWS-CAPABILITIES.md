@@ -24,7 +24,8 @@ The same bash scripts as on Omarchy and the Mac, through the Windows stand-ins.
 | Claude Code hooks: permission requests and finished sessions to Needs You | installed and removed by the Mac's `claude-hooks.py`; tested in a test HOME's settings |
 | Scheduled jobs: `jarvis-eod`, `jarvis-afternoon`, `jarvis-trust`, the weekly ones | Task Scheduler tasks, turned from the unit files; all 20 of the kit's timers and paths tested |
 | `jtask`, `jarvis-log`, `jarvis-ctl pause/resume`, `jarvis-ask`, `jarvis-tell`, `jarvis-stats`, `jarvis-insights`, `jarvis-said`, `jarvis-whereami` | shared; `jarvis-whereami` has no window history until window tracking comes |
-| `jarvis` | no Jarvis Chat yet: opens Claude Code in `~/Work` in the terminal |
+| `jarvis-return` | "where was I" after 20 minutes locked: `jarvis-locked` (LogonUI.exe) says when you're back |
+| `jarvis-routine` (from Jarvis for Mac) | a recurring job said in one sentence, on Task Scheduler (tested: add, the task, remove) |
 | Claude Code sessions: `jarvis-sessions` (from Jarvis for Mac) | tested: a session's state from the hooks, live while its claude process runs (a Windows process id), shown in Needs You; a closed one resumes in a new terminal |
 | Work: night shift, backlog, autopilot, PR watcher and reviewer, report fixer, metrics review, release merger, SEO and parity checks, the watcher | the same scripts on Task Scheduler (installed and checked against PARITY.tsv; their Claude runs need jq, like the jobs) |
 | Self: `jarvis-self-report`, `jarvis-personal`, `jarvis-autonomy-report` | the same scripts; the report reads the Windows timeline (Windows program names added) |
@@ -52,6 +53,10 @@ The same bash scripts as on Omarchy and the Mac, through the Windows stand-ins.
 | `jarvis-self-timeline` (Hyprland's event socket) | the window in front and the last input, once a second; same file format (tested with a pretend window) |
 | `omarchy`, `omarchy-launch-browser`, `omarchy-menu-input`, `omarchy-shell` | browser, report reader, text box, lock and media keys on Windows (tested; nothing opened or locked) |
 | `jarvis-session` (your main Jarvis session) | the Mac's, with the Windows clipboard and Ctrl+V (tested: send with no session open) |
+| `jarvis` (Jarvis Chat, or the terminal) | opens Jarvis Chat from `%LOCALAPPDATA%\Programs`, `jarvis agents` on its Agents tab; tips and the guide in the reading page (tested) |
+| `jarvis-focus` (Hyprland's hidden workspace; the Mac hides apps) | minimizes the programs in `focus-distractions` and brings them back; Jarvis and the nudges quiet; no Windows Do Not Disturb (no public API), no lo-fi yet (tested with pretend windows) |
+| `jarvis-look` (grim; the Mac's screen capture) | the window in front as a PNG with Windows' own screen copy (`winshot.py`), then Claude looks, read-only (tested with a pretend window and picture) |
+| `jarvis-theme` (the island and rings) | keeps Controls' island mode and motion for the island to come; nothing shows it yet (tested) |
 
 ### Never on Windows (skipped)
 
@@ -68,7 +73,7 @@ the Hyprland key bindings, Omarchy's voice shortcuts (`~/.config/voice-command`)
 | 3b | Do Not Disturb while in a meeting | Windows has no public switch for Focus; today Jarvis only goes quiet itself |
 | 4b | Wake word ("Hey Jarvis") | openWakeWord in a Windows venv, the same `wake.py` with the waveIn recorder |
 | 4b | A Windows shortcuts file for the voice (`fast.tsv`: instant commands with no Claude call) | `jarvis-win` lines in place of `hyprctl` |
-| 5 | Look at this window (`jarvis-look`), clipboard watcher, `jarvis-focus`, `jarvis-nudge`, `jarvis-return` | Windows screenshot, clipboard listener, window titles and idle time through small PowerShell or Python helpers |
+| 5 | Clipboard watcher, `jarvis-nudge` (`jarvis-look`, `jarvis-focus` and `jarvis-return` are done) | a clipboard listener; window titles from the timeline |
 | 5 | A tray icon and island in place of the HUD; media keys (`jarvis-spotify`, `jarvis-yt`); theme | a small tray app |
 | 5 | Jarvis Chat on Windows | ready-made on the `windows-v1` prerelease, or built with Qt: below |
 

@@ -128,6 +128,12 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("monoFont",
                                              QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
 #endif
+    // Windows: the Omarchy-only switches (wake word, gestures, HUD, nudges) are left out, and its keys are Win+Alt.
+#ifdef Q_OS_WIN
+    engine.rootContext()->setContextProperty("isWindows", true);
+#else
+    engine.rootContext()->setContextProperty("isWindows", false);
+#endif
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

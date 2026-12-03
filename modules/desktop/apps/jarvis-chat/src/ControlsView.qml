@@ -19,19 +19,20 @@ KitPage {
     SwitchRow {
         visible: !isMac
         title: qsTr("Voice replies")
-        description: isMac ? qsTr("Jarvis talks back (⌃⌥. stops it)") : qsTr("Jarvis talks back (SUPER+. stops it)")
+        description: isMac ? qsTr("Jarvis talks back (⌃⌥. stops it)") : isWindows ? qsTr("Jarvis talks back (Win+Alt+. stops it)")
+                    : qsTr("Jarvis talks back (SUPER+. stops it)")
         value: !!page.s.voice
         onToggled: (checked) => kit.setSwitch("voice", checked)
     }
     SwitchRow {
-        visible: !isMac
+        visible: !isMac && !isWindows
         title: qsTr("Wake word")
         description: isMac ? qsTr("Listen for “Hey Jarvis” on the mic (experimental on a Mac)") : qsTr("Listen for “Hey Jarvis” on the mic")
         value: !!page.s.wake
         onToggled: (checked) => kit.setSwitch("wake", checked)
     }
     SwitchRow {
-        visible: !isMac
+        visible: !isMac && !isWindows
         title: qsTr("Hand gestures")
         description: page.s.saverHolding ? qsTr("Paused by battery saver until you plug in")
                    : isMac ? qsTr("The camera watches for swipes, palm and thumbs (experimental on a Mac)")
@@ -40,7 +41,7 @@ KitPage {
         onToggled: (checked) => kit.setSwitch("gestures", checked)
     }
     SwitchRow {
-        visible: !isMac
+        visible: !isMac && !isWindows
         title: qsTr("Battery saver")
         description: page.s.onBattery ? qsTr("Pause gestures while unplugged (on battery now)")
                                       : qsTr("Pause gestures while unplugged")
@@ -49,9 +50,9 @@ KitPage {
     }
 
     // On a Mac the same switch is the Jarvis menu's "Rings Behind the Windows"; off is the island only.
-    SectionTitle { visible: !isMac; text: isMac ? qsTr("Island and rings") : qsTr("HUD") }
+    SectionTitle { visible: !isMac && !isWindows; text: isMac ? qsTr("Island and rings") : qsTr("HUD") }
     SwitchRow {
-        visible: !isMac
+        visible: !isMac && !isWindows
         title: isMac ? qsTr("Rings behind the windows") : qsTr("Theme mode")
         description: isMac ? qsTr("The Jarvis rings on the desktop, behind your windows. Off: only the island at the top of the screen")
                            : qsTr("Jarvis behind see-through windows")
@@ -59,7 +60,7 @@ KitPage {
         onToggled: (checked) => kit.setSwitch("theme", checked)
     }
     RowLayout {
-        visible: !isMac
+        visible: !isMac && !isWindows
         Layout.fillWidth: true
         spacing: 12
         ColumnLayout {
@@ -91,9 +92,9 @@ KitPage {
         }
     }
 
-    SectionTitle { visible: !isMac; text: qsTr("Work") }
+    SectionTitle { visible: !isMac && !isWindows; text: qsTr("Work") }
     SwitchRow {
-        visible: !isMac
+        visible: !isMac && !isWindows
         title: qsTr("Task nudges")
         description: qsTr("Reminders when you drift onto other windows")
         value: !!page.s.nudges

@@ -710,7 +710,9 @@ apps)
     elif [ "$ALL" = 0 ] && [ -f "$DEST/jarvis-chat.exe" ] && [ -n "$want" ] && [ "$want" = "$have" ]; then
       ok "Jarvis Chat is up to date"; exit 0
     fi
-    if tasklist.exe //FI "IMAGENAME eq jarvis-chat.exe" //NH 2>/dev/null | grep -qi 'jarvis-chat.exe'; then
+    # the copy this would replace is running: Windows won't let a running program be opened for writing (nothing is
+    # written here). Another copy elsewhere (a test's, a build folder's) doesn't count.
+    if [ -f "$DEST/jarvis-chat.exe" ] && ! { : >> "$DEST/jarvis-chat.exe"; } 2>/dev/null; then
       [ "$AUTO" = 1 ] && exit 0
       quit "Jarvis Chat is open: close it, then run jarvis-kit apps again (Windows can't replace a running program)"
     fi

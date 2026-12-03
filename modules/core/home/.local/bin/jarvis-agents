@@ -67,9 +67,20 @@ import sys
 # run from (a background job's own folder) or through PYTHONPATH can stand in for the standard library. Done here, not
 # in the first line, because the kit's Mac launcher (jrun-py) replaces "#!/usr/bin/env python3" and runs the script by
 # name. sys and posix are built into Python: no file can stand in for them.
+# Windows has no posix (nor a real execv), and -I would also drop the kit's own Windows stand-ins (fcntl,
+# sitecustomize) that the Windows jrun-py puts on PYTHONPATH. There the same paths are taken out in place: this
+# script's folder and PYTHONPATH, except the folder the kit's sitecustomize was loaded from (os is already loaded).
 if __name__ == "__main__" and not sys.flags.isolated and sys.executable:
-    import posix
-    posix.execv(sys.executable, [sys.executable, "-I"] + (["-B"] if sys.flags.dont_write_bytecode else []) + sys.argv)
+    if sys.platform == "win32":
+        import os
+        _kit = os.path.dirname(getattr(sys.modules.get("sitecustomize"), "__file__", None) or "")
+        _out = {os.path.normcase(os.path.abspath(p)) for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p}
+        _out.add(os.path.normcase(os.path.dirname(os.path.abspath(sys.argv[0]))))
+        _out.discard(os.path.normcase(os.path.abspath(_kit)) if _kit else "")
+        sys.path[:] = [p for p in sys.path if p and os.path.normcase(os.path.abspath(p)) not in _out]
+    else:
+        import posix
+        posix.execv(sys.executable, [sys.executable, "-I"] + (["-B"] if sys.flags.dont_write_bytecode else []) + sys.argv)
 import datetime as dt
 import difflib
 import fcntl
@@ -244,7 +255,7 @@ def kit_env():
         m = re.match(r"""^\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)=["']?([^"'\n]*)["']?\s*$""", line)
         if m:
             v = m.group(2).replace("${HOME}", str(HOME)).replace("$HOME", str(HOME))
-            out[m.group(1)] = re.sub(r"^~(?=/|$)", str(HOME), v)
+            out[m.group(1)] = re.sub(r"^~(?=/|$)", lambda _: str(HOME), v)   # a function: a Windows home has backslashes
     return out
 
 
@@ -254,7 +265,8 @@ BRIEFS = Path(ENV.get("JARVIS_BRIEFS_DIR") or HOME / "Work/briefs")
 
 
 def is_mac():
-    return (os.environ.get("JARVIS_OS_OVERRIDE") or os.uname().sysname) == "Darwin" or ENV.get("JARVIS_OS") == "mac"
+    sysname = os.uname().sysname if hasattr(os, "uname") else ""   # Windows has no uname: not a Mac
+    return (os.environ.get("JARVIS_OS_OVERRIDE") or sysname) == "Darwin" or ENV.get("JARVIS_OS") == "mac"
 
 
 def run(argv, timeout=10, lenient=False):
@@ -528,7 +540,7 @@ def written_schedule(timer_file, dropins=None):
 def path_schedule(path_file):
     """A watch-folder unit's trigger, as "when ~/Inbox changes"."""
     P = parse_unit(path_file).get("Path", {})
-    paths = [p.replace("%h", str(HOME)) for k in ("PathChanged", "PathModified", "PathExists", "DirectoryNotEmpty")
+    paths = [p.replace("%h", HOME.as_posix()) for k in ("PathChanged", "PathModified", "PathExists", "DirectoryNotEmpty")
              for p in P.get(k, [])]
     short = [re.sub("^" + re.escape(str(HOME)) + r"(?=/|$)", "~", p) for p in paths]
     return f"when {', '.join(short)} change{'s' if len(short) == 1 else ''}" if short else "when a folder changes"
@@ -602,7 +614,8 @@ def pid_alive(pid):
 
 def claude_project_folder(projects, cwd):
     """Claude Code keeps a folder's sessions in ~/.claude/projects/<the path with / and . as ->."""
-    return Path(projects) / re.sub(r"[/.]", "-", str(cwd))
+    # Claude Code's folder name for a project: on Windows its ":" and "\" become "-" too (C:\Users\x -> C--Users-x).
+    return Path(projects) / re.sub(r"[^A-Za-z0-9]" if os.name == "nt" else r"[/.]", "-", str(cwd))
 
 
 def job_key(src):
@@ -730,7 +743,7 @@ def find_brief(aid, script):
         for m in re.findall(r"""[~$A-Za-z0-9_{}./-]*(?:BRIEF|SKILL|brief)\.md""", text):
             p = m.replace("${HOME}", str(HOME)).replace("$HOME", str(HOME)).replace("${JARVIS_BRIEFS_DIR}", str(BRIEFS))
             p = p.replace("$JARVIS_BRIEFS_DIR", str(BRIEFS)).replace("$BRIEFS", str(BRIEFS))
-            p = re.sub(r"^~(?=/)", str(HOME), p)
+            p = re.sub(r"^~(?=/)", lambda _: str(HOME), p)
             if p.startswith("/") and os.path.isfile(p):
                 return p
     return ""
@@ -901,7 +914,7 @@ def collect():
         if not s.get("Description") or s.get("Description") in (svc, base):
             s["Description"] = (unitfile.get("Unit", {}).get("Description") or [""])[-1]
         command = exec_command(s.get("ExecStart", "")) or (unitfile.get("Service", {}).get("ExecStart") or [""])[-1].lstrip("-@+!")
-        command = command.replace("%h", str(HOME))
+        command = command.replace("%h", HOME.as_posix())   # C:/Users/x on Windows: shlex.split would eat backslashes
         ts = tshow.get(t["timer"], {})
         tfile = ts.get("FragmentPath") or str(UNITS / t["timer"])
         if t.get("path"):
@@ -1359,7 +1372,7 @@ def detach(*args, keep_fd=None):
     """Runs jarvis-agents again in the background, so the work finishes even if whoever asked goes away."""
     me = os.path.abspath(sys.argv[0])
     env, fds = None, ()
-    if keep_fd is not None:   # the review's lock goes along, so there is no moment when nobody holds it
+    if keep_fd is not None and os.name != "nt":   # the review's lock goes along, so there is no moment when nobody holds it
         env, fds = dict(os.environ, JARVIS_AGENTS_REVIEW_FD=str(keep_fd)), (keep_fd,)
     try:
         subprocess.Popen([me, *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -1711,7 +1724,7 @@ def terminal(title, cwd, claude_args, wclass):
     trust = BIN / "jarvis-trust"
     if os.access(trust, os.X_OK):
         run([str(trust), "-q", cwd], timeout=10)   # no "Do you trust this folder?" question
-    if is_mac():
+    if is_mac() or os.name == "nt":   # jarvis-term: the Mac's (Ghostty, iTerm, Terminal) or Windows' (Windows Terminal)
         term = BIN / "jarvis-term"
         if not os.access(term, os.X_OK):
             return "jarvis-term isn't installed, so there's no terminal to open."
@@ -1787,10 +1800,10 @@ def cmd_open(argv):
         return say_err(f"{agent['name']} has no report to open yet.")
     real = os.path.realpath(path)
     roots = [str(JOBS)] + [os.path.dirname(g) for g in report_globs().values()]
-    if not any(real.startswith(os.path.realpath(r) + "/") for r in roots):
+    if not any(real.startswith(os.path.join(os.path.realpath(r), "")) for r in roots):   # + "/" (or "\\" on Windows)
         return say_err("That report isn't in a folder agents write to, so it won't be opened.")
     mdview = BIN / "mdview"
-    if os.access(mdview, os.X_OK) and (is_mac() or shutil.which("cmark-gfm")):
+    if os.access(mdview, os.X_OK) and (is_mac() or os.name == "nt" or shutil.which("cmark-gfm")):   # Windows: a browser page
         cmd = [str(mdview), real] + ([f'{agent["name"]}: last report'] if is_mac() else [])
     elif shutil.which("xdg-open"):
         cmd = ["xdg-open", real]
@@ -1903,7 +1916,8 @@ def cmd_review(argv):
             lock = None
     if lock is None:
         lock = open(DATA / "review.lock", "a+")
-        if not try_lock(lock):
+        # Windows can't hand a lock to a child: the one started by a review waits for its parent to let go
+        if not try_lock(lock, tries=50 if wait and os.name == "nt" else 6):
             print("A review of your agents is running already.")
             return 0
     if not wait:

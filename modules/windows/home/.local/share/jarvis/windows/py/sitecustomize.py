@@ -6,7 +6,11 @@ kit's scripts were written to rely on, made true on Windows without changing the
    Here signal 0 is a real check (OpenProcess + GetExitCodeProcess). signal.SIGHUP (missing on Windows) is SIGTERM.
 2. subprocess starting a kit command by path or by name (jarvis-agent, notify-send ...): those are bash or Python
    scripts without a .exe, which Windows can't start by itself. A file that starts with "#!" is run with what its first
-   line names (Git Bash's bash, or this Python), the way a POSIX kernel would."""
+   line names (Git Bash's bash, or this Python), the way a POSIX kernel would. pass_fds (POSIX only: Windows Python
+   stops on an assert) is dropped; start_new_session is ignored by Windows Python already.
+3. os.killpg (stop a process and what it started): the process tree, through taskkill /T /F.
+4. strftime's "%-d" (no leading zero, glibc's) is Windows' "%#d"; without this, time.strftime and datetime's strftime
+   raise "Invalid format string"."""
 import os
 import sys
 
@@ -38,6 +42,26 @@ if os.name == "nt":
         return _os_kill(pid, sig)
 
     os.kill = _kill
+
+    def _killpg(pgid, sig):
+        r = subprocess.run(["taskkill", "/T", "/F", "/PID", str(int(pgid))], capture_output=True)
+        if r.returncode == 128:   # no such process
+            raise ProcessLookupError(3, "No such process")
+        if r.returncode != 0:
+            raise PermissionError(1, "taskkill failed")
+
+    if not hasattr(os, "killpg"):
+        os.killpg = _killpg
+
+    import time as _time
+    _strftime = _time.strftime
+
+    def _wstrftime(fmt, *a):
+        if isinstance(fmt, str) and "%-" in fmt:
+            fmt = "%".join(part.replace("-", "#", 1) if part.startswith("-") else part for part in fmt.split("%"))
+        return _strftime(fmt, *a)
+
+    _time.strftime = _wstrftime   # datetime's strftime calls time.strftime too
     for _n in ("SIGHUP", "SIGQUIT", "SIGUSR1", "SIGUSR2", "SIGKILL"):
         if not hasattr(signal, _n):
             setattr(signal, _n, signal.SIGTERM)
@@ -88,6 +112,7 @@ if os.name == "nt":
         def __init__(self, args, *a, **kw):
             if not kw.get("shell"):
                 args = _rewrite(args)
+            kw.pop("pass_fds", None)
             super().__init__(args, *a, **kw)
 
     subprocess.Popen = _Popen
