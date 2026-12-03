@@ -110,6 +110,10 @@ header h1{font-weight:600;font-size:13px;line-height:18px;margin:0;flex:none}
 #wrap.cut .item.peek .age{transform:translateX(calc(-1 * var(--peek,0px)))}
 #wrap.cut .item.peek .title{-webkit-mask-image:linear-gradient(to left,transparent var(--peek,0px),#000 calc(var(--peek,0px) + 20px));
   mask-image:linear-gradient(to left,transparent var(--peek,0px),#000 calc(var(--peek,0px) + 20px))}
+/* where the list ends inside a row (a short screen), the lines of its summary, draft or command level with the chip
+   fade out the same way, those lines alone (--lo to --hi from the top of the box) */
+#wrap.cut .item .notch{--band:linear-gradient(to left,transparent var(--cut,0px),#000 calc(var(--cut,0px) + 20px)) 0 var(--lo,0px)/100% calc(var(--hi,0px) - var(--lo,0px)) no-repeat,
+  linear-gradient(#000 var(--lo,0px),transparent var(--lo,0px),transparent var(--hi,0px),#000 var(--hi,0px));-webkit-mask:var(--band);mask:var(--band)}
 .empty{display:flex;flex-direction:column;align-items:center;text-align:center;padding:36px 24px 44px}
 .empty .ei{color:var(--text-3);margin-bottom:12px}
 .empty .ei svg{width:32px;height:32px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round;display:block}
@@ -243,9 +247,10 @@ function act(row, it, a, b){
 // lies over that row alone (its title peeks through) and never over the buttons of the last whole row.
 const FADE = 36;
 let tall = false, calm = 0;   // tall: even the lowest end leaves a row taller than the space above the fade (settle())
+let deep = false;             // the list ends inside a row, not 36 pt into one (a short screen: see below)
 function fit(){
   const list = document.getElementById("list"), keep = list.scrollTop;
-  list.style.maxHeight = ""; tall = false;   // back to the room this screen has (--list)
+  list.style.maxHeight = ""; tall = false; deep = false;   // back to the room this screen has (--list)
   const room = parseFloat(getComputedStyle(list).maxHeight) || 640;
   if (list.scrollHeight <= room + 1){ overflow(); return; }
   const top0 = list.getBoundingClientRect().top - list.scrollTop, kids = Array.from(list.children);
@@ -266,11 +271,32 @@ function fit(){
     const acts = Array.from(list.querySelectorAll(".item .actions")).map(box), first = box(items[0]).b;
     const heads = kids.map((e, k) => e.classList.contains("sh") && kids[k + 1] ? [box(e).t, box(kids[k + 1]).t] : null).filter(Boolean);
     const clean = s => first <= s + 0.5 && acts.every(a => a.b <= s + 1 || a.t >= s + FADE - 0.5) && heads.every(([h, next]) => h >= s || next < s - 1);
+    // Such an end can cut a row anywhere, so of the clean ends take the first where "N more" (8 to 28 px above the
+    // list's bottom, at the right) sits best: beside a row's first title line or beside nothing (0); not on a row's
+    // summary, draft or command (+2), and not where a title would fade out at its end for a chip lines away (+1).
+    // (Below the tallest row, on a screen too small for it, the highest clean end as before: the fewest rows to settle.)
+    const chip = document.getElementById("morechip"), was = [chip.hidden, chip.textContent];
+    chip.hidden = false; chip.textContent = items.length + " more";
+    const cx = chip.getBoundingClientRect().left; chip.hidden = was[0]; chip.textContent = was[1];
+    const lines = e => { const rg = document.createRange(); rg.selectNodeContents(e); const b = box(e), x = e.getBoundingClientRect().right;
+      return Array.from(rg.getClientRects()).filter(q => q.top - top0 < b.b - 1).map(q => ({ t: q.top - top0, b: q.bottom - top0, r: Math.min(q.right, x) })); };
+    const marks = items.map(e => {
+      const title = lines(e.querySelector(".title")), t0 = Math.min(...title.map(q => q.t)), say = [];
+      e.querySelectorAll(".meta, .detail").forEach(d => d.classList.contains("cmd") ? say.push(Object.assign(box(d), { r: d.getBoundingClientRect().right })) : say.push(...lines(d)));
+      return { row: box(e), top: box(e.querySelector(".top")), title, t0, say };
+    });
+    const level = (q, s) => q.t < s + 28 - 0.5 && q.b > s + 8 + 0.5, on = (q, s) => level(q, s) && q.r > cx + 0.5;
+    const grade = s => {
+      const seen = marks.filter(m => m.row.t < s + FADE);
+      return (seen.some(m => m.say.some(q => on(q, s))) ? 2 : 0) + (seen.every(m => m.title.every(q => !level(q, s) || q.t < m.t0 + 1)
+        && (m.title.some(q => level(q, s)) || m.top.t >= s + 28 + 12 || m.top.b <= s + 8 - 12)) ? 0 : 1);
+    };
+    const pick = (a, b, d) => { let best = null, g = 4; for (let s = a; d > 0 ? s <= b : s > b; s += d) if (clean(s)){ const k = d > 0 ? grade(s) : 0; if (k < g){ best = s; g = k; if (!k) break; } } return best; };
     const most = Math.floor(room - FADE), from = Math.min(Math.ceil(tallest), most);
-    let s = from;
-    while (s <= most && !clean(s)) s++;
-    if (s > most) for (s = from - 1; s > above && !clean(s); s--);
-    if (s > above){ list.style.maxHeight = s + FADE + "px"; end = 0; }
+    let s = pick(from, most, 1);
+    if (s === null) s = pick(from - 1, above, -1);
+    if (s === null) s = above;
+    if (s > above){ list.style.maxHeight = s + FADE + "px"; end = 0; deep = true; }
     tall = Math.max(s, above) < tallest - 0.5;
   }
   if (end > 0) list.style.maxHeight = end + "px";
@@ -323,6 +349,29 @@ function overflow(){
     const full = Math.max(0, Math.ceil(t.right - c.left + 8));
     r.style.setProperty("--peek", Math.round(full * (1 - gap / LEAD) * strength * 10) / 10 + "px");
   });
+  // Where the list ends inside a row (fit()), the chip can come level with a row's other lines too: its summary, a
+  // draft, a command. Those lines (only those that run on to the chip) fade out before it the same way, the room
+  // opening as they come within LEAD px of it, so no text ever runs into the chip
+  all.forEach(r => r.querySelectorAll(".meta, .detail").forEach(e => {
+    let lo = Infinity, hi = -Infinity, k = 0;
+    const b = c && deep ? e.getBoundingClientRect() : null;   // a list that ends 36 pt into a row never needs this
+    if (b && b.top < bottom && b.bottom > c.top - LEAD){
+      const rg = document.createRange(); rg.selectNodeContents(e);
+      const qs = Array.from(rg.getClientRects()).filter(q => q.top < b.bottom - 1);   // not the lines the line clamp cuts off
+      for (const q of qs){
+        const gap = Math.max(c.top - q.bottom, q.top - c.bottom, 0);
+        if (q.right < c.left - 8 || gap >= LEAD) continue;   // a line that ends before the chip keeps its end
+        lo = Math.min(lo, q.top - b.top); hi = Math.max(hi, q.bottom - b.top); k = Math.max(k, 1 - gap / LEAD);
+      }
+      // the first or last line takes the box's edge with it (a command's box fades out whole at its corner)
+      if (k && lo <= Math.min(...qs.map(q => q.top)) - b.top + 0.5) lo = 0;
+      if (k && hi >= Math.max(...qs.map(q => q.bottom)) - b.top - 0.5) hi = b.height;
+    }
+    if (!k){ if (e.classList.contains("notch")){ e.classList.remove("notch"); ["--cut", "--lo", "--hi"].forEach(v => e.style.removeProperty(v)); } return; }
+    e.classList.add("notch");
+    e.style.setProperty("--cut", Math.round(Math.max(0, b.right - c.left + 8) * k * strength * 10) / 10 + "px");
+    e.style.setProperty("--lo", Math.floor(lo) + "px"); e.style.setProperty("--hi", Math.ceil(hi) + "px");
+  }));
 }
 let sentHeight = 0;
 function tell(){   // how tall the panel is, so tray.lua sizes the window to it

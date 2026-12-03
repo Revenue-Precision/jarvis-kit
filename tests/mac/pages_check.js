@@ -204,12 +204,13 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
       }
     };
     const end = list.scrollHeight - list.clientHeight;
-    let worst = 0, where = 0, peeked = 0, chipGone = false, prev = at(0), chipWas = !chip.hidden;
+    let worst = 0, where = 0, peeked = 0, notched = 0, chipGone = false, prev = at(0), chipWas = !chip.hidden;
     look(0);
     for (const [from, to, step] of [[1, end, 1], [end - 1, 0, -1]]) for (let y = from; step > 0 ? y <= to : y >= to; y += step){
       const now = at(y);
       now.forEach((x, k) => { const d = Math.abs(x - prev[k]); if (d > worst){ worst = d; where = y; } });
       peeked = Math.max(peeked, document.querySelectorAll('.item.peek').length);
+      notched = Math.max(notched, document.querySelectorAll('.notch').length);
       if (chipWas && chip.hidden && list.scrollHeight - list.scrollTop - list.clientHeight > 2) chipGone = true;
       chipWas = !chip.hidden; prev = now;
       look(y);
@@ -217,13 +218,14 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
     // and one jump straight into the fading chip, from the end and from the top (a flick moves more than a row a frame)
     for (const y of fading){ at(end); at(y); look(y); at(0); at(y); look(y); }
     at(keep); list.style.scrollSnapType = '';
-    return { worst: Math.round(worst * 10) / 10, where, end, peeked, chipGone, under: under.length, firstUnder: under.slice(0, 2), words: words.length, firstWords: words.slice(0, 3), fading: fading.size };
+    return { worst: Math.round(worst * 10) / 10, where, end, peeked, notched, chipGone, under: under.length, firstUnder: under.slice(0, 2), words: words.length, firstWords: words.slice(0, 3), fading: fading.size };
   };
   const sweep = await page.evaluate(SWEEP);
   check('...the whole list through, the chip going away included, no age ever jumps aside',
     sweep.end > 100 && sweep.peeked >= 1 && sweep.chipGone && sweep.worst > 0 && sweep.worst <= 8, JSON.stringify(sweep));
   check('...and while the chip shows at all, down and back up, no age and no title is ever under it', sweep.under === 0, JSON.stringify(sweep));
   check('...and it says a true count, two or more, as it fades too and after a jump', sweep.words === 0 && sweep.fading > 0, JSON.stringify(sweep));
+  check('...and on a screen this size only a title ever fades out for the chip, never a summary, draft or command', sweep.notched === 0, JSON.stringify(sweep));
   pk = await peekAt();
   check('...and back at rest the room is whole again', clear(pk) && pk.peek[0].title === LONG, JSON.stringify(pk));
   await page.mouse.move(226, 200); await page.mouse.wheel(0, 170); await page.waitForTimeout(700);
@@ -240,6 +242,8 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
   // a short screen (a 13-inch Mac with Larger Text) and rows taller than the space above the fade (long questions, a
   // draft): wherever the list can come to rest, by scroll snap, the wheel or the arrow keys, no row's buttons lie in the
   // fade; they are clear of it, or the row is cut off above them
+  const PERMLONG = cmd => ({ id: 'permission:9-1', kind: 'permission', title: 'Release agent wants to use Bash', detail: cmd, source: 'acme-site', age: 'now',
+    actions: [{ key: 'allow', label: 'Allow Once', primary: true }, { key: 'deny', label: 'Deny', danger: true }, { key: 'open', label: 'Open Session', hide: true }] });
   const ASK = 'Which plan should the new pricing page lead with for the spring launch next month, Team or Pro, and should the yearly price show first?';
   const TALL = Array.from({ length: 12 }, (_, k) => Object.assign({}, ITEMS[[1, 0, 2, 3][k % 4]], { id: ITEMS[[1, 0, 2, 3][k % 4]].id + '#' + k }, k % 4 === 1
     ? { title: 'Send the renewal quote to Acme for the spring launch, the November invoices and the two new seats on the Team plan (3 seats, 1,200 a year)?',
@@ -269,12 +273,20 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
   for (const maxh of [360, 400, 450, 520]) shorts.push(await restsOf(maxh));
   check('a short screen with rows taller than the room above the fade: no rest (scroll snap, arrow keys) leaves a row\'s buttons in the fade',
     shorts.every(r => r.bad.length === 0 && r.rests > 4), JSON.stringify(shorts));
+  // until the list has not moved for 300 ms (no snap or settle still gliding), at most 3 s
+  const still = () => page.evaluate(() => new Promise(done => {
+    const list = document.getElementById('list'), t0 = performance.now(); let y = list.scrollTop, since = t0;
+    const tick = () => { const now = performance.now();
+      if (list.scrollTop !== y){ y = list.scrollTop; since = now; }
+      if (now - since >= 300 || now - t0 > 3000) done(); else requestAnimationFrame(tick); };
+    requestAnimationFrame(tick); }));
   const wheelRests = async (maxh, steps, delta, settle) => {
     await page.evaluate(d => update(d), { count: 12, items: TALL, dark: false, maxh });
     await page.evaluate(() => { document.getElementById('list').scrollTop = 0; });
     await page.waitForTimeout(100); await page.mouse.move(226, 150);
     const bad = [];
     for (let i = 0; i < steps; i++){ await page.mouse.wheel(0, delta); await page.waitForTimeout(settle); bad.push(...await inFade()); }
+    await still();
     return { maxh, bad, y: await page.evaluate(() => document.getElementById('list').scrollTop) };
   };
   const wheeled = [await wheelRests(450, 8, 100, 500), await wheelRests(400, 6, 150, 500)];
@@ -285,8 +297,56 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
   check('...and on a screen too small for the tallest row, the list settles where no buttons are in the fade', tiny.bad.length === 0 && tiny.y > 300, JSON.stringify(tiny));
   // at a normal height none of this changes anything: the list still ends 36 pt into the first row that doesn't fit
   await page.evaluate(d => update(d), { count: 12, items: TALL, dark: false, maxh: 760 });
+  await page.evaluate(() => { const l = document.getElementById('list'); l.scrollTo({ top: 0, behavior: 'instant' }); l.dispatchEvent(new Event('scroll')); });
+  await still();
   cut = await cutAt();
   check('...while on a normal screen the list still ends 36 pt into the next row', cut.whole >= 1 && cut.overlap <= 1 && cut.next !== null && Math.abs(cut.next) <= 1, JSON.stringify(cut));
+  // where such a list ends inside a tall row (a long command, a long question), "N more" sits on no text of that row:
+  // in the first view and at every rest, no title ink past its fade, no age, no summary, draft or command line past
+  // its own fade (a line level with the chip fades out before it), no button; and no title fades for a chip lines away
+  const CMD = 'git fetch origin && git rebase origin/main && npm ci && npm run build -- --mode production && npm run test -- --coverage && ./scripts/deploy.sh --env staging --confirm';
+  const RSYNC = 'rsync -av --delete --exclude node_modules --exclude .git ./build/ deploy@example.com:/srv/acme-site/releases/2026-12-02/ && ssh deploy@example.com "cd /srv/acme-site && ./bin/switch-release 2026-12-02 && ./bin/smoke-test --all --verbose"';
+  const QUESTION = { id: 'decision:7', kind: 'decision', title: 'Which plan should the new pricing page lead with? Team or Pro, for the spring launch next month and after?',
+    detail: 'Team converts better in the last 30 days, but Pro brings in more per customer.', source: 'Growth agent', age: '9m',
+    actions: [{ key: 'team', label: 'Team', primary: true }, { key: 'pro', label: 'Pro' }, { key: 'session', label: 'Open Session', hide: true }, { key: 'dismiss', label: 'Dismiss' }] };
+  const DEEP = { zig: Array.from({ length: 8 }, (_, k) => Object.assign({}, [ITEMS[1], PERMLONG(CMD), QUESTION, ITEMS[0]][k % 4], { id: 'z' + k })),
+    ask: Array.from({ length: 4 }, (_, k) => Object.assign({}, [ITEMS[1], QUESTION, PERMLONG(RSYNC), QUESTION][k], { id: 'q' + k })) };
+  const onText = maxh => page.evaluate(async maxh => {
+    update(Object.assign({}, DATA, { maxh, dark: false })); await new Promise(r => requestAnimationFrame(r)); await new Promise(r => requestAnimationFrame(r));
+    const list = document.getElementById('list'), chip = document.getElementById('morechip'), hits = [];
+    const meets = (a, c) => a.right > c.left + .5 && a.left < c.right - .5 && a.bottom > c.top + .5 && a.top < c.bottom - .5;
+    const ink = (e, clip) => { const b = e.getBoundingClientRect(), rg = document.createRange(); rg.selectNodeContents(e);
+      return Array.from(rg.getClientRects()).filter(x => x.top < b.bottom - 1).map(x => ({ left: x.left, right: Math.min(x.right, clip(x)), top: x.top, bottom: x.bottom })).filter(x => x.right > x.left); };
+    const look = how => {
+      const op = chip.hidden ? 0 : parseFloat(getComputedStyle(chip).opacity); if (op < .05) return;
+      const c = chip.getBoundingClientRect(), bottom = list.getBoundingClientRect().bottom;
+      for (const r of document.querySelectorAll('.item')){
+        const title = r.querySelector('.title'), top = r.querySelector('.top').getBoundingClientRect(), age = r.querySelector('.age');
+        const peek = r.classList.contains('peek') ? parseFloat(getComputedStyle(r).getPropertyValue('--peek')) || 0 : 0, tr = title.getBoundingClientRect();
+        if (ink(title, () => tr.right - peek).some(x => x.top < bottom && meets(x, c))) hits.push(how + ' title ' + r.dataset.id);
+        if (age && meets(age.getBoundingClientRect(), c)) hits.push(how + ' age ' + r.dataset.id);
+        if (r.classList.contains('peek') && !(top.top < c.bottom && top.bottom > c.top) && !ink(title, () => 1e9).some(x => x.top < c.bottom + 12 && x.bottom > c.top - 12 && x.top < Math.min(...ink(title, () => 1e9).map(q => q.top)) + 1))
+          hits.push(how + ' title fades for a chip lines away ' + r.dataset.id);
+        for (const e of r.querySelectorAll('.meta, .detail')){
+          const b = e.getBoundingClientRect(), cs = getComputedStyle(e), notch = e.classList.contains('notch');
+          const cut = notch ? parseFloat(cs.getPropertyValue('--cut')) || 0 : 0, lo = b.top + (parseFloat(cs.getPropertyValue('--lo')) || 0), hi = b.top + (parseFloat(cs.getPropertyValue('--hi')) || 0);
+          if (ink(e, x => notch && x.top >= lo - .5 && x.bottom <= hi + .5 ? b.right - cut : 1e9).some(x => x.top < bottom && meets(x, c))) hits.push(how + ' ' + e.className + ' ' + r.dataset.id);
+        }
+        if (Array.from(r.querySelectorAll('.actions button')).some(x => meets(x.getBoundingClientRect(), c))) hits.push(how + ' button ' + r.dataset.id);
+      }
+    };
+    list.scrollTop = 0; list.dispatchEvent(new Event('scroll')); look('first');
+    const seen = new Set(); for (let y = 0; y <= list.scrollHeight; y++){ list.scrollTop = y; seen.add(list.scrollTop); }
+    for (const y of seen){ list.scrollTop = y; list.dispatchEvent(new Event('scroll')); look('rest@' + y); }
+    list.scrollTop = 0; list.dispatchEvent(new Event('scroll'));
+    return { maxh, rests: seen.size, deep: list.style.maxHeight, hits: hits.slice(0, 4), n: hits.length };
+  }, maxh);
+  const deep = [];
+  for (const [name, items] of Object.entries(DEEP)){
+    await page.evaluate(d => update(d), { count: items.length, items, dark: false, maxh: 400 });
+    for (const maxh of [360, 400, 450]) deep.push(Object.assign({ name }, await onText(maxh)));
+  }
+  check('...and where it ends inside a tall row, "N more" sits on none of that row\'s text, first view and every rest', deep.every(d => d.n === 0 && d.rests > 3), JSON.stringify(deep));
   // a failed job in one line: "Job failed · <reason>", no paragraph repeating it; its buttons stay
   const FAILED = [{ id: 'job:1131', kind: 'failed', title: 'Reconcile the November payouts', detail: 'That job hit a snag: the bank export was empty. The report has the details.',
     source: 'voice', age: '14m', actions: [{ key: 'read', label: 'Read Report', primary: true, hide: true }, { key: 'retry', label: 'Try Again' }, { key: 'dismiss', label: 'Dismiss' }] },
