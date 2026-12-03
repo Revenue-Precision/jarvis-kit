@@ -13,9 +13,30 @@
         [--engine E]                        keep the choice inside one family: claude, local, or another engine of
                                             yours (when none of it is on and answering: routed as usual)
         [--images N] [--resumes]            it has N attachments; it continues an earlier conversation
+        [--runs all]                        the caller can hand this call to any of your tools (it needs nothing
+                                            but an answer): then the answer may have "run": "direct"
+        [--without claude]                  leave that engine out (Claude is at its usage limit)
   jarvis-models set routing on|off|suggest
   jarvis-models set override on|off       on: also move calls whose script names a model and that no rule covers
   jarvis-models local on|off [--model M] [--url U] [--name N]    switch the model on this computer on or off
+  jarvis-models connect                   your other AI tools: which are on this computer, which are connected
+  jarvis-models connect <tool> [--model M] [--name N] [--url U] [--key-env VAR] [--rank N]
+                                          connect one: codex, gemini, agy (command-line tools you are signed in to),
+                                          ollama, lmstudio (a model on this computer), openai, google, mistral, groq,
+                                          deepseek, openrouter, xai, or api --url U (any server that speaks the OpenAI
+                                          chat API). --all: every tool found on this computer
+  jarvis-models disconnect <name>         take one out again
+  jarvis-models key <name> [--forget]     keep an API key for that model (read from stdin, never shown or printed)
+  jarvis-models give <name> <type...|anything|nothing> [--up-to simple|standard|complex]
+                                          what that model takes ahead of Claude
+  jarvis-models run <name> [--system-file F] [--timeout S] [--json]
+                                          hand the prompt on stdin (or --prompt-file) to that model, print its answer
+  jarvis-models ask [--model NAME] [--system TEXT] [--feature F] [--why] "<question>"
+                                          ask whichever of your models fits best, and print its answer. More text on
+                                          stdin goes after the question (git diff | jarvis-models ask "Review this").
+                                          It only asks: no tools, no files, nothing remembered. The router chooses
+                                          for this call whatever "routing" is set to. --why: only say which and why
+  jarvis-models savings [DAYS]            what went where: how much never touched Claude (default: 7 days)
   jarvis-models test [name]               does it answer? For a local model: what to do when it doesn't
   jarvis-models rule                      your rules, one per line
   jarvis-models rule <feature-glob> <model-name|auto|none>
@@ -32,8 +53,17 @@ Everything is in ~/.config/jarvis/models.json, which is yours: the kit writes it
   "models"    name -> {"engine", "model", "label", "rank", "enabled", ...}. engine "claude" is Claude Code as it is.
               engine "local" is Claude Code pointed at a server on this computer that speaks the Anthropic Messages
               API (Ollama 0.14 or newer, LM Studio 0.4.1 or newer): {"url", "token" (optional), "tools": false,
-              "images": false, "env": {...}}. rank says how strong a model is (higher is stronger). Any other engine
-              (say "agy") is listed and can be picked with route --engine, but Jarvis's own calls never go to it.
+              "images": false, "env": {...}}. rank says how strong a model is (higher is stronger).
+              Your other AI tools only read a prompt and answer (no tools of Jarvis's, no connectors, no earlier
+              conversation): engine "api" is a server that speaks the OpenAI chat-completions API ({"url", "key_env"};
+              one on this computer needs no key), "codex", "gemini" and "agy" are those command-line tools, "cli" is
+              any other ({"command": ["tool", "--model", "{model}"]}: the prompt goes in on stdin, or where
+              "{prompt}" is; the answer is what it prints, or the file "{out}"). They may have "takes": {"types",
+              "tiers"}: the tasks that model is given ahead of Claude; "cost": "free" (this computer), "plan" (a
+              subscription with its own allowance) or "metered" (paid per use), which orders them, cheapest first;
+              "max_chars": the longest prompt it gets.
+  "spill"     true (as shipped): while Claude is at its usage limit, a call that only needs an answer goes to
+              another of your models instead of waiting. false: it waits, as before.
   "table"     task type -> {"simple", "standard", "complex"} -> model name. "default" is the row for any other type.
   "local_rule" when a local model that is switched on and answering takes a task: {"tiers": ["simple"],
               "types": ["*"], "tools": "none"} ("none": only calls that use no tools; "any": calls with tools too,
@@ -50,6 +80,12 @@ English and Portuguese; whether it may use tools and act on its own (the permiss
 type (chat, summarise, write, code, research, ops) and a tier (simple, standard, complex); the table turns the two
 into a model. A local model is used only when it is switched on, answers on its port (checked at most once a
 minute) and the call needs nothing it can't do. When the first choice can't be used the next one is, and "why" says so.
+
+Your other tools (jarvis-models connect) take part in a call that needs nothing but an answer: no tools, nothing
+continued, no attachment (the caller says so with --runs all; jarvis-claude and `jarvis-models ask` do). Then the models whose
+"takes" names this kind of task come first, cheapest first (this computer, then a plan you already pay, then paid per
+use), and after them Claude's table as before. A tool that failed a call is left alone for a few minutes; one that
+said its own limit was reached, for an hour.
 
 route never fails its caller: whatever goes wrong, it answers with the model that was asked for and says why.
 """
@@ -75,7 +111,14 @@ BIN = HOME / ".local/bin"
 MODES = ("off", "suggest", "on")
 TIERS = ("simple", "standard", "complex")
 TYPES = ("chat", "summarise", "write", "code", "research", "ops")
-KIT_ENGINES = ("claude", "local")   # what jarvis-claude can run: Claude Code, as it is or pointed at a local server
+KIT_ENGINES = ("claude", "local")   # run by Claude Code: as it is, or pointed at a local server
+# Your other AI tools, run by `jarvis-models run`: they read a prompt and answer, nothing else.
+RUN_ENGINES = ("api", "codex", "gemini", "agy", "cli")
+COSTS = ("free", "plan", "metered")   # on this computer; a subscription with its own allowance; paid per use
+KEYS = HOME / ".config/jarvis/keys"   # one file per model that needs an API key, readable by you only
+REST_SECONDS = 3600                 # after a tool said its own limit was reached, leave it alone this long
+RUN_TIMEOUT = 300
+HERE = ("localhost", "127.0.0.1", "::1", "0.0.0.0")
 REACH_SECONDS = 60
 DOWN_SECONDS = 300                  # after a call to a local model failed, leave it alone this long
 CONNECT_TIMEOUT = 0.3
@@ -196,6 +239,7 @@ class Config:
         self.floor = {str(k): str(v) for k, v in floor.items() if isinstance(v, str) and v}
         pin = raw.get("pin") if isinstance(raw.get("pin"), list) else d["pin"]
         self.pin = [str(p) for p in pin if isinstance(p, str) and p]
+        self.spill = raw.get("spill") is not False
 
     # -- one model
     def engine(self, name):
@@ -215,7 +259,61 @@ class Config:
         """what: "tools" or "images". A local model can't unless told so; Claude (and any other engine) can unless
         told otherwise."""
         v = self.models[name].get(what)
+        if self.engine(name) in RUN_ENGINES:   # it reads a prompt and answers: no tools of Jarvis's, nothing attached
+            return False
         return v is True if self.engine(name) == "local" else v is not False
+
+    def here(self, name):
+        """It runs on this computer: nothing sent to it leaves."""
+        if self.engine(name) == "local":
+            return True
+        hp = host_port(self.url(name))
+        return self.engine(name) == "api" and bool(hp) and hp[0] in HERE
+
+    def cost(self, name):
+        c = self.models[name].get("cost")
+        if c in COSTS:
+            return c
+        if self.here(name):
+            return "free"
+        return "metered" if self.engine(name) == "api" else "plan"
+
+    def takes(self, name):
+        """(types, tiers): the tasks this model is given ahead of Claude, or None when it is given none."""
+        t = self.models[name].get("takes")
+        if not isinstance(t, dict):
+            return None
+        types, tiers = t.get("types", ["*"]), t.get("tiers", ["simple"])
+        types = [x for x in types if isinstance(x, str) and x] if isinstance(types, list) else []
+        tiers = [x for x in tiers if x in TIERS] if isinstance(tiers, list) else []
+        return (types, tiers) if types and tiers else None
+
+    def max_chars(self, name):
+        v = self.models[name].get("max_chars")
+        return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+
+    def command(self, name):
+        """The program a command-line tool is run with."""
+        c = self.models[name].get("command")
+        if isinstance(c, list) and c and isinstance(c[0], str) and c[0]:
+            return c[0]
+        return c if isinstance(c, str) and c else self.engine(name)
+
+    def key(self, name):
+        """(the API key for this model, why there is none). The file `jarvis-models key` wrote, else the variable
+        "key_env" names, in the environment or in kit.env."""
+        try:
+            k = (KEYS / name).read_text(encoding="utf-8").strip()
+            if k:
+                return k, ""
+        except OSError:
+            pass
+        var = str(self.models[name].get("key_env") or "").strip()
+        if var:
+            k = (os.environ.get(var) or kit_env().get(var) or "").strip()
+            if k:
+                return k, ""
+        return "", f"it has no API key yet (jarvis-models key {name})"
 
     def rank(self, name):
         m = self.models.get(name)
@@ -333,9 +431,35 @@ def available(cfg, name):
         return True, ""
     if eng == "local":
         return reachable(cfg.url(name))
+    if eng == "api":
+        if not host_port(cfg.url(name)):
+            return False, f"its address isn't a web address ({cfg.url(name) or 'none set'})"
+        if cfg.here(name):
+            return reachable(cfg.url(name))
+        if not cfg.key(name)[0]:
+            return False, cfg.key(name)[1]
+        return rested(cfg, name)
     import shutil
-    cmd = str(cfg.models[name].get("command") or eng)
-    return (True, "") if shutil.which(cmd) else (False, f"the {cmd} command isn't installed")
+    cmd = cfg.command(name)
+    if not shutil.which(cmd):
+        return False, f"the {cmd} command isn't installed"
+    return rested(cfg, name)
+
+
+def rest_key(cfg, name):
+    """What is left alone after a failed call: the server on this computer, the command-line tool (every model of
+    it: they share one sign-in and one allowance), or that one model of an API."""
+    if cfg.here(name):
+        return cfg.url(name)
+    return f"model:{name}" if cfg.engine(name) == "api" else f"tool:{cfg.command(name)}"
+
+
+def rested(cfg, name):
+    """(usable, why not): a tool that failed a call, or said its limit was reached, is left alone for a while."""
+    c = read_json(REACH, {}).get(rest_key(cfg, name))
+    if isinstance(c, dict) and c.get("until", 0) > time.time():
+        return False, str(c.get("why") or "its last call failed")
+    return True, ""
 
 
 # ---------------------------------------------------------------------------------------------- judging a task
@@ -493,8 +617,10 @@ def judge(text, tools="", permission_mode="", images=0):
 
 
 # ---------------------------------------------------------------------------------------------- choosing a model
-def decide(cfg, text, feature="", asked="", tools="", permission_mode="", engine="", images=0, resumes=False):
-    """The model for one call, as the dictionary `route --json` prints."""
+def decide(cfg, text, feature="", asked="", tools="", permission_mode="", engine="", images=0, resumes=False,
+           runs="", without=()):
+    """The model for one call, as the dictionary `route --json` prints. runs "all": the caller can hand this call to
+    any of your tools (it needs nothing but an answer). without: engines to leave out (Claude at its usage limit)."""
     j = judge(text, tools, permission_mode, images)
     tier, kind = j["tier"], j["type"]
     needs_tools = tools != "none" or j["acts"]
@@ -512,6 +638,8 @@ def decide(cfg, text, feature="", asked="", tools="", permission_mode="", engine
                    "env": cfg.env_for(name)}
             if cfg.url(name):
                 out["url"] = cfg.url(name)
+            if cfg.engine(name) in RUN_ENGINES and runs == "all":   # not Claude Code's to run: `jarvis-models run` does
+                out["run"] = "direct"
         # changed: the caller has to use another model than the one it named (also when it named one of your
         # names, like "fast", which Claude Code itself wouldn't know)
         if asked_name and out["name"] == asked_name:
@@ -528,15 +656,24 @@ def decide(cfg, text, feature="", asked="", tools="", permission_mode="", engine
         if name not in cfg.models:
             return f"there is no model called {name}"
         eng = cfg.engine(name)
+        if eng in without:
+            return "Claude is at its usage limit" if eng == "claude" else f"{eng} is left out of this call"
         if lock and eng != lock:
             return f"it isn't a {lock} model"
         if not lock and eng not in KIT_ENGINES:
-            return f"Jarvis's own calls can't run a {eng} model"
+            if eng not in RUN_ENGINES:
+                return f"Jarvis's own calls can't run a {eng} model"
+            if runs != "all":
+                return "it only answers a prompt, and this call needs more than that"
         if not (engine and lock == engine.strip()):
             if needs_tools and not cfg.can(name, "tools"):
-                return "this call uses tools and it isn't set up for them"
+                return ("this call uses tools and it only answers a prompt" if eng in RUN_ENGINES
+                        else "this call uses tools and it isn't set up for them")
             if needs_images and not cfg.can(name, "images"):
                 return "this call has something attached and it can't read attachments"
+            most = cfg.max_chars(name)
+            if most and len(text) > most:
+                return f"the prompt is too long for it ({len(text):,} characters; it takes {most:,})"
         ok, why = available(cfg, name)
         return "" if ok else why
 
@@ -569,9 +706,31 @@ def decide(cfg, text, feature="", asked="", tools="", permission_mode="", engine
                 at = round(ti * (len(pool) - 1) / 2)
                 out += sorted(pool, key=lambda n: (abs(pool.index(n) - at), pool.index(n) < at))
             return out
+        ahead = []
         if tier in cfg.local_tiers and any(fnmatch.fnmatchcase(kind, t) for t in cfg.local_types) \
                 and (cfg.local_tools == "any" or not needs_tools):
-            out += [n for n in cfg.models if cfg.engine(n) == "local" and cfg.enabled(n)]
+            ahead += [n for n in cfg.models if cfg.engine(n) == "local" and cfg.enabled(n)]
+        others = [n for n in cfg.models if cfg.engine(n) in RUN_ENGINES and cfg.enabled(n)] \
+            if runs == "all" and not needs_tools and not needs_images else []
+        named = {}   # your other tools that take this kind of task: does its "takes" name the type itself?
+        for n in others:
+            t = cfg.takes(n)
+            if t and tier in t[1] and any(fnmatch.fnmatchcase(kind, x) for x in t[0]):
+                named[n] = kind in t[0]
+        # cheapest first: this computer, then a plan you already pay, then paid per use; among equals, the one whose
+        # "takes" names this type, then the order in models.json
+        ahead = sorted(ahead + list(named), key=lambda n: (COSTS.index(cfg.cost(n)), not named.get(n, False)))
+        out += ahead
+        if "claude" in without:
+            # Claude can't take it now. Rather than wait: any other model of yours that can, the ones strong enough
+            # for this tier first, then the cheapest, then the one nearest to what the task needs. One that is paid
+            # per use only when you gave it work ("takes").
+            spare = [n for n in others if n not in named and (cfg.cost(n) != "metered" or cfg.takes(n))]
+            spare += [n for n in cfg.models if cfg.engine(n) == "local" and cfg.enabled(n) and n not in ahead]
+            need = ti + 1
+            out += sorted(spare, key=lambda n: ((cfg.rank(n) or 0) < need, COSTS.index(cfg.cost(n)), abs((cfg.rank(n) or 0) - need)))
+            notes.append("Claude is at its usage limit, so only your other models were considered")
+            return [n for n in out if n]
         out.append(row.get(tier))
         out.append(base.get(tier))
         for step in (1, 2, -1, -2):   # then the next stronger, then the next weaker
@@ -581,10 +740,15 @@ def decide(cfg, text, feature="", asked="", tools="", permission_mode="", engine
 
     # 0. a call that asks for a model on this computer gets it. Whoever names it (you, in Jarvis Chat's menu) chose that
     # the prompt stays here: no rule, table or override sends it anywhere else, and it isn't judged for tools either.
-    if asked_name and cfg.engine(asked_name) == "local" and not (engine or "").strip():
+    if asked_name and cfg.here(asked_name) and not (engine or "").strip():
         ok, no = available(cfg, asked_name)
         return result(asked_name, f"{judged}; it asks for {asked_name}, a model on this computer, and such a call is "
                                   "never sent anywhere else" + ("" if ok else f" (but {no})"))
+    # ...and so does a call that names another of your tools: Claude Code couldn't run that model anyway.
+    if asked_name and cfg.engine(asked_name) in RUN_ENGINES and not (engine or "").strip() and not resumes:
+        ok, no = available(cfg, asked_name)
+        return result(asked_name, f"{judged}; it asks for {asked_name} by name, so that is the one it gets"
+                                  + ("" if ok else f" (but {no})"))
 
     # 1. one engine only (a chat keeps its thread; a resumed conversation stays where it was)
     lock = (engine or "").strip()
@@ -611,7 +775,7 @@ def decide(cfg, text, feature="", asked="", tools="", permission_mode="", engine
         how = f"your rule \"{glob}\" says {rule}"
         if pick is None and asked and not lock:
             return result(asked_name, f"your rule \"{glob}\" says {rule}, but {notes[-1].split(': ', 1)[-1]}; the model its script asks for is used")
-    elif not (rule == "auto" or not asked or cfg.override or forced):
+    elif not (rule == "auto" or not asked or cfg.override or forced or "claude" in without):
         return result(asked_name, f"{judged}; no rule covers \"{feature or 'this call'}\", so it keeps the model its script asks for"
                       + (f" ({'; '.join(notes)})" if notes else ""))
     if pick is None and not text.strip():
@@ -661,7 +825,8 @@ def take(argv, *names, flags=()):
     return opts, rest
 
 
-ROUTE_OPTS = ("--feature", "--asked", "--tools", "--permission-mode", "--engine", "--images", "--prompt-file")
+ROUTE_OPTS = ("--feature", "--asked", "--tools", "--permission-mode", "--engine", "--images", "--prompt-file", "--runs",
+              "--without")
 
 
 def route_args(argv, default_tools=""):
@@ -671,7 +836,8 @@ def route_args(argv, default_tools=""):
     images = int(o["images"]) if str(o.get("images", "")).isdigit() else 0
     kw = {"feature": o.get("feature", ""), "asked": o.get("asked", ""), "tools": tools,
           "permission_mode": o.get("permission-mode", ""), "engine": o.get("engine", ""), "images": images,
-          "resumes": bool(o.get("resumes"))}
+          "resumes": bool(o.get("resumes")), "runs": "all" if o.get("runs") == "all" else "",
+          "without": tuple(e for e in str(o.get("without", "")).split(",") if e)}
     return o, rest, kw
 
 
@@ -693,8 +859,11 @@ def in_words(r, cfg):
         lines = [f"Model: {r['model'] or 'whatever Claude Code is set to'} (the model its script asks for)"]
     lines.append(f"Task:  {r['type']}, {r['tier']}")
     lines.append(f"Why:   {r['why']}")
-    if r["engine"] == "local":
+    if r["engine"] == "local" or (r["name"] in cfg.models and cfg.here(r["name"])):
         lines.append(f"       It runs on this computer ({r.get('url', '')}): the prompt and the answer stay here.")
+    elif r.get("run") == "direct":
+        lines.append("       It is one of your other tools: it gets the prompt and nothing else, and only when the call "
+                     "needs nothing but an answer.")
     if cfg.error:
         lines.append(f"Note:  {cfg.error}, so the kit's defaults are used and routing is off.")
     elif cfg.routing == "off":
@@ -708,6 +877,8 @@ def cmd_route(argv, explain=False):
     asked = ""
     try:
         o, rest, kw = route_args(argv, default_tools="none" if explain else "")
+        if explain and "runs" not in o:   # "which model would that get": among all of them, when it only needs an answer
+            kw["runs"] = "all"
         asked = kw["asked"]
         if explain and not rest and not o.get("prompt-file") and (sys.stdin is None or sys.stdin.isatty()):
             return say_err('usage: jarvis-models explain "<what you would ask>"', 2)
@@ -747,13 +918,16 @@ def listing(cfg):
         if cfg.url(n):
             m["url"] = cfg.url(n)
         m.update({"enabled": cfg.enabled(n), "available": ok, "tools": cfg.can(n, "tools"), "images": cfg.can(n, "images"),
-                  "rank": cfg.rank(n)})
+                  "rank": cfg.rank(n), "cost": cfg.cost(n), "here": cfg.here(n)})
+        t = cfg.takes(n)
+        if t and cfg.engine(n) in RUN_ENGINES:
+            m["takes"] = {"types": t[0], "tiers": t[1]}
         if not ok:
             m["why"] = why
         models.append(m)
     out = {"routing": cfg.routing, "override_callers": cfg.override, "models": models, "table": cfg.table,
            "local_rule": {"tiers": cfg.local_tiers, "types": cfg.local_types, "tools": cfg.local_tools},
-           "features": cfg.features, "floor": cfg.floor, "pin": cfg.pin, "file": str(cfg.path)}
+           "features": cfg.features, "floor": cfg.floor, "pin": cfg.pin, "spill": cfg.spill, "file": str(cfg.path)}
     if cfg.error:
         out["error"] = cfg.error
     return out
@@ -775,7 +949,7 @@ def cmd_list(argv):
     for m in data["models"]:
         state = "ready" if m["available"] else ("off" if not m["enabled"] else f"not answering: {m.get('why', '')}")
         where = f"  {m['url']}" if m.get("url") else ""
-        print(f"  {m['name']:<10} {m['engine']:<7} {m['model']:<22} {state}{where}")
+        print(f"  {m['name']:<13} {m['engine']:<7} {m['model']:<22} {state}{where}")
     print("Which model takes what (type: simple / standard / complex):")
     for t, row in data["table"].items():
         print(f"  {t:<10} {' / '.join(str(row.get(x, '-')) for x in TIERS)}")
@@ -783,6 +957,14 @@ def cmd_list(argv):
     if locals_on:
         print(f"  {', '.join(locals_on)} takes {' and '.join(cfg.local_tiers)} tasks"
               + (" that use no tools" if cfg.local_tools == "none" else "") + " while it answers.")
+    takers = [m for m in data["models"] if m.get("takes") and m["enabled"]]
+    if takers:
+        print("Ahead of Claude, when a call needs nothing but an answer (cheapest first; jarvis-models give):")
+        for m in sorted(takers, key=lambda m: COSTS.index(m["cost"])):
+            print(f"  {m['name']:<13} {takes_in_words(m['takes'])} ({cost_in_words(m)})")
+    if any(m["engine"] in RUN_ENGINES and m["enabled"] for m in data["models"]):
+        print("While Claude is at its usage limit, a call that only needs an answer "
+              + ("goes to one of the others instead of waiting." if cfg.spill else "waits (\"spill\": false)."))
     if cfg.features:
         print("Rules (jarvis-models rule):")
         for g, v in cfg.features.items():
@@ -793,6 +975,23 @@ def cmd_list(argv):
         print("Pinned (never less than their script asks for): " + ", ".join(cfg.pin))
     print(f"All of it is in {home_short(cfg.path)}.")
     return 0
+
+
+def and_list(words):
+    words = list(words)
+    return ", ".join(words[:-1]) + (" and " if len(words) > 1 else "") + words[-1] if words else ""
+
+
+def takes_in_words(t):
+    tiers = and_list(x for x in TIERS if x in t["tiers"])
+    kinds = "tasks of any kind" if "*" in t["types"] else and_list(t["types"]) + " tasks"
+    return f"{tiers} {kinds}"
+
+
+def cost_in_words(m):
+    if m.get("here"):
+        return "on this computer"
+    return {"free": "free", "plan": "a plan you already pay", "metered": "paid per use"}[m["cost"]]
 
 
 def edit(change):
@@ -977,6 +1176,19 @@ def cmd_test(argv):
                     ok, said = False, str(e)
                 print(f"{n}: {cfg.model_id(n)} " + (f"✓ answered: \"{said[:60]}\"" if ok else f"✗ didn't answer: {said}"))
                 bad += not ok
+        elif eng in RUN_ENGINES:
+            ok, why = available(cfg, n)
+            if not cfg.enabled(n) and not names:
+                print(f"{n}: {cfg.model_id(n)} ({eng}) is switched off")
+                continue
+            if ok and names:   # asked for by name: one small call
+                r = run_model(cfg, n, "Say ok.", timeout=120)
+                ok, why = r["ok"], r["error"] + (f". {r['hint']}" if r.get("hint") else "")
+                said = f"answered: \"{r['text'][:60]}\"" if ok else ""
+            else:
+                said = "ready" + ("" if names else f" (jarvis-models test {n} makes one small call)")
+            print(f"{n}: {cfg.model_id(n)} ({eng}) " + (f"✓ {said}" if ok else f"✗ {why}"))
+            bad += not ok
         else:
             ok, why = available(cfg, n)
             print(f"{n}: {cfg.model_id(n)} ({eng}) " + ("✓ its command is installed" if ok else f"✗ {why}"))
@@ -1019,16 +1231,22 @@ def cmd_rule(argv):
 def cmd_failed(argv):
     """A call to a local model failed (jarvis-claude tells us): leave that model alone for a few minutes."""
     cfg = Config()
-    if not argv or argv[0] not in cfg.models or cfg.engine(argv[0]) != "local":
+    if not argv or argv[0] not in cfg.models or cfg.engine(argv[0]) == "claude":
         return 0
+    rest(cfg, argv[0], limit="--limit" in argv)
+    return 0
+
+
+def rest(cfg, name, limit=False):
+    """Leave a model alone for a while: a few minutes after a failed call, an hour after it said its limit was reached."""
+    t = time.time()
     cache = read_json(REACH, {})
-    cache[cfg.url(argv[0])] = {"ok": False, "ts": time.time(), "until": time.time() + DOWN_SECONDS,
-                               "why": f"its last call failed (jarvis-models test {argv[0]})"}
+    cache[rest_key(cfg, name)] = {"ok": False, "ts": t, "until": t + (REST_SECONDS if limit else DOWN_SECONDS),
+                  "why": "it said its own limit was reached" if limit else f"its last call failed (jarvis-models test {name})"}
     try:
         write_atomically(REACH, json.dumps(cache))
     except OSError:
         pass
-    return 0
 
 
 def cmd_log(argv):
@@ -1078,20 +1296,631 @@ def cmd_doctor(argv):
     local = [n for n in cfg.models if cfg.engine(n) == "local" and cfg.enabled(n)]
     said = {"off": "routing off (every call uses the model its script asks for)", "suggest": "routing suggests only",
             "on": "routing on"}[cfg.routing]
-    if not local:
-        print(f"{said}; no local model switched on")
-        return 0
+    more = [n for n in cfg.models if cfg.engine(n) in RUN_ENGINES and cfg.enabled(n)]
     rc = 0
     for n in local:
         ok, why = reachable(cfg.url(n))
         said += f"; local model {cfg.model_id(n)} " + ("answers" if ok else f"isn't answering ({why}): jarvis-models test {n}")
         rc = rc or (0 if ok else 3)
+    if more:   # your other tools (jarvis-models connect)
+        down = [n for n in more if not available(cfg, n)[0]]
+        said += f"; {len(more)} other model{'s' if len(more) != 1 else ''} connected ({', '.join(more)})"
+        if down:
+            said += f", not ready: {', '.join(down)} (jarvis-models test)"
+            rc = rc or (3 if len(down) == len(more) else 0)
+    elif not local:
+        said += "; no local model switched on"
     print(said)
     return rc
 
 
+# ---------------------------------------------------------------------------------------------- your other AI tools
+# What `jarvis-models connect <tool>` writes. "takes" is a starting point, by what each is commonly used for: change it
+# with `jarvis-models give`. A model's id here is the tool's own name for it ("default": whatever the tool is set to).
+CLI_TOOLS = {
+    "codex": {"what": "ChatGPT, through the Codex command line (your ChatGPT plan)",
+              "signin": "run codex once in a terminal and sign in",
+              "models": {"codex": {"engine": "codex", "model": "default", "label": "ChatGPT (Codex)", "rank": 3,
+                                   "cost": "plan", "max_chars": 200000,
+                                   "takes": {"types": ["code"], "tiers": ["simple", "standard"]}}}},
+    "gemini": {"what": "Gemini, through the Gemini command line (your Google account or plan)",
+               "signin": "run gemini once in a terminal and sign in",
+               "models": {"gemini-flash": {"engine": "gemini", "model": "flash", "label": "Gemini Flash", "rank": 1,
+                                           "cost": "plan", "max_chars": 400000,
+                                           "takes": {"types": ["summarise", "research"], "tiers": ["simple", "standard"]}},
+                          "gemini-pro": {"engine": "gemini", "model": "pro", "label": "Gemini Pro", "rank": 3,
+                                         "cost": "plan", "max_chars": 400000}}},
+    "agy": {"what": "Gemini, through the Antigravity command line",
+            "signin": "run agy once in a terminal and sign in",
+            "models": {"agy": {"engine": "agy", "model": "gemini-4-neon-high", "label": "Gemini (Antigravity)", "rank": 2,
+                               "cost": "plan", "max_chars": 100000,
+                               "takes": {"types": ["summarise", "research"], "tiers": ["simple", "standard"]}}}},
+}
+# Servers that speak the OpenAI chat-completions API. On this computer: no key, free. Elsewhere: a key, paid per use,
+# and given nothing by itself (a rule, a name or `give` sends work there).
+API_TOOLS = {
+    "ollama": {"what": "a model on this computer, through Ollama", "url": "http://localhost:11434/v1"},
+    "lmstudio": {"what": "a model on this computer, through LM Studio", "url": "http://localhost:1234/v1"},
+    "openai": {"what": "OpenAI's API", "url": "https://api.openai.com/v1", "key_env": "OPENAI_API_KEY"},
+    "google": {"what": "Google's Gemini API", "url": "https://generativelanguage.googleapis.com/v1beta/openai",
+               "key_env": "GEMINI_API_KEY"},
+    "mistral": {"what": "Mistral's API", "url": "https://api.mistral.ai/v1", "key_env": "MISTRAL_API_KEY"},
+    "groq": {"what": "Groq's API", "url": "https://api.groq.com/openai/v1", "key_env": "GROQ_API_KEY"},
+    "deepseek": {"what": "DeepSeek's API", "url": "https://api.deepseek.com/v1", "key_env": "DEEPSEEK_API_KEY"},
+    "openrouter": {"what": "OpenRouter", "url": "https://openrouter.ai/api/v1", "key_env": "OPENROUTER_API_KEY"},
+    "xai": {"what": "xAI's API", "url": "https://api.x.ai/v1", "key_env": "XAI_API_KEY"},
+    "api": {"what": "any other server that speaks the OpenAI chat API (--url)", "url": ""},
+}
+LOCAL_MAX_CHARS = 12000   # a small model on a laptop reads a few pages; a longer prompt would be cut short unseen
+
+
+def is_here(url):
+    hp = host_port(url)
+    return bool(hp) and hp[0] in HERE
+
+
+def api_base(url):
+    """The address chat/completions hangs off: http://localhost:11434 means http://localhost:11434/v1."""
+    url = (url or "").rstrip("/")
+    return url + "/v1" if re.fullmatch(r"https?://[^/]+", url) else url
+
+
+def server_models(url, key=""):
+    """The model names a server says it has (None: it didn't say)."""
+    status, data = http_json(f"{api_base(url)}/models", headers={"authorization": f"Bearer {key or 'local'}"}, timeout=4)
+    if status == 200 and isinstance(data, dict) and isinstance(data.get("data"), list):
+        return [str(m.get("id")) for m in data["data"] if isinstance(m, dict) and m.get("id")]
+    return None
+
+
+def found_tools():
+    """What is on this computer: {tool: True}."""
+    import shutil
+    out = {t: True for t in CLI_TOOLS if shutil.which(t)}
+    for t in ("ollama", "lmstudio"):
+        if reachable(API_TOOLS[t]["url"], fresh=True)[0]:
+            out[t] = True
+    env = kit_env()
+    for t, p in API_TOOLS.items():
+        if p.get("key_env") and (os.environ.get(p["key_env"]) or env.get(p["key_env"])):
+            out[t] = True
+    return out
+
+
+def connected_as(cfg, tool):
+    """The names in models.json that came from this tool."""
+    if tool in CLI_TOOLS:
+        return [n for n in cfg.models if cfg.engine(n) == tool]
+    url = API_TOOLS.get(tool, {}).get("url")
+    return [n for n in cfg.models if cfg.engine(n) == "api" and url and api_base(cfg.url(n)) == url]
+
+
+def connect_overview(cfg):
+    found = found_tools()
+    print("Command-line tools you are signed in to (they use that plan's own allowance):")
+    for t, p in CLI_TOOLS.items():
+        names = connected_as(cfg, t)
+        state = f"connected as {', '.join(names)}" if names else (f"installed: jarvis-models connect {t}" if t in found else "not installed")
+        print(f"  {t:<11} {p['what']}: {state}")
+    print("A model on this computer (free, and nothing leaves it):")
+    for t in ("ollama", "lmstudio"):
+        names = connected_as(cfg, t)
+        state = f"connected as {', '.join(names)}" if names else (f"answering: jarvis-models connect {t}" if t in found else "not running")
+        print(f"  {t:<11} {API_TOOLS[t]['what']}: {state}")
+    print("Paid per use, with an API key (jarvis-models connect <one> --model NAME, then jarvis-models key <name>):")
+    for t, p in API_TOOLS.items():
+        if t in ("ollama", "lmstudio"):
+            continue
+        names = connected_as(cfg, t)
+        state = f"connected as {', '.join(names)}" if names else (f"{p['key_env']} is set" if t in found else "")
+        print(f"  {t:<11} {p['what']}" + (f": {state}" if state else ""))
+    ready = [t for t in found if (t in CLI_TOOLS or t in ("ollama", "lmstudio")) and not connected_as(cfg, t)]
+    if ready:
+        print(f"Connect what was found ({', '.join(ready)}) in one go: jarvis-models connect --all")
+    if cfg.routing != "on":
+        print("Connected models take work once routing is on: jarvis-models set routing on")
+    return 0
+
+
+def cmd_connect(argv):
+    o, rest_ = take(argv, "--model", "--name", "--url", "--key-env", "--rank", flags=("--all", "--one-of-many"))
+    cfg = Config()
+    if cfg.error:
+        return say_err(f"{cfg.error}. Fix it, or move it away and the kit's defaults are used again.")
+    if o.get("all"):
+        todo = [t for t in found_tools() if (t in CLI_TOOLS or t in ("ollama", "lmstudio")) and not connected_as(cfg, t)]
+        if not todo:
+            print("Nothing new to connect. jarvis-models connect shows what Jarvis looks for.")
+            return 0
+        rc = max(cmd_connect([t, "--one-of-many"]) for t in todo)
+        print("Change what one takes: jarvis-models give <name> <kinds of task>   (jarvis-models list shows it all)")
+        if Config().routing != "on":
+            print("They take work once routing is on: jarvis-models set routing on")
+        return rc
+    if not rest_:
+        return connect_overview(cfg)
+    tool = rest_[0]
+    if len(rest_) != 1 or (tool not in CLI_TOOLS and tool not in API_TOOLS):
+        return say_err(f"jarvis-models connect: no tool called {' '.join(rest_)}. One of: {', '.join(list(CLI_TOOLS) + list(API_TOOLS))}", 2)
+    add, notes = {}, []
+    if tool in CLI_TOOLS:
+        import shutil
+        for name, m in json.loads(json.dumps(CLI_TOOLS[tool]["models"])).items():
+            if o.get("model"):
+                if name != next(iter(CLI_TOOLS[tool]["models"])):
+                    continue   # --model: one model, the one you name
+                m["model"], m["label"] = o["model"], f"{o['model']} ({tool})"
+            add[o.get("name") or name if len(CLI_TOOLS[tool]["models"]) == 1 or o.get("model") else name] = m
+        if not shutil.which(tool):
+            notes.append(f"The {tool} command isn't installed yet: nothing goes there until it is.")
+        else:
+            notes.append(f"If you haven't yet: {CLI_TOOLS[tool]['signin']}. Then check it: jarvis-models test {next(iter(add))}")
+    else:
+        p = API_TOOLS[tool]
+        url = api_base(o.get("url") or p["url"])
+        if not host_port(url):
+            return say_err("Say where it is: jarvis-models connect api --url https://HOST/v1 --model NAME" if not url
+                           else f"That isn't a web address: {url}")
+        here, model, name = is_here(url), o.get("model"), o.get("name") or tool
+        if not model and here:
+            have = server_models(url)
+            if have:
+                model = have[0]
+                if len(have) > 1:
+                    notes.append(f"It has {len(have)} models; {model} was taken. Another: jarvis-models connect {tool} --model NAME"
+                                 f" ({', '.join(have[:6])})")
+            elif have is not None:
+                return say_err(f"{url} answers but has no model yet. Get a small one first (for example: ollama pull gemma3:4b), then run this again.")
+            else:
+                return say_err(f"Nothing answers at {url}. {server_help(url, 'a small model, for example gemma3:4b')}\n"
+                               f"Or say which model it will have: jarvis-models connect {tool} --model NAME")
+        if not model:
+            return say_err(f"Say which of its models: jarvis-models connect {tool} --model NAME   (the name {p['what']} uses for it)")
+        m = {"engine": "api", "model": model, "url": url}
+        if here:
+            m.update({"label": f"{model} (on this computer)", "rank": 0, "cost": "free", "max_chars": LOCAL_MAX_CHARS,
+                      "takes": {"types": ["*"], "tiers": ["simple"]}})
+        else:
+            m.update({"label": f"{model} ({tool})", "rank": 1, "cost": "metered"})
+            var = o.get("key-env") or p.get("key_env")
+            if var:
+                m["key_env"] = var
+            if not ((var and (os.environ.get(var) or kit_env().get(var))) or (KEYS / name).is_file()):
+                notes.append(f"It needs an API key: jarvis-models key {name}   (paste it when asked; it is kept in a file only you can read)")
+            notes.append(f"It is paid per use, so it is given nothing by itself. Give it work: jarvis-models give {name} summarise write"
+                         f"   or a rule: jarvis-models rule <feature> {name}")
+        add[name] = m
+    if str(o.get("rank", "")).lstrip("-").isdigit():
+        for m in add.values():
+            m["rank"] = int(o["rank"])
+
+    def change(d, c):
+        models = d.setdefault("models", {})
+        if not isinstance(models, dict):
+            return (f"\"models\" in {home_short(c.path)} isn't a list of models. Fix it first.", 1)
+        for n, m in add.items():
+            old = models.get(n)
+            if isinstance(old, dict) and old.get("engine") != m["engine"]:
+                return (f"There is already a model called {n} ({old.get('engine') or 'claude'}). Give this one another name: --name NAME", 1)
+            if isinstance(old, dict):   # connected before: keep what you changed (what it takes, its rank)
+                m = {**m, **{k: old[k] for k in ("takes", "rank", "cost", "max_chars", "enabled") if k in old and not (k == "rank" and "rank" in o)}}
+            models[n] = m
+        lines = []
+        for n, m in add.items():
+            t = m.get("takes")
+            lines.append(f"{n} is connected: {m['label']}. "
+                         + (f"It takes {takes_in_words(t)} that need nothing but an answer." if t else "It is given nothing by itself."))
+        return "\n".join(lines)
+
+    cfg, rc = edit(change)
+    if rc:
+        return rc
+    for n in notes:
+        print(n)
+    if o.get("one-of-many"):
+        return 0
+    print(f"Change what it takes: jarvis-models give {next(iter(add))} <kinds of task>   (jarvis-models list shows it all)")
+    if cfg.routing != "on":
+        print("It takes work once routing is on: jarvis-models set routing on")
+    return 0
+
+
+def cmd_disconnect(argv):
+    if len(argv) != 1:
+        return say_err("usage: jarvis-models disconnect <name>", 2)
+    name = argv[0]
+
+    def change(d, c):
+        models = d.get("models")
+        if not isinstance(models, dict) or name not in c.models:
+            return (f"There's no model called {name} (jarvis-models list shows yours).", 1)
+        if c.engine(name) not in RUN_ENGINES:
+            return (f"{name} is a {c.engine(name)} model: it isn't one of the tools connect adds."
+                    + (" Switch it off: jarvis-models local off" if c.engine(name) == "local" else ""), 1)
+        if "models" not in c.raw:   # the kit's defaults were in use: write them down first
+            models = d["models"] = json.loads(json.dumps(DEFAULTS["models"]))
+        models.pop(name, None)
+        for key in ("features", "floor"):
+            if isinstance(d.get(key), dict):
+                for g in [g for g, v in d[key].items() if v == name]:
+                    del d[key][g]
+        return f"{name} is disconnected: nothing goes there, and the rules that named it are gone."
+
+    rc = edit(change)[1]
+    if not rc:
+        try:
+            (KEYS / name).unlink()
+        except OSError:
+            pass
+    return rc
+
+
+def cmd_key(argv):
+    names = [a for a in argv if not a.startswith("-")]
+    cfg = Config()
+    if len(names) != 1 or names[0] not in cfg.models or not re.fullmatch(r"[A-Za-z0-9_.-]+", names[0]):
+        return say_err("usage: jarvis-models key <name> [--forget]   (the name of one of your models; the key is read from stdin)", 2)
+    path = KEYS / names[0]
+    if "--forget" in argv:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        print(f"The key for {names[0]} is forgotten.")
+        return 0
+    if sys.stdin is not None and sys.stdin.isatty():
+        import getpass
+        key = getpass.getpass(f"Paste the API key for {names[0]} (it isn't shown), then Enter: ").strip()
+    else:
+        key = sys.stdin.readline().strip() if sys.stdin is not None else ""
+    if not key or "\n" in key or " " in key:
+        return say_err("That doesn't look like a key (nothing was kept).")
+    KEYS.mkdir(parents=True, exist_ok=True)
+    os.chmod(KEYS, 0o700)
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(key + "\n")
+    os.chmod(path, 0o600)
+    print(f"Kept for {names[0]}, in a file only you can read ({home_short(path)}). Check it: jarvis-models test {names[0]}")
+    return 0
+
+
+def cmd_give(argv):
+    o, rest_ = take(argv, "--up-to")
+    if len(rest_) < 2:
+        return say_err("usage: jarvis-models give <name> <type...|anything|nothing> [--up-to simple|standard|complex]\n"
+                       f"  types: {', '.join(TYPES)}", 2)
+    name, kinds = rest_[0], [k.strip(",") for k in rest_[1:] if k.strip(",")]
+    up = o.get("up-to", "simple")
+    if up not in TIERS:
+        return say_err(f"--up-to takes one of: {', '.join(TIERS)}", 2)
+    bad = [k for k in kinds if k not in TYPES + ("anything", "nothing", "*")]
+    if bad:
+        return say_err(f"Not a kind of task: {', '.join(bad)}. They are: {', '.join(TYPES)} (or anything, or nothing).", 2)
+    types = ["*"] if "anything" in kinds or "*" in kinds else kinds
+    tiers = list(TIERS[:TIERS.index(up) + 1])
+
+    def change(d, c):
+        if name not in c.models:
+            return (f"There's no model called {name} (jarvis-models list shows yours).", 1)
+        eng = c.engine(name)
+        if eng == "claude":
+            return (f"{name} is a Claude model: the table says what it takes (jarvis-models list).", 1)
+        if "models" not in c.raw:
+            d["models"] = json.loads(json.dumps(DEFAULTS["models"]))
+        if eng == "local":   # run through Claude Code: all of them follow local_rule
+            if "nothing" in kinds:
+                return ("A local model that is switched on takes what local_rule says. Switch it off: jarvis-models local off", 1)
+            lr = d.setdefault("local_rule", dict(DEFAULTS["local_rule"]))
+            lr["types"], lr["tiers"] = types, tiers
+            return f"Local models take {takes_in_words({'types': types, 'tiers': tiers})}."
+        m = d["models"][name]
+        if "nothing" in kinds:
+            m.pop("takes", None)
+            return f"{name} is given nothing by itself now (a rule or its name still sends work there)."
+        m["takes"] = {"types": types, "tiers": tiers}
+        return f"{name} takes {takes_in_words(m['takes'])} that need nothing but an answer, ahead of Claude."
+
+    return edit(change)[1]
+
+
+# ---------------------------------------------------------------------------------------------- running one of them
+LIMIT_WORDS = r"usage limit|rate[ _-]?limit|limit reached|quota|too many requests|resource[ _]exhausted|\b429\b"
+SIGNIN_WORDS = r"sign in|signed in|log ?in|logged in|authenticat|unauthori[sz]ed|credential|api key|\b401\b|\b403\b"
+
+
+def clean_answer(text):
+    """The answer without what a thinking model wrote to itself first."""
+    return re.sub(r"^\s*<think>.*?</think>\s*", "", text or "", flags=re.S).strip()
+
+
+def last_lines(text, n=3):
+    lines = [l.strip() for l in (text or "").splitlines() if l.strip()]
+    return " / ".join(lines[-n:])[:300]
+
+
+def run_api(cfg, name, prompt, system, timeout):
+    key, why = cfg.key(name)
+    if not key and not cfg.here(name):
+        return {"error": why}
+    m = cfg.models[name]
+    body = {"model": cfg.model_id(name), "stream": False,
+            "messages": ([{"role": "system", "content": system}] if system.strip() else []) + [{"role": "user", "content": prompt}]}
+    if isinstance(m.get("body"), dict):   # your own settings for that server (temperature ...)
+        body.update({k: v for k, v in m["body"].items() if k not in ("model", "messages", "stream")})
+    status, data = http_json(f"{api_base(cfg.url(name))}/chat/completions", body=body, timeout=timeout,
+                             headers={"authorization": f"Bearer {key or str(m.get('token') or 'local')}"})
+    if status == 200 and isinstance(data, dict) and isinstance(data.get("choices"), list) and data["choices"]:
+        msg = data["choices"][0].get("message") if isinstance(data["choices"][0], dict) else None
+        content = msg.get("content") if isinstance(msg, dict) else ""
+        if isinstance(content, list):   # in parts
+            content = "".join(str(p.get("text", "")) for p in content if isinstance(p, dict))
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        num = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else 0
+        return {"text": str(content or ""), "in": num(usage.get("prompt_tokens")), "out": num(usage.get("completion_tokens"))}
+    detail = (json.dumps(data) if not isinstance(data, str) else data)[:300]
+    if status == 0:
+        return {"error": f"no answer from {cfg.url(name)} ({detail})"}
+    if status in (401, 403):
+        return {"error": f"its key wasn't accepted ({status})", "hint": f"Set it again: jarvis-models key {name}"}
+    if status == 429:
+        return {"error": f"its limit is reached (429): {detail}", "limit": True}
+    if status == 404:
+        return {"error": f"it doesn't have {cfg.model_id(name)}, or doesn't speak the chat-completions API (404): {detail}"}
+    return {"error": f"it answered with an error ({status}): {detail}"}
+
+
+def run_cli(cfg, name, prompt, system, timeout):
+    import subprocess
+    import tempfile
+    eng, mid, m = cfg.engine(name), cfg.model_id(name), cfg.models[name]
+    cmd = cfg.command(name)
+    full = (system.strip() + "\n\n" if system.strip() else "") + prompt
+    model = [] if mid == "default" else [mid]
+    with tempfile.TemporaryDirectory(prefix="jarvis-run-") as d:
+        # it runs in an empty folder of its own: what it is handed is the prompt, not your files
+        work, answer = os.path.join(d, "work"), os.path.join(d, "answer.txt")
+        os.mkdir(work)
+        stdin, reads = full, "stdout"
+        if eng == "codex":      # codex exec: the prompt on stdin ("-"), the last message written to a file
+            args = [cmd, "exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only"]
+            args += (["-m", mid] if model else []) + ["-o", answer, "-"]
+            reads = "file"
+        elif eng == "gemini":   # gemini, not in a terminal: the prompt on stdin, one JSON object back
+            args = [cmd] + (["-m", mid] if model else []) + ["--output-format", "json"]
+            reads = "gemini"
+        elif eng == "agy":      # agy, as Jarvis Chat runs it: one line of JSON per event
+            args, stdin, reads = [cmd] + (["--model", mid] if model else []) + ["--output-format", "stream-json", "--print=" + full], None, "agy"
+        else:                   # "cli": your own command line
+            tpl = m.get("command")
+            if not (isinstance(tpl, list) and tpl and all(isinstance(a, str) for a in tpl)):
+                return {"error": f"{name} has no \"command\" (a list: the program and its options) in models.json"}
+            if any("{prompt}" in a for a in tpl):
+                stdin = None
+            if any("{out}" in a for a in tpl):
+                reads = "file"
+            args = [a.replace("{model}", "" if mid == "default" else mid).replace("{prompt}", full).replace("{out}", answer) for a in tpl]
+        env = dict(os.environ)
+        if isinstance(m.get("env"), dict):
+            env.update({str(k): str(v) for k, v in m["env"].items()
+                        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(k)) and isinstance(v, (str, int, float))})
+
+        def call(argv):
+            return subprocess.run(argv, input=stdin, stdin=None if stdin is not None else subprocess.DEVNULL, capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=work, env=env)
+        try:
+            p = call(args)
+            if eng == "codex" and p.returncode != 0 and "--ephemeral" in (p.stderr or "") and "unexpected" in (p.stderr or "").lower():
+                p = call([a for a in args if a != "--ephemeral"])   # an older codex doesn't know it
+        except FileNotFoundError:
+            return {"error": f"the {cmd} command isn't installed"}
+        except subprocess.TimeoutExpired:
+            return {"error": f"it didn't answer in {int(timeout)} seconds"}
+        text, err, tin, tout = "", "", 0, 0
+        if reads == "file":
+            try:
+                with open(answer, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except OSError:
+                text = ""
+        elif reads == "gemini":
+            raw = (p.stdout or "").strip()
+            try:
+                data = json.loads(raw[raw.index("{"):raw.rindex("}") + 1])
+            except ValueError:
+                data = None
+            if isinstance(data, dict):
+                text = str(data.get("response") or "")
+                e = data.get("error")
+                err = str(e.get("message") or e) if isinstance(e, dict) else str(e or "")
+                per = data.get("stats", {}).get("models", {}) if isinstance(data.get("stats"), dict) else {}
+                for st in per.values() if isinstance(per, dict) else []:
+                    tk = st.get("tokens", {}) if isinstance(st, dict) else {}
+                    tin += tk.get("prompt", 0) if isinstance(tk.get("prompt"), int) else 0
+                    tout += tk.get("candidates", 0) if isinstance(tk.get("candidates"), int) else 0
+            else:
+                text = raw if p.returncode == 0 else ""
+        elif reads == "agy":
+            said = []
+            for line in (p.stdout or "").splitlines():
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(ev, dict):
+                    continue
+                if ev.get("event") == "step_update" and isinstance(ev.get("step_update"), dict):
+                    st = ev["step_update"]
+                    if st.get("step_type") == "agent_response" and st.get("text_delta"):
+                        said.append(str(st["text_delta"]))
+                elif ev.get("event") == "result" and isinstance(ev.get("result"), dict):
+                    res = ev["result"]
+                    text = str(res.get("response") or "")
+                    if res.get("status") != "SUCCESS":
+                        err = str(res.get("error") or f"it stopped ({str(res.get('status') or 'no status').lower()})")
+            text = text or "".join(said)
+        else:
+            text = p.stdout or ""
+        if p.returncode != 0 and not err:
+            err = f"{cmd} stopped with an error ({p.returncode}): {last_lines(p.stderr) or last_lines(p.stdout) or 'it said nothing'}"
+        out = {"text": "" if err else text, "error": err, "in": tin, "out": tout}
+        if err:
+            seen = f"{err} {last_lines(p.stderr, 8)}".lower()
+            if re.search(LIMIT_WORDS, seen):
+                out["limit"] = True
+            elif re.search(SIGNIN_WORDS, seen):
+                hint = CLI_TOOLS.get(eng, {}).get("signin")
+                out["hint"] = f"It may not be signed in: {hint}." if hint else "It may not be signed in."
+        return out
+
+
+def run_model(cfg, name, prompt, system="", timeout=RUN_TIMEOUT):
+    """Hand one prompt to a model that isn't Claude Code's to run. {"ok", "text", "error", "in", "out", "ms", ...}."""
+    eng = cfg.engine(name)
+    out = {"ok": False, "text": "", "error": "", "in": 0, "out": 0, "name": name, "engine": eng, "model": cfg.model_id(name)}
+    t0 = time.time()
+    try:
+        if eng == "api":
+            r = run_api(cfg, name, prompt, system, timeout)
+        elif eng in RUN_ENGINES:
+            r = run_cli(cfg, name, prompt, system, timeout)
+        else:
+            r = {"error": f"{name} is run by Claude Code (jarvis-models ask --model {name} \"...\" asks it)"}
+    except Exception as e:
+        r = {"error": f"{type(e).__name__}: {e}"}
+    out.update(r)
+    out["text"] = clean_answer(out.get("text"))
+    if not out["error"] and not out["text"]:
+        out["error"] = "it gave no answer"
+    out["ok"] = not out["error"]
+    out["ms"] = int((time.time() - t0) * 1000)
+    return out
+
+
+def cmd_run(argv):
+    o, rest_ = take(argv, "--system-file", "--timeout", "--prompt-file", flags=("--json",))
+    cfg = Config()
+    if not rest_ or cfg.error or rest_[0] not in cfg.models:
+        msg = cfg.error or (f"There's no model called {rest_[0]} (jarvis-models list shows yours)." if rest_
+                            else "usage: jarvis-models run <name> [--system-file F] [--timeout S] [--json]   (the prompt on stdin)")
+        if "--json" in argv:
+            print(json.dumps({"ok": False, "text": "", "error": msg}))
+            return 1
+        return say_err(msg, 1 if rest_ else 2)
+    name = rest_[0]
+    prompt = prompt_text(o, rest_[1:])
+    system = ""
+    if o.get("system-file"):
+        try:
+            system = Path(o["system-file"]).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            system = ""
+    try:
+        timeout = max(5.0, float(o.get("timeout", RUN_TIMEOUT)))
+    except ValueError:
+        timeout = RUN_TIMEOUT
+    if not prompt.strip():
+        r = {"ok": False, "text": "", "error": "there is no prompt", "name": name}
+    elif not cfg.enabled(name):
+        r = {"ok": False, "text": "", "error": f"{name} is switched off", "name": name}
+    else:
+        r = run_model(cfg, name, prompt, system, timeout)
+        if not r["ok"] and cfg.engine(name) in RUN_ENGINES:
+            rest(cfg, name, limit=bool(r.get("limit")))
+    if "--json" in argv:
+        print(json.dumps(r, ensure_ascii=False))
+        return 0 if r["ok"] else 1
+    if r["ok"]:
+        print(r["text"])
+        return 0
+    return say_err(f"{name}: {r['error']}" + (f"\n{r['hint']}" if r.get("hint") else ""))
+
+
+def cmd_ask(argv):
+    """Ask whichever model fits: one plain call through jarvis-claude, with the router choosing for this call."""
+    o, rest_ = take(argv, "--model", "--system", "--feature", flags=("--why",))
+    text = " ".join(rest_).strip()
+    feature = o.get("feature") or "ask"
+    if o.get("why"):
+        return cmd_explain(["--feature", feature] + (["--asked", o["model"]] if o.get("model") else []) + ([text] if text else []))
+    if not text and (sys.stdin is None or sys.stdin.isatty()):
+        return say_err('usage: jarvis-models ask [--model NAME] [--system TEXT] "<question>"   (more text on stdin)', 2)
+    args = [str(BIN / "jarvis-claude"), feature, "-p"] + ([text] if text else []) + ["--tools", "", "--no-session-persistence"]
+    if o.get("model"):
+        args += ["--model", o["model"]]
+    if o.get("system"):
+        args += ["--append-system-prompt", o["system"]]
+    more = b"" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.buffer.read()
+    if not text and not more.strip():
+        return say_err('usage: jarvis-models ask [--model NAME] [--system TEXT] "<question>"   (more text on stdin)', 2)
+    import subprocess
+    sys.stdout.flush()
+    try:
+        return subprocess.run(args, input=more, cwd=str(HOME), env={**os.environ, "JARVIS_ROUTE_MODE": "on"}).returncode
+    except OSError as e:
+        return say_err(f"jarvis-models ask: couldn't start jarvis-claude ({e})")
+
+
+def cmd_savings(argv):
+    days = next((int(a) for a in argv if a.isdigit()), 7)
+    cfg = Config()
+    since = time.time() - days * 86400
+    rows = []
+    try:
+        with open(USAGE, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    u = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(u, dict) and u.get("ts", 0) >= since and not u.get("skipped"):
+                    rows.append(u)
+    except OSError:
+        pass
+    away = [u for u in rows if u.get("ok") and u.get("engine") not in (None, "", "claude")]
+    lighter = {}
+    for u in rows:
+        if u.get("engine") == "claude" and u.get("routed_from") and u.get("route"):
+            was, now = cfg.find(str(u["routed_from"])), str(u["route"])
+            if was and now in cfg.models and (cfg.rank(now) or 0) < (cfg.rank(was) or 0):
+                lighter[f"{was} → {now}"] = lighter.get(f"{was} → {now}", 0) + 1
+    by = {}
+    for u in away:
+        b = by.setdefault(str(u.get("route") or u.get("model") or "?"), {"calls": 0, "tokens": 0})
+        b["calls"] += 1
+        b["tokens"] += (u.get("in") or 0) + (u.get("out") or 0)
+    spilled = sum(1 for u in away if u.get("spill"))
+    data = {"days": days, "calls": len(rows), "not_claude": len(away), "by_model": by, "at_the_limit": spilled,
+            "lighter_claude": lighter}
+    if "--json" in argv:
+        print(json.dumps(data, ensure_ascii=False))
+        return 0
+    if not rows:
+        print(f"Jarvis made no calls in the last {days} days.")
+        return 0
+    print(f"Last {days} days: {len(rows)} calls by Jarvis.")
+    if away:
+        print(f"  {len(away)} never touched Claude:")
+        for n, b in sorted(by.items(), key=lambda kv: -kv[1]["calls"]):
+            where = " (on this computer)" if n in cfg.models and cfg.here(n) else ""
+            words = f", about {b['tokens']:,} tokens" if b["tokens"] else ""
+            print(f"    {n + where:<34} {b['calls']} call{'s' if b['calls'] != 1 else ''}{words}")
+        if spilled:
+            print(f"  {spilled} of those ran while Claude was at its usage limit, instead of waiting.")
+    else:
+        print("  None went to another model. jarvis-models connect shows what could take some.")
+    if lighter:
+        print(f"  {sum(lighter.values())} ran on a lighter Claude model than their script asks for ("
+              + ", ".join(f"{k}: {v}" for k, v in sorted(lighter.items(), key=lambda kv: -kv[1])) + ").")
+    if cfg.routing != "on":
+        print(f"Routing is {cfg.routing}: switch it on to let the router choose (jarvis-models set routing on).")
+    return 0
+
+
 COMMANDS = {"list": cmd_list, "route": cmd_route, "explain": cmd_explain, "set": cmd_set, "local": cmd_local,
-            "test": cmd_test, "rule": cmd_rule, "log": cmd_log, "doctor": cmd_doctor, "failed": cmd_failed}
+            "test": cmd_test, "rule": cmd_rule, "log": cmd_log, "doctor": cmd_doctor, "failed": cmd_failed,
+            "connect": cmd_connect, "disconnect": cmd_disconnect, "key": cmd_key, "give": cmd_give, "run": cmd_run,
+            "ask": cmd_ask, "savings": cmd_savings}
 
 
 def main(argv):
