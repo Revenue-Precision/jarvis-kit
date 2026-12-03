@@ -5,7 +5,7 @@
 #                                 and build/windows/Jarvis-Chat-<version>-windows.zip to hand out
 #   bin/build-windows --check  says which Qt and MinGW it would use, builds nothing (exit 1 when one is missing)
 #
-# Qt: QTDIR (the folder with bin/qmake.exe, e.g. C:/Qt/6.8.3/mingw_64), else the newest C:/Qt/6.*/mingw_64 or
+# Qt: QTDIR (the folder with bin/qmake.exe, e.g. C:/Qt/6.10.3/mingw_64), else the newest C:/Qt/6.*/mingw_64 or
 # ~/Qt/6.*/mingw_64. MinGW: Qt's own (Tools/mingw*_64 next to it), the one its libraries were built with; MINGW_DIR
 # names another. Nothing is downloaded here.
 # The .exe isn't signed, so the first start of a copy from the internet gets Windows SmartScreen's "More info" > "Run
@@ -28,7 +28,7 @@ QT=${QTDIR:-}
 if [ -z "$QT" ] || [ ! -f "$QT/bin/qmake.exe" ]; then
   echo "Qt for MinGW isn't installed (no C:/Qt/6.*/mingw_64/bin/qmake.exe; QTDIR names another folder)." >&2
   echo "It's a download of about 1.5 GB: Qt's online installer (qt.io), or: pip install aqtinstall, then" >&2
-  echo "  aqt install-qt windows desktop 6.8.3 win64_mingw --outputdir C:/Qt" >&2
+  echo "  aqt install-qt windows desktop 6.10.3 win64_mingw --outputdir C:/Qt" >&2
   echo "  aqt install-tool windows desktop tools_mingw1310 --outputdir C:/Qt" >&2
   exit 1
 fi

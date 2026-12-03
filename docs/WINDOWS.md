@@ -272,7 +272,7 @@ runs were blocked on the PC it was built on): the first real install is its firs
 ## Jarvis Chat (the window)
 
 The chat window from Omarchy and the Mac, built on your PC. It needs Qt 6 for MinGW and Qt's MinGW once (about 1.5
-GB): Qt's online installer from qt.io (Qt 6.8 > MinGW 64-bit, and Developer and Designer Tools > MinGW), or
+GB): Qt's online installer from qt.io (Qt 6.10 > MinGW 64-bit, and Developer and Designer Tools > MinGW 13.1), or
 `pip install aqtinstall` and the two `aqt` lines `bin/build-windows --check` prints. Then, in Git Bash:
 
 ```
