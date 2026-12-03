@@ -231,7 +231,7 @@ default_modules="core agents work desktop"
 if [ "$MAC" = 1 ]; then   # the desktop module is Hyprland's window management: macOS has its own
   default_modules=$(for m in $default_modules; do [ "$m" = desktop ] || printf '%s ' "$m"; done)
 fi
-[ "$WIN" = 1 ] && default_modules="core agents"   # Windows so far: core and agents (docs/WINDOWS-CAPABILITIES.md)
+[ "$WIN" = 1 ] && default_modules="core agents work"   # Windows: no desktop module (Windows has its own); self is opt-in
 if [ -z "$ARG_MODULES" ] && [ "$YES" != 1 ] && [ -t 0 ] && [ "$SIMPLE" != 1 ]; then
   say_ ""; say_ "  Modules (core is always installed):"
   for m in $ALL_MODULES; do printf '    %-8s %s\n' "$m" "$(module_conf "$m" DESC)"; done
@@ -244,7 +244,7 @@ for m in $(tr ',' ' ' <<<"${ARG_MODULES:-$default_modules}"); do
   [ "$m" = mac ] && { [ "$MAC" = 1 ] && continue || die "the mac module is added by itself on a Mac; it can't be installed on Linux"; }
   [ "$MAC" = 1 ] && [[ $m == desktop || $m == server ]] && die "the $m module isn't for a Mac (desktop is Hyprland window management; macOS has its own)"
   [ "$m" = windows ] && { [ "$WIN" = 1 ] && continue || die "the windows module is added by itself on Windows; it can't be installed here"; }
-  [ "$WIN" = 1 ] && [[ $m != core && $m != agents ]] && die "the $m module isn't on Windows yet: Jarvis for Windows installs core and agents for now (docs/WINDOWS-CAPABILITIES.md)"
+  [ "$WIN" = 1 ] && [[ $m == desktop || $m == server ]] && die "the $m module isn't for Windows (desktop is Hyprland window management; server is a headless Linux box)"
   [[ $MODULES == *" $m "* ]] || MODULES="$MODULES$m "
 done
 [ "$MAC" = 1 ] && MODULES="${MODULES}mac "

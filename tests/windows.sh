@@ -56,9 +56,9 @@ HAVE_JQ=0; command -v jq >/dev/null 2>&1 && HAVE_JQ=1
 W() { env HOME="$H" "$@"; }
 
 echo "== 1. install into a throwaway HOME"
-W bash "$KIT/install.sh" --yes --no-setup-voice --name Sam > "$T/install.log" 2>&1
+W bash "$KIT/install.sh" --yes --no-setup-voice --name Sam --modules core,agents,work,self > "$T/install.log" 2>&1
 check "install.sh finishes" "grep -q 'Done. Backups and the manifest' '$T/install.log'"
-check "...core, agents and the windows module, nothing else" "grep -q 'Modules: core agents windows' '$T/install.log'"
+check "...core, agents, work, self and the windows module" "grep -q 'Modules: core agents work self windows' '$T/install.log'"
 check "...a test HOME: files only, no scheduled tasks" "grep -q \"isn't your login home: files only\" '$T/install.log' && [ ! -e '$WS/../../../state/jarvis/windows/tasks/schtasks.log' ]"
 check "kit.env says Windows" "grep -qx 'JARVIS_OS=\"windows\"' '$H/.config/jarvis/kit.env'"
 check "the real Python is remembered (not the Store placeholder)" "[ -x \"\$(cat '$H/.config/jarvis/windows-python')\" ] && ! grep -q WindowsApps '$H/.config/jarvis/windows-python'"
@@ -68,11 +68,11 @@ check "the Windows versions replace the Linux ones (say, mdview, jarvis-locked)"
 check "Needs you, approvals and the Claude Code hooks come from the Mac module" "[ -x '$B/jarvis-needs' ] && [ -x '$B/jarvis-approve' ] && [ -x '$B/jarvis-session-hook' ] && [ -f '$H/.local/share/jarvis/mac/claude-hooks.py' ]"
 check "nothing Omarchy-only is installed (HUD, crash fixer, voice-command, Hyprland keys)" "[ ! -e '$B/jarvis-hud' ] && [ ! -e '$B/jarvis-crashfix' ] && [ ! -e '$B/voice-command' ] && [ ! -d '$H/.config/omarchy' ] && [ ! -d '$H/.config/hypr' ]"
 check "the units Windows runs are installed; the skipped ones aren't" "[ -f '$H/.config/systemd/user/jarvis-eod.timer' ] && [ -f '$H/.config/systemd/user/brief-watch.service' ] && [ ! -e '$H/.config/systemd/user/jarvis-nudge.service' ] && [ ! -e '$H/.config/systemd/user/jarvis-kit-update.timer' ]"
-check "the enable list names only units Windows runs" "grep -q 'enable --now brief-watch.service jarvis-trust.path jarvis-trust.timer jarvis-eod.timer jarvis-afternoon.timer\$' '$T/install.log'"
+check "the enable list names only units Windows runs" "grep -q 'enable --now brief-watch.service jarvis-trust.path jarvis-trust.timer jarvis-eod.timer jarvis-afternoon.timer jarvis-meetings.service jarvis-meetings-refresh.timer jarvis-night.timer jarvis-self-timeline.service jarvis-self-report.timer jarvis-autonomy-report.timer jarvis-personal.timer\$' '$T/install.log'"
 check "the hooks went into this HOME's Claude settings" "grep -q jarvis-session-hook '$H/.claude/settings.json' && grep -q jarvis-permission-hook '$H/.claude/settings.json'"
 check "the kit rules are linked in this HOME's CLAUDE.md" "grep -q '@~/.config/jarvis/kit-rules.md' '$H/.claude/CLAUDE.md'"
-W bash "$KIT/install.sh" --yes --no-setup-voice --name Sam --modules core,work > "$T/install-work.log" 2>&1
-check "a module that isn't on Windows yet is refused, with the reason" "grep -q \"the work module isn't on Windows yet\" '$T/install-work.log'"
+W bash "$KIT/install.sh" --yes --no-setup-voice --name Sam --modules core,desktop > "$T/install-desktop.log" 2>&1
+check "the desktop module (Hyprland) is refused on Windows, with the reason" "grep -q \"the desktop module isn't for Windows\" '$T/install-desktop.log'"
 
 echo "== 2. PARITY.tsv and skip agree"
 P=$KIT/modules/windows/PARITY.tsv
@@ -81,7 +81,7 @@ missing=""; for m in core agents work self; do for f in "$KIT"/modules/$m/home/.
 check "every script of core, agents, work and self has a line${missing:+ (missing:$missing)}" "[ -z '$missing' ]"
 bad=""; while IFS=$'\t' read -r m n c _; do
   case $m in ''|\#*) continue ;; esac
-  [[ $m == core || $m == agents ]] || continue
+  case $m in core|agents|work|self) ;; *) continue ;; esac
   case $c in
     skipped|later) [ -e "$B/$n" ] && bad="$bad $n(installed)" ;;
     ported) [ -f "$KIT/modules/windows/home/.local/bin/$n" ] || [ -f "$KIT/modules/windows/home-$m/.local/bin/$n" ] || bad="$bad $n(no port)"; [ -e "$B/$n" ] || bad="$bad $n(not installed)" ;;
@@ -89,7 +89,7 @@ bad=""; while IFS=$'\t' read -r m n c _; do
     *) bad="$bad $n(class $c)" ;;
   esac
 done < "$P"
-check "core and agents: skipped/later are not installed, ported and shared are${bad:+ (wrong:$bad)}" "[ -z '$bad' ]"
+check "core, agents, work, self: skipped/later are not installed, ported and shared are${bad:+ (wrong:$bad)}" "[ -z '$bad' ]"
 
 echo "== 3. the stand-ins"
 E() { env HOME="$H" bash -c ". '$WS/env.sh'; $1"; }
@@ -209,6 +209,43 @@ if [ "$HAVE_JQ" = 1 ]; then
 else
   skipped "jarvis-agent list/open: no jq on this PC"
 fi
+
+echo "== 6c. typing into a session's terminal (pretend windows: nothing is brought forward or typed)"
+FW=$T/windows.tsv; TY=$ST/windows/typed.log
+printf '101\tWindowsTerminal\tBilling fixes\n102\tWindowsTerminal\tJarvis\n103\tmintty\tJarvis\n104\tchrome\tBilling fixes - Docs\n' > "$FW"
+WE() { E "JARVIS_WIN_FAKE_WINDOWS='$(cygpath -w "$FW")' $1"; }
+WE "'$B/jarvis-term' send 'Billing fixes' 'run the {tests} +now'"; rc=$?
+check "jarvis-term send: the one terminal window with that title gets the text (a browser tab of the same name doesn't count)" "[ $rc = 0 ] && grep -qP 'send\tBilling fixes\trun the \{tests\} \+now' '$TY'"
+WE "'$B/jarvis-term' send Jarvis 'hello'"; rc=$?
+check "...two terminal windows with that title: nothing is typed (exit 1)" "[ $rc = 1 ] && ! grep -q 'hello' '$TY'"
+WE "'$B/jarvis-term' send Docs 'hello'"; rc=$?
+check "...no terminal window with it: nothing is typed (exit 1)" "[ $rc = 1 ] && ! grep -q 'hello' '$TY'"
+sleep 60 & spid=$!; swin=$(cat /proc/$spid/winpid)
+hook "$swin" '{"session_id":"w-33333333","hook_event_name":"SessionStart","cwd":"'"$(cygpath -m "$T")"'","session_title":"Billing fixes"}'
+hook "$swin" '{"session_id":"w-33333333","hook_event_name":"UserPromptSubmit","prompt":"fix the invoices"}'
+WE "JARVIS_NATIVE_SESSIONS=off '$B/jarvis-sessions' send w-33333333 'and add a test'" > "$T/send2.txt" 2>&1; rc=$?
+check "jarvis-sessions send: a live session gets the message in its own window" "[ $rc = 0 ] && grep -q 'Sent to Billing fixes' '$T/send2.txt' && grep -qP 'send\tBilling fixes\tand add a test' '$TY'"
+kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
+
+echo "== 6d. the work and self modules"
+check "work and self are installed; the Discord drivers and Hyprland's idle watcher aren't" "[ -x '$B/jarvis-meetings' ] && [ -x '$B/jarvis-night' ] && [ -x '$B/jarvis-self-report' ] && [ ! -e '$B/jarvis-discord' ] && [ ! -e '$B/jarvis-reply' ] && [ ! -d '$H/.config/jarvis/self-idle' ]"
+check "the self timeline is the Windows one" "grep -q 'GetForegroundWindow' '$B/jarvis-self-timeline'"
+check "the microphone check leaves Jarvis's own listeners out" "[ \"\$(E \"JARVIS_WIN_FAKE_MIC='Zoom,python,voice-command' python3 \\\"\\\$(cygpath -w '$WS/winmedia.py')\\\" mic\")\" = Zoom ]"
+E "JARVIS_WIN_FAKE_MIC=Zoom JARVIS_WIN_NO_MEDIA=1 timeout 6 '$B/jarvis-meetings' watch" >/dev/null 2>&1
+check "jarvis-meetings: an app on the microphone is a call: music paused, Jarvis quiet" "grep -q 'pause' '$ST/windows/media.log' && [ \"\$(cat '$ST/in-meeting')\" = call ]"
+E "JARVIS_WIN_NO_MEDIA=1 omarchy-shell media playPause"
+check "the media keys (omarchy-shell) go to Windows' media controls" "grep -q 'playpause' '$ST/windows/media.log'"
+E "omarchy-launch-browser https://meet.example/abc; omarchy launch editor '$T/r.md'; omarchy system lock"
+check "omarchy stand-ins: browser, reading a report, lock (written down, nothing opens or locks)" "grep -q 'meet.example/abc' '$ST/windows/opened.log' && grep -q 'view/r.html' '$ST/windows/opened.log' && grep -q 'lock' '$ST/windows/opened.log'"
+check "omarchy-menu-input answers (the follow-up box after a meeting)" "[ \"\$(E \"JARVIS_WIN_INPUT='send the notes' omarchy-menu-input 'Follow-up'\")\" = 'send the notes' ]"
+FG=$T/front.tsv; printf 'chrome\t(3) Inbox - Gmail\t0\n' > "$FG"
+( E "JARVIS_WIN_FAKE_FG='$(cygpath -w "$FG")' JARVIS_SELF_POLL=0.3 '$B/jarvis-self-timeline' --seconds 4" ) & tl=$!
+sleep 1.3; printf 'WindowsTerminal\tgit push --force origin main\t0\n' > "$FG"; sleep 1.3; printf 'WindowsTerminal\tgit push --force origin main\t400\n' > "$FG"; wait $tl
+TLF=$H/.local/share/jarvis/self/timeline/$(date +%F).jsonl
+check "the self timeline writes focus changes in Omarchy's format" "grep -q '\"ev\": \"daemon_start\"' '$TLF' && grep -q '\"ev\": \"focus\", \"cls\": \"chrome\", \"title\": \"Inbox - Gmail\"' '$TLF'"
+check "...a terminal's command line is cut to the program (privacy)" "grep -q '\"cls\": \"WindowsTerminal\", \"title\": \"\\[cmd\\] git\"' '$TLF' && ! grep -q 'force' '$TLF'"
+check "...and no input for a while is idle" "grep -q '\"ev\": \"idle_start\"' '$TLF'"
+check "the timeline runs as a task at logon (from its .service)" "WT xml jarvis-self-timeline.service | grep -q '<LogonTrigger>'"
 
 echo "== 7. jobs, the morning brief and the pause switch (stand-in Claude)"
 if [ "$HAVE_JQ" = 0 ]; then

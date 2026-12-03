@@ -2,6 +2,8 @@
 # jarvis-term — terminal windows for Jarvis on Windows (agent sessions, the main Jarvis session).
 #   jarvis-term run "<title>" <folder> <command> [args...]   open a new terminal window in <folder> running the command
 #   jarvis-term focus "<title>"                               bring forward the terminal window whose title contains it
+#   jarvis-term send "<title>" "<text>"                       type the text and Return into the one terminal window
+#                                                             with that title, once it's in front (else exit 1)
 #   jarvis-term focus-tty TTY                                 (a Mac thing: Windows terminals have no tty; always exit 1)
 #   jarvis-term which                                         the terminal Jarvis uses
 # Terminal: JARVIS_TERMINAL in kit.env (wt | mintty); unset = Windows Terminal if installed, else Git Bash's own
@@ -14,7 +16,8 @@ which_term() {
   case "${JARVIS_TERMINAL:-}" in wt|mintty) echo "$JARVIS_TERMINAL"; return ;; esac
   if command -v wt.exe >/dev/null 2>&1; then echo wt; else echo mintty; fi
 }
-TERM_PROCS='WindowsTerminal|mintty|wezterm-gui|alacritty|ConEmu64|ConEmu|Tabby|Hyper|conhost|OpenConsole'
+PY=${JARVIS_PYTHON:-$(cat "$HOME/.config/jarvis/windows-python" 2>/dev/null)}; PY=${PY:-python3}
+WI=$(cygpath -w "$HOME/.local/share/jarvis/windows/wininput.py")
 case "${1:-}" in
 which) which_term ;;
 run)
@@ -39,12 +42,11 @@ run)
   esac ;;
 focus)
   t=${2:?title}
-  # the first terminal window whose title contains it (Windows Terminal: the title of its tab in front)
-  JT_TITLE=$t JT_PROCS=$TERM_PROCS powershell.exe -NoProfile -NonInteractive -Command '
-    $w = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -match ("^(" + $env:JT_PROCS + ")$") -and
-         $_.MainWindowTitle.ToLower().Contains($env:JT_TITLE.ToLower()) } | Select-Object -First 1
-    if (-not $w) { exit 1 }
-    if (-not (New-Object -ComObject WScript.Shell).AppActivate($w.Id)) { exit 1 }' >/dev/null 2>&1 ;;
+  "$PY" "$WI" focus "$t" ;;
+send)
+  # type a message and Return into the one terminal window with that title (none or two: exit 1, nothing typed)
+  t=${2:?title}; shift 2; [ $# -gt 0 ] || { echo "jarvis-term send: no text" >&2; exit 2; }
+  "$PY" "$WI" send "$t" "$*" ;;
 focus-tty) exit 1 ;;
-*) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+*) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

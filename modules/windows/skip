@@ -31,6 +31,13 @@
 .config/systemd/user/jarvis-nudge.service
 .config/systemd/user/jarvis-return.service
 .config/systemd/user/service.d/*
+# Work: the Discord drivers read Omarchy's notifications and type through wtype (skipped on the Mac too)
+.local/bin/jarvis-discord
+.local/bin/jarvis-reply
+.config/systemd/user/jarvis-discord.service
+.config/voice-command/*
+# Self: the idle watcher is a Quickshell instance (the Windows timeline asks Windows instead)
+.config/jarvis/self-idle/*
 # Self-update pulls the kit from GitHub's main, which has no Windows support yet: off until the windows branch is merged
 .config/systemd/user/jarvis-kit-update.service
 .config/systemd/user/jarvis-kit-update.timer

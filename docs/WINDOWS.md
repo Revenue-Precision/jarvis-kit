@@ -4,7 +4,9 @@ Jarvis for Windows runs the same kit scripts as Omarchy and the Mac, in Git Bash
 few Linux commands they use, and Task Scheduler in place of systemd. So far: the **core** module (Claude jobs, the
 morning brief, Needs You, the scheduled jobs, the voice through Windows' own speech) and the **agents** module (one
 Claude Code session per product repo, your main Jarvis session, and every Claude Code session on the PC listed with
-what it's doing). What each script does on Windows, and what comes in later slices, is in
+what it's doing), the **work** module (night shift, backlog and autopilot, PR watcher and reviewer, report fixer,
+the meeting guard) and the opt-in **self** module (the window timeline and the weekly report). The desktop module is
+Hyprland's and isn't for Windows. What each script does on Windows, and what comes in later slices, is in
 [WINDOWS-CAPABILITIES.md](WINDOWS-CAPABILITIES.md).
 
 ## What you need
@@ -87,8 +89,28 @@ tasks, takes the hooks out of `settings.json`, removes the files and puts the ba
 - **Terminals.** `jarvis-term` opens agent sessions and your main Jarvis session in **Windows Terminal** (or Git
   Bash's own window, mintty; `JARVIS_TERMINAL=wt|mintty` in kit.env), running in Git Bash with Jarvis's PATH.
   `jarvis-sessions open <id>` brings a session's window forward by its title, or resumes a closed one in a new window.
-- **Sending a message to a session** (`jarvis-session send`, `jarvis-sessions send`) can't type into a Windows
-  terminal yet: the text goes on the clipboard and the window opens, for you to paste (Ctrl+V) and press Return.
+- **Sending a message to a session** (`jarvis-session send`, `jarvis-sessions send`, `jarvis-term send`) types it
+  into the session's own terminal window, with the Mac's rules: exactly one terminal window may carry the session's
+  name (none or two: nothing is typed); it is brought forward, and only if that same window is then in front is the
+  text typed (as Unicode key presses, so nothing in it acts as a shortcut) and Return pressed. Otherwise the text
+  goes on the clipboard for you to paste. A session waiting on a question or a permission is never typed into.
+  Windows Terminal names a window after its tab in front, so a session in a background tab isn't found.
+
+### The work module on Windows
+
+- **Meeting guard** (`jarvis-meetings`): a live call is an app using the microphone, from Windows' own privacy
+  records (the ones behind the microphone icon in the taskbar); music is paused through Windows' media controls, and
+  only players that are playing (a paused one is never started). The heads-up's Join opens your default browser.
+- Everything else (night shift, backlog, autopilot, PR watcher and reviewer, report fixer, metrics review, release
+  merger, SEO and parity checks, the watcher) is the same scripts, on Task Scheduler.
+- The `omarchy` commands the scripts call (open a browser, read a report, a small text box, lock, the media keys)
+  have Windows stand-ins.
+
+### The self module on Windows
+
+`jarvis-self-timeline` looks at the window in front and your last input once a second and writes the same timeline
+as on Omarchy (programs instead of window classes, locked screen counts as idle), so `jarvis-self-report` works
+unchanged. Terminal titles that look like a command line are cut to the program's name. Nothing leaves the PC.
 
 ### Schedules: systemd units to Task Scheduler
 
@@ -145,9 +167,11 @@ The tests never register a task, show a toast or speak. After a real install, ch
 5. `jarvis-do "say hello in one line"` runs a real Claude job; `jarvis-jobs` lists it.
 6. A Claude Code session that asks permission shows in `jarvis-needs` and `jarvis-sessions`.
 7. `jarvis-session` opens your main Jarvis session in Windows Terminal; `jarvis-term focus Jarvis` brings it back
-   in front.
+   in front; `jarvis-session send "hello"` types into it.
+8. During a call (Zoom, Meet in a browser), `jarvis-meetings watch` pauses music once and keeps Jarvis quiet.
+9. With the self module: after a few hours, `jarvis-self-report` shows where your time went.
 
 ## Not on Windows yet
 
-The work and self modules; typing into a session's terminal; the voice path (talk key, wake word, Kokoro); the HUD; Jarvis Chat; window
+The Discord drivers; the voice path (talk key, wake word, Kokoro); the HUD; Jarvis Chat; window
 control. [WINDOWS-CAPABILITIES.md](WINDOWS-CAPABILITIES.md) has the list and the plan.

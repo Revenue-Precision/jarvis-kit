@@ -286,6 +286,8 @@ def send_window(r, text):
     title = (r.get("title") or "").strip()
     if len(title) < 3 or title in (r.get("folder"), r["id"][:8]):
         return False   # no name of its own: its window can't be told apart from any other terminal
+    if sys.platform == "win32":   # Jarvis for Windows: jarvis-term applies the same rules (one window, in front, then type)
+        return subprocess.run([str(BIN / "jarvis-term"), "send", title, text], capture_output=True).returncode == 0
     want = title.lower()
     wins = mac_json("windows", "--all", "--json") or []
     hits = [w for w in wins if isinstance(w, dict) and TERM_APPS.fullmatch(str(w.get("app", "")))

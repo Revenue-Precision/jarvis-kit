@@ -1,0 +1,3 @@
+#!/bin/bash
+# Omarchy's browser launcher, on Windows: the default browser (xdg-open's stand-in), at the given address.
+exec xdg-open "${1:-https://www.google.com}"

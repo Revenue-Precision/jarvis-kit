@@ -33,4 +33,5 @@ fi
 # Every Python script reads and prints UTF-8 (Windows would pick the old code page, and an emoji in a title would crash it)
 export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
 [ -n "${LANG:-}${LC_ALL:-}" ] || export LANG=C.UTF-8
+export JARVIS_OS=windows   # the few shared scripts that do something different on Windows look at this
 unset _jw_shims _jw_x _jw_p

@@ -21,7 +21,7 @@ box vs the Jarvis chat, agents, `jarvis doctor`, voice, when stuck).
 **Three versions:** the **laptop** kit (Omarchy; modules below, `./install.sh`), **Jarvis for Mac** (macOS 13+,
 `./install-mac.sh`, see [docs/MAC.md](docs/MAC.md): the same modules, with Hammerspoon in place of Hyprland and the
 Omarchy shell, plus a "Needs you" tray and routines), **Jarvis for Windows** (the `windows` branch, in progress:
-`.\install-windows.ps1`, see [docs/WINDOWS.md](docs/WINDOWS.md): the core and agents modules in Git Bash, with Task Scheduler
+`.\install-windows.ps1`, see [docs/WINDOWS.md](docs/WINDOWS.md): core, agents, work and self in Git Bash, with Task Scheduler
 in place of systemd) and the **team server** (Ubuntu 24.04, headless,
 `./install.sh --profile server`, see [docs/server-setup.md](docs/server-setup.md)).
 
