@@ -31,11 +31,14 @@ import "chat"
 // The lines that fit are worked out from the room beside the card and the text as
 // laid out at 2 to 5 lines (hidden copies of it), never from the drawn text, so a
 // lower cap cannot move the toast back and forth. VoiceOver reads the whole message.
-// When its place changes while it shows (the first message sent, the welcome
-// scrolled, the window resized past a fit), it fades out (Mac.motion.fast, the exit
-// easing), waits 32 ms, moves (and takes its new line cap) while out of sight, waits
-// 32 ms, and fades back in (Mac.motion.base, the base easing) at the new place rather
-// than jumping; with Reduce Motion it simply moves.
+// When its place or its line cap changes while it shows (the first message sent, the
+// welcome scrolled, the draft grown, the window resized past a fit), it keeps where it
+// was drawn and its cap, fades out (Mac.motion.fast, the exit easing), waits 32 ms,
+// moves (and takes its new line cap) while out of sight, waits 32 ms, and fades back in
+// (Mac.motion.base, the base easing) at the new place rather than jumping or re-wrapping
+// in sight; it decides once the change has settled, so one that ends where it began
+// does not fade. Within one place and cap it follows. A new message while one shows
+// takes its own place and cap at once. With Reduce Motion it simply moves.
 Item {
     id: root
     // Mac: where the content starts (the sidebar's width while it shows).
@@ -53,8 +56,18 @@ Item {
     property var action: null
     function show(message, ok, actionText, action) {
         good = !!ok
+        // Mac: a new message while one shows takes its place and lines at once (no fade for
+        // the old one's place, nor the new text drawn in the old one's lines)
+        const fresh = isMac && root.visible && (label.text !== message || root.actionText !== (actionText || ""))
+        if (fresh) {
+            placeMove.stop()
+            placeHeld = false
+            placeFade = 1
+            newText = true
+        }
         label.text = message
         root.actionText = actionText || ""
+        newText = false
         root.action = action || null
         opacity = 1
         timer.interval = isMac ? (root.actionText.length > 0 ? 6000 : 4000) : 6000
@@ -143,28 +156,47 @@ Item {
                 return { key: "offCardRow", welcome: "offCardRow", y: y, lines: 2 }
         return { key: "welcome", welcome: "bottomFallback", y: bottom2, lines: 2 }
     }
-    // Mac: a move between places while it shows fades it out, moves it, and fades it back
-    // in (placeFade dims the drawn toast); a change within a place (a window resize, the
-    // composer growing) it simply follows.
+    // Mac: a move between places, or a change of its line cap, while it shows fades it out,
+    // moves it (with its new cap), and fades it back in (placeFade dims the drawn toast); any
+    // other change within a place (a window resize, the welcome scrolled, the composer growing)
+    // it simply follows. On the first sign of such a change it holds where it was drawn and
+    // its cap (placeHeld), and decides once the bindings have settled (decideMove, at the next
+    // turn of the event loop): one change can pass through half-updated places on its way (the
+    // hidden copies are laid out one at a time), and it fades only if the settled place still
+    // differs.
     property real placeFade: 1
     property bool placeHeld: false
     property real heldY: 0
     property int heldLines: 5
+    property string heldKey: ""
+    property bool newText: false
     property string lastKey: ""
     property real lastY: 0
     property int lastLines: 5
     // Mac: the most lines the drawn text takes now (held with the place while it fades out)
     readonly property int lineCap: placeHeld ? heldLines : place ? place.lines : 5
+    function movedFrom(key, y, lines) {
+        return !!place && ((place.key !== key && Math.abs(place.y - y) > 1) || place.lines !== lines)
+    }
+    function decideMove() {
+        if (!placeHeld)
+            return
+        // (from where the fade is now, when it was still coming back in)
+        if (root.visible && root.movedFrom(heldKey, heldY, heldLines))
+            placeMove.restart()
+        else
+            placeHeld = false
+    }
     onPlaceChanged: {
         if (!place)
             return
-        const moving = lastKey !== "" && place.key !== lastKey && Math.abs(place.y - lastY) > 1
-                       && root.visible && Mac.motion.move > 0
-        if (moving && !placeHeld) {
+        if (lastKey !== "" && !placeHeld && !newText && root.visible && Mac.motion.move > 0
+                && root.movedFrom(lastKey, lastY, lastLines)) {
+            heldKey = lastKey
             heldY = lastY
             heldLines = lastLines
             placeHeld = true
-            placeMove.restart()
+            Qt.callLater(root.decideMove)
         }
         lastKey = place.key
         lastY = place.y

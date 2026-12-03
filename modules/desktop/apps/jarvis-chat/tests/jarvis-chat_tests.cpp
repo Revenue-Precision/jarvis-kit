@@ -2880,17 +2880,21 @@ ApplicationWindow {
             offRow += rule == "e";
         };
 
-        // each frame while it shows: where it is drawn, how strongly, and in how many lines
-        struct Frame { qreal y, opacity; int lines; qint64 ms; };
+        // each frame while it shows: where it is drawn, how strongly, in how many lines and how tall
+        struct Frame { qreal y, opacity; int lines; qreal height; qint64 ms; };
         QList<Frame> frames;
         QElapsedTimer clock;
         clock.start();
         const auto sample = [&] {
             frames << Frame{toastItem->mapToScene(QPointF(0, 0)).y(),
-                            toastItem->opacity() * toastItem->property("placeFade").toReal(), lineCount(), clock.elapsed()};
+                            toastItem->opacity() * toastItem->property("placeFade").toReal(), lineCount(),
+                            toastItem->height(), clock.elapsed()};
         };
         const QMetaObject::Connection connection = connect(window, &QQuickWindow::afterAnimating, window, sample);
-        // a move of more than 24 pt from one drawn frame to the next happens out of sight
+        // a move of more than 24 pt from one drawn frame to the next happens out of sight, and so
+        // does any change of its line count or height (a new line cap: Toast.qml fades for it and
+        // holds the old cap while it fades out)
+        int rewraps = 0;
         auto checkFades = [&](const QString &where) {
             for (int i = 1; i < frames.size(); ++i) {
                 const Frame &a = frames[i - 1], &b = frames[i];
@@ -2898,13 +2902,20 @@ ApplicationWindow {
                     QVERIFY2(std::max(a.opacity, b.opacity) <= 0.25,
                              qPrintable(QString("%1: jumped %2 -> %3 at opacity %4 -> %5").arg(where).arg(a.y).arg(b.y)
                                             .arg(a.opacity).arg(b.opacity)));
+                const bool rewrapped = b.lines != a.lines || qAbs(b.height - a.height) > 0.5;
+                rewraps += rewrapped;
+                if (rewrapped && a.opacity > 0 && b.opacity > 0)
+                    QVERIFY2(std::max(a.opacity, b.opacity) <= 0.25,
+                             qPrintable(QString("%1: from %2 lines (%3 tall) to %4 lines (%5 tall) at opacity %6 -> %7, at %8")
+                                            .arg(where).arg(a.lines).arg(a.height).arg(b.lines).arg(b.height)
+                                            .arg(a.opacity).arg(b.opacity).arg(b.y)));
             }
             frames.clear();
         };
         // settled: no change of place, height or lines over the next frames
         auto checkSettled = [&](const QString &where) {
             QTest::qWait(450);   // a fade out and back in takes 364 ms
-            frames.clear();
+            checkFades(where);
             const QString before = eval("toast.y + ' ' + toast.height + ' ' + toast.lineCap + ' ' + toast.welcomePlace").toString();
             QTest::qWait(250);
             for (const Frame &f : frames)
@@ -2967,10 +2978,38 @@ ApplicationWindow {
         QVERIFY2(below > 0 && above > 0 && cut > 0,
                  qPrintable(QString("beside the card %1 times (below %2, above %3), cut %4 times").arg(beside).arg(below).arg(above).arg(cut)));
 
-        // typing a draft line by line, scrolling and resizing with the long toast up: it settles
-        // after each step, and every move between places fades
+        // a new message while one shows beside the card takes its own place and lines at once: no
+        // frame draws it in the old message's lines at the old place (out of the window, or on the card)
         window->resize(720, 480);
         QTRY_COMPARE(window->height(), 480);
+        setDraft(15);
+        QTest::qWait(100);
+        flick->setProperty("contentY", std::round(0.45 * (flick->property("contentHeight").toReal() - flick->height())));
+        QTest::qWait(50);
+        for (const int from : {3, 6, 3}) {
+            const int to = from == 3 ? 6 : 3;
+            showSettled(message[from - 1]);
+            const QString where = QString("720x480, a 15-line draft, %1 lines, then %2 lines").arg(from).arg(to);
+            check(where + " (before)", from, 480);
+            if (QTest::currentTestFailed())
+                return;
+            frames.clear();
+            eval("toast.show(\"" + message[to - 1] + "\")");
+            QTest::qWait(500);
+            const QRectF c = card();
+            for (const Frame &f : frames)
+                if (f.opacity > 0)
+                    QVERIFY2(f.y + f.height <= 480 && f.y >= 0 && (f.y >= c.bottom() || f.y + f.height <= c.top()),
+                             qPrintable(QString("%1: drawn at %2..%3 (opacity %4, %5 lines), card %6..%7").arg(where).arg(f.y)
+                                            .arg(f.y + f.height).arg(f.opacity).arg(f.lines).arg(c.top()).arg(c.bottom())));
+            frames.clear();
+            check(where, to, 480);
+            if (QTest::currentTestFailed())
+                return;
+        }
+
+        // typing a draft line by line, scrolling and resizing with the long toast up: it settles
+        // after each step, and every move between places fades
         setDraft(0);
         QTest::qWait(100);
         flick->setProperty("contentY", std::round(0.45 * (flick->property("contentHeight").toReal() - flick->height())));
@@ -3003,6 +3042,7 @@ ApplicationWindow {
         checkFades("typing, scrolling and resizing");
         if (QTest::currentTestFailed())
             return;
+        QVERIFY2(rewraps > 0, "the line count never changed while it showed");
 
         // files attached: the card grows until not even two lines fit beside it
         QStringList files;
