@@ -481,9 +481,10 @@ QVariantList Backend::kitModelChoices(const QByteArray &listJson) {
         const QJsonObject model = value.toObject();
         const QString name = model.value("name").toString();
         const QString engine = model.value("engine").toString();
-        // Claude's and Gemini's have their own entries already.
-        if (name.isEmpty() || engine == "claude" || engine == "anthropic" || engine == "agy" || engine == "gemini"
-            || !model.value("enabled").toBool(true))
+        // Only a model on this computer that Claude Code runs: Claude's and Gemini's have their own entries
+        // already, and the kit's other tools (ChatGPT, an API, ...) answer one prompt at a time, with no thread
+        // for a chat to stay on.
+        if (name.isEmpty() || engine != "local" || !model.value("enabled").toBool(true))
             continue;
         list.append(QVariantMap{{"id", "kit:" + name},
                                 {"label", model.value("label").toString(name)},

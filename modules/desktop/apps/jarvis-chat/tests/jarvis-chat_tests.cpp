@@ -5483,8 +5483,12 @@ ApplicationWindow {
             json("{'models': [{'name': 'fast', 'engine': 'claude', 'label': 'Fast'}, "
             "{'name': 'local', 'engine': 'local', 'label': 'Local (qwen3-coder)', 'enabled': true, "
             "'available': false}, "
-            "{'name': 'spare', 'engine': 'local', 'label': 'Spare', 'enabled': false}]}"));
-        QCOMPARE(choices.size(), 2);   // Claude's are in the list already; one that is switched off isn't offered
+            "{'name': 'spare', 'engine': 'local', 'label': 'Spare', 'enabled': false}, "
+            "{'name': 'codex', 'engine': 'codex', 'label': 'ChatGPT (Codex)', 'enabled': true}, "
+            "{'name': 'ollama', 'engine': 'api', 'label': 'gemma (on this computer)', 'enabled': true}]}"));
+        // Claude's are in the list already; one that is switched off isn't offered, and neither are the kit's
+        // other tools, which answer one prompt at a time and can't keep a chat's thread
+        QCOMPARE(choices.size(), 2);
         QCOMPARE(choices[0].toMap().value("id").toString(), QString("auto"));
         QCOMPARE(choices[1].toMap().value("id").toString(), QString("kit:local"));
         QCOMPARE(choices[1].toMap().value("available").toBool(), false);
