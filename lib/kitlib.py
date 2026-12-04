@@ -2,7 +2,9 @@
 """jarvis-kit helpers, called by install.sh and bin/jarvis-kit (no third-party modules).
 
   kitlib.py env-get   ENVFILE KEY                       print one value ($HOME expanded)
-  kitlib.py env-write OUT KEY=VALUE...                  write kit.env (validates values)
+  kitlib.py env-write OUT KEY=VALUE...                  write kit.env (validates values). An existing file is edited in
+                                                        place: changed keys rewritten, new keys added at the end, every
+                                                        other line (comments, blank lines, other keys) kept
   kitlib.py render    ENVFILE SRC DST                   fill @@VAR@@ placeholders from kit.env (+ @@HOME@@)
   kitlib.py placeholders FILE...                        list the @@VAR@@ names used
   kitlib.py binds-scan HYPRDIR FRAGMENT...              TSV of clashes: key, ours, theirs, kind(bind|rebind)
@@ -46,6 +48,48 @@ def render(envfile, src, dst):
     os.replace(tmp, dst)
     for m in missing:
         print(f"warning: {dst}: @@{m}@@ has no value in kit.env (left as is)", file=sys.stderr)
+
+
+HEADER = ["# jarvis-kit settings. Installs and updates change only the values they set; your comments and other lines stay.",
+          "# Bash-style KEY=\"value\". Scripts read it at run time. After a change, run: jarvis-kit render (it refills the config"
+          " files you haven't edited; next to one you edited it writes <file>.kit-new for you to compare).",
+          "# $HOME is allowed in values; quotes, backslashes, backticks and $( are not."]
+OLD_HEADER = {"# jarvis-kit settings. Written by install.sh; edit freely, then run: jarvis-kit render": HEADER[0],
+              "# Bash-style KEY=\"value\". Scripts read it at run time; config templates are filled from it by jarvis-kit render.": HEADER[1]}
+ENV_LINE = re.compile(r"^\s*([A-Z][A-Z0-9_]*)\s*=(.*)$")
+
+
+def env_write(out, pairs):
+    """Write kit.env. A file that is there already keeps its lines: a key whose value changed is rewritten where it is,
+    a new key goes at the end, and comments, blank lines and keys not given stay as they are."""
+    want = {}
+    for p in pairs:
+        k, _, v = p.partition("=")
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", k):
+            sys.exit(f"bad key: {k}")
+        if BAD_VALUE.search(v):
+            sys.exit(f'{k}: value may not contain quotes, backslashes, backticks or "$(": {v}')
+        want[k] = v
+    try:
+        lines = open(out, encoding="utf-8").read().splitlines()
+    except OSError:
+        lines = list(HEADER)
+    seen = set()
+    for i, line in enumerate(lines):
+        if line in OLD_HEADER:
+            lines[i] = OLD_HEADER[line]
+            continue
+        m = ENV_LINE.match(line)
+        if not m or m.group(1) not in want:
+            continue
+        k = m.group(1)
+        seen.add(k)
+        if m.group(2).strip().strip('"').strip("'") != want[k]:
+            lines[i] = f'{k}="{want[k]}"'
+    lines += [f'{k}="{v}"' for k, v in want.items() if k not in seen]
+    tmp = out + ".tmp"
+    open(tmp, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+    os.replace(tmp, out)
 
 
 def key_of(keys):
@@ -132,20 +176,7 @@ def main(a):
     if cmd == "env-get":
         print(expand(read_env(a[1]).get(a[2], "")))
     elif cmd == "env-write":
-        out, pairs = a[1], a[2:]
-        lines = ["# jarvis-kit settings. Written by install.sh; edit freely, then run: jarvis-kit render",
-                 "# Bash-style KEY=\"value\". Scripts read it at run time; config templates are filled from it by jarvis-kit render.",
-                 "# $HOME is allowed in values; quotes, backslashes, backticks and $( are not."]
-        for p in pairs:
-            k, _, v = p.partition("=")
-            if not re.fullmatch(r"[A-Z][A-Z0-9_]*", k):
-                sys.exit(f"bad key: {k}")
-            if BAD_VALUE.search(v):
-                sys.exit(f'{k}: value may not contain quotes, backslashes, backticks or "$(": {v}')
-            lines.append(f'{k}="{v}"')
-        tmp = out + ".tmp"
-        open(tmp, "w", encoding="utf-8").write("\n".join(lines) + "\n")
-        os.replace(tmp, out)
+        env_write(a[1], a[2:])
     elif cmd == "render":
         render(a[1], a[2], a[3])
     elif cmd == "placeholders":

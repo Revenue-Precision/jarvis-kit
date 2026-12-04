@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""wl-paste for macOS: --list-types, -t image/png, [-n] [-t text/plain]."""
+import re, subprocess, sys
+a = sys.argv[1:]
+want = a[a.index("-t") + 1] if "-t" in a and a.index("-t") + 1 < len(a) else ("list" if "--list-types" in a or "-l" in a else "text/plain")
+
+def osa(script):
+    try: return subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=5).stdout
+    except Exception: return ""
+
+if want == "list":
+    info = osa("clipboard info")
+    if "PNGf" in info or "TIFF" in info: print("image/png")
+    if "utf8" in info.lower() or "string" in info or "«class ut16»" in info: print("text/plain")
+elif want.startswith("image/"):
+    m = re.search(r"«data PNGf([0-9A-Fa-f]+)»", osa("the clipboard as «class PNGf»"))
+    if not m: sys.exit(1)
+    sys.stdout.buffer.write(bytes.fromhex(m.group(1)))
+else:
+    out = subprocess.run(["pbpaste"], capture_output=True).stdout
+    if "-n" not in a and not out.endswith(b"\n"): out += b"\n"
+    sys.stdout.buffer.write(out)

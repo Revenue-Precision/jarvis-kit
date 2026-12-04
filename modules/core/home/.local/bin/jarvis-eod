@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # End-of-day wrap (18:00): what got done today, what carries over. Spoken + $JARVIS_BRIEFS_DIR/<date>-eod.md
 # If the screen is locked at 18:00 it waits (up to 3h) until you're back.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 ME=${JARVIS_USER_NAME:-the user}; VN=${JARVIS_VOICE_NAME:-Jarvis}
 BRIEFS=${JARVIS_BRIEFS_DIR:-$HOME/Work/briefs}; WORKDIR=${JARVIS_WORK_DIR:-$HOME/Work}; WORKCTX=${JARVIS_WORK_CONTEXT:-$HOME/Work/JARVIS-WORK.md}
 [ -x ~/.local/bin/jarvis-backlog ] && { ~/.local/bin/jarvis-backlog sync >/dev/null 2>&1 || true; }   # tick backlog items whose PRs merged
-for _ in $(seq 720); do pgrep -x hyprlock >/dev/null || break; sleep 15; done
-pgrep -x hyprlock >/dev/null && exit 0
+for _ in $(seq 720); do ~/.local/bin/jarvis-locked || break; sleep 15; done
+~/.local/bin/jarvis-locked && exit 0
 DAY=$(date +%F); OUT=$BRIEFS/$DAY-eod.md; mkdir -p "$BRIEFS"
 DONE=$(~/.local/bin/jtask json | jq -r --arg d "$DAY" '.tasks[] | select(.done and (.done|startswith($d))) | "- " + .text + (if .owner=="claude" then " (Jarvis)" else "" end)')
 OPEN=$(~/.local/bin/jtask list 2>/dev/null)

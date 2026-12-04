@@ -613,7 +613,8 @@ def review(cfg, prod, card, pr, diff=None):
         "-p", "--model", cfg.get("review_model", "claude-opus-5-5"), "--output-format", "json",
         "--max-turns", str(cfg.get("turns", {}).get("review", 25)), "--tools", "",
         "--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}']
-    env = dict(os.environ, JARVIS_NO_DB_WRITES="1")
+    # JARVIS_NO_ROUTE: the loop picks its own models; models.json routing never moves a review to another tool
+    env = dict(os.environ, JARVIS_NO_DB_WRITES="1", JARVIS_NO_ROUTE="1")
     r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=1800, cwd=str(STATE_DIR), env=env)
     if r.returncode == 75:
         return {"verdict": "skipped", "why": scrub(r.stderr.strip(), 200)}
@@ -831,7 +832,8 @@ Rules for this run:
                    JARVIS_AGENT_MODEL=self.cfg.get("model", "claude-opus-5-5"),
                    JARVIS_MAX_TURNS=str(self.cfg.get("turns", {}).get("build", 80)),
                    JARVIS_AGENT_SETTINGS=self.hook_settings(), JARVIS_RESULT_FILE=str(rf), JARVIS_QUIET="1",
-                   JARVIS_AGENT_WAIT="60", JARVIS_LOOP_BASE=base, JARVIS_LOOP_CARD=card["code"], JARVIS_LOOP_BRANCH=branch)
+                   JARVIS_AGENT_WAIT="60", JARVIS_LOOP_BASE=base, JARVIS_LOOP_CARD=card["code"], JARVIS_LOOP_BRANCH=branch,
+                   JARVIS_NO_ROUTE="1")
         env.pop("JARVIS_ITEM", None)
         if not self.cfg.get("db_writes", False):   # loop runs never touch the database; a migration is a "DB steps" item
             env["JARVIS_NO_DB_WRITES"] = "1"

@@ -1,0 +1,9 @@
+#!/bin/bash
+# jrun SCRIPT [args...] — how every kit bash script starts on a Mac. install.sh points each script's first line here
+# ("#!/bin/bash <home>/.local/share/jarvis/mac/jrun"), so the script itself is untouched from line 2 on: it gets the
+# kit PATH (env.sh) and Homebrew's bash 5 whether launchd, Hammerspoon, Jarvis Chat, a terminal or Claude started it.
+. "$HOME/.local/share/jarvis/mac/env.sh"
+s=$1; shift
+b=${JARVIS_BREW:+$JARVIS_BREW/bin/bash}
+[ -n "$b" ] && [ -x "$b" ] || b=$(command -v bash)
+exec "$b" "$s" "$@"

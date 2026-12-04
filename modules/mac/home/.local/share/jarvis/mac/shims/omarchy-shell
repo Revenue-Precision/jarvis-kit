@@ -1,0 +1,13 @@
+#!/bin/bash
+# Omarchy's shell IPC, on a Mac: media keys, Do Not Disturb and the type-to-Jarvis box go to jarvis-mac.
+[ "${1:-}" = -q ] && shift
+M=$HOME/.local/bin/jarvis-mac
+case "${1:-} ${2:-}" in
+  "media playPause") exec "$M" media playpause ;;   "media next") exec "$M" media next ;;
+  "media previous")  exec "$M" media previous ;;
+  "notifications setDnd") exec "$M" dnd "${3:-on}" ;;
+  "notifications isDnd")  "$M" dnd status 2>/dev/null || echo off ;;
+  "jarvis-prompt toggle") exec "$M" prompt ;;
+  "omarchy.indicators refresh") exit 0 ;;
+  *) exit 0 ;;
+esac

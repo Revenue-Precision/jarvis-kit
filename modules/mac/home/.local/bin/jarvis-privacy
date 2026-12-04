@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# jarvis-privacy — ⌃⌥⇧P. Camera and microphone listening fully off (the wake word and the hand gestures stop, the camera
+# light goes out, the microphone is released), or back on. Whatever it switched off comes back at the next login.
+# Holding the talk keys (⌃⌥V) still works while it is off: that only listens while you hold them.
+# It only ever brings back what it switched off itself, and only what is still switched on in Jarvis (if you turned hand
+# gestures off in the menu in the meantime, they stay off). It never switches the camera or the wake word on by itself.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
+ST=~/.local/state/jarvis; WAS=$ST/privacy-was; mkdir -p "$ST"
+key=$(~/.local/bin/jarvis-mac shortcut privacy 2>/dev/null)
+name() { case $1 in jarvis-wake) echo 'the wake word ("Hey Jarvis")' ;; jarvis-gestures) echo "hand gestures" ;; esac; }
+list() { local out="" u; for u in "$@"; do out="${out:+$out and }$(name "$u")"; done; echo "$out"; }
+on=()
+for u in jarvis-wake jarvis-gestures; do systemctl --user is-active --quiet "$u" && on+=("$u"); done
+if [ ${#on[@]} -gt 0 ]; then                     # something is listening or watching: off
+  systemctl --user stop "${on[@]}"
+  printf '%s\n' "${on[@]}" > "$WAS"; touch "$ST/privacy"
+  ~/.local/bin/jarvis-note "Camera and mic listening are off.${key:+ $key turns them back on.}" 5
+  exit 0
+fi
+was=(); back=()
+if [ -s "$WAS" ]; then mapfile -t was < "$WAS"; fi   # what this key switched off earlier
+for u in "${was[@]}"; do                             # ...less anything switched off for good since (Jarvis menu, jarvis-ctl)
+  case $u in jarvis-wake|jarvis-gestures) systemctl --user is-enabled --quiet "$u" && back+=("$u") ;; esac
+done
+rm -f "$WAS" "$ST/privacy"
+if [ ${#back[@]} -gt 0 ]; then
+  systemctl --user start "${back[@]}"
+  ~/.local/bin/jarvis-note "On again: $(list "${back[@]}")." 5
+else
+  ~/.local/bin/jarvis-note "Nothing to switch off: the wake word and hand gestures aren't on. Jarvis only listens while you hold the talk keys." 6
+fi

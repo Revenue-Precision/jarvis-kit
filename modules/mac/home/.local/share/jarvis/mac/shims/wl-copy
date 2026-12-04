@@ -1,0 +1,3 @@
+#!/bin/bash
+# wl-copy for macOS: text from the arguments or stdin goes to the clipboard.
+if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then printf '%s' "$*" | pbcopy; else pbcopy; fi

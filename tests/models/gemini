@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# stand-in for the Gemini command line when it isn't in a terminal: the prompt on stdin, one JSON object back
+# (--output-format json). One JSON line per call, like the codex stand-in. $FX/mode-gemini: "fail", "limit".
+in=$(cat)
+jq -cn --arg in "$in" --arg n "$(ls -A | wc -l | tr -d ' ')" '{args: $ARGS.positional, stdin: $in, files_here: ($n | tonumber)}' --args -- "$@" >> "$FX/gemini.jsonl"
+case $(cat "$FX/mode-gemini" 2>/dev/null) in
+  fail) echo "Error: something broke" >&2; exit 1 ;;
+  limit) jq -cn '{error: {type: "Error", message: "Quota exceeded for this model: RESOURCE_EXHAUSTED"}}'; exit 1 ;;
+esac
+echo "Loaded cached credentials."   # a line before the JSON: the reader has to cope
+jq -cn --arg r "gemini: ${in:0:80}" '{response: $r, stats: {models: {flash: {tokens: {prompt: 12, candidates: 5}}}}}'

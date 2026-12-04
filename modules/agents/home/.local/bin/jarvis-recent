@@ -8,6 +8,7 @@ A session counts when it has a title (named with -n, or Claude's auto title) or 
 agent in ~/.config/jarvis/agents.json. Headless jobs (no title) and /tmp sessions are skipped.
 Windows launch with a clean env so the transcript is always saved (lost-agent fix, 26 Nov 2026).
 """
+if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
 import json, os, re, subprocess, sys, time
 from pathlib import Path
 
@@ -88,6 +89,8 @@ def open_session(sid):
     by_session = {v.get("session"): k for k, v in agents().items() if v.get("session")}
     if sid in by_session:   # registered agent: jarvis-agent focuses its window or resumes it
         os.execv(str(HOME / ".local/bin/jarvis-agent"), ["jarvis-agent", "open", by_session[sid]])
+    if sys.platform == "darwin" and os.access(HOME / ".local/bin/jarvis-sessions", os.X_OK):   # a Mac: no hyprctl / ghostty classes
+        os.execv(str(HOME / ".local/bin/jarvis-sessions"), ["jarvis-sessions", "open", sid])
     p = find(sid)
     if not p:
         subprocess.run(["notify-send", "-a", "Jarvis", "Session not found", sid]); return 1

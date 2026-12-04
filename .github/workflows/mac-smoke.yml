@@ -1,0 +1,70 @@
+# Jarvis for Mac on a real macOS runner. Runs only when started by hand (Actions > Mac smoke test > Run workflow):
+# macOS minutes cost ten times Linux ones. It checks the things tests/mac.sh can only pretend on Linux: macOS's own
+# bash 3.2 and BSD tools, Homebrew's layout, plutil and launchctl accepting the generated agents, the options of
+# Hammerspoon's own command line, the locale the scripts set.
+# It can't grant Hammerspoon its permissions, so keys, the island and the tray are still checked by a person
+# (docs/MAC.md, "First-run checklist").
+name: Mac smoke test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: What install-mac.sh says is missing
+        run: ./install-mac.sh --check
+      - name: Homebrew tools (no Hammerspoon, no Claude on a runner)
+        run: brew install bash coreutils gnu-sed findutils gawk grep jq sox cmark-gfm
+      - name: Syntax under macOS's own bash 3.2
+        run: |
+          /bin/bash --version | head -1
+          /bin/bash -n install-mac.sh lib/mac-boot.sh modules/mac/home/.local/share/jarvis/mac/env.sh \
+            modules/mac/home/.local/share/jarvis/mac/jrun modules/mac/home/.local/share/jarvis/mac/jrun-py
+      - name: Install into a throwaway HOME (real macOS, real BSD userland underneath)
+        run: |
+          export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
+          ./install.sh --yes --no-setup-voice --name Sam
+          "$HOME/.local/bin/jtask" add "Pay the hosting invoice"
+          "$HOME/.local/bin/jtask" list
+          "$HOME/.local/bin/jarvis-hud" info
+          "$HOME/.local/bin/jarvis-ctl" status
+          "$HOME/.local/bin/jarvis-needs" list
+          "$HOME/.local/bin/jarvis-kit" doctor || true
+      - name: Every unit becomes an agent plutil accepts
+        run: |
+          export HOME="$RUNNER_TEMP/home"
+          cd "$HOME/.config/systemd/user"
+          for u in *.timer brief-watch.service jarvis-nudge.service jarvis-return.service jarvis-trust.path; do
+            python3 "$HOME/.local/share/jarvis/mac/launchd.py" plist "$u" "${u%.*}.service" > "$RUNNER_TEMP/a.plist"
+            plutil -lint "$RUNNER_TEMP/a.plist" >/dev/null || { echo "bad plist for $u"; exit 1; }
+          done
+          echo "all agents lint"
+      - name: What the Mac code assumes about macOS itself
+        run: |
+          sw_vers
+          test -d /usr/share/locale/en_US.UTF-8 && echo "the en_US.UTF-8 locale is there (env.sh sets LC_CTYPE to it)"
+          test -x /usr/bin/say && test -x /usr/bin/open && test -x /usr/bin/pgrep && test -x /usr/bin/shortcuts && echo "say, open, pgrep, shortcuts are where the scripts call them"
+          env -i HOME="$RUNNER_TEMP/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash -c '. "$HOME/.local/share/jarvis/mac/env.sh"; echo "PATH=$PATH"; echo "LC_CTYPE=${LC_CTYPE:-}"; test "${LC_CTYPE:-}" = en_US.UTF-8'
+      - name: Hammerspoon's command line has the options jarvis-mac uses
+        run: |
+          brew install --cask hammerspoon
+          HS=/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs
+          test -x "$HS" && echo "hs is where jarvis-mac looks for it"
+          "$HS" -h > "$RUNNER_TEMP/hs-help.txt" 2>&1 || true
+          cat "$RUNNER_TEMP/hs-help.txt"
+          for opt in -q -t -c; do grep -q -- " $opt " "$RUNNER_TEMP/hs-help.txt" || { echo "hs has no $opt option"; exit 1; }; done
+          # -a is in hs's man page but not in its help text, so it is checked by what it does. Hammerspoon isn't running
+          # here: with -a, hs must exit at once (75, "try again later") instead of putting up "launch it now?" and waiting.
+          rc=0; "$(brew --prefix)/opt/coreutils/libexec/gnubin/timeout" 20 "$HS" -a -q -t 2 -c 'return 1' </dev/null || rc=$?
+          echo "hs -a with Hammerspoon not running: exit $rc"; test "$rc" = 75
+      - name: tests/mac.sh (pretend-Mac suite, on a real Mac), with every Hammerspoon call checked against its source
+        run: |
+          python3 -m pip install --quiet --break-system-packages lupa || true
+          git clone --quiet --depth 1 https://github.com/Hammerspoon/hammerspoon "$RUNNER_TEMP/hammerspoon"
+          HAMMERSPOON_SRC="$RUNNER_TEMP/hammerspoon" \
+          PATH="$(brew --prefix)/opt/coreutils/libexec/gnubin:$(brew --prefix)/opt/gnu-sed/libexec/gnubin:$(brew --prefix)/opt/findutils/libexec/gnubin:$(brew --prefix)/bin:$PATH" \
+            "$(brew --prefix)/bin/bash" tests/mac.sh

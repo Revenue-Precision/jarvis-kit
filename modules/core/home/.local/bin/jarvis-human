@@ -541,6 +541,9 @@ def find(d, uid):
 
 
 def main(a):
+    if a[:1] in (["-h"], ["--help"]):   # --help prints the usage above and starts nothing
+        print(__doc__.strip())
+        return 0
     cmd = a[0] if a and not a[0].startswith("--") else "list"
     rest = a[1:] if a and not a[0].startswith("--") else a
     who = me()

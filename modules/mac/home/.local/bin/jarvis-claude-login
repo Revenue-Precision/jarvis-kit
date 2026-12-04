@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# jarvis-claude-login — sign in to Claude, installing Claude Code first if it isn't there. Jarvis thinks with Claude
+# Code, on your own Claude account. The set-up window's "Sign In…" button opens this in a terminal window; you can
+# run it yourself any time.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
+set -u
+find_claude() { command -v claude 2>/dev/null || { [ -x "$HOME/.local/bin/claude" ] && echo "$HOME/.local/bin/claude"; }; }
+C=$(find_claude)
+if [ -z "$C" ]; then
+  echo "Claude Code isn't installed yet. Installing it now (Anthropic's own installer)..."
+  echo
+  tmp=$(mktemp) || exit 1
+  if ! curl -fsSL https://claude.ai/install.sh -o "$tmp"; then
+    rm -f "$tmp"; echo; echo "Couldn't download Claude Code. Check the internet connection, then click Sign In… again."; exit 1
+  fi
+  bash "$tmp"; rc=$?; rm -f "$tmp"
+  [ "$rc" -eq 0 ] || { echo; echo "The Claude Code installer stopped (see above). Try again later, or see https://claude.com/claude-code"; exit 1; }
+  hash -r 2>/dev/null
+  C=$(find_claude)
+  [ -n "$C" ] || { echo; echo "Claude Code is installed, but this window can't find it yet. Close this window and click Sign In… again."; exit 1; }
+fi
+if timeout 25 "$C" auth status --json 2>/dev/null </dev/null | grep -Eq '"loggedIn": *true'; then
+  echo "You're already signed in to Claude. You can close this window."
+  exit 0
+fi
+if "$C" auth login --help >/dev/null 2>&1 </dev/null; then   # Claude Code's own sign-in: the browser, no typing
+  echo "Your browser opens next. Sign in with your Claude account, then come back to this window."
+  echo
+  if "$C" auth login; then echo; echo "Signed in. You can close this window."; exit 0; fi
+  echo; echo "That didn't finish. Here is the other way:"
+fi
+echo "Claude opens next. To sign in:"
+echo "  1. type  /login  and press Return"
+echo "  2. sign in with your Claude account in the browser that opens"
+echo "  3. back here, type  /exit"
+echo
+exec "$C"

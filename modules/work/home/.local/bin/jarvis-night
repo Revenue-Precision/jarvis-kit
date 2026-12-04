@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Night shift: work through Claude's list (jtask --for claude), one job at a time, quietly.
 # Results land in ~/.local/share/jarvis/night/<date>.md; the morning brief reads it.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 OUT=~/.local/share/jarvis/night; mkdir -p "$OUT"; F="$OUT/$(date +%F).md"
 mapfile -t ids < <(~/.local/bin/jtask json | jq -r '.tasks[] | select(.owner=="claude" and (.done|not)) | .id')

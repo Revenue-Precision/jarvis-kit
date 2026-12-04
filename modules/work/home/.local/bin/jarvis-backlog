@@ -24,6 +24,7 @@ notBefore date, and "re-check …" / "a week after #175 is live" with no date ma
 not "due": autopilot leaves it alone until the date (a person can still start it by hand). Optional "me" in
 backlog.json names you in agent prompts when there's no kit.env.
 """
+if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
 import datetime as dt, hashlib, json, os, re, subprocess, sys
 
 H = os.path.expanduser("~")

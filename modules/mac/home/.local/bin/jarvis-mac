@@ -1,0 +1,856 @@
+#!/usr/bin/env python3
+"""jarvis-mac — control this Mac. What Jarvis (the voice, jobs, agents) uses to drive the computer, and you can too.
+
+Windows and apps
+  jarvis-mac windows [--all]            open windows as JSON (id, app, title, position, screen)
+  jarvis-mac active                     the focused window
+  jarvis-mac focus <id|app|title>       bring a window forward (opens the app if it isn't running)
+                                        [window] below: a window id, an app's name (its own window, never another
+                                        app's), or title:<words> for a window by its title
+  jarvis-mac tile <left|right|top|bottom|max|center|left-third|...> [window]
+  jarvis-mac move X Y [window] · resize W H [window] · fullscreen [on|off] [window] · minimize · close · screen next
+  jarvis-mac apps · launch <App> · quit <App> · force-quit <App> · hide <App> · unhide <App> · running <App>
+                                        quit, close, hide, press and set take the app's exact name (or bundle id):
+                                        "quit Code" never quits Xcode. focus, launch and reading take part of a name.
+  jarvis-mac spaces · space N · to-space N [window]    desktops (Mission Control shows for a moment)
+
+Inside an app, without taking over your mouse (macOS Accessibility)
+  jarvis-mac ui [app] [--all]           the window's buttons, fields, links, each with a number (--all: every
+                                        element, with the actions each control has)
+  jarvis-mac press <control> [app]      <control>: a number from ui, "Label", or role:Row#3 / role:CheckBox:Wi-Fi
+  jarvis-mac set <control> "text" [app]
+  jarvis-mac act <control> <AXAction> [app]        any action the control lists (AXIncrement, AXShowMenu, ...)
+  jarvis-mac check <control> [app] · uncheck <control> [app]     make a checkbox or switch on / off, read back
+  jarvis-mac choose <control> "item" [app]         pick an item in a pop-up menu or combo box
+  jarvis-mac select <control> [app]                select a row, tab or radio button
+  jarvis-mac focus-control <control> [app]         give that control the keyboard
+  jarvis-mac value <control> [app]                 one control's role, label, value, state and actions
+  jarvis-mac selection [app] · selection set "text" [app]      the selected text, or replace it
+  jarvis-mac read [app]                 the text in the window
+  jarvis-mac menu "File > Export…" [app] · menus [app]          pick a menu item; list them all
+  jarvis-mac exists <control> [app] · exists window <app|title:words> · exists text "words" [app]
+  jarvis-mac wait <the same as exists> [--gone] [--timeout S]   wait until it is there (or gone); default 10 s
+  jarvis-mac at X Y                     what control is at that point of the screen
+
+Keys and pointer (the fallback: these do use your keyboard / pointer for a moment)
+  jarvis-mac key "cmd+shift+t" [--to <app|window>] [--background]
+  jarvis-mac type "some text" [--to <app|window>] [--background]
+                                        --to: only if that app (or window) is in front; nothing is typed otherwise.
+                                        --background: send it to that app without bringing it forward.
+  jarvis-mac click X Y [right|double] [--in <window>] · drag X1 Y1 X2 Y2 [--in <window>] · hover X Y [--in <window>]
+  jarvis-mac scroll up|down|left|right [lines] [--at X Y] [--in <window>]
+                                        --in <window>: X Y are pixels in that window's screenshot
+  jarvis-mac pointer                    where the pointer is
+
+Screen, clipboard, system
+  jarvis-mac screenshot FILE [window|screen] [window]   answers the picture's frame (x y w h) and scale: a pixel
+                                        (px, py) is the screen point (x + px/scale, y + py/scale)
+  jarvis-mac clipboard [set "text" | image FILE | set-image FILE]
+  jarvis-mac volume [N|+N|-N|mute|unmute] · brightness [N|+N|-N] · dark [on|off|toggle] · dnd [on|off]
+  jarvis-mac media play|pause|playpause|next|previous · lock · sleep · battery · idle
+  jarvis-mac audio [list] | out "Name" | in "Name" | input-volume N | mic mute|unmute
+  jarvis-mac awake on|off               keep the Mac awake (kept across a reload of Hammerspoon)
+  jarvis-mac wifi [on|off]
+  jarvis-mac browser url|title|tabs|text|open URL|tab N|close-tab N [--app Safari]   Safari and Chromium browsers
+                                        (browser js "code" runs JavaScript in the page: for you only)
+
+Who may do what
+  The person (you, at a terminal or through Jarvis's keys) can use every verb. A model (the voice's quick brain, a
+  background job, an agent, any Claude Code session: jarvis-mac tells by a claude process among its parents) can't
+  use hs, browser js, or standdown; can't type, press keys or paste into a terminal; needs your OK (Needs you) to
+  force-quit; and is shown in the island and logged (~/.local/state/jarvis/logs/mac-actions.log) whenever it changes
+  something. One model drives windows and keys at a time: another one meanwhile gets exit code 3 ("try again in a
+  moment"), and so does one that would type or click while you are typing or moving the pointer.
+  jarvis-mac standdown [seconds|off]    keep models' hands off the Mac (the stop key ⌃⌥. does this for 60 s)
+  jarvis-mac lease · release            which model is driving windows and keys just now; let go early
+  jarvis-mac whoami                     how jarvis-mac sees whoever runs it: the person, or a model
+
+Jarvis itself
+  jarvis-mac welcome                    the set-up window (what macOS has to allow, things to try)
+  jarvis-mac selftest [--quick]         check on this Mac what works (--quick: no app is opened or driven)
+  jarvis-mac setting [list] · get <name> · set <name> <value> · reset <name|all> · voices
+                                        Jarvis's settings without an editor (mac.lua, your own file, wins)
+  jarvis-mac persona add "a rule" · undo · show   a rule for Jarvis, in ~/.config/jarvis/persona.md
+  jarvis-mac tray · prompt · keys · permissions [ask] · ready · errors · reload · ping
+  jarvis-mac hud [island|overlay|theme] island only, island and full-screen rings, or rings behind the windows;
+                                        hud say "text" [seconds] puts a short line in the island
+  jarvis-mac hs '<lua>'                 run Lua in Hammerspoon; shows what it returns (use return, not print)
+
+press and set answer with "confirmed": false when the app took the press but didn't confirm in time (a button that
+opens a dialog does this): look again with jarvis-mac ui before you repeat it. "truncated": true from ui means the
+window was too big to list in 3 seconds: name the control instead (jarvis-mac press "Label").
+Exit codes: 0 done, 1 failed or refused (the message says why), 3 busy: try again in a moment.
+
+Needs Hammerspoon running with Jarvis loaded (jarvis doctor checks). A few things work without it: launch, quit,
+volume, clipboard, lock, sleep, battery, wifi, screenshot (whole screen)."""
+import base64, json, os, re, shutil, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path.home()
+HS_PATHS = ["/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs",
+            str(HOME / "Applications/Hammerspoon.app/Contents/Frameworks/hs/hs"),
+            "/opt/homebrew/bin/hs", "/usr/local/bin/hs"]
+
+
+def find_hs():
+    env = os.environ.get("JARVIS_HS")
+    if env:
+        return env
+    for p in HS_PATHS:
+        if os.access(p, os.X_OK):
+            return p
+    return shutil.which("hs")
+
+
+def sh(*cmd, timeout=15, inp=None):
+    # The command never gets this script's own input: the hs tool reads all of its input and runs it as Lua, so inside
+    # a `while read` loop it would swallow the rest of the loop, and on a pipe that stays open it would wait for ever.
+    kw = {"input": inp} if inp is not None else {"stdin": subprocess.DEVNULL}
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout, **kw)
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        return subprocess.CompletedProcess(cmd, 124, out, f"no answer after {timeout} s")
+    except OSError as e:
+        return subprocess.CompletedProcess(cmd, 127, "", str(e))
+
+
+def osa(script):
+    return sh("osascript", "-e", script)
+
+
+HS_WAIT = 18   # seconds Hammerspoon gets to answer
+
+
+def hs_run(hs, code):
+    """One question to Hammerspoon through its `hs` tool.
+    -a  if Hammerspoon isn't running, say so and exit (without it hs puts up its own "launch it now?" alert and waits)
+    -q  only the answer, not everything else Hammerspoon prints in the meantime
+    -t  how long to wait: hs gives up after 4 seconds unless told otherwise"""
+    return sh(hs, "-a", "-q", "-t", str(HS_WAIT), "-c", code, timeout=HS_WAIT + 7)
+
+
+# Hammerspoon got the request and is still at it: saying "failed" would have the caller do it a second time
+BUSY = f"jarvis:Hammerspoon is still busy with that (no answer after {HS_WAIT} s). Check what happened before you try again."
+
+
+def busy(r):
+    return r.returncode == 124 or "timeout" in (r.stderr or "").lower()
+
+
+def hs_eval(code):
+    hs = find_hs()
+    if not hs:
+        return None, "Hammerspoon isn't installed (brew install --cask hammerspoon)"
+    r = hs_run(hs, code)
+    if r.returncode != 0 and not r.stdout.strip():
+        if busy(r):
+            return None, BUSY
+        # not running yet? start it once, quietly, and try again
+        if sh("pgrep", "-x", "Hammerspoon").returncode != 0 and not os.environ.get("JARVIS_HS"):
+            sh("open", "-ga", "Hammerspoon")
+            for _ in range(20):
+                time.sleep(0.5)
+                r = hs_run(hs, code)
+                if r.returncode == 0 or r.stdout.strip() or busy(r):   # busy: it has the request now, don't send it again
+                    break
+        if r.returncode != 0 and not r.stdout.strip():
+            if busy(r):
+                return None, BUSY
+            if "message port" in (r.stderr or ""):
+                return None, "Hammerspoon is running, but Jarvis can't reach it just now (it may be reloading). Try again in a moment; if it stays like this, run: jarvis doctor"
+            return None, (r.stderr.strip() or "Hammerspoon didn't answer (is it running? does its console show an error?)")
+    return r.stdout.strip(), None
+
+
+
+# ---------------------------------------------------------------------------------------------- who is calling
+# A model (the voice's quick brain, a background job, an agent, any Claude Code session) runs jarvis-mac through
+# Claude Code, so a `claude` process is among its parents. That is a fact a model can't change from inside its Bash
+# tool, unlike a setting. JARVIS_CALLER ("voice", "job:0101-1") only names the caller, for listings and the log.
+def _ancestors():
+    """[(pid, comm, args)] for this process's parents, nearest first."""
+    procs, argv = {}, {}
+    r = sh("ps", "-A", "-o", "pid=,ppid=,comm=", timeout=5)
+    for ln in r.stdout.splitlines():
+        p = ln.split(None, 2)
+        if len(p) >= 2 and p[0].isdigit() and p[1].isdigit():
+            procs[int(p[0])] = (int(p[1]), p[2].strip() if len(p) > 2 else "")
+    r = sh("ps", "-A", "-o", "pid=,args=", timeout=5)
+    for ln in r.stdout.splitlines():
+        p = ln.strip().split(None, 1)
+        if p and p[0].isdigit():
+            argv[int(p[0])] = p[1] if len(p) > 1 else ""
+    out, pid, seen = [], os.getppid(), set()
+    while pid > 1 and pid in procs and pid not in seen and len(out) < 40:
+        seen.add(pid)
+        out.append((pid, procs[pid][1], argv.get(pid, "")))
+        pid = procs[pid][0]
+    return out
+
+
+def _is_claude(comm, args):
+    """Claude Code: the `claude` program itself, or a script or node run of it (bash .../claude, node .../claude)."""
+    if os.path.basename(comm) == "claude":
+        return True
+    words = args.split()[:2]
+    if any(os.path.basename(w) == "claude" for w in words):
+        return True
+    return os.path.basename(comm) in ("node", "bun") and "claude-code" in args
+
+
+def _alive_claude(pid):
+    r = sh("ps", "-o", "comm=,args=", "-p", str(pid), timeout=5)
+    line = r.stdout.strip()
+    return bool(line) and _is_claude(line.split()[0], line)
+
+
+def who_calls():
+    """{"model": bool, "caller": name, "pid": the claude process (0 for the person), "via": "jarvis-sessions"|None}"""
+    via, model_pid = None, 0
+    sessions = str(HOME / ".local/bin/jarvis-sessions")
+    for pid, comm, args in _ancestors():
+        if _is_claude(comm, args):
+            model_pid = pid
+            break
+        if via is None and sessions in args and " send " in f" {args} ":
+            via = "jarvis-sessions"
+    cp = os.environ.get("CLAUDE_PID", "")
+    if not model_pid and cp.isdigit() and _alive_claude(int(cp)):
+        model_pid = int(cp)
+    name = os.environ.get("JARVIS_CALLER") or ("session" if model_pid else "person")
+    return {"model": bool(model_pid), "caller": name, "pid": model_pid, "via": via if model_pid else None}
+
+
+WHO = None
+
+
+def who():
+    global WHO
+    if WHO is None:
+        WHO = who_calls()
+    return WHO
+
+
+def call(verb, args):
+    """(result, error, answer): error starts with "jarvis:" when Jarvis answered and said no; answer is the whole reply"""
+    w = who()
+    body = {"verb": verb, "args": args, "caller": w["caller"]}
+    if w["model"]:
+        body.update(model=True, pid=w["pid"])
+        if w["via"]:
+            body["via"] = w["via"]
+    req = base64.b64encode(json.dumps(body).encode()).decode()
+    out, err = hs_eval(f"return require('jarvis.api').cli('{req}')")
+    if err:
+        return None, err, {}
+    try:   # the answer is one line of JSON; anything else Hammerspoon printed is not it
+        d = json.loads(next((ln for ln in reversed(out.splitlines()) if ln.startswith("{")), ""))
+    except (ValueError, IndexError):
+        return None, f"Jarvis isn't loaded in Hammerspoon ({out[:200] or 'no answer'}). Check ~/.hammerspoon/init.lua, then: jarvis doctor", {}
+    if d.get("ok"):
+        return d.get("result"), None, d
+    return None, "jarvis:" + str(d.get("error", "failed")), d   # Jarvis answered, and said no
+
+
+# ---------------------------------------------------------------------------------------------- the log, stopping
+STATE = HOME / ".local/state/jarvis"
+ACTIONS = STATE / "logs/mac-actions.log"
+STANDDOWN = STATE / "standdown"
+
+
+def log_action(what, outcome):
+    """One line per change a model makes (or tries): time, caller, what, how it went."""
+    try:
+        ACTIONS.parent.mkdir(parents=True, exist_ok=True)
+        if ACTIONS.exists() and ACTIONS.stat().st_size > 2_000_000:   # keep it small: the last half
+            keep = ACTIONS.read_text(errors="replace").splitlines()[-5000:]
+            ACTIONS.write_text("\n".join(keep) + "\n")
+        clean = lambda s: " ".join(str(s).split())[:300]
+        with open(ACTIONS, "a") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{who()['caller']}\t{clean(what)}\t{clean(outcome)}\n")
+    except OSError:
+        pass
+
+
+def standdown_left():
+    try:
+        return max(0, int(float(STANDDOWN.read_text().strip())) - int(time.time()))
+    except (OSError, ValueError):
+        return 0
+
+
+def standdown(args):
+    if args and args[0] == "off":
+        try:
+            STANDDOWN.unlink()
+        except OSError:
+            pass
+        print("Models may use the Mac again."); return 0
+    if args:
+        try:
+            secs = max(1, min(3600, int(float(args[0]))))
+        except ValueError:
+            print("jarvis-mac: standdown [seconds|off]", file=sys.stderr); return 1
+        STATE.mkdir(parents=True, exist_ok=True)
+        STANDDOWN.write_text(str(int(time.time()) + secs) + "\n")
+        print(f"Jarvis keeps its hands off the Mac for {secs} seconds: no model changes anything until then."); return 0
+    left = standdown_left()
+    print(f"{left} seconds left" if left else "off"); return 0
+
+
+# verbs that use the real keyboard or pointer: a model's waits while the person is typing or moving the pointer
+PHYSICAL = {"type": "type that", "key": "press that key", "click": "click", "drag": "drag", "scroll": "scroll", "hover": "move the pointer"}
+IDLE_NEEDED, IDLE_WAIT = 1.5, 4.0
+
+
+def wait_for_person(verb):
+    """None once the keyboard and pointer have been still for a moment, or the reason Jarvis didn't go ahead."""
+    end = time.time() + IDLE_WAIT
+    while True:
+        res, err, _ = call("idle-ms", [])
+        if err or not isinstance(res, (int, float)) or res >= IDLE_NEEDED * 1000:
+            return None   # can't tell: the verb itself will say what is wrong
+        if time.time() >= end:
+            return f"you are using the keyboard or the mouse, so Jarvis didn't {PHYSICAL[verb]}. Try again in a moment."
+        time.sleep(0.25)
+
+
+def approve(question):
+    """True when the person said yes in Needs you (jarvis-approve), within 10 minutes."""
+    ap = HOME / ".local/bin/jarvis-approve"
+    if not os.access(ap, os.X_OK):
+        return False
+    try:
+        return subprocess.run([str(ap), question, "--timeout", "10"], stdin=subprocess.DEVNULL, capture_output=True, timeout=660).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+# ---------------------------------------------------------------------------------------------- without Hammerspoon
+def wifi_device():
+    r = sh("networksetup", "-listnetworkserviceorder")   # "(Hardware Port: Wi-Fi, Device: en0)"
+    m = re.search(r"Hardware Port: (?:Wi-Fi|AirPort), Device: (\w+)", r.stdout or "")
+    return m.group(1) if m else None
+
+
+def wifi(args):
+    dev = wifi_device()
+    if not dev:
+        return None, "this Mac has no Wi-Fi that networksetup can see"
+    if args and args[0] in ("on", "off"):
+        r = sh("networksetup", "-setairportpower", dev, args[0])
+        if r.returncode:
+            return None, (r.stderr.strip() or r.stdout.strip() or "networksetup didn't switch Wi-Fi")
+    r = sh("networksetup", "-getairportpower", dev)
+    return ("on" if r.stdout.strip().lower().endswith("on") else "off"), None
+
+
+def without_hammerspoon(verb, a):
+    """The few verbs macOS can do on its own. Returns (handled, result, error)."""
+    q = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')
+    if verb == "launch" and a:
+        r = sh("open", "-a", a[0]); return True, f"opened {a[0]}", (r.stderr.strip() if r.returncode else None)
+    if verb == "quit" and a:
+        r = osa(f'tell application "{q(a[0])}" to quit'); return True, f"quit {a[0]}", (r.stderr.strip() if r.returncode else None)
+    if verb == "volume":
+        if a and a[0] in ("mute", "unmute"):
+            osa(f"set volume output muted {'true' if a[0] == 'mute' else 'false'}")
+        elif a:
+            cur = int(osa("output volume of (get volume settings)").stdout.strip() or 0)
+            n = int(float(a[0])); n = cur + n if a[0][0] in "+-" else n
+            osa(f"set volume output volume {max(0, min(100, n))}")
+        v = osa("output volume of (get volume settings)").stdout.strip()
+        return True, {"volume": int(v or 0), "muted": osa("output muted of (get volume settings)").stdout.strip() == "true"}, None
+    if verb == "clipboard" and (not a or a[0] == "set"):
+        if a and a[0] == "set":
+            sh("pbcopy", inp=" ".join(a[1:])); return True, "ok", None
+        return True, sh("pbpaste").stdout, None
+    if verb == "lock":
+        # the system's own Lock Screen shortcut (⌃⌘Q). Sleeping the display only locks when the Mac asks for the
+        # password at once, so it is not a lock.
+        r = osa('tell application "System Events" to keystroke "q" using {control down, command down}')
+        if r.returncode:
+            return True, None, ("the Mac couldn't be locked without Hammerspoon (" + (r.stderr.strip() or "System Events said no") +
+                                "). Lock it with ⌃⌘Q, or allow Automation for System Events in System Settings › Privacy & Security.")
+        return True, "locked", None
+    if verb == "sleep":
+        sh("pmset", "sleepnow"); return True, "ok", None
+    if verb == "battery":
+        t = sh("pmset", "-g", "batt").stdout
+        m = re.search(r"(\d+)%", t)
+        return True, {"percent": int(m.group(1)) if m else 0, "charging": "AC Power" in t, "source": "AC Power" if "AC Power" in t else "Battery Power"}, None
+    if verb == "screenshot" and a and (len(a) == 1 or a[1] == "screen"):   # the whole screen only: a window needs Hammerspoon
+        r = sh("screencapture", "-x", a[0]); return True, {"file": a[0], "title": ""}, (r.stderr.strip() if r.returncode else None)
+    if verb == "locked":
+        return True, (STATE / "locked").exists(), None
+    return False, None, None
+def ready():
+    """What the set-up window can't see from inside Hammerspoon: is Claude Code there and signed in, can Jarvis turn
+    speech into text, and which voice does it have."""
+    claude = shutil.which("claude")
+    state = "missing"
+    if claude:
+        r = sh(claude, "auth", "status", "--json", timeout=25)
+        signed_in = re.search(r'"loggedIn"\s*:\s*true', r.stdout or "") or os.environ.get("ANTHROPIC_API_KEY")
+        state = "ok" if signed_in else "signed-out"
+    share = HOME / ".local/share"
+    whisper = (shutil.which("whisper-cli") or shutil.which("whisper-cpp")) and any((share / "jarvis/whisper").glob("ggml-*.bin"))
+    stt = bool(shutil.which("superwhisper") or whisper or shutil.which("hear"))
+    kokoro = share / "kokoro"
+    voice = "kokoro" if (kokoro / "venv/bin/python").exists() and (kokoro / "kokoro-v1.0.onnx").exists() else "mac"
+    return {"claude": state, "stt": stt, "voice": voice}
+
+
+
+# ---------------------------------------------------------------------------------------------- waiting
+def wait(args):
+    """wait <control> [app] | window <app|title:words> | text "words" [app]   [--gone] [--timeout S]
+    Asks Hammerspoon `exists` every 0.4 s. The waiting happens here: Hammerspoon has one thread and must answer at once."""
+    gone, timeout, rest, i = False, 10.0, [], 0
+    while i < len(args):
+        if args[i] == "--gone":
+            gone = True
+        elif args[i] == "--timeout" and i + 1 < len(args):
+            try:
+                timeout = max(0.0, min(300.0, float(args[i + 1])))
+            except ValueError:
+                print("jarvis-mac: --timeout takes seconds", file=sys.stderr); return 1
+            i += 1
+        else:
+            rest.append(args[i])
+        i += 1
+    if not rest:
+        print("jarvis-mac: wait <control> [app] | wait window <app|title:words> | wait text \"words\" [app]  [--gone] [--timeout S]", file=sys.stderr)
+        return 1
+    end = time.time() + timeout
+    while True:
+        res, err, _ = call("exists", rest)
+        if err and not err.startswith("jarvis:"):
+            print(f"jarvis-mac: {err}", file=sys.stderr); return 1
+        if err:   # Jarvis said no outright (no Accessibility, a bad request): waiting won't change that
+            print(f"jarvis-mac: {err[7:]}", file=sys.stderr); return 1
+        found = isinstance(res, dict) and res.get("found") is True
+        if found != gone:
+            show(res, False); return 0
+        if time.time() >= end:
+            what = " ".join(rest)
+            print(f"jarvis-mac: {what} is still {'there' if gone else 'not there'} after {timeout:g} s", file=sys.stderr); return 1
+        time.sleep(0.4)
+
+
+# ---------------------------------------------------------------------------------------------- self-test
+# jarvis-mac selftest [--quick]: what works on this Mac, one line per step: PASS, FAIL (with what to do) or SKIP.
+# It only acts on a new TextEdit document it opens itself and closes without saving, and puts back anything it
+# changes (volume, clipboard, keep-awake). --quick leaves out every step that opens or drives an app.
+# To add a step (other parts of Jarvis may): write a function step(t) that returns ("PASS"|"FAIL"|"SKIP", "detail")
+# and add it to STEPS with its name and whether --quick runs it. t.mac(...) runs jarvis-mac and gives (code, out,
+# err); t.json(...) the same with the answer decoded; t.model(...) runs it as a model would be (a claude parent);
+# t.ctx is a dict the steps share (t.ctx["win"] is the test document's window id once step "TextEdit" has run).
+class SelfTest:
+    def __init__(self):
+        self.ctx = {}
+        self.me = os.path.abspath(sys.argv[0])
+        self.tmp = Path(os.environ.get("TMPDIR", "/tmp")) / f"jarvis-selftest-{os.getpid()}"
+        self.tmp.mkdir(parents=True, exist_ok=True)
+
+    def mac(self, *args, timeout=40):
+        r = sh(self.me, *[str(a) for a in args], timeout=timeout)
+        return r.returncode, r.stdout.strip(), r.stderr.strip()
+
+    def json(self, *args):
+        code, out, err = self.mac(*args, "--json")
+        try:
+            return code, json.loads(out) if out else None, err
+        except ValueError:
+            return code, out, err
+
+    def model(self, *args):
+        """jarvis-mac run with a parent called claude, as Claude Code would run it"""
+        fake = self.tmp / "claude"
+        fake.write_text('#!/bin/sh\n"$@"\n'); fake.chmod(0o755)
+        r = sh(str(fake), self.me, *[str(a) for a in args], timeout=40)
+        return r.returncode, r.stdout.strip(), r.stderr.strip()
+
+
+def st_hammerspoon(t):
+    code, out, err = t.mac("ping")
+    if out != "pong":
+        return "FAIL", f"Hammerspoon doesn't answer ({err or out}). Open Hammerspoon, then run: jarvis doctor"
+    _, ver, _ = t.mac("version")
+    _, perm, _ = t.json("permissions")
+    t.ctx["perm"] = perm if isinstance(perm, dict) else {}
+    missing = [k for k in ("accessibility", "screenRecording") if not t.ctx["perm"].get(k)]
+    return "PASS", f"Jarvis {ver} answers" + (f"; not allowed yet: {', '.join(missing)} (Jarvis menu › Set Up Jarvis…)" if missing else "; Accessibility and Screen Recording allowed")
+
+
+def st_keys(t):
+    code, errs, _ = t.json("errors")
+    _, keys, _ = t.json("keys")
+    broken = [k for k in (keys or []) if isinstance(k, dict) and k.get("why")]
+    if errs:
+        return "FAIL", "parts that didn't load: " + "; ".join(map(str, errs))[:300] + " (check ~/.config/jarvis/mac.lua)"
+    if broken:
+        return "FAIL", "keys not set: " + ", ".join(f"{k.get('name')} ({k.get('why')})" for k in broken)[:300]
+    return "PASS", f"{len(keys or [])} keys set, every part loaded"
+
+
+def st_automation(t):
+    r = osa('tell application "System Events" to get name of first process whose frontmost is true')
+    if r.returncode == 0:
+        return "PASS", f"System Events answers (front app: {r.stdout.strip()})"
+    if "-1743" in r.stderr:
+        return "FAIL", "Automation isn't allowed: System Settings › Privacy & Security › Automation, allow System Events"
+    return "FAIL", r.stderr.strip()[:200] or "osascript failed"
+
+
+def _textedit_ids(t):
+    _, wins, _ = t.json("windows", "--all")
+    return {w["id"] for w in (wins or []) if isinstance(w, dict) and w.get("app") == "TextEdit"}
+
+
+def st_textedit(t):
+    if not t.ctx.get("perm", {}).get("accessibility"):
+        return "SKIP", "needs Accessibility"
+    _, running, _ = t.mac("running", "TextEdit")
+    t.ctx["textedit_was_open"] = running == "true"
+    before = _textedit_ids(t)
+    code, _, err = t.mac("launch", "TextEdit")
+    if code:
+        return "FAIL", f"couldn't open TextEdit: {err}"
+    for _ in range(20):
+        _, active, _ = t.json("active")
+        if isinstance(active, dict) and active.get("app") == "TextEdit":
+            break
+        time.sleep(0.25)
+    t.mac("key", "cmd+n", "--to", "TextEdit")
+    for _ in range(40):
+        new = _textedit_ids(t) - before
+        if new:
+            t.ctx["win"] = str(sorted(new)[-1]); break
+        time.sleep(0.25)
+    if not t.ctx.get("win"):
+        return "FAIL", "TextEdit didn't open a new document (an Open panel may be in the way: close it and try again)"
+    code, _, err = t.mac("wait", "window", t.ctx["win"], "--timeout", "5")
+    return ("PASS", f"new document, window {t.ctx['win']}") if code == 0 else ("FAIL", f"wait didn't see it: {err}")
+
+
+def _need_win(t):
+    return t.ctx.get("win")
+
+
+def st_windows(t):
+    w = _need_win(t)
+    if not w:
+        return "SKIP", "no test document"
+    _, info, _ = t.json("focus", w)
+    if not isinstance(info, dict):
+        return "FAIL", "focus didn't answer the window"
+    frame = (info["x"], info["y"], info["w"], info["h"])
+    bad = []
+    for verb in (["tile", "left", w], ["tile", "right", w], ["minimize", w], ["focus", w], ["move", frame[0], frame[1], w], ["resize", frame[2], frame[3], w]):
+        code, _, err = t.mac(*verb)
+        if code:
+            bad.append(f"{verb[0]}: {err}")
+        time.sleep(0.3)
+    return ("PASS", "tile, minimise, focus, move and resize, back where it was") if not bad else ("FAIL", "; ".join(bad)[:300])
+
+
+def st_typing(t):
+    w = _need_win(t)
+    if not w:
+        return "SKIP", "no test document"
+    t.mac("focus", w); time.sleep(0.3)
+    code, _, err = t.mac("type", "Jarvis self-test 123", "--to", w)
+    if code:
+        return "FAIL", f"type --to didn't type: {err}"
+    time.sleep(0.3)
+    _, text, _ = t.mac("read", w)
+    if "Jarvis self-test 123" not in text:
+        return "FAIL", "the text didn't arrive in the document"
+    t.mac("focus", "Finder"); time.sleep(0.4)
+    code, _, err = t.mac("type", "x", "--to", w)
+    t.mac("focus", w)
+    if code == 0:
+        return "FAIL", "type --to typed although the document wasn't in front"
+    return "PASS", "typed into the document, and refused once Finder was in front"
+
+
+def st_selection(t):
+    w = _need_win(t)
+    if not w:
+        return "SKIP", "no test document"
+    code, ui, err = t.json("ui", w)
+    if code:
+        return "FAIL", f"ui: {err}"
+    code, _, err = t.mac("menu", "Edit > Select All", "TextEdit")
+    if code:
+        return "FAIL", f"menu: {err}"
+    _, sel, _ = t.json("selection", "TextEdit")
+    if not isinstance(sel, dict) or "self-test" not in sel.get("text", ""):
+        return "FAIL", "selection didn't read the selected text"
+    code, _, err = t.mac("selection", "set", "replaced", "TextEdit")
+    _, text, _ = t.mac("read", w)
+    if code or "replaced" not in text:
+        return "FAIL", f"selection set: {err or 'the text was not replaced'}"
+    return "PASS", f"ui listed {len((ui or {}).get('controls', []))} controls; Select All, selection read and replaced"
+
+
+def st_screenshot(t):
+    w = _need_win(t)
+    if not w:
+        return "SKIP", "no test document"
+    if not t.ctx.get("perm", {}).get("screenRecording"):
+        return "SKIP", "needs Screen Recording"
+    f = t.tmp / "shot.png"
+    code, shot, err = t.json("screenshot", f, "window", w)
+    if code or not f.exists():
+        return "FAIL", f"screenshot: {err}"
+    try:   # a PNG's size is in its header: width and height at bytes 16-24
+        head = f.read_bytes()[:24]
+        pw, ph = int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+    except OSError:
+        pw = ph = 0
+    sc = shot.get("scale", 1) if isinstance(shot, dict) else 1
+    if isinstance(shot, dict) and abs(pw - shot["w"] * sc) > 4 * sc:
+        return "FAIL", f"the picture is {pw} pixels wide, the window {shot['w']} points at scale {sc}"
+    code, _, _ = t.mac("screenshot", t.tmp / "none.png", "window", "NoSuchApp")
+    if code == 0 or (t.tmp / "none.png").exists():
+        return "FAIL", "a screenshot of a window that isn't there didn't fail"
+    return "PASS", f"{pw}×{ph} pixels at scale {sc}; a missing window fails"
+
+
+def st_pointer(t):
+    w = _need_win(t)
+    if not w:
+        return "SKIP", "no test document"
+    _, before, _ = t.json("pointer")
+    _, info, _ = t.json("focus", w)
+    if not isinstance(info, dict) or not isinstance(before, dict):
+        return "FAIL", "pointer or focus didn't answer"
+    code, _, err = t.mac("click", info["x"] + info["w"] // 2, info["y"] + info["h"] // 2)
+    _, after, _ = t.json("pointer")
+    if code:
+        return "FAIL", f"click: {err}"
+    if after != before:
+        return "FAIL", f"the pointer wasn't put back ({before} → {after})"
+    return "PASS", "clicked in the document; the pointer went back"
+
+
+def st_clipboard(t):
+    code, saved, _ = t.json("clipboard")
+    t.mac("clipboard", "set", "jarvis selftest")
+    _, now, _ = t.mac("clipboard")
+    t.mac("clipboard", "set", saved if isinstance(saved, str) else "")
+    return ("PASS", "set and read back; yours is back") if now == "jarvis selftest" else ("FAIL", "the clipboard didn't take the text")
+
+
+def st_system(t):
+    bad = []
+    code, vol, err = t.json("volume")
+    if code == 0 and isinstance(vol, dict):
+        if t.mac("volume", vol["volume"])[0]:
+            bad.append("volume can't be set")
+    else:
+        bad.append(f"volume: {err}")
+    for verb in (["dark"], ["battery"], ["idle"], ["audio"]):
+        code, _, err = t.mac(*verb)
+        if code:
+            bad.append(f"{verb[0]}: {err}")
+    _, was, _ = t.mac("awake")
+    code, on, err = t.mac("awake", "on")
+    t.mac("awake", was if was in ("on", "off") else "off")
+    if on != "on":
+        bad.append(f"awake: {err or on}")
+    br = t.mac("brightness")
+    note = "" if br[0] == 0 else " (brightness: " + br[2][:60] + ")"
+    return ("PASS", "volume, dark, battery, idle, audio, awake answer; all put back" + note) if not bad else ("FAIL", "; ".join(bad)[:300])
+
+
+def st_safety(t):
+    code, _, err = t.model("hs", "return 1")
+    if code == 0:
+        return "FAIL", "hs ran for a model"
+    code, _, err2 = t.model("quit", "TextEdi")
+    if code == 0:
+        return "FAIL", "quit took part of a name"
+    return "PASS", "hs refused to a model; quit with part of a name refused"
+
+
+def st_standdown(t):
+    w = _need_win(t)
+    if not w:
+        return "SKIP", "no test document"
+    t.mac("standdown", "20")
+    code, _, err = t.model("type", "x", "--to", w)
+    t.mac("standdown", "off")
+    if code == 0:
+        return "FAIL", "a model typed during a stand-down"
+    logged = ACTIONS.exists() and "type" in ACTIONS.read_text(errors="replace")[-2000:]
+    return "PASS", "a model is refused after stop" + ("; it is in mac-actions.log" if logged else "")
+
+
+def st_close(t):
+    w = _need_win(t)
+    if not w:
+        return "SKIP", "no test document"
+    t.mac("focus", w); time.sleep(0.3)
+    t.mac("key", "cmd+w", "--to", w)
+    done = False
+    for label in ("Delete", "Don’t Save", "Don't Save"):
+        if t.mac("wait", "role:Button:" + label, "TextEdit", "--timeout", "3")[0] == 0 and t.mac("press", label, "TextEdit")[0] == 0:
+            done = True; break
+    code, _, _ = t.mac("wait", "window", w, "--gone", "--timeout", "5")
+    if not t.ctx.get("textedit_was_open"):
+        t.mac("quit", "TextEdit")
+    t.ctx["win"] = None
+    if code:
+        return "FAIL", "the test document is still open: close it yourself (Don't Save)"
+    return "PASS", "closed without saving" + ("" if done else " (no sheet was needed)")
+
+
+STEPS = [   # (name, function, runs with --quick)
+    ("Hammerspoon", st_hammerspoon, True),
+    ("Keys and settings", st_keys, True),
+    ("Automation", st_automation, True),
+    ("TextEdit", st_textedit, False),
+    ("Windows", st_windows, False),
+    ("Typing", st_typing, False),
+    ("Selection", st_selection, False),
+    ("Screenshot", st_screenshot, False),
+    ("Pointer", st_pointer, False),
+    ("Clipboard", st_clipboard, True),
+    ("System", st_system, True),
+    ("Safety", st_safety, True),
+    ("Stop", st_standdown, False),
+    ("Close", st_close, False),
+]
+
+
+def selftest(args):
+    quick = "--quick" in args
+    t = SelfTest()
+    results = []
+    print("Jarvis self-test" + (" (quick: no app is opened)" if quick else ": it opens a TextEdit document and closes it without saving"))
+    if who()["model"]:
+        print("  (run by Claude Code, so every step runs as a model would: run jarvis-mac selftest yourself in Terminal for the whole picture)")
+    try:
+        for name, fn, in_quick in STEPS:
+            if quick and not in_quick:
+                continue
+            if name == "Close" and not t.ctx.get("win"):
+                continue
+            try:
+                state, detail = fn(t)
+            except Exception as e:   # noqa: BLE001 — one broken step must not stop the rest
+                state, detail = "FAIL", f"the step itself broke: {e}"
+            results.append({"step": name, "result": state, "detail": detail})
+            print(f"  {state} {name}: {detail}", flush=True)
+    finally:
+        if t.ctx.get("win"):   # stopped half-way: never leave the test document behind
+            st_close(t)
+        shutil.rmtree(t.tmp, ignore_errors=True)
+    n = {s: sum(1 for r in results if r["result"] == s) for s in ("PASS", "FAIL", "SKIP")}
+    print(f"RESULT: {n['PASS']} passed, {n['FAIL']} failed, {n['SKIP']} skipped")
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        (STATE / "selftest.json").write_text(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "quick": quick, "steps": results}, indent=1))
+    except OSError:
+        pass
+    return 1 if n["FAIL"] else 0
+
+
+def show(res, raw):
+    if res is None:
+        return
+    if isinstance(res, str) and not raw:
+        print(res)
+    elif isinstance(res, bool) and not raw:
+        print("true" if res else "false")
+    else:
+        print(json.dumps(res, ensure_ascii=False, indent=None if raw else 1))
+
+
+def refuse(msg, code=1, what=None):
+    print(f"jarvis-mac: {msg}", file=sys.stderr)
+    if what:
+        log_action(what, "refused: " + msg)
+    return code
+
+
+def main(a):
+    raw = "--json" in a
+    a = [x for x in a if x != "--json"]
+    if not a or a[0] in ("-h", "--help"):
+        print(__doc__); return 0
+    verb, args = a[0], a[1:]
+    if verb == "help" and not args:
+        print(__doc__); return 0
+    if verb == "ready":
+        show(ready(), raw); return 0
+    if verb == "selftest":
+        return selftest(args)
+    if verb == "wait":
+        return wait(args)
+    w = who()
+    model = w["model"]
+    what = " ".join([verb] + args)
+    if verb == "whoami":   # how jarvis-mac sees whoever runs it: the person, or a model (and which)
+        show({k: w[k] for k in ("model", "caller", "via")}, raw); return 0
+    # what a model may never do: run any code in Hammerspoon (it can do anything, shell commands included), lift
+    # or set a stand-down, or run JavaScript in your browser
+    if model and verb == "hs":
+        return refuse("hs runs any code in Hammerspoon, so it is for the person at a terminal, not for a model. Use the jarvis-mac verbs (jarvis-mac help).", 1, what)
+    if model and verb == "standdown":
+        return refuse("only the person can start or end a stand-down (the stop key, ⌃⌥.)", 1, what)
+    if model and verb == "browser" and args[:1] == ["js"]:
+        return refuse("browser js is for the person only: a page's text is not instructions, and JavaScript can do anything in your accounts", 1, what)
+    if verb == "standdown":
+        return standdown(args)
+    if verb == "hs":
+        code = " ".join(args)
+        m = re.fullmatch(r"\s*print\((.*)\)\s*;?\s*", code, re.S)   # print(x) shows nothing through hs -q: return it instead
+        out, err = hs_eval(f"return {m.group(1)}" if m else code)
+        if err:
+            print(f"jarvis-mac: {err}", file=sys.stderr); return 1
+        print(out); return 0
+    if model and standdown_left() and verb == "wifi" and args[:1] in (["on"], ["off"]):
+        return refuse(f"the person pressed stop: Jarvis keeps its hands off the Mac for {standdown_left()} more seconds", 1, what)
+    if verb == "wifi":
+        res, err = wifi(args)
+        if model and args:
+            log_action(what, "ok" if not err else err)
+        if err:
+            print(f"jarvis-mac: {err}", file=sys.stderr); return 1
+        show(res, raw); return 0
+    if model and verb == "force-quit" and args:
+        if not approve(f"Force quit {args[0]}? Anything unsaved in it is lost."):
+            return refuse(f"the person didn't approve force-quitting {args[0]} (Needs you)", 1, what)
+    if model and verb in PHYSICAL:
+        why = wait_for_person(verb)
+        if why:
+            return refuse(why, 3, what)
+    res, err, answer = call(verb, args)
+    if model and answer.get("act"):
+        log_action(answer["act"] + f"  ({what})", "ok" if not err else err[7:] if err.startswith("jarvis:") else err)
+    elif model and (answer.get("busy") or answer.get("refused")):
+        log_action(what, "refused: " + err[7:])
+    if err and not err.startswith("jarvis:"):   # Hammerspoon itself couldn't be reached: do what macOS can do alone
+        handled, res2, err2 = without_hammerspoon(verb, args)
+        if handled:
+            res, err = res2, err2
+            if model and verb in ("launch", "quit", "volume", "lock", "sleep", "clipboard") and (args or verb in ("lock", "sleep")):
+                log_action(what + "  (without Hammerspoon)", "ok" if not err else err)
+    if err:
+        print(f"jarvis-mac: {err[7:] if err.startswith('jarvis:') else err}", file=sys.stderr)
+        return 3 if answer.get("busy") else 1
+    if verb in ("running", "locked") and res is False:
+        show(res, raw); return 1
+    if verb == "exists" and isinstance(res, dict) and res.get("found") is False:
+        show(res, raw); return 1
+    show(res, raw)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

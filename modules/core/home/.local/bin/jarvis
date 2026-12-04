@@ -2,6 +2,7 @@
 # jarvis — the one command to remember.
 #   jarvis              open Jarvis to talk to: the Jarvis Chat window if it's built, else your Jarvis terminal session
 #   jarvis "text"       a quick one-shot request ("open Spotify", "focus for 25 minutes"); prints the answer
+#   jarvis agents       your scheduled agents: Jarvis Chat's Agents tab (without it, or in a terminal: their list)
 #   jarvis tips         what to say on day one (docs/FIRST-10-MINUTES.md)
 #   jarvis start        the install steps and what you should see after each (docs/START-HERE.md)
 #   jarvis doctor       check everything and print plain fixes (same as jarvis-kit doctor)
@@ -17,12 +18,36 @@ open_doc() {
   elif command -v glow >/dev/null; then glow -p "$f"
   else cat "$f"; fi
 }
+# a line for you: in a terminal it's printed; from a key or your voice (no terminal to print to) a notification shows it
+tell() { if [ -t 1 ] || ! command -v notify-send >/dev/null; then echo "$1"; else notify-send -a Jarvis "Your agents" "$1"; fi; }
+agents_list() {   # agents_list ["a line to add"]: your agents' list, in the terminal or else in a reading window
+  local f=$HOME/.local/state/jarvis/agents-list.md rc
+  if [ -t 1 ] || [ -z "${WAYLAND_DISPLAY:-}" ] || ! command -v mdview >/dev/null; then
+    jarvis-agents list; rc=$?; [ -n "${1:-}" ] && echo "$1"; exit $rc
+  fi
+  mkdir -p "${f%/*}"
+  # an indented code block: nothing in the list (a line of backticks, <, &) can end it or turn into HTML
+  { echo "# Your agents"; echo; jarvis-agents list 2>&1 | sed 's/^/    /'
+    [ -n "${1:-}" ] && { echo; echo "$1"; }; } > "$f"
+  (setsid mdview "$f" >/dev/null 2>&1 &)
+}
 case ${1:-} in
   "")
     if command -v jarvis-chat >/dev/null; then (setsid uwsm-app -- jarvis-chat >/dev/null 2>&1 &)
     elif command -v jarvis-session >/dev/null && [ -n "${WAYLAND_DISPLAY:-}" ]; then exec jarvis-session
     elif command -v claude >/dev/null; then cd "$HOME/Work" 2>/dev/null; jarvis-trust -q "$PWD" 2>/dev/null; exec claude
     else echo "Claude Code isn't installed yet. Run: jarvis doctor"; exit 1; fi ;;
+  agents)   # Jarvis Chat on its Agents tab; an older Jarvis Chat (no --view) opened as it is; no app: the list
+    chat=$(command -v jarvis-chat)
+    if [ -n "$chat" ] && [ -n "${WAYLAND_DISPLAY:-}" ] && timeout 5 jarvis-chat --help 2>/dev/null | grep -q -- '--view'; then
+      (setsid uwsm-app -- jarvis-chat --view agents >/dev/null 2>&1 &)
+    elif [ -n "$chat" ] && [ -n "${WAYLAND_DISPLAY:-}" ] && grep -qaF jarvis-crew "$chat"; then
+      (setsid uwsm-app -- jarvis-chat >/dev/null 2>&1 &)
+      tell "Your agents are in Jarvis Chat's Agents tab. Run jarvis apps to get the newest Jarvis Chat."
+    elif command -v jarvis-agents >/dev/null; then   # (with an app here, one too old to show them)
+      if [ -n "$chat" ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then agents_list "Run jarvis apps to see them in Jarvis Chat's Agents tab."
+      else agents_list; fi
+    else echo "Your agents' list isn't installed yet. Run: jarvis update" >&2; exit 1; fi ;;
   tips|first|day-one) open_doc FIRST-10-MINUTES.md ;;
   start|steps) open_doc START-HERE.md ;;
   doctor|update|apps|uninstall|status|render|take|version|setup-voice|setup-wake|setup-gestures) exec jarvis-kit "$@" ;;

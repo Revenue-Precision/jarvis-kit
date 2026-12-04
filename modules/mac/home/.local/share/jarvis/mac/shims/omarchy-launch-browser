@@ -1,0 +1,4 @@
+#!/bin/bash
+# Omarchy's browser launcher, on a Mac: the default browser.
+[ $# -gt 0 ] && exec open "$@"
+exec open -a "${JARVIS_BROWSER:-Safari}"

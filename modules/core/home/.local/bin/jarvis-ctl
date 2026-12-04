@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # jarvis-ctl — one place to read and flip Jarvis settings (used by the bar panel).
 #   jarvis-ctl status                 JSON of every switch
-#   jarvis-ctl set <key> on|off       keys: voice wake gestures saver theme nudges
+#   jarvis-ctl set <key> on|off       keys: voice wake gestures saver theme nudges; on a Mac also tray-permissions
+#                                     (answer Claude Code permission requests from the Needs-you list; default on) and
+#                                     tray-permissions-jobs (the same for background jobs and agent runs; default off)
 #   jarvis-ctl motion auto|off|on     HUD animation
 #   jarvis-ctl power-watch            (service) battery saver: camera gestures off while unplugged
 #   jarvis-ctl pause ["reason"]       kill switch: every Jarvis Claude call (agents, jobs, timers) refuses until resume;
-#                                     with --stop, also stops the running agent units now
+#                                     with --stop, also stops the running agent units and jobs now
 #   jarvis-ctl resume                 lift the pause (and any usage-limit pause)
 #   jarvis-ctl paused                 exit 0 if paused (prints why)
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
 C=~/.config/jarvis; ST=~/.local/state/jarvis; mkdir -p "$C" "$ST"
@@ -16,6 +19,7 @@ SAVED=$ST/saver-stopped-gestures  # exists = saver is the one that stopped gestu
 
 # On battery = there is a battery and no mains adapter is online (adapter names differ: AC, ACAD, ADP1, ...).
 on_battery() {
+  if command -v pmset >/dev/null 2>&1; then pmset -g batt 2>/dev/null | grep -q "Battery Power"; return; fi   # a Mac
   local p; ls -d /sys/class/power_supply/BAT* >/dev/null 2>&1 || return 1
   for p in /sys/class/power_supply/*; do
     [ "$(cat "$p/type" 2>/dev/null)" = Mains ] && [ "$(cat "$p/online" 2>/dev/null)" = 1 ] && return 1
@@ -25,6 +29,7 @@ active() { systemctl --user is-active --quiet "$1"; }
 # Panel's Antigravity button: opt-in (JARVIS_PANEL_ANTIGRAVITY=1 in kit.env) and only when the agy CLI is installed.
 has_antigravity() { [ "${JARVIS_PANEL_ANTIGRAVITY:-0}" = 1 ] && PATH="$PATH:$HOME/.local/bin" command -v agy >/dev/null 2>&1; }
 b() { "$@" && echo true || echo false; }
+speaking() { pgrep -f "^$HOME/.local/share/kokoro/venv/bin/python" >/dev/null; }
 
 case "${1:-status}" in
 pause)
@@ -35,6 +40,8 @@ pause)
     for u in $(systemctl --user list-units --plain --no-legend 'jarvis-agent-*' 'jarvis-job-*' 2>/dev/null | awk '{print $1}'); do
       systemctl --user stop "$u" && ~/.local/bin/jarvis-log pause-stopped "$u"
     done
+    # jarvis-do jobs aren't units: stop them too (each puts its repository back and is marked stopped)
+    ~/.local/bin/jarvis-jobs stop all >/dev/null 2>&1 && ~/.local/bin/jarvis-log pause-stopped "jarvis-do jobs"
   fi
   echo "Jarvis paused. Nothing new starts until: jarvis-ctl resume" ;;
 resume)
@@ -60,11 +67,14 @@ status)
     --argjson theme "$(b test "$(cat $C/hud-mode 2>/dev/null)" = theme)" \
     --arg motion "$(cat $C/hud-motion 2>/dev/null || echo auto)" \
     --argjson nudges "$(b test ! -e $C/nudge-paused)" \
-    --argjson speaking "$(b pgrep --quiet -f "^$HOME/.local/share/kokoro/venv/bin/python")" \
+    --argjson speaking "$(b speaking)" \
     --arg focus "$focus" --argjson agents "${agents:-0}" \
+    --argjson trayPermissions "$(b test "${JARVIS_TRAY_PERMISSIONS:-on}" != off)" \
+    --argjson trayPermissionsJobs "$(b test "${JARVIS_TRAY_PERMISSIONS_JOBS:-off}" = on)" \
     --argjson antigravity "$(b has_antigravity)" \
     '{voice:$voice, wake:$wake, gestures:$gestures, saver:$saver, saverHolding:$saverHolding, onBattery:$onBattery,
-      theme:$theme, motion:$motion, nudges:$nudges, speaking:$speaking, focus:$focus, agents:$agents, antigravity:$antigravity}' ;;
+      theme:$theme, motion:$motion, nudges:$nudges, speaking:$speaking, focus:$focus, agents:$agents,
+      trayPermissions:$trayPermissions, trayPermissionsJobs:$trayPermissionsJobs, antigravity:$antigravity}' ;;
 set)
   k=${2:-}; v=${3:-}; [[ "$v" =~ ^(on|off)$ ]] || { echo "usage: jarvis-ctl set <key> on|off" >&2; exit 2; }
   case "$k" in
@@ -76,6 +86,9 @@ set)
     saver)    if [ "$v" = on ]; then touch "$SAVER"; else rm -f "$SAVER"; [ -e "$SAVED" ] && { rm -f "$SAVED"; [ -e "$ST/privacy" ] || systemctl --user start jarvis-gestures; }; fi ;;
     theme)    ~/.local/bin/jarvis-theme "$v" >/dev/null ;;
     nudges)   [ "$v" = on ] && rm -f $C/nudge-paused || touch $C/nudge-paused ;;
+    tray-permissions|tray-permissions-jobs)   # read by jarvis-permission-hook (Jarvis for Mac) from kit.env at each request
+      kk=JARVIS_TRAY_PERMISSIONS; [ "$k" = tray-permissions-jobs ] && kk=JARVIS_TRAY_PERMISSIONS_JOBS
+      touch "$C/kit.env"; { grep -v "^$kk=" "$C/kit.env"; echo "$kk=\"$v\""; } > "$C/kit.env.tmp" && mv "$C/kit.env.tmp" "$C/kit.env" ;;
     *) echo "unknown key: $k" >&2; exit 2 ;;
   esac ;;
 motion) ~/.local/bin/jarvis-theme motion "${2:-auto}" >/dev/null ;;

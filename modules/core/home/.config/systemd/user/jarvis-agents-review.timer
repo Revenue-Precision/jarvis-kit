@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis agents review on weekdays at 12:15 (off until you switch it on)
+[Timer]
+OnCalendar=Mon..Fri 12:15
+[Install]
+WantedBy=timers.target

@@ -7,6 +7,7 @@
 Everything except the tips is counted locally for free. Tips are cached in
 ~/.local/state/jarvis/insights.json and refreshed in the background when over a day old.
 """
+if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
 import json, os, re, subprocess, sys, time
 from collections import Counter
 
@@ -119,6 +120,17 @@ gestures = sum(1 for l in open(f"{ST}/events.tsv", errors="replace")
                if "\tgesture\t" in l and int(l.split("\t")[0]) >= since) if os.path.exists(f"{ST}/events.tsv") else 0
 if gestures == 0:
     unused.append("Hand gestures")
+# What Jarvis is on this machine, for the tips below. Jarvis for Mac (its jarvis-mac command exists only there) has
+# other keys, no Discord replies, and the camera gestures are an experiment: a tip must not send people to those.
+WHERE = "their Linux desktop"
+HOW = 'voice (wake word "Hey Jarvis", push-to-talk SUPER+ALT+V), typing (SUPER+ALT+J or the bar panel)'
+EXTRA = 'Discord replies and "what did X say?", '
+LAST = ",\nhand gestures (camera)."
+MACCTL = f"{H}/.local/bin/jarvis-mac"
+ON_MAC = os.access(MACCTL, os.X_OK)
+if ON_MAC:
+    unused = [u for u in unused if u not in ("Discord replies", "What did X say?", "Hand gestures")]
+    WHERE, EXTRA, LAST = "their Mac", "", "."
 
 data = {
     "period": period, "asks": len(asks), "instant": len(fast),
@@ -139,13 +151,21 @@ except Exception:
     pass
 stale = now - cache.get("ts", 0) > 20 * 3600
 if REFRESH:
-    prompt = f"""You help {ME} get more out of Jarvis, a voice/typed assistant on their Linux desktop.
+    if ON_MAC:
+        def mac_key(name, default):   # the key as it is set on this Mac
+            try:
+                return subprocess.run([MACCTL, "shortcut", name], capture_output=True, text=True, timeout=25,
+                                      stdin=subprocess.DEVNULL).stdout.strip() or default
+            except Exception:
+                return default
+        HOW = (f'voice (hold {mac_key("talk", "Control-Option-V")} and speak), '
+               f'typing ({mac_key("prompt", "Control-Option-H")}, or Type to Jarvis in the Jarvis menu in the menu bar)')
+    prompt = f"""You help {ME} get more out of Jarvis, a voice/typed assistant on {WHERE}.
 Here is how {ME} used it ({period}), counted from logs:
 {json.dumps(data, indent=1)}
-Jarvis can: voice (wake word "Hey Jarvis", push-to-talk SUPER+ALT+V), typing (SUPER+ALT+J or the bar panel), instant
+Jarvis can: {HOW}, instant
 shortcuts for common commands, Spotify/YouTube by name, focus mode, "where was I?", "look at this" (screen),
-delegating jobs that run in the background, Discord replies and "what did X say?", tasks, morning brief and end-of-day wrap,
-hand gestures (camera).
+delegating jobs that run in the background, {EXTRA}tasks, morning brief and end-of-day wrap{LAST}
 Rules: "misfireExamples" are speech-recognition mistakes or background noise, never real commands: don't suggest shortcuts for them; suggest clearer speech, push-to-talk or typing instead if they're frequent.
 "couldBeInstant" requests went to Claude but match simple patterns: suggest adding instant shortcuts for those (and for misheard versions of real commands like "pulls the music" for "pause the music").
 Only call a feature unused if it is in "unused".

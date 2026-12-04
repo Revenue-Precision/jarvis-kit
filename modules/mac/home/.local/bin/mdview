@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# mdview FILE.md ["Window title"] — open a Markdown file fully rendered (tables, code, task lists) in a clean reading
+# window (Hammerspoon). The window re-renders when the file changes. Without Hammerspoon it opens in your browser.
+set -euo pipefail
+f="${1:?usage: mdview FILE.md [title]}"; f="$(realpath "$f")"; title=${2:-$(basename "$f" .md)}
+out="$HOME/Library/Caches/jarvis-mdview"; mkdir -p "$out"
+html="$out/$(printf '%s' "$f" | md5sum | cut -c1-12).html"
+
+render() {
+  local body
+  if command -v cmark-gfm >/dev/null; then
+    body="$(cmark-gfm --unsafe -e table -e strikethrough -e autolink -e tasklist "$f" | sed -E 's#<li><input type="checkbox"#<li class="task"><input type="checkbox"#g')"
+    # The page is written to a cache folder, so a picture named by a path beside the Markdown file would not be found
+    # there: put each one inside the page. A link to another file of the kit can't open in this window: keep its words.
+    body="$(printf '%s' "$body" | python3 -I -c '
+import base64, mimetypes, os, re, sys
+d = sys.argv[1]
+def img(m):
+    src = m.group(2)
+    p = src if src.startswith("/") else os.path.join(d, src)
+    if re.match(r"[a-z][a-z0-9+.-]*:", src) or not os.path.isfile(p) or os.path.getsize(p) > 4000000:
+        return m.group(0)
+    kind = mimetypes.guess_type(p)[0] or "image/png"
+    return m.group(1) + "data:" + kind + ";base64," + base64.b64encode(open(p, "rb").read()).decode() + m.group(3)
+def link(m):
+    return m.group(0) if re.match(r"([a-z][a-z0-9+.-]*:|#|/)", m.group(1)) else m.group(2)
+html = re.sub(r"(<img[^>]*?\ssrc=\")([^\"]+)(\")", img, sys.stdin.read())
+sys.stdout.write(re.sub(r"<a href=\"([^\"]*)\"[^>]*>(.*?)</a>", link, html, flags=re.S))' "$(dirname "$f")" 2>/dev/null || printf '%s' "$body")"
+  else   # no Markdown renderer installed (brew install cmark-gfm): plain text, still readable
+    body="<pre style=\"white-space:pre-wrap\">$(sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' "$f")</pre>"
+  fi
+  # the window's own bar: the report's short name (not its first heading again), what it is and when it was written,
+  # and actions; it sits in the same centred column as the text, so its name starts where the heading starts
+  local when day esc_title esc_head esc_sub esc_src head short base
+  day=$(date -r "$f" +%Y%m%d 2>/dev/null || echo 0)
+  if [ "$day" = "$(date +%Y%m%d)" ]; then when="Today $(date -r "$f" +%H:%M)"
+  elif [ "$day" = "$(date -v-1d +%Y%m%d 2>/dev/null || date -d yesterday +%Y%m%d 2>/dev/null)" ]; then when="Yesterday $(date -r "$f" +%H:%M)"
+  else when=$(date -r "$f" '+%a %-d %b %H:%M' 2>/dev/null || echo ""); fi
+  head=$(sed -n 's/^# \{1,\}//p' "$f" | head -1 | sed -E 's/[*_`]//g' | cut -c1-90)
+  # the short name: the heading's lead-in ("Standing desks" of "Standing desks: the three best..."), else the file's
+  # own name ("standing-desks.md"), else what the page is ("Job report") when the file is a job's result.md or the like
+  short=""
+  case $head in *": "*) short=${head%%: *} ;; *" — "*) short=${head%% — *} ;; esac
+  [ ${#short} -ge 3 ] && [ ${#short} -le 60 ] || short=""
+  if [ -z "$short" ]; then
+    base=$(basename "$f"); base=${base%.*}
+    case $(printf '%s' "$base" | tr '[:upper:]' '[:lower:]') in
+      result|results|report|readme|index|output|summary|notes|answer|brief|draft|untitled|progress|job-progress|said|look|"") base="" ;;
+    esac
+    printf '%s' "$base" | grep -Eq '[[:alpha:]]' || base=""
+    if [ -n "$base" ]; then
+      base=$(printf '%s' "$base" | sed -E 's/[-_]+/ /g; s/  +/ /g; s/^ //; s/ $//')
+      short="$(printf '%s' "${base:0:1}" | tr '[:lower:]' '[:upper:]')${base:1}"
+    else short=$title; fi
+  fi
+  esc() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'; }
+  esc_title=$(esc "$title"); esc_head=$(esc "$short"); esc_src=$(esc "$f")
+  if [ "$short" = "$title" ]; then esc_sub=$(esc "$when"); else esc_sub=$(esc "$title${when:+ · $when}"); fi
+  cat > "$html.tmp" <<HTML
+<!doctype html><html><head><meta charset="utf-8"><title>$esc_title</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="jarvis-source" content="$esc_src">
+<style>
+/* Jarvis's reading window: the same design tokens as Jarvis Chat, light and dark with the Mac */
+:root{color-scheme:light dark;--background:#fff;--text:#1d1d1f;--text-2:#6e6e73;--text-3:#8e8e93;--text-4:rgba(0,0,0,.25);
+--separator:rgba(0,0,0,.09);--border:rgba(0,0,0,.09);--border-strong:rgba(0,0,0,.15);--fill-hover:rgba(0,0,0,.04);--fill-subtle:rgba(0,0,0,.045);
+--code-bg:#f6f6f7;--code-border:rgba(0,0,0,.06);--accent:#0088ff;--accent-text:#0071e3;--success-text:#007a2c;--success-bg:rgba(52,199,89,.14)}
+@media (prefers-color-scheme:dark){:root{--background:#1e1e1e;--text:#f5f5f7;--text-2:#a1a1a6;--text-3:#76767b;--text-4:rgba(255,255,255,.25);
+--separator:rgba(255,255,255,.09);--border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.15);--fill-hover:rgba(255,255,255,.05);--fill-subtle:rgba(255,255,255,.07);
+--code-bg:#252527;--code-border:rgba(255,255,255,.06);--accent:#0091ff;--accent-text:#4baaff;--success-text:#30d158;--success-bg:rgba(48,209,88,.18)}}
+@media (prefers-contrast:more){:root{--separator:rgba(127,127,127,.6);--border-strong:rgba(127,127,127,.8);--text-2:CanvasText}}
+*{box-sizing:border-box}
+html{background:var(--background)}
+body{margin:0;color:var(--text);font:400 15px/24px -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",system-ui,sans-serif;letter-spacing:-.012em;-webkit-font-smoothing:antialiased}
+#bar{position:sticky;top:0;z-index:5;background:var(--background);font-size:13px;line-height:16px;letter-spacing:-.006em}
+#bar .in{max-width:664px;height:44px;margin:0 auto;padding:0 26px 0 32px;display:flex;align-items:center;gap:4px}
+#bar.lined{box-shadow:0 1px 0 var(--separator)}
+#bar .ttl{flex:1;min-width:0}
+#bar .ttl b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bar .ttl span{display:block;font-size:11px;line-height:14px;color:var(--text-2);letter-spacing:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bar button{all:unset;box-sizing:border-box;height:28px;width:28px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;color:var(--text-2)}
+#bar button:hover{background:var(--fill-hover);color:var(--text)}
+#bar button[hidden]{display:none}
+#bar button:focus-visible{box-shadow:0 0 0 3px rgba(0,136,255,.45)}
+#bar svg,.cb svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#bar .done{color:var(--success-text)}
+main{max-width:664px;margin:0 auto;padding:16px 32px 80px}
+h1,h2,h3,h4{margin:0}
+h1{font-size:26px;line-height:32px;font-weight:700;letter-spacing:-.022em;margin:12px 0 14px}
+h2{font-size:18px;line-height:24px;font-weight:600;letter-spacing:-.017em;margin:30px 0 8px}
+h3{font-size:15px;line-height:22px;font-weight:600;margin:24px 0 6px}
+h4{font-size:13px;line-height:18px;font-weight:600;color:var(--text-2);margin:20px 0 4px}
+p,ul,ol,table,pre,blockquote,.code{margin:0 0 14px}
+strong{font-weight:600}
+a{color:var(--accent-text);text-decoration:none}a:hover{text-decoration:underline}
+ul,ol{padding-left:22px}li{margin:3px 0}li::marker{color:var(--text-3)}li>ul,li>ol{margin:2px 0 0}
+code{font:.86em ui-monospace,"SF Mono",Menlo,monospace;background:var(--fill-subtle);padding:.1em .35em;border-radius:4px}
+.code{border-radius:8px;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--code-border);overflow:hidden}
+.code .cb{display:flex;align-items:center;height:30px;padding:0 6px 0 12px;font-size:12px;line-height:16px;font-weight:500;color:var(--text-2);letter-spacing:0}
+.code .cb span{flex:1}
+.code .cb button{all:unset;display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 6px;border-radius:5px}
+.code .cb button:hover{background:var(--fill-hover);color:var(--text)}
+.code .cb svg{width:13px;height:13px}
+pre{margin:0;padding:12px 14px;overflow-x:auto;font:12.5px/19px ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:0;background:var(--code-bg);border-radius:8px}
+.code pre{padding-top:0;border-radius:0}
+pre code{background:none;padding:0;font-size:inherit}
+table{width:100%;border-collapse:collapse;font-size:14px;line-height:20px;font-variant-numeric:tabular-nums;margin-top:4px}
+th{font-size:12px;line-height:16px;font-weight:600;color:var(--text-2);padding:7px 10px;background:var(--fill-subtle);letter-spacing:0;vertical-align:bottom}
+th:not([align]),td:not([align]){text-align:left}
+th:first-child{border-radius:6px 0 0 6px}th:last-child{border-radius:0 6px 6px 0}
+td{padding:9px 10px;border-bottom:1px solid var(--separator);vertical-align:top}
+blockquote{margin-left:0;padding:0 0 0 14px;border-left:3px solid var(--border-strong);color:var(--text-2)}
+blockquote>:last-child{margin-bottom:0}
+hr{border:0;border-top:1px solid var(--separator);margin:28px 0}img{max-width:100%;border-radius:6px}
+li.task{list-style:none;margin-left:-22px;padding-left:26px;position:relative}
+li.task>input{-webkit-appearance:none;appearance:none;position:absolute;left:0;top:4px;width:16px;height:16px;margin:0;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--text-4);background:transparent}
+li.task>input:checked{box-shadow:none;background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5.5 10.4 8.6 13.4 14.6 6.8' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/12px no-repeat}
+pre[style]{font-family:-apple-system,"SF Pro Text",sans-serif}
+</style></head><body>
+<header id="bar"><div class="in"><div class="ttl"><b>$esc_head</b><span>$esc_sub</span></div>
+<button id="b-copy" title="Copy" aria-label="Copy"><svg viewBox="0 0 20 20"><rect x="7" y="7" width="9.6" height="9.6" rx="2.2"/><path d="M13 7V5.4A1.6 1.6 0 0 0 11.4 3.8H5.4A1.6 1.6 0 0 0 3.8 5.4v6A1.6 1.6 0 0 0 5.4 13H7"/></svg></button>
+<button id="b-reveal" title="Show in Finder" aria-label="Show in Finder"><svg viewBox="0 0 20 20"><path d="M2.8 6.2a1.8 1.8 0 0 1 1.8-1.8h3.1l1.8 1.9h5.9a1.8 1.8 0 0 1 1.8 1.8v6.5a1.8 1.8 0 0 1-1.8 1.8H4.6a1.8 1.8 0 0 1-1.8-1.8z"/></svg></button>
+</div></header>
+<main>
+$body
+</main>
+<script>
+// the buttons talk to Hammerspoon (reader.lua); opened in a browser instead, there is nothing to talk to: no buttons
+(function(){
+  var hs = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.jarvis;
+  function send(m){ if (hs) hs.postMessage(m); }
+  function flash(b){ b.classList.add("done"); setTimeout(function(){ b.classList.remove("done"); }, 1200); }
+  if (!hs) { var a = document.querySelectorAll("#bar button"); for (var i = 0; i < a.length; i++) a[i].hidden = true; }
+  document.getElementById("b-copy").onclick = function(){ send({copy: true}); flash(this); };
+  document.getElementById("b-reveal").onclick = function(){ send({reveal: true}); };
+  // a hairline under the bar only once the page has scrolled
+  var bar = document.getElementById("bar");
+  addEventListener("scroll", function(){ bar.classList.toggle("lined", scrollY > 2); }, {passive: true});
+  // code blocks: the language and a Copy button, as in Jarvis Chat
+  var pres = document.querySelectorAll("main pre > code");
+  for (var k = 0; k < pres.length; k++) (function(code){
+    var pre = code.parentNode, box = document.createElement("div"), cb = document.createElement("div");
+    var lang = ((code.className || "").match(/language-([\w+-]+)/) || [])[1] || "";
+    box.className = "code"; cb.className = "cb";
+    cb.innerHTML = '<span></span>' + (hs ? '<button title="Copy"><svg viewBox="0 0 20 20"><rect x="7" y="7" width="9.6" height="9.6" rx="2.2"/><path d="M13 7V5.4A1.6 1.6 0 0 0 11.4 3.8H5.4A1.6 1.6 0 0 0 3.8 5.4v6A1.6 1.6 0 0 0 5.4 13H7"/></svg>Copy</button>' : '');
+    cb.firstChild.textContent = lang;
+    pre.parentNode.insertBefore(box, pre); box.appendChild(cb); box.appendChild(pre);
+    var b = cb.querySelector("button"); if (b) b.onclick = function(){ send({copyText: code.textContent}); flash(b); };
+  })(pres[k]);
+  // the bar has the short name; the page starts with its full first heading, as a document does. (No Open in Chat
+  // here yet: Jarvis Chat cannot be opened with a file.)
+})();
+</script>
+</body></html>
+HTML
+  mv "$html.tmp" "$html"
+}
+
+render
+if ~/.local/bin/jarvis-mac reader "$html" "$title" >/dev/null 2>&1; then
+  # keep it fresh while the file keeps changing (the window reloads when the page is rewritten); stops after an idle hour
+  ( last=$(stat -c %Y "$f" 2>/dev/null || echo 0); idle=0
+    while sleep 2; do m=$(stat -c %Y "$f" 2>/dev/null || echo gone); [ "$m" = gone ] && break
+      if [ "$m" != "$last" ]; then render; last=$m; idle=0; else idle=$((idle+2)); [ $idle -gt 3600 ] && break; fi
+    done ) >/dev/null 2>&1 &
+  disown
+else
+  open "$html"
+fi

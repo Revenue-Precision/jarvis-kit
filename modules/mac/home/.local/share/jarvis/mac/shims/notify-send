@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""notify-send for macOS: the forms the kit's scripts use.
+
+  notify-send [-a APP] [-t MS] [-u low|normal|critical] [-p] [-r ID] [-h HINT] "Title" ["Body"]
+  notify-send ... -A key=Label [-A key2=Label2] "Title" "Body"     waits; prints the key of the button you clicked
+
+Shown through Hammerspoon (jarvis-mac notify); without it, a plain macOS notification. A notification with buttons is
+also written to ~/.local/state/jarvis/notify/<id>.json, so it appears in the "Needs you" tray and can be answered
+there (or with: jarvis-needs act notify:<id> <key>) even when the banner has gone."""
+import json, os, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path.home()
+D = HOME / ".local/state/jarvis/notify"
+a = sys.argv[1:]
+app = "Jarvis"; timeout = None; urgency = "normal"; actions = []; print_id = False; replace = 0; hints = []; pos = []
+TAKES = {"-a": "app", "--app-name": "app", "-t": "t", "--expire-time": "t", "-u": "u", "--urgency": "u", "-A": "A",
+         "--action": "A", "-r": "r", "--replace-id": "r", "-h": "h", "--hint": "h", "-i": "", "--icon": "",
+         "-c": "", "--category": ""}
+i = 0
+while i < len(a):
+    o = a[i]; i += 1
+    val = None
+    if o.startswith("--") and "=" in o and o.split("=", 1)[0] in TAKES:
+        o, val = o.split("=", 1)
+    if o in TAKES:
+        if val is None:
+            val = a[i] if i < len(a) else ""; i += 1
+        k = TAKES[o]
+        if k == "app": app = val
+        elif k == "t": timeout = int(val) if val.lstrip("-").isdigit() else None
+        elif k == "u": urgency = val
+        elif k == "A":
+            key, _, label = val.partition("="); actions.append({"key": key, "label": label or key})
+        elif k == "r": replace = int(val) if val.isdigit() else 0
+        elif k == "h": hints.append(val)
+    elif o in ("-p", "--print-id"): print_id = True
+    elif o in ("-w", "--wait", "-e", "--transient"): pass
+    elif o == "--": pos += a[i:]; break
+    else: pos.append(o)
+title = pos[0] if pos else ""
+# The shared scripts lead some titles with an arrow, a symbol or an emoji ("🤖 Research desks"). A Mac notification
+# has the app's icon already, and the Needs you list draws its own: drop the picture, keep the words.
+import re
+PICT = re.compile("^[\\s\u2190-\u21ff\u2300-\u27bf\u2b00-\u2bff\ufe0f\u200d\U0001F000-\U0001FAFF]+")
+title = PICT.sub("", title) or title
+body = pos[1] if len(pos) > 1 else ""
+
+D.mkdir(parents=True, exist_ok=True)
+if any("x-canonical-private-synchronous" in h for h in hints) and not replace:   # "replace in place" hint
+    replace = 900000 + sum(map(ord, "".join(hints))) % 90000
+nid = replace
+if not nid:   # a fresh id, safe when several scripts notify at the same moment
+    import fcntl
+    try:
+        with open(D / "next", "a+") as nf:
+            fcntl.flock(nf, fcntl.LOCK_EX); nf.seek(0)
+            try: nid = int(nf.read().strip() or 0) + 1
+            except ValueError: nid = 1
+            if nid > 800000: nid = 1
+            nf.seek(0); nf.truncate(); nf.write(str(nid))
+    except OSError:
+        nid = int(time.time() * 10) % 800000
+if print_id:
+    print(nid, flush=True)
+
+payload = {"id": nid, "app": app, "title": title, "body": body, "urgency": urgency, "timeout": timeout,
+           "actions": actions, "ts": int(time.time())}
+
+
+def show():
+    """Hand it to Hammerspoon; fall back to a plain macOS notification. Never raises."""
+    if os.environ.get("JARVIS_NOTIFY_SHIM_DRY"):
+        print(f"[notify-send] {title}: {body} {[x['key'] for x in actions]}", file=sys.stderr); return
+    try:
+        r = subprocess.run([str(HOME / ".local/bin/jarvis-mac"), "notify", json.dumps(payload)],
+                           capture_output=True, text=True, timeout=8)
+        if r.returncode == 0:
+            return
+    except Exception:
+        pass
+    esc = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')
+    try:
+        subprocess.run(["osascript", "-e", f'display notification "{esc(body)}" with title "{esc(title)}"'],
+                       capture_output=True, timeout=8)
+    except Exception:
+        pass
+
+
+if not actions:
+    show(); sys.exit(0)
+
+# With buttons: stay until one is clicked (here, in the tray, or with jarvis-needs), or the time runs out.
+f, res = D / f"{nid}.json", D / f"{nid}.result"
+res.unlink(missing_ok=True)
+wait = 6 * 3600 if timeout == 0 else (timeout / 1000 if timeout else 60)
+payload["expires"] = int(time.time() + wait); payload["pid"] = os.getpid()
+f.write_text(json.dumps(payload))
+show()
+deadline = time.time() + wait
+key = ""
+try:
+    while time.time() < deadline:
+        if res.exists():
+            key = res.read_text().strip(); break
+        time.sleep(0.25)
+finally:
+    f.unlink(missing_ok=True); res.unlink(missing_ok=True)
+if key:
+    print(key)
+sys.exit(0)

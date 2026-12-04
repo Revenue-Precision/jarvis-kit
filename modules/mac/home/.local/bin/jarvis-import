@@ -1,0 +1,624 @@
+#!/usr/bin/env python3
+"""jarvis-import — bring your Jarvis from Omarchy (Linux) to this Mac, for you only.
+
+  jarvis-import EXPORT.tar.gz | FOLDER     install your export into your own home folder
+  jarvis-import --dry-run EXPORT ...       say what would happen, change nothing
+
+EXPORT is the folder (or .tar.gz of it) your Omarchy Jarvis made for the Mac: bin/, systemd/, config/, briefs/,
+claude/, apps/, plugins/, schedule.txt and README-FOR-MAC.md. Install Jarvis for Mac first (./install-mac.sh, or
+./install-mac.sh --import EXPORT to do both).
+
+What it does, all inside your home folder, readable by you only (folders 700, files 600, scripts 700):
+  - your settings: kit.env values are merged in (your comments and the Mac's own settings stay); persona.md, names.md,
+    agents.json, the backlog, release, autopilot and MCP settings are copied. Anything it replaces is kept beside it
+    as <file>.before-import-<time>.
+  - your agents' briefs go to your briefs folder (JARVIS_BRIEFS_DIR, else ~/Work/briefs); Claude Code agents, skills
+    and memory notes go where Claude Code looks for them on a Mac.
+  - your own scripts (the ones the kit doesn't have) go to ~/.local/bin, set up to run on a Mac; your own schedules go
+    to ~/.config/systemd/user, NOT switched on. Anything that sends email or merges code must run on one machine
+    only: decide which, switch it off on Omarchy, then switch it on here (Jarvis Chat › Agents, Switch On, or
+    jarvis-agents enable <id>; the report lists each one).
+  - the kit's own scripts are never replaced: the Mac has its own versions. A copy of yours that differs from the
+    kit's (your own change, or an older kit) is kept aside for you to look at.
+  - /home/<you>/ in your files becomes your Mac home folder.
+  - if your export has the Crew app (it showed your agents at a glance), its blocks come across in
+    ~/.config/jarvis/agents-view.json: Jarvis Chat's Agents tab shows your agents in those blocks. The tab starts in
+    its Plain look; the Crew app's dark look is HUD, one click away in the tab's Plain | HUD switch.
+Never: secrets (the export has none: set up secrets.env and tokens on the Mac yourself), anything outside your home
+folder, a schedule switched on, a link followed, a program from the export run.
+Everything it did is written to ~/.local/share/jarvis/imported/<time>/IMPORT-REPORT.md, next to a private copy of
+the export (its README-FOR-MAC.md is the porting guide for the Claude session on the Mac)."""
+import collections, json, os, re, shutil, sys, tarfile, tempfile, time
+from pathlib import Path
+
+HOME = Path.home()
+KIT = HOME / ".local/share/jarvis-kit/kit"           # the installed copy of the kit (what this Mac's scripts come from)
+CFG = HOME / ".config/jarvis"
+STAMP = time.strftime("%Y%m%d-%H%M%S")
+TEXT_LIMIT = 2_000_000
+SKIP_CONFIG = {"kit.env": "merged into yours", "kit-rules.md": "the kit installs its own", "secrets.env": "secrets are never imported",
+               "hud-mode": "the Omarchy HUD's look (the Mac has its own: Jarvis menu › Settings › Display)",
+               "hud-motion": "the Omarchy HUD's animation", "self-idle": "an Omarchy shell file"}
+KEEP_MAC_KEYS = {"JARVIS_MODULES": "the Mac installer chose its own modules", "JARVIS_OS": "", "JARVIS_PLAYWRIGHT_MCP": "a Linux path"}
+
+
+class Plan:
+    def __init__(self, dry):
+        self.dry, self.lines, self.notes, self.todo = dry, collections.OrderedDict(), [], []
+
+    def did(self, section, line):
+        self.lines.setdefault(section, []).append(line)
+
+
+def fail(msg):
+    print(f"jarvis-import: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+# ------------------------------------------------------------------------------------------------ opening the export
+def safe_extract(archive, dest, plan):
+    """Unpack only plain files and folders, only below dest. Links, devices, absolute or ../ paths are left out."""
+    with tarfile.open(archive, "r:*") as tar:
+        for m in tar.getmembers():
+            name = m.name
+            while name.startswith("./"):
+                name = name[2:]
+            name = name.rstrip("/")
+            parts = Path(name).parts
+            if m.name.startswith("/") or ".." in parts or not name:
+                plan.notes.append(f"left out of the archive (unsafe path): {m.name}"); continue
+            if m.issym() or m.islnk():
+                plan.notes.append(f"left out (a link): {name} -> {m.linkname}"); continue
+            if not (m.isfile() or m.isdir()):
+                plan.notes.append(f"left out (not a file): {name}"); continue
+            target = dest / name
+            if m.isdir():
+                target.mkdir(parents=True, exist_ok=True); continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            src = tar.extractfile(m)
+            if src is None:
+                continue
+            with open(target, "wb") as out:
+                shutil.copyfileobj(src, out)
+            os.chmod(target, 0o700 if (m.mode & 0o111) else 0o600)
+
+
+def find_root(base):
+    marks = ("README-FOR-MAC.md", "config", "bin", "briefs")
+    for d in [base] + sorted(p for p in base.iterdir() if p.is_dir()):
+        if sum((d / x).exists() for x in marks) >= 2:
+            return d
+    return None
+
+
+# ------------------------------------------------------------------------------------------------ text and copying
+def read_text(p):
+    try:
+        if p.stat().st_size > TEXT_LIMIT:
+            return None
+        return p.read_text(encoding="utf-8")
+    except (UnicodeDecodeError, OSError):
+        return None
+
+
+def old_home(root):
+    """The Linux home folder the export came from (/home/<name>), by the paths written in its files."""
+    count = collections.Counter()
+    for sub in ("config", "bin", "systemd", "claude"):
+        for p in (root / sub).rglob("*") if (root / sub).is_dir() else []:
+            if p.is_file() and not p.is_symlink():
+                t = read_text(p)
+                if t:
+                    count.update(re.findall(r"/home/([A-Za-z0-9._-]+)(?=/|\b)", t))
+    return f"/home/{count.most_common(1)[0][0]}" if count else None
+
+
+def rewrite(text, old):
+    if old:
+        text = text.replace(old + "/", str(HOME) + "/")
+        text = re.sub(re.escape(old) + r"(?![A-Za-z0-9._-])", str(HOME), text)
+    return text
+
+
+def private_dir(d, plan):
+    if not plan.dry:
+        d.mkdir(parents=True, exist_ok=True)
+        os.chmod(d, 0o700)
+
+
+def put(src, dst, plan, section, old, mode=0o600, label=None, transform=None):
+    """Copy one file (paths rewritten in text files), keeping what it replaces as <file>.before-import-<time>."""
+    text = read_text(src)
+    data = None
+    if text is not None:
+        text = rewrite(text, old)
+        if transform:
+            text = transform(text)
+    else:
+        data = src.read_bytes()
+    new = text.encode("utf-8") if text is not None else data
+    if dst.exists() and dst.is_file() and dst.read_bytes() == new:
+        plan.did(section, f"{label or dst.name}: already the same")
+        return
+    kept = ""
+    if dst.exists():
+        kept = f" (yours kept as {dst.name}.before-import-{STAMP})"
+    plan.did(section, f"{label or dst.name} → {short(dst)}{kept}")
+    if plan.dry:
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists():
+        shutil.copy2(dst, dst.with_name(f"{dst.name}.before-import-{STAMP}"))
+    tmp = dst.with_name(f".{dst.name}.import-tmp")
+    tmp.write_bytes(new)
+    os.chmod(tmp, mode)
+    os.replace(tmp, dst)
+
+
+def short(p):
+    s = str(p)
+    return "~" + s[len(str(HOME)):] if s.startswith(str(HOME)) else s
+
+
+def mac_launcher(text):
+    """The first line of a kit script on a Mac: through jrun, so GNU tools and the stand-ins for Linux commands come first."""
+    first, _, rest = text.partition("\n")
+    run = HOME / ".local/share/jarvis/mac/jrun"
+    if " " in str(HOME):
+        return text
+    if first in ("#!/usr/bin/env bash", "#!/bin/bash", "#!/usr/bin/bash"):
+        return f"#!/bin/bash {run}\n{rest}"
+    if first in ("#!/usr/bin/env python3", "#!/usr/bin/python3"):
+        return f"#!/bin/bash {run}-py\n{rest}"
+    return text
+
+
+def kit_has(rel_dir, name):
+    """The kit's own Linux file of that name (modules/<m>/home*/<rel_dir>/<name>), or None; and whether a Mac version exists."""
+    linux, mac = None, False
+    for p in sorted(KIT.glob(f"modules/*/home*/{rel_dir}/{name}")):
+        if p.relative_to(KIT).parts[1] == "mac":
+            mac = True
+        elif linux is None:
+            linux = p
+    return linux, mac
+
+
+# ------------------------------------------------------------------------------------------------ the parts
+def env_lines(path):
+    try:
+        return path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+
+
+def parse_env(lines):
+    out = collections.OrderedDict()
+    for ln in lines:
+        m = re.match(r'^\s*([A-Z_][A-Z0-9_]*)=(.*)$', ln)
+        if m:
+            v = m.group(2).strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+                v = v[1:-1]
+            out[m.group(1)] = v
+    return out
+
+
+def merge_kit_env(root, plan, old):
+    src = root / "config/kit.env"
+    if not src.exists():
+        return {}
+    theirs = parse_env([rewrite(ln, old) for ln in env_lines(src)])
+    dst = CFG / "kit.env"
+    mine_lines = env_lines(dst)
+    mine = parse_env(mine_lines)
+    changed, added, kept = {}, {}, []
+    for k, v in theirs.items():
+        if k in KEEP_MAC_KEYS:
+            kept.append(k); continue
+        if re.search(r"(^|[\s:=])/(usr|opt|snap|var/lib/flatpak)/", v):
+            kept.append(f"{k} (a Linux path: {v})"); continue
+        if mine.get(k) == v:
+            continue
+        (changed if k in mine else added)[k] = v
+    for k, v in changed.items():
+        plan.did("Settings (kit.env)", f"{k} set to your Omarchy value")
+    for k in added:
+        plan.did("Settings (kit.env)", f"{k} added")
+    for k in kept:
+        plan.did("Settings (kit.env)", f"kept the Mac's own: {k}")
+    if not plan.dry and (changed or added):
+        quote = lambda v: '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        out = []
+        for ln in mine_lines:
+            m = re.match(r'^\s*([A-Z_][A-Z0-9_]*)=', ln)
+            out.append(f"{m.group(1)}={quote(changed[m.group(1)])}" if m and m.group(1) in changed else ln)
+        if added:
+            out += ["", f"# from your Omarchy export ({time.strftime('%Y-%m-%d')})"] + [f"{k}={quote(v)}" for k, v in added.items()]
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if dst.exists():
+            shutil.copy2(dst, dst.with_name(f"kit.env.before-import-{STAMP}"))
+        dst.write_text("\n".join(out) + "\n", encoding="utf-8")
+        os.chmod(dst, 0o600)
+    merged = dict(mine); merged.update(changed); merged.update(added)
+    return merged
+
+
+def expand(v, default):
+    v = (v or "").strip()
+    if not v:
+        return default
+    v = v.replace("$HOME", str(HOME)).replace("${HOME}", str(HOME))
+    return Path(os.path.expanduser(v))
+
+
+def agents_json(text):
+    """agents.json: the sessions named there live on the Omarchy machine; each agent gets a new one on the Mac."""
+    try:
+        d = json.loads(text)
+    except ValueError:
+        return text
+    if isinstance(d, dict):
+        for a in d.values():
+            if isinstance(a, dict) and a.get("session"):
+                a["omarchy_session"] = a.pop("session")
+    return json.dumps(d, indent=2) + "\n"
+
+
+LINUX_PATH = re.compile(r"(^|[\s\"'=:])/(usr/(bin|lib|share|local/bin)|opt|snap|var/lib/flatpak)/")
+YOURS = {"persona.md", "names.md"}   # your own words: they come across even though the Mac has its own starting version
+
+
+def names_md(text):
+    """The kit's old first line of names.md names the Omarchy tools; on a Mac the words you say are different."""
+    return re.sub(r"(?m)^- Omarchy, Hyprland, Superwhisper\.$", "- Jarvis, Claude, Hammerspoon, Superwhisper.", text)
+
+
+def mac_version(rel):
+    return any(KIT.glob(f"modules/mac/home*/.config/jarvis/{rel}")) or any(KIT.glob(f"modules/mac/home*/.config/jarvis/{rel}.tmpl"))
+
+
+def do_config(root, plan, old):
+    src = root / "config"
+    if not src.is_dir():
+        return
+    private_dir(CFG, plan)
+    for p in sorted(src.rglob("*")):
+        rel = p.relative_to(src)
+        top = rel.parts[0]
+        if p.is_symlink() or not p.is_file():
+            continue
+        if top in SKIP_CONFIG:
+            if top not in ("kit.env",):
+                plan.did("Settings (left out)", f"{rel}: {SKIP_CONFIG[top]}")
+            continue
+        if re.search(r"\.example(\.|$)", p.name):
+            plan.did("Settings (left out)", f"{rel}: the kit's own example"); continue
+        text = rewrite(read_text(p) or "", old)
+        mine = CFG / rel
+        if str(rel) not in YOURS and mine.exists() and (mac_version(rel) or LINUX_PATH.search(text)):
+            # the Mac has its own version (Mac app names, Mac paths): keep it, and put yours beside it to look at
+            why = "the Mac has its own version" if mac_version(rel) else "yours names Linux paths"
+            put(p, CFG / f"{rel}.omarchy", plan, "Settings", old, label=f"{rel} (kept the Mac's: {why}; yours is {rel}.omarchy)")
+            continue
+        tf = agents_json if str(rel) == "agents.json" else (names_md if str(rel) == "names.md" else None)
+        mode = 0o700 if p.suffix == ".sh" else 0o600
+        put(p, CFG / rel, plan, "Settings", old, mode=mode, label=str(rel), transform=tf)
+        if LINUX_PATH.search(text):
+            plan.todo.append(f"{short(CFG / rel)} names Linux paths (/usr, /opt): change them for the Mac.")
+        if str(rel) == "persona.md" and mine.exists():
+            plan.todo.append(f"Your persona.md came from Omarchy; the Mac's starting one is beside it as persona.md.before-import-{STAMP}. "
+                             "Ask Jarvis to take any Mac lines you want from it.")
+        t = read_text(p) or ""
+        if "<SET ON MAC>" in t:
+            plan.todo.append(f"{short(CFG / rel)} has a placeholder <SET ON MAC>: put the token in on the Mac.")
+        if str(rel) == "agents.json" and '"session"' in t:
+            plan.todo.append("Your product agents start fresh conversations on the Mac: for each, run jarvis-agent seed <name> "
+                             "(their notes and repos stay; the Omarchy session ids are kept as omarchy_session).")
+
+
+def copy_tree(src, dst, plan, section, old, label):
+    if not src.is_dir():
+        return 0
+    private_dir(dst, plan)
+    n = same = 0
+    replaced = []
+    for p in sorted(src.rglob("*")):
+        if p.is_symlink():
+            plan.notes.append(f"left out (a link): {label}/{p.relative_to(src)}"); continue
+        rel = p.relative_to(src)
+        if p.is_dir():
+            if not plan.dry:
+                (dst / rel).mkdir(parents=True, exist_ok=True); os.chmod(dst / rel, 0o700)
+            continue
+        target = dst / rel
+        text = read_text(p)
+        new = rewrite(text, old).encode("utf-8") if text is not None else p.read_bytes()
+        if target.exists() and target.read_bytes() == new:
+            same += 1; continue
+        if target.exists():
+            replaced.append(str(rel))
+        n += 1
+        if not plan.dry:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                shutil.copy2(target, target.with_name(f"{target.name}.before-import-{STAMP}"))
+            target.write_bytes(new); os.chmod(target, 0o600)
+    plan.did(section, f"{label}: {n} file{'s' if n != 1 else ''} → {short(dst)}" + (f", {same} already there" if same else "")
+             + (f"; {len(replaced)} of yours kept as .before-import-{STAMP}" if replaced else ""))
+    return n
+
+
+def do_briefs(root, plan, old, env):
+    dst = expand(env.get("JARVIS_BRIEFS_DIR"), HOME / "Work/briefs")
+    copy_tree(root / "briefs", dst, plan, "Your agents' briefs", old, "briefs")
+
+
+def project_dir(path):
+    return HOME / ".claude/projects" / re.sub(r"[^A-Za-z0-9-]", "-", str(path))
+
+
+def do_claude(root, plan, old, env):
+    c = root / "claude"
+    if not c.is_dir():
+        return
+    copy_tree(c / "agents", HOME / ".claude/agents", plan, "Claude Code", old, "subagents")
+    skills = c / "skills"
+    if skills.is_dir():
+        for s in sorted(skills.iterdir()):
+            if s.is_symlink():
+                plan.did("Claude Code (left out)", f"skill {s.name}: a link to a Linux folder (the Mac app that provides it has its own)")
+            elif s.is_dir():
+                copy_tree(s, HOME / ".claude/skills" / s.name, plan, "Claude Code", old, f"skill {s.name}")
+    work = expand(env.get("JARVIS_WORK_DIR"), HOME / "Work")
+    if (c / "memory").is_dir():
+        copy_tree(c / "memory", project_dir(work) / "memory", plan, "Claude Code", old, "memory notes (for sessions in your work folder)")
+
+
+def do_bin(root, plan, old):
+    src = root / "bin"
+    if not src.is_dir():
+        return
+    bindir = HOME / ".local/bin"
+    aside = HOME / f".local/share/jarvis/imported/{STAMP}/scripts-that-differ-from-the-kit"
+    differ = []
+    for p in sorted(src.iterdir()):
+        if p.is_symlink():
+            plan.notes.append(f"left out (a link): bin/{p.name}"); continue
+        if not p.is_file():
+            continue
+        linux, mac = kit_has(".local/bin", p.name)
+        if linux or mac:
+            ours = read_text(linux) if linux else None
+            theirs = read_text(p)
+            if linux and ours is not None and theirs is not None and rewrite(theirs, old) == ours:
+                continue
+            differ.append(p.name)
+            if not plan.dry:
+                aside.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(p, aside / p.name); os.chmod(aside / p.name, 0o600)
+            continue
+        put(p, bindir / p.name, plan, "Your own scripts", old, mode=0o700, label=p.name, transform=mac_launcher)
+    if differ:
+        plan.did("Kit scripts (not replaced)", f"{len(differ)} of your copies differ from the kit's current version: kept aside in "
+                 f"{short(aside)} ({', '.join(differ)})")
+        plan.todo.append(f"Look at the scripts in {short(aside)}: each is your copy of a kit script that differs from the kit "
+                         "(your own change, or an older kit). Port a change you want into the Mac version, or ask Jarvis to.")
+
+
+def schedules(root):
+    out = {}
+    try:
+        for ln in (root / "schedule.txt").read_text(encoding="utf-8").splitlines():
+            parts = ln.split(None, 1)
+            if len(parts) == 2:
+                out[parts[0]] = " ".join(parts[1].split())
+    except OSError:
+        pass
+    return out
+
+
+def do_systemd(root, plan, old):
+    src = root / "systemd"
+    if not src.is_dir():
+        return
+    dst = HOME / ".config/systemd/user"
+    when = schedules(root)
+    timers = []
+    for p in sorted(src.iterdir()):
+        if p.is_symlink():
+            continue
+        linux, mac = kit_has(".config/systemd/user", p.name)
+        if linux or mac:
+            continue                                   # the kit's own: the Mac installer set those up
+        if p.is_dir():
+            for q in sorted(p.rglob("*")):
+                if q.is_file() and not q.is_symlink():
+                    put(q, dst / p.name / q.relative_to(p), plan, "Your own schedules (not switched on)", old, label=f"{p.name}/{q.relative_to(p)}")
+            continue
+        put(p, dst / p.name, plan, "Your own schedules (not switched on)", old, label=p.name)
+        if p.suffix == ".timer":
+            timers.append(p.name)
+    if timers:
+        def switch_on(t):   # an agent (jarvis-*.timer) switches on in Jarvis Chat or with jarvis-agents; others with systemctl
+            base = t[:-6]
+            if base.startswith("jarvis-") and not base.endswith("@"):
+                return "jarvis-agents enable " + base[len("jarvis-"):].replace("@", "-")
+            return f"systemctl --user enable --now {t}"
+        lines = [f"  {t:<30} {when.get(t[:-6], ''):<28} {switch_on(t)}" for t in timers]
+        plan.todo.append("Your own schedules are in place but switched OFF. Anything that sends email, posts, or merges code must "
+                         "run on ONE machine. To move one here, switch it off on Omarchy first (there: systemctl --user disable "
+                         "--now jarvis-<name>.timer), then switch it on here: in Jarvis Chat › Agents (open the agent, Switch On), "
+                         "or with the command next to it:\n" + "\n".join(lines))
+
+
+CREW_BLOCK = re.compile(r'\{\s*key:\s*"([\w-]+)"\s*,\s*title:\s*(?:qsTr\(\s*)?"([^"]+)"\s*\)?\s*,\s*side:\s*([01])\s*,\s*ids:\s*\[([^\]]*)\]\s*\}')
+
+
+def crew_groups(app):
+    """Crew (the agents-at-a-glance app Jarvis Chat's Agents view grew from) kept its blocks in src/CrewMap.qml."""
+    qml = app / "src" / "CrewMap.qml"
+    text = read_text(qml) if qml.is_file() and not qml.is_symlink() else None
+    m = re.search(r"blockDefs\s*:\s*\[(.*?)\n\s*\]", text or "", re.S)
+    groups = []
+    for key, title, side, ids in CREW_BLOCK.findall(m.group(1) if m else ""):
+        ids = re.findall(r'"([\w.@-]+)"', ids)
+        if ids and key != "other":
+            groups.append({"key": key, "title": title[:1].upper() + title[1:].lower(), "side": int(side), "ids": ids})
+    return groups
+
+
+def do_crew(app, plan):
+    """The Crew app's blocks (Work, Every day...) go into ~/.config/jarvis/agents-view.json, which Jarvis Chat's Agents
+    tab reads: {"groups": [...]}. Merged into one you already have: your own blocks are kept. The look is never set
+    here: the tab starts in Plain, and HUD (the Crew app's dark look) is the person's own choice, in the tab. Returns
+    None for an app that isn't Crew, else what the file now holds: {"theme": the look you chose, or None,
+    "blocks": "crew" | "yours"}, or {"unread": True} when the file you have couldn't be read."""
+    groups = crew_groups(app)
+    if not groups:
+        return None
+    dst = HOME / ".config/jarvis/agents-view.json"
+    view = {}
+    if dst.exists() or dst.is_symlink():
+        text = read_text(dst) if dst.is_file() and not dst.is_symlink() else None
+        try:
+            view = json.loads(text) if text is not None else None
+        except ValueError:
+            view = None
+        if not isinstance(view, dict):
+            plan.did("Agents view", f"{short(dst)} is there but couldn't be read, so it was left as it is "
+                                    "(the Crew app's blocks were not copied into it)")
+            return {"unread": True}
+    theme = view.get("theme") if isinstance(view.get("theme"), str) else None
+    if isinstance(view.get("groups"), list) and view["groups"]:
+        plan.did("Agents view", f"{short(dst)} already has your own blocks, so it was kept as it is")
+        return {"theme": theme, "blocks": "yours"}
+    new = dict(view, groups=groups)
+    plan.did("Agents view", f"the Crew app's blocks ({', '.join(g['title'] for g in groups)}) came across → {short(dst)}")
+    if not plan.dry:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(".agents-view.json.import-tmp")
+        tmp.write_text(json.dumps(new, indent=2) + "\n", encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, dst)
+    return {"theme": theme, "blocks": "crew"}
+
+
+def crew_next(view, dst):
+    """The Next line for the Agents tab: the blocks the file really has (what do_crew returned), and where HUD is."""
+    head = "Your scheduled agents are in Jarvis Chat's Agents tab (Map, Cards or List)"
+    tail = f"The Crew app doesn't need to be built on the Mac; its source is in {short(dst)}."
+    if view.get("unread"):
+        return (f"{head}. Your ~/.config/jarvis/agents-view.json couldn't be read, so it was left as it is and the Crew "
+                f"app's blocks were not copied in: fix or delete that file, then run the import again. {tail}")
+    blocks = "your own blocks" if view.get("blocks") == "yours" else "the blocks you had in the Crew app"
+    if view.get("theme") == "hud":
+        look = "It keeps the HUD look you picked; the tab's Plain | HUD switch changes it."
+    else:
+        look = ("It starts in the Plain look. The Crew app's dark look is HUD: pick it in the tab's Plain | HUD switch "
+                "(it stays once picked).")
+    return f"{head}, in {blocks} (~/.config/jarvis/agents-view.json). {look} {tail}"
+
+
+def do_apps(root, plan, env):
+    src = root / "apps"
+    if not src.is_dir():
+        return
+    work = expand(env.get("JARVIS_WORK_DIR"), HOME / "Work")
+    for a in sorted(p for p in src.iterdir() if p.is_dir() and not p.is_symlink()):
+        dst = work / a.name
+        if dst.exists() and any(dst.iterdir()):
+            dst = HOME / f".local/share/jarvis/imported/{STAMP}/apps/{a.name}"
+            plan.notes.append(f"{work / a.name} already exists: the app {a.name} went to {short(dst)} instead")
+        copy_tree(a, dst, plan, "Apps (source)", None, a.name)
+        view = do_crew(a, plan)
+        if view is not None:
+            plan.todo.append(crew_next(view, dst))
+            continue
+        plan.todo.append(f"The app {a.name} is source code in {short(dst)}. To build it on a Mac: brew install qt, then its own "
+                         "build script; its README says what to change for macOS.")
+
+
+def report(plan, folder, root, readme):
+    print("Jarvis import" + (" (dry run: nothing was changed)" if plan.dry else ""))
+    body = []
+    for section, lines in plan.lines.items():
+        body.append(f"\n{section}")
+        body += [f"  - {ln}" for ln in lines]
+    if plan.notes:
+        body.append("\nLeft out")
+        body += [f"  - {n}" for n in plan.notes]
+    if (root / "plugins").is_dir():
+        body.append("  - plugins/: the Omarchy bar panel and HUD (the Mac has the island, the tray and the Jarvis menu)")
+    plan.todo.append("Secrets are not in the export: put ~/.config/jarvis/secrets.env on this Mac yourself (AirDrop or a USB stick, "
+                     "not email or chat), and sign in again where you did on Omarchy (gh auth login, vercel login, gcloud auth login).")
+    if (root / "README-FOR-MAC.md").exists():
+        where = short(readme) if readme else "README-FOR-MAC.md in the export"
+        plan.todo.append(f"The rest of the port (your scheduled agents, voice, which agent runs where) is described in {where}. Open a Jarvis session "
+                         "and say: read that file and carry on with the port, asking me before anything that sends.")
+    body.append("\nNext")
+    body += [f"  {i}. {t}" for i, t in enumerate(plan.todo, 1)]
+    text = "\n".join(body).lstrip("\n")
+    print(text)
+    if folder and not plan.dry:
+        (folder / "IMPORT-REPORT.md").write_text(f"# Jarvis import, {time.strftime('%Y-%m-%d %H:%M')}\n\n```\n{text}\n```\n", encoding="utf-8")
+        os.chmod(folder / "IMPORT-REPORT.md", 0o600)
+        print(f"\nThis report: {short(folder / 'IMPORT-REPORT.md')}")
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help", "help"):
+        print(__doc__); return 0 if args else 2
+    dry = "--dry-run" in args
+    srcs = [a for a in args if not a.startswith("--")]
+    if len(srcs) != 1:
+        fail("give one export: a folder or a .tar.gz (jarvis-import --help)")
+    if not (HOME / ".local/bin/jarvis-mac").exists():
+        fail("install Jarvis for Mac first (./install-mac.sh), then run this again")
+    src = Path(srcs[0]).expanduser()
+    if not src.exists():
+        fail(f"{src} isn't there")
+    plan = Plan(dry)
+    folder = None if dry else HOME / f".local/share/jarvis/imported/{STAMP}"
+    tmp = None
+    if src.is_dir():
+        base = src
+        if folder:   # a private copy, for the report and the README
+            private_dir(folder, plan)
+            shutil.copytree(src, folder / "export" / src.name, symlinks=True)
+    else:
+        if not tarfile.is_tarfile(src):
+            fail(f"{src} isn't a folder or a .tar.gz")
+        if folder:
+            private_dir(folder, plan); private_dir(folder / "export", plan)
+            base = folder / "export"
+        else:
+            tmp = tempfile.mkdtemp(prefix="jarvis-import-"); base = Path(tmp)
+        safe_extract(src, base, plan)
+    root = find_root(base)
+    if root is None:
+        fail("that doesn't look like a Jarvis export (no README-FOR-MAC.md, config/, bin/ or briefs/ in it)")
+    readme = None
+    if folder and (root / "README-FOR-MAC.md").exists():
+        readme = (root / "README-FOR-MAC.md") if not src.is_dir() else (folder / "export" / src.name / root.relative_to(base) / "README-FOR-MAC.md")
+    old = old_home(root)
+    if old:
+        plan.did("Paths", f"{old}/ in your files becomes {HOME}/")
+    try:
+        env = merge_kit_env(root, plan, old)
+        do_config(root, plan, old)
+        do_briefs(root, plan, old, env)
+        do_claude(root, plan, old, env)
+        do_bin(root, plan, old)
+        do_systemd(root, plan, old)
+        do_apps(root, plan, env)
+        report(plan, folder, root, readme)
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
