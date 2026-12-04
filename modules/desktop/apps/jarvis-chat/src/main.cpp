@@ -7,6 +7,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QQuickWindow>
 #include <QUrl>
 #include <cstdio>
 
@@ -16,16 +17,19 @@
 #include "agyusage.h"
 #include "backend.h"
 #include "connections.h"
+#include "models.h"
 #include "kit.h"
 #include "shots.h"
 #include "theme.h"
 #include "translator.h"
+#include "viewrequests.h"
 
 #ifdef Q_OS_MACOS
 #include <QApplication>
 #include "dialogfilepicker.h"
 using Application = QApplication;  // the native file panel comes through Qt Widgets
 using Picker = DialogFilePicker;
+bool jarvisMacUnifyTitleBar(QWindow *window);  // theme_mac.mm
 #else
 #include "portalfilepicker.h"
 using Application = QGuiApplication;
@@ -36,39 +40,82 @@ int main(int argc, char *argv[]) {
     for (int i = 1; i < argc; ++i) {
         const QByteArray arg(argv[i]);
         if (arg == "--version") {
-            std::puts("jarvis-chat 0.11.0");
+            std::puts("jarvis-chat 0.15.0");
             return 0;
         }
         if (arg == "--help" || arg == "-h") {
-            std::puts("Usage: jarvis-chat\nA chat window over Jarvis (Claude Code). Settings shows where "
-                      "conversations are kept.");
+            std::printf("Usage: jarvis-chat [--view VIEW] [--agent-chat KIND:AGENT]\nA chat window over Jarvis (Claude "
+                        "Code). Settings shows where conversations are kept.\n  --view VIEW  open on one of the views "
+                        "(%s); when the window is already open, it comes forward on that view\n"
+                        "  --agent-chat KIND:AGENT  open a chat with one of the kit's agents (talk:<id>, resume:<id> "
+                        "for a scheduled agent, session:<name> for a product agent); jarvis-agents and jarvis-agent "
+                        "use it\n",
+                        qPrintable(ViewRequests::views().join(", ")));
             return 0;
         }
     }
+    QStringList arguments;
+    for (int i = 0; i < argc; ++i)
+        arguments << QString::fromLocal8Bit(argv[i]);
+    QString viewError;
+    const QString initialView = ViewRequests::parse(arguments, &viewError);
+    const QString initialAgent = viewError.isEmpty() ? ViewRequests::parseAgent(arguments, &viewError) : QString();
+    if (!viewError.isEmpty()) {
+        std::fprintf(stderr, "jarvis-chat: %s\n", qPrintable(viewError));
+        return 2;
+    }
+
+    Application app(argc, argv);
+    // Already open (or still starting): hand it the view and stop here.
+    // Otherwise this window listens now, before the slow start below (the
+    // login shell's PATH can take seconds on a Mac), so a launch made while
+    // it starts is handed over instead of opening a second window.
+    ViewRequests viewRequests(initialView);
+    viewRequests.setInitialAgent(initialAgent);
+    if (viewRequests.start() == ViewRequests::HandedOver)
+        return 0;
 
     // Opened from the Finder, the app has a bare PATH; Claude Code and the
     // tools it runs need the person's own.
     BackendPaths::adoptLoginShellPath();
 
-    Application app(argc, argv);
     app.setApplicationName("jarvis-chat");
     app.setApplicationDisplayName("Jarvis");
-    app.setApplicationVersion("0.11.0");
+    app.setApplicationVersion("0.15.0");
 
     // Matches the window to jarvis-chat.desktop, so the compositor (Wayland
     // app_id) and the launcher pick up the installed icon.
     app.setDesktopFileName("jarvis-chat");
     app.setWindowIcon(QIcon::fromTheme("jarvis-chat"));
 
+    // The look: on a Mac the controls are drawn by the app's own Mac components
+    // (src/mac) over the plain Basic style, in the system font. Everywhere else
     // Material, with the app's own tooltips (src/JarvisStyle falls back to
-    // Material for everything else).
-    QQuickStyle::setStyle("JarvisStyle");
+    // Material for everything else) and Inter. Linux can opt into the Mac look
+    // with JARVIS_CHAT_LOOK=mac (kit.env or the environment).
+#ifdef Q_OS_MACOS
+    const bool macLook = true;
+#else
+    QString look = qEnvironmentVariable("JARVIS_CHAT_LOOK");
+    if (look.isEmpty())
+        look = KitPaths::kitEnv(KitPaths::defaults().config, "JARVIS_CHAT_LOOK");
+    const bool macLook = look.trimmed().toLower() == "mac";
+#endif
+    QQuickStyle::setStyle(macLook ? "Basic" : "JarvisStyle");
 
     // Inter (SIL OFL, bundled): a UI face with even rhythm, open shapes and
-    // tabular figures, the same everywhere the app runs.
+    // tabular figures, the same everywhere the app runs (on a Mac the Mac look keeps
+    // the system font).
     for (const char *weight : {"Regular", "Medium", "SemiBold", "Bold"})
         QFontDatabase::addApplicationFont(QString(":/fonts/Inter-%1.ttf").arg(weight));
-    if (QFontDatabase::families().contains("Inter")) {
+    // The Mac look on Linux takes Inter too: left to the desktop it got whatever font the
+    // session hands Qt (on Omarchy a wide monospace one), not the UI face the look is drawn for.
+#ifdef Q_OS_MACOS
+    const bool useInter = false;
+#else
+    const bool useInter = true;
+#endif
+    if (useInter && QFontDatabase::families().contains("Inter")) {
         QFont font("Inter");
         font.setPixelSize(13);
         font.setHintingPreference(QFont::PreferNoHinting);
@@ -82,6 +129,7 @@ int main(int argc, char *argv[]) {
 
     // JARVIS_CHAT_THEME_DIR: another Omarchy theme folder (for screenshots in light mode).
     Theme theme(qEnvironmentVariable("JARVIS_CHAT_THEME_DIR"));
+    theme.setMacLook(macLook);
     Picker picker;
     Backend backend(BackendPaths::defaults(), &picker);
     Kit kit;
@@ -96,6 +144,7 @@ int main(int argc, char *argv[]) {
     chatsChanged.setInterval(400);
     QObject::connect(&backend, &Backend::conversationsChanged, &chatsChanged, qOverload<>(&QTimer::start));
     QObject::connect(&chatsChanged, &QTimer::timeout, &activity, &Activity::reloadChats);
+    Models models;
     backend.setSpeechLanguage(translator.language());
     QObject::connect(&translator, &Translator::changed, &backend,
                      [&] { backend.setSpeechLanguage(translator.language()); });
@@ -110,19 +159,37 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("agyUsage", &agyUsage);
     engine.rootContext()->setContextProperty("connections", &connections);
     engine.rootContext()->setContextProperty("activity", &activity);
+    engine.rootContext()->setContextProperty("models", &models);
+    engine.rootContext()->setContextProperty("viewRequests", &viewRequests);
     // Shortcut labels: Qt maps Ctrl to Command on a Mac, so say so.
 #ifdef Q_OS_MACOS
     engine.rootContext()->setContextProperty("mod", QStringLiteral("⌘"));
     engine.rootContext()->setContextProperty("isMac", true);
+    // The content runs under a transparent, 52 pt unified title bar (theme_mac.mm);
+    // JARVIS_NATIVE_TITLEBAR=1 keeps the standard title bar instead.
+    const bool unified = qEnvironmentVariable("JARVIS_NATIVE_TITLEBAR") != "1";
+    engine.rootContext()->setContextProperty("macUnifiedTitleBar", unified);
+    engine.rootContext()->setContextProperty("monoFont", theme.monoFamily());
 #else
     engine.rootContext()->setContextProperty("mod", QStringLiteral("Ctrl+"));
-    engine.rootContext()->setContextProperty("isMac", false);
-#endif
+    // isMac: the Mac shell (MacSidebar, pages/, settings/); on Linux only with JARVIS_CHAT_LOOK=mac.
+    engine.rootContext()->setContextProperty("isMac", macLook);
+    engine.rootContext()->setContextProperty("macUnifiedTitleBar", false);
     engine.rootContext()->setContextProperty("monoFont",
                                              QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
+#endif
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+#ifdef Q_OS_MACOS
+    if (unified) {
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        // Main.qml asks for Qt's full-size content flags where Qt has them
+        // (6.9); this adds the transparent title bar and the 52 pt band.
+        if (!jarvisMacUnifyTitleBar(window))
+            engine.rootContext()->setContextProperty("macUnifiedTitleBar", false);
+    }
+#endif
     backend.checkSignIn();
     startScreenshots(engine);
 

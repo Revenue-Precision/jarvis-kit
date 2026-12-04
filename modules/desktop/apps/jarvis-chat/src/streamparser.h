@@ -69,7 +69,10 @@ private:
 
 // Plain words for a tool call, for people who don't know what "Bash" is:
 // "Reading notes.md", "Running a command: List the files", "Searching the web…".
-// Paths inside the working folder are shown relative to it.
-QString describeTool(const QString &name, const QJsonObject &input, const QString &workingFolder);
+// Paths inside the working folder are shown relative to it. *object, when
+// given, gets the part of the label that names what the step worked on
+// (empty for a label without one), for showing it in Medium in any language.
+QString describeTool(const QString &name, const QJsonObject &input, const QString &workingFolder,
+                     QString *object = nullptr);
 // The call's inputs as "key: value" lines for the expanded view, never JSON.
 QString describeToolInput(const QString &name, const QJsonObject &input);

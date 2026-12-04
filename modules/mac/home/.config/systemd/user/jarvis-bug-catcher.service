@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis bug catcher: fix the errors Jarvis ran into on this Mac and open a pull request into the kit's mac branch (opt-in)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-bug-catcher run
+TimeoutStartSec=90min

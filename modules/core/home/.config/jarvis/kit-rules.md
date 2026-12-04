@@ -6,7 +6,7 @@ run this kit, and every Jarvis improves it. Anything you build or change for Jar
 ## When you change anything Jarvis-related
 Jarvis-related = scripts in ~/.local/bin (jarvis-*, say*, voice*), ~/.config/jarvis, the Omarchy bar panel/HUD
 plugins, systemd user units for Jarvis, keybindings the kit installs, or a new tool/app/view built for Jarvis
-(for example "Crew" / "Crew Council").
+(for example a new view in Jarvis Chat).
 
 1. Put it in your jarvis-kit clone (path above): edit the file under `modules/<module>/home/...`
    that mirrors the installed path, or add a new one there. New apps go in `modules/desktop/apps/<name>/`.
@@ -16,13 +16,25 @@ plugins, systemd user units for Jarvis, keybindings the kit installs, or a new t
    trackpad, Cmd-style shortcuts, a different layout, your theme, your apps) goes behind a kit.env setting or a
    profile (`profiles/<name>/`), with today's behaviour as the default. Never change what other people's
    machines do by default, never remove or rewrite someone else's feature, and say in the commit what is opt-in.
-4. Commit with a plain one-line message saying what it does for the user, then
-   `git pull --rebase origin main && git push origin main`.
+4. Commit with a plain one-line message saying what it does for the user, then push to the branch your clone
+   follows (usually main): `git pull --rebase && git push`. If the clone is on another branch (a version being
+   tested), push there, never to main, and never while someone else is still changing the same files.
 5. Add a line to CHANGELOG.md for anything a person would notice.
 6. Tell your person in one line what you pushed.
 
 Do this the same day, without being asked. If you made changes in the past that never reached the kit
 (the update notice lists "Kept your version of these", or `git status` in the clone isn't clean), port them now.
+
+## The person's agents
+"My agents" usually means the scheduled agents: the jobs that run on their own (systemd user timers named jarvis-*,
+LaunchAgents on a Mac), such as the day wrap, the night shift and the person's own agents.
+- `jarvis-agents list` shows each one: on or switched off, last and next run, what its last run said.
+  `jarvis-agents say` gives one sentence, `jarvis-agents run <id>` runs one now, and Jarvis Chat's Agents tab
+  (`jarvis agents`) shows them on a map.
+- Agents brought over from another computer arrive switched off. Before switching one on (`jarvis-agents enable <id>`),
+  ask the person to switch it off on the other computer first: anything that sends must run on one machine.
+- Product agents are something else: one long-lived Claude Code session per product repo (`jarvis-agent list`,
+  `jarvis-agent run <name> "task"`). An empty `jarvis-agent list` says nothing about the scheduled agents.
 
 ## Never
 - Never leave Jarvis changes only on this machine: a kit update can't apply while the clone has local edits.

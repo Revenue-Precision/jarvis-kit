@@ -1,0 +1,104 @@
+{
+ "items": [
+  {
+   "id": "s-1201-q1",
+   "agent": "eod",
+   "kind": "question",
+   "title": "Book the Acme review (Wed 16:00) in your calendar?",
+   "detail": "It came up in three wraps this week and isn't in the calendar.\n\nAdd the Acme review, Wednesday 16:00, to the calendar.",
+   "answers": [
+    "Yes, book it",
+    "No"
+   ],
+   "from": "eod",
+   "to": "eod",
+   "status": "pending",
+   "error": "",
+   "why": "It came up in three wraps this week and isn't in the calendar.",
+   "change": "Add the Acme review, Wednesday 16:00, to the calendar.",
+   "startsJob": false
+  },
+  {
+   "id": "s-1201-n1",
+   "agent": "eod",
+   "kind": "note",
+   "title": "Tell the wrap that the 16:00 moved to 16:30",
+   "detail": "The calendar refresh saw the move; the wrap still says 16:00.\n\nThe 16:00 meeting moved to 16:30.",
+   "answers": [],
+   "from": "meetings-refresh",
+   "to": "eod",
+   "status": "pending",
+   "error": "",
+   "why": "The calendar refresh saw the move; the wrap still says 16:00.",
+   "change": "The 16:00 meeting moved to 16:30.",
+   "startsJob": false
+  },
+  {
+   "id": "s-1201-i1",
+   "agent": "afternoon",
+   "kind": "improve",
+   "title": "Skip the nudge on days with no open tasks",
+   "detail": "It failed on two days with no open tasks.\n\nExit early when the task list is empty instead of failing.",
+   "answers": [],
+   "from": "",
+   "to": "afternoon",
+   "status": "applying",
+   "error": "",
+   "why": "It failed on two days with no open tasks.",
+   "change": "Exit early when the task list is empty instead of failing.",
+   "startsJob": false
+  },
+  {
+   "id": "s-1201-i2",
+   "agent": "garden",
+   "kind": "improve",
+   "title": "Water less after rain",
+   "detail": "It reminded on three rainy days.\n\nSkip the reminder when it rained in the last day.",
+   "answers": [],
+   "from": "",
+   "to": "garden",
+   "status": "failed",
+   "error": "The job stopped before it finished (it ran for more than 30 minutes).",
+   "why": "It reminded on three rainy days.",
+   "change": "Skip the reminder when it rained in the last day.",
+   "startsJob": false
+  },
+  {
+   "id": "s-bad id",
+   "kind": "improve",
+   "title": "Dropped: the id has a space",
+   "status": "pending",
+   "error": ""
+  },
+  {
+   "id": "s-odd-kind",
+   "kind": "shout",
+   "title": "An unknown kind reads as improve",
+   "to": "garden",
+   "status": "shouting",
+   "error": "Only a failed item has a reason."
+  },
+  {
+   "id": "s-1201-j1",
+   "agent": "eod",
+   "kind": "question",
+   "title": "Start a job: List the reports older than 90 days in ~/Work/reports and move them…",
+   "detail": "You in a quick chat: tidy up the old reports please\n\nList the reports older than 90 days in ~/Work/reports and move them into ~/Work/reports/archive.",
+   "why": "You in a quick chat: tidy up the old reports please",
+   "change": "List the reports older than 90 days in ~/Work/reports and move them into ~/Work/reports/archive.",
+   "startsJob": true,
+   "answers": [
+    "Yes, go ahead",
+    "No"
+   ],
+   "from": "eod",
+   "to": "eod",
+   "status": "pending",
+   "error": ""
+  }
+ ],
+ "settings": {
+  "notesGoAhead": true,
+  "improvementsGoAhead": false
+ }
+}

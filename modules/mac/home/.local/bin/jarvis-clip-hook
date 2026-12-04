@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# jarvis-clip-hook — Claude Code UserPromptSubmit hook: attach the clipboard to your prompt when it's new.
+#   Enable (once): jq '.hooks.UserPromptSubmit += [{"hooks":[{"type":"command","command":"\"$HOME/.local/bin/jarvis-clip-hook\"","timeout":3}]}]' \
+#     ~/.claude/settings.json > /tmp/s.json && mv /tmp/s.json ~/.claude/settings.json
+#   Attach what you copied without saying "check my clipboard".
+#   - image on the clipboard that changed since the last prompt → saved to ~/.local/state/jarvis/clip/<ts>.png,
+#     its path goes in as additionalContext ("read it if relevant")
+#   - text that changed and isn't already in the prompt → its first 4000 chars go in as additionalContext
+#   - skipped: unchanged clipboard, empty clipboard, headless agent runs (claude -p), short single tokens
+#     (passwords / codes copied from a password manager are never forwarded)
+# Never blocks: always exits 0 and prints nothing on any failure.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
+ST=~/.local/state/jarvis; D=$ST/clip; H=$ST/clip.hash
+in=$(cat 2>/dev/null)
+# Only interactive sessions: agent/automation runs use `claude -p` / --print.
+pp=$PPID; for _ in 1 2 3; do
+  c=$(ps -o args= -p "$pp" 2>/dev/null)
+  case " $c " in *" -p "*|*" --print "*) exit 0 ;; esac
+  case "$c" in *claude*) break ;; esac
+  pp=$(ps -o ppid= -p "$pp" 2>/dev/null | tr -d ' ') || break; [ -n "$pp" ] || break
+done
+types=$(timeout 1 wl-paste --list-types 2>/dev/null) || exit 0
+[ -n "$types" ] || exit 0
+mkdir -p "$D"
+emit() { jq -nc --arg c "$1" '{hookSpecificOutput:{hookEventName:"UserPromptSubmit", additionalContext:$c}}'; }
+if grep -q '^image/png' <<<"$types"; then
+  tmp=$D/.new.png; timeout 2 wl-paste -t image/png > "$tmp" 2>/dev/null || exit 0
+  [ -s "$tmp" ] || exit 0
+  h=$(md5sum < "$tmp" | cut -c1-32); [ "$h" = "$(cat "$H" 2>/dev/null)" ] && { rm -f "$tmp"; exit 0; }
+  echo "$h" > "$H"; f=$D/$(date +%Y%m%d-%H%M%S).png; mv "$tmp" "$f"
+  ls -1t "$D"/*.png 2>/dev/null | tail -n +51 | xargs -r rm -f   # keep the last 50
+  emit "Clipboard (new since your last prompt): a screenshot, saved at $f. Read it with the Read tool if it's relevant to what they're asking (it often is: people copy the screen they're looking at)."
+  exit 0
+fi
+grep -q '^text/plain' <<<"$types" || exit 0
+txt=$(timeout 1 pbpaste 2>/dev/null) || exit 0
+[ -n "$txt" ] || exit 0
+h=$(printf '%s' "$txt" | md5sum | cut -c1-32); [ "$h" = "$(cat "$H" 2>/dev/null)" ] && exit 0
+echo "$h" > "$H"
+# A single short token (no spaces) is likely a password/code/URL fragment: never forward it.
+[[ ${#txt} -lt 120 && "$txt" != *" "* ]] && exit 0
+prompt=$(jq -r '.prompt // ""' <<<"$in" 2>/dev/null)
+probe=${txt:0:200}; [[ -n "$prompt" && "$prompt" == *"$probe"* ]] && exit 0   # already pasted
+emit "Clipboard text (new since your last prompt; it may or may not relate to this ask; use it if relevant, e.g. when they say 'check my clipboard'):
+${txt:0:4000}$([ ${#txt} -gt 4000 ] && echo "
+[… ${#txt} chars in total, cut at 4000]")"
+exit 0

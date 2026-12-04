@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Shut Jarvis up and clear the island right now (⌃⌥.). Cancels a recording in progress too.
+# The stop key also keeps models' hands off the Mac for a minute: no job, agent or voice command changes anything
+# through jarvis-mac until then (jarvis-mac standdown off ends it sooner). Not when it only throws away a recording:
+# the hold-to-talk key does that whenever a key press turns out to be typing.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
+P=~/.local/state/voice-command/rec.pid
+recording=0; [ -f "$P" ] && recording=1
+~/.local/bin/say-stop
+[ -f "$P" ] && kill -INT "$(cat "$P")" 2>/dev/null
+rm -f "$P"
+~/.local/bin/jarvis-hud idle
+[ "$recording" = 1 ] && exit 0
+ST=~/.local/state/jarvis; mkdir -p "$ST"
+# written straight to the file Hammerspoon reads, so it works even while Hammerspoon is busy
+echo $(( $(date +%s) + 60 )) > "$ST/standdown"
+# say so when a model was doing something on the Mac in the last two minutes (otherwise the stop is just quiet)
+L=$ST/logs/mac-actions.log
+if [ -f "$L" ] && [ -n "$(find "$L" -mmin -2 2>/dev/null)" ]; then
+  ~/.local/bin/jarvis-mac hud say "Stopped. Jarvis won't touch the Mac for a minute." 4 >/dev/null 2>&1 || true
+fi
+exit 0

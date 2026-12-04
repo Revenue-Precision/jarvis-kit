@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "chat"
 
 // The empty chat. On the first day it walks through getting ready (Claude
 // Code installed, signed in); after that it's a hello and things to try.
@@ -35,7 +36,22 @@ Item {
         return h < 5 ? qsTr("Good evening") : h < 12 ? qsTr("Good morning") : h < 18 ? qsTr("Good afternoon") : qsTr("Good evening")
     }
 
+    // Mac: chat/MacWelcome.qml (SPEC 4.3: the mark, one question, the composer
+    // under it, a Try list). Linux keeps the page below.
+    Loader {
+        active: isMac
+        anchors.fill: parent
+        sourceComponent: MacWelcome {
+            onPromptChosen: (text, sendNow) => root.promptChosen(text, sendNow)
+            onEntryChosen: (entry) => root.entryChosen(entry)
+            onTimelineRequested: root.timelineRequested()
+            onProjectRequested: (project) => root.projectRequested(project)
+            onForYouRequested: root.forYouRequested()
+        }
+    }
+
     Flickable {
+        visible: !isMac
         anchors.fill: parent
         contentHeight: Math.max(height, column.implicitHeight + theme.sp(40))
         boundsBehavior: Flickable.StopAtBounds

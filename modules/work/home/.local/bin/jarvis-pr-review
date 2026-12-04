@@ -3,6 +3,7 @@
 #   Reads the PR and its diff (read-only, Sonnet on the Claude subscription) and posts ONE comment headed
 #   "Jarvis review": real bugs and risks only, or "Looks good". Never approves, requests changes, merges or pushes.
 #   Started by jarvis-watch for each new jarvis/* PR. --dry prints the review instead of posting it.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 repo=${1:?owner/repo}; n=${2:?number}; dry=${3:-}
 LOG=~/.local/state/jarvis/pr-review.log; mkdir -p "${LOG%/*}"

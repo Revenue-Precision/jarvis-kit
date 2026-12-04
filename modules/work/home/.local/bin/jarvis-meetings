@@ -6,12 +6,16 @@
 #       T-1 min  pause all music/video, the voice goes quiet for the meeting
 #       end      voice back on; "any follow-ups?" with an Add button → your task list
 #     Also: any live call (mic in use by Chrome/Discord/Zoom/Meet…) → pause music once + voice quiet.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 ME=${JARVIS_USER_NAME:-the user}
 ST=~/.local/state/jarvis; mkdir -p "$ST"; EV=$ST/events.json; FLAG=$ST/in-meeting
 
 pause_all() {
+  if command -v osascript >/dev/null 2>&1; then   # a Mac: pause the players that are open (never launches one)
+    for a in Spotify Music; do pgrep -x "$a" >/dev/null 2>&1 && osascript -e "tell application \"$a\" to pause" >/dev/null 2>&1; done; return 0
+  fi
   for p in $(busctl --user list --no-legend 2>/dev/null | awk '{print $1}' | grep '^org.mpris.MediaPlayer2\.'); do
     dbus-send --dest="$p" /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player.Pause 2>/dev/null
   done
@@ -20,6 +24,7 @@ speak() { [ -e ~/.config/say/muted ] || [ -e "$FLAG" ] || flock ~/.config/say/.l
 
 # Apps capturing the mic, minus our own listeners (wake word, Superwhisper, recorders)
 call_apps() {
+  if [ -x ~/.local/bin/jarvis-mac ]; then [ -e "$ST/mic-in-use" ] && echo "an app using the microphone"; return 0; fi   # a Mac: Hammerspoon's flag (watch.lua)
   pw-dump 2>/dev/null | jq -r '.[] | select(.type=="PipeWire:Interface:Node") | .info.props
     | select(.["media.class"]=="Stream/Input/Audio") | (.["application.name"] // .["node.name"] // "")' \
     | grep -viE 'pw-record|pw-cat|superwhisper|python|jarvis|^$' | sort -u
@@ -30,8 +35,13 @@ refresh)
   cd ~ && out=$(timeout 120 ~/.local/bin/jarvis-claude meetings -p "Use ToolSearch to load Google Calendar tools, then list ALL of $ME's events from now until the end of tomorrow (primary calendar plus any others they are attending). Output ONLY a JSON array, no prose: [{\"start\":\"ISO8601 with offset\",\"end\":\"ISO8601 with offset\",\"title\":\"...\",\"link\":\"video/meeting URL or empty\"}]. Skip all-day events and events $ME declined." \
       --model claude-haiku-5-5 --allowedTools ToolSearch mcp__claude_ai_Google_Calendar__list_events mcp__claude_ai_Google_Calendar__list_calendars mcp__claude_ai_Google_Calendar__get_event < /dev/null 2>/dev/null)
   json=$(sed -n '/^\[/,/^\]/p' <<<"$out"); [ -z "$json" ] && json=$(grep -oE '\[.*\]' <<<"$out" | head -1)
-  jq -e 'type=="array"' <<<"$json" >/dev/null 2>&1 && jq '[.[] | .s=(.start|sub("\\.[0-9]+";"")|fromdateiso8601? // (sub("(?<z>[+-][0-9]{2}):(?<m>[0-9]{2})$";"\(.z)\(.m)")|strptime("%Y-%m-%dT%H:%M:%S%z")|mktime)) | .e=(.end|sub("\\.[0-9]+";"")|fromdateiso8601? // (sub("(?<z>[+-][0-9]{2}):(?<m>[0-9]{2})$";"\(.z)\(.m)")|strptime("%Y-%m-%dT%H:%M:%S%z")|mktime))]' <<<"$json" > "$EV.tmp" 2>/dev/null && mv "$EV.tmp" "$EV"
-  jq -r '.[] | "\(.start)  \(.title)"' "$EV" 2>/dev/null ;;
+  if ! jq -e 'type=="array"' <<<"$json" >/dev/null 2>&1; then   # say why in the log, instead of an empty log and exit 2
+    if [ -z "$out" ]; then echo "jarvis-meetings refresh: no answer from Claude (signed in? at its limit?); the calendar was not updated" >&2
+    else echo "jarvis-meetings refresh: Claude's answer was not a list of events (is Google Calendar connected to your Claude account?); the calendar was not updated: $(head -c 300 <<<"$out" | tr '\n' ' ')" >&2; fi
+    exit 1
+  fi
+  jq '[.[] | .s=(.start|sub("\\.[0-9]+";"")|fromdateiso8601? // (sub("(?<z>[+-][0-9]{2}):(?<m>[0-9]{2})$";"\(.z)\(.m)")|strptime("%Y-%m-%dT%H:%M:%S%z")|mktime)) | .e=(.end|sub("\\.[0-9]+";"")|fromdateiso8601? // (sub("(?<z>[+-][0-9]{2}):(?<m>[0-9]{2})$";"\(.z)\(.m)")|strptime("%Y-%m-%dT%H:%M:%S%z")|mktime))]' <<<"$json" > "$EV.tmp" 2>/dev/null && mv "$EV.tmp" "$EV"
+  jq -r '.[] | "\(.start)  \(.title)"' "$EV" 2>/dev/null || true ;;
 watch)
   declare -A warned paused ended; in_call=0
   while :; do

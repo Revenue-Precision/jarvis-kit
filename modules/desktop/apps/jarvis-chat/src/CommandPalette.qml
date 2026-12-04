@@ -11,7 +11,7 @@ import QtQuick.Layouts
 // Typing ranks everything; the last row always offers to ask Jarvis the text.
 Popup {
     id: root
-    objectName: "palette"
+    objectName: isMac ? "" : "palette"   // the Mac look has its own (MacCommandPalette.qml)
     property var entries: []
     property alias shownCount: shownModel.count
     readonly property bool browsing: field.text.trim().length === 0

@@ -1,0 +1,31 @@
+# Instant voice commands — no Claude call. regex (lowercase, matched anywhere) <TAB> command <TAB> spoken reply
+(open|launch|start) spotify	open -a Spotify	Spotify's up.
+(^|[a-z] )(pause|pulls|paws|pours) (the )?(music|song|spotify)$|^pause$	jarvis-mac media pause	Paused.
+(play|resume) (the )?(music|spotify)$|^resume$	jarvis-mac media play	Playing.
+(next|skip) (song|track)|^skip( it| this)?$|^next$	jarvis-mac media next	Skipped.
+(previous|last) (song|track)|go back a song	jarvis-mac media previous	Going back.
+(open|check) (my )?(email|emails|gmail|inbox)	open "https://mail.google.com/"	Inbox is up.
+lock (the )?(computer|laptop|screen|mac)|^lock$	jarvis-mac lock	Locking.
+gestures? off|stop (the )?gestures|disable gestures	touch ~/.config/jarvis/gestures-paused	Gestures off; camera released.
+gestures? on|start (the )?gestures|enable gestures	rm -f ~/.config/jarvis/gestures-paused	Gestures on.
+(stop|end|cancel|finish) (the )?focus|i.?m done focusing|unfocus	jarvis-focus stop	Focus over; everything's back.
+where was i|what was i (doing|working on)|catch me up|where did i leave off	jarvis-whereami	One sec.
+what needs me|what needs my attention|anything (need|waiting for|waiting on) me|what.?s waiting	jarvis-mac tray; if [ -e ~/.config/say/muted ]; then jarvis-note "$(jarvis-needs say)" 8; else flock ~/.config/say/.lock say "$(jarvis-needs say)"; fi	
+jarvis theme on|theme mode on|turn on (the )?jarvis theme	jarvis-theme on	Rings on, behind your windows.
+jarvis theme off|theme mode off|turn off (the )?jarvis theme|island mode	jarvis-theme off	Back to the island.
+(open|show|see) (me )?(my |the |today.?s )?(morning )?brief	jarvis-brief today	Here it is.
+(open|show|see) (me )?(my |the |today.?s )?(day wrap|end of day|eod)	jarvis-brief eod	Here it is.
+(read|tell|give) (me )?(out )?(my |the |today.?s )?(morning )?(brief|briefing)( out)?	jarvis-brief say today	
+(read|tell|give) (me )?(out )?(my |the |today.?s )?(day wrap|end of day|eod)	jarvis-brief say eod	
+^(please |can you )?(spotify|music)( please)?$|(put|stick) (some )?(music|spotify) on|^play (some )?music$	pgrep -x Spotify >/dev/null && jarvis-mac media play || open -a Spotify	Music on.
+^(turn on |switch to |go )?dark mode( on| please)?$	jarvis-mac dark on	Dark mode.
+^(turn on |switch to |go )?light mode( on| please)?$|^dark mode off$|^turn off dark mode$	jarvis-mac dark off	Light mode.
+^toggle dark mode$	jarvis-mac dark toggle	Done.
+^(turn |switch )?(the )?(sound|volume|speakers?) off$|^turn off (the )?(sound|volume|speakers?)$	jarvis-mac volume mute	Sound off.
+^(turn |switch )?(the )?(sound|volume|speakers?) (back )?on$|^turn on (the )?(sound|volume|speakers?)$	jarvis-mac volume unmute	Sound on.
+how are my (scheduled )?agents( doing)?( today)?$|anything (new )?from my (scheduled )?agents( today)?$	t=$(jarvis-agents say); if [ -e ~/.config/say/muted ]; then jarvis-note "$t" 8; else flock ~/.config/say/.lock say "$t"; fi	
+(open|show|see) (me )?(all )?(my |the )?(scheduled )?agents( tab| view)?$|what ?i?s the [a-z0-9 ]+ agent doing( now| right now)?$	jarvis agents	Here they are.
+^(please |can you |could you )?review (all )?my (scheduled )?agents( please| now)?$|any suggestions for (all )?my (scheduled )?agents$	jarvis-agents review	Looking over your agents. The suggestions will be in the Agents tab.
+agents? (theme|look) (to )?hud$|hud (theme|look) for (my |the )?agents$	jarvis-agents settings theme hud	The HUD look for your agents.
+agents? (theme|look) (to )?plain$|plain (theme|look) for (my |the )?agents$	jarvis-agents settings theme plain	The plain look for your agents.
+(switch|turn) (back )?on (the |my )?[a-z0-9 -]+ agent( again)?$|(switch|turn) (the |my )?[a-z0-9 -]+ agent (back )?on( again)?$	jarvis agents	Switch it on in the Agents tab, once it's off on your other computer.

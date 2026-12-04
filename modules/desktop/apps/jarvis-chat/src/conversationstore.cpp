@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -20,8 +21,18 @@ QJsonObject Conversation::toJson() const {
     }
     if (!agySessionId.isEmpty())
         object.insert("agySessionId", agySessionId);
+    if (!localSessionId.isEmpty())
+        object.insert("localSessionId", localSessionId);
     if (!lastEngine.isEmpty())
         object.insert("lastEngine", lastEngine);
+    if (!lastPick.isEmpty())
+        object.insert("lastPick", lastPick);
+    if (!agentKey.isEmpty()) {
+        object.insert("agentKey", agentKey);
+        object.insert("agentName", agentName);
+        if (!agentSession.isEmpty())
+            object.insert("agentSession", agentSession);
+    }
     return object;
 }
 
@@ -38,7 +49,12 @@ Conversation Conversation::fromJson(const QJsonObject &object) {
     c.model = object.value("model").toString();
     c.effort = object.value("effort").toString();
     c.agySessionId = object.value("agySessionId").toString();
+    c.localSessionId = object.value("localSessionId").toString();
     c.lastEngine = object.value("lastEngine").toString();
+    c.lastPick = object.value("lastPick").toString();
+    c.agentKey = object.value("agentKey").toString();
+    c.agentName = object.value("agentName").toString();
+    c.agentSession = object.value("agentSession").toString();
     return c;
 }
 
@@ -54,6 +70,16 @@ static bool validId(const QString &id) {
     return valid.match(id).hasMatch();
 }
 
+// The words a search looks through: the title and what was said (not the steps' output).
+static QString wordsOf(const Conversation &c) {
+    QString words = c.title;
+    for (const auto &entry : c.entries) {
+        words += QLatin1Char('\n');
+        words += entry.toObject().value("text").toString();
+    }
+    return words;
+}
+
 QList<Conversation> ConversationStore::list() const {
     QList<Conversation> conversations;
     const QDir dir(m_directory);
@@ -67,6 +93,43 @@ QList<Conversation> ConversationStore::list() const {
     }
     std::sort(conversations.begin(), conversations.end(),
               [](const Conversation &a, const Conversation &b) { return a.updated > b.updated; });
+    return conversations;
+}
+
+// Reads what has changed in the folder since the last look (a file is read again only when
+// its time or size has), and gives the summaries newest first.
+QList<ConversationStore::Summary> ConversationStore::refreshed() const {
+    QList<Summary> all;
+    QHash<QString, Summary> kept;
+    const QDir dir(m_directory);
+    for (const QFileInfo &info : dir.entryInfoList({"*.json"}, QDir::Files)) {
+        const qint64 modified = info.lastModified().toMSecsSinceEpoch();
+        Summary summary = m_summaries.value(info.fileName());
+        if (summary.conversation.id.isEmpty() || summary.modified != modified || summary.size != info.size()) {
+            QFile file(info.filePath());
+            if (!file.open(QIODevice::ReadOnly))
+                continue;
+            summary.conversation = Conversation::fromJson(QJsonDocument::fromJson(file.readAll()).object());
+            summary.words = wordsOf(summary.conversation);
+            summary.conversation.entries = {};
+            summary.modified = modified;
+            summary.size = info.size();
+        }
+        if (summary.conversation.id.isEmpty())
+            continue;
+        kept.insert(info.fileName(), summary);
+        all.append(summary);
+    }
+    m_summaries = kept;
+    std::sort(all.begin(), all.end(),
+              [](const Summary &a, const Summary &b) { return a.conversation.updated > b.conversation.updated; });
+    return all;
+}
+
+QList<Conversation> ConversationStore::summaries() const {
+    QList<Conversation> conversations;
+    for (const Summary &summary : refreshed())
+        conversations.append(summary.conversation);
     return conversations;
 }
 
@@ -100,6 +163,17 @@ bool ConversationStore::save(const Conversation &conversation, QString *error) c
             *error = file.errorString();
         return false;
     }
+    // The sidebar's summary of it comes from what was just written: the file (the whole
+    // chat, every time) isn't read back and parsed to learn its title.
+    const QFileInfo info(pathFor(conversation.id));
+    Summary summary;
+    summary.modified = info.lastModified().toMSecsSinceEpoch();
+    summary.size = info.size();
+    summary.words = wordsOf(conversation);
+    Conversation bare = conversation;
+    bare.entries = {};
+    summary.conversation = Conversation::fromJson(bare.toJson());   // as a later read would give it
+    m_summaries.insert(info.fileName(), summary);
     return true;
 }
 
@@ -107,21 +181,17 @@ bool ConversationStore::remove(const QString &id) const {
     return validId(id) && QFile::remove(pathFor(id));
 }
 
+// Looks through the words kept with each summary, so typing in the search field reads no
+// chat file that hasn't changed (it used to read and parse every one, for every letter).
 QList<Conversation> ConversationStore::search(const QString &query) const {
     const QStringList terms = query.simplified().split(' ', Qt::SkipEmptyParts);
-    const QList<Conversation> all = list();
-    if (terms.isEmpty())
-        return all;
     QList<Conversation> found;
-    for (const auto &c : all) {
-        QString haystack = c.title;
-        for (const auto &entry : c.entries)
-            haystack += "\n" + entry.toObject().value("text").toString();
+    for (const Summary &summary : refreshed()) {
         const bool matches = std::all_of(terms.begin(), terms.end(), [&](const QString &term) {
-            return haystack.contains(term, Qt::CaseInsensitive);
+            return summary.words.contains(term, Qt::CaseInsensitive);
         });
         if (matches)
-            found.append(c);
+            found.append(summary.conversation);
     }
     return found;
 }

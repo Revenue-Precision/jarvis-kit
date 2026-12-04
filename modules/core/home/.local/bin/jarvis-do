@@ -5,16 +5,43 @@
 #   jarvis-do --cwd ~/Work/swipes "fix the 4-finger swipe bug"      code job (own git branch)
 #   jarvis-do --image shot.png --cwd DIR "fix what's on screen"     with a screenshot
 #   jarvis-do --add-dir ~/.config ...   extra folder it may edit;  --tools "Bash(x:*)" extra tools
+#   jarvis-do --deny TOOL ...   a tool this job is refused outright, whatever --tools or the person's own Claude
+#                               settings allow (repeatable; an agent made from a template can't send or delete this way)
 #   jarvis-do --quiet ...   no voice;  --wait  block until finished (batch use)
+#   jarvis-do --no-send ...     nothing leaves the machine: no sending, replying, drafting, calendar changes or web
+#                               fetches, no command that runs code (no builds, tests, installs, git add or commit),
+#                               and it writes files only inside its own job folder (never its record, job.json)
+#   jarvis-do --only-edit FILE  may edit exactly that file (repeatable) and nothing else; runs no code either
+#   jarvis-do --read-only ...   only looks: reads files, a few commands that can only read (ls, cat, head, tail, wc,
+#                               grep, jq, jarvis-agents log), sends nothing, and writes one file: <job>/answer.json
+#   In these narrow modes --tools adds no commands, no MCP tool is allowed (all are refused), and the person's own
+#   Claude settings (~/.claude/settings.json and a project's) are not loaded, so their allow rules can't widen it.
+#   A job never changes its own record (job.json): retry runs what jarvis-do started with, kept where the job can't
+#   write (~/.local/share/jarvis/job-starts/<id>.json).
 #
 # Limits: edits only inside --cwd / --add-dir folders; code goes on a new branch
 # jarvis/<id>, committed, never pushed/merged/deployed; email & calendar read-only;
 # never buys, sends, or deletes user data. Report: ~/.local/share/jarvis/jobs/<id>/result.md
+# Stop, retry or follow a job: jarvis-jobs stop|retry|log <id>. A job refused because Jarvis is paused or at its Claude
+# limit is "skipped", not "failed".
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 SUDO_RULE="The only sudo allowed is installing a missing package: sudo pacman -S --needed --noconfirm <pkg> (never -Syu, never remove packages)."
 [ "${JARVIS_HEADLESS:-0}" = 1 ] && SUDO_RULE="This is a headless server: never use sudo or install system packages."
 ME=${JARVIS_USER_NAME:-the user}; VN=${JARVIS_VOICE_NAME:-Jarvis}; WORKCTX=${JARVIS_WORK_CONTEXT:-$HOME/Work/JARVIS-WORK.md}
+MACTOOLS=(); APPROVE_RULE=""
+if [ -x ~/.local/bin/jarvis-mac ]; then   # Jarvis for Mac
+  SUDO_RULE="Never use sudo. The only install allowed is a missing command-line tool with Homebrew: brew install <formula> (never brew upgrade, never uninstall, never casks). Homebrew's GNU tools are installed on this Mac. If sed -i, date -d or stat -c fail, the macOS versions came first on PATH: call the GNU ones by name as gsed, gdate, gstat, ggrep, gfind and gawk."
+  MACTOOLS=("Bash(brew install:*)" "Bash(brew list:*)" "Bash(mdfind:*)" "Bash(jarvis-mac windows:*)" "Bash(jarvis-mac active:*)" "Bash(jarvis-mac ui:*)" "Bash(jarvis-mac read:*)" "Bash(jarvis-mac screenshot:*)"
+    "Bash(jarvis-mac exists:*)" "Bash(jarvis-mac wait:*)" "Bash(jarvis-mac value:*)" "Bash(jarvis-mac menus:*)" "Bash(jarvis-mac at:*)"
+    "Bash(jarvis-mac apps)" "Bash(jarvis-mac running:*)" "Bash(jarvis-mac spaces)" "Bash(jarvis-mac lease)" "Bash(jarvis-mac whoami)"
+    "Bash(jarvis-mac browser url)" "Bash(jarvis-mac browser title)" "Bash(jarvis-mac browser tabs)" "Bash(jarvis-mac browser text)")
+fi
+if [ -x ~/.local/bin/jarvis-approve ]; then
+  MACTOOLS+=("Bash(jarvis-approve:*)")
+  APPROVE_RULE=" Where a step would send a message or email that $ME did not word, spend money, delete data or change something live, do not skip it and do not just do it: ask with jarvis-approve \"<the question, with who/what/how much>\" [--file <the draft>] as one Bash call with the Bash tool's timeout set to 600000, and carry on only if it exits 0 (it waits for $ME to click Approve). Exit 4 means it is still waiting: run exactly the same command again, as often as it takes. Exit 1 or 2 means no."
+fi
 # --- shared checkout (rule since 22 Nov 2026: never git worktrees, clones or extra repo copies; they fill the disk) ---
 # Work in the repo's own checkout: co_lock it (one job at a time, fd 8), co_save its branch and uncommitted work,
 # then co_restore: anything left uncommitted is stashed as "<tag>-leftover", the old branch and work come back, .next goes.
@@ -51,17 +78,33 @@ co_restore() {   # idempotent; returns 1 (and says why on stderr) if the checkou
 }
 # --- end shared checkout ---
 JOBS=~/.local/share/jarvis/jobs; mkdir -p "$JOBS"
-CWD=""; IMG=""; QUIET=0; WAIT=0; SOURCE="manual"; ADD=(); EXTRA=()
+CWD=""; IMG=""; QUIET=0; WAIT=0; SOURCE="manual"; ADD=(); EXTRA=(); OPTS=()   # OPTS: the options again, for jarvis-jobs retry
+READONLY=0; NOSEND=0; ONLY=(); REFUSE=()
 while [[ $# -gt 0 ]]; do case "$1" in
-  --cwd) CWD="$2"; shift 2;; --image) IMG="$2"; shift 2;; --quiet) QUIET=1; shift;; --wait) WAIT=1; shift;;
-  --source) SOURCE="$2"; shift 2;; --add-dir) ADD+=("$2"); shift 2;; --tools) EXTRA+=("$2"); shift 2;;
+  --cwd) CWD="$2"; OPTS+=("$1" "$2"); shift 2;; --image) IMG="$2"; OPTS+=("$1" "$2"); shift 2;; --quiet) QUIET=1; OPTS+=("$1"); shift;; --wait) WAIT=1; shift;;
+  --source) SOURCE="$2"; shift 2;; --add-dir) ADD+=("$2"); OPTS+=("$1" "$2"); shift 2;; --tools) EXTRA+=("$2"); OPTS+=("$1" "$2"); shift 2;;
+  --deny) REFUSE+=("$2"); OPTS+=("$1" "$2"); shift 2;;
+  --read-only) READONLY=1; OPTS+=("$1"); shift;; --no-send) NOSEND=1; OPTS+=("$1"); shift;;
+  --only-edit) case "$2" in /*) ;; *) echo "jarvis-do: --only-edit needs an absolute path" >&2; exit 2;; esac
+               ONLY+=("$2"); OPTS+=("$1" "$2"); shift 2;;
+  -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;;
+  --) shift; break;;   # the rest is the task, even if it starts with --
+  --[a-z]*) echo "jarvis-do: unknown option $1 (jarvis-do --help lists them); nothing was started" >&2; exit 2;;
   *) break;; esac; done
-TASK="$*"; [[ -z "$TASK" ]] && { sed -n '2,12p' "$0"; exit 1; }
+TASK="$*"; [[ -z "$TASK" ]] && { sed -n '2,24p' "$0"; exit 1; }
+[[ $READONLY = 1 ]] && { APPROVE_RULE=""; NOSEND=1; }   # it asks for nothing and sends nothing: it only looks
+NARROW=0; [[ $READONLY = 1 || $NOSEND = 1 || ${#ONLY[@]} -gt 0 ]] && NARROW=1
 ID=$(date +%m%d-%H%M%S)-$RANDOM; J="$JOBS/$ID"; mkdir -p "$J"
 [[ -n "$IMG" ]] && cp "$IMG" "$J/screen.png"
 WORKDIR=$(cd "${CWD:-$J}" 2>/dev/null && pwd) || WORKDIR="$J"
-jq -n --arg id "$ID" --arg task "$TASK" --arg cwd "$WORKDIR" --arg src "$SOURCE" \
-  '{id:$id, task:$task, cwd:$cwd, source:$src, status:"running", started:(now|todate)}' > "$J/job.json"
+SID=$(uuidgen 2>/dev/null | tr 'A-Z' 'a-z'); [ -n "$SID" ] || SID=$(cat /proc/sys/kernel/random/uuid)   # its Claude's session: jarvis-jobs log reads it
+OPTSJ=$(for o in "${OPTS[@]}"; do printf '%s\0' "$o"; done | jq -Rs 'split("\u0000") | .[:-1]')
+jq -n --arg id "$ID" --arg task "$TASK" --arg cwd "$WORKDIR" --arg src "$SOURCE" --arg sid "$SID" --argjson opts "$OPTSJ" \
+  '{id:$id, task:$task, cwd:$cwd, source:$src, status:"running", started:(now|todate), session:$sid, opts:$opts}' > "$J/job.json"
+# What it started with, where the job can't write (denied below, and outside every folder it may edit): jarvis-jobs
+# retry and jarvis-agents resume read this, and job.json gets these fields back when the job ends.
+STARTS=~/.local/share/jarvis/job-starts; mkdir -p "$STARTS"; chmod 700 "$STARTS" 2>/dev/null
+cp "$J/job.json" "$STARTS/$ID.json" && chmod 400 "$STARTS/$ID.json"
 echo "$ID"
 
 BRANCH=""; GITNOTE=""; REPO=""
@@ -84,7 +127,14 @@ EOF
   [[ -n "$IMG" ]] && echo "A screenshot of what $ME was looking at is at $J/screen.png. Read it first."
   [[ -n "$BRANCH" ]] && echo "This is $REPO, switched to a fresh branch '$BRANCH' based on the last commit (any uncommitted work there was set aside and comes back when you finish). Make the change, build and run the tests (bin/build, bin/test, make, npm test etc.), and COMMIT on this branch. Never push, merge, deploy, switch branches, stash, or create git worktrees or clones."
   cat <<EOF
-Rules: send emails or messages only when $ME's request explicitly asks you to send them; that request is the approval, so don't ask again or read drafts back first. Otherwise never send. Never buy anything, never delete user data, never deploy. $SUDO_RULE If the real fix needs something you are not allowed to do (sudo, a package install, a purchase, a decision), do everything up to that point and say exactly what $ME needs to do.
+Rules: send emails or messages only when $ME's request explicitly asks you to send them; that request is the approval, so don't ask again or read drafts back first. Otherwise never send. Never buy anything, never delete user data, never deploy.$APPROVE_RULE $SUDO_RULE If the real fix needs something you are not allowed to do (sudo, a package install, a purchase, a decision), do everything up to that point and say exactly what $ME needs to do.
+EOF
+  [[ $READONLY = 1 ]] && echo "This job only looks: change nothing, run only commands that read, and don't install, build, commit or ask for approvals. The one file you may write is $J/answer.json, and only if the job asks for an answer file."
+  [[ $NOSEND = 1 ]] && echo "Nothing may leave this machine in $ME's name: no email, message, reply, draft, calendar change or web fetch. If the job needs one, say so in the report."
+  [[ $NARROW = 1 && $READONLY = 0 ]] && echo "Don't run code: no builds, tests, installs, scripts, git add or commit. If the job needs one, say so in the report."
+  [[ ${#ONLY[@]} -gt 0 ]] && echo "The only files you may edit: ${ONLY[*]}."
+  [[ $NOSEND = 1 && $READONLY = 0 && ${#ONLY[@]} -eq 0 ]] && echo "The only place you may write files is your own job folder, $J (not job.json there)."
+  cat <<EOF
 Finish with a report in exactly this shape:
 SPOKEN: <one or two sentences for $VN to say aloud: the outcome, in persona>
 ---
@@ -102,21 +152,102 @@ TOOLS=(Read Glob Grep Edit Write WebSearch WebFetch ToolSearch TodoWrite
   mcp__claude_ai_Gmail__list_drafts mcp__claude_ai_Gmail__get_draft mcp__claude_ai_Gmail__create_draft mcp__claude_ai_Gmail__update_draft mcp__claude_ai_Gmail__send_message mcp__claude_ai_Gmail__reply
   mcp__claude_ai_Google_Calendar__create_event mcp__claude_ai_Google_Calendar__update_event
   mcp__claude_ai_Google_Calendar__list_events mcp__claude_ai_Google_Calendar__search_events mcp__claude_ai_Google_Calendar__get_event
-  "${EXTRA[@]}")
+  "${MACTOOLS[@]}" "${EXTRA[@]}")
+MODE=acceptEdits; NOTOOLS=(); SRC=()
+# Bash rules that are safe whatever flags follow (Claude Code matches a prefix rule with no look at the flags): none of
+# these can run another program or write a file. rg (--pre), find (-exec, -delete, -fprint), git (--output, external
+# diff), file (-C), journalctl (--cursor-file) and the like are not on it; jarvis-agents log reads an agent's journal.
+SAFE_BASH=("Bash(ls:*)" "Bash(cat:*)" "Bash(head:*)" "Bash(tail:*)" "Bash(wc:*)" "Bash(grep:*)" "Bash(jq:*)" "Bash(jarvis-agents log:*)")
+# what a narrow job (--no-send, --only-edit, --read-only) is refused outright, whatever the person's own settings allow:
+# anything that runs code, installs, commits or pushes, and the Mac verbs that write a file or install
+RUNNERS=("Bash(make:*)" "Bash(cmake:*)" "Bash(ninja:*)" "Bash(qmake6:*)" "Bash(qmake:*)" "Bash(meson:*)"
+  "Bash(npm:*)" "Bash(pnpm:*)" "Bash(yarn:*)" "Bash(bun:*)" "Bash(npx:*)" "Bash(bunx:*)" "Bash(node:*)" "Bash(deno:*)"
+  "Bash(cargo:*)" "Bash(go:*)" "Bash(pytest:*)" "Bash(python:*)" "Bash(python3:*)" "Bash(pip:*)" "Bash(uv:*)" "Bash(perl:*)" "Bash(ruby:*)"
+  "Bash(bash:*)" "Bash(sh:*)" "Bash(zsh:*)" "Bash(env:*)" "Bash(xargs:*)" "Bash(eval:*)" "Bash(exec:*)" "Bash(source:*)"
+  "Bash(bin/build:*)" "Bash(bin/test:*)" "Bash(bin/install:*)" "Bash(./bin/build:*)" "Bash(./bin/test:*)" "Bash(./bin/install:*)"
+  "Bash(makepkg:*)" "Bash(sudo:*)" "Bash(pacman -S:*)" "Bash(brew install:*)" "Bash(brew:*)"
+  "Bash(git add:*)" "Bash(git commit:*)" "Bash(git push:*)" "Bash(git -c:*)" "Bash(curl:*)" "Bash(wget:*)"
+  "Bash(jarvis-mac screenshot:*)" "Bash(jarvis-mac clipboard:*)")
+if [[ $NARROW = 1 ]]; then
+  KEEP=()
+  for t in "${TOOLS[@]}"; do case "$t" in
+    "Bash(jarvis-mac screenshot:"*|"Bash(jarvis-mac lease)"|"Bash(brew "*) ;;   # writes a file, takes the Mac, installs
+    "Bash(jarvis-mac "*|"Bash(mdfind:*)") KEEP+=("$t");;   # on a Mac: the verbs that only look
+    "Bash(jarvis-approve:*)") [[ $READONLY = 1 ]] || KEEP+=("$t");;   # asks the person; a read-only job asks nothing
+    Bash\(*) ;;   # no other command: --tools adds none to a narrow job
+    mcp__*) ;;   # no connector tool at all (mail, calendar, outreach...): every one is refused below
+    *) KEEP+=("$t");; esac; done
+  TOOLS=("${KEEP[@]}" "${SAFE_BASH[@]}")
+  NOTOOLS+=("${RUNNERS[@]}" "mcp__*")   # "mcp__*": every MCP tool, whichever server (Claude Code's own spelling)
+  # Only these rules count, never the person's own: Claude Code adds the allow rules in their ~/.claude/settings.json
+  # (and a project's .claude/settings*.json) to --allowedTools, so a bare Edit, an extra Bash rule or an outreach
+  # tool they allowed for themselves would reach this job too. --setting-sources "" loads none of those files (only
+  # the command line and any company-managed policy); signing in still works, as the login is kept apart from them.
+  SRC=(--setting-sources "")
+fi
+if [[ $NARROW = 1 ]]; then
+  # No bare Edit or Write, and no acceptEdits (it would accept any edit in the working folders, and a file it planted
+  # there could be run later by a command it may use): each file it may write has its own rule ("//" is an absolute
+  # path in Claude Code's rules). --only-edit: exactly those files. --read-only: its answer file. --no-send alone:
+  # only inside its own job folder (its record, job.json and job.tmp, is refused below).
+  MODE=default; KEEP=()
+  for t in "${TOOLS[@]}"; do case "$t" in Edit|Write) ;; *) KEEP+=("$t");; esac; done
+  TOOLS=("${KEEP[@]}")
+  if [[ $READONLY = 1 ]]; then TOOLS+=("Edit(/$J/answer.json)" "Write(/$J/answer.json)")
+  elif [[ ${#ONLY[@]} -eq 0 ]]; then TOOLS+=("Edit(/$J/**)" "Write(/$J/**)"); [[ $WORKDIR = "$J" ]] || ADD+=("$J"); fi
+  for f in "${ONLY[@]}"; do TOOLS+=("Edit(/$f)" "Write(/$f)"); ADD+=("$(dirname "$f")"); done
+fi
+if [[ $READONLY = 1 ]]; then   # it reads: nothing that searches with a helper program, writes or runs a debugger
+  NOTOOLS+=("Bash(rg:*)" "Bash(find:*)" "Bash(git:*)" "Bash(file:*)" "Bash(journalctl:*)" "Bash(coredumpctl:*)" "Bash(jarvis-approve:*)")
+fi
+if [[ $NOSEND = 1 ]]; then   # nothing leaves the machine in its name
+  NOTOOLS=(mcp__claude_ai_Gmail__send_message mcp__claude_ai_Gmail__reply mcp__claude_ai_Gmail__create_draft mcp__claude_ai_Gmail__update_draft
+    mcp__claude_ai_Google_Calendar__create_event mcp__claude_ai_Google_Calendar__update_event WebFetch "${NOTOOLS[@]}")
+  KEEP=()
+  for t in "${TOOLS[@]}"; do case " ${NOTOOLS[*]} " in *" $t "*) ;; *) KEEP+=("$t");; esac; done
+  TOOLS=("${KEEP[@]}")
+fi
+if [[ ${#REFUSE[@]} -gt 0 ]]; then   # --deny: off the allowed list, and on the refused one below
+  KEEP=()
+  for t in "${TOOLS[@]}"; do case " ${REFUSE[*]} " in *" $t "*) ;; *) KEEP+=("$t");; esac; done
+  TOOLS=("${KEEP[@]}"); NOTOOLS+=("${REFUSE[@]}")
+fi
 DIRS=(); for d in "${ADD[@]}"; do DIRS+=(--add-dir "$d"); done
+SESS=(); [ -n "$SID" ] && SESS=(--session-id "$SID")
+DENYT=("${NOTOOLS[@]}")   # on a Mac a job never runs Lua inside Hammerspoon, whatever --tools allows
+[ -x ~/.local/bin/jarvis-mac ] && DENYT+=("Bash(jarvis-mac hs:*)" "Bash(jarvis-mac hs)" "Bash(jarvis-mac browser js:*)" "Bash(jarvis-mac standdown:*)")
+# every job, whatever its mode: its own record and what it started with are not its to change (what a retry runs)
+DENYT+=("Edit(/$J/job.json)" "Write(/$J/job.json)" "Edit(/$J/job.tmp)" "Write(/$J/job.tmp)" "Edit(/$STARTS/**)" "Write(/$STARTS/**)")
+DENY=(); [ ${#DENYT[@]} -gt 0 ] && DENY=(--disallowedTools "${DENYT[@]}")
 
 (
-  ok=1
+  ok=1; ME_PID=${BASHPID:-0}
+  # its record, always rebuilt from what jarvis-do started with (whatever the job wrote there) plus how it went;
+  # read-only, so a tool that writes in place can't change it (jarvis-jobs and this script replace it whole)
+  record() {   # record [STATUS SPOKEN]: no arguments while it runs
+    local f='. + {pid: $p}'; [ $# -gt 0 ] && f='. + {pid: $p, status: $s, spoken: $sp, finished: (now|todate)}'
+    local from=$STARTS/$ID.json; [ -f "$from" ] || from=$J/job.json
+    jq --argjson p "$ME_PID" --arg s "${1:-}" --arg sp "${2:-}" "$f" "$from" > "$J/job.tmp" &&
+      mv -f "$J/job.tmp" "$J/job.json" && chmod a-w "$J/job.json" 2>/dev/null
+  }
+  record   # its process id, so jarvis-jobs can stop it and can tell when it has gone (a crash or a restart)
+  trap 'record stopped "Stopped by hand."; exit 143' TERM INT HUP
+  export JARVIS_CALLER="job:$ID"   # on a Mac, jarvis-mac keeps this job's numbered listings apart from everyone else's
+  # jarvis-approve (Mac) waits up to 9 minutes per call: let the job's Bash tool wait that long (its usual cap is 2 minutes)
+  [ -n "$APPROVE_RULE" ] && export BASH_MAX_TIMEOUT_MS=660000
   if [[ -n "$BRANCH" ]]; then   # one job per checkout at a time (agents and fixers use it too)
     if ! { co_lock "$REPO" 14400 && co_save "$REPO" "jarvis-do-$ID" && git -C "$REPO" switch -q -c "$BRANCH" HEAD; } 2>>"$J/log.txt"; then
       ok=0; co_restore 2>>"$J/log.txt"
       printf 'SPOKEN: That job could not start: the repository was busy or git refused.\n---\n%s was busy with another Jarvis job for 4 hours, or git refused to switch branches; see %s/log.txt.\n' "$REPO" "$J" > "$J/raw.txt"
     fi
+    trap 'co_restore 2>>"$J/log.txt"; record stopped "Stopped by hand."; exit 143' TERM INT HUP
   fi
   cd "$WORKDIR"
   if [[ $ok = 1 ]]; then
-    ~/.local/bin/jarvis-claude "do:${SOURCE:-voice}" -p "$(cat "$J/prompt.txt")" --model claude-opus-5-5 --permission-mode acceptEdits "${DIRS[@]}" \
-      --allowedTools "${TOOLS[@]}" < /dev/null 8>&- > "$J/raw.txt" 2>>"$J/log.txt"
+    # Opus, unless model routing is on (jarvis-models set routing on): then the router judges the job itself (not
+    # the rules around it) and may hand a lighter job to a lighter model, never one that can't use tools (docs/MODELS.md)
+    JARVIS_ROUTE_TEXT=$TASK ~/.local/bin/jarvis-claude "do:${SOURCE:-voice}" -p "$(cat "$J/prompt.txt")" --model claude-opus-5-5 --permission-mode "$MODE" "${SRC[@]}" "${DIRS[@]}" \
+      "${SESS[@]}" --allowedTools "${TOOLS[@]}" "${DENY[@]}" < /dev/null 8>&- > "$J/raw.txt" 2>>"$J/log.txt"
     rc=$?
   else rc=1; fi
   if [[ -n "$BRANCH" ]]; then
@@ -125,14 +256,18 @@ DIRS=(); for d in "${ADD[@]}"; do DIRS+=(--add-dir "$d"); done
   fi
   sed '1,/^---$/d' "$J/raw.txt" > "$J/result.md"; [[ -s "$J/result.md" ]] || cp "$J/raw.txt" "$J/result.md"
   spoken=$(grep -m1 '^SPOKEN:' "$J/raw.txt" | sed 's/^SPOKEN: *//')
-  if [[ -z "$spoken" ]]; then
+  status=done; [[ $rc -eq 0 ]] || status=failed; level=ok
+  if [[ -e "$J/stop" ]]; then status=stopped; spoken="Stopped by hand."; level=info   # jarvis-jobs stop
+  elif [[ $rc -eq 75 ]]; then   # jarvis-claude: paused or at the usage limit, so Claude never ran
+    status=skipped; level=info; spoken="Jarvis is paused or at its Claude limit, so that job didn't start. Resume Jarvis, then try it again."
+  elif [[ -z "$spoken" ]]; then
     if [[ $rc -eq 0 ]]; then spoken="That job is done. Details are in the notification."; else spoken="That job hit a snag. The log has the details."; fi
   fi
+  [[ $status == failed ]] && level=error
   [[ -n "$BRANCH" ]] && printf '\n---\nBranch: `%s` in %s (not pushed). %s\nMerge: cd %s && git merge %s   Clean up: git branch -D %s\n' "$BRANCH" "$REPO" "$GITNOTE" "$REPO" "$BRANCH" "$BRANCH" >> "$J/result.md"
-  status=done; [[ $rc -eq 0 ]] || status=failed
-  jq --arg s "$status" --arg sp "$spoken" '.status=$s | .spoken=$sp | .finished=(now|todate)' "$J/job.json" > "$J/job.tmp" && mv "$J/job.tmp" "$J/job.json"
+  record "$status" "$spoken"
   if [[ $QUIET -eq 0 ]]; then
-    ~/.local/bin/jarvis-notify --title "🤖 ${TASK:0:60}" --level "$([[ $status == done ]] && echo ok || echo error)" --file "$J/result.md" --action editor --timeout 60000 --speak --source "do:$SOURCE" "$spoken"
+    ~/.local/bin/jarvis-notify --title "🤖 ${TASK:0:60}" --level "$level" --file "$J/result.md" --action editor --timeout 60000 --speak --source "do:$SOURCE" "$spoken"
   fi
 ) > /dev/null 2>&1 &
 JOBPID=$!

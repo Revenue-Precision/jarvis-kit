@@ -10,6 +10,7 @@
 #   Data:        reads production (Supabase $JARVIS_FIXER_SUPABASE_PROJECT, Vercel logs). SELECT only.
 #   Output:      report in runs/, a notification + the voice, and a line in tomorrow's morning brief.
 #   jarvis-report-fixer [--force]     --force: run even if the latest report was already handled
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 # --- shared checkout (rule since 22 Nov 2026: never git worktrees, clones or extra repo copies; they fill the disk) ---
 # Work in the repo's own checkout: co_lock it (one job at a time, fd 8), co_save its branch and uncommitted work,
@@ -83,7 +84,7 @@ co_lock "$REPO" 7200 || { ~/.local/bin/jarvis-notify --title "$PRODUCT fixer" --
 
 # one long-lived session
 if [ -s "$AG/session-id" ]; then SESS=(--resume "$(cat "$AG/session-id")"); FIRST=0
-else id=$(cat /proc/sys/kernel/random/uuid); echo "$id" > "$AG/session-id"; SESS=(--session-id "$id"); FIRST=1; fi
+else id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-Z' 'a-z'); echo "$id" > "$AG/session-id"; SESS=(--session-id "$id"); FIRST=1; fi
 [ -f "$AG/notes.md" ] || printf '# %s fixer notes\nDurable things learned about %s (schema, where things live, recurring issues, useful queries). Keep it tidy.\n' "$PRODUCT" "$PRODUCT" > "$AG/notes.md"
 SB_RULE="- Production data: Supabase${SB_NAME:+ project \"$SB_NAME\"}${SB_ID:+ (id $SB_ID)}. Use execute_sql with SELECT queries ONLY: never INSERT/UPDATE/DELETE/ALTER, never apply migrations. query_logs and get_advisors are fine."
 [ -n "$SB_NAME$SB_ID" ] || SB_RULE="- Production data: read-only only, if you have a way to read it; never change it."

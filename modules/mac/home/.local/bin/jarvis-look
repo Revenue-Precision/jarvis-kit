@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# jarvis-look ["question"] — screenshot the focused window and ask Jarvis about it.
+# Read-only: Claude can only look at the screenshot (and search the web); it changes nothing.
+# The look key (⌃⌥L); voice: "look at this…" / "what's this?"   Needs Screen Recording allowed for Hammerspoon.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
+ME=${JARVIS_USER_NAME:-the user}; VN=${JARVIS_VOICE_NAME:-Jarvis}
+Q="${*:-Look at this and tell me the useful thing: what it is, what is wrong if anything, and what I should do.}"
+D=~/.local/share/jarvis/look; mkdir -p "$D"; ID=$(date +%m%d-%H%M%S); IMG="$D/$ID.png"
+M=~/.local/bin/jarvis-mac
+info=$("$M" active --json 2>/dev/null || echo '{}')
+title=$(jq -r '.title // ""' <<<"$info" 2>/dev/null); app=$(jq -r '.app // ""' <<<"$info" 2>/dev/null); wpid=$(jq -r '.pid // 0' <<<"$info" 2>/dev/null)
+[ -n "$title" ] || title=$app
+# No fallback to screencapture here: without Screen Recording macOS hands over the wallpaper with no windows on it,
+# and Claude would describe a picture of nothing. jarvis-mac says plainly when that permission is missing.
+why=$("$M" screenshot "$IMG" window 2>&1 >/dev/null)
+if [ ! -s "$IMG" ]; then
+  why=${why#jarvis-mac: }
+  [ -n "$why" ] || why="The screenshot didn't work. Jarvis menu › Help › Check Jarvis shows what is wrong."
+  notify-send -a Jarvis -t 12000 "Jarvis couldn't look at the screen" "$why"
+  ~/.local/bin/jarvis-hud idle; exit 1
+fi
+~/.local/bin/jarvis-hud thinking "Looking at ${title:0:60}…"   # the island says so; no notification needed
+# Asked to act (fix / sort / deal with / do it)? Hand it to a background agent with the screenshot.
+if [[ "${Q,,}" =~ (fix|sort (it|this|that) out|sort (it|this)|deal with|do it|handle (it|this)|solve) ]]; then
+  cwd=""
+  if [[ "$app" =~ ^(Ghostty|iTerm2|Terminal|WezTerm|kitty|Alacritty|Warp)$ ]] && [ "${wpid:-0}" -gt 1 ]; then   # terminal -> shell -> its folder
+    for c in $(pgrep -P "$wpid") $(pgrep -P "$(pgrep -P "$wpid" | head -1)" 2>/dev/null); do
+      d=$(lsof -a -d cwd -p "$c" -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
+      [[ "$d" == "$HOME"/* && "$d" != "$HOME" ]] && cwd="$d"
+    done
+  fi
+  ~/.local/bin/jarvis-do --source look --image "$IMG" ${cwd:+--cwd "$cwd"} "$ME is looking at a window titled '$title' ($app) and asked: $Q" >/dev/null
+  [ -e ~/.config/say/muted ] || ~/.local/bin/say "On it. I'll report back." &
+  exit 0
+fi
+PROMPT="$(cat ~/.config/jarvis/persona.md 2>/dev/null)
+
+$ME pressed the look-at-this key while looking at a window titled: $title ($app)
+Screenshot: $IMG (Read it first).
+$ME asks: $Q
+Be genuinely useful: identify the thing, explain any error and its likely fix (with the exact command or code if relevant), or answer the question.
+Reply as: first line SPOKEN: then at most 2 sentences for $VN to say aloud; then a line with --- ; then the detail in short markdown."
+cd "$D" && RES=$(~/.local/bin/jarvis-claude look -p "$PROMPT" \
+  --model claude-haiku-5-5 --allowedTools Read WebSearch WebFetch < /dev/null 2>>"$D/log.txt")
+SP=$(grep -m1 '^SPOKEN:' <<<"$RES" | sed 's/^SPOKEN: *//'); DETAIL=$(sed '1,/^---$/d' <<<"$RES")
+printf '%s\n' "$RES" > "$D/$ID.md"
+popup() {
+  local a
+  a=$(notify-send -a Jarvis -t 60000 -A copy="Copy Answer" -A open="Open" "${SP:-Here is what I see}" "$(head -c 400 <<<"$DETAIL")")
+  if [ "$a" = copy ]; then pbcopy <<<"$DETAIL"; elif [ "$a" = open ]; then ~/.local/bin/mdview "$D/$ID.md" "Jarvis looked"; fi
+}
+popup &
+[ -e ~/.config/say/muted ] || flock ~/.config/say/.lock ~/.local/bin/say "${SP:-Have a look at the notification, or at Needs you.}"

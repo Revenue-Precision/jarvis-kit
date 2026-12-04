@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# jarvis-theme island|overlay|on|off|toggle — how much of the screen Jarvis takes on a Mac.
+#   island   (default) only the island under the notch
+#   overlay  the island, plus rings over the whole screen while Jarvis is listening, thinking or speaking
+#   on       ("theme") the rings stay behind your windows all the time
+#   off      back to the island only
+#   motion auto|off|on: accepted so the same commands work as on Linux; on a Mac the rings only move while Jarvis is busy
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
+set -u
+C=~/.config/jarvis; mkdir -p "$C"; M=$C/hud-mode
+if [ "${1:-}" = motion ]; then
+  case "${2:-}" in auto|off|on) echo "$2" > "$C/hud-motion"; echo "Ring motion: $2" ;;
+    *) echo "Ring motion: $(cat "$C/hud-motion" 2>/dev/null || echo auto)" ;; esac
+  exit 0
+fi
+cur=$(cat "$M" 2>/dev/null || echo island)
+want=${1:-toggle}
+case $want in
+  toggle) [ "$cur" = theme ] && want=island || want=theme ;;
+  on|theme) want=theme ;;
+  off|island) want=island ;;
+  overlay) ;;
+  *) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+echo "$want" > "$M"
+~/.local/bin/jarvis-mac hud >/dev/null 2>&1 || true   # Hammerspoon also notices the file by itself
+case $want in island) echo "Island only." ;; overlay) echo "Island and full-screen rings." ;; theme) echo "Rings behind the windows." ;; esac

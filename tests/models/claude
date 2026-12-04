@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# stand-in for Claude Code: one JSON line per call (arguments, stdin, the environment a local model needs), then an
+# answer like `claude -p --output-format json`. $FX/mode "local-fails": a call sent to a local server fails;
+# "claude-limit": every call says Claude's usage limit is reached.
+in=""; [ -t 0 ] || in=$(cat)
+jq -cn --arg in "$in" --arg b "${ANTHROPIC_BASE_URL-}" --arg t "${ANTHROPIC_AUTH_TOKEN-}" --arg k "${ANTHROPIC_API_KEY-unset}" \
+  --arg m "${ANTHROPIC_MODEL-}" --arg h "${ANTHROPIC_DEFAULT_HAIKU_MODEL-}" --arg r "${JARVIS_ROUTE_TEXT-unset}" \
+  '{args: $ARGS.positional, base: $b, token: $t, key: $k, model_env: $m, haiku_env: $h, route_text: $r, stdin: $in}' --args -- "$@" >> "$FX/claude.jsonl"
+if [ "$(cat "$FX/mode" 2>/dev/null)" = local-fails ] && [[ ${ANTHROPIC_BASE_URL-} == http://127.0.0.1:* ]]; then
+  echo '{"type":"result","subtype":"error","is_error":true,"result":"API Error: 429 rate limit: too many requests"}'; exit 1
+fi
+if [ "$(cat "$FX/mode" 2>/dev/null)" = claude-limit ]; then   # Claude reaches its usage limit on this call
+  echo '{"type":"result","subtype":"error","is_error":true,"result":"Claude usage limit reached"}'; exit 1
+fi
+model=""; prev=""; for a in "$@"; do [ "$prev" = --model ] && model=$a; case $a in --model=*) model=${a#--model=} ;; esac; prev=$a; done
+jq -cn --arg m "${model:-default}" '{type:"result", subtype:"success", is_error:false, result:"ok", total_cost_usd:0.002, duration_ms:7,
+  usage:{input_tokens:3, output_tokens:2}, modelUsage:{($m):{}}}'

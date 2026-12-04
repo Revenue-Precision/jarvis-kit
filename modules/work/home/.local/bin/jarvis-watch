@@ -16,6 +16,7 @@ Checks (proactive: Jarvis writes to you before you message it):
              that are clean, fully pushed and not in use → removed; any other → a warning line. Never creates one.
 Lines go through jarvis-tell (deduped, notification + island; spoken only for disk and decisions).
 """
+if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
 import json, os, re, shutil, subprocess, sys, time, fcntl
 H = os.path.expanduser("~")
 ST = f"{H}/.local/state/jarvis/watch.json"
@@ -208,6 +209,8 @@ if pct >= DISK_PCT:
 
 # ---------- leftover worktrees (jobs never create them any more: they fill the disk) ----------
 def in_use(p):
+    if not os.path.isdir("/proc"):   # no /proc (a Mac): can't tell who is in there, so leave it alone
+        return True
     for pid in os.listdir("/proc"):
         if pid.isdigit():
             try:

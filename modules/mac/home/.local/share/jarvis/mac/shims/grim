@@ -1,0 +1,6 @@
+#!/bin/bash
+# grim for macOS: grim [-g "X,Y WxH"] FILE.png → screencapture (needs Screen Recording permission)
+geo=""; [ "${1:-}" = -g ] && { geo=$2; shift 2; }
+out=${1:?usage: grim [-g "X,Y WxH"] FILE}
+if [ -n "$geo" ]; then xy=${geo%% *}; wh=${geo##* }; exec screencapture -x -R "${xy},${wh/x/,}" "$out"; fi
+exec screencapture -x "$out"

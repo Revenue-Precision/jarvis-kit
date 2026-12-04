@@ -5,5 +5,7 @@ modules/desktop/apps/*/build/
 modules/desktop/apps/*/pkgbuild/pkg/
 modules/desktop/apps/*/pkgbuild/src/
 *.pkg.tar.*
+*.dmg
+.DS_Store
 .env
 .env.*

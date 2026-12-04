@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "mac"
 
 // Everything that was announced in the last two days and since: unread ones
 // marked, newest first. Closing it marks them read. ↑/↓ and Enter work.
@@ -12,7 +13,9 @@ Popup {
 
     parent: Overlay.overlay
     x: parent.width - width - 12
-    y: theme.barHeight + 4
+    // under the HUD, or under the toolbar in the Mac look (its bell, Ctrl+J)
+    readonly property int top: typeof isMac !== "undefined" && isMac ? Mac.size.toolbar : theme.barHeight
+    y: top + 4
     width: Math.min(360, parent.width - 24)
     height: Math.min(560, parent.height - 64)
     padding: 0
@@ -25,7 +28,7 @@ Popup {
     enter: Transition {
         ParallelAnimation {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 100 }
-            NumberAnimation { property: "y"; from: theme.barHeight - 8; to: theme.barHeight + 4; duration: 120; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "y"; from: root.top - 8; to: root.top + 4; duration: 120; easing.type: Easing.OutCubic }
         }
     }
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 80 } }

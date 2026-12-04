@@ -1,14 +1,88 @@
 #!/usr/bin/env bash
-# jarvis-jobs — what are my agents doing?   jarvis-jobs [status|list|open <id>|say]
+# jarvis-jobs — what are my agents doing?
+#   jarvis-jobs [list [N]]      the newest jobs and how they went (running, done, failed, stopped, skipped)
+#   jarvis-jobs say             one spoken sentence for "how are my agents doing?"
+#   jarvis-jobs open <id>       read a job's report
+#   jarvis-jobs log <id>        what a job is doing (or did): its last steps, newest last
+#   jarvis-jobs stop <id>|all   stop a running job: its Claude is stopped, the job puts the repository back as it was
+#                               (branch and uncommitted work) and is marked stopped
+#   jarvis-jobs retry <id>      start a failed, stopped or skipped job again, as a new job, told not to redo anything
+#                               the first try already sent, bought or changed
+#   jarvis-jobs reap            mark running jobs whose process has gone (a crash, a restart) as stopped
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 JOBS=~/.local/share/jarvis/jobs
+job() { [ -n "${1:-}" ] && [ -f "$JOBS/$1/job.json" ] || { echo "No job called ${1:-(none)}. jarvis-jobs list shows them." >&2; exit 1; }; }
+field() { jq -r --arg k "$2" '.[$k] // empty' "$JOBS/$1/job.json" 2>/dev/null; }
+setjob() {   # setjob ID STATUS SPOKEN: finish a job record (only while it still says running)
+  local f=$JOBS/$1/job.json
+  jq --arg s "$2" --arg sp "$3" 'if .status == "running" then .status=$s | .spoken=$sp | .finished=(now|todate) else . end' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+}
+alive() {   # alive PID: that process is there and is still a Jarvis job (a reused pid is not)
+  [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null && ps -o args= -p "$1" 2>/dev/null | grep -q 'jarvis-\(do\|agent\)'
+}
+kids() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do kids "$c"; echo "$c"; done; }   # every descendant, deepest first
+reap() {
+  local f id p u
+  for f in $(grep -l '"status": *"running"' "$JOBS"/*/job.json 2>/dev/null); do
+    id=$(basename "$(dirname "$f")"); p=$(field "$id" pid); u=$(field "$id" unit)
+    if [ -n "$p" ]; then alive "$p" && continue
+    elif [ -n "$u" ]; then systemctl --user is-active --quiet "$u" 2>/dev/null && continue
+    else [ -n "$(find "$f" -mmin -1440 2>/dev/null)" ] && continue; fi   # an old record without a process id: give it a day
+    setjob "$id" stopped "This job stopped before it finished."
+    it=$(field "$id" item); [ -n "$it" ] && [ -x ~/.local/bin/jarvis-backlog ] && ~/.local/bin/jarvis-backlog release "$it" >/dev/null 2>&1
+  done
+}
+stop_one() {
+  local id=$1 p u i
+  [ "$(field "$id" status)" = running ] || { echo "That job isn't running."; return 0; }
+  touch "$JOBS/$id/stop"   # the job sees this when its Claude ends, and records "stopped"
+  p=$(field "$id" pid); u=$(field "$id" unit)
+  if [ -n "$u" ] && systemctl --user is-active --quiet "$u" 2>/dev/null; then systemctl --user stop "$u" 2>/dev/null
+  elif alive "$p"; then kill -TERM $(kids "$p") 2>/dev/null   # its Claude (and what Claude started), not the job itself:
+  fi                                                            # the job carries on to put the repository back
+  for i in $(seq 40); do [ "$(field "$id" status)" = running ] || break; sleep 0.5; done
+  [ "$(field "$id" status)" = running ] && { alive "$p" && kill -TERM "$p" 2>/dev/null; setjob "$id" stopped "Stopped by hand."; }
+  echo "Stopped: $(field "$id" task | cut -c1-80)"
+}
 case "${1:-list}" in
   list|status)
+    reap
     for f in $(ls -1d "$JOBS"/*/ 2>/dev/null | sort -r | head -${2:-8}); do
-      jq -r '"\(.status | if .=="running" then "⏳" elif .=="done" then "✅" else "⚠️" end) \(.id)  \(.task[0:70])\(if .spoken then "\n     → " + .spoken else "" end)"' "$f/job.json" 2>/dev/null
+      jq -r '"\(.status | if .=="running" then "⏳" elif .=="done" then "✅" elif .=="stopped" or .=="skipped" then "⏹" else "⚠️" end) \(.id)  \(.task[0:70])\(if .spoken then "\n     → " + .spoken else "" end)"' "$f/job.json" 2>/dev/null
     done ;;
-  open) if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v omarchy >/dev/null; then omarchy launch editor "$JOBS/$2/result.md"; else cat "$JOBS/$2/result.md"; fi ;;
+  open) job "${2:-}"; if { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || [ -x ~/.local/bin/jarvis-mac ]; } && command -v omarchy >/dev/null; then omarchy launch editor "$JOBS/$2/result.md"; else cat "$JOBS/$2/result.md"; fi ;;
   say)  # one spoken sentence for "how are my agents doing?"
-    r=$(grep -l '"running"' "$JOBS"/*/job.json 2>/dev/null | wc -l)
+    reap
+    r=$(grep -l '"status": *"running"' "$JOBS"/*/job.json 2>/dev/null | wc -l)
     d=$(find "$JOBS" -name job.json -newermt "-12 hours" -exec grep -l '"done"' {} + 2>/dev/null | wc -l)
     echo "$r running, $d finished in the last 12 hours." ;;
+  reap) reap ;;
+  stop)
+    if [ "${2:-}" = all ]; then
+      reap; for f in $(grep -l '"status": *"running"' "$JOBS"/*/job.json 2>/dev/null); do stop_one "$(basename "$(dirname "$f")")"; done
+    else job "${2:-}"; stop_one "$2"; fi ;;
+  log)
+    job "${2:-}"; id=$2; J=$JOBS/$id; reap
+    echo "$(field "$id" task | cut -c1-100)"
+    echo "Status: $(field "$id" status), started $(field "$id" started)"
+    sid=$(field "$id" session); t=""
+    [ -n "$sid" ] && t=$(ls ~/.claude/projects/*/"$sid".jsonl 2>/dev/null | head -1)
+    if [ -n "$t" ]; then   # its Claude's own transcript: what it said and which tools it ran
+      tail -n 400 "$t" | jq -r 'select(.type=="assistant") | .message.content[]? |
+        if .type=="text" then "- " + (.text|gsub("\\s+";" "))[0:200]
+        elif .type=="tool_use" then "- ran " + .name + " " + ((.input.command // .input.file_path // .input.query // .input.url // .input.pattern // "")|tostring|gsub("\\s+";" "))[0:120]
+        else empty end' 2>/dev/null | tail -n "${3:-15}"
+    elif [ -s "$J/log.txt" ]; then tail -n "${3:-15}" "$J/log.txt"
+    else echo "No steps to show yet."; fi ;;
+  retry)
+    job "${2:-}"; id=$2; st=$(field "$id" status)
+    case $st in failed|stopped|skipped) ;; running) echo "That job is still running." >&2; exit 1 ;; *) echo "That job finished; nothing to try again." >&2; exit 1 ;; esac
+    # what jarvis-do started it with, kept where the job couldn't write; only an older job (or an agent's) has none
+    from=~/.local/share/jarvis/job-starts/$id.json; [ -f "$from" ] || from=$JOBS/$id/job.json
+    ag=$(jq -r '.agent // empty' "$from" 2>/dev/null)
+    if [ -n "$ag" ]; then exec ~/.local/bin/jarvis-agent run "$ag" "$(jq -r '.brief // empty' "$from")"; fi
+    opts=(); while IFS= read -r -d '' o; do opts+=("$o"); done < <(jq -j '(.opts // [])[] | . + "\u0000"' "$from")
+    note="This is a retry of an earlier job that $st. Its report, if any, is at $JOBS/$id/result.md: read it first and do not repeat anything it already sent, bought or changed."
+    exec ~/.local/bin/jarvis-do --source "retry:$id" "${opts[@]}" "$note The job: $(jq -r '.task // empty' "$from")" ;;
+  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

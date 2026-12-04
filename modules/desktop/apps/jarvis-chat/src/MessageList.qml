@@ -1,20 +1,41 @@
 import QtQuick
 import QtQuick.Controls
+import "chat"
 
 // The open conversation. Follows new text to the bottom unless the person
 // has scrolled up to read something.
+// On a Mac (SPEC 4.2) it is a 680 pt column that scrolls under the floating
+// composer, with a hairline under the toolbar once it scrolls; a turn's tool
+// steps fold into "N steps" (chat/MacMessageRow.qml). Its rows come from
+// backend.foldedEntries, which leaves a folded run's steps out: a run of 150
+// steps is one row, not 150 empty ones the list would have to make.
 ListView {
     id: list
     property bool followEnd: true
     // A message's Edit: put its text back in the message box.
     signal editRequested(string text)
 
-    model: backend.entries
+    readonly property bool macScrolled: isMac && !atYBeginning && count > 0
+    // Opens or folds the run of steps that entry `row` (a row of
+    // backend.entries) is part of.
+    function setStepsOpen(row, open) { if (isMac) backend.foldedEntries.setRunOpen(row, open) }
+    // positionViewAtEnd/AtBeginning leave out the margins; on a Mac the bottom
+    // one is the room under the floating composer, so go all the way.
+    function toEnd() {
+        positionViewAtEnd()
+        if (isMac) contentY = Math.max(originY - topMargin, originY + contentHeight - height + bottomMargin)
+    }
+    function toBeginning() {
+        positionViewAtBeginning()
+        if (isMac) contentY = originY - topMargin
+    }
+
+    model: isMac ? backend.foldedEntries : backend.entries
     clip: true
     spacing: 0
     boundsBehavior: Flickable.StopAtBounds
     topMargin: 20
-    bottomMargin: 12
+    bottomMargin: isMac ? ChatLayout.composerHeight + 32 : 12
     reuseItems: false
     cacheBuffer: 2000
     ScrollBar.vertical: QuietScrollBar {}
@@ -25,18 +46,36 @@ ListView {
         width: list.width
         height: backend.busy ? 44 : 8
         ThinkingDots {
-            visible: backend.busy
+            visible: backend.busy && !isMac
             anchors.verticalCenter: parent.verticalCenter
             x: (list.width - Math.min(760, list.width - 48)) / 2
         }
+        Loader {
+            active: isMac && backend.busy
+            anchors.verticalCenter: parent.verticalCenter
+            x: (list.width - Math.min(680, list.width)) / 2 + 24
+            sourceComponent: MacThinking {}
+        }
+    }
+
+    // Mac: the toolbar's hairline, once the conversation scrolls under it.
+    Rectangle {
+        parent: list
+        visible: list.macScrolled
+        width: list.width
+        height: 1
+        color: theme.separator
+        z: 2
     }
 
     onMovementStarted: followEnd = false
     onAtYEndChanged: if (atYEnd) followEnd = true
-    onContentHeightChanged: if (followEnd) Qt.callLater(positionViewAtEnd)
-    onCountChanged: if (followEnd) Qt.callLater(positionViewAtEnd)
+    onContentHeightChanged: if (followEnd) Qt.callLater(toEnd)
+    onCountChanged: if (followEnd) Qt.callLater(toEnd)
     Connections {
         target: backend
-        function onBusyChanged() { if (backend.busy) { list.followEnd = true; Qt.callLater(list.positionViewAtEnd) } }
+        function onBusyChanged() { if (backend.busy) { list.followEnd = true; Qt.callLater(list.toEnd) } }
+        // Another chat came on screen: start at its end.
+        function onCurrentChanged() { list.followEnd = true; Qt.callLater(list.toEnd) }
     }
 }

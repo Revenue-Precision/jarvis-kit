@@ -15,6 +15,9 @@ checks in its working directory; if one fails it exits 2 with the failing output
 Exit 0 = may stop, 2 = keep working (stderr goes back to Claude).
 """
 import hashlib, json, os, re, signal, subprocess, sys
+if sys.argv[1:2] in (["-h"], ["--help"]):   # --help prints the usage above and starts nothing
+    print(__doc__.strip())
+    raise SystemExit(0)
 from pathlib import Path
 
 

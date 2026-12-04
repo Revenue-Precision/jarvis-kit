@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# stand-in for the Antigravity command line as Jarvis Chat runs it (--output-format stream-json --print=PROMPT): one
+# line of JSON per event. One JSON line per call, like the codex stand-in. $FX/mode-agy: "fail".
+p=""; for a in "$@"; do case $a in --print=*) p=${a#--print=} ;; esac; done
+jq -cn --arg n "$(ls -A | wc -l | tr -d ' ')" '{args: $ARGS.positional, files_here: ($n | tonumber)}' --args -- "$@" >> "$FX/agy.jsonl"
+if [ "$(cat "$FX/mode-agy" 2>/dev/null)" = fail ]; then
+  echo '{"event":"result","result":{"status":"ERROR","error":"backend unavailable"}}'; exit 0
+fi
+echo '{"event":"init","conversation_id":"c-1"}'
+echo '{"event":"step_update","step_update":{"step_type":"agent_response","step_index":1,"text_delta":"agy: "}}'
+jq -cn --arg r "agy: ${p:0:80}" '{event: "result", result: {status: "SUCCESS", response: $r}}'

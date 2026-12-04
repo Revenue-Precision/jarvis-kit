@@ -1,9 +1,12 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "mac"
+import "pages"
 
 // The bar panel's Work view: Jarvis's open PRs to review, and backlog items
-// an agent can start on with one click (jarvis-backlog).
+// an agent can start on with one click (jarvis-backlog). On a Mac:
+// pages/MacWork.qml, with All | To Review | Ready to Start in the toolbar.
 KitPage {
     icon: "git"
     id: page
@@ -13,6 +16,21 @@ KitPage {
     loading: kit.workLoading
     onRefreshRequested: kit.loadWork()
     Component.onCompleted: kit.loadWork()
+
+    // ---- on a Mac ----
+    macContent: typeof isMac !== "undefined" && isMac ? macWork : null
+    macDashboard: false
+    macWidth: 880
+    macSubtitle: qsTr("Pull requests your agents opened, and backlog an agent can start on.")
+    property string macFilter: "all"
+    Component { id: macWork; MacWork {} }
+    macToolbar: Component {
+        MacSegmentedControl {
+            model: [qsTr("All"), qsTr("To Review"), qsTr("Ready to Start")]
+            currentIndex: ["all", "review", "start"].indexOf(page.macFilter)
+            onActivated: (index) => page.macFilter = ["all", "review", "start"][index]
+        }
+    }
 
     SectionTitle { text: qsTr("To review (%1)").arg(kit.prs.length) }
     EmptyState {

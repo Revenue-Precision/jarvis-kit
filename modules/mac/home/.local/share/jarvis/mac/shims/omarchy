@@ -1,0 +1,10 @@
+#!/bin/bash
+# The few `omarchy ...` commands the shared kit scripts call, on a Mac.
+case "$1 ${2:-}" in
+  "launch editor")   f=${3:-}; case $f in *.md) exec "$HOME/.local/bin/mdview" "$f" ;; *) exec open -t "$f" ;; esac ;;
+  "launch floating") shift 2; [ "${1:-}" = terminal ] && shift; [ "${1:-}" = with ] && shift 2
+                     exec "$HOME/.local/bin/jarvis-term" run "Jarvis" "$HOME" "$@" ;;
+  "system lock")     exec "$HOME/.local/bin/jarvis-mac" lock ;;
+  "pkg add")         shift 2; exec brew install "$@" ;;
+  *) echo "omarchy: '$*' has no Mac equivalent (this is Jarvis for Mac)" >&2; exit 1 ;;
+esac

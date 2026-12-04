@@ -28,6 +28,21 @@
         <file alias="ThinkingDots.qml">ThinkingDots.qml</file>
         <file alias="WelcomePane.qml">WelcomePane.qml</file>
         <file alias="AgentsView.qml">AgentsView.qml</file>
+        <file alias="AgentsList.qml">AgentsList.qml</file>
+        <file alias="AgentBadge.qml">AgentBadge.qml</file>
+        <file alias="AgentButton.qml">AgentButton.qml</file>
+        <file alias="AgentCard.qml">AgentCard.qml</file>
+        <file alias="AgentDot.qml">AgentDot.qml</file>
+        <file alias="AgentIconButton.qml">AgentIconButton.qml</file>
+        <file alias="AgentsMap.qml">AgentsMap.qml</file>
+        <file alias="AgentPanel.qml">AgentPanel.qml</file>
+        <file alias="AgentSuggestion.qml">AgentSuggestion.qml</file>
+        <file alias="AgentSuggestions.qml">AgentSuggestions.qml</file>
+        <file alias="AgentTemplates.qml">AgentTemplates.qml</file>
+        <file alias="BrandStack.qml">BrandStack.qml</file>
+        <file alias="BrandTile.qml">BrandTile.qml</file>
+        <file alias="Brands.js">Brands.js</file>
+        <file alias="AgentToggle.qml">AgentToggle.qml</file>
         <file alias="Card.qml">Card.qml</file>
         <file alias="FocusRing.qml">FocusRing.qml</file>
         <file alias="Keycap.qml">Keycap.qml</file>
@@ -58,6 +73,94 @@
         <file alias="TodayView.qml">TodayView.qml</file>
         <file alias="UsageView.qml">UsageView.qml</file>
         <file alias="WorkView.qml">WorkView.qml</file>
+        <file alias="MacSidebar.qml">MacSidebar.qml</file>
+        <file alias="MacToolbar.qml">MacToolbar.qml</file>
+        <file alias="MacChatToolbar.qml">MacChatToolbar.qml</file>
+        <file alias="MacCommandPalette.qml">MacCommandPalette.qml</file>
+        <file alias="ReaderPopup.qml">ReaderPopup.qml</file>
+        <file alias="Toast.qml">Toast.qml</file>
+        <file alias="SettingsWindow.qml">SettingsWindow.qml</file>
+        <file>mac/MacBadge.qml</file>
+        <file>mac/MacButton.qml</file>
+        <file>mac/MacCard.qml</file>
+        <file>mac/MacEmptyState.qml</file>
+        <file>mac/MacGallery.qml</file>
+        <file>mac/MacIconButton.qml</file>
+        <file>mac/MacIcons.js</file>
+        <file>mac/Keys.js</file>
+        <file>mac/MacKeycap.qml</file>
+        <file>mac/MacMenu.qml</file>
+        <file>mac/MacPopUpButton.qml</file>
+        <file>mac/MacSearchField.qml</file>
+        <file>mac/MacSegmentedControl.qml</file>
+        <file>mac/MacSeparator.qml</file>
+        <file>mac/MacShadow.qml</file>
+        <file>mac/MacShadowEffect.qml</file>
+        <file>mac/MacSheet.qml</file>
+        <file>mac/MacSidebarRow.qml</file>
+        <file>mac/MacSpinner.qml</file>
+        <file>mac/MacStatusDot.qml</file>
+        <file>mac/MacSwitch.qml</file>
+        <file>mac/MacTag.qml</file>
+        <file>mac/MacText.qml</file>
+        <file>mac/MacTextField.qml</file>
+        <file>mac/MacTokens.qml</file>
+        <file>mac/MacToolTip.qml</file>
+        <file>mac/MacToolbarButton.qml</file>
+        <file>mac/MacToolbarDivider.qml</file>
+        <file>mac/qmldir</file>
+        <file>chat/ChatLayout.qml</file>
+        <file>chat/ChatQuietButton.qml</file>
+        <file>chat/ChatText.js</file>
+        <file>chat/MacCodeBlock.qml</file>
+        <file>chat/MacComposer.qml</file>
+        <file>chat/MacMessageRow.qml</file>
+        <file>chat/MacModelSwitcher.qml</file>
+        <file>chat/MacPrCard.qml</file>
+        <file>chat/MacReply.qml</file>
+        <file>chat/MacThinking.qml</file>
+        <file>chat/MacWelcome.qml</file>
+        <file>chat/qmldir</file>
+        <file>pages/AgentText.js</file>
+        <file>pages/ListRow.qml</file>
+        <file>pages/ListSection.qml</file>
+        <file>pages/MacAgentCards.qml</file>
+        <file>pages/MacAgentPanel.qml</file>
+        <file>pages/MacAgentTemplates.qml</file>
+        <file>pages/MacAgentsOverview.qml</file>
+        <file>pages/MacAgentsList.qml</file>
+        <file>pages/MacAgents.qml</file>
+        <file>pages/MacAgentsMap.qml</file>
+        <file>pages/MacAgentsToolbar.qml</file>
+        <file>pages/MacNight.qml</file>
+        <file>pages/MacPage.qml</file>
+        <file>pages/MacSuggestionBlock.qml</file>
+        <file>pages/MacSuggestionsPane.qml</file>
+        <file>pages/MacToday.qml</file>
+        <file>pages/MacUsage.qml</file>
+        <file>pages/MacWork.qml</file>
+        <file>pages/PageCard.qml</file>
+        <file>pages/StatTile.qml</file>
+        <file>settings/AdvancedPane.qml</file>
+        <file>settings/AgentsPane.qml</file>
+        <file>settings/CommandsPane.qml</file>
+        <file>settings/ConnectionsPane.qml</file>
+        <file>settings/GeneralPane.qml</file>
+        <file>settings/IslandPane.qml</file>
+        <file>settings/KitMissing.qml</file>
+        <file>settings/ModelsPane.qml</file>
+        <file>settings/SettingsGroup.qml</file>
+        <file>settings/SettingsRow.qml</file>
+        <file>settings/SettingsStatus.qml</file>
+        <file>settings/SettingsSwitchRow.qml</file>
+        <file>settings/ShortcutsPane.qml</file>
+        <file>settings/VoicePane.qml</file>
         <file alias="i18n/pt.json">i18n/pt.json</file>
+    </qresource>
+    <!-- The app's style, also where every engine looks for imports by itself (qrc:/qt-project.org/imports),
+         so a QML engine without addImportPath("qrc:/") (the tests' rigs) finds it too. -->
+    <qresource prefix="/qt-project.org/imports">
+        <file alias="JarvisStyle/qmldir">JarvisStyle/qmldir</file>
+        <file alias="JarvisStyle/ToolTip.qml">JarvisStyle/ToolTip.qml</file>
     </qresource>
 </RCC>

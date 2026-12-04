@@ -1,0 +1,16 @@
+#!/bin/bash
+# sysinfo — this Mac's numbers for the HUD (jarvis-hud info), as shell assignments: cpu= mem= bat= chg= temp=
+# cpu and mem are percentages in use; chg is Charging / Discharging / Full, as on Linux; macOS has no simple
+# temperature reading, so temp is 0.
+n=$(sysctl -n hw.ncpu 2>/dev/null || echo 1)
+cpu=$(ps -A -o %cpu= 2>/dev/null | awk -v n="$n" '{s+=$1} END {v=s/n; if (v>100) v=100; printf "%d", v}')
+total=$(sysctl -n hw.memsize 2>/dev/null || echo 0)
+mem=$(vm_stat 2>/dev/null | awk -v total="$total" '
+  /page size of/ {for (i=1;i<=NF;i++) if ($i ~ /^[0-9]+$/) ps=$i}
+  /Pages free/ {f=$3} /Pages inactive/ {i=$3} /Pages speculative/ {s=$3} /Pages purgeable/ {p=$3}
+  END {gsub(/\./,"",f); gsub(/\./,"",i); gsub(/\./,"",s); gsub(/\./,"",p); if (!ps) ps=4096
+       avail=(f+i+s+p)*ps; if (total>0) printf "%d", (total-avail)*100/total; else printf "0"}')
+batt=$(pmset -g batt 2>/dev/null)
+bat=$(grep -oE '[0-9]+%' <<<"$batt" | head -1 | tr -d '%')
+case $batt in *"; charged"*|*"finishing charge"*) chg=Full ;; *"AC Power"*) chg=Charging ;; *) chg=Discharging ;; esac
+printf 'cpu=%s mem=%s bat=%s chg=%s temp=0\n' "${cpu:-0}" "${mem:-0}" "${bat:-0}" "$chg"

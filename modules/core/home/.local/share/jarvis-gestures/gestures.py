@@ -8,7 +8,7 @@
 
 Pause:  touch ~/.config/jarvis/gestures-paused   (voice: "gestures off" / "gestures on")
 """
-import os, subprocess, time
+import os, subprocess, sys, time
 from collections import deque
 from pathlib import Path
 import cv2
@@ -62,7 +62,7 @@ def main():
             if cam is not None: cam.release(); cam = None; log("paused (camera off)")
             time.sleep(1); continue
         if cam is None:
-            cam = cv2.VideoCapture(0, cv2.CAP_V4L2)
+            cam = cv2.VideoCapture(0, cv2.CAP_V4L2) if sys.platform.startswith("linux") else cv2.VideoCapture(0)   # macOS: AVFoundation
             cam.set(cv2.CAP_PROP_FRAME_WIDTH, 640); cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 360)
             if not cam.isOpened(): log("camera unavailable, retrying"); cam = None; time.sleep(5); continue
             log("watching for gestures")

@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Watch which window you're in (local only: nothing leaves the Mac).
+When the focused window's title mentions an open task's keyword, ask
+"<task> — doing this now?" with Done / Not yet buttons. Each task is asked at
+most once every 2 hours. Stop the voice with ⌃⌥. ; pause nudges from the Jarvis menu (Task Nudges), or with
+  touch ~/.config/jarvis/nudge-paused
+On a Mac the window history (~/.local/state/jarvis/activity.tsv) is written by Hammerspoon (watch.lua); this follows
+that file, so it needs Hammerspoon running with Accessibility allowed.
+"""
+if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
+import json, os, re, subprocess, threading, time
+from pathlib import Path
+
+HOME = Path.home()
+JT = str(HOME / ".local/bin/jtask")
+SAY = str(HOME / ".local/bin/say")
+PAUSE = HOME / ".config/jarvis/nudge-paused"
+ACTIVITY = HOME / ".local/state/jarvis/activity.tsv"
+COOLDOWN = 2 * 3600
+last_asked = {}
+busy = threading.Lock()
+
+def open_tasks():
+    try:
+        d = json.loads(subprocess.run([JT, "json"], capture_output=True, text=True, timeout=5).stdout)
+        return [t for t in d["tasks"] if not t.get("done") and t.get("owner") != "claude"]
+    except Exception:
+        return []
+
+def speak(text):
+    if not (HOME / ".config/say/muted").exists():
+        subprocess.Popen(["flock", str(HOME / ".config/say/.lock"), SAY, text])
+
+def ask(t):
+    if not busy.acquire(blocking=False):
+        return
+    try:
+        r = subprocess.run(["notify-send", "-a", "Jarvis", "-u", "normal", "-t", "30000",
+                            "-A", "done=Done", "-A", "later=Not Yet",
+                            "Doing this now?", t["text"]], capture_output=True, text=True, timeout=40)
+        if r.stdout.strip() == "done":
+            subprocess.run([JT, "done", str(t["id"])], capture_output=True)
+            speak("Nice, ticked off.")
+    except Exception:
+        pass
+    finally:
+        busy.release()
+
+def on_title(title):
+    if PAUSE.exists():
+        return
+    tl = title.lower()
+    now = time.time()
+    for t in open_tasks():
+        keys = t.get("keys") or []
+        if any(re.search(r"\b" + re.escape(k) + r"\b", tl) for k in keys if len(k) >= 4):
+            if now - last_asked.get(t["id"], 0) > COOLDOWN:
+                last_asked[t["id"]] = now
+                threading.Thread(target=ask, args=(t,), daemon=True).start()
+            return
+
+def follow():
+    """New lines of activity.tsv as they're written (the file may be trimmed or replaced under us)."""
+    pos, ino = None, None
+    while True:
+        try:
+            st = os.stat(ACTIVITY)
+        except OSError:
+            time.sleep(5); continue
+        if ino != st.st_ino or pos is None or st.st_size < pos:
+            ino = st.st_ino; pos = st.st_size   # start from the end: only what happens from now on
+        if st.st_size > pos:
+            with open(ACTIVITY, "r", encoding="utf-8", errors="replace") as f:
+                f.seek(pos); chunk = f.read(); pos = f.tell()
+            for line in chunk.splitlines():
+                p = line.split("\t", 2)
+                if len(p) == 3:
+                    yield p[2]
+        time.sleep(2)
+
+def main():
+    for title in follow():
+        try:
+            on_title(title)
+        except Exception:
+            pass
+
+if __name__ == "__main__":
+    main()

@@ -4,6 +4,7 @@
 #   Each report opens with "Trend vs last week", built from the previous report in that folder.
 #   Runs Monday 08:30 (jarvis-autonomy-report.timer), after the self-report. claude -p on your own account, read-only
 #   except for the report file. When done: one quiet line with an Open button (jarvis-tell).
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
 ME=${JARVIS_USER_NAME:-the user}; BRIEFS=${JARVIS_BRIEFS_DIR:-$HOME/Work/briefs}; WORKCTX=${JARVIS_WORK_CONTEXT:-$HOME/Work/JARVIS-WORK.md}

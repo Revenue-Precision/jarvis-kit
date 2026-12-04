@@ -44,11 +44,11 @@ stop_recording() {
 
 transcribe() {
   local sid text
-  sid=$(superwhisper transcribe "$WAV" 2>>"$LOG" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("session_id",""))')
+  sid=$(superwhisper transcribe "$WAV" 2>>"$LOG" | python3 -I -c 'import json,sys;print(json.load(sys.stdin).get("session_id",""))')
   [[ -z "$sid" ]] && return 1
   for _ in $(seq 80); do
     sleep 0.25
-    text=$(superwhisper read 2>/dev/null | SID="$sid" python3 -c '
+    text=$(superwhisper read 2>/dev/null | SID="$sid" python3 -I -c '
 import json,os,sys
 try: d=json.load(sys.stdin)
 except Exception: sys.exit(1)
@@ -65,6 +65,20 @@ Act immediately, using as few commands as possible (ideally one): hyprctl dispat
 Open websites with omarchy-launch-browser <url>, not xdg-open. Prefer the app windows in the shortcuts list over browser tabs.
 Never delete, install, purchase, shut down, reboot or send anything; if asked, refuse. The one exception: when '"$ME"' asks to message or reply to someone on Discord, run jarvis-reply discord (it writes and sends what '"$ME"' asked for, in the way '"$ME"' types).
 Anything that needs more than one quick lookup (research, finding leads or clients, lists, comparisons, writing or making a document, code) is a job: hand it straight to jarvis-do with the full request and reply that it'"'"'s started. Sending or drafting emails, calendar changes and anything in Gmail are jobs too: jarvis-do has those tools. Never tell the user to open Claude Code, restart it or reconnect anything: hand the request to jarvis-do instead. If you cannot check a fact (a keybinding, a setting), hand it to jarvis-do rather than guess. Never do that work yourself; you cannot write files. Do not send notifications yourself; your reply is shown as one. Reply in ONE short sentence under 12 words. No markdown.'
+
+# What the quick brain may run without asking (desktop actions and Jarvis's own commands).
+ALLOW=("Bash(hyprctl:*)" "Bash(omarchy-launch-or-focus:*)" "Bash(omarchy-launch-or-focus-webapp:*)" "Bash(omarchy-launch-webapp:*)" "Bash(omarchy-launch-browser:*)" "Bash(omarchy-launch-terminal:*)" "Bash(omarchy launch:*)" "Bash(omarchy toggle:*)" "Bash(omarchy system lock)" "Bash(systemctl suspend)" "Bash(uwsm-app:*)" "Bash(gtk-launch:*)" "Bash(omarchy-shell media:*)" "Bash(sleep:*)" "Bash(pgrep:*)" "Bash(wpctl:*)" "Bash(brightnessctl:*)" "Bash(ls:*)" "Bash(grep:*)" "Bash(jtask:*)" "Bash(jarvis-do:*)" "Bash(jarvis-jobs:*)" "Bash(jarvis-yt:*)" "Bash(jarvis-spotify:*)" "Bash(jarvis-focus:*)" "Bash(jarvis-reply:*)" "Bash(jarvis-discord:*)" "Bash(jarvis-agents list)" "Bash(jarvis-agents say)" "Bash(jarvis-agents run:*)" "Bash(jarvis-agents review)" "Bash(jarvis-agents review:*)" "Bash(jarvis-agents settings theme:*)" "Bash(jarvis-agents disable:*)" "Bash(jarvis agents)" "WebSearch" "Read")
+# Another system (a Mac) swaps in its own speech-to-text, prompt and allowed commands here; absent on Omarchy.
+# shellcheck disable=SC1091
+[ -r "$HOME/.local/share/jarvis/mac/voice.sh" ] && . "$HOME/.local/share/jarvis/mac/voice.sh"
+# Your own extra commands the quick brain may run (your own tools): ~/.config/voice-command/allow.d/*.txt, one Claude Code
+# permission per line, e.g. Bash(my-tool:*). Updates never touch them. They go first, ahead of any deny list in ALLOW.
+EXTRA=()
+for f in "$HOME"/.config/voice-command/allow.d/*.txt; do
+  [ -f "$f" ] || continue
+  while IFS= read -r l || [ -n "$l" ]; do [[ $l =~ ^Bash\([^\)]+\)$ ]] && EXTRA+=("$l"); done < "$f"
+done
+ALLOW=("${EXTRA[@]}" "${ALLOW[@]}")
 
 run_command() {
   local text="$1" reply
@@ -102,7 +116,8 @@ run_command() {
       return
     fi
   fi
-  # Instant shortcuts (~/.config/voice-command/fast.tsv): no Claude round-trip
+  # Instant shortcuts (~/.config/voice-command/fast.tsv): no Claude round-trip. Your own, in
+  # ~/.config/voice-command/fast.d/*.tsv (same three columns), are read first, so they win; updates never touch them.
   local clean="${lc//[^a-z0-9 ]/}"; clean="${clean#hey jarvis }"; clean="${clean#jarvis }"
   while IFS=$'\t' read -r re cmd said; do
     [[ -z "$re" || "$re" == \#* ]] && continue
@@ -115,7 +130,10 @@ run_command() {
       else flock "$HOME/.config/say/.lock" "$HOME/.local/bin/say" "$said" & fi
       return
     fi
-  done < "$HOME/.config/voice-command/fast.tsv"
+  done < <(if [ -d "$HOME/.config/voice-command/fast.d" ]; then
+             for f in "$HOME"/.config/voice-command/fast.d/*.tsv; do [ -f "$f" ] && { cat "$f"; echo; }; done
+           fi
+           cat "$HOME/.config/voice-command/fast.tsv" 2>/dev/null)
   notify "“$text”" 30000
   # Short-term memory: the last few exchanges from the past 3 minutes, so "yes" / "the second one" work.
   local CONVO="$STATE/convo.tsv" now ctx input; now=$(date +%s)
@@ -132,7 +150,7 @@ $ME now says: $text
     --model claude-haiku-5-5 \
     --strict-mcp-config --disable-slash-commands --no-session-persistence \
     --tools Bash Read WebSearch \
-    --allowedTools "Bash(hyprctl:*)" "Bash(omarchy-launch-or-focus:*)" "Bash(omarchy-launch-or-focus-webapp:*)" "Bash(omarchy-launch-webapp:*)" "Bash(omarchy-launch-browser:*)" "Bash(omarchy-launch-terminal:*)" "Bash(omarchy launch:*)" "Bash(omarchy toggle:*)" "Bash(omarchy system lock)" "Bash(systemctl suspend)" "Bash(uwsm-app:*)" "Bash(gtk-launch:*)" "Bash(omarchy-shell media:*)" "Bash(sleep:*)" "Bash(pgrep:*)" "Bash(wpctl:*)" "Bash(brightnessctl:*)" "Bash(ls:*)" "Bash(grep:*)" "Bash(jtask:*)" "Bash(jarvis-do:*)" "Bash(jarvis-jobs:*)" "Bash(jarvis-yt:*)" "Bash(jarvis-spotify:*)" "Bash(jarvis-focus:*)" "Bash(jarvis-reply:*)" "Bash(jarvis-discord:*)" "WebSearch" "Read" \
+    --allowedTools "${ALLOW[@]}" \
     --append-system-prompt "$(cat "$HOME/.config/jarvis/persona.md" 2>/dev/null)
 
 $(cat "$HOME/.config/jarvis/names.md" 2>/dev/null)
