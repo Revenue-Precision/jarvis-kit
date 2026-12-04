@@ -34,6 +34,7 @@
 #   JARVIS_ROUTE_TEXT   what the router should judge instead of the whole prompt (jarvis-do: the job, not its rules)
 #   JARVIS_NO_ROUTE=1   run exactly as asked, whatever models.json says
 #   JARVIS_ROUTE_MODE=on  let the router choose for this call, whatever "routing" says (jarvis-models ask)
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 feature=${1:-misc}; shift
 rtext=${JARVIS_ROUTE_TEXT:-}; unset JARVIS_ROUTE_TEXT   # for the router only: claude never sees it
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true

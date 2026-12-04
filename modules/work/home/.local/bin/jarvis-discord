@@ -8,6 +8,7 @@
 #      Needs desktop notifications turned on in Discord (Settings > Notifications) and allowed in Chrome.
 #   2. The Discord window title "(N) Discord": unread count, always works.
 # Log: ~/.local/state/jarvis/discord.tsv   (epoch \t kind \t who \t text)   kind = dm | server | count
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 ST=~/.local/state/jarvis; mkdir -p "$ST"; LOGF=$ST/discord.tsv

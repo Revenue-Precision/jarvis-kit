@@ -6,6 +6,7 @@
 # While the display is up, agent runs use ~/.config/jarvis/mcp-browser-display.json (a headed Chromium on that display)
 # instead of the headless one. Nothing here listens on a public address: publish the viewer with `tailscale serve` (see
 # docs/server-setup.md) or an SSH tunnel. VNC needs a password file: x11vnc -storepasswd ~/.config/jarvis/vnc.passwd
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
 DISP=${JARVIS_DISPLAY:-:99}; N=${DISP#:}; PORT=${JARVIS_NOVNC_PORT:-6080}; VNCPORT=$((5900 + N))

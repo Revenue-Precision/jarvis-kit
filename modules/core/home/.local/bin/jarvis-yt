@@ -4,6 +4,7 @@
 #   jarvis-yt play <id|url>                  → opens the video in Chrome (logged in → autoplay + history)
 #   jarvis-yt lucky "chill lofi mix"         → plays the top result
 #   jarvis-yt bg "query"                     → audio-only in the background via mpv (no browser); `jarvis-yt stop`
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 case "${1:-}" in
   search) timeout 40 yt-dlp "ytsearch${3:-8}:$2" --flat-playlist --print "%(id)s | %(title)s | %(channel)s | %(duration_string)s" 2>/dev/null ;;
