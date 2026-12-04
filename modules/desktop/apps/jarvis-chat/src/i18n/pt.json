@@ -1512,5 +1512,10 @@
   "try %1": "tentativa %1",
   "For You": "Para Si",
   "Today, Work, Agents, Night, Usage, For You, Timeline": "Hoje, Trabalho, Agentes, Noite, Uso, Para Si, Cronologia",
-  "Your models (jarvis-models)": "Os seus modelos (jarvis-models)"
+  "Your models (jarvis-models)": "Os seus modelos (jarvis-models)",
+  "1 step only you can do": "1 passo que só você pode dar",
+  "%1 steps only you can do": "%1 passos que só você pode dar",
+  "Steps only you can do": "Passos que só você pode dar",
+  "Connect other models…": "Ligar outros modelos…",
+  "Settings › Models: connect other models": "Definições › Modelos: ligar outros modelos"
 }

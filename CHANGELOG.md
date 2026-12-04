@@ -3,6 +3,11 @@
 ## [Unreleased] - 2026-11-16
 
 ### Added
+- **One Jarvis Chat (0.15.0): Fil's Mac app and the Linux v0.14 app are one app in the kit.** On a Mac it has Fil's look (Cursor/agents-window style): the Mac sidebar and toolbar, several chats answering at once, Settings › Models, the Agents Map, the Orbit icon, the reader and toasts. It also gains what the Linux app had: **For You** and **Timeline** in the sidebar (⌘6, ⌘7) and the palette, the agent loop card, agy model families and Retry. On Linux nothing changes by default. `JARVIS_CHAT_LOOK=mac` (environment or kit.env) switches a Linux machine to Fil's look, to try it.
+  - **One model feature:** the model menu lists Claude, Antigravity's families and your `jarvis-models` models in one list on both looks, and ends with **Connect other models…**, which opens Settings › Models (on Linux too, also from the palette).
+  - **The desktop HUDs show For You and the loop:** `jarvis-hud info` adds `forYou` (open steps, counted at most once a minute, no Hub call) and `loop` (`on`, `building`, `waiting`, from the loop's last `status.json`). The Omarchy HUD shows them as chips (click: Jarvis Chat on For You or the Timeline); the Mac island shows them as quiet chips. Neither wakes the HUD on its own, except a card being built on Linux, as a running agent does.
+  - `jarvis-chat --view foryou|timeline` opens those views.
+  - A proposal, not built: tiling chats the Omarchy way inside the window ([docs/jarvis-chat-tiling.md](docs/jarvis-chat-tiling.md)).
 - **Agent loop hardening and a dress rehearsal** (`jarvis-loop`, `jarvis-loop-check`, `jarvis-human`, `jarvis-agent`; reviewed with a Gemini second opinion).
   - **`jarvis-loop rehearse`:** plays the next 10 weekdays over a copy of the lane's real cards (Hub, else `jarvis-backlog export --json`) with the real dispatcher and a person playing gate B at 09:00 and 15:00. It reports where each card ended, cycle times, where the waiting was, and what fell to the person.
   - **Simpler config:** `jarvis-loop config` shows every default filled in and names typos. Only `lane`, `me` and `products` are needed: a product's agent, repo and base come from `agents.json` and its checkout.

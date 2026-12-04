@@ -258,7 +258,7 @@ plain text, never formatting.
 ### Opening on a view
 
 `jarvis-chat --view agents` opens the window on the Agents tab (also `today`, `work`, `night`, `usage`, `commands`,
-`controls`, `connections`, `guide` or `chat`). When the window is already open, the second launch hands the view to
+`controls`, `connections`, `guide`, `foryou`, `timeline` or `chat`). When the window is already open, the second launch hands the view to
 it (the window comes forward on that view) and exits, also while the first window is still starting; a second
 launch without `--view` opens a second window, as before. The socket is in a folder only you can write to:
 `$XDG_RUNTIME_DIR` on Linux, your own temporary folder on a Mac, else a folder of its own (mode 700) in the temporary

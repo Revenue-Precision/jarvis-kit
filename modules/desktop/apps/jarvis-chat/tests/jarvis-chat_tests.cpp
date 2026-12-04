@@ -9156,6 +9156,79 @@ ApplicationWindow {
                  QString("That didn't work: jarvis-models: There's no model called nope (jarvis-models list shows yours)."));
     }
 
+    void modelSwitcherOpensSettingsModels()
+    {
+        // One model feature on both looks: the Linux model menu ends with "Connect other
+        // models…", which opens the same Settings › Models screen the Mac has.
+        QTemporaryDir dir;
+        const ModelsKit mk = modelsKit(dir, modelsState({}));
+        Models models(mk.paths);
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("models", &models);
+        context->setContextProperty("mod", QStringLiteral("Ctrl+"));
+        context->setContextProperty("isMac", false);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        addActivity(context);
+        engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\n"
+                        "ApplicationWindow {\n width: 600; height: 700; visible: true\n property string asked: \"\"\n"
+                        " function openSettings(tab) { asked = tab }\n"
+                        " ModelSwitcher { objectName: \"switcher\"; x: 400; y: 600 }\n}\n", QUrl("qrc:/SwitcherTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        clickOn(window, itemsNamed(window, "switcher").value(0));
+        QTRY_VERIFY(itemsNamed(window, "connectModels").value(0) && itemsNamed(window, "connectModels").value(0)->isVisible());
+        QTRY_VERIFY(itemsNamed(window, "connectModels").value(0)->height() > 0);
+        QTest::qWait(150);
+        QQuickItem *link = itemsNamed(window, "connectModels").value(0);
+        clickOn(window, link);
+        QTRY_COMPARE(window->property("asked").toString(), QString("models"));
+    }
+
+    void modelsPaneWorksInTheLinuxLook()
+    {
+        // Settings › Models opens on Linux too (from the model menu and the palette):
+        // the same pane, drawn with the Linux tokens, without a QML problem.
+        QTemporaryDir dir;
+        const ModelsKit mk = modelsKit(dir, modelsState({}));
+        Models models(mk.paths);
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("models", &models);
+        context->setContextProperty("mod", QStringLiteral("Ctrl+"));
+        context->setContextProperty("isMac", false);
+        context->setContextProperty("macUnifiedTitleBar", false);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        addActivity(context);
+        engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\nimport \"qrc:/settings\"\n"
+                        "ApplicationWindow {\n width: 700; height: 1400; visible: true; color: theme.canvas\n"
+                        " ModelsPane { objectName: \"pane\"; x: 40; y: 20; width: 620 }\n}\n", QUrl("qrc:/LinuxModelsTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(models.loaded() && !models.working() && !models.checking());
+        QTest::qWait(200);
+        if (!qEnvironmentVariableIsEmpty("JARVIS_TEST_SHOT"))
+            window->grabWindow().save(qEnvironmentVariable("JARVIS_TEST_SHOT"));
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
     void macModelsPaneConnectsEachKind()
     {
         // Settings › Models: a tool you are signed in to connects in one click, a model on

@@ -55,6 +55,8 @@ Rectangle {
         { id: "agents", icon: "agents", label: qsTr("Agents"), show: kit.available, badge: kit.status.agents || 0 },
         { id: "night", icon: "moon", label: qsTr("Night"), show: kit.hasNight, count: kit.night.length },
         { id: "usage", icon: "chart", label: qsTr("Usage"), show: kit.available },
+        { id: "foryou", icon: "tray", label: qsTr("For You"), show: kit.hasHuman, count: kit.humanOpen },
+        { id: "timeline", icon: "list", label: qsTr("Timeline"), show: activity.available },
     ]
 
     // The chats in date groups: today's right under "Chats", then Yesterday,

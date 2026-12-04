@@ -54,7 +54,7 @@ Item {
   readonly property string motionPref: { var t = motionFile.text().trim(); return t === "on" || t === "off" ? t : "auto" }
 
   // --- ambient info -----------------------------------------------------
-  property var info: ({ agents: 0, focus: 0, meeting: "", inMeeting: false, tasks: 0 })
+  property var info: ({ agents: 0, focus: 0, meeting: "", inMeeting: false, tasks: 0, forYou: 0, loop: null })
   Process {
     id: infoProc
     command: [root.home + "/.local/bin/jarvis-hud", "info"]
@@ -64,6 +64,7 @@ Item {
   }
   Timer { interval: root.full ? 2000 : 5000; running: true; repeat: true; triggeredOnStart: true; onTriggered: infoProc.running = true }
   readonly property bool ambient: info.agents > 0 || info.focus > 0 || info.meeting !== ""
+                                  || !!(info.loop && info.loop.building > 0)   // the loop building is like an agent running; For you alone does not wake the HUD
 
   // linger briefly after Jarvis goes idle so the last line can be read
   property bool lingering: false
@@ -180,12 +181,15 @@ Item {
             width: Math.min(implicitWidth, 560)
           }
 
-          // ambient chips (clickable: agents -> job list, meeting -> calendar)
+          // ambient chips (clickable: agents -> job list, meeting -> calendar, for you and the loop -> Jarvis Chat)
           Repeater {
             model: [
               root.info.agents > 0 ? "⏳ " + root.info.agents + (root.info.agents === 1 ? " agent" : " agents") : "",
               root.info.meeting ? "📅 " + root.info.meeting : "",
-              root.info.focus > 0 ? "🎯 " + root.info.focus + "m" : ""
+              root.info.focus > 0 ? "🎯 " + root.info.focus + "m" : "",
+              root.info.forYou > 0 ? "🙋 " + root.info.forYou + " for you" : "",
+              root.info.loop && root.info.loop.building > 0 ? "🔁 building " + root.info.loop.building
+                : root.info.loop && root.info.loop.waiting > 0 ? "🔁 " + root.info.loop.waiting + " waiting" : ""
             ].filter(function (s) { return s !== "" })
             Rectangle {
               id: chip
@@ -199,6 +203,10 @@ Item {
                 onClicked: {
                   if (chip.modelData.indexOf("⏳") === 0)
                     Quickshell.execDetached(["omarchy", "launch", "floating", "terminal", "with", "presentation", "sh", "-c", "jarvis-jobs | less -R"])
+                  else if (chip.modelData.indexOf("🙋") === 0)
+                    Quickshell.execDetached(["jarvis-chat", "--view", "foryou"])
+                  else if (chip.modelData.indexOf("🔁") === 0)
+                    Quickshell.execDetached(["jarvis-chat", "--view", "timeline"])
                   else if (chip.modelData.indexOf("📅") === 0)
                     Quickshell.execDetached(["omarchy-launch-webapp", "https://calendar.google.com"])
                 }

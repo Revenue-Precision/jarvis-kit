@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # jarvis-hud <idle|listening|thinking|speaking> [text]   — tell the HUD what Jarvis is doing
-# jarvis-hud info                                        — ambient info for the HUD (JSON)
+# jarvis-hud info                                        — ambient info for the HUD (JSON; forYou and loop feed the desktop HUDs)
 case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 ST=~/.local/state/jarvis; mkdir -p "$ST"; F=$ST/hud.json
 case "${1:-}" in
@@ -39,9 +39,23 @@ case "${1:-}" in
     [ -n "${chg:-}" ] || chg=$(cat /sys/class/power_supply/BAT*/status 2>/dev/null | head -1)
     [ -n "${temp:-}" ] || temp=$(awk '{printf "%d", $1/1000}' /sys/class/thermal/thermal_zone0/temp 2>/dev/null); temp=${temp:-0}
     lastjob=$(ls -1t ~/.local/share/jarvis/jobs/*/job.json 2>/dev/null | head -1 | xargs -r jq -r '.spoken // .task' 2>/dev/null | head -c 140)
+    # For you (jarvis-human): steps only you can do; counted at most once a minute (no Hub call, its own cache)
+    fy=0; HC=$ST/hud-foryou
+    if [ -x ~/.local/bin/jarvis-human ]; then
+      if [ -z "$(find "$HC" -mmin -1 2>/dev/null)" ]; then
+        to=; command -v timeout >/dev/null && to="timeout 10"   # macOS has no timeout
+        n=$($to ~/.local/bin/jarvis-human count --no-scan 2>/dev/null | head -1 | tr -cd 0-9); [ -n "$n" ] && echo "$n" > "$HC"
+      fi
+      fy=$(cat "$HC" 2>/dev/null | tr -cd 0-9); fy=${fy:-0}
+    fi
+    # the agent loop (jarvis-loop): its last pass's status.json, no Hub call
+    LS=${JARVIS_LOOP_STATE:-$HOME/.local/state/jarvis/loop}/status.json
+    loop=$(jq -c '{on: (.enabled // false), building: ((.running // []) | length),
+                   waiting: ([.products[]?.active[]? | select(.blocked)] | length)}' "$LS" 2>/dev/null)
+    [ -n "$loop" ] || loop='{"on":false,"building":0,"waiting":0}'
     nexttask=$(~/.local/bin/jtask list 2>/dev/null | sed -nE '1s/^\[ \] #[0-9]+ (.*)  \(added.*/\1/p' | head -c 60)
     jq -nc --argjson a "$agents" --argjson f "$focus" --arg m "$meeting" --argjson im "$inmeeting" --argjson t "$tasks" --argjson c5 "${c5:-0}" --argjson cw "${cw:-0}" --arg c5r "$c5r" --arg cwr "$cwr" \
-      --argjson cpu "$cpu" --argjson mem "$mem" --argjson bat "$bat" --arg chg "$chg" --argjson temp "$temp" --arg lj "$lastjob" --arg nt "$nexttask" \
-      '{agents:$a, focus:([$f,0]|max), meeting:$m, inMeeting:($im==1), tasks:$t, cpu:$cpu, mem:$mem, bat:$bat, charging:($chg=="Charging" or $chg=="Full"), temp:$temp, lastJob:$lj, nextTask:$nt, claude5h:$c5, claudeWeek:$cw, claude5hReset:$c5r, claudeWeekReset:$cwr}' ;;
+      --argjson cpu "$cpu" --argjson mem "$mem" --argjson bat "$bat" --arg chg "$chg" --argjson temp "$temp" --arg lj "$lastjob" --arg nt "$nexttask" --argjson fy "$fy" --argjson lp "$loop" \
+      '{agents:$a, focus:([$f,0]|max), meeting:$m, inMeeting:($im==1), tasks:$t, cpu:$cpu, mem:$mem, bat:$bat, charging:($chg=="Charging" or $chg=="Full"), temp:$temp, lastJob:$lj, nextTask:$nt, claude5h:$c5, claudeWeek:$cw, claude5hReset:$c5r, claudeWeekReset:$cwr, forYou:$fy, loop:$lp}' ;;
   *) sed -n '2,3p' "$0"; exit 1 ;;
 esac

@@ -258,6 +258,8 @@ ApplicationWindow {
                             run: () => kit.openAgent(a.name) })
         }
         list.push({ label: qsTr("Settings"), hint: mod + ",", icon: "sliders", group: app, home: true, run: () => settings.open() })
+        if (typeof models !== "undefined" && models.installed)
+            list.push({ label: qsTr("Settings › Models: connect other models"), icon: "sliders", group: app, run: () => openSettings("models") })
         list.push({ label: qsTr("Keyboard shortcuts"), hint: "F1", icon: "keyboard", group: app, home: true, run: () => { helpVisible = true } })
         list.push({ label: qsTr("Check connections again"), icon: "refresh", run: () => connections.refresh() })
         list.push({ label: qsTr("Quit"), hint: mod + "Q", icon: "close", run: () => Qt.quit() })
@@ -328,8 +330,9 @@ ApplicationWindow {
     // One of the kit's agents as a chat (kind: talk, resume or session). The
     // chat opens once the kit has said what the agent is (kit.agentChatReady).
     function openAgentChat(kind, id) { kit.agentChat(kind, id) }
+    // Settings › Models is one screen on both looks (the Linux Settings panel has no models page).
     function openSettings(tab) {
-        if (isMac) {
+        if (isMac || tab === "models") {
             settingsWindowLoader.active = true
             settingsWindowLoader.item.open(tab || "general")
         } else {

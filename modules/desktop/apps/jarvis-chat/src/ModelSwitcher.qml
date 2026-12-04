@@ -193,6 +193,28 @@ Rectangle {
                     }
                 }
             }
+
+            // Settings › Models: connect ChatGPT, Gemini, a local model or a paid
+            // service (the kit's jarvis-models), the same screen on both looks.
+            Rectangle {
+                visible: connectModels.visible
+                Layout.fillWidth: true
+                Layout.bottomMargin: theme.sp(2)
+                height: 1
+                color: theme.border
+            }
+            Choice {
+                id: connectModels
+                objectName: "connectModels"
+                visible: typeof models !== "undefined" && models.installed
+                Layout.fillWidth: true
+                label: qsTr("Connect other models…")
+                onPicked: {
+                    menu.close()
+                    const w = root.Window.window
+                    if (w && w.openSettings) w.openSettings("models")
+                }
+            }
         }
     }
 

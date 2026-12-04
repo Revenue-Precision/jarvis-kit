@@ -9,7 +9,7 @@ import "mac"
 // agent now, esc closes; ⌘1–⌘5 still go straight to the views.
 //
 // It talks to the window only through `shell` (Main.qml), whose functions are:
-//   shell.showView(name)        "chat", "today", "work", "agents", "night", "usage", "guide"
+//   shell.showView(name)        "chat", "today", "work", "agents", "night", "usage", "foryou", "timeline", "guide"
 //   shell.openChat(id)          a saved chat
 //   shell.startNewChat()
 //   shell.openSettings(tab)     "general", "voice", "island", "connections", "models", "agents", "shortcuts", "advanced"
@@ -150,6 +150,11 @@ Popup {
                                          : qsTr("Work for tonight"), keywords: "tonight overnight" },
         { title: qsTr("Usage"), icon: "chart", keys: "⌘5", run: () => shell.showView("usage"), show: kit.available,
           subtitle: qsTr("What Jarvis was used for, and what it cost"), keywords: "cost stats" },
+        { title: qsTr("For You"), icon: "tray", keys: "⌘6", run: () => shell.showView("foryou"), show: kit.hasHuman,
+          subtitle: kit.humanOpen > 0 ? count(kit.humanOpen, qsTr("1 step only you can do"), qsTr("%1 steps only you can do"))
+                                      : qsTr("Steps only you can do"), keywords: "human inbox steps loop" },
+        { title: qsTr("Timeline"), icon: "list", keys: "⌘7", run: () => shell.showView("timeline"), show: activity.available,
+          subtitle: qsTr("Everything that happened, newest first"), keywords: "activity history log" },
         { title: qsTr("Chat"), icon: "bubble", run: () => shell.showView("chat"), show: true,
           subtitle: backend.currentTitle.length > 0 ? backend.currentTitle : qsTr("The message box"), keywords: "message" },
         { title: qsTr("Jarvis Guide"), icon: "book", run: () => shell.showView("guide"), show: true,
