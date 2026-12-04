@@ -8,6 +8,8 @@ import "AgentText.js" as AgentText
 // and one status line, and at its right the marks of the services the agents work
 // with), the Map, the Cards or the List (MacAgentsList.qml), and the
 // inspector pane on the right with one agent's panel or the suggestions.
+// Under the Map, when the page has room left under every agent, sits the overview
+// (MacAgentsOverview.qml): what needs you, what runs next, and the services by name.
 // Made by AgentsView.qml, whose `tab` holds the state and does the work.
 Item {
     id: macAgents
@@ -18,6 +20,11 @@ Item {
     readonly property bool scrolled: (flick.visible && flick.contentY > 1) || (listFlick.visible && listFlick.contentY > 1)
                                      || (templates.visible && !!templates.item && templates.item.scrolled === true)
     readonly property bool templatesShown: tab.mode === "templates"
+    // The overview under the Map: only where it fits under every agent without the page
+    // scrolling (its cards take three rows of what is left there, or two), in a page wide
+    // enough for its three cards, and never under the floating inspector. The Map is laid
+    // out as if it weren't there.
+    readonly property bool overviewShown: overview.fits && flick.visible && !(inspectorOpen && inspectorFloats)
     readonly property int cardColumns: body.item && body.item.columns ? body.item.columns : 3
     // The Map's agents in the order it has laid them out (the arrow keys walk them so).
     readonly property var mapOrder: tab.mode === "map" && body.item && body.item.order ? body.item.order : null
@@ -242,12 +249,14 @@ Item {
         // What the agents work with, all of it: the services' marks at the right of the head.
         // Pointing at one lights up the agents that work with it; a click opens Settings ›
         // Connections. One that isn't connected is faded. As many as the head has room for.
+        // (While the overview shows under the Map, its "Works with" card stands in for it.)
         Row {
             id: rail
             objectName: "toolsRail"
             readonly property int room: Math.floor((head.width - 300) / (22 + spacing))
             readonly property int shown: macAgents.toolsInUse.length > room ? Math.max(0, room - 1) : macAgents.toolsInUse.length
             visible: tab.mode !== "list" && tab.mode !== "templates" && tab.agents.length > 0 && shown > 0
+                     && !macAgents.overviewShown   // (its last card has them all, by name)
             anchors.right: head.right
             anchors.bottom: head.bottom
             anchors.bottomMargin: 1
@@ -319,8 +328,9 @@ Item {
             // leaving at least `least` under them. 40 sits under them when there is room for
             // it, and when they can't fit and the page scrolls.
             readonly property int least: Mac.space.l
-            readonly property real under: height - body.height
-            contentHeight: body.height + (under >= least ? Math.min(Mac.space.x40, under) : Mac.space.x40)
+            readonly property real overviewRoom: macAgents.overviewShown ? overview.gap + overview.tall : 0
+            readonly property real under: height - body.height - overviewRoom
+            contentHeight: body.height + overviewRoom + (under >= least ? Math.min(Mac.space.x40, under) : Mac.space.x40)
             // a layout that fits again takes the page back to its top
             onContentHeightChanged: if (contentY > 0 && contentHeight <= height) contentY = 0
             boundsBehavior: Flickable.StopAtBounds
@@ -338,6 +348,24 @@ Item {
                 onLoaded: {
                     item.width = Qt.binding(function () { return body.width })
                     item.fitHeight = Qt.binding(function () { return Math.max(0, flick.height - flick.least) })
+                }
+            }
+            // The overview: three cards under the Map, as wide as a dashboard (see overviewShown).
+            Loader {
+                id: overview
+                readonly property int gap: Mac.space.xl
+                readonly property int narrowest: 640
+                readonly property bool fits: status === Loader.Ready && !!item && item.fits === true
+                readonly property real tall: fits ? item.height : 0
+                x: macAgents.inset
+                y: body.y + body.height + gap
+                width: Math.min(Mac.size.dashboard, body.width)
+                active: tab.mode === "map" && tab.agents.length > 0 && width >= narrowest
+                visible: macAgents.overviewShown
+                source: "MacAgentsOverview.qml"
+                onLoaded: {
+                    item.width = Qt.binding(function () { return overview.width })
+                    item.room = Qt.binding(function () { return flick.height - body.height - overview.gap - flick.least })
                 }
             }
             // While the Cards are moved sideways (720 pt with the sidebar open), the cut-off

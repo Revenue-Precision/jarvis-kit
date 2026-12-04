@@ -96,6 +96,12 @@ both, or over the second when only that fits. Under 480 (the smallest window wit
 without it. Cards fit with more columns, then shorter cards. All of it holds with an agent's panel open beside the
 page. Only when even one line an agent can't fit (a small window, very many agents) does the page scroll.
 
+When there is room left under the Map (and the page is wide enough for three cards), an overview sits there: **Needs
+you** (the questions waiting, each opening in the suggestions pane), **Coming up** (what runs next, the soonest first)
+and **Works with** (every service the agents use, by name and mark, with how many agents use it and whether it is
+connected). It takes three rows of that room, or two; the Map is laid out as if it weren't there, and the page never
+scrolls for it. While it shows, the strip of marks in the head makes way for it (`src/pages/MacAgentsOverview.qml`).
+
 Click an agent for its panel: last ran and next run, **Ask or tell** (a quick chat: a short reply in seconds, small
 changes made on the spot), the conversation or the last report (or, without one, the last lines the agent printed),
 its questions with their answers as buttons, its schedule, and **Talk to agent** (a terminal with a new Claude session

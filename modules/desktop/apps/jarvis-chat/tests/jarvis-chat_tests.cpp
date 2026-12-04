@@ -7359,19 +7359,151 @@ ApplicationWindow {
         QCOMPARE(tip, QString::fromUtf8("Gmail · used in its last run"));
         QCOMPARE(marksUnder(afternoon).value(2)->property("toolTip").toString(), QString("Slack"));
 
-        // The head: every service the agents work with, the one most agents use first.
+        const auto words = [&](QQuickItem *under) {
+            QStringList all;
+            for (QQuickItem *text : MacAgentsRig::shown(under, [](QQuickItem *i) { return i->inherits("QQuickText") && !i->property("text").toString().isEmpty(); }))
+                all << text->property("text").toString();
+            return all.join(" | ");
+        };
+        const auto click = [&](QQuickItem *item) {
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+        };
+
+        // This page has room left under the Map: the overview shows there, and its "Works
+        // with" card stands in for the head's strip of marks. Every service the agents work
+        // with is in it by name, the one most agents use first, with how many use it.
+        QTRY_VERIFY(page->property("overviewShown").toBool() && named("overviewSources"));
+        QVERIFY(!named("toolsRail"));
+        QQuickItem *sources = named("overviewSources");
+        QCOMPARE(marksOf(sources), QString("calendar gmail [A] github slack (globe)"));
+        QCOMPARE(words(named("overviewSource-calendar")), QString("Google Calendar | 3 agents"));
+        QCOMPARE(words(named("overviewSource-github")), QString("GitHub | 1 agent"));
+        QCOMPARE(words(named("overviewSource-acme-crm")), QString("A | Acme CRM | 1 agent"));
+        QVERIFY(!named("overviewSourcesMore"));
+        // It takes no room from the Map: the page is laid out as it was without it, and
+        // nothing scrolls. The three cards sit under the Map, side by side, in view.
+        const AgentsLook look = lookAt(*rig, 6);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QCOMPARE(look.density, 0);
+        QVERIFY(look.core && look.legend && !look.scrolls);
+        {
+            const QRectF map = MacAgentsRig::inScene(rig->body());
+            QRectF before;
+            for (const char *name : {"overviewNeeds", "overviewNext", "overviewSources"}) {
+                QVERIFY2(named(name), name);
+                const QRectF card = MacAgentsRig::inScene(named(name));
+                QVERIFY2(card.top() >= map.bottom() + 16 && card.bottom() <= window->height() - 16, name);
+                QVERIFY2(card.left() >= map.left() - 0.5 && card.right() <= map.left() + 1040.5, name);
+                QVERIFY2(card.left() >= before.right() + 8 && card.width() >= 200, name);
+                QVERIFY2(before.isNull() || (card.top() == before.top() && card.height() == before.height()), name);
+                before = card;
+            }
+        }
+        // Needs you: the questions waiting, each with who asks. A row opens its question in
+        // the suggestions pane, and so does its Answer… button.
+        QCOMPARE(words(named("overviewNeeds")).section(" | ", 0, 2), QString("Needs you | 2 | Show All"));
+        QCOMPARE(words(named("overviewAsk-s-1201-q1")), QString::fromUtf8("Book the review on Wednesday? | End-of-day wrap | Answer…"));
+        QCOMPARE(words(named("overviewAsk-s-1201-j1")), QString::fromUtf8("Start a job: Archive last month's notes | Afternoon task nudge | Answer…"));
+        QCOMPARE(named("overviewAsk-s-1201-q1")->property("says").toString(),
+                 QString("End-of-day wrap asks: Book the review on Wednesday?"));
+        QCOMPARE(marksOf(named("overviewAsk-s-1201-q1")), QString("gmail"));   // the first service its agent works with
+        QVERIFY(!named("overviewNeedsNone"));
+        // Coming up: the one running now first, then the next to run, the soonest first.
+        {
+            QStringList ids;
+            QList<QQuickItem *> next = MacAgentsRig::shown(named("overviewNext"), [](QQuickItem *i) { return i->objectName().startsWith("overviewNext-"); });
+            std::sort(next.begin(), next.end(), [](QQuickItem *a, QQuickItem *b) { return a->y() < b->y(); });
+            for (QQuickItem *item : next)
+                ids << item->objectName().mid(13);
+            QCOMPARE(ids, QStringList({"self-report", "meetings-refresh", "eod"}));
+            QVERIFY2(words(named("overviewNext-self-report")).startsWith("Now | Running | Weekly self report"),
+                     qPrintable(words(named("overviewNext-self-report"))));
+            QVERIFY2(QRegularExpression("^\\d\\d:\\d\\d \\| [^|]+ \\| End-of-day wrap \\| ").match(words(named("overviewNext-eod"))).hasMatch(),
+                     qPrintable(words(named("overviewNext-eod"))));
+            QCOMPARE(marksOf(named("overviewNext-meetings-refresh")), QString("calendar"));
+            QVERIFY(!named("overviewNext-kit-update"));   // (switched off: nothing is coming up)
+        }
+        shot(window, "agents-map");
+        // Pointing at a service picks out the agents that work with it, and its own row.
+        QVERIFY(page->setProperty("pickedTool", "slack"));
+        QTRY_COMPARE(marksOf(named("tools-afternoon")), QString("gmail calendar slack!"));
+        QVERIFY(row->property("pointedAt").toBool());
+        QVERIFY(named("overviewSource-slack")->property("lit").toBool() && !named("overviewSource-gmail")->property("lit").toBool());
+        QVERIFY(page->setProperty("pickedTool", ""));
+        QTRY_VERIFY(!row->property("pointedAt").toBool());
+        {
+            QQuickItem *slack = named("overviewSource-slack");
+            QTest::mouseMove(window, slack->mapToScene(QPointF(slack->width() / 2, slack->height() / 2)).toPoint());
+            QTRY_COMPARE(page->property("pickedTool").toString(), QString("slack"));
+            QTRY_VERIFY(row->property("pointedAt").toBool());
+            QTest::mouseMove(window, QPoint(5, 5));
+            QTRY_COMPARE(page->property("pickedTool").toString(), QString());
+        }
+        // Answer… opens the suggestions pane with that question picked out. The overview stays
+        // beside the pane, its cards narrower: the questions keep the room (no button), and a
+        // question's row opens it just the same.
+        click(named("overviewAnswer-s-1201-q1"));
+        QTRY_COMPARE(rig->tab->property("macInspector").toString(), QString("suggestions"));
+        QTRY_COMPARE(rig->tab->property("selectedSuggestion").toString(), QString("s-1201-q1"));
+        QTRY_VERIFY(page->property("overviewShown").toBool() && !named("overviewAnswer-s-1201-q1"));
+        QCOMPARE(words(named("overviewAsk-s-1201-j1")), QString("Start a job: Archive last month's notes | Afternoon task nudge"));
+        // (fewer services fit a narrower card: the rest are one row that names them)
+        QTRY_VERIFY(named("overviewSourcesMore"));
+        QCOMPARE(marksOf(named("overviewSources")), QString("calendar gmail"));
+        QCOMPARE(words(named("overviewSourcesMore")), QString("+4 | 4 more | Acme CRM, GitHub, Slack, web"));
+        click(named("overviewAsk-s-1201-j1"));
+        QTRY_COMPARE(rig->tab->property("selectedSuggestion").toString(), QString("s-1201-j1"));
+        QVERIFY(rig->tab->setProperty("macInspector", ""));
+        QTRY_VERIFY(named("overviewAnswer-s-1201-q1") && !named("overviewSourcesMore"));
+        // Show All opens the pane with nothing picked; a run that is coming up opens its agent.
+        {
+            const auto showAll = MacAgentsRig::shown(named("overviewNeeds"), [](QQuickItem *i) { return i->property("kind").toString() == "link"; });
+            QCOMPARE(showAll.size(), 1);
+            click(showAll.first());
+            QTRY_COMPARE(rig->tab->property("macInspector").toString(), QString("suggestions"));
+            QCOMPARE(rig->tab->property("selectedSuggestion").toString(), QString());
+            click(named("overviewNext-eod"));
+            QTRY_COMPARE(rig->tab->property("macInspector").toString(), QString("agent"));
+            QCOMPARE(rig->tab->property("currentId").toString(), QString("eod"));
+            QVERIFY(rig->tab->setProperty("macInspector", ""));
+        }
+
+        // With less room under the Map the cards take two rows instead of three, and say what
+        // they leave out: the third run isn't there, the services past three are one row.
+        // (what the page takes around the Map, and the Map's own height: the room under it follows)
+        const int chrome = 1040 - int(rig->body()->property("fitHeight").toReal());
+        const int mapHeight = int(rig->body()->height());
+        {
+            const qreal tall = named("overviewNeeds")->height();
+            QVERIFY(rig->resize(QSize(1260, chrome + mapHeight + 180)));
+            QTRY_VERIFY(named("overviewNeeds") && named("overviewNeeds")->height() < tall);
+            QVERIFY(page->property("overviewShown").toBool() && !named("toolsRail"));
+            QVERIFY(named("overviewNext-meetings-refresh") && !named("overviewNext-eod"));
+            QVERIFY(named("overviewAsk-s-1201-q1") && named("overviewAsk-s-1201-j1"));
+            QCOMPARE(marksOf(named("overviewSources")), QString("calendar gmail [A]"));
+            QCOMPARE(words(named("overviewSourcesMore")), QString("+3 | 3 more | GitHub, Slack, web"));
+            const AgentsLook less = lookAt(*rig, 6);
+            QVERIFY2(less.problems.isEmpty(), qPrintable(less.problems.join("\n")));
+            QVERIFY(less.density == 0 && less.core && less.legend && !less.scrolls);
+            QVERIFY(MacAgentsRig::inScene(named("overviewNeeds")).bottom() <= window->height() - 16);
+        }
+        // A page with no room for it under the Map keeps the Map as it is, and the services'
+        // marks go to the head: every one the agents work with, the one most agents use first.
+        QVERIFY(rig->resize(QSize(1260, chrome + mapHeight + 150)));
+        QTRY_VERIFY(!page->property("overviewShown").toBool() && named("toolsRail"));
+        QVERIFY(!named("overviewSources") && !named("overviewNeeds"));
         QQuickItem *rail = named("toolsRail");
         QVERIFY(rail);
         QCOMPARE(marksOf(rail), QString("calendar gmail [A] github slack (globe)"));
         QCOMPARE(named("railTool-calendar")->property("toolTip").toString(), QString::fromUtf8("Google Calendar · 3 agents"));
         const QRectF head = MacAgentsRig::inScene(rail);
         QVERIFY(head.right() <= window->width() && head.top() >= 0);
-        // It takes no room from the Map: the page is laid out as it was without it.
-        const AgentsLook look = lookAt(*rig, 6);
-        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
-        QCOMPARE(look.density, 0);
-        QVERIFY(look.core && !look.scrolls);
-        shot(window, "agents-map");
+        {
+            const AgentsLook shorter = lookAt(*rig, 6);
+            QVERIFY2(shorter.problems.isEmpty(), qPrintable(shorter.problems.join("\n")));
+            QCOMPARE(shorter.density, 0);
+            QVERIFY(shorter.core && !shorter.scrolls);
+        }
         // Pointing at a service in the head picks out the agents that work with it.
         QVERIFY(page->setProperty("pickedTool", "slack"));
         QTRY_COMPARE(marksOf(named("tools-afternoon")), QString("gmail calendar slack!"));
@@ -7391,20 +7523,34 @@ ApplicationWindow {
         QCOMPARE(marksOf(named("tools-kit-update")), QString("github~"));
         QCOMPARE(marksOf(rail), QString("calendar~ gmail [A] github~ slack~ (globe)"));
         // A click on a mark in the head opens Settings › Connections.
-        QQuickItem *slack = named("railTool-slack");
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, slack->mapToScene(QPointF(slack->width() / 2, slack->height() / 2)).toPoint());
+        click(named("railTool-slack"));
         QTRY_COMPARE(shell.win->property("calls").toStringList(), QStringList({"settings:connections"}));
+        // Back on the taller page, the overview says the same by name: the ones that aren't
+        // connected say so and are faded, the rest keep their count. A row, and the card's
+        // Connections… link, open Settings › Connections too.
+        QVERIFY(rig->resize(QSize(1260, 1040)));
+        QTRY_VERIFY(page->property("overviewShown").toBool() && named("overviewSource-slack") && !named("toolsRail"));
+        QCOMPARE(marksOf(named("overviewSources")), QString("calendar~ gmail [A] github~ slack~ (globe)"));
+        QCOMPARE(words(named("overviewSource-slack")), QString("Slack | Not connected"));
+        QCOMPARE(words(named("overviewSource-calendar")), QString("Google Calendar | Not connected"));
+        QCOMPARE(words(named("overviewSource-gmail")), QString("Gmail | 2 agents"));
+        QCOMPARE(words(named("overviewSource-web")), QString("web | 1 agent"));   // (the fixture gives it no name: its id)
+        click(named("overviewSource-slack"));
+        QTRY_COMPARE(shell.win->property("calls").toStringList(), QStringList({"settings:connections", "settings:connections"}));
+        {
+            const auto link = MacAgentsRig::shown(named("overviewSources"), [](QQuickItem *i) { return i->property("kind").toString() == "link"; });
+            QCOMPARE(link.size(), 1);
+            QCOMPARE(link.first()->property("text").toString(), QString::fromUtf8("Connections…"));
+            click(link.first());
+            QTRY_COMPARE(shell.win->property("calls").toStringList().size(), 3);
+        }
+        QTest::mouseMove(window, QPoint(5, 5));
+        QTRY_COMPARE(page->property("pickedTool").toString(), QString());
 
         // The agent's panel: each service by name, and whether the last run used it.
         QVERIFY(QMetaObject::invokeMethod(rig->tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
         QTRY_VERIFY(named("worksWith"));
         QCOMPARE(marksOf(named("worksWith")), QString("gmail calendar~ [A] (globe)"));
-        const auto words = [&](QQuickItem *under) {
-            QStringList all;
-            for (QQuickItem *text : MacAgentsRig::shown(under, [](QQuickItem *i) { return i->inherits("QQuickText") && !i->property("text").toString().isEmpty(); }))
-                all << text->property("text").toString();
-            return all.join(" | ");
-        };
         QCOMPARE(words(named("worksWith-gmail")), QString("Gmail | Used in the last run"));
         QCOMPARE(words(named("worksWith-calendar")), QString("Google Calendar | Not connected"));
         QCOMPARE(words(named("worksWith-acme-crm")), QString("A | Acme CRM | May use it"));   // its letter, then its name
@@ -7416,25 +7562,33 @@ ApplicationWindow {
         // (once the chips are laid out: no two in the same place)
         QTRY_VERIFY(!MacAgentsRig::inScene(chip).intersects(MacAgentsRig::inScene(named("worksWith-calendar")))
                     && !MacAgentsRig::inScene(chip).intersects(MacAgentsRig::inScene(named("worksWith-gmail"))));
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, chip->mapToScene(QPointF(chip->width() / 2, chip->height() / 2)).toPoint());
-        QTRY_COMPARE(shell.win->property("calls").toStringList(), QStringList({"settings:connections", "settings:connections"}));
+        click(chip);
+        QTRY_COMPARE(shell.win->property("calls").toStringList().size(), 4);
+        QCOMPARE(shell.win->property("calls").toStringList().last(), QString("settings:connections"));
         // An agent that works with nothing has no such section.
         QVERIFY(QMetaObject::invokeMethod(rig->tab, "openPanel", Q_ARG(QVariant, "self-report"), Q_ARG(QVariant, false)));
         QTRY_VERIFY(!named("worksWith"));
         QVERIFY(rig->tab->setProperty("macInspector", ""));
 
-        // The Cards show the same marks; the List has no head strip.
+        // The Cards show the same marks, and keep the head's strip (the overview is the Map's);
+        // the List has neither.
         QVERIFY(rig->tab->setProperty("mode", "cards"));
         QTRY_VERIFY(named("tools-afternoon") && rig->body() && rig->body()->property("cardHeights").isValid());
         QCOMPARE(marksOf(named("tools-afternoon")), QString("gmail calendar~ slack~"));
         QCOMPARE(marksOf(named("tools-eod")), QString("gmail calendar~ [A] (globe)"));
-        QVERIFY(named("toolsRail"));
+        QTRY_VERIFY(named("toolsRail"));
+        QVERIFY(!page->property("overviewShown").toBool() && !named("overviewSources"));
         shot(window, "agents-cards");
         QVERIFY(rig->tab->setProperty("mode", "list"));
         QTRY_VERIFY(!named("toolsRail"));
+        QVERIFY(!named("overviewSources"));
         QVERIFY(rig->tab->setProperty("mode", "map"));
+        QTRY_VERIFY(page->property("overviewShown").toBool() && named("overviewSources"));
 
-        // A narrow page: fewer marks in the head, then "+2"; none when there is no room.
+        // A page too narrow for three cards has no overview, however tall: the marks are in
+        // the head again. Fewer of them there, then "+2"; none when there is no room.
+        QVERIFY(rig->resize(QSize(600, 1040)));
+        QTRY_VERIFY(!page->property("overviewShown").toBool() && named("toolsRail"));
         QVERIFY(rig->resize(QSize(440, 800)));
         QTRY_VERIFY(named("toolsRail"));
         QVERIFY(marksUnder(named("toolsRail")).size() < 6);
@@ -7442,6 +7596,70 @@ ApplicationWindow {
         QVERIFY(MacAgentsRig::inScene(named("toolsRail")).left() >= 0);
         QVERIFY(rig->resize(QSize(330, 800)));
         QTRY_VERIFY(!named("toolsRail"));
+    }
+
+    void macAgentsOverviewSaysWhenThereIsNothing()
+    {
+        // The overview under the Map with nothing to list: no question waiting, nothing
+        // scheduled, no service in use. Each card says so in a line; none is left blank.
+        auto rig = macAgentsRig(agentsListNow("agents/list.json"), QSize(1260, 1040));
+        QVERIFY(rig);
+        QQuickWindow *window = rig->window;
+        const auto named = [&](const QString &name) { return itemsNamed(window, name).value(0); };
+        const auto words = [&](QQuickItem *under) {
+            QStringList all;
+            for (QQuickItem *text : MacAgentsRig::shown(under, [](QQuickItem *i) { return i->inherits("QQuickText") && !i->property("text").toString().isEmpty(); }))
+                all << text->property("text").toString();
+            return all.join(" | ");
+        };
+        QTRY_VERIFY(named("overviewNeeds") && named("overviewAsk-s-1201-q1"));
+        QVERIFY(!named("overviewNeedsNone") && !named("overviewNextNone") && !named("overviewSourcesNone"));
+
+        // No question any more, but an improvement to look at; no agent has a next run or a service.
+        QJsonObject all = QJsonDocument::fromJson(agentsListNow("agents/list.json")).object();
+        QJsonArray agents;
+        for (const auto &value : all.value("agents").toArray()) {
+            QJsonObject a = value.toObject();
+            a.remove("tools");
+            a["nextRun"] = 0;
+            a["running"] = false;
+            if (a.value("state").toString() == "running")
+                a["state"] = "ok";
+            agents.append(a);
+        }
+        all["agents"] = agents;
+        all["running"] = 0;
+        QDir root(rig->dir.path());
+        write(root.filePath("list.json"), QJsonDocument(all).toJson());
+        write(root.filePath("suggestions.json"), QJsonDocument(QJsonObject{{"settings", QJsonObject{}}, {"items", QJsonArray{
+            QJsonObject{{"id", "s-1201-i1"}, {"kind", "improve"}, {"title", "Skip the nudge when no task is open"},
+                        {"detail", "Exit early instead of failing."}, {"to", "afternoon"}, {"status", "pending"}}}}}).toJson());
+        rig->kit->loadAgentsView();
+        QTRY_VERIFY(named("overviewNeedsNone") && named("overviewNextNone") && named("overviewSourcesNone"));
+        QVERIFY(!named("overviewAsk-s-1201-q1") && !named("overviewSourcesMore") && !named("toolsRail"));
+        QCOMPARE(words(named("overviewNeeds")),
+                 QString("Needs you | Show All | Nothing needs you | There are suggestions to look at in Show All."));
+        QCOMPARE(words(named("overviewNext")), QString("Coming up | Nothing is scheduled."));
+        QCOMPARE(words(named("overviewSources")),
+                 QString::fromUtf8("Works with | Connections… | Your agents work on their own for now: none uses a service."));
+        // (the cards keep two rows of room for their lines, each inside its card)
+        for (const char *name : {"overviewNeedsNone", "overviewNextNone", "overviewSourcesNone"}) {
+            QQuickItem *line = named(name);
+            QQuickItem *card = line->parentItem();
+            while (card && !card->objectName().startsWith("overview"))
+                card = card->parentItem();
+            QVERIFY2(card && MacAgentsRig::inScene(card).contains(MacAgentsRig::inScene(line)), name);
+        }
+        const AgentsLook look = lookAt(*rig, 6);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QVERIFY(look.core && !look.scrolls);
+        shot(window, "agents-map-quiet");
+
+        // Nothing waiting at all: the card says what it is for, and has no Show All.
+        write(root.filePath("suggestions.json"), QJsonDocument(QJsonObject{{"settings", QJsonObject{}}, {"items", QJsonArray{}}}).toJson());
+        rig->kit->loadAgentsView();
+        QTRY_COMPARE(words(named("overviewNeeds")),
+                     QString("Needs you | Nothing needs you | Your agents ask here when a decision is yours."));
     }
 
     void macConnectionsShowEachServicesMark()

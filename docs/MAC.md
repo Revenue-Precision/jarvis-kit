@@ -497,6 +497,15 @@ Talk to Agent and Switch Off.
   Connections shows each connection's own mark too, and lists every connector your Claude account has, not only
   Gmail, Calendar and Slack. The marks are their owners' trademarks, shown to say which service is meant (the
   drawings come from two CC0 icon sets; see `modules/desktop/apps/jarvis-chat/logos/README.md`).
+- **The overview under the Map:** when the window has room left under your agents, three cards sit under the
+  Map. **Needs you** lists the questions waiting for an answer, each with who asks; a row or its **Answer…**
+  opens that question in the suggestions pane, where everything a yes would do is spelled out (nothing is
+  answered from the card itself). **Coming up** is what runs next, the soonest first, with one that is running
+  now at the top; a row opens that agent. **Works with** names every service your agents use, with its mark,
+  how many agents use it and whether it is connected; point at one and those agents light up on the Map, click
+  it (or **Connections…**) for Settings › Connections. While the cards show, the strip of marks in the head makes
+  way for them. The Map never gives up a line for the overview: with less room the cards take two rows instead
+  of three, and with none, or in a window too narrow for three cards, the page is as it was, marks in the head.
 - **Switched off:** an agent that is installed but not running on its schedule here (one you brought from Omarchy,
   say) shows as switched off, with a **Switch On** button and a reminder to switch it off on the other computer first.
   Switch On makes its LaunchAgent; Switch Off (or "switch off the leads agent") removes it and the agent stays in the
