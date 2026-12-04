@@ -74,6 +74,8 @@ data = {
     "period": period,
     "asks": asks_total, "byVia": asks, "instant": ev.get("fast", 0),
     "claudeCalls": tot["calls"], "outTokens": tot["out"], "tokens": tot["tokens"], "cost": round(tot["cost"], 3),
+    # of those calls, the ones another model answered instead of Claude (jarvis-models connect; docs/MODELS.md)
+    "elsewhereCalls": sum(1 for u in usage if u.get("ok") and u.get("engine") not in (None, "", "claude")),
     "costPartial": any(u.get("backfill") for u in usage),
     "features": sorted(({"name": k, **{x: (round(v[x], 3) if x == "cost" else v[x]) for x in v}} for k, v in feat.items()),
                        key=lambda d: -d["calls"]),

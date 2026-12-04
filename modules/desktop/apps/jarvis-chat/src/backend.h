@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QHash>
@@ -132,6 +133,9 @@ public:
     // [{id, title, updated, running, unread}], newest first. "unread": it finished
     // answering while another chat was on screen.
     QVariantList conversations() const;
+    // The same rows for other words (every chat when there are none), whatever the
+    // sidebar is filtered by: the command palette's search.
+    Q_INVOKABLE QVariantList findChats(const QString &words) const;
     QString searchQuery() const { return m_searchQuery; }
     void setSearchQuery(const QString &query);
     QString currentId() const { return m_cur->conversation.id; }
@@ -158,6 +162,9 @@ public:
     QString displayDataDirectory() const { return tildePath(m_paths.dataDirectory); }
     bool busy() const { return m_cur->busy(); }
     int runningCount() const { return m_running.size(); }
+    // How many times the sidebar's list has been put together (the tests count them:
+    // reading the list, however often, must not build it again).
+    int listBuilds() const { return m_listBuilds; }
     QStringList attachments() const { return m_attachments; }
     const Conversation &current() const { return m_cur->conversation; }
     QVariantList models() const { return modelChoices(!m_paths.agy.isEmpty()) + m_kitModels; }
@@ -331,6 +338,12 @@ private:
 
     BackendPaths m_paths;
     ConversationStore m_store;
+    // The sidebar's list, kept until it changes (see conversations()).
+    void listChanged();
+    mutable QVariantList m_list;
+    mutable bool m_listKept = false;
+    mutable QDateTime m_listFolderChanged;
+    mutable int m_listBuilds = 0;
     FilePicker *m_picker = nullptr;
     ChatSession *m_cur = nullptr;               // the chat on screen, never null
     QHash<QString, ChatSession *> m_running;    // every chat that is answering, by id

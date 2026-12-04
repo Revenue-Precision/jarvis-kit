@@ -151,10 +151,25 @@ Backend::~Backend() {
 
 // ---- Conversations ----
 
+// QML reads a list property afresh at every list[i], so a sidebar of n chats asks n times
+// or more each time it draws its rows. The list is therefore kept until something changes
+// it (listChanged(), or the folder itself: another program put a chat there), and is put
+// together once per change, not once per row read.
 QVariantList Backend::conversations() const {
+    const QDateTime folderChanged = QFileInfo(m_store.directory()).lastModified();
+    if (m_listKept && folderChanged == m_listFolderChanged)
+        return m_list;
+    m_list = findChats(m_searchQuery);
+    m_listKept = true;
+    m_listFolderChanged = folderChanged;
+    ++m_listBuilds;
+    return m_list;
+}
+
+QVariantList Backend::findChats(const QString &words) const {
     QVariantList list;
-    const bool searching = !m_searchQuery.trimmed().isEmpty();
-    for (const auto &c : searching ? m_store.search(m_searchQuery) : m_store.summaries())
+    const bool searching = !words.trimmed().isEmpty();
+    for (const auto &c : searching ? m_store.search(words) : m_store.summaries())
         list.append(QVariantMap{{"id", c.id},
                                 {"title", c.title},
                                 {"updated", c.updated},
@@ -164,11 +179,16 @@ QVariantList Backend::conversations() const {
     return list;
 }
 
+void Backend::listChanged() {
+    m_listKept = false;
+    emit conversationsChanged();
+}
+
 void Backend::setSearchQuery(const QString &query) {
     if (query == m_searchQuery)
         return;
     m_searchQuery = query;
-    emit conversationsChanged();
+    listChanged();
 }
 
 QString Backend::currentFolder() const {
@@ -192,7 +212,7 @@ void Backend::show(ChatSession *chat) {
     if (wasBusy != chat->busy())
         emit busyChanged();
     if (wasUnread)
-        emit conversationsChanged();
+        listChanged();
     // A chat that is still answering stays alive (m_running has it) and is
     // picked up again from the sidebar; any other is on disk already.
     if (!wasBusy)
@@ -245,7 +265,7 @@ void Backend::deleteConversation(const QString &id) {
     m_store.remove(id);
     if (id == m_cur->conversation.id)
         newChat();
-    emit conversationsChanged();
+    listChanged();
 }
 
 void Backend::save(ChatSession *chat) {
@@ -258,7 +278,7 @@ void Backend::save(ChatSession *chat) {
     QString error;
     if (!m_store.save(onDisk, &error))
         emit problem(tr("Couldn't save this conversation: %1").arg(error));
-    emit conversationsChanged();
+    listChanged();
 }
 
 // ---- Agents, in a chat ----
@@ -461,9 +481,10 @@ QVariantList Backend::kitModelChoices(const QByteArray &listJson) {
         const QJsonObject model = value.toObject();
         const QString name = model.value("name").toString();
         const QString engine = model.value("engine").toString();
-        // Claude's and Gemini's have their own entries already.
-        if (name.isEmpty() || engine == "claude" || engine == "anthropic" || engine == "agy" || engine == "gemini"
-            || !model.value("enabled").toBool(true))
+        // Only a model on this computer that Claude Code runs: Claude's and Gemini's have their own entries
+        // already, and the kit's other tools (ChatGPT, an API, ...) answer one prompt at a time, with no thread
+        // for a chat to stay on.
+        if (name.isEmpty() || engine != "local" || !model.value("enabled").toBool(true))
             continue;
         list.append(QVariantMap{{"id", "kit:" + name},
                                 {"label", model.value("label").toString(name)},
@@ -582,7 +603,7 @@ void Backend::startRun(ChatSession *chat, const QString &prompt) {
     m_running.insert(chat->conversation.id, chat);
     if (chat == m_cur)
         emit busyChanged();
-    emit conversationsChanged();
+    listChanged();
 
     if (isRoutedModel(chat->askedModel) && !m_paths.models.isEmpty()) {
         route(chat);
@@ -1163,10 +1184,16 @@ void Backend::speak(const QString &markdown) {
     const QString text = speakable(markdown);
     if (text.isEmpty() || m_paths.say.isEmpty())
         return;
-    if (m_sayProcess) {
-        m_sayProcess->kill();
-        m_sayProcess->waitForFinished(300);
-        m_sayProcess->deleteLater();
+    if (QProcess *old = m_sayProcess) {
+        // Told to stop and let go when it has: the window doesn't stand still waiting for it.
+        old->disconnect(this);
+        if (old->state() == QProcess::NotRunning) {
+            old->deleteLater();
+        } else {
+            connect(old, &QProcess::finished, old, &QObject::deleteLater);
+            connect(old, &QProcess::errorOccurred, old, &QObject::deleteLater);
+            old->kill();
+        }
     }
     m_sayProcess = new QProcess(this);
     const QStringList arguments = sayArguments(m_paths.say, text, m_speechLanguage);

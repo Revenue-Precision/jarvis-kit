@@ -56,10 +56,12 @@ S, I, B, N = str, int, bool, type(None)
 top = {'agents': list, 'groups': list, 'running': I, 'waiting': I, 'nextReview': (I, N), 'reviewRunning': B, 'theme': S, 'you': S}
 agent = {'id': S, 'unit': S, 'name': S, 'group': S, 'state': S, 'running': B, 'lastRun': (I, N), 'nextRun': (I, N),
          'schedule': S, 'summary': S, 'detail': S, 'report': S, 'jobId': S, 'sessionId': S, 'script': S, 'brief': S,
-         'questions': I, 'suggestions': I}
+         'questions': I, 'suggestions': I, 'tools': list}
 def same(o, spec):
     return set(o) == set(spec) and all(isinstance(o[k], t) and not (t is I and isinstance(o[k], bool)) for k, t in spec.items())
 assert same(d, top) and d['agents'] and all(same(a, agent) for a in d['agents'])
+# the services an agent works with: an id the app knows a mark for, a name to read, and whether the last run used it
+assert all(same(t, {'id': S, 'name': S, 'used': B}) and t['id'] and t['name'] for a in d['agents'] for t in a['tools'])
 assert all(set(g) == {'key', 'title', 'side'} for g in d['groups']) and d['you'] == 'Sam' and d['theme'] == 'plain'
 PY"
 AM() { jq -r --arg id "$1" ".agents[] | select(.id==\$id) | $2" "$T/agents-mac.json"; }

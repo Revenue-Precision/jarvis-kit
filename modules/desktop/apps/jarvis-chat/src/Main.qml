@@ -52,10 +52,12 @@ ApplicationWindow {
         composer.setText(text)
         focusComposer()
     }
+    // From any view: the new chat is what shows (on a Mac the sidebar's New Chat is there
+    // on every page).
     function startNewChat() {
         backend.newChat()
         composer.clear()
-        focusComposer()
+        showView("chat")
     }
 
     // ---- The Mac shell (SPEC 4.1); Linux keeps the rail and the chat list ----
@@ -67,16 +69,21 @@ ApplicationWindow {
     //   signal refreshRequested()       ⌘R (KitPage already has it)
     property bool macSidebarOpen: true
     // Mac: the Basic style's own controls (until each view uses src/mac) take the palette's colours.
-    Binding { target: win.palette; property: "window"; value: theme.background; when: isMac }
-    Binding { target: win.palette; property: "windowText"; value: theme.text; when: isMac }
-    Binding { target: win.palette; property: "base"; value: theme.surface; when: isMac }
-    Binding { target: win.palette; property: "text"; value: theme.text; when: isMac }
-    Binding { target: win.palette; property: "button"; value: theme.dark ? "#3A3A3C" : "#FFFFFF"; when: isMac }
-    Binding { target: win.palette; property: "buttonText"; value: theme.text; when: isMac }
-    Binding { target: win.palette; property: "highlight"; value: theme.accent; when: isMac }
-    Binding { target: win.palette; property: "highlightedText"; value: theme.onAccent; when: isMac }
-    Binding { target: win.palette; property: "placeholderText"; value: theme.text3; when: isMac }
-    Binding { target: win.palette; property: "mid"; value: theme.dark ? "#48484A" : "#D1D1D6"; when: isMac }
+    // The palette is held in a property of its own, set once: `target: win.palette` is read
+    // again each time any colour in the palette changes, so ten of these set one another off
+    // and each round walks every item in the window, which took seconds at start-up with a
+    // few hundred chats in the sidebar.
+    property var macPalette: null   // (set when the window is complete, below)
+    Binding { target: win.macPalette; property: "window"; value: theme.background; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "windowText"; value: theme.text; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "base"; value: theme.surface; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "text"; value: theme.text; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "button"; value: theme.dark ? "#3A3A3C" : "#FFFFFF"; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "buttonText"; value: theme.text; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "highlight"; value: theme.accent; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "highlightedText"; value: theme.onAccent; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "placeholderText"; value: theme.text3; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "mid"; value: theme.dark ? "#48484A" : "#D1D1D6"; when: isMac && win.macPalette !== null }
     // The view or the chat on screen: the toolbar row and the background follow it.
     readonly property Item macContent: view === "chat" ? chatArea : viewLoader
     readonly property var macViewItem: view !== "chat" && viewLoader.item ? viewLoader.item : null
@@ -241,6 +248,12 @@ ApplicationWindow {
     }
     Connections {
         target: connections
+        function onProblem(message) { toast.show(message) }
+        function onDone(message) { toast.show(message, true) }
+    }
+    // Settings › Models: what a change there said.
+    Connections {
+        target: typeof models !== "undefined" ? models : null
         function onProblem(message) { toast.show(message) }
         function onDone(message) { toast.show(message, true) }
     }
@@ -522,6 +535,7 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        if (isMac) macPalette = win.palette
         const asked = typeof viewRequests !== "undefined" ? viewRequests.initialView : ""
         const agent = typeof viewRequests !== "undefined" && viewRequests.initialAgent ? viewRequests.initialAgent : ""
         if (agent) openAgentChat(agent.split(":")[0], agent.split(":").slice(1).join(":"))

@@ -189,7 +189,7 @@ for n in names:
 # 4. errors in the event log
 for l in fresh(state_dir + "/events.tsv"):
     p = l.split("\t", 2)
-    if len(p) == 3 and me not in p[1] and (ERR.search(p[2]) or re.search(r"error|fail|crash", p[1])):
+    if len(p) == 3 and me not in p[1] and f"[{me}]" not in p[2] and (ERR.search(p[2]) or re.search(r"error|fail|crash", p[1])):
         add("Errors in the event log (~/.local/state/jarvis/events.tsv)", "event", p[1] + " " + p[2], "- " + (p[1] + ": " + p[2])[:400])
 
 # 5. Claude calls that failed (a skipped call, paused or over the limit, is not a failure)
@@ -260,7 +260,10 @@ cmd_run() {
     mv -f "$PEND" "$AG/state.json"; rm -f "$SIG"
     echo "Nothing new went wrong; no run needed."; exit 0
   fi
-  command -v gh >/dev/null && gh auth status >/dev/null 2>&1 ||
+  # no network (a Mac that woke for a moment with its lid closed): try again next run, nothing is lost
+  git -C "$REPO" ls-remote -q --exit-code origin "refs/heads/$BASE" >/dev/null 2>&1 ||
+    { rm -f "$SIG" "$PEND"; echo "Couldn't reach the kit on GitHub (offline, or no branch $BASE); trying again next run."; exit 0; }
+  command -v gh >/dev/null && gh auth token >/dev/null 2>&1 ||
     { notify --title "Bug catcher" --level error "The bug catcher found $n new problem(s) but can't open pull requests: install gh and run gh auth login."; exit 1; }
 
   JOBID=$(date +%m%d-%H%M%S)-$ID; JD=$HOME/.local/share/jarvis/jobs/$JOBID; mkdir -p "$JD"
@@ -303,7 +306,7 @@ Jarvis has put $REPO on a fresh branch $BR made from origin/$BASE. Work only the
 2. For each problem: find the cause. You may look at the live machine (read-only: logs, ~/.local/state/jarvis, launchctl list,
    jarvis-kit doctor --summary, jarvis-mac's look verbs) and run things to reproduce a bug. Tell apart a bug in Jarvis (fix it)
    from something that isn't one: a setting or account $ME has to sort out, the network, a tool that isn't installed, a job
-   stopped on purpose. For those, change nothing and say in your report what $ME should do.
+   stopped on purpose, or Claude being at its usage limit or signed out (failed Claude calls with an empty model are usually that). For those, change nothing and say in your report what $ME should do.
 3. Don't fix twice. Skip what origin/$BASE or origin/main already fixes (git log), and what an open pull request into $BASE covers:
 ${OPEN:-   (none open)}
 4. Fix the real bugs properly, in the kit (any module), one small commit per bug with a plain one-line message saying what it
@@ -338,9 +341,16 @@ EOF
   title=$(grep -m1 '^TITLE:' <<<"$OUT" | sed 's/^TITLE: *//' | cut -c1-70)
   report=$(sed '1,/^---$/d' <<<"$OUT"); [ -n "$report" ] || report=$OUT
 
-  # commit anything left over, then the gate: tests must pass before anything reaches GitHub
-  if [ -n "$(git -C "$REPO" status --porcelain)" ]; then
-    git -C "$REPO" add -A && co_git "$REPO" commit -q -m "Bug catcher: work left uncommitted at the end of run $STAMP" 2>>"$LOG"
+  # Cut short (Claude's usage limit, a crash, the Mac going to sleep): there is no closing SPOKEN line. What it had
+  # committed is finished work and still goes into a pull request; a half-made change is never committed for it (it
+  # is set aside in git stash), and the problems are handed over again next run.
+  cut=0; [ -n "$spoken" ] || cut=1
+  left=$(git -C "$REPO" status --porcelain | wc -l | tr -d ' ')
+  if [ "$left" -gt 0 ] && [ $cut = 0 ]; then   # a finished run that forgot to commit: commit it, the gate decides
+    git -C "$REPO" add -A && co_git "$REPO" commit -q -m "Bug catcher: work left uncommitted at the end of run $STAMP" 2>>"$LOG"; left=0
+  fi
+  if [ "$left" -gt 0 ]; then   # set the half-made change aside now, so the tests see only what was committed
+    co_git "$REPO" stash push -q -u -m "jarvis-$ID-$STAMP-leftover" 2>>"$LOG" && CO_LEFT="jarvis-$ID-$STAMP-leftover"
   fi
   commits=$(git -C "$REPO" rev-list --count "origin/$BASE..$BR" 2>/dev/null || echo 0)
   pr=""; keep=0
@@ -369,10 +379,13 @@ $(git -C "$REPO" log --reverse --format='- %h %s' "origin/$BASE..$BR" | head -30
   fi
   co_restore 2>>"$LOG" || prnote="$prnote
 WARNING: $(tail -1 "$LOG")"
+  [ $cut = 1 ] && prnote="$prnote
+The run was cut short before it finished (Claude's usage limit, or it stopped): $(head -c 200 <<<"$OUT" | tr '\n' ' ')
+The same problems are handed over again next run.$([ "$left" -gt 0 ] && echo " An unfinished change in $left file(s) was not committed; it is in $REPO's git stash as \"${CO_LEFT:-?}\".")"
   [ $keep = 0 ] && git -C "$REPO" branch -q -D "$BR" 2>/dev/null
 
   # the problems were handed over (unless Claude was paused or over its limit: then the next run gets them again)
-  if [ $rc -ne 75 ]; then
+  if [ $rc -ne 75 ] && [ $cut = 0 ]; then
     mv -f "$PEND" "$AG/state.json"
     find "$AG/inbox" -maxdepth 1 -name '*.txt' ! -newer "$SIG" -exec mv {} "$AG/inbox/done/" \;
   fi
@@ -381,7 +394,7 @@ WARNING: $(tail -1 "$LOG")"
   { echo "# Bug catcher (run $STAMP)"; echo; echo "$report"; echo; echo "---"; echo "$prnote"; echo; echo "What it was given: $SIG"; } > "$F"
   ln -sf "$F" "$AG/runs/latest.md"; ln -sf "$F" "$JD/result.md"
   if [ $rc -eq 75 ]; then spoken="The bug catcher found $n new problem(s) but Claude is paused or over its limit; it tries again next run."
-  elif [ -z "$spoken" ]; then spoken=$([ $rc -eq 0 ] && echo "The bug catcher has finished." || echo "The bug catcher hit a snag; the log has the details."); fi
+  elif [ $cut = 1 ]; then spoken="The bug catcher was cut short before it finished; it picks the same problems up again next run."; [ $rc -eq 0 ] && rc=1; fi
   [ -n "$pr" ] && spoken="$spoken The pull request is ready for review."
   NF=$HOME/.local/share/jarvis/night/$(date -d tomorrow +%F).md; mkdir -p "${NF%/*}"
   echo "- Bug catcher: $spoken ${pr:+PR to review: $pr} Report: $F" >> "$NF"

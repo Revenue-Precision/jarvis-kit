@@ -2,6 +2,8 @@
 """jarvis-agents — your scheduled Jarvis agents at a glance, and a review that helps them get better.
 
   jarvis-agents list [--json] [--fresh]   every scheduled agent: running, ok, failed, idle (never ran) or off
+                                          (--json also says what each works with, "tools": the services its job
+                                          may use and the ones its last run did use; Jarvis Chat shows their marks)
   jarvis-agents suggestions [--json]      what the review suggests, and the questions waiting for you
   jarvis-agents chat <id> [--json]        your quick chat with one agent
   jarvis-agents ask <id> "<message>"      a quick reply from that agent: on its own it may change only its own brief;
@@ -861,6 +863,129 @@ def merge(timer, show, job, journal, report=None, at=None):
             "jobDir": job["dir"] if job_latest else "", "jobCwd": job["cwd"] if job_latest else "", "result": result}
 
 
+# ---------------------------------------------------------------------------------------------------- what it works with
+# The services an agent works with, so the app can show their marks on its row: the ones its job may use (a routine's
+# extra tools and its task, the tool names and commands in its script, the services its brief names) and the ones its
+# latest run did use (the tool calls in that run's Claude session). Reading only: nothing here is run or asked.
+ROUTINES = HOME / ".config/jarvis/routines"
+# An MCP server as a tool name spells it (mcp__<server>__<tool>; "claude_ai_" taken off, lower case): the id the app
+# knows a mark for, and the name to read. A server that isn't here keeps its own name.
+TOOL_SERVERS = {
+    "gmail": ("gmail", "Gmail"), "google_calendar": ("calendar", "Google Calendar"), "google_drive": ("drive", "Google Drive"),
+    "slack": ("slack", "Slack"), "meetings": ("meetings", "Claude Meetings"), "hub": ("hub", "The Hub"),
+    "github": ("github", "GitHub"), "vercel": ("vercel", "Vercel"), "supabase": ("supabase", "Supabase"),
+    "notion": ("notion", "Notion"), "hubspot": ("hubspot", "HubSpot"), "stripe": ("stripe", "Stripe"),
+    "linear": ("linear", "Linear"), "browser": ("browser", "The browser"),
+}
+TOOL_COMMANDS = {"gh": ("github", "GitHub"), "vercel": ("vercel", "Vercel"), "supabase": ("supabase", "Supabase")}
+# A brief says "Gmail", not a tool name: the services a brief or a routine's task can name in its own words.
+TOOL_WORDS = [("gmail", "Gmail"), ("calendar", "Google Calendar"), ("drive", "Google Drive"), ("slack", "Slack"),
+              ("github", "GitHub"), ("vercel", "Vercel"), ("supabase", "Supabase"), ("discord", "Discord"),
+              ("notion", "Notion"), ("hubspot", "HubSpot"), ("stripe", "Stripe"), ("linear", "Linear")]
+MCP_TOOL = re.compile(r"mcp__([A-Za-z0-9][A-Za-z0-9_.-]*?)__[A-Za-z0-9_.-]+")
+CLI_TOOL = re.compile(r"(?:^|[\s;&|(`\"'$])(" + "|".join(TOOL_COMMANDS) + r")\s+[a-z]", re.M)
+WEB_TOOL = re.compile(r"\bWeb(?:Search|Fetch)\b")
+LAUNCHERS = ("jarvis-routine", "jarvis-do", "jarvis-claude")   # they name every tool there is, whatever the agent
+MAX_TOOLS = 8
+
+
+def service_of(server):
+    """(id, name) for an MCP server as a tool name spells it, or None."""
+    own = re.sub(r"(?i)^claude[_.]ai[_ ]", "", str(server))
+    key = own.lower()
+    if key in TOOL_SERVERS:
+        return TOOL_SERVERS[key]
+    ident = re.sub(r"[^a-z0-9]+", "-", key).strip("-")[:40]
+    return (ident, clip(own.replace("_", " ").strip(), 40)) if ident else None
+
+
+def tools_in(text, words=False):
+    """{id: name} of the services a text names: by a tool's name, by running gh, vercel or supabase, by the web
+    tools; with `words`, by the service's own name too."""
+    found = {}
+    for m in MCP_TOOL.finditer(text):
+        s = service_of(m.group(1))
+        if s:
+            found.setdefault(*s)
+    for m in CLI_TOOL.finditer(text):
+        found.setdefault(*TOOL_COMMANDS[m.group(1)])
+    if WEB_TOOL.search(text):
+        found.setdefault("web", "The web")
+    if words:
+        for ident, name in TOOL_WORDS:
+            if re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", text):
+                found.setdefault(ident, name)
+    return found
+
+
+def tools_declared(aid, script, brief):
+    """What the agent's job may use, as far as its files say."""
+    found = {}
+    if aid.startswith("routine-"):   # a routine: its own file (its script is jarvis-routine, the same for all)
+        r = read_json(ROUTINES / (aid[8:] + ".json"), {})
+        if isinstance(r, dict):
+            tools = r.get("tools") if isinstance(r.get("tools"), list) else []
+            found.update(tools_in(" ".join(str(t) for t in tools) + "\n" + str(r.get("task") or ""), words=True))
+            watch = r.get("watch") if isinstance(r.get("watch"), list) else []
+            if watch:
+                found.setdefault("folder", clip(re.sub(r"^" + re.escape(str(HOME)) + r"(?=/|$)", "~", str(watch[0])), 60))
+    elif script and os.path.basename(script) not in LAUNCHERS and os.path.isfile(script):
+        found.update(tools_in(head(script, 256 * 1024)))
+    if brief:
+        for ident, name in tools_in(head(brief, 256 * 1024), words=True).items():
+            found.setdefault(ident, name)
+    return found
+
+
+def tools_used(job, projects=HOME / ".claude/projects", limit=2 * 1024 * 1024):
+    """What the job's Claude session called a tool of (or ran gh, vercel or supabase for): {id: name}."""
+    found = {}
+    if not job or not UUID.match(str(job.get("session") or "")):
+        return found
+    f = claude_project_folder(projects, job.get("cwd") or "") / (job["session"] + ".jsonl")
+    try:
+        size = f.stat().st_size
+        with open(f, "rb") as fh:
+            if size > limit:   # a long run: its last stretch
+                fh.seek(size - limit)
+                fh.readline()
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return found
+    for line in lines:
+        if '"tool_use"' not in line:
+            continue
+        try:
+            content = json.loads(line)["message"]["content"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        for part in content if isinstance(content, list) else []:
+            if not isinstance(part, dict) or part.get("type") != "tool_use":
+                continue
+            name = str(part.get("name") or "")
+            if name == "Bash":
+                given = part.get("input")
+                for m in CLI_TOOL.finditer(str(given.get("command") or "") if isinstance(given, dict) else ""):
+                    found.setdefault(*TOOL_COMMANDS[m.group(1)])
+            elif WEB_TOOL.fullmatch(name):
+                found.setdefault("web", "The web")
+            else:
+                m = MCP_TOOL.fullmatch(name)
+                s = service_of(m.group(1)) if m else None
+                if s:
+                    found.setdefault(*s)
+    return found
+
+
+def agent_tools(aid, script, brief, job):
+    """[{id, name, used}]: what the latest run used first, then what else its job may use."""
+    used = tools_used(job)
+    declared = tools_declared(aid, script, brief)
+    out = [{"id": i, "name": n, "used": True} for i, n in used.items()]
+    out += [{"id": i, "name": n, "used": False} for i, n in declared.items() if i not in used]
+    return out[:MAX_TOOLS]
+
+
 # ---------------------------------------------------------------------------------------------------- collect
 def collect():
     """Every scheduled agent, from systemd (or its stand-in on a Mac), the job folders, reports and the journal."""
@@ -940,6 +1065,7 @@ def collect():
              "timer": t["timer"], "timerPath": tfile if os.path.isfile(tfile) else "",
              "servicePath": s.get("FragmentPath") or (str(UNITS / svc) if (UNITS / svc).is_file() else "")}
         a.update(m)
+        a["tools"] = agent_tools(aid, script, a["brief"], jobs.get(aid) if m["jobId"] else None)
         agents.append(a)
     # running first, then whatever runs soonest
     agents.sort(key=lambda a: (not a["running"], a["nextRun"] is None, a["nextRun"] or 0))
@@ -1431,7 +1557,7 @@ def list_json(agents):
                     "running": a["running"], "lastRun": a["lastRun"], "nextRun": a["nextRun"], "schedule": a["schedule"],
                     "summary": clip(a["summary"], 300), "detail": clip_text(a.get("detail", ""), 3000),
                     "report": a["report"], "jobId": a["jobId"], "sessionId": a["sessionId"], "script": a["script"],
-                    "brief": a["brief"],
+                    "brief": a["brief"], "tools": a.get("tools") or [],
                     "questions": sum(1 for o in pending if o.get("to") == a["id"] and o.get("kind") == "question"),
                     "suggestions": sum(1 for o in pending if o.get("to") == a["id"] and o.get("kind") != "question")})
     ids = {a["id"] for a in agents}

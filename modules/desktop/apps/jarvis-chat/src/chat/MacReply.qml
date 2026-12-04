@@ -22,7 +22,8 @@ Column {
         link: Qt.color(theme.accentText).toString()
     })
 
-    // [{type: p|h|li|quote|rule|code, text, ..., gap}]: the blocks with the space above each
+    // [{type: p|h|li|quote|rule|code, text, ..., gap}]: the blocks with the space above each.
+    // Every piece has every key (`shown` is a ListModel).
     readonly property var pieces: {
         const list = []
         const space = {
@@ -31,9 +32,10 @@ Column {
         let after = 0
         const add = (block) => {
             const s = space[block.type]
-            block.gap = list.length === 0 ? 0 : Math.max(after, s[0])
+            list.push({ type: block.type, text: block.text || "", gap: list.length === 0 ? 0 : Math.max(after, s[0]),
+                        language: block.language || "", level: block.level || 0, indent: block.indent || 0,
+                        marker: block.marker || "", task: block.task || "" })
             after = s[1]
-            list.push(block)
         }
         for (const segment of backend.segments(root.markdown)) {
             if (segment.code) { add({ type: "code", text: segment.text, language: segment.language }); continue }
@@ -51,11 +53,33 @@ Column {
         return "<p style=\"margin:0; line-height:22px\">" + ChatText.inline(text, inlineStyle) + "</p>"
     }
 
+    // The pieces on screen follow `pieces` one change at a time. While a reply is being
+    // written only its last piece changes, or a new one comes: the ones above keep their
+    // text, their selection and their coloured code, and writing a long reply costs the same
+    // per word at its end as at its start (rebuilding every piece for every word made the
+    // window stop responding on long replies).
+    ListModel { id: shown }
+    readonly property var pieceKeys: ["type", "text", "gap", "language", "level", "indent", "marker", "task"]
+    onPiecesChanged: follow()
+    Component.onCompleted: follow()
+    function follow() {
+        const want = root.pieces
+        for (let i = 0; i < want.length; ++i) {
+            if (i >= shown.count) { shown.append(want[i]); continue }
+            const have = shown.get(i)
+            for (const key of pieceKeys)
+                if (have[key] !== want[i][key]) shown.setProperty(i, key, want[i][key])
+        }
+        if (shown.count > want.length) shown.remove(want.length, shown.count - want.length)
+    }
+
     Repeater {
-        model: root.pieces
+        model: shown
         delegate: Item {
             id: piece
-            required property var modelData
+            // the piece's fields (model.type, model.text ...), which follow the list
+            required property var model
+            readonly property var modelData: model
             width: root.width
             height: modelData.gap + (body.item ? body.item.implicitHeight : 0)
             Loader {

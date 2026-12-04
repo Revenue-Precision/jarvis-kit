@@ -214,6 +214,19 @@ n0 = len(ran("jarvis-routine")); item(r1["menu"], "Delete")["fn"]()
 check("Delete… asks first: Cancel deletes nothing", MOCK.alerted.startswith("Delete “Chase late invoices”") and not [c for c in ran("jarvis-routine")[n0:] if c[1] == "rm"])
 MOCK.alertAnswer = "Delete"; item(r1["menu"], "Delete")["fn"](); MOCK.alertAnswer = None
 check("...Delete deletes that routine", [c[1:] for c in ran("jarvis-routine")[n0:] if c[1] == "rm"] == [["rm", "r1"]], str(ran("jarvis-routine")[n0:]))
+J.menubar.templates = to_lua({"templates": [
+    {"key": "slack-to-tasks", "name": "Slack to tasks", "state": "off", "type": "calendar"},
+    {"key": "day-wrap", "name": "Day wrap", "state": "on", "type": "unit"},
+    {"key": "folder-summary", "name": "Folder summariser", "state": "off", "type": "watch"}]})
+rts = item(menu(), "Routines")["menu"]
+tpl = item(rts, "From a Template")["menu"]
+check("Routines › From a Template lists the ready-made agents, the one that is on ticked; one that needs a folder is left to Jarvis Chat",
+      [(t["title"], bool(t.get("checked")), bool(t.get("disabled"))) for t in tpl] == [("Slack to tasks", False, False), ("Day wrap", True, True)], str([dict(t) for t in tpl]))
+check("...above New Routine…, which stays last", [r["title"] for r in rts][-2:] == ["From a Template", "New Routine…"], str([r.get("title") for r in rts]))
+n0 = len(ran("jarvis-routine")); tpl[0]["fn"]()
+check("...choosing one switches it on with one command, no question asked", [c[1:] for c in ran("jarvis-routine")[n0:] if c[1] == "add"] == [["add", "--template", "slack-to-tasks", "--no-check"]], str(ran("jarvis-routine")[n0:]))
+J.menubar.templates = to_lua({})
+check("...and with no templates (an older kit) the submenu is not there", not [r for r in item(menu(), "Routines")["menu"] if r.get("title") == "From a Template"])
 quit_ = item(top, "Quit Jarvis")
 quit_["fn"]()
 check("Quit Jarvis asks first", MOCK.alerted == "Quit Jarvis?")

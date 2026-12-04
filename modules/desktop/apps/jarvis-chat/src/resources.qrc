@@ -30,6 +30,10 @@
         <file alias="AgentPanel.qml">AgentPanel.qml</file>
         <file alias="AgentSuggestion.qml">AgentSuggestion.qml</file>
         <file alias="AgentSuggestions.qml">AgentSuggestions.qml</file>
+        <file alias="AgentTemplates.qml">AgentTemplates.qml</file>
+        <file alias="BrandStack.qml">BrandStack.qml</file>
+        <file alias="BrandTile.qml">BrandTile.qml</file>
+        <file alias="Brands.js">Brands.js</file>
         <file alias="AgentToggle.qml">AgentToggle.qml</file>
         <file alias="Card.qml">Card.qml</file>
         <file alias="CommandsView.qml">CommandsView.qml</file>
@@ -95,6 +99,8 @@
         <file>pages/ListSection.qml</file>
         <file>pages/MacAgentCards.qml</file>
         <file>pages/MacAgentPanel.qml</file>
+        <file>pages/MacAgentTemplates.qml</file>
+        <file>pages/MacAgentsOverview.qml</file>
         <file>pages/MacAgentsList.qml</file>
         <file>pages/MacAgents.qml</file>
         <file>pages/MacAgentsMap.qml</file>
@@ -115,6 +121,7 @@
         <file>settings/GeneralPane.qml</file>
         <file>settings/IslandPane.qml</file>
         <file>settings/KitMissing.qml</file>
+        <file>settings/ModelsPane.qml</file>
         <file>settings/SettingsGroup.qml</file>
         <file>settings/SettingsRow.qml</file>
         <file>settings/SettingsStatus.qml</file>

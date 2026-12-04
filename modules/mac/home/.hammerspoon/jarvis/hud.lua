@@ -124,10 +124,18 @@ local function screen()
   if not scr then return nil end
   local full, usable = scr:fullFrame(), scr:frame()
   local bar = math.max(22, (usable.y - full.y) > 0 and (usable.y - full.y) or 24)
-  -- macOS gives a notched screen a taller menu bar (it fills the notch's height); hud.notch in mac.lua can say otherwise
+  -- macOS usually gives a notched screen a taller menu bar (it fills the notch's height), but not always (some Macs
+  -- keep a 29 pt bar). A notched built-in screen is also taller for its width than 16:10 when the picture uses the
+  -- notch's strip (1440 x 932, 1512 x 982); a 16:10 size leaves the strip black and has no notch to grow out of.
+  -- hud.notch in mac.lua (true or false) says otherwise; hud.notchWidth sets the notch's width in points.
   local notched = J.cfg.hud.notch
-  if notched == nil then notched = bar >= 32 end
-  return { full = full, bar = bar, notched = notched, notch = notched and (J.cfg.hud.notchWidth or 190) or 0 }
+  if notched == nil or notched == "auto" then
+    local builtIn = false
+    pcall(function() builtIn = tostring(scr:name() or ""):find("Built%-in") ~= nil end)
+    notched = bar >= 32 or (builtIn and full.w > 0 and full.h / full.w >= 0.64)
+  end
+  local nw = tonumber(J.cfg.hud.notchWidth) or 190
+  return { full = full, bar = bar, notched = notched, notch = notched and nw or 0 }
 end
 
 -- the island's outline as one closed path: square top flush with the screen, inverted corners into the menu bar,
@@ -302,8 +310,17 @@ local function view(scr)
   -- same one a screen without a notch gets: the chips still show and nothing in the menu bar is covered. Either side
   -- reached moves the whole island, so it is never half a notch. (It used to hide for menus and did nothing for icons.)
   local wings = scr.notched and not H.menusReach and not iconsReach(scr)
+  -- hud.inBar (mac.lua, off by default): on a screen without a notch the quiet island is a small pill inside the
+  -- menu bar, just as wide as its chips, instead of the capsule under the menu bar. Listening and answers still drop
+  -- under the menu bar: they need the room for words.
+  local inBar = not scr.notched and J.cfg.hud.inBar == true
+  local w = wings and (scr.notch + 2 * QUIET_WING) or 168
+  if inBar then
+    local function cw(c) return c and (14 + ((c.text or "") ~= "" and (4 + width(c.text, 12, true)) or 0)) or 0 end
+    w = math.ceil(10 + cw(left) + ((left and right) and 12 or 0) + cw(right) + 10)
+  end
   return { kind = "quiet", words = table.concat(words, " · "), left = left, right = right,
-    w = wings and (scr.notch + 2 * QUIET_WING) or 168, rows = 0, capsule = not wings }
+    w = w, rows = 0, capsule = not wings, inBar = inBar }
 end
 
 -- ------------------------------------------------------------------------------------------------ the island
@@ -313,8 +330,9 @@ end
 --   A capsule: the canvas starts where the menu bar ends, the capsule 6 under that, with room for its shadow either
 --   side and below. Nothing of it is over the menu bar: before, this canvas too began at the top of the screen, and
 --   the see-through strip of it above the capsule stopped clicks on the menu bar icons under it.
-local function frameFor(scr, w, h, notched)
+local function frameFor(scr, w, h, notched, inBar)
   local f = scr.full
+  if inBar then return { x = f.x + (f.w - w) / 2 - M, y = f.y + (scr.bar - h) / 2, w = w + 2 * M, h = h + M + 8 }, M, 0 end
   if notched then return { x = f.x + (f.w - w) / 2 - C - M, y = f.y, w = w + 2 * (C + M), h = h + M + 8 }, C + M, 0 end
   return { x = f.x + (f.w - w) / 2 - M, y = f.y + scr.bar, w = w + 2 * M, h = GAP + h + M + 8 }, M, GAP
 end
@@ -383,11 +401,12 @@ local function place(v, scr)
   local solid = look.IncreaseContrast == true or look.ReduceTransparency == true
   local notched = scr.notched and not v.capsule          -- out of the notch, or a capsule under the menu bar
   local band = notched and scr.bar or 32                 -- the wings' band: the menu bar's height, or the capsule's
+  if v.inBar then band = math.max(18, scr.bar - 6) end    -- hud.inBar: a pill inside the menu bar
   local rowTop = band + (v.kind == "working" and 3 or 4)
   local rowH = v.rows > 0 and (v.rows * (v.size == 13 and 18 or 20)) or 0
   local h = v.rows > 0 and (band + 4 + rowH + (v.rows > 1 and 8 or 10)) or band
   local w = v.w
-  local frame, x0, top = frameFor(scr, w, h, notched)    -- the canvas on the screen; the island's corner in the canvas
+  local frame, x0, top = frameFor(scr, w, h, notched, v.inBar)   -- the canvas on the screen; the island's corner in it
   local els = {}
   -- 1: the island; 2: its edge (only with Increase Contrast, or round a capsule); 3: the words
   -- (the shapes with the ids "island" and "stop" are the ones that take clicks: render() copies them to the click canvas)
@@ -468,6 +487,7 @@ local function place(v, scr)
       local cw = 14 + (tw > 0 and (4 + tw) or 0)
       local x = right and (x0 + w - 12 - cw) or (x0 + 12)
       if not notched then x = right and (x0 + w - 14 - cw) or (x0 + 14) end
+      if v.inBar then x = right and (x0 + w - 10 - cw) or (x0 + 10) end
       symbol(els, c.sym, x, midY - 7, 14, c.color, 1.5)
       if tw > 0 then
         els[#els + 1] = { type = "text", text = styled({ { c.text, c.color, bold = true } }, 12, "left", "clip"),

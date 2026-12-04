@@ -33,21 +33,27 @@ the panel always agree:
 |---|---|---|
 | Today | Status (listening, focus, speaking, jobs running), Focus 25/60 min, End focus, Where was I?, Look at the screen, the morning brief or day wrap (read aloud) | `jarvis-ctl status`, `jarvis-focus`, `jarvis-whereami`, `jarvis-look`, the briefs folder, `jarvis-brief say` |
 | Work | PRs to review (click opens them), backlog items with **Start** | `jarvis-backlog prs --json`, `list --json [--sync]`, `start <id>` |
-| Agents | Your scheduled agents at a glance (Map, Cards), each with its panel: last and next run, a quick chat, its report and questions, **Talk to agent**, **Resume last run**, **Run now**; suggestions from a review of your agents; a Plain or HUD look. **List**: every agent session with **Open** (its terminal), the main Jarvis terminal, background jobs with their reports | `jarvis-agents` (below); `~/.config/jarvis/agents.json`, `jarvis-agent open`, `jarvis-session`, `~/.local/share/jarvis/jobs/` |
+| Agents | Your scheduled agents at a glance (Map, Cards), each with its panel: last and next run, a quick chat, its report and questions, **Talk to agent**, **Resume last run**, **Run now**; suggestions from a review of your agents; a Plain or HUD look. On a Mac (Plain look) each agent shows the marks of the services it works with, and **Templates** is a page of the kit's ready-made agents to switch on or make your own (a name, times, notes). **List**: every agent session with **Open** (its terminal), the main Jarvis terminal, background jobs with their reports | `jarvis-agents` (below); `~/.config/jarvis/agents.json`, `jarvis-agent open`, `jarvis-session`, `~/.local/share/jarvis/jobs/` |
 | Night | The night list, add to it, the latest night report | `jtask json`, `jtask add … --for claude`, `~/.local/share/jarvis/night/` |
 | Usage | Asks, tokens, API-equivalent cost, Jarvis did, Used for, Tips (New tips), By feature; today / 7 days / all time | `jarvis-stats --json`, `jarvis-insights --json` |
 | Commands | Your slash commands and skills, and things to ask, as one-click prompts | `~/.claude/commands`, `~/.claude/skills`, the working folder's `.claude` |
 | Controls | Voice replies, wake word, hand gestures, battery saver, theme mode, animation, task nudges | `jarvis-ctl set <key> on\|off`, `jarvis-ctl motion` |
-| Connections | Whether Claude, Gmail, Google Calendar, GitHub, Vercel (CLI and connector), Supabase, the Hub and Discord alerts work, with a one-click fix each; your own MCP servers, added and removed | `claude mcp list/add/remove`, `gh auth status/login --web`, `vercel whoami/login`, `systemctl --user` (Discord), claude.ai connectors page |
+| Connections | Whether Claude, Gmail, Google Calendar, Slack, GitHub, Vercel (CLI and connector), Supabase, the Hub and Discord alerts work, and every other connector your Claude account has, each with its own mark and a one-click fix; your own MCP servers, added and removed | `claude mcp list/add/remove`, `gh auth status/login --web`, `vercel whoami/login`, `systemctl --user` (Discord), claude.ai connectors page |
 | Guide | How to use Jarvis (EN/PT): the views, things to ask (one click into the message box), agents and the terminal, connections, voice, privacy, shortcuts | the kit's START-HERE and FIRST-10-MINUTES |
 
 Without the kit (a Mac, or Omarchy without it) the rail has only Chat, Commands, Connections and Guide.
 
 On a Mac the window has one sidebar instead of the rail and the chat list: New Chat, Today, Work, Agents, Night and
 Usage with their counts, then your chats by date (right-click one to delete it), and at the bottom what Jarvis is
-doing and the Settings gear. The toolbar sits level with the window buttons and holds each view's actions. Commands,
+doing and the Settings gear. Chats with an agent are not in that list: they are under the Agents row, behind the
+chevron at its end, closed until you click it or open one of them (the row shows a spinner while one is answering). The toolbar sits level with the window buttons and holds each view's actions. Commands,
 Controls, Connections and Guide live in Settings (⌘,) and the command palette (⌘K), which reaches every view, chat
 and setting.
+
+On a Mac, Settings also has **Models**: connect the other AI tools Jarvis can hand work to (ChatGPT through `codex`,
+Gemini, a model on this computer through Ollama or LM Studio, and Grok or another service with an API key), say what
+each takes, test it, and switch on "Let Jarvis choose the model for each task". It runs the kit's `jarvis-models`
+(`src/models.h`); a key is passed to it on standard input and never kept by the app. `docs/MODELS.md` has the rest.
 
 ### The agents view
 
@@ -60,6 +66,17 @@ Each card has a status dot (running, done, failed), when it ran and runs next (o
 what it did, how many questions wait, an ask button (a quick question or instruction, answered in the panel) and a
 talk button (a chat with a Claude session that knows the agent). **List** shows agent sessions and background jobs.
 
+**New Agent…** opens the kit's ready-made agents (`jarvis-routine templates --json`, Jarvis for Mac), by category:
+each with one line of what it does, when it runs and what it needs, and one **Switch On** button. Click a template
+to read more and to change its time first; one that watches a folder asks for the folder. A template whose
+connection is missing says so ("Needs Slack: connect it in Settings › Connections") with a button to Connections.
+Switching on runs `jarvis-routine add --template <key> [--at …] [--watch …]`, which calls no model; the template
+then shows as On, the page reads its agents again, and a line says what is on and when. What `jarvis-routine` says
+when it refuses is shown on the template. **Describe Your Own…** puts "Make me a new scheduled agent that" in the
+chat, which is also all New Agent… does where `jarvis-routine` isn't installed. On a Mac in the Plain look the
+picker is a sheet with the Mac controls; in the HUD look and on Linux it is a pop-up in the tab's own look. Esc
+closes it, the arrow keys move through the templates, Return switches the chosen one on.
+
 **Agents open as chats.** Talk to Agent, Resume Last Run and an agent session's Open each open a conversation in the
 chat list instead of a terminal: the app asks the kit what to open (`jarvis-agents talk|resume <id> --json`,
 `jarvis-agent open <name> --json`) and resumes that Claude session in the agent's folder like any other chat. Asking
@@ -71,16 +88,25 @@ of them back in a terminal, and `jarvis-agents talk <id> --terminal` does it onc
 never goes ahead without you. **Suggestions · N** counts everything that wants something from you.
 
 On a Mac (Plain look) the Map and the Cards arrange themselves so that every agent is in view without scrolling,
-whenever the window can hold them. While there is room the Map is as above: two columns of groups around the core,
-three lines an agent (its name, when it ran and runs next, what it did). When that would be taller than the window,
-the groups go into as many columns as the width holds (a column is at least 240 wide), without the core and its
-lines. They keep the order they read in: the left side's groups, then the right side's, so `side` in
-`agents-view.json` then says which groups come first, not which column a group is in. If that is still too tall the
-rows give up a line: two lines (no line of what it did), then one (the name, and when it runs next). Each step is
-taken only when the roomier one can't fit; the status dot, the question badge and the selection stay, and clicking an
-agent shows the rest in its panel. Cards do the same with more columns, then shorter cards. All of it holds with an
-agent's panel open beside the page. Only when even one line an agent can't fit (a small window, very many agents)
-does the page scroll.
+whenever the window can hold them. The Map always keeps its picture: the core, the groups around it, and a line from
+the core to every group. While there is room it is as above: the groups on the sides `agents-view.json` gives them,
+three lines an agent (its name, when it ran and runs next, what it did). When that would be taller than the window it
+moves groups to the other side, as few as it takes; if two columns still can't hold them, the core takes the middle
+column of three, with a group above it and one below. If that is still too tall the rows give up a line: two lines (no
+line of what it did), then one (the name, and when it runs next); at one line, a wide window gets more columns before
+the page scrolls. Each step is taken only when the roomier one can't fit; the status dot, the question badge and the
+selection stay, and clicking an agent shows the rest in its panel. The arrow keys follow the columns as they are
+drawn. A page too narrow for a group on each side of the core (under 720 wide: a window under about 1020 with the
+sidebar open, 780 with it closed, or a wider one with an agent's panel open) puts the core on top of two columns: over
+both, or over the second when only that fits. Under 480 (the smallest window with the sidebar open) the groups stack
+without it. Cards fit with more columns, then shorter cards. All of it holds with an agent's panel open beside the
+page. Only when even one line an agent can't fit (a small window, very many agents) does the page scroll.
+
+When there is room left under the Map (and the page is wide enough for three cards), an overview sits there: **Needs
+you** (the questions waiting, each opening in the suggestions pane), **Coming up** (what runs next, the soonest first)
+and **Works with** (every service the agents use, by name and mark, with how many agents use it and whether it is
+connected). It takes three rows of that room, or two; the Map is laid out as if it weren't there, and the page never
+scrolls for it. While it shows, the strip of marks in the head makes way for it (`src/pages/MacAgentsOverview.qml`).
 
 Click an agent for its panel: last ran and next run, **Ask or tell** (a quick chat: a short reply in seconds, small
 changes made on the spot), the conversation or the last report (or, without one, the last lines the agent printed),
@@ -280,6 +306,6 @@ bin/test        # the stream-json parser, chat storage, session ids, the kit vie
 
 C++ and Qt Quick, built with qmake6, in the style of Omarchy's own apps. Platform code sits behind `Q_OS_MACOS`:
 the file dialogs (the xdg-desktop-portal over D-Bus on Linux, `src/dialogfilepicker.cpp` with the native panel on a
-Mac), the theme, the language, `say` and the login-shell `PATH`. `macos/` holds the app's Info.plist and icon. `src/streamparser.cpp` turns Claude's
+Mac), the theme, the language, `say` and the login-shell `PATH`. `macos/` holds the app's Info.plist and icon; `icon/` holds the icon's drawing and what makes the icon files from it (`icon/README.md`). `src/streamparser.cpp` turns Claude's
 stream-json into chat events and plain-words tool lines, `src/backend.cpp` runs Claude and keeps the chat, `src/kit.cpp` runs the Jarvis kit's commands for the views, and the
 QML files are the window. `tests/fixtures/` holds recorded (scrubbed) Claude output.

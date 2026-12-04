@@ -2,6 +2,20 @@
 
 #include <algorithm>
 
+EntryModel::EntryModel(QObject *parent) : QAbstractListModel(parent) {
+    m_textNotice.setSingleShot(true);
+    m_textNotice.setInterval(kTextNoticeMs);
+    connect(&m_textNotice, &QTimer::timeout, this, &EntryModel::tellText);
+}
+
+void EntryModel::tellText() {
+    m_textNotice.stop();
+    const int row = m_textRow;
+    m_textRow = -1;
+    if (row >= 0 && row < m_entries.size())
+        emit dataChanged(index(row), index(row), {TextRole});
+}
+
 int EntryModel::rowCount(const QModelIndex &parent) const {
     return parent.isValid() ? 0 : m_entries.size();
 }
@@ -49,6 +63,8 @@ QJsonArray EntryModel::toJson() const {
 }
 
 void EntryModel::reset(const QJsonArray &entries) {
+    m_textNotice.stop();
+    m_textRow = -1;
     beginResetModel();
     m_entries.clear();
     for (const auto &e : entries)
@@ -58,6 +74,7 @@ void EntryModel::reset(const QJsonArray &entries) {
 }
 
 void EntryModel::append(const QJsonObject &entry) {
+    tellText();   // what came before it is on screen first
     beginInsertRows({}, m_entries.size(), m_entries.size());
     m_entries.append(entry);
     endInsertRows();
@@ -70,9 +87,13 @@ void EntryModel::appendText(const QString &text, bool newBlock) {
         QString current = last.value("text").toString();
         if (newBlock && !current.isEmpty() && !current.endsWith("\n\n"))
             current += "\n\n";
+        const qsizetype length = current.size() + text.size();
         last.insert("text", current + text);
-        const QModelIndex index = this->index(m_entries.size() - 1);
-        emit dataChanged(index, index, {TextRole});
+        m_textRow = m_entries.size() - 1;
+        // A view lays out the whole reply when it hears, so a very long one is told less
+        // often: 25 times a second up to about 4,000 characters, twice a second from 50,000.
+        if (!m_textNotice.isActive())
+            m_textNotice.start(int(std::clamp<qsizetype>(length / 100, kTextNoticeMs, 500)));
         return;
     }
     if (text.isEmpty() && newBlock)
@@ -90,6 +111,7 @@ int EntryModel::findTool(const QString &id) const {
 void EntryModel::update(int row, const QJsonObject &changes) {
     if (row < 0 || row >= m_entries.size())
         return;
+    tellText();
     for (auto it = changes.begin(); it != changes.end(); ++it)
         m_entries[row].insert(it.key(), it.value());
     emit dataChanged(index(row), index(row));

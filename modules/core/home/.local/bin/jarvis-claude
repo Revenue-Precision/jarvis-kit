@@ -8,7 +8,8 @@
 # Guards (the one place every Jarvis Claude call passes through, so they are enforced, not just prompted):
 #   - Pause switch: while ~/.local/state/jarvis/paused exists (jarvis-ctl pause), refuse with exit 75.
 #   - Usage limit: when Claude answers with a usage/rate-limit error, write ~/.local/state/jarvis/limited
-#     ({until, reason}); every call refuses (exit 75) until the reset time, then carries on by itself.
+#     ({until, reason}); every call refuses (exit 75) until the reset time, then carries on by itself. (With routing
+#     on and another model connected, a call that only needs an answer goes there instead: see below.)
 #   - Concurrency: with JARVIS_MAX_AGENTS=N in kit.env (the server uses 3), at most N Claude runs at once; the rest
 #     wait for a free slot (up to JARVIS_SLOT_WAIT_MIN minutes, default 180). Unset on laptops = no limit.
 # Exit 75 means "not now" (paused / limited / no slot): callers treat it as skipped, not failed.
@@ -21,8 +22,18 @@
 # the model in models.json), routed_model, routed_from (what the caller asked for, when it was moved), engine, tier,
 # type. A call without tools that a local model failed is run again as the caller asked (route_fallback), unless the
 # caller asked for that local model itself; and a local model's errors never count as Claude's usage limit.
+#
+# Your other AI tools (jarvis-models connect: ChatGPT through codex, Gemini, a model on this computer spoken to
+# directly, any API). They read a prompt and answer, nothing else, so they are only offered a "plain" call: a prompt,
+# maybe a system prompt, --tools "" and nothing continued or kept. When the router picks one (its answer has
+# "run": "direct"), claude isn't started: `jarvis-models run <name>` gets the prompt, its answer is printed like
+# Claude's would be, and the usage line has the same keys (cost 0) plus route, engine, tier, type. One that fails is
+# left alone for a while and the call goes to the next choice, in the end to Claude as before (route_fallback); a
+# caller that named that tool itself gets the failure. While Claude is at its usage limit such a call goes to another
+# model instead of being refused ("spill": true in the usage line; "spill": false in models.json: it waits).
 #   JARVIS_ROUTE_TEXT   what the router should judge instead of the whole prompt (jarvis-do: the job, not its rules)
 #   JARVIS_NO_ROUTE=1   run exactly as asked, whatever models.json says
+#   JARVIS_ROUTE_MODE=on  let the router choose for this call, whatever "routing" says (jarvis-models ask)
 case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 feature=${1:-misc}; shift
 rtext=${JARVIS_ROUTE_TEXT:-}; unset JARVIS_ROUTE_TEXT   # for the router only: claude never sees it
@@ -32,9 +43,23 @@ refuse() { printf '{"ts":%s,"feature":"%s","ok":false,"skipped":"%s"}\n' "$(date
            ~/.local/bin/jarvis-log claude-skipped "$feature: $1" 2>/dev/null; echo "jarvis-claude: $1" >&2; exit 75; }
 
 [ -e "$S/paused" ] && [ -z "${JARVIS_IGNORE_PAUSE:-}" ] && refuse "paused (jarvis-ctl resume)"
+
+# model routing: off unless models.json says "on" or "suggest" (see the top of this file)
+RMODE=off; SPILL=""
+MJ=$HOME/.config/jarvis/models.json
+if [ -z "${JARVIS_NO_ROUTE:-}" ] && [ -f "$MJ" ] && [ -x ~/.local/bin/jarvis-models ]; then
+  IFS=$'\x1f' read -r RMODE SPILL < <(jq -r '[(.routing // "off"), (if .spill == false then "" else "1" end)] | join("\u001f")' "$MJ" 2>/dev/null)
+  [ "${JARVIS_ROUTE_MODE:-}" = on ] && RMODE=on
+  case $RMODE in on|suggest) ;; *) RMODE=off ;; esac
+fi
+
+LIMITED=""
 if [ -s "$S/limited" ]; then
   until_=$(jq -r '.until // 0' "$S/limited" 2>/dev/null || echo 0)
-  if [ "${until_:-0}" -gt "$(date +%s)" ]; then refuse "usage limit until $(date -d "@$until_" '+%F %H:%M')"
+  if [ "${until_:-0}" -gt "$(date +%s)" ]; then
+    LIMITED="usage limit until $(date -d "@$until_" '+%F %H:%M')"
+    # with routing on, a call that only needs an answer may go to another of your models instead (decided below)
+    { [ "$RMODE" = on ] && [ -n "$SPILL" ]; } || refuse "$LIMITED"
   else mv -f "$S/limited" "$S/limited.last"; ~/.local/bin/jarvis-log usage-limit-cleared "$feature" 2>/dev/null; fi
 fi
 
@@ -59,14 +84,12 @@ tdirs=(); [ "$PWD" != "$HOME" ] && tdirs+=("$PWD"); prev=""
 for a in "$@"; do [ "$prev" = --add-dir ] && tdirs+=("$a"); prev=$a; done
 [ ${#tdirs[@]} -gt 0 ] && [ -x ~/.local/bin/jarvis-trust ] && ~/.local/bin/jarvis-trust -q "${tdirs[@]}" 2>/dev/null
 
-# ---- model routing: off unless models.json says "on" or "suggest" (see the top of this file)
-RMODE=off; RX='{}'; RENV=(); RIN=""; RNAME=""; RENGINE=""; rtools=some
-MJ=$HOME/.config/jarvis/models.json
-if [ -z "${JARVIS_NO_ROUTE:-}" ] && [ -f "$MJ" ] && [ -x ~/.local/bin/jarvis-models ]; then
-  RMODE=$(jq -r '.routing // "off"' "$MJ" 2>/dev/null) || RMODE=off
-fi
+# ---- model routing (the mode was read above)
+RX='{}'; RENV=(); RIN=""; RNAME=""; RENGINE=""; rtools=some; OTHERS=(); FELL=""
 if [ "$RMODE" = on ] || [ "$RMODE" = suggest ]; then
+  trap '[ -n "$RIN" ] && rm -f "$RIN"; [ -n "${slot:-}" ] && rm -f "$S/slots/$slot.info"' EXIT
   ORIG=("$@"); args=("$@"); asked=""; mi=-1; meq=""; rperm=""; rres=(); ptext=""; hasp=0; noT=0; allow=0; i=0; prev=""
+  plain=1; pv=""; rsys=""
   for a in "$@"; do
     case $prev in
       --model) asked=$a; mi=$i; meq="" ;;
@@ -81,25 +104,90 @@ if [ "$RMODE" = on ] || [ "$RMODE" = suggest ]; then
       --allowedTools|--allowedTools=*|--allowed-tools|--allowed-tools=*|--mcp-config|--mcp-config=*) allow=1 ;;
       --resume|--resume=*|-r|--continue|-c|--fork-session) rres=(--resumes) ;;
     esac
+    # plain: a call another of your tools could answer. A prompt, maybe a system prompt, no tools, nothing kept or
+    # continued. Any option that isn't in this short list makes it Claude Code's.
+    if [ -n "$pv" ]; then   # this one is the value of the option before it
+      case $pv in
+        --system-prompt|--append-system-prompt) rsys+=${rsys:+$'\n\n'}$a ;;
+        --output-format) [ "$a" = text ] || plain=0 ;;
+      esac
+      pv=""
+    else
+      case $a in
+        -p|--print|--strict-mcp-config|--disable-slash-commands|--no-session-persistence|--model=*|--tools=) ;;
+        --model|--tools|--system-prompt|--append-system-prompt|--output-format|--max-turns|--effort|--fallback-model) pv=$a ;;
+        *) { { [ "$prev" = -p ] || [ "$prev" = --print ]; } && [ "$ptext" = "$a" ] && [ "$hasp" = 1 ]; } || plain=0 ;;
+      esac
+    fi
     prev=$a; i=$((i+1))
   done
   [ "$noT" = 1 ] && [ "$allow" = 0 ] && rtools=none   # --tools "" and nothing allowed by name: it only answers
-  # the prompt: the words after -p, or what comes in on stdin (kept in a file, and handed to claude from there, unchanged)
-  if [ "$hasp" = 0 ] && [ ! -t 0 ]; then
-    RIN=$(mktemp "${TMPDIR:-/tmp}/jarvis-claude.XXXXXX") && cat > "$RIN" || RIN=""
-    trap 'rm -f "$RIN"; [ -n "${slot:-}" ] && rm -f "$S/slots/$slot.info"' EXIT
+  [ "$RMODE" = on ] && [ "$plain" = 1 ] && [ "$rtools" = none ] && [ ${#rres[@]} -eq 0 ] && OTHERS=(--runs all)
+  if [ -n "$LIMITED" ]; then   # Claude is at its limit: only a call another model can take goes on
+    [ ${#OTHERS[@]} -gt 0 ] || refuse "$LIMITED"
+    OTHERS+=(--without claude)
   fi
-  rj=$( { if [ -n "$rtext" ]; then printf '%s' "$rtext"; elif [ "$hasp" = 1 ]; then printf '%s' "$ptext"
-          elif [ -n "$RIN" ]; then cat "$RIN"; fi; } |
-        ~/.local/bin/jarvis-models route --json --feature "$feature" --asked "$asked" --tools "$rtools" \
-          --permission-mode "$rperm" "${rres[@]}" 2>/dev/null ) || rj=""
-  rmodel=""; rtier=""; rtype=""; rchanged=""
-  [ -n "$rj" ] && IFS=$'\x1f' read -r RNAME rmodel RENGINE rtier rtype rchanged \
-    < <(jq -r '[.name, .model, .engine, .tier, .type, (.changed | tostring)] | map(. // "") | join("\u001f")' <<<"$rj" 2>/dev/null)
+  # the prompt: the words after -p, or what comes in on stdin (kept in a file, and handed to claude from there,
+  # unchanged). A plain call's stdin is kept too: another tool gets it after the words of -p, as claude would.
+  if { [ "$hasp" = 0 ] || [ ${#OTHERS[@]} -gt 0 ]; } && [ ! -t 0 ]; then
+    RIN=$(mktemp "${TMPDIR:-/tmp}/jarvis-claude.XXXXXX") && cat > "$RIN" || RIN=""
+  fi
+  rmodel=""; rtier=""; rtype=""; rchanged=""; rrun=""; DERR=""
+  route() {   # route [more options]: ask the router; sets RNAME rmodel RENGINE rtier rtype rchanged rrun
+    local rj
+    rj=$( { if [ -n "$rtext" ]; then printf '%s' "$rtext"; elif [ "$hasp" = 1 ]; then printf '%s' "$ptext"
+            elif [ -n "$RIN" ]; then cat "$RIN"; fi; } |
+          ~/.local/bin/jarvis-models route --json --feature "$feature" --asked "$asked" --tools "$rtools" \
+            --permission-mode "$rperm" "${rres[@]}" "$@" 2>/dev/null ) || rj=""
+    RNAME=""; rmodel=""; RENGINE=""; rtier=""; rtype=""; rchanged=""; rrun=""; RJ=$rj
+    [ -n "$rj" ] && IFS=$'\x1f' read -r RNAME rmodel RENGINE rtier rtype rchanged rrun \
+      < <(jq -r '[.name, .model, .engine, .tier, .type, (.changed | tostring), .run] | map(. // "") | join("\u001f")' <<<"$rj" 2>/dev/null)
+  }
+  run_direct() {   # the pick is one of your other tools: hand it the prompt. 0: it answered (printed, written down)
+    local pf sf="" dj
+    pf=$(mktemp "${TMPDIR:-/tmp}/jarvis-claude.XXXXXX") || return 1
+    { [ "$hasp" = 1 ] && printf '%s' "$ptext"
+      if [ -n "$RIN" ] && [ -s "$RIN" ]; then [ "$hasp" = 1 ] && printf '\n\n'; cat "$RIN"; fi; } > "$pf"
+    [ -n "$rsys" ] && sf=$(mktemp "${TMPDIR:-/tmp}/jarvis-claude.XXXXXX") && printf '%s' "$rsys" > "$sf"
+    dj=$(~/.local/bin/jarvis-models run "$RNAME" --json --prompt-file "$pf" ${sf:+--system-file "$sf"} </dev/null 2>/dev/null)
+    rm -f "$pf" ${sf:+"$sf"}
+    RX=$(jq -cn --arg n "$RNAME" --arg m "$rmodel" --arg f "$asked" --arg e "$RENGINE" --arg t "$rtier" --arg y "$rtype" --arg s "$LIMITED" --arg b "$FELL" \
+          '{route:$n, routed_model:$m, routed_from:$f, engine:$e, tier:$t, type:$y} + (if $s != "" then {spill:true} else {} end)
+           + (if $b != "" then {route_fallback:true} else {} end)') || RX='{}'
+    if jq -e '.ok == true' >/dev/null 2>&1 <<<"$dj"; then
+      jq -c --arg f "$feature" --argjson ts "$(date +%s)" --argjson rx "$RX" '{ts:$ts, feature:$f, model:(.model // ""),
+          in:(.in // 0), out:(.out // 0), cache_read:0, cache_write:0, cost:0, ms:(.ms // 0), ok:true} + $rx' <<<"$dj" >> "$U" 2>/dev/null
+      jq -r '.text' <<<"$dj"
+      return 0
+    fi
+    DERR=$(jq -r '.error // empty' <<<"$dj" 2>/dev/null); [ -n "$DERR" ] || DERR="it gave no answer"
+    ~/.local/bin/jarvis-log model-fallback "$feature: $RNAME didn't answer ($DERR)" 2>/dev/null
+    return 1
+  }
+  route "${OTHERS[@]}"
   if [ -n "$rtier" ] && [ "$RMODE" = suggest ]; then
     RX=$(jq -cn --arg n "${RNAME:-$rmodel}" --arg m "$rmodel" --arg t "$rtier" --arg y "$rtype" '{suggest:$n, suggest_model:$m, tier:$t, type:$y}') || RX='{}'
     RENGINE=""
   elif [ -n "$rtier" ]; then
+    tries=0
+    while [ "$rrun" = direct ] && [ $tries -lt 3 ]; do
+      tries=$((tries+1)); run_direct && exit 0
+      FELL=1
+      if [ -n "$asked" ] && { [ "$asked" = "$RNAME" ] || [ "$asked" = "$rmodel" ]; }; then
+        # the caller asked for that tool itself: what was meant for it is not sent anywhere else
+        jq -cn --arg f "$feature" --argjson ts "$(date +%s)" --argjson rx "$RX" '{ts:$ts, feature:$f, ok:false} + $rx' >> "$U" 2>/dev/null
+        echo "jarvis-claude: $RNAME: $DERR" >&2; exit 1
+      fi
+      route "${OTHERS[@]}"   # that one is left alone for a while now: the next choice
+    done
+    [ "$rrun" = direct ] && route   # three of them failed: Claude, as before
+    # ...which is at its limit: nothing else could take it. (A model on this computer run through Claude Code can:
+    # that run goes to its server, not to Anthropic.)
+    [ -n "$LIMITED" ] && [ "$RENGINE" != local ] && refuse "$LIMITED"
+    case $RENGINE in claude|local|"") ;; *)   # asked for by name, in a call that needs more than an answer
+      printf '{"ts":%s,"feature":"%s","ok":false,"skipped":"%s only answers a prompt"}\n' "$(date +%s)" "$feature" "$RNAME" >> "$U"
+      echo "jarvis-claude: $RNAME only reads a prompt and answers: this call uses tools, or options it doesn't have" >&2; exit 2 ;;
+    esac
     if [ "$rchanged" = true ] && [ -n "$rmodel" ]; then
       if [ "$mi" -lt 0 ]; then args+=(--model "$rmodel"); elif [ -n "$meq" ]; then args[mi]="--model=$rmodel"; else args[mi]=$rmodel; fi
       set -- "${args[@]}"
@@ -108,9 +196,11 @@ if [ "$RMODE" = on ] || [ "$RMODE" = suggest ]; then
     else
       RX=$(jq -cn --arg n "${RNAME:-$rmodel}" --arg t "$rtier" --arg y "$rtype" '{route:$n, tier:$t, type:$y}') || RX='{}'
     fi
+    [ -n "$FELL" ] && { RX=$(jq -c '. + {route_fallback: true}' <<<"$RX" 2>/dev/null) || RX='{}'; }
+    [ -n "$LIMITED" ] && { RX=$(jq -c '. + {spill: true}' <<<"$RX" 2>/dev/null) || RX='{}'; }
     while IFS= read -r kv; do [ -n "$kv" ] && RENV+=("$kv"); done \
-      < <(jq -r '(.env // {}) | to_entries[] | select((.key | test("^[A-Za-z_][A-Za-z0-9_]*$")) and (.value | tostring | contains("\n") | not)) | "\(.key)=\(.value)"' <<<"$rj" 2>/dev/null)
-  else RENGINE=""; fi
+      < <(jq -r '(.env // {}) | to_entries[] | select((.key | test("^[A-Za-z_][A-Za-z0-9_]*$")) and (.value | tostring | contains("\n") | not)) | "\(.key)=\(.value)"' <<<"$RJ" 2>/dev/null)
+  else RENGINE=""; [ -n "$LIMITED" ] && refuse "$LIMITED"; fi
   [ -n "$RIN" ] && exec < "$RIN"
 fi
 cl() { if [ ${#RENV[@]} -gt 0 ]; then env "${RENV[@]}" claude "$@"; else claude "$@"; fi; }
@@ -124,7 +214,7 @@ else out=$(cl "$@" --output-format json); rc=$?; fi
 if [ "$RENGINE" = local ] && [ ${#RENV[@]} -gt 0 ] && { [ $rc -ne 0 ] || jq -e '.is_error == true' >/dev/null 2>&1 <<<"$out"; }; then
   ~/.local/bin/jarvis-models failed "$RNAME" >/dev/null 2>&1
   ~/.local/bin/jarvis-log model-fallback "$feature: $RNAME didn't answer" 2>/dev/null
-  if [ "$rtools" = none ] && [ "$asked" != "$RNAME" ] && [ "$asked" != "$rmodel" ]; then
+  if [ "$rtools" = none ] && [ "$asked" != "$RNAME" ] && [ "$asked" != "$rmodel" ] && [ -z "$LIMITED" ]; then
     RENV=(); RENGINE=""; set -- "${ORIG[@]}"; [ -n "$RIN" ] && exec < "$RIN"
     RX=$(jq -c '. + {route_fallback: true}' <<<"$RX" 2>/dev/null) || RX='{}'
     if [ -n "$slotfd" ]; then out=$(cl "$@" --output-format json {slotfd}>&-); rc=$?
@@ -149,16 +239,24 @@ if [ "$RENGINE" != local ] && grep -qiE 'usage limit|rate[ _-]?limit|limit reach
   ~/.local/bin/jarvis-log usage-limit "$feature: paused until $(date -d "@$until_" '+%F %H:%M')" 2>/dev/null
 fi
 
-if jq -e . >/dev/null 2>&1 <<<"$out"; then
+if jq -e . >/dev/null 2>&1 <<<"$out"; then isj=1
   jq -c --arg f "$feature" --argjson ts "$(date +%s)" --argjson rc "$rc" --argjson rx "$RX" '{ts:$ts, feature:$f,
       model: ((.modelUsage // {}) | keys | join(",")),
       in: (.usage.input_tokens // 0), out: (.usage.output_tokens // 0),
       cache_read: (.usage.cache_read_input_tokens // 0), cache_write: (.usage.cache_creation_input_tokens // 0),
       cost: (.total_cost_usd // 0), ms: (.duration_ms // 0), ok: ($rc == 0 and (.is_error | not))} + $rx' <<<"$out" >> "$U" 2>/dev/null
-  jq -r '.result // empty' <<<"$out"
-else
+else isj=""
   printf '{"ts":%s,"feature":"%s","ok":false}\n' "$(date +%s)" "$feature" >> "$U"
-  printf '%s\n' "$out"
 fi
+# Claude reached its limit on this very call, and the call only needs an answer: another of your models, now
+if [ -n "${hit_limit:-}" ] && [ "$RMODE" = on ] && [ -n "$SPILL" ] && [ ${#OTHERS[@]} -gt 0 ] && [ -z "$LIMITED" ]; then
+  LIMITED="usage limit"; tries=0
+  route --runs all --without claude
+  while [ "$rrun" = direct ] && [ $tries -lt 3 ]; do
+    tries=$((tries+1)); run_direct && exit 0
+    route --runs all --without claude
+  done
+fi
+if [ -n "$isj" ]; then jq -r '.result // empty' <<<"$out"; else printf '%s\n' "$out"; fi
 [ -n "${hit_limit:-}" ] && exit 75
 exit $rc

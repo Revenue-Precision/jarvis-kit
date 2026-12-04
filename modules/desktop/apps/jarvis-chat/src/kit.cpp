@@ -197,8 +197,13 @@ void Kit::refresh() {
         m_statusLoading = false;
         const QJsonDocument doc = QJsonDocument::fromJson(out);
         if (doc.isObject()) {
-            m_status = doc.object().toVariantMap();
-            emit statusChanged();
+            // Asked every few seconds, and nearly always the same: only a change is news
+            // (everything showing a switch or a count would be worked out again for nothing).
+            const QVariantMap status = doc.object().toVariantMap();
+            if (status != m_status) {
+                m_status = status;
+                emit statusChanged();
+            }
         }
     });
 }
@@ -685,6 +690,7 @@ QString Kit::readFile(const QString &path) const {
 namespace {
 constexpr int kAgentReport = 256 * 1024;
 constexpr int kAgentMessage = 4000;
+constexpr int kAgentTemplateNote = 600;   // the person's notes for a template's job (jarvis-routine keeps as many)
 constexpr int kAgentLine = 240;
 constexpr int kAgentDetail = 3000;
 
@@ -716,6 +722,26 @@ QString themeName(const QJsonValue &value) { return value.toString() == "hud" ? 
 bool Kit::isAgentId(const QString &id) {
     static const QRegularExpression safe("^[A-Za-z0-9][A-Za-z0-9_.@-]{0,79}$");
     return safe.match(id).hasMatch();
+}
+
+// The services an agent works with, as the kit lists them ([{id, name, used}]): the page
+// shows their marks. An id is a short slug; anything else in the list is dropped.
+static QVariantList agentTools(const QJsonValue &value) {
+    static const QRegularExpression slug(QStringLiteral("^[a-z0-9][a-z0-9-]{0,39}$"));
+    QVariantList tools;
+    QStringList seen;
+    for (const auto &item : value.toArray()) {
+        const QJsonObject t = item.toObject();
+        const QString id = t.value("id").toString();
+        if (!slug.match(id).hasMatch() || seen.contains(id))
+            continue;
+        seen << id;
+        const QString name = t.value("name").toString().simplified().left(60);
+        tools.append(QVariantMap{{"id", id}, {"name", name.isEmpty() ? id : name}, {"used", t.value("used").toBool()}});
+        if (tools.size() == 8)
+            break;
+    }
+    return tools;
 }
 
 QVariantMap Kit::parseAgentsView(const QByteArray &json) {
@@ -787,6 +813,7 @@ QVariantMap Kit::parseAgentsView(const QByteArray &json) {
                                   {"sessionId", a.value("sessionId").toString()},
                                   {"script", a.value("script").toString()},
                                   {"brief", a.value("brief").toString()},
+                                  {"tools", agentTools(a.value("tools"))},
                                   {"questions", waiting},
                                   {"suggestions", qMax(0, a.value("suggestions").toInt())}});
     }
@@ -928,18 +955,26 @@ void Kit::loadAgentsView() {
         runFull("jarvis-agents", {"list", "--json"}, 30000,
                 [this, themeAsked](const QByteArray &out, const QByteArray &err, bool) {
             m_agentsViewLoading = false;
+            // The page asks again every half minute: the same answer isn't news, and
+            // telling it so would have the whole map drawn again each time.
+            bool changed = !m_agentsViewLoaded;
+            const QString themeBefore = m_agentsTheme;
             const QVariantMap parsed = parseAgentsView(out);
             if (parsed.value("ok").toBool()) {
+                changed = changed || parsed != m_agentsView || !m_agentsViewError.isEmpty();
                 m_agentsView = parsed;
                 m_agentsViewError.clear();
                 // A list read before the person last switched the look still says the old one.
                 if (themeAsked == m_themeAsked && m_themeWrites == 0)
                     setShownAgentsTheme(parsed.value("theme").toString());
             } else {
-                m_agentsViewError = agentsReason({}, err, tr("Couldn't list the agents."));
+                const QString reason = agentsReason({}, err, tr("Couldn't list the agents."));
+                changed = changed || reason != m_agentsViewError;
+                m_agentsViewError = reason;
             }
             m_agentsViewLoaded = true;
-            emit agentsViewChanged();
+            if (changed || m_agentsTheme != themeBefore)
+                emit agentsViewChanged();
             if (std::exchange(m_agentsViewReloadAgain, false))
                 loadAgentsView();
         });
@@ -952,9 +987,13 @@ void Kit::loadAgentsView() {
             m_suggestionsLoading = false;
             const QVariantMap parsed = parseAgentSuggestions(out);
             if (parsed.value("ok").toBool()) {
-                m_agentSuggestions = parsed.value("items").toList();
-                m_agentSettings = parsed.value("settings").toMap();
-                emit agentsViewChanged();
+                const QVariantList items = parsed.value("items").toList();
+                const QVariantMap settings = parsed.value("settings").toMap();
+                if (items != m_agentSuggestions || settings != m_agentSettings) {
+                    m_agentSuggestions = items;
+                    m_agentSettings = settings;
+                    emit agentsViewChanged();
+                }
             }
             if (std::exchange(m_suggestionsReloadAgain, false))
                 loadAgentsView();
@@ -1070,6 +1109,97 @@ void Kit::agentChat(const QString &kind, const QString &id) {
         }
     });
 }
+// ---- agent templates (jarvis-routine) ----
+
+void Kit::loadAgentTemplates(const QString &language) { readAgentTemplates(language, {}); }
+
+void Kit::readAgentTemplates(const QString &language, std::function<void()> after) {
+    if (!hasAgentTemplates()) {
+        emit agentTemplatesChanged();   // so hasAgentTemplates is read again
+        if (after)
+            after();
+        return;
+    }
+    QStringList args{"templates", "--json"};
+    if (language.startsWith("pt"))   // the catalogue's languages: English, and European Portuguese
+        args << "--lang" << "pt";
+    runFull("jarvis-routine", args, 20000, [this, after](const QByteArray &out, const QByteArray &, bool ok) {
+        const QJsonObject root = QJsonDocument::fromJson(out.trimmed()).object();
+        if (ok && root.value("templates").isArray()) {
+            m_agentTemplates = root.value("templates").toArray().toVariantList();
+            m_agentTemplateCategories = root.value("categories").toArray().toVariantList();
+            m_agentTemplatesError.clear();
+        } else {
+            // A kit from before templates prints its help here: say what to do about it.
+            m_agentTemplates.clear();
+            m_agentTemplateCategories.clear();
+            m_agentTemplatesError = tr("Couldn't read the agent templates. They come with the kit: update it, then try again.");
+        }
+        m_agentTemplatesLoaded = true;
+        emit agentTemplatesChanged();
+        if (after)
+            after();
+    });
+}
+
+void Kit::agentTemplateOn(const QString &key, const QString &at, const QString &folder, const QString &language) {
+    agentTemplateSet(key, {{"at", at}, {"folder", folder}}, language);
+}
+
+// Switches a template on, or changes one that is on, with what the person made of it:
+// "at" (its times of day), "folder" (the one it watches), "weekends" (true: Saturdays and
+// Sundays too), "name" (their own name for it) and "note" (their notes for its job; given
+// and empty takes the notes away). Each is one argument to jarvis-routine, never a shell line.
+void Kit::agentTemplateSet(const QString &key, const QVariantMap &options, const QString &language) {
+    static const QRegularExpression shape("^[a-z0-9][a-z0-9-]{1,40}$");
+    if (!hasAgentTemplates() || !shape.match(key).hasMatch() || !m_agentTemplateBusy.isEmpty())
+        return;   // one at a time, and only a template's key reaches the command line
+    QStringList args{"add", "--template", key, "--no-check"};   // this window knows what is connected already
+    const QString at = options.value("at").toString().simplified();
+    const QString folder = options.value("folder").toString().trimmed();
+    const QString name = options.value("name").toString().simplified().left(60);
+    if (!at.isEmpty())
+        args << "--at" << at;
+    if (!folder.isEmpty())
+        args << "--watch" << folder;
+    if (options.value("weekends").toBool())
+        args << "--weekends";
+    if (!name.isEmpty())
+        args << "--name" << name;
+    if (options.contains("note"))
+        args << "--note" << options.value("note").toString().left(kAgentTemplateNote).trimmed();
+    if (language.startsWith("pt"))
+        args << "--lang" << "pt";
+    m_agentTemplateBusy = key;
+    emit agentTemplatesChanged();
+    runFull("jarvis-routine", args, 60000, [this, key, language](const QByteArray &out, const QByteArray &err, bool ok) {
+        m_agentTemplateBusy.clear();
+        if (!ok) {
+            // jarvis-routine says why on standard output ("I can't find that folder ...").
+            QString why = agentsReason({}, out, QString());
+            if (why.isEmpty())
+                why = agentsReason({}, err, tr("That didn't work. Try again in a moment."));
+            emit agentTemplatesChanged();
+            emit agentTemplateSwitched(key, false, why);
+            return;
+        }
+        // Both again: the template now shows as on, and its agent is on the page.
+        loadAgentsView();
+        readAgentTemplates(language, [this, key] {
+            QString line = tr("The agent is on.");
+            for (const QVariant &value : std::as_const(m_agentTemplates)) {
+                const QVariantMap row = value.toMap();
+                const QString called = row.value("called").toString();   // the person's own name for it
+                if (row.value("key").toString() == key && !row.value("name").toString().isEmpty())
+                    line = tr("%1 is on · %2").arg(called.isEmpty() ? row.value("name").toString() : called,
+                                                   row.value("when").toString());
+            }
+            emit done(line);
+            emit agentTemplateSwitched(key, true, line);
+        });
+    });
+}
+
 void Kit::agentRun(const QString &id) { if (isAgentId(id)) agentsAction({"run", id}, 60000); }
 void Kit::agentEnable(const QString &id) { if (isAgentId(id)) agentsAction({"enable", id}, 60000); }
 void Kit::agentDisable(const QString &id) { if (isAgentId(id)) agentsAction({"disable", id}, 60000); }
