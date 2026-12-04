@@ -432,6 +432,175 @@ private slots:
         QCOMPARE(without.model(), QString());
     }
 
+    void parsesCodexAndGeminiStreams()
+    {
+        // Each step reads as the tool Claude would have used for it, so the chat shows it the same way.
+        const auto lines = [](const QList<ChatEvent> &events) {
+            static const char *kinds[] = {"session", "start", "delta", "text", "tool", "result", "done"};
+            QStringList out;
+            for (const ChatEvent &e : events) {
+                QString line = kinds[e.kind];
+                if (e.kind == ChatEvent::ToolStart)
+                    line += " " + e.name + " " + QString::fromUtf8(QJsonDocument(e.input).toJson(QJsonDocument::Compact));
+                else if (!e.text.trimmed().isEmpty())
+                    line += " " + e.text.trimmed();
+                out << line + (e.failed ? " (failed)" : "");
+            }
+            return out;
+        };
+        StreamParser codex(StreamParser::Codex);
+        QCOMPARE(lines(codex.feed(readFile(FIXTURES "/codex-tool-use.ndjson"))),
+                 QStringList({"session 0199a213-81c0-7800-8aa1-bbab2a035a53",
+                              R"(tool Bash {"command":"cat a.txt"})", "result hello",
+                              R"(tool Edit {"file_path":"notes.md"})", "result update notes.md",
+                              R"(tool Bash {"command":"ls missing"})", "result ls: missing: No such file or directory (failed)",
+                              "text a.txt says `hello`.", "done a.txt says `hello`."}));
+        QVERIFY(codex.sawResult());
+        StreamParser codexFails(StreamParser::Codex);
+        QCOMPARE(lines(codexFails.feed(readFile(FIXTURES "/codex-failed.ndjson"))),
+                 QStringList({"session 0199a213-81c0-7800-8aa1-bbab2a035a53",
+                              "done You've hit your usage limit. Try again later. (failed)"}));
+
+        StreamParser gemini(StreamParser::Gemini);
+        QCOMPARE(lines(gemini.feed(readFile(FIXTURES "/gemini-tool-use.ndjson"))),
+                 QStringList({"session 8f14e45f-ceea-467a-9a36-dedd6ad5b7f2",
+                              R"(tool Read {"file_path":"a.txt"})", "result hello",
+                              R"(tool Bash {"command":"rm -rf build","description":"Remove the build folder"})",
+                              R"(result Tool "run_shell_command" not found in registry. (failed))",
+                              "start", "delta a.txt says", "delta `hello`.", "done a.txt says `hello`."}));
+        StreamParser geminiFails(StreamParser::Gemini);
+        QCOMPARE(lines(geminiFails.feed(readFile(FIXTURES "/gemini-failed.ndjson"))),
+                 QStringList({"session 8f14e45f-ceea-467a-9a36-dedd6ad5b7f2",
+                              "done Quota exceeded for quota metric 'Gemini Pro Requests'. (failed)"}));
+    }
+
+    void backendRunsChatGptAndGeminiCommandLines()
+    {
+        // ChatGPT (through codex) and Gemini (through its own command line) in the chat's model
+        // menu: a whole chat runs on either, each on a thread of its own.
+        QTemporaryDir dir;
+        const QString claudeLog = dir.filePath("claude.log");
+        BackendPaths paths = fakePaths(dir, QString("#!/bin/sh\necho \"$*\" >> '%1'\ncat > /dev/null\ncat '%2'\n")
+            .arg(claudeLog, QString(FIXTURES "/say-hi.ndjson")));
+        paths.codex = dir.filePath("codex");
+        paths.gemini = dir.filePath("gemini");
+        const QString codexLog = dir.filePath("codex.log"), geminiLog = dir.filePath("gemini.log");
+        // each logs its arguments and what came on stdin, then says what <tool>.out names (a fixture by default)
+        for (const auto &[program, log, out] : {std::tuple{paths.codex, codexLog, QString(FIXTURES "/codex-tool-use.ndjson")},
+                                                std::tuple{paths.gemini, geminiLog, QString(FIXTURES "/gemini-tool-use.ndjson")}})
+            script(program, QString("#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done >> '%1'\necho \"stdin: $(cat)\" >> '%1'\n"
+                                    "echo --- >> '%1'\nF='%2'\n[ -f '%3.out' ] && F=$(cat '%3.out')\ncat \"$F\"\n"
+                                    "[ -f '%3.err' ] && { cat '%3.err' >&2; exit 1; }\nexit 0\n").arg(log, out, program));
+        const auto runs = [](const QString &log) { return QString::fromUtf8(readFile(log)).split("---\n", Qt::SkipEmptyParts); };
+
+        Backend backend(paths);
+        QStringList menu;
+        for (const QVariant &m : backend.models())
+            menu << m.toMap().value("id").toString() + "=" + m.toMap().value("label").toString() + "/" + m.toMap().value("engine").toString();
+        QCOMPARE(menu.mid(5), QStringList({"tool:codex=ChatGPT/codex", "tool:gemini=Gemini/gemini"}));
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+
+        // ChatGPT: the message on stdin, the reply and its steps in the chat, its thread kept.
+        backend.setModel("tool:codex");
+        QVERIFY(backend.send("hello chatgpt"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.last().first().toBool(), true);
+        QCOMPARE(backend.entries()->lastReply(), QString("a.txt says `hello`."));
+        QCOMPARE(backend.current().codexSessionId, QString("0199a213-81c0-7800-8aa1-bbab2a035a53"));
+        QCOMPARE(backend.current().lastEngine, QString("codex"));
+        QStringList steps;
+        for (int i = 0; i < backend.entries()->count(); ++i)
+            if (backend.entries()->at(i).value("kind").toString() == "tool")
+                steps << backend.entries()->at(i).value("name").toString() + (backend.entries()->at(i).value("failed").toBool() ? "!" : "");
+        QCOMPARE(steps, QStringList({"Bash", "Edit", "Bash!"}));
+        // the next message carries on its thread; the effort is codex's own (max: high); a message
+        // that starts with "-" is still the message
+        backend.setEffort("max");
+        QVERIFY(backend.send("-v means verbose?"));
+        QVERIFY(finished.wait(5000));
+        QStringList codexRuns = runs(codexLog);
+        QCOMPARE(codexRuns.size(), 2);
+        QCOMPARE(codexRuns[0], QString("exec\n--json\n--skip-git-repo-check\n--sandbox\nworkspace-write\n-\nstdin: hello chatgpt\n"));
+        QCOMPARE(codexRuns[1], QString("exec\n--json\n--skip-git-repo-check\n--sandbox\nworkspace-write\n-c\nmodel_reasoning_effort=\"high\"\n"
+                                       "resume\n0199a213-81c0-7800-8aa1-bbab2a035a53\n-\nstdin: -v means verbose?\n"));
+
+        // Gemini in the same chat: it starts fresh (and says so), with the message as one argument.
+        backend.setModel("tool:gemini");
+        backend.setEffort("");
+        QVERIFY(backend.send("hello gemini"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.last().first().toBool(), true);
+        QCOMPARE(backend.current().geminiSessionId, QString("8f14e45f-ceea-467a-9a36-dedd6ad5b7f2"));
+        QCOMPARE(backend.current().codexSessionId, QString("0199a213-81c0-7800-8aa1-bbab2a035a53"));   // ChatGPT's is kept
+        QCOMPARE(backend.entries()->lastReply(), QString("a.txt says `hello`."));
+        bool fresh = false;
+        for (int i = 0; i < backend.entries()->count(); ++i)
+            fresh = fresh || backend.entries()->at(i).value("text").toString().startsWith("Gemini starts fresh");
+        QVERIFY(fresh);
+        // a file sent with a message: Gemini may read the folder it is in
+        const QString picture = dir.filePath("pictures/plan.png");
+        QDir().mkpath(dir.filePath("pictures"));
+        write(picture, "png");
+        backend.attachUrls({QUrl::fromLocalFile(picture)});
+        QVERIFY(backend.send("what's in it?"));
+        QVERIFY(finished.wait(5000));
+        const auto lastOf = [&](const QString &kind) {
+            for (int i = backend.entries()->count() - 1; i >= 0; --i)
+                if (backend.entries()->at(i).value("kind").toString() == kind)
+                    return backend.entries()->at(i);
+            return QJsonObject();
+        };
+        const QJsonArray sent = lastOf("user").value("attachments").toArray();
+        QVERIFY2(!sent.isEmpty(), "the message kept its file");
+        QStringList geminiRuns = runs(geminiLog);
+        QCOMPARE(geminiRuns.size(), 2);
+        QCOMPARE(geminiRuns[0], QString("--output-format\nstream-json\n--approval-mode\nauto_edit\n--prompt=hello gemini\nstdin: \n"));
+        QVERIFY2(geminiRuns[1].startsWith("--output-format\nstream-json\n--approval-mode\nauto_edit\n--resume\n8f14e45f-ceea-467a-9a36-dedd6ad5b7f2\n"
+                                          "--include-directories=" + QFileInfo(sent.first().toString()).absolutePath() + "\n--prompt=what's in it?"),
+                 qPrintable(geminiRuns[1]));
+        QVERIFY(!QFileInfo::exists(claudeLog));   // Claude was never asked
+
+        // A thread the tool no longer has: started again, once, and the chat says so.
+        write(paths.gemini + ".err", "Invalid session identifier \"8f14e45f\".\n  Use --list-sessions to see available sessions\n");
+        script(paths.gemini, QString("#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done >> '%1'\necho --- >> '%1'\n"
+                                     "case \"$*\" in *--resume*) cat '%2.err' >&2; exit 42;; esac\ncat '%3'\n")
+                                 .arg(geminiLog, paths.gemini, QString(FIXTURES "/gemini-tool-use.ndjson")));
+        QVERIFY(backend.send("still there?"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.last().first().toBool(), true);
+        geminiRuns = runs(geminiLog);
+        QCOMPARE(geminiRuns.size(), 4);
+        QVERIFY(geminiRuns[2].contains("--resume\n"));
+        QVERIFY(!geminiRuns[3].contains("--resume"));
+        QCOMPARE(lastOf("notice").value("text").toString(), QString("The earlier session couldn't be found, so Jarvis is starting fresh."));
+
+        // What the tool says when it can't is the chat's error.
+        script(paths.codex, QString("#!/bin/sh\ncat > /dev/null\ncat '%1'\nexit 1\n").arg(QString(FIXTURES "/codex-failed.ndjson")));
+        backend.setModel("tool:codex");
+        QVERIFY(backend.send("once more"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.last().first().toBool(), false);
+        const QJsonObject last = backend.entries()->at(backend.entries()->count() - 1);
+        QCOMPARE(last.value("kind").toString(), QString("error"));
+        QCOMPARE(last.value("text").toString(), QString("You've hit your usage limit. Try again later."));
+
+        // Without them, they aren't offered, and a chat that was on one goes back to the default.
+        BackendPaths neither = paths;
+        neither.codex.clear();
+        neither.gemini.clear();
+        Backend without(neither);
+        QCOMPARE(without.models().size(), 5);
+        without.openConversation(backend.currentId());
+        QCOMPARE(without.model(), QString());
+
+        // Continue in Terminal: that tool, on its thread, in the chat's folder.
+        QCOMPARE(Backend::toolTerminalCommand("/usr/local/bin/codex", {"resume", "0199a213"}, "/Users/me/Work", false),
+                 QStringList({"xdg-terminal-exec", "--dir=/Users/me/Work", "--", "/usr/local/bin/codex", "resume", "0199a213"}));
+        const QStringList mac = Backend::toolTerminalCommand("/usr/local/bin/gemini", {"--resume", "8f14"}, "/Users/me/My Work", true);
+        QCOMPARE(mac.first(), QString("/usr/bin/osascript"));
+        QCOMPARE(mac.last(), QString("tell application \"Terminal\" to do script \"cd '/Users/me/My Work' && '/usr/local/bin/gemini' '--resume' '8f14'\""));
+    }
+
     void backendStartsFreshWhenTheSessionIsGone()
     {
         QTemporaryDir dir;

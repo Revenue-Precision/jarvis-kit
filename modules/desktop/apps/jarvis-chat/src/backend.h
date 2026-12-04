@@ -27,6 +27,8 @@ struct BackendPaths {
     QString say;            // the kit's ~/.local/bin/say, or macOS's own; empty when there is none
     QString superwhisper;   // empty when Superwhisper's CLI isn't installed (always on macOS)
     QString agy;            // the Antigravity CLI, for Gemini; empty when it isn't installed
+    QString codex;          // OpenAI's codex command line, for ChatGPT; empty when it isn't installed
+    QString gemini;         // Google's Gemini command line; empty when it isn't installed
     QString defaultFolder;  // the working folder until one is picked
     QString kitConfig;      // ~/.config/jarvis/kit.env, there when the Jarvis kit is installed
     QString models;         // the kit's jarvis-models (which model answers what); empty without it
@@ -60,7 +62,8 @@ public:
     QByteArray errorOutput;
     QString runPrompt;
     QString askedModel;         // the switcher's choice when the message was sent
-    QString runEngine;          // "claude", "agy" or "local": what the message went to
+    QString runEngine;          // "claude", "agy", "local", "codex" or "gemini": what the message went to
+    QStringList runFiles;       // the files sent with it (Gemini may only read inside the folders it is given)
     QString runModel;           // --model for this run ("" = the CLI's own default)
     QString runEffort;
     QVariantMap runEnv;         // extra environment (a local model's address)
@@ -167,7 +170,10 @@ public:
     int listBuilds() const { return m_listBuilds; }
     QStringList attachments() const { return m_attachments; }
     const Conversation &current() const { return m_cur->conversation; }
-    QVariantList models() const { return modelChoices(!m_paths.agy.isEmpty()) + m_kitModels; }
+    QVariantList models() const {
+        return modelChoices(!m_paths.agy.isEmpty()) + toolChoices(!m_paths.codex.isEmpty(), !m_paths.gemini.isEmpty())
+               + m_kitModels;
+    }
     QStringList efforts() const { return {"", "low", "medium", "high", "xhigh", "max"}; }
     QString model() const { return m_model; }
     void setModel(const QString &model);
@@ -252,6 +258,18 @@ public:
     // Claude's models, plus Gemini 4 Neon through the Antigravity CLI when it's there.
     static QVariantList modelChoices(bool withGemini);
     static bool isAgyModel(const QString &model) { return model.startsWith("gemini"); }
+    // ChatGPT through codex ("tool:codex") and Gemini through its own command line
+    // ("tool:gemini"), when they are installed: a whole chat can run on either.
+    static QVariantList toolChoices(bool codex, bool gemini);
+    static bool isToolModel(const QString &model) { return model.startsWith("tool:"); }
+    // `codex exec --json` for a ChatGPT chat; the message goes in on stdin ("-").
+    // It may change files in the chat's folder (its workspace-write sandbox) and
+    // never stops to ask. Effort is codex's reasoning effort (xhigh and max: high).
+    static QStringList codexArguments(const QString &threadId, const QString &effort);
+    // `gemini --output-format stream-json` for a Gemini chat. Edits are allowed
+    // (auto_edit); a step that would need asking is left out. files: what was
+    // attached, whose folders it may read.
+    static QStringList geminiArguments(const QString &sessionId, const QString &prompt, const QStringList &files);
     // "auto" and "kit:<name>" are answered by whatever jarvis-models route says.
     static bool isRoutedModel(const QString &model) { return model == "auto" || model.startsWith("kit:"); }
     // The switcher's extra entries from `jarvis-models list --json`.
@@ -296,6 +314,9 @@ public:
     // The same for a Gemini chat: `agy --conversation <id>`.
     static QStringList agyTerminalCommand(const QString &agy, const QString &conversationId, const QString &folder,
                                           bool mac);
+    // Any of the other tools, carried on in a terminal: `codex resume <id>`, `gemini --resume <id>`.
+    static QStringList toolTerminalCommand(const QString &program, const QStringList &args, const QString &folder,
+                                           bool mac);
 
 signals:
     void conversationsChanged();
@@ -333,7 +354,10 @@ private:
     void pollDictation();
     // Takes the chat's own model, or the last one picked for a new or older chat.
     void adoptModel();
-    bool usesAgy() const { return isAgyModel(m_model) && !m_paths.agy.isEmpty(); }
+    // What a message on this model runs on, when it isn't routed: "codex", "gemini", "agy" or "claude".
+    QString directEngine(const QString &model) const;
+    // A tool's thread in a chat (each engine resumes only what it wrote itself).
+    static QString &threadOf(Conversation &c, const QString &engine);
     virtual void openLocalFile(const QString &path);
 
     BackendPaths m_paths;

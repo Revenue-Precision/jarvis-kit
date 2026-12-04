@@ -245,6 +245,22 @@ agy --model gemini-4-neon-<effort> --output-format stream-json [--conversation <
 session, so switching between Claude and Gemini in one chat shows a note that the other model hasn't seen those
 messages. The terminal button resumes whichever one answered last.
 
+**ChatGPT (via Codex)** and **Gemini (via Gemini CLI)** appear in the list when `codex` or `gemini` is installed
+(the app looks for them on your login shell's PATH when it starts). A chat on one of them runs that tool in the chat's
+folder, with your own plan:
+
+```sh
+codex exec --json --skip-git-repo-check --sandbox workspace-write [-c model_reasoning_effort="<effort>"] [resume <id>] -
+gemini --output-format stream-json --approval-mode auto_edit [--resume <id>] [--include-directories=<folders>] --prompt=<message>
+```
+
+(codex reads the message on its standard input; its effort is low, medium or high, and xhigh and max ask for high.)
+Each keeps its own thread beside Claude's, with the same note when the chat moves between them, and one whose thread
+is gone starts fresh by itself. Their steps (commands, file edits, searches) show like Claude's. They don't have
+Jarvis's connections (Gmail, Calendar and the rest): those stay with Claude. codex may change files only inside the
+chat's folder; Gemini edits files but skips shell steps that would need your OK. Continue in Terminal resumes the one
+that answered last. A tool that isn't signed in says how to sign in (run it once in Terminal).
+
 **Auto and a model on this computer** appear in the list when the kit's `jarvis-models` is installed (see
 `docs/MODELS.md` in the kit). With **Auto**, each message is shown to `jarvis-models route --feature chat --tools some`,
 which answers with the model for it (a quick one for a short question, the strong one for heavy work) and why; the

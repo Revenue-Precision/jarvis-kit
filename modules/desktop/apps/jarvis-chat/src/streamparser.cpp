@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QUrl>
 
 namespace {
@@ -76,6 +77,10 @@ QList<ChatEvent> StreamParser::parseLine(const QByteArray &line) {
         return events;
     if (m_format == Agy)
         return parseAgy(event);
+    if (m_format == Codex)
+        return parseCodex(event);
+    if (m_format == Gemini)
+        return parseGemini(event);
 
     // A helper agent's own steps carry the id of the call that started it.
     // The window shows that call, not everything inside it.
@@ -216,6 +221,230 @@ QList<ChatEvent> StreamParser::parseAgy(const QJsonObject &event) {
         m_sawResult = true;
         ChatEvent done = ChatEvent::make(ChatEvent::Result, text);
         done.failed = true;
+        events.append(done);
+    }
+    return events;
+}
+
+// ---- codex (`codex exec --json`) ----
+// {"type":"thread.started","thread_id"}, then items: each "item.started" and
+// "item.completed" ({"item":{"id","type",...}}): agent_message (a whole block of
+// reply text), command_execution, file_change, mcp_tool_call, web_search (steps),
+// reasoning and todo_list (not shown), error (a warning). "turn.completed" or
+// "turn.failed" ends the turn; a top-level "error" is a warning (a retry) unless
+// the turn then fails.
+
+namespace {
+// codex runs every command through a shell ("bash -lc 'ls -la'"): the command itself.
+QString codexCommand(const QString &command) {
+    static const QRegularExpression shell(R"(^(?:\S*/)?(?:ba|z)?sh\s+-l?c\s+(['"])([\s\S]*)\1\s*$)");
+    const QRegularExpressionMatch match = shell.match(command.trimmed());
+    return match.hasMatch() ? match.captured(2) : command;
+}
+
+// A codex step as the tool Claude would have used for it, so it reads the same in the chat.
+bool codexStep(const QJsonObject &item, QString *name, QJsonObject *input, QString *output, bool *failed) {
+    const QString type = item.value("type").toString();
+    const QString status = item.value("status").toString();
+    *failed = status == "failed" || status == "declined";
+    if (type == "command_execution") {
+        *name = "Bash";
+        *input = {{"command", codexCommand(item.value("command").toString())}};
+        *output = item.value("aggregated_output").toString();
+        const QJsonValue code = item.value("exit_code");
+        *failed = *failed || (code.isDouble() && code.toInt() != 0);
+        return true;
+    }
+    if (type == "file_change") {
+        const QJsonArray changes = item.value("changes").toArray();
+        const QJsonObject first = changes.isEmpty() ? QJsonObject() : changes.first().toObject();
+        *name = first.value("kind").toString() == "add" ? "Write" : "Edit";
+        *input = {{"file_path", first.value("path").toString()}};
+        QStringList lines;
+        for (const auto &change : changes)
+            lines << change.toObject().value("kind").toString() + " " + change.toObject().value("path").toString();
+        if (changes.size() > 1)
+            input->insert("files", lines.join("\n"));
+        *output = lines.join("\n");
+        return true;
+    }
+    if (type == "mcp_tool_call") {
+        *name = "mcp__" + item.value("server").toString() + "__" + item.value("tool").toString();
+        *input = item.value("arguments").toObject();
+        QStringList parts;
+        for (const auto &part : item.value("result").toObject().value("content").toArray())
+            if (part.toObject().value("type").toString() == "text")
+                parts << part.toObject().value("text").toString();
+        const QString error = item.value("error").toObject().value("message").toString();
+        *output = error.isEmpty() ? parts.join("\n") : error;
+        *failed = *failed || !error.isEmpty();
+        return true;
+    }
+    if (type == "web_search") {
+        *name = "WebSearch";
+        *input = {{"query", item.value("query").toString()}};
+        output->clear();
+        return true;
+    }
+    return false;
+}
+}  // namespace
+
+QList<ChatEvent> StreamParser::parseCodex(const QJsonObject &event) {
+    QList<ChatEvent> events;
+    const QString type = event.value("type").toString();
+    if (type == "thread.started") {
+        m_sessionId = event.value("thread_id").toString();
+        if (!m_sessionId.isEmpty())
+            events.append(ChatEvent::make(ChatEvent::Session, m_sessionId));
+    } else if (type == "item.started" || type == "item.updated" || type == "item.completed") {
+        const QJsonObject item = event.value("item").toObject();
+        const QString kind = item.value("type").toString();
+        const bool done = type == "item.completed";
+        if (kind == "agent_message") {
+            const QString text = item.value("text").toString();
+            if (done && !text.trimmed().isEmpty()) {
+                events.append(ChatEvent::make(ChatEvent::Text, text));
+                m_reply = text;
+            }
+        } else if (kind == "error") {
+            if (done)
+                m_lastError = item.value("message").toString();
+        } else {
+            QString name, output;
+            QJsonObject input;
+            bool failed = false;
+            if (!codexStep(item, &name, &input, &output, &failed))
+                return events;
+            const QString id = "codex-" + item.value("id").toString();
+            if (!m_startedTools.contains(id)) {
+                ChatEvent tool = ChatEvent::make(ChatEvent::ToolStart, {}, id, name);
+                tool.input = input;
+                events.append(tool);
+                m_startedTools.insert(id);
+            }
+            if (done) {
+                ChatEvent result = ChatEvent::make(ChatEvent::ToolResult, output, id);
+                result.failed = failed;
+                events.append(result);
+            }
+        }
+    } else if (type == "turn.completed") {
+        m_sawResult = true;
+        events.append(ChatEvent::make(ChatEvent::Result, m_reply));
+    } else if (type == "turn.failed") {
+        m_sawResult = true;
+        QString message = event.value("error").toObject().value("message").toString();
+        if (message.trimmed().isEmpty())
+            message = m_lastError;
+        if (message.trimmed().isEmpty())
+            message = QCoreApplication::translate("Tools", "ChatGPT (codex) couldn't finish.");
+        ChatEvent done = ChatEvent::make(ChatEvent::Result, message);
+        done.failed = true;
+        events.append(done);
+    } else if (type == "error") {
+        m_lastError = event.value("message").toString();
+    }
+    return events;
+}
+
+// ---- the Gemini command line (`gemini --output-format stream-json`) ----
+// {"type":"init","session_id"}, "message"s (the user's echoed, the assistant's
+// streamed with "delta": true), "tool_use" and "tool_result" by tool_id,
+// "error" (a warning, or an error the result then reports) and a final
+// {"type":"result","status":"success"|"error","error":{message}}.
+
+namespace {
+// A Gemini tool call as the tool Claude would have used for it.
+void geminiStep(QString *name, QJsonObject *input) {
+    const QJsonObject in = *input;
+    const auto pathOf = [&in] {
+        for (const char *key : {"file_path", "absolute_path", "path", "dir_path"})
+            if (in.contains(key))
+                return in.value(key).toString();
+        return QString();
+    };
+    if (*name == "read_file")
+        *name = "Read", *input = {{"file_path", pathOf()}};
+    else if (*name == "write_file")
+        *name = "Write", *input = {{"file_path", pathOf()}};
+    else if (*name == "replace" || *name == "edit")
+        *name = "Edit", *input = {{"file_path", pathOf()}};
+    else if (*name == "run_shell_command")
+        *name = "Bash", *input = {{"command", in.value("command").toString()}, {"description", in.value("description").toString()}};
+    else if (*name == "glob")
+        *name = "Glob", *input = {{"pattern", in.value("pattern").toString()}};
+    else if (*name == "search_file_content" || *name == "grep_search" || *name == "grep")
+        *name = "Grep", *input = {{"pattern", in.value("pattern").toString()}};
+    else if (*name == "google_web_search" || *name == "web_search")
+        *name = "WebSearch", *input = {{"query", in.value("query").toString()}};
+    else if (*name == "web_fetch") {
+        static const QRegularExpression url(R"(https?://\S+)");
+        const QString address = in.contains("url") ? in.value("url").toString()
+                                                   : url.match(in.value("prompt").toString()).captured(0);
+        *name = "WebFetch", *input = {{"url", address}};
+    }
+}
+}  // namespace
+
+QList<ChatEvent> StreamParser::parseGemini(const QJsonObject &event) {
+    QList<ChatEvent> events;
+    const QString type = event.value("type").toString();
+    if (type == "init") {
+        m_sessionId = event.value("session_id").toString();
+        if (!m_sessionId.isEmpty())
+            events.append(ChatEvent::make(ChatEvent::Session, m_sessionId));
+    } else if (type == "message") {
+        const QString text = event.value("content").toString();
+        if (event.value("role").toString() != "assistant" || text.isEmpty())
+            return events;
+        if (event.value("delta").toBool()) {
+            if (!m_inText) {
+                events.append(ChatEvent::make(ChatEvent::TextStart));
+                m_inText = true;
+                m_reply.clear();
+            }
+            events.append(ChatEvent::make(ChatEvent::TextDelta, text));
+            m_reply += text;
+        } else {
+            events.append(ChatEvent::make(ChatEvent::Text, text));
+            m_inText = false;
+            m_reply = text;
+        }
+    } else if (type == "tool_use") {
+        m_inText = false;
+        const QString id = "gemini-" + event.value("tool_id").toString();
+        QString name = event.value("tool_name").toString();
+        QJsonObject input = event.value("parameters").toObject();
+        geminiStep(&name, &input);
+        ChatEvent tool = ChatEvent::make(ChatEvent::ToolStart, {}, id, name);
+        tool.input = input;
+        events.append(tool);
+        m_startedTools.insert(id);
+    } else if (type == "tool_result") {
+        const QString id = "gemini-" + event.value("tool_id").toString();
+        const bool failed = event.value("status").toString() != "success";
+        QString output = event.value("output").toString();
+        if (failed && output.isEmpty())
+            output = event.value("error").toObject().value("message").toString();
+        ChatEvent result = ChatEvent::make(ChatEvent::ToolResult, output, id);
+        result.failed = failed;
+        events.append(result);
+    } else if (type == "error") {
+        if (event.value("severity").toString() != "warning")
+            m_lastError = event.value("message").toString();
+    } else if (type == "result") {
+        m_sawResult = true;
+        m_inText = false;
+        ChatEvent done = ChatEvent::make(ChatEvent::Result, m_reply);
+        done.failed = event.value("status").toString() != "success";
+        if (done.failed) {
+            done.text = event.value("error").toObject().value("message").toString();
+            if (done.text.trimmed().isEmpty())
+                done.text = m_lastError;
+            if (done.text.trimmed().isEmpty())
+                done.text = QCoreApplication::translate("Tools", "Gemini couldn't finish.");
+        }
         events.append(done);
     }
     return events;

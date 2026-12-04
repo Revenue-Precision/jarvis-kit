@@ -3,6 +3,11 @@
 ## [Unreleased] - 2026-11-16
 
 ### Added
+- **Jarvis Chat: ChatGPT and Gemini in the chat's model menu** (Jarvis Chat). Connecting codex or the Gemini command line in Settings › Models only let Jarvis hand them small tasks; a chat could not talk to them. When `codex` or `gemini` is installed, the model menu now has **ChatGPT (via Codex)** and **Gemini (via Gemini CLI)**, and a chat on one runs on that tool with your own plan.
+  - **Like any chat:** the reply streams in, its steps (commands, file edits, searches, reads) show as Claude's do, and the effort pick carries over to codex (low, medium or high). Each tool keeps its own thread beside Claude's, so moving a chat between them says that the other hasn't seen those messages; a thread the tool no longer has starts fresh by itself. Continue in Terminal resumes the one that answered last.
+  - **What they can do:** codex works in the chat's folder and may change files only there; Gemini edits files but leaves out shell steps that would need your OK. Neither has Jarvis's connections (Gmail, Calendar and the rest): those stay with Claude, and Auto never moves a chat onto them.
+  - **When something is wrong** the chat says it in words: not signed in (with how to sign in), no internet, the plan's limit, or the tool stopping.
+  - **How it was checked:** the app's tests run stand-ins that answer the way the real tools do (their output format was read from codex's and the Gemini command line's own source); the real tools were not run here, and it has not been seen on a real Mac.
 - **Jarvis Chat on a Mac: Settings › Models, to connect your other AI tools without a terminal** (Jarvis Chat, `jarvis-models`). The model layer could already hand work to ChatGPT, Gemini, a model on your Mac and services with an API key, but only from Terminal (`jarvis-models connect`). Settings (⌘,) now has a **Models** tab that does the same:
   - **Tools you are signed in to:** ChatGPT (through `codex`), Gemini, Antigravity. One that is installed has a **Connect** button; one that isn't says what it needs.
   - **On this computer:** Ollama and LM Studio. When one is running it lists its models to pick from; a switch puts the local model **in the chat's model menu**, so a whole conversation can stay on your Mac.
