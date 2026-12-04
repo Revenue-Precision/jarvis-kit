@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SUPER+SHIFT+P: camera + mic listening fully OFF (services stopped, camera light off, mic released), or back ON.
 # Resets to ON at the next login.  Voice still works with the push-to-talk key (SUPER+ALT+V) if you want it.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 if systemctl --user is-active --quiet jarvis-wake || systemctl --user is-active --quiet jarvis-gestures; then
   systemctl --user stop jarvis-wake jarvis-gestures
   touch ~/.local/state/jarvis/privacy

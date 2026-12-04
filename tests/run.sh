@@ -1251,6 +1251,13 @@ dk "$HD/.local/bin/jarvis-kit" apps > "$T/desk-apps2.log" 2>&1
 check "a newer app than the kit's is never downgraded" "! grep -q makepkg '$FLOG' && grep -q 'Jarvis Chat 99.0 is up to date' '$T/desk-apps2.log'"
 unset FAKE_PKGDB FAKE_LOG
 
+# --help on every jarvis-* command prints its usage and starts nothing (no job, no sign-in, no run, no file written)
+HB=""; for f in "$KIT"/modules/*/home*/.local/bin/jarvis*; do
+  HH=$(mktemp -d); out=$(HOME=$HH timeout 10 "$f" --help </dev/null 2>&1); rc=$?
+  { [ $rc = 0 ] && [ -n "$out" ] && [ -z "$(find "$HH" -mindepth 1 -not -type d)" ]; } || HB="$HB ${f##*/}(rc=$rc)"; rm -rf "$HH"
+done
+check "--help on every jarvis-* command prints its usage and starts nothing${HB:+:$HB}" "[ -z '$HB' ]"
+
 echo
 echo "logs: $T"
 echo "RESULT: $pass passed, $failn failed"

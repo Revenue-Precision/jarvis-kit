@@ -4,6 +4,7 @@
 #   "site": "<domain>", "section": "<its ## heading in the backlog>", "extra": "<optional extra instruction>"}.
 #   Nothing configured → does nothing. Each agent reviews read-only, then writes its top actions into its backlog
 #   section as *Jarvis* items, so jarvis-autopilot builds them the same day. Timer: daily 07:00. --dry prints the tasks.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 CFG=~/.config/jarvis/seo-daily.json; [ -s "$CFG" ] || exit 0
 task() { cat <<T

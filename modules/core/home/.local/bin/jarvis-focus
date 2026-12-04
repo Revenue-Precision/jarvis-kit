@@ -7,6 +7,7 @@
 # During focus: notifications on do-not-disturb, distracting apps parked on a hidden
 # workspace, lo-fi in the background (only if nothing is already playing), the voice and
 # the task nudges quiet. Distraction list: ~/.config/jarvis/focus-distractions (window classes).
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 ST=~/.local/state/jarvis; mkdir -p "$ST"; S=$ST/focus.json; FLAG=$ST/focus
 DIST=~/.config/jarvis/focus-distractions

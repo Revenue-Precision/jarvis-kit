@@ -9,6 +9,7 @@
 #   - skipped: unchanged clipboard, empty clipboard, headless agent runs (claude -p), short single tokens
 #     (passwords / codes copied from a password manager are never forwarded)
 # Never blocks: always exits 0 and prints nothing on any failure.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 ST=~/.local/state/jarvis; D=$ST/clip; H=$ST/clip.hash
 in=$(cat 2>/dev/null)
 # Only interactive sessions: agent/automation runs use `claude -p` / --print.

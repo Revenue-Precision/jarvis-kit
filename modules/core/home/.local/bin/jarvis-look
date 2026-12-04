@@ -2,6 +2,7 @@
 # jarvis-look ["question"] — screenshot the focused window and ask Jarvis about it.
 # Read-only: Claude can only look at the screenshot (and search the web); it changes nothing.
 # Bound to SUPER+SHIFT+J; voice: "Hey Jarvis, look at this…" / "what's this?"
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 ME=${JARVIS_USER_NAME:-the user}; VN=${JARVIS_VOICE_NAME:-Jarvis}

@@ -3,6 +3,7 @@
 # ("Muted.", "Camera and mic listening are off."). It shows in the island for a few seconds; when there is no island (it
 # is switched off, or Hammerspoon isn't running) it becomes an ordinary notification instead. The third argument is
 # what that notification says, for a line that only makes sense in the island ("Answers show here instead.").
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 text=${1:-}; secs=${2:-4}; plain=${3:-$text}
 [ -n "$text" ] || exit 0
 [[ $secs =~ ^[0-9]+$ ]] || secs=4

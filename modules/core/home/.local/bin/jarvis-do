@@ -24,6 +24,7 @@
 # never buys, sends, or deletes user data. Report: ~/.local/share/jarvis/jobs/<id>/result.md
 # Stop, retry or follow a job: jarvis-jobs stop|retry|log <id>. A job refused because Jarvis is paused or at its Claude
 # limit is "skipped", not "failed".
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 SUDO_RULE="The only sudo allowed is installing a missing package: sudo pacman -S --needed --noconfirm <pkg> (never -Syu, never remove packages)."
@@ -86,6 +87,9 @@ while [[ $# -gt 0 ]]; do case "$1" in
   --read-only) READONLY=1; OPTS+=("$1"); shift;; --no-send) NOSEND=1; OPTS+=("$1"); shift;;
   --only-edit) case "$2" in /*) ;; *) echo "jarvis-do: --only-edit needs an absolute path" >&2; exit 2;; esac
                ONLY+=("$2"); OPTS+=("$1" "$2"); shift 2;;
+  -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;;
+  --) shift; break;;   # the rest is the task, even if it starts with --
+  --[a-z]*) echo "jarvis-do: unknown option $1 (jarvis-do --help lists them); nothing was started" >&2; exit 2;;
   *) break;; esac; done
 TASK="$*"; [[ -z "$TASK" ]] && { sed -n '2,24p' "$0"; exit 1; }
 [[ $READONLY = 1 ]] && { APPROVE_RULE=""; NOSEND=1; }   # it asks for nothing and sends nothing: it only looks

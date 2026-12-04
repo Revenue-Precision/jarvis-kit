@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Runs the morning brief once per day: first moment after 07:00 that the screen is unlocked.
 STAMP=~/.local/state/brief/done
+mkdir -p "${STAMP%/*}"   # a fresh install has no such folder yet: without it the stamp is never written and the brief runs again every 15 s
 while true; do
   if [ "$(date +%H)" -ge 7 ] && [ "$(cat $STAMP 2>/dev/null)" != "$(date +%F)" ] && ! ~/.local/bin/jarvis-locked; then
-    date +%F > $STAMP
+    date +%F > "$STAMP" || { sleep 60; continue; }   # never run the brief without the stamp that stops it running twice
     sleep 3   # let the desktop settle after unlock
     ~/.local/bin/morning-brief
   fi
