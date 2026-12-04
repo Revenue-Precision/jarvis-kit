@@ -170,8 +170,7 @@ void Models::refresh() {
         if (!data.contains("tools")) {
             // a kit from before this screen answers "no tool called --json"
             m_error = code == 2 || code == 0
-                          ? tr("The Jarvis kit on this computer is older than this screen. Update it (jarvis-kit update "
-                               "in Terminal), then look again.")
+                          ? tr("The Jarvis kit on this computer is older than this screen. Update it (jarvis-kit update in Terminal), then look again.")
                           : tr("jarvis-models didn't answer: %1").arg(firstLine(out));
         } else {
             m_error = data.value("error").toString();

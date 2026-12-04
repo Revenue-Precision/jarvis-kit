@@ -50,6 +50,11 @@ chevron at its end, closed until you click it or open one of them (the row shows
 Controls, Connections and Guide live in Settings (⌘,) and the command palette (⌘K), which reaches every view, chat
 and setting.
 
+On a Mac, Settings also has **Models**: connect the other AI tools Jarvis can hand work to (ChatGPT through `codex`,
+Gemini, a model on this computer through Ollama or LM Studio, and Grok or another service with an API key), say what
+each takes, test it, and switch on "Let Jarvis choose the model for each task". It runs the kit's `jarvis-models`
+(`src/models.h`); a key is passed to it on standard input and never kept by the app. `docs/MODELS.md` has the rest.
+
 ### The agents view
 
 The Agents tab opens on your scheduled Jarvis agents. **Map** puts them in blocks around the Jarvis core (Your day,

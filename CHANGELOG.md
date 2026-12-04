@@ -3,6 +3,16 @@
 ## [Unreleased] - 2026-11-16
 
 ### Added
+- **Jarvis Chat on a Mac: Settings › Models, to connect your other AI tools without a terminal** (Jarvis Chat, `jarvis-models`). The model layer could already hand work to ChatGPT, Gemini, a model on your Mac and services with an API key, but only from Terminal (`jarvis-models connect`). Settings (⌘,) now has a **Models** tab that does the same:
+  - **Tools you are signed in to:** ChatGPT (through `codex`), Gemini, Antigravity. One that is installed has a **Connect** button; one that isn't says what it needs.
+  - **On this computer:** Ollama and LM Studio. When one is running it lists its models to pick from; a switch puts the local model **in the chat's model menu**, so a whole conversation can stay on your Mac.
+  - **With an API key:** Grok (xAI), OpenAI, Google's Gemini API, Mistral, Groq, DeepSeek, OpenRouter. **Connect…** opens a form: paste the key, **Find Models** asks the service which ones that key can use, pick one. The key goes straight to `jarvis-models` on its standard input and is kept in `~/.config/jarvis/keys` in a file only you can read; the app never stores, logs or shows it again.
+  - **Each connected model** says whether it is ready and, behind its chevron: what kinds of task it takes ahead of Claude and how hard a one, a new key, **Test** (one small real call) and **Disconnect…** (which asks first).
+  - **Let Jarvis choose the model for each task** is the routing switch (`jarvis-models set routing on`). Anything that uses tools or your connections stays on Claude.
+  - Also in the command palette (⌘K): "Models Settings". Grok and Groq have their marks.
+  - Underneath, `jarvis-models` gained `connect --json` (everything the screen shows, as JSON) and `has <tool>` (which models a server or service offers; `--key-stdin` asks with a key that is kept nowhere). An older kit makes the screen say "update the kit" instead of showing nothing.
+  - Fixed on the way: a settings group or a row's extra line that started out hidden could stay empty once shown.
+  - **How it was checked:** the app's tests drive the screen against a stand-in for `jarvis-models` (whose answers were taken from the real command), and the kit's own checks cover the new commands. It has not been seen on a real Mac yet, and no real key or paid service was used.
 - **Jarvis Chat on a Mac: chats with an agent sit under Agents in the sidebar** (Jarvis Chat). A chat with an agent ("Outbound & meetings agent") was listed among your own chats, with nothing to say it was an agent's. Those chats are now under the **Agents** row of the sidebar, behind a chevron at the end of that row, and the Chats list is only your own.
   - **Closed until you open it.** The chevron opens and closes them; the row itself still opens the Agents page. Opening a chat with an agent from anywhere (Talk on the Agents page, the palette) opens the rows once, so you can see where it went; close them again and they stay closed. The window always starts with them closed.
   - **Closed, it still tells you:** while one of those chats is answering the Agents row shows the spinner, and a dot when one has a new reply.

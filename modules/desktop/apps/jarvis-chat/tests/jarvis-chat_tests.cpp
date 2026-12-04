@@ -6351,6 +6351,8 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         Backend backend(fakePaths(rig->dir, "#!/bin/sh\nexit 0\n"));
         Kit kit(rig->paths);
         Connections connections(connectionPaths(rig->dir));
+        const ModelsKit modelsStandIn = modelsKit(rig->dir, modelsState({"codex", "xai"}));
+        Models models(modelsStandIn.paths);
         Theme theme(rig->dir.path());
         Translator translator(rig->dir.path() + "/language", ":/i18n");
         QStringList problems;
@@ -6364,6 +6366,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         context->setContextProperty("backend", &backend);
         context->setContextProperty("kit", &kit);
         context->setContextProperty("connections", &connections);
+        context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
         context->setContextProperty("macUnifiedTitleBar", true);
@@ -6493,7 +6496,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
             QQmlExpression expression(qmlContext(settings), settings, "tabs.map(function (t) { return t.id })");
             tabIds = expression.evaluate().toStringList();
         }
-        QCOMPARE(tabIds.size(), 7);
+        QCOMPARE(tabIds.size(), 8);
         for (const QString &tabId : tabIds) {
             eval(QString("win.openSettings('%1')").arg(tabId));
             QTRY_COMPARE(settings->property("tab").toString(), tabId);
@@ -6510,7 +6513,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         for (auto it = unnamed.cbegin(); it != unnamed.cend(); ++it)
             if (!allowed.contains(it.key()))
                 report << it.key() + " in " + it.value().join(", ");
-        QCOMPARE(seen.size(), 9 + 9 + 3 + 7);
+        QCOMPARE(seen.size(), 9 + 9 + 3 + 8);
         for (auto it = seen.cbegin(); it != seen.cend(); ++it)
             QVERIFY2(it.value() >= 3, qPrintable(it.key() + ": " + QString::number(it.value())));
         QVERIFY2(report.isEmpty(), qPrintable("unnamed: " + report.join("\n")));
@@ -6790,7 +6793,7 @@ ApplicationWindow {
             // all of them fit across the window, at its narrowest too
             auto *settingsWindow = qobject_cast<QQuickWindow *>(settings);
             QVERIFY(settingsWindow);
-            QQuickItem *row = settingsWindow->contentItem()->findChild<QQuickItem *>("settingsTabs");
+            QQuickItem *row = settings->findChild<QQuickItem *>("settingsTabs");
             QVERIFY(row);
             QVERIFY(open("general"));
             QTRY_VERIFY(row->width() > 0 && row->width() <= settingsWindow->width() - 16);
@@ -7478,7 +7481,7 @@ ApplicationWindow {
         QVERIFY(ids.size() >= 80);
         for (const char *id : {"gmail", "calendar", "drive", "slack", "github", "vercel", "supabase", "notion", "hubspot",
                                "stripe", "linear", "discord", "claude", "openai", "gemini", "ollama",
-                               "apolloio", "instantly", "heyreach", "clay"})
+                               "apolloio", "instantly", "heyreach", "clay", "grok", "groq"})
             QVERIFY2(ids.contains(id), id);
         // A mark that is a whole app icon fills its tile: its picture reaches the square's
         // sides, and its corners are clear (the tile's own rounding). Any other has clear sides.
@@ -8094,7 +8097,7 @@ ApplicationWindow {
         QCOMPARE(models.offers().value("xai").toMap().value("ok").toBool(), true);
         QCOMPARE(models.offers().value("xai").toMap().value("models").toStringList(), QStringList({"grok-4", "grok-3-mini"}));
         mk.clear();
-        write(mk.dir + "/has.json", R"({"ok": false, "models": [], "reason": "key", "why": "it refused the key (401)"})");
+        write(mk.dir + "/has.json", R"j({"ok": false, "models": [], "reason": "key", "why": "it refused the key (401)"})j");
         write(mk.dir + "/has.code", "1");
         QVERIFY(models.lookUp("xai"));   // with the key it has
         QTRY_VERIFY(settled());
@@ -8161,7 +8164,19 @@ ApplicationWindow {
             return item(name) ? item(name)->property(property).toString() : QString("(%1 isn't shown)").arg(name);
         };
         const auto top = [&](const QString &name) { return item(name) ? item(name)->mapToScene(QPointF(0, 0)).y() : -1.0; };
-        QTRY_VERIFY(settled() && item("tool-codex"));
+        const auto why = [&] {
+            QStringList names;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                if (!i->objectName().isEmpty())
+                    names << i->objectName() + (i->isVisible() ? "" : "(hidden)");
+                for (QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(window->contentItem());
+            return QString("loaded %1 working %2 checking %3 error [%4] tools %5\n%6\n%7").arg(models.loaded()).arg(models.working())
+                .arg(models.checking()).arg(models.error()).arg(models.tools().size()).arg(problems.join("\n"), names.join(" "));
+        };
+        QTRY_VERIFY2(settled() && item("tool-codex"), qPrintable(why()));
         mk.clear();
 
         // Nothing connected yet: every tool with its mark faded, and what each needs.
@@ -8235,7 +8250,7 @@ ApplicationWindow {
         QCOMPARE(item("find-xai")->isEnabled(), true);
         QCOMPARE(item("go-xai")->isEnabled(), false);     // no model named yet
         // a key the service refuses
-        write(mk.dir + "/has.json", R"({"ok": false, "models": [], "reason": "key", "why": "it refused the key (401)"})");
+        write(mk.dir + "/has.json", R"j({"ok": false, "models": [], "reason": "key", "why": "it refused the key (401)"})j");
         write(mk.dir + "/has.code", "1");
         press("find-xai");
         QTRY_COMPARE(says("offer-xai", "description"), QString("It refused that key."));

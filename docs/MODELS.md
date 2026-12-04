@@ -326,6 +326,18 @@ when a tool reports them); it can't know how much of your Claude plan's allowanc
 
 ## In Jarvis Chat
 
+**Settings › Models** (⌘, on a Mac) is section 1 to 3 of "More than Claude" as a window: every tool, local server and
+key service with a Connect button, what each connected model takes, Test, Disconnect, the routing switch, and the
+switch that puts your local model in the chat's model menu. A service with a key asks for it in a form; the key is
+handed to `jarvis-models key` on its standard input and the app keeps no copy. The window only runs the commands on
+this page (`connect`, `disconnect`, `key`, `give`, `test`, `local`, `set routing`), plus two made for it:
+
+```sh
+jarvis-models connect --json          # everything the window shows: tools, what was found, each model, the routing
+jarvis-models has ollama --json       # which models a server or service offers
+jarvis-models has xai --json --key-stdin < keyfile   # the same, asked with a key that is kept nowhere
+```
+
 Jarvis Chat's model menu gets two things from this page:
 
 - **Auto.** The router picks the model for each message, the way it does for Jarvis's own calls. Auto works in a chat

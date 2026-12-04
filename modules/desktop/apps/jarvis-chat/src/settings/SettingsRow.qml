@@ -118,8 +118,16 @@ Item {
         Item {
             id: extraHolder
             width: parent.width
-            visible: visibleChildren.length > 0
-            height: childrenRect.height
+            // As tall as what is showing in it; with nothing showing it has no height and the
+            // Column leaves it out. It is never hidden itself: hidden, it would hide what is in
+            // it, and something that wanted to show later (in a row that started hidden) never could.
+            height: {
+                let tall = 0
+                for (let i = 0; i < children.length; i++)
+                    if (children[i].visible)
+                        tall = Math.max(tall, children[i].y + children[i].height)
+                return tall
+            }
         }
     }
     Row {
