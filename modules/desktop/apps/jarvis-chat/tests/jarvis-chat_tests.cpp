@@ -7284,8 +7284,18 @@ ApplicationWindow {
         }
         QVERIFY(ids.size() >= 80);
         for (const char *id : {"gmail", "calendar", "drive", "slack", "github", "vercel", "supabase", "notion", "hubspot",
-                               "stripe", "linear", "discord", "claude", "openai", "gemini", "ollama"})
+                               "stripe", "linear", "discord", "claude", "openai", "gemini", "ollama",
+                               "apolloio", "instantly", "heyreach", "clay"})
             QVERIFY2(ids.contains(id), id);
+        // A mark that is a whole app icon fills its tile: its picture reaches the square's
+        // sides, and its corners are clear (the tile's own rounding). Any other has clear sides.
+        for (const char *id : {"apolloio", "heyreach"}) {
+            const QImage whole(QString(":/logos/%1.png").arg(id));
+            QVERIFY2(qAlpha(whole.pixel(48, 1)) == 255 && qAlpha(whole.pixel(1, 48)) == 255 && qAlpha(whole.pixel(94, 48)) == 255, id);
+            QVERIFY2(qAlpha(whole.pixel(1, 1)) == 0 && qAlpha(whole.pixel(94, 94)) == 0, id);
+        }
+        for (const char *id : {"instantly", "clay", "gmail"})
+            QVERIFY2(qAlpha(QImage(QString(":/logos/%1.png").arg(id)).pixel(1, 1)) == 0, id);
         // and no drawing that the list doesn't have
         QCOMPARE(QDir(":/logos").entryList({"*.png"}).size(), ids.size());
 
@@ -7294,7 +7304,8 @@ ApplicationWindow {
         QQmlComponent component(&engine);
         component.setData("import QtQml\nimport \"qrc:/Brands.js\" as Brands\nQtObject {\n"
                           " function find(t) { return Brands.find(t) }\n function server(n, t) { return Brands.server(n, t) }\n"
-                          " function name(i) { return Brands.name(i) }\n}\n", QUrl("qrc:/BrandsTest.qml"));
+                          " function name(i) { return Brands.name(i) }\n function fills(i) { return Brands.fills(i) }\n}\n",
+                          QUrl("qrc:/BrandsTest.qml"));
         std::unique_ptr<QObject> brands(component.create());
         QVERIFY2(brands, qPrintable(component.errorString()));
         const auto find = [&](const QString &text) {
@@ -7314,8 +7325,25 @@ ApplicationWindow {
         QCOMPARE(find("meetings"), QString("claude"));       // Claude's own meeting notes
         QCOMPARE(find("codex"), QString("openai"));
         QCOMPARE(find("Google Tasks"), QString("google"));   // a Google product with no mark of its own
-        QCOMPARE(find("HeyReach"), QString());
+        QCOMPARE(find("Lemlist"), QString());                // a service with no mark
         QCOMPARE(find(""), QString());
+        // The sales tools neither icon set has, by the names Claude's connectors and their
+        // tools give them. "Apollo.io" is not Apollo GraphQL: plain "apollo" is nobody's here.
+        QCOMPARE(find("claude.ai Apollo.io"), QString("apolloio"));
+        QCOMPARE(find("apollo-io"), QString("apolloio"));    // the id the kit and Connections make of it
+        QCOMPARE(find("Apollo io"), QString("apolloio"));    // the name a tool gives it
+        QCOMPARE(find("Instantly"), QString("instantly"));
+        QCOMPARE(find("claude.ai HeyReach"), QString("heyreach"));
+        QCOMPARE(find("Clay"), QString("clay"));
+        QCOMPARE(find("apollo"), QString());
+        QCOMPARE(find("apollo-mcp-server"), QString());
+        const auto fills = [&](const QString &id) {
+            QVariant out;
+            QMetaObject::invokeMethod(brands.get(), "fills", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, id));
+            return out.toBool();
+        };
+        QVERIFY(fills("apolloio") && fills("heyreach"));
+        QVERIFY(!fills("instantly") && !fills("clay") && !fills("gmail") && !fills("nothing"));
         // An MCP server: by its name, else by what it runs or where it is; never by a file's
         // path, and a server somebody called "calendar" isn't Google's.
         QCOMPARE(server("docs", "https://mcp.notion.com/mcp"), QString("notion"));
@@ -7326,6 +7354,10 @@ ApplicationWindow {
         QCOMPARE(server("mine", "https://example.com/slack/mcp"), QString());
         QCOMPARE(server("calendar", "node cal.js"), QString());
         QCOMPARE(server("files", "npx -y @scope/files-server"), QString());
+        QCOMPARE(server("leads", "https://mcp.apollo.io/mcp"), QString("apolloio"));
+        QCOMPARE(server("apollo", "node graph.js"), QString());
+        QCOMPARE(server("outreach", "https://mcp.instantly.ai/mcp"), QString("instantly"));
+        QCOMPARE(server("graph", "npx -y apollo-mcp-server"), QString());
     }
 
     void macAgentsShowWhatTheyWorkWith()
@@ -7674,6 +7706,10 @@ ApplicationWindow {
             "claude.ai Google Drive: https://d/mcp - ✔ Connected\\n"
             "claude.ai Notion: https://mcp.notion.com/mcp - ! Needs authentication\\n"
             "claude.ai HeyReach: https://h/mcp - ✔ Connected\\n"
+            "claude.ai Apollo.io: https://a/mcp - ✔ Connected\\n"
+            "claude.ai Instantly: https://i/mcp - ✔ Connected\\n"
+            "claude.ai Clay: https://c/mcp - ! Needs authentication\\n"
+            "claude.ai Lemlist: https://l/mcp - ✔ Connected\\n"
             "claude.ai Vercel: https://v/mcp - ✔ Connected\\n"
             "claude.ai Hub: https://x/mcp - ✔ Connected\\n"
             "notes: npx -y @notionhq/notion-mcp-server - ✔ Connected\\n"
@@ -7693,7 +7729,8 @@ ApplicationWindow {
         }
         // The ids are the ones jarvis-agents gives the same services as an agent's tools. A
         // connector called "Hub" doesn't take the Hub's place.
-        QCOMPARE(connectors.join(" "), QString("gmail=ok calendar=off slack=off vercel-mcp=ok drive=ok notion=attention heyreach=ok"));
+        QCOMPARE(connectors.join(" "), QString("gmail=ok calendar=off slack=off vercel-mcp=ok drive=ok notion=attention heyreach=ok "
+                                                 "apollo-io=ok instantly=ok clay=attention lemlist=ok"));
         QCOMPARE(byId.value("drive").value("name").toString(), QString("Google Drive"));
         QCOMPARE(byId.value("drive").value("what").toString(), QString("Your files: agents search and read them"));
         QCOMPARE(byId.value("heyreach").value("what").toString(), QString("A connector from your Claude account"));
@@ -7740,7 +7777,24 @@ ApplicationWindow {
         QCOMPARE(mark("service-vercel"), QString("vercel~"));
         QCOMPARE(mark("service-vercel-mcp"), QString("vercel"));
         QCOMPARE(mark("service-notion"), QString("notion"));        // needs a sign-in: its own row says so
-        QCOMPARE(mark("service-heyreach"), QString("[H]"));
+        // The sales tools have their own marks too; a service nobody has a mark for is its letter.
+        QCOMPARE(mark("service-heyreach"), QString("heyreach"));
+        QCOMPARE(mark("service-apollo-io"), QString("apolloio"));
+        QCOMPARE(mark("service-instantly"), QString("instantly"));
+        QCOMPARE(mark("service-clay"), QString("clay"));
+        QCOMPARE(mark("service-lemlist"), QString("[L]"));
+        {
+            // A mark that is a whole app icon (HeyReach, Apollo.io) fills its tile; any other sits on it.
+            const auto drawn = [&](const QString &row) {
+                QQuickItem *tile = marksUnder(itemsNamed(window, row).value(0)).value(0);
+                const auto pictures = MacAgentsRig::shown(tile, [](QQuickItem *i) { return i->inherits("QQuickImage"); });
+                return pictures.size() == 1 ? QSizeF(pictures.first()->width(), tile->width()) : QSizeF();
+            };
+            QCOMPARE(drawn("service-heyreach"), QSizeF(28, 28));
+            QCOMPARE(drawn("service-apollo-io"), QSizeF(28, 28));
+            QCOMPARE(drawn("service-instantly"), QSizeF(18, 28));
+            QCOMPARE(drawn("service-gmail"), QSizeF(18, 28));
+        }
         QCOMPARE(mark("service-hub"), QString("(plug)~"));
         // The person's own MCP servers: by what they run; "calendar" here is their own script.
         QCOMPARE(mark("server-notes"), QString("notion"));

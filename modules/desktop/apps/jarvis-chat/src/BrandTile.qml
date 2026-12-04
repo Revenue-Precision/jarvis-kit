@@ -11,6 +11,7 @@ import "Brands.js" as Brands
 // kind such as "web" or "folder" has) or the first letter of `label` on a tint of its own.
 // A mark's tile is light in both appearances, as an app icon is: the marks are drawn for a
 // white ground, and the black ones (GitHub, Notion, Vercel) would vanish on a dark one.
+// A mark that is itself an app icon (Brands.fills) has no tile under it: it fills the square.
 Item {
     id: root
     property string brand: ""
@@ -31,6 +32,9 @@ Item {
         return byBrand !== "" || !root.byLabel ? byBrand : Brands.find(root.label)
     }
     readonly property bool known: brandId !== ""
+    // A mark that is a whole app icon, with a ground and corners of its own (Apollo.io,
+    // HeyReach): it is the tile, where any other mark sits on a white one.
+    readonly property bool whole: known && Brands.fills(brandId)
     readonly property string name: label !== "" ? label : known ? Brands.name(brandId) : brand
     readonly property string kindGlyph: kind !== "" ? kind : glyph
     readonly property string letter: {
@@ -54,15 +58,15 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: Math.round(root.size * 0.25)
-        color: root.known ? (theme.dark ? "#F4F4F6" : "#FFFFFF")
+        color: root.whole ? "transparent" : root.known ? (theme.dark ? "#F4F4F6" : "#FFFFFF")
              : root.kindGlyph !== "" ? theme.fillSubtle : root.tint
-        border.width: root.ring ? 1.5 : root.known && !theme.dark ? 1 : 0
+        border.width: root.ring ? 1.5 : root.known && !root.whole && !theme.dark ? 1 : 0
         border.color: root.ring ? theme.accent : Qt.rgba(0, 0, 0, 0.10)
     }
     Image {
         visible: root.known
         anchors.centerIn: parent
-        width: Math.round(root.size * 0.64)
+        width: root.whole ? root.size - (root.ring ? 4 : 0) : Math.round(root.size * 0.64)   // (the ring shows round a whole one)
         height: width
         source: root.known ? Brands.source(root.brandId) : ""
         fillMode: Image.PreserveAspectFit

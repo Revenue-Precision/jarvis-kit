@@ -1,5 +1,5 @@
 {
-  "about": "The brand marks Jarvis Chat shows for connections, MCP servers, models and the tools an agent uses. `icon` names where the drawing comes from: logos:<name> is the SVG Logos set (github.com/gilbarbara/logos, CC0), si:<name> is Simple Icons (simpleicons.org, CC0), drawn in the brand's own colour. `match` are the words that mean this brand in a connection's id, an MCP server's name or address, or a tool's name (lower case; _ - . / and : read as spaces). Order matters: the first brand that matches wins. make-logos.js turns this file into src/logos/*.png and src/Brands.js.",
+  "about": "The brand marks Jarvis Chat shows for connections, MCP servers, models and the tools an agent uses. `icon` names where the drawing comes from: logos:<name> is the SVG Logos set (github.com/gilbarbara/logos, CC0), si:<name> is Simple Icons (simpleicons.org, CC0), drawn in the brand's own colour. own:<file> is a picture in logos/own/: the company's own icon, as its website publishes it, for a service neither set has (logos/README.md says where each came from). `fill` marks a picture that is a whole app icon with a ground of its own: it fills the tile instead of sitting on a white one. `match` are the words that mean this brand in a connection's id, an MCP server's name or address, or a tool's name (lower case; _ - . / and : read as spaces). Order matters: the first brand that matches wins. make-logos.js turns this file into src/logos/*.png and src/Brands.js.",
   "brands": [
     {"id": "gmail", "name": "Gmail", "icon": "logos:google-gmail", "match": ["gmail", "google mail", "googlemail"]},
     {"id": "calendar", "name": "Google Calendar", "icon": "logos:google-calendar", "match": ["google calendar", "googlecalendar", "gcal"]},
@@ -19,6 +19,10 @@
     {"id": "supabase", "name": "Supabase", "icon": "logos:supabase-icon", "match": ["supabase"]},
     {"id": "notion", "name": "Notion", "icon": "logos:notion-icon", "match": ["notion"]},
     {"id": "hubspot", "name": "HubSpot", "icon": "si:hubspot", "match": ["hubspot"]},
+    {"id": "apolloio", "name": "Apollo.io", "icon": "own:apollo.png", "fill": true, "match": ["apollo io", "apolloio"]},
+    {"id": "instantly", "name": "Instantly", "icon": "own:instantly.png", "match": ["instantly"]},
+    {"id": "heyreach", "name": "HeyReach", "icon": "own:heyreach.png", "fill": true, "match": ["heyreach", "hey reach"]},
+    {"id": "clay", "name": "Clay", "icon": "own:clay.png", "match": ["clay"]},
     {"id": "stripe", "name": "Stripe", "icon": "si:stripe", "match": ["stripe"]},
     {"id": "discord", "name": "Discord", "icon": "logos:discord-icon", "match": ["discord"]},
     {"id": "linear", "name": "Linear", "icon": "logos:linear-icon", "match": ["linear"]},

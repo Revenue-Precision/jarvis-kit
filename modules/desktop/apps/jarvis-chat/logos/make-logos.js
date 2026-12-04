@@ -7,6 +7,7 @@
 //
 // It needs Playwright with Chromium (npm i playwright) only to turn each SVG into a PNG.
 // The drawings are data: this script reads the two sets' JSON and SVG files and runs none of their code.
+// A brand neither set has can have a picture of its own in logos/own/ (`"icon": "own:<file>"`).
 const fs = require("fs")
 const path = require("path")
 
@@ -49,11 +50,22 @@ function svgOf(brand) {
         if (!d) throw new Error(`${brand.id}: couldn't read the path of ${name}.svg`)
         return { w: 24, h: 24, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#${entry.hex}" d="${d[1]}"/></svg>` }
     }
-    throw new Error(`${brand.id}: icon "${brand.icon}" names no set (logos: or si:)`)
+    throw new Error(`${brand.id}: icon "${brand.icon}" names no set (logos:, si: or own:)`)
+}
+
+// A picture of our own keeping (logos/own/<file>, a PNG or an SVG): the company's icon as its
+// website publishes it, for a service neither set has. It is only read as bytes and drawn.
+function ownPicture(brand) {
+    const name = brand.icon.slice(4)
+    if (!/^[a-z0-9-]+\.(png|svg)$/.test(name)) throw new Error(`${brand.id}: "${name}" isn't a .png or .svg in logos/own`)
+    const file = path.join(here, "own", name)
+    if (!fs.existsSync(file)) throw new Error(`${brand.id}: logos/own has no "${name}"`)
+    const type = name.endsWith(".svg") ? "image/svg+xml" : "image/png"
+    return `data:${type};base64,${fs.readFileSync(file).toString("base64")}`
 }
 
 function brandsJs() {
-    const rows = manifest.brands.map((b) => "    " + JSON.stringify([b.id, b.name, b.match || [], b.ids || []]))
+    const rows = manifest.brands.map((b) => "    " + JSON.stringify([b.id, b.name, b.match || [], b.ids || []].concat(b.fill === true ? [true] : [])))
     return `.pragma library
 // Made by logos/make-logos.js from logos/brands.json: change that file, not this one.
 //
@@ -105,6 +117,8 @@ function server(name, target) {
 function has(id) { return byId[id] !== undefined }
 function name(id) { return byId[id] ? byId[id][1] : "" }
 function source(id) { return byId[id] ? "qrc:/logos/" + id + ".png" : "" }
+// A mark that is a whole app icon, with a ground of its own: it fills its tile.
+function fills(id) { return byId[id] !== undefined && byId[id][4] === true }
 function ids() { return list.map(function (row) { return row[0] }) }
 `
 }
@@ -119,11 +133,20 @@ async function main() {
     for (const brand of manifest.brands) {
         if (!/^[a-z0-9]+$/.test(brand.id) || seen.has(brand.id)) throw new Error(`"${brand.id}": an id is lower-case letters and digits, and used once`)
         seen.add(brand.id)
-        const { w, h, svg } = svgOf(brand)
-        const scale = SIZE / Math.max(w, h)
-        const sized = svg.replace("<svg ", `<svg width="${Math.round(w * scale * 100) / 100}" height="${Math.round(h * scale * 100) / 100}" `)
+        let sized
+        if (brand.icon.startsWith("own:")) {
+            // whole in the square; one that fills its tile gets the tile's corners (a quarter of its side)
+            const corners = brand.fill === true ? `;border-radius:${SIZE / 4}px` : ""
+            sized = `<img id="own" src="${ownPicture(brand)}" style="display:block;width:${SIZE}px;height:${SIZE}px;object-fit:contain${corners}">`
+        } else {
+            const { w, h, svg } = svgOf(brand)
+            const scale = SIZE / Math.max(w, h)
+            sized = svg.replace("<svg ", `<svg width="${Math.round(w * scale * 100) / 100}" height="${Math.round(h * scale * 100) / 100}" `)
+        }
         await page.setContent(`<!doctype html><html><body style="margin:0;background:transparent">
 <div id="box" style="width:${SIZE}px;height:${SIZE}px;display:flex;align-items:center;justify-content:center">${sized}</div></body></html>`)
+        if (brand.icon.startsWith("own:"))
+            await page.waitForFunction(() => { const i = document.getElementById("own"); return i.complete && i.naturalWidth > 0 })
         await page.locator("#box").screenshot({ path: path.join(dir, brand.id + ".png"), omitBackground: true })
     }
     await browser.close()

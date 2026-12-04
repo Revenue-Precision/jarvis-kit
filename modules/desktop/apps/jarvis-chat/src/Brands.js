@@ -25,6 +25,10 @@ const list = [
     ["supabase","Supabase",["supabase"],[]],
     ["notion","Notion",["notion"],[]],
     ["hubspot","HubSpot",["hubspot"],[]],
+    ["apolloio","Apollo.io",["apollo io","apolloio"],[],true],
+    ["instantly","Instantly",["instantly"],[]],
+    ["heyreach","HeyReach",["heyreach","hey reach"],[],true],
+    ["clay","Clay",["clay"],[]],
     ["stripe","Stripe",["stripe"],[]],
     ["discord","Discord",["discord"],[]],
     ["linear","Linear",["linear"],[]],
@@ -134,4 +138,6 @@ function server(name, target) {
 function has(id) { return byId[id] !== undefined }
 function name(id) { return byId[id] ? byId[id][1] : "" }
 function source(id) { return byId[id] ? "qrc:/logos/" + id + ".png" : "" }
+// A mark that is a whole app icon, with a ground of its own: it fills its tile.
+function fills(id) { return byId[id] !== undefined && byId[id][4] === true }
 function ids() { return list.map(function (row) { return row[0] }) }
