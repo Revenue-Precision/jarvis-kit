@@ -251,12 +251,32 @@ QVariantMap Connections::connectorService(const QString &id, const QString &name
     return s;
 }
 
+// The id of a claude.ai connector by its name ("Google Drive" -> "drive", "HubSpot" ->
+// "hubspot", "Acme CRM" -> "acme-crm"): the same one jarvis-agents gives that service
+// when an agent uses it.
+QString Connections::connectorId(const QString &name) {
+    static const QRegularExpression other(QStringLiteral("[^a-z0-9]+"));
+    QString id = name.toLower().replace(other, QStringLiteral("-"));
+    while (id.startsWith('-'))
+        id.remove(0, 1);
+    while (id.endsWith('-'))
+        id.chop(1);
+    if (id == "google-drive")
+        return QStringLiteral("drive");
+    if (id == "google-calendar")
+        return QStringLiteral("calendar");
+    return id.left(40);
+}
+
 QVariantList Connections::services() const {
     QVariantList list;
     list << connectorService("gmail", "Gmail", tr("Read, search and draft email (the morning brief reads it)"),
                              "claude.ai Gmail");
     list << connectorService("calendar", "Google Calendar", tr("Your meetings: the brief, heads-ups and Join buttons"),
                              "claude.ai Google Calendar");
+    // Slack: the agent templates that read it (Slack to tasks) say here whether they can.
+    list << connectorService("slack", "Slack", tr("Messages and mentions (the Slack to tasks agent reads them)"),
+                             "claude.ai Slack");
 
     QVariantMap gh{{"id", "github"}, {"name", "GitHub"}, {"kind", "cli"},
                    {"what", tr("Pull requests and the backlog; agents open PRs with it")}};
@@ -313,6 +333,30 @@ QVariantList Connections::services() const {
         || (!m_paths.agentsProgram.isEmpty() && QFileInfo::exists(m_paths.agentsProgram)))
         list << connectorService("supabase", "Supabase", tr("Databases: agents look things up and run migrations"),
                                  "claude.ai Supabase");
+
+    // Every other connector this Claude account has (Google Drive, Notion, Meetings, …):
+    // Claude Code lists each as "claude.ai <Name>". Its id is the one jarvis-agents gives
+    // the same service as an agent's tool, so the Agents page can tell whether it works.
+    QStringList taken;
+    for (const auto &value : list)
+        taken << value.toMap().value("id").toString();
+    taken << "hub" << "discord" << "github" << "vercel";
+    for (const auto &value : m_mcp) {
+        const QString mcpName = value.toMap().value("name").toString();
+        if (!mcpName.startsWith("claude.ai ") || mcpName == "claude.ai Gmail" || mcpName == "claude.ai Google Calendar"
+            || mcpName == "claude.ai Slack" || mcpName == "claude.ai Vercel" || mcpName == "claude.ai Supabase")
+            continue;
+        const QString name = mcpName.mid(10).simplified();
+        const QString id = connectorId(name);
+        if (id.isEmpty() || taken.contains(id))
+            continue;
+        taken << id;
+        list << connectorService(id, name,
+                                 id == "drive" ? tr("Your files: agents search and read them")
+                                 : id == "meetings" ? tr("Meeting notes, transcripts and action items")
+                                 : tr("A connector from your Claude account"),
+                                 mcpName);
+    }
 
     QVariantMap hub{{"id", "hub"}, {"name", tr("The Hub")}, {"kind", "hub"},
                     {"what", tr("The team's tasks, projects, clients and messages")}};
@@ -420,7 +464,12 @@ QString Connections::hubEmail() const {
 // ---- fixing ----
 
 void Connections::fix(const QString &id) {
-    if (id == "gmail" || id == "calendar" || id == "vercel-mcp" || id == "supabase") {
+    bool connector = id == "gmail" || id == "calendar" || id == "slack" || id == "vercel-mcp" || id == "supabase";
+    if (!connector)   // any other connector of the Claude account
+        for (const auto &value : m_mcp)
+            connector = connector || (value.toMap().value("name").toString().startsWith("claude.ai ")
+                                      && connectorId(value.toMap().value("name").toString().mid(10).simplified()) == id);
+    if (connector) {
         QDesktopServices::openUrl(QUrl(kConnectorsPage));
         return;
     }

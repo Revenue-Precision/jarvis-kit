@@ -24,11 +24,13 @@ Column {
     }
     Rectangle {
         width: parent.width
+        // With no row showing it has no height, and a Column leaves such an item out. It is
+        // never hidden itself: a hidden card hides its rows, so a group that started out
+        // hidden could not count them and would stay empty.
         height: list.implicitHeight
-        visible: list.visibleChildren.length > 0
         radius: Mac.radius.card
         color: theme.surface
-        border.width: 1
+        border.width: height > 0 ? 1 : 0
         border.color: theme.border
         Column {
             id: list

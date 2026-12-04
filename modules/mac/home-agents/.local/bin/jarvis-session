@@ -6,6 +6,7 @@
 #                                 terminal is open and jarvis-sessions can deliver to it (its own tab or window), it
 #                                 arrives as a new prompt; otherwise the session is opened and the text copied to the
 #                                 clipboard, and nothing presses Return for you. Prints one short line to show or say.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 # Session id: ~/.config/jarvis/session-id.  Don't open the same session in two places at once.
 B=$HOME/.local/bin; NAME="Jarvis"

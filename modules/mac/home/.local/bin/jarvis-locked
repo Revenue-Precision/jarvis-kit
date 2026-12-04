@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
 # jarvis-locked — exit 0 while the screen is locked. On a Mac, Hammerspoon keeps ~/.local/state/jarvis/locked
 # (watch.lua: screen locked, screensaver, sleep); without Hammerspoon running, nothing is ever "locked".
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 [ -e "$HOME/.local/state/jarvis/locked" ]

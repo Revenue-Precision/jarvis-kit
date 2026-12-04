@@ -255,6 +255,16 @@ RJ=$HC/.local/share/jarvis/jobs/1201-0800-9; mkdir -p "$RJ"; jq -n --arg s "$(da
   echo "{\"_SYSTEMD_USER_UNIT\":\"jarvis-afternoon.service\",\"MESSAGE\":\"two tasks open\",\"__REALTIME_TIMESTAMP\":\"$(us $((NOW-59)))\"}"
   echo "{\"_SYSTEMD_USER_UNIT\":\"jarvis-afternoon.service\",\"MESSAGE\":\"nudged Sam\",\"__REALTIME_TIMESTAMP\":\"$(us $((NOW-58)))\"}"; } > "$FX/journal-jarvis-afternoon.service.jsonl"
 
+# what the agents work with: the leads script names a Gmail tool and runs gh, its brief names Slack, and its last run's
+# Claude session called a HubSpot tool, ran vercel, searched the web and read Gmail; the inbox routine has its own file
+printf '# jarvis-claude leads --allowedTools "mcp__claude_ai_Gmail__search_threads"\n# gh pr list --limit 5\n' >> "$CB/jarvis-leads"
+echo 'Check the leads channel in Slack before writing.' >> "$HC/notes/leads-acme/BRIEF.md"
+mkdir -p "$HC/.claude/projects/-tmp" "$HC/.config/jarvis/routines"
+{ echo '{"type":"assistant","message":{"content":[{"type":"text","text":"mcp__claude_ai_Stripe__list_charges is only mentioned"},{"type":"tool_use","name":"mcp__claude_ai_HubSpot__search_crm_objects","input":{}}]}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"cd /tmp && vercel logs --since 1h"}},{"type":"tool_use","name":"WebSearch","input":{"query":"shops"}}]}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__claude_ai_Gmail__search_threads","input":{}}]}}'
+  echo 'not json, with "tool_use" in it'; } > "$HC/.claude/projects/-tmp/113ae169-9e77-455b-adfd-3d48e25a0c7f.jsonl"
+jq -n --arg w "$HC/Inbox" '{id:"inbox", name:"Inbox tidy", type:"watch", watch:[$w], tools:["mcp__claude_ai_Google_Drive__search_files","Bash(jtask add:*)"], task:"File what lands, and note the dates for Google Calendar."}' > "$HC/.config/jarvis/routines/inbox.json"
 CR list --json > "$T/agents.json"; rc=$?
 check "jarvis-agents list --json exits 0 and is JSON" "[ $rc = 0 ] && jq -e . '$T/agents.json' >/dev/null"
 cat > "$T/agents-contract.py" <<'PY'
@@ -264,12 +274,14 @@ S, I, B, N = str, int, bool, type(None)
 top = {'agents': list, 'groups': list, 'running': I, 'waiting': I, 'nextReview': (I, N), 'reviewRunning': B, 'theme': S, 'you': S}
 agent = {'id': S, 'unit': S, 'name': S, 'group': S, 'state': S, 'running': B, 'lastRun': (I, N), 'nextRun': (I, N),
          'schedule': S, 'summary': S, 'detail': S, 'report': S, 'jobId': S, 'sessionId': S, 'script': S, 'brief': S,
-         'questions': I, 'suggestions': I}
+         'tools': list, 'questions': I, 'suggestions': I}
+tool = {'id': S, 'name': S, 'used': B}
 group = {'key': S, 'title': S, 'side': I}
 def same(o, spec):
     return set(o) == set(spec) and all(isinstance(o[k], t) and not (t is I and isinstance(o[k], bool)) for k, t in spec.items())
 assert same(d, top), d.keys()
 assert d['agents'] and all(same(a, agent) for a in d['agents'])
+assert all(len(a['tools']) <= 8 and all(same(t, tool) and t['id'] and t['name'] for t in a['tools']) for a in d['agents'])
 assert all(same(g, group) and g['side'] in (0, 1) for g in d['groups'])
 assert all(a['state'] in ('running', 'ok', 'failed', 'idle', 'off') for a in d['agents'])
 assert all(len(a['summary']) <= 300 and len(a['detail']) <= 3000 for a in d['agents'])
@@ -287,6 +299,8 @@ check "a watched folder: when it changes, on while switched on, its routine's jo
 check "summary: the job's spoken line, the report's spoken line, or the last lines printed (an older job doesn't count)" "[ \"\$(A leads-acme .summary)\" = 'Found three new shops at example.com.' ] && [ \"\$(A eod .summary)\" = 'Quiet Friday, nothing ticked off.' ] && [ \"\$(A afternoon .summary)\" = 'two tasks open nudged Sam' ] && [ \"\$(A eod .report)\" = '$HC/notes/2026-11-27-eod.md' ]"
 check "detail: the longer text (the report's body, the lines printed; the spoken line not twice); a failure with nothing to show says so" "A leads-acme .detail | grep -q 'Found three shops' && [ \"\$(A eod .detail)\" = 'Quiet Friday, nothing ticked off.' ] && [ \"\$(A afternoon .detail)\" = \$'two tasks open\\nnudged Sam' ] && A kit-update .detail | grep -q '^The last run failed: it ended with an error'"
 check "the last run's job, its Claude session, the script and the brief" "[ \"\$(A leads-acme .jobId)\" = 1130-093000-1 ] && [ \"\$(A leads-acme .sessionId)\" = 113ae169-9e77-455b-adfd-3d48e25a0c7f ] && [ \"\$(A leads-acme .script)\" = '$CB/jarvis-leads' ] && [ \"\$(A leads-acme .brief)\" = '$HC/notes/leads-acme/BRIEF.md' ] && [ \"\$(A leads-acme .report)\" = '$LJ/result.md' ]"
+check "what an agent works with: the services its last run called (a tool, a command, the web) come first, then what its script and brief name; a tool only mentioned in the run's text is not a use" "[ \"\$(A leads-acme '[.tools[] | .id + (if .used then \"*\" else \"\" end)] | join(\" \")')\" = 'hubspot* vercel* web* gmail* github slack' ] && [ \"\$(A leads-acme '.tools[0].name')\" = HubSpot ]"
+check "...a routine says it from its own file (its tools, the services its task names, the folder it watches), and an agent with nothing to go on has none" "[ \"\$(A routine-inbox '[.tools[] | .id + \"=\" + .name] | join(\", \")')\" = 'drive=Google Drive, calendar=Google Calendar, folder=~/Inbox' ] && [ \"\$(A eod '.tools | length')\" = 0 ]"
 check "the kit's groups: Your day, System, then Other; the review's next run; not reviewing; plain look; your name" "[ \"\$(A eod .group)\" = day ] && [ \"\$(A kit-update .group)\" = system ] && [ \"\$(A leads-acme .group)\" = other ] && [ \"\$(jq -r '[.groups[].key] | join(\" \")' '$T/agents.json')\" = 'day system other' ] && [ \"\$(jq .nextReview '$T/agents.json')\" = $((NOW+5000)) ] && [ \"\$(jq .reviewRunning '$T/agents.json')\" = false ] && [ \"\$(jq -r .theme '$T/agents.json')\" = plain ] && [ \"\$(jq -r .you '$T/agents.json')\" = Sam ]"
 sed -i '/JARVIS_USER_NAME/d' "$HC/.config/jarvis/kit.env"
 check "...without a name in kit.env, you is empty (the window says you)" "[ \"\$(CR list --json | jq -r .you)\" = '' ]"
@@ -582,6 +596,8 @@ j0=$(DO "look at the disk"); dump
 J0=$HD/.local/share/jarvis/jobs/$j0; JS=$HD/.local/share/jarvis/job-starts
 check "jarvis-do without the new options: bare Edit and Write, acceptEdits, Gmail send, builds and commits, the person's own settings, as before" "jq -e 'index(\"--setting-sources\") == null' '$HD/claude-args.json' >/dev/null && [ \"\$(argsel --permission-mode)\" = acceptEdits ] && grep -qx Edit '$HD/allowed.txt' && grep -qx Write '$HD/allowed.txt' && grep -qx mcp__claude_ai_Gmail__send_message '$HD/allowed.txt' && grep -qx WebFetch '$HD/allowed.txt' && grep -qxF 'Bash(git commit:*)' '$HD/allowed.txt' && grep -qxF 'Bash(make:*)' '$HD/allowed.txt' && jq -e '.opts == [\"--quiet\"]' '$J0/job.json' >/dev/null"
 check "...but even a normal job may not change its own record or what it started with (// rules, refused outright)" "[ \"\$(cat '$HD/denied.txt')\" = \"\$(printf '%s\n' 'Edit(/$J0/job.json)' 'Write(/$J0/job.json)' 'Edit(/$J0/job.tmp)' 'Write(/$J0/job.tmp)' 'Edit(/$JS/**)' 'Write(/$JS/**)')\" ] && jq -e '.opts == [\"--quiet\"] and .task == \"look at the disk\"' '$JS/$j0.json' >/dev/null && jq -e '.status == \"done\"' '$J0/job.json' >/dev/null && [ \"\$(stat -c %a '$JS/$j0.json')\" = 400 ] && [ \"\$(stat -c %a '$JS')\" = 700 ]"
+DO --deny mcp__claude_ai_Gmail__send_message --deny 'Bash(gh pr merge:*)' --tools 'Bash(jtask add:*)' "draft the replies" >/dev/null; dump; JD=$(ls -td "$HD"/.local/share/jarvis/jobs/*/ | head -1); JD=${JD%/}
+check "jarvis-do --deny TOOL: that tool is off the allowed list and refused outright, whatever --tools or the person's own settings allow; the rest is as before, and a retry keeps it" "! grep -qxF mcp__claude_ai_Gmail__send_message '$HD/allowed.txt' && grep -qxF mcp__claude_ai_Gmail__send_message '$HD/denied.txt' && grep -qxF 'Bash(gh pr merge:*)' '$HD/denied.txt' && grep -qxF mcp__claude_ai_Gmail__create_draft '$HD/allowed.txt' && grep -qxF mcp__claude_ai_Gmail__reply '$HD/allowed.txt' && grep -qxF 'Bash(jtask add:*)' '$HD/allowed.txt' && grep -qx Edit '$HD/allowed.txt' && [ \"\$(argsel --permission-mode)\" = acceptEdits ] && jq -e 'index(\"--setting-sources\") == null' '$HD/claude-args.json' >/dev/null && jq -e '.opts == [\"--quiet\", \"--deny\", \"mcp__claude_ai_Gmail__send_message\", \"--deny\", \"Bash(gh pr merge:*)\", \"--tools\", \"Bash(jtask add:*)\"]' '$JD/job.json' >/dev/null"
 j1=$(DO --read-only --no-send "review the agents"); dump
 J1=$HD/.local/share/jarvis/jobs/$j1
 check "jarvis-do --read-only: no bare Edit or Write, writes one answer file (//), not its whole folder" "[ \"\$(argsel --permission-mode)\" = default ] && ! grep -qx 'Edit\\|Write' '$HD/allowed.txt' && grep -qxF 'Write(/$J1/answer.json)' '$HD/allowed.txt' && grep -qxF 'Edit(/$J1/answer.json)' '$HD/allowed.txt' && [ \"\$(grep -c '^Edit(\\|^Write(' '$HD/allowed.txt')\" = 2 ] && grep -q 'This job only looks' '$J1/prompt.txt' && grep -q '$J1/answer.json' '$J1/prompt.txt'"
@@ -1091,6 +1107,9 @@ done
 echo "== 2f. model routing: jarvis-models, and jarvis-claude with routing off, suggesting and on (stand-ins for claude and a local model)"
 . "$KIT/tests/models.sh"
 
+echo "== 2g. the layer over all your models: other AI tools as workers, the choice across them, and what happens at Claude's limit (stand-ins for codex, gemini, agy and a local server)"
+. "$KIT/tests/models-tools.sh"
+
 echo "== 3. uninstall from that HOME restores it"
 mkdir -p "$T/home-pre/.config/jarvis"; H2=$T/home-pre; echo "my own persona" > "$H2/.config/jarvis/persona.md"
 mkdir -p "$H2/.config/hypr"; printf 'require("hypr.bindings")\n' > "$H2/.config/hypr/hyprland.lua"; cp "$H2/.config/hypr/hyprland.lua" "$T/hyprland.orig"
@@ -1231,6 +1250,13 @@ sed -i 's/^jarvis-chat .*/jarvis-chat 99.0-1/' "$FDB"; : > "$FLOG"
 dk "$HD/.local/bin/jarvis-kit" apps > "$T/desk-apps2.log" 2>&1
 check "a newer app than the kit's is never downgraded" "! grep -q makepkg '$FLOG' && grep -q 'Jarvis Chat 99.0 is up to date' '$T/desk-apps2.log'"
 unset FAKE_PKGDB FAKE_LOG
+
+# --help on every jarvis-* command prints its usage and starts nothing (no job, no sign-in, no run, no file written)
+HB=""; for f in "$KIT"/modules/*/home*/.local/bin/jarvis*; do
+  HH=$(mktemp -d); out=$(HOME=$HH timeout 10 "$f" --help </dev/null 2>&1); rc=$?
+  { [ $rc = 0 ] && [ -n "$out" ] && [ -z "$(find "$HH" -mindepth 1 -not -type d)" ]; } || HB="$HB ${f##*/}(rc=$rc)"; rm -rf "$HH"
+done
+check "--help on every jarvis-* command prints its usage and starts nothing${HB:+:$HB}" "[ -z '$HB' ]"
 
 echo
 echo "logs: $T"

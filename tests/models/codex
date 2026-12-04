@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# stand-in for the Codex command line (`codex exec ... -o FILE -`): one JSON line per call (its arguments, what came
+# in on stdin, how many files are in the folder it was started in), then its answer in the file after -o.
+# $FX/mode-codex: "fail" (an error), "limit" (its plan's limit), "signin" (not signed in), "old" (a codex that doesn't
+# know --ephemeral).
+in=""; [ -t 0 ] || in=$(cat)
+out=""; prev=""; for a in "$@"; do [ "$prev" = -o ] && out=$a; prev=$a; done
+jq -cn --arg in "$in" --arg n "$(ls -A | wc -l | tr -d ' ')" '{args: $ARGS.positional, stdin: $in, files_here: ($n | tonumber)}' --args -- "$@" >> "$FX/codex.jsonl"
+case $(cat "$FX/mode-codex" 2>/dev/null) in
+  fail) echo "stream error: connection reset" >&2; exit 1 ;;
+  limit) echo "You've hit your usage limit. Try again later." >&2; exit 1 ;;
+  signin) echo "Not logged in. Run codex login." >&2; exit 1 ;;
+  old) case " $* " in *" --ephemeral "*) echo "error: unexpected argument '--ephemeral' found" >&2; exit 2 ;; esac ;;
+esac
+[ -n "$out" ] && printf 'codex: %s' "${in:0:80}" > "$out"
+echo "(progress on stdout, which the caller never reads)"

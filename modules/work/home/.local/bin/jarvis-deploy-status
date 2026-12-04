@@ -7,6 +7,7 @@
 # Servers: ~/.config/jarvis/deploy-targets, one per line (# comments ok):
 #   Name|user@host|/remote/checkout|/local/checkout|branch|ssh-key (optional)
 # Nothing configured → prints nothing.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -uo pipefail
 CONF=${JARVIS_DEPLOY_TARGETS:-$HOME/.config/jarvis/deploy-targets}
 [ -f "$CONF" ] || exit 0

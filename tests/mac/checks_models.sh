@@ -41,6 +41,19 @@ MM "$B/jarvis-models" local on --url "$MMURL" > "$T/models-mac-gone.out" 2>&1
 MM "$B/jarvis-claude" ask -p "Resume isto numa frase: correu tudo bem hoje." --tools "" </dev/null >/dev/null 2>&1
 check "the local model stops answering: the task goes to Claude instead, and local on says how to start Ollama on a Mac" "[ \"\$(mmmodel)\" = claude-haiku-5-5 ] && [ \"\$(mmlast .base)\" = '' ] && grep -q 'Nothing answers at $MMURL yet' '$T/models-mac-gone.out' && grep -q 'brew install ollama' '$T/models-mac-gone.out' && grep -q 'ollama pull tiny' '$T/models-mac-gone.out'"
 check "explain answers in words on a Mac too" "MM '$B/jarvis-models' explain 'Porque é que o deploy falha? Investiga e corrige.' | grep -q '^Model: deep: Deep (Claude Opus)'"
+# the layer over all your models, on a Mac: other AI tools connected, a plain call handed to one, and Claude's limit
+for f in codex gemini agy; do cp "$KIT/tests/models/$f" "$MMF/bin/$f"; chmod +x "$MMF/bin/$f"; done
+MM "$B/jarvis-models" local off >/dev/null 2>&1; MM "$B/jarvis-models" connect --all > "$T/models-mac-connect.out" 2>&1
+check "connect --all on a Mac: the command-line tools found are connected, each with what it takes" "grep -q 'codex is connected: ChatGPT (Codex)' '$T/models-mac-connect.out' && MM '$B/jarvis-models' list --json | jq -e '[.models[] | select(.engine == \"codex\" or .engine == \"gemini\" or .engine == \"agy\") | .available] | length == 4 and all' >/dev/null"
+mmc0=$(wc -l < "$MMF/claude.jsonl"); mmout=$(MM "$B/jarvis-claude" ask -p "Resume isto numa frase: correu tudo bem hoje." --tools "" </dev/null 2>/dev/null)
+check "a call that only needs an answer goes to the tool that takes it (a summary: Gemini), and claude isn't started" "[ \"\$mmout\" = 'gemini: Resume isto numa frase: correu tudo bem hoje.' ] && [ \"\$(wc -l < '$MMF/claude.jsonl')\" = '$mmc0' ] && [ \"\$(tail -1 '$ST/usage.jsonl' | jq -r '[.route, .engine, .cost] | join(\" \")')\" = 'gemini-flash gemini 0' ]"
+jq -cn --argjson u "$(( $(date +%s) + 3600 ))" '{until: $u, reason: "limit"}' > "$ST/limited"
+mmout=$(MM "$B/jarvis-claude" ask -p "Explain what this function does: def f(x): return x*2" --model claude-haiku-5-5 --tools "" </dev/null 2>/dev/null); mmrc=$?
+MM "$B/jarvis-claude" do:voice -p "rules... JOB: tidy the Downloads folder" --model claude-opus-5-5 --permission-mode acceptEdits --allowedTools Read </dev/null >/dev/null 2>&1; mmrc2=$?
+rm -f "$ST/limited"
+check "Claude at its limit on a Mac: a question goes to another model (ChatGPT) instead of waiting; a job with tools still waits" "[ $mmrc = 0 ] && [ \"\$mmout\" = 'codex: Explain what this function does: def f(x): return x*2' ] && [ $mmrc2 = 75 ] && [ \"\$(wc -l < '$MMF/claude.jsonl')\" = '$mmc0' ]"
+check "ask and savings on a Mac" "[ \"\$(MM '$B/jarvis-models' ask --model agy 'Olá' </dev/null 2>/dev/null)\" = 'agy: Olá' ] && MM '$B/jarvis-models' savings | grep -Eq '^  [0-9]+ never touched Claude:'"
+for n in codex gemini-flash gemini-pro agy; do MM "$B/jarvis-models" disconnect "$n" >/dev/null 2>&1; done
 # your models.json is yours: installing again (an update does) leaves it alone
 MM "$B/jarvis-models" rule 'eod*' fast >/dev/null 2>&1
 cp "$MJM" "$T/models-mac-mine.json"

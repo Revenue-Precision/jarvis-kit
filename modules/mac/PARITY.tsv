@@ -25,7 +25,7 @@ core	jarvis-jobs	shared
 core	jarvis-locked	ported	reads the flag Hammerspoon keeps (watch.lua)
 core	jarvis-log	shared
 core	jarvis-look	ported	jarvis-mac screenshot instead of grim + hyprctl
-core	jarvis-models	shared	the model list and router; a local model is Ollama or LM Studio on this Mac (docs/MODELS.md)
+core	jarvis-models	shared	the model list and router; a local model is Ollama or LM Studio on this Mac; other AI tools (codex, gemini, agy, an API) are connected with `connect` (docs/MODELS.md)
 core	jarvis-notify	shared	a decision also goes on the Needs-you list
 core	jarvis-nudge	ported	follows activity.tsv (written by Hammerspoon) instead of Hyprland's socket
 core	jarvis-privacy	ported	switches off what is listening and later brings back only that; says so in the island

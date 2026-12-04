@@ -10,6 +10,7 @@
 # with re: is a pattern instead (re:^Discord hides Discord and Discord PTB). A line that can't be read is skipped and named.
 # How long, and what plays: jarvis-mac setting set focus.minutes 45 · focus.music "rain sounds" (off: no music);
 # or JARVIS_FOCUS_MINUTES / JARVIS_FOCUS_MUSIC in kit.env. Otherwise 60 minutes of lo-fi.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 ST=~/.local/state/jarvis; mkdir -p "$ST"; S=$ST/focus.json; FLAG=$ST/focus
 DIST=~/.config/jarvis/focus-distractions; M=~/.local/bin/jarvis-mac

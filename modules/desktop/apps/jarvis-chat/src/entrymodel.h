@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
+#include <QTimer>
 
 // The lines of the open conversation, in order. Each entry is a JSON object
 // with a "kind": "user" (what the person sent, with any "attachments"),
@@ -20,7 +21,7 @@ public:
     enum Role { KindRole = Qt::UserRole + 1, TextRole, LabelRole, DetailRole, ResultRole,
                 RunningRole, FailedRole, AttachmentsRole, StartsReplyRole, ToolNameRole, StepObjectRole };
 
-    using QAbstractListModel::QAbstractListModel;
+    explicit EntryModel(QObject *parent = nullptr);
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -32,8 +33,11 @@ public:
     void append(const QJsonObject &entry);
     QJsonObject at(int row) const { return m_entries.value(row); }
 
-    // Streaming text goes onto the reply text at the end, or starts a new one.
+    // Streaming text goes onto the reply text at the end, or starts a new one. The text is
+    // in the entry at once; the views hear of it at most every kTextNoticeMs (a reply comes
+    // in hundreds of small pieces, and a view lays the reply out again each time it hears).
     void appendText(const QString &text, bool newBlock);
+    static constexpr int kTextNoticeMs = 40;
     // The row of the tool call with this id, or -1.
     int findTool(const QString &id) const;
     void update(int row, const QJsonObject &changes);
@@ -52,7 +56,11 @@ signals:
     void countChanged();
 
 private:
+    // Tells the views of the reply text that has come in since they last heard.
+    void tellText();
     QList<QJsonObject> m_entries;
+    QTimer m_textNotice;
+    int m_textRow = -1;   // the row whose text the views haven't heard of yet
 };
 
 // The conversation as the Mac chat lists it: a finished run of two or more tool

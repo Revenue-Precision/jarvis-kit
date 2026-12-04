@@ -7,6 +7,7 @@
 #   jarvis-reply show                                           print the pending draft
 #   jarvis-reply read "<person>"                                what did they say? (reads the chat, types nothing)
 # Asking is the confirmation; it only refuses if Discord opened a different chat than the one named.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 ME=${JARVIS_USER_NAME:-the user}; DSELF=${JARVIS_DISCORD_SELF_NAME:-$ME}

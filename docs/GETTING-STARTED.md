@@ -66,6 +66,14 @@ Jarvis session knows the difference.
 
 The review can run by itself on weekdays at 12:15: `systemctl --user enable --now jarvis-agents-review.timer`.
 
+**New Agent…** in the tab: on a Mac it opens a list of ready-made agents (Slack to tasks, Email replier, Call report
+after a meeting and others) that you switch on in one click, with **Describe Your Own…** for anything else; they
+read, draft and list, and never send or delete by themselves. **Templates**, next to Map, Cards and List, is the
+same list as a page: search it, and use **Customise…** to give one your own name, times and notes before it starts. From a terminal: `jarvis-routine templates` and
+`jarvis-routine add --template <key>` ([docs/MAC.md](MAC.md#ready-made-agents-templates)). Where `jarvis-routine`
+isn't installed (Omarchy without Jarvis for Mac), New Agent… puts "Make me a new scheduled agent that" in the chat
+for you to finish, as before.
+
 ## 3. Checking your install: `jarvis doctor` and `take`
 
 - `jarvis doctor` (same as `jarvis-kit doctor`) checks packages, your Claude and GitHub logins, the voice, keys,

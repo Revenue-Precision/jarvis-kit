@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Shut Jarvis up and clear the HUD right now (SUPER+.). Cancels a recording in progress too.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 ~/.local/bin/say-stop
 pkill -INT -f "^pw-record --rate 16000 --channels 1 $HOME/.local/state/voice-command/command.wav" 2>/dev/null
 rm -f ~/.local/state/voice-command/rec.pid

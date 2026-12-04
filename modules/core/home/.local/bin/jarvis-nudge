@@ -5,6 +5,7 @@ When the focused window's title mentions an open task's keyword, ask
 most once every 2 hours. Stop the voice with SUPER+. (mute: SUPER+SHIFT+H); pause nudges with
   touch ~/.config/jarvis/nudge-paused
 """
+if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
 import json, os, socket, subprocess, threading, time, re
 from pathlib import Path
 

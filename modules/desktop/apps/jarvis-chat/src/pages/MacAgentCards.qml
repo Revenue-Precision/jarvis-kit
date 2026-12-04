@@ -4,8 +4,9 @@ import "../mac"
 
 // Agents › Cards on a Mac, Plain look (SPEC 4.6): grouped by Your day,
 // Reports and System (title3 with a grey count), three columns of equal cards.
-// A card: the status dot and name, the question badge, when it ran and runs
-// next, and two lines of what it did. On hover: ask, talk and ⋯.
+// A card: the status dot and name, the marks of the services it works with, the
+// question badge, when it ran and runs next, and two lines of what it did. On
+// hover: ask, talk and ⋯.
 // Selected (open in the inspector, or picked with the keys): the accent
 // border and the focus ring.
 //
@@ -139,6 +140,8 @@ Item {
         readonly property bool failedPlain: agent.state === "failed" && !agent.summary
         readonly property var last: tab.lastMessage(agent.id)
         readonly property bool busy: kit.agentAsking.indexOf(agent.id) >= 0
+        // the pointer is on a service's mark in the head, and this agent works with it
+        readonly property bool pointedAt: macAgents.pickedTool !== "" && macAgents.worksWith(agent, macAgents.pickedTool)
 
         // the focus ring, then the card
         Rectangle {
@@ -155,7 +158,7 @@ Item {
             radius: Mac.radius.card
             color: card.off ? "transparent" : theme.surface
             border.width: 1
-            border.color: card.selected ? theme.accent : hover.hovered ? theme.borderStrong : theme.border
+            border.color: card.selected || card.pointedAt ? theme.accent : hover.hovered ? theme.borderStrong : theme.border
         }
         // A shorter card (cards.density) leaves out lines from the bottom up: the second
         // line of what the agent did, then all of it, then when it ran (when it runs next
@@ -189,6 +192,18 @@ Item {
                     text: card.busy ? qsTr("Thinking…") : macAgents.shortLine(card.agent)
                     elide: Text.ElideRight
                     Accessible.ignored: true   // the card's own name says when it ran and runs next
+                }
+                // what it works with: the services' marks (they make way for the hover buttons)
+                BrandStack {
+                    id: marks
+                    objectName: "tools-" + card.agent.id
+                    visible: !hover.hovered && marks.tools.length > 0
+                    anchors.verticalCenter: parent.verticalCenter
+                    tools: card.agent.tools || []
+                    max: cards.densest ? 2 : card.width >= 280 ? 4 : 3
+                    size: 18
+                    stateOf: macAgents.toolState
+                    picked: macAgents.pickedTool
                 }
                 MacBadge { id: badge; anchors.verticalCenter: parent.verticalCenter; count: tab.questionsFor(card.agent.id) }
                 Row {

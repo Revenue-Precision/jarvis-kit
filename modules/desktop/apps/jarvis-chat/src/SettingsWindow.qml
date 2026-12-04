@@ -5,14 +5,14 @@ import "settings"
 
 // Settings on a Mac (⌘, and the sidebar's gear; SPEC 4.10): a window of its
 // own, 700 wide, titled after the current tab, with a row of tabs (a 20 pt
-// symbol over an 11 pt label): General, Voice, Island, Connections, Agents,
-// Shortcuts, Advanced. Its height follows each pane's content, the top stays
+// symbol over an 11 pt label): General, Voice, Island, Connections, Models,
+// Agents, Shortcuts, Advanced. Its height follows each pane's content, the top stays
 // put and the height animates. Every control of the old Settings panel and of
 // the Controls, Connections and Commands pages lives in one of the tabs (see
 // src/settings/*Pane.qml); the Jarvis Guide opens from Advanced › Help and the
 // palette. Linux keeps the SettingsPanel popup and the pages.
 //
-//   open(tab)   tab: general, voice, island, connections, agents, shortcuts, advanced
+//   open(tab)   tab: general, voice, island, connections, models, agents, shortcuts, advanced
 //               (the old names still work: controls → Voice, commands → Shortcuts,
 //               guide → the Guide in the main window)
 //   shell       the main window (Main.qml): shell.usePrompt(text), shell.showView(name),
@@ -28,11 +28,12 @@ Window {
         { id: "voice", icon: "wave", label: qsTr("Voice") },
         { id: "island", icon: "capsule", label: qsTr("Island") },
         { id: "connections", icon: "plug", label: qsTr("Connections") },
+        { id: "models", icon: "sparkle", label: qsTr("Models") },
         { id: "agents", icon: "agents", label: qsTr("Agents") },
         { id: "shortcuts", icon: "keyboard", label: qsTr("Shortcuts") },
         { id: "advanced", icon: "adv", label: qsTr("Advanced") },
     ]
-    readonly property var aliases: ({ controls: "voice", commands: "shortcuts", hud: "island", keys: "shortcuts" })
+    readonly property var aliases: ({ controls: "voice", commands: "shortcuts", hud: "island", keys: "shortcuts", routing: "models" })
     readonly property var currentTab: tabs.find(t => t.id === tab) || tabs[0]
     readonly property int headerHeight: header.height
 
@@ -62,7 +63,7 @@ Window {
     }
 
     width: 700
-    minimumWidth: 600
+    minimumWidth: 640   // eight tabs, with the longer names another language gives them
     maximumWidth: 900
     minimumHeight: 240
     // The height follows the pane and stays inside the screen (96 short of it,
@@ -114,7 +115,9 @@ Window {
                     id: tabItem
                     required property var modelData
                     readonly property bool selected: root.currentTab.id === modelData.id
-                    width: Math.max(84, tabLabel.implicitWidth + 16)
+                    // 84 wide while the window has room for all of them at that, narrower in a narrow one
+                    width: Math.max(tabLabel.implicitWidth + 12,
+                                    Math.min(84, Math.floor((root.width - 24) / root.tabs.length) - tabRow.spacing))
                     height: 50
                     Accessible.role: Accessible.PageTab
                     Accessible.name: modelData.label
@@ -173,6 +176,7 @@ Window {
             sourceComponent: root.currentTab.id === "voice" ? voicePane
                            : root.currentTab.id === "island" ? islandPane
                            : root.currentTab.id === "connections" ? connectionsPane
+                           : root.currentTab.id === "models" ? modelsPane
                            : root.currentTab.id === "agents" ? agentsPane
                            : root.currentTab.id === "shortcuts" ? shortcutsPane
                            : root.currentTab.id === "advanced" ? advancedPane
@@ -185,6 +189,7 @@ Window {
     Component { id: voicePane; VoicePane {} }
     Component { id: islandPane; IslandPane {} }
     Component { id: connectionsPane; ConnectionsPane {} }
+    Component { id: modelsPane; ModelsPane {} }
     Component { id: agentsPane; AgentsPane {} }
     Component {
         id: shortcutsPane

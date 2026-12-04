@@ -5,6 +5,8 @@
 #   jarvis-do --cwd ~/Work/swipes "fix the 4-finger swipe bug"      code job (own git branch)
 #   jarvis-do --image shot.png --cwd DIR "fix what's on screen"     with a screenshot
 #   jarvis-do --add-dir ~/.config ...   extra folder it may edit;  --tools "Bash(x:*)" extra tools
+#   jarvis-do --deny TOOL ...   a tool this job is refused outright, whatever --tools or the person's own Claude
+#                               settings allow (repeatable; an agent made from a template can't send or delete this way)
 #   jarvis-do --quiet ...   no voice;  --wait  block until finished (batch use)
 #   jarvis-do --no-send ...     nothing leaves the machine: no sending, replying, drafting, calendar changes or web
 #                               fetches, no command that runs code (no builds, tests, installs, git add or commit),
@@ -22,6 +24,7 @@
 # never buys, sends, or deletes user data. Report: ~/.local/share/jarvis/jobs/<id>/result.md
 # Stop, retry or follow a job: jarvis-jobs stop|retry|log <id>. A job refused because Jarvis is paused or at its Claude
 # limit is "skipped", not "failed".
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 SUDO_RULE="The only sudo allowed is installing a missing package: sudo pacman -S --needed --noconfirm <pkg> (never -Syu, never remove packages)."
@@ -76,13 +79,17 @@ co_restore() {   # idempotent; returns 1 (and says why on stderr) if the checkou
 # --- end shared checkout ---
 JOBS=~/.local/share/jarvis/jobs; mkdir -p "$JOBS"
 CWD=""; IMG=""; QUIET=0; WAIT=0; SOURCE="manual"; ADD=(); EXTRA=(); OPTS=()   # OPTS: the options again, for jarvis-jobs retry
-READONLY=0; NOSEND=0; ONLY=()
+READONLY=0; NOSEND=0; ONLY=(); REFUSE=()
 while [[ $# -gt 0 ]]; do case "$1" in
   --cwd) CWD="$2"; OPTS+=("$1" "$2"); shift 2;; --image) IMG="$2"; OPTS+=("$1" "$2"); shift 2;; --quiet) QUIET=1; OPTS+=("$1"); shift;; --wait) WAIT=1; shift;;
   --source) SOURCE="$2"; shift 2;; --add-dir) ADD+=("$2"); OPTS+=("$1" "$2"); shift 2;; --tools) EXTRA+=("$2"); OPTS+=("$1" "$2"); shift 2;;
+  --deny) REFUSE+=("$2"); OPTS+=("$1" "$2"); shift 2;;
   --read-only) READONLY=1; OPTS+=("$1"); shift;; --no-send) NOSEND=1; OPTS+=("$1"); shift;;
   --only-edit) case "$2" in /*) ;; *) echo "jarvis-do: --only-edit needs an absolute path" >&2; exit 2;; esac
                ONLY+=("$2"); OPTS+=("$1" "$2"); shift 2;;
+  -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;;
+  --) shift; break;;   # the rest is the task, even if it starts with --
+  --[a-z]*) echo "jarvis-do: unknown option $1 (jarvis-do --help lists them); nothing was started" >&2; exit 2;;
   *) break;; esac; done
 TASK="$*"; [[ -z "$TASK" ]] && { sed -n '2,24p' "$0"; exit 1; }
 [[ $READONLY = 1 ]] && { APPROVE_RULE=""; NOSEND=1; }   # it asks for nothing and sends nothing: it only looks
@@ -199,6 +206,11 @@ if [[ $NOSEND = 1 ]]; then   # nothing leaves the machine in its name
   KEEP=()
   for t in "${TOOLS[@]}"; do case " ${NOTOOLS[*]} " in *" $t "*) ;; *) KEEP+=("$t");; esac; done
   TOOLS=("${KEEP[@]}")
+fi
+if [[ ${#REFUSE[@]} -gt 0 ]]; then   # --deny: off the allowed list, and on the refused one below
+  KEEP=()
+  for t in "${TOOLS[@]}"; do case " ${REFUSE[*]} " in *" $t "*) ;; *) KEEP+=("$t");; esac; done
+  TOOLS=("${KEEP[@]}"); NOTOOLS+=("${REFUSE[@]}")
 fi
 DIRS=(); for d in "${ADD[@]}"; do DIRS+=(--add-dir "$d"); done
 SESS=(); [ -n "$SID" ] && SESS=(--session-id "$SID")
