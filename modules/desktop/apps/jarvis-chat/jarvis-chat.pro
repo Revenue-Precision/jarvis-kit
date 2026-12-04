@@ -8,6 +8,7 @@ VERSION = 0.5.0
 HEADERS += \
     src/backend.h \
     src/connections.h \
+    src/models.h \
     src/conversationstore.h \
     src/entrymodel.h \
     src/filepicker.h \
@@ -21,6 +22,7 @@ SOURCES += \
     src/main.cpp \
     src/backend.cpp \
     src/connections.cpp \
+    src/models.cpp \
     src/conversationstore.cpp \
     src/entrymodel.cpp \
     src/kit.cpp \

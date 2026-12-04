@@ -40,6 +40,7 @@
 #include <tuple>
 #include <vector>
 #include "connections.h"
+#include "models.h"
 
 #ifdef Q_OS_UNIX
 #include <sys/stat.h>
@@ -6749,6 +6750,8 @@ ApplicationWindow {
         Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
         Kit kit(mk.paths);
         Connections connections(connectionPaths(dir));
+        const ModelsKit modelsStandIn = modelsKit(dir, modelsState({"codex"}));
+        Models models(modelsStandIn.paths);
         Theme theme(dir.path());
         Translator translator(dir.path() + "/language", ":/i18n");
         QStringList problems;
@@ -6762,6 +6765,7 @@ ApplicationWindow {
         context->setContextProperty("backend", &backend);
         context->setContextProperty("kit", &kit);
         context->setContextProperty("connections", &connections);
+        context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
         context->setContextProperty("macUnifiedTitleBar", true);
@@ -6777,11 +6781,25 @@ ApplicationWindow {
             return loader ? loader->property("item").value<QObject *>() : nullptr;
         };
 
-        // the seven tabs, in order
+        // the eight tabs, in order
         QStringList tabs;
         for (const QVariant &t : settings->property("tabs").toList())
             tabs << t.toMap().value("id").toString();
-        QCOMPARE(tabs, QStringList({"general", "voice", "island", "connections", "agents", "shortcuts", "advanced"}));
+        QCOMPARE(tabs, QStringList({"general", "voice", "island", "connections", "models", "agents", "shortcuts", "advanced"}));
+        {
+            // all of them fit across the window, at its narrowest too
+            auto *settingsWindow = qobject_cast<QQuickWindow *>(settings);
+            QVERIFY(settingsWindow);
+            QQuickItem *row = settingsWindow->contentItem()->findChild<QQuickItem *>("settingsTabs");
+            QVERIFY(row);
+            QVERIFY(open("general"));
+            QTRY_VERIFY(row->width() > 0 && row->width() <= settingsWindow->width() - 16);
+            const int wide = settingsWindow->width();
+            settingsWindow->setWidth(settingsWindow->minimumWidth());
+            QTRY_VERIFY(row->width() <= settingsWindow->minimumWidth() - 16);
+            QVERIFY(row->mapToScene(QPointF(0, 0)).x() >= 8);
+            settingsWindow->setWidth(wide);
+        }
 
         // every tab loads; the old names still reach their new homes
         for (const QString &tab : tabs) {
@@ -6792,6 +6810,8 @@ ApplicationWindow {
         }
         QVERIFY(open("controls"));
         QCOMPARE(settings->property("tab").toString(), QString("voice"));
+        QVERIFY(open("routing"));
+        QCOMPARE(settings->property("tab").toString(), QString("models"));
         QVERIFY(open("commands"));
         QCOMPARE(settings->property("tab").toString(), QString("shortcuts"));
         QVERIFY(open("guide"));
@@ -6937,6 +6957,7 @@ ApplicationWindow {
         // every Settings tab by name
         for (const auto &[words, title, call] : std::vector<std::tuple<QString, QString, QString>>{
                  {"island", "Island Settings", "settings:island"}, {"agents settings", "Agents Settings", "settings:agents"},
+                 {"grok", "Models Settings", "settings:models"}, {"ollama", "Models Settings", "settings:models"},
                  {"advanced", "Advanced Settings", "settings:advanced"}, {"language", "General Settings", "settings:general"}}) {
             search(words);
             const int i = rowIndex(title);
@@ -7864,6 +7885,506 @@ ApplicationWindow {
         rig->kit->loadAgentsView();
         QTRY_COMPARE(words(named("overviewNeeds")),
                      QString("Needs you | Nothing needs you | Your agents ask here when a decision is yours."));
+    }
+
+    void modelsAskJarvisModelsInFixedWords()
+    {
+        // Settings › Models changes things only by running the kit's jarvis-models, with
+        // argument lists made here: a name that could be read as an option is refused.
+        QCOMPARE(Models::connectArguments("codex", ""), QStringList({"connect", "codex"}));
+        QCOMPARE(Models::connectArguments("xai", "grok-4"), QStringList({"connect", "xai", "--model=grok-4"}));
+        QCOMPARE(Models::connectArguments("ollama", "qwen3-coder:latest"), QStringList({"connect", "ollama", "--model=qwen3-coder:latest"}));
+        QCOMPARE(Models::connectArguments("google", "models/gemini-2.5-flash"), QStringList({"connect", "google", "--model=models/gemini-2.5-flash"}));
+        QCOMPARE(Models::connectArguments("--all", ""), QStringList());
+        QCOMPARE(Models::connectArguments("", ""), QStringList());
+        QCOMPARE(Models::connectArguments("xai", "--url=http://elsewhere"), QStringList());
+        QCOMPARE(Models::connectArguments("xai", "grok 4"), QStringList());
+        QCOMPARE(Models::connectArguments("xai", "grok;4"), QStringList());
+
+        QCOMPARE(Models::giveArguments("xai", {"code", "chat"}, "standard"), QStringList({"give", "xai", "chat", "code", "--up-to=standard"}));
+        QCOMPARE(Models::giveArguments("xai", {"chat", "chat"}, "simple"), QStringList({"give", "xai", "chat", "--up-to=simple"}));
+        QCOMPARE(Models::giveArguments("xai", {}, "simple"), QStringList({"give", "xai", "nothing"}));
+        QCOMPARE(Models::giveArguments("xai", {"ops", "research", "code", "write", "summarise", "chat"}, "complex"),
+                 QStringList({"give", "xai", "anything", "--up-to=complex"}));
+        QCOMPARE(Models::giveArguments("xai", {"chat", "everything"}, "simple"), QStringList());
+        QCOMPARE(Models::giveArguments("xai", {"chat"}, "any"), QStringList());
+        QCOMPARE(Models::giveArguments("-x", {"chat"}, "simple"), QStringList());
+
+        QCOMPARE(Models::localArguments("local", true, "gemma3:4b", "http://localhost:1234"),
+                 QStringList({"local", "on", "--name=local", "--model=gemma3:4b", "--url=http://localhost:1234"}));
+        QCOMPARE(Models::localArguments("local", false, "", ""), QStringList({"local", "off", "--name=local"}));
+        QCOMPARE(Models::localArguments("local", true, "", "file:///etc/hosts"), QStringList());
+        QCOMPARE(Models::localArguments("local", true, "a b", ""), QStringList());
+
+        QVERIFY(Models::validKey("sk-abc_123.DEF+/="));
+        QVERIFY(!Models::validKey(""));
+        QVERIFY(!Models::validKey("two words"));
+        QVERIFY(!Models::validKey("one\ntwo"));
+        QVERIFY(!Models::validKey(QString::fromUtf8("chave-ç")));
+        QVERIFY(!Models::validKey(QString(513, 'a')));
+        QVERIFY(Models::validUrl("http://localhost:11434"));
+        QVERIFY(Models::validUrl("https://api.x.ai/v1"));
+        QVERIFY(!Models::validUrl("ftp://localhost"));
+        QVERIFY(!Models::validUrl("http://local host"));
+
+        // what a test said: after its mark, on its last line
+        QCOMPARE(Models::testDetail(QString::fromUtf8("codex: default (codex) ✓ answered: \"ok\"\n")), QString("answered: \"ok\""));
+        QCOMPARE(Models::testDetail(QString::fromUtf8("xai: grok-4 (api) ✗ it refused the key (401). Give it a new one\n")),
+                 QString("it refused the key (401). Give it a new one"));
+        QCOMPARE(Models::testDetail(QString::fromUtf8("deep: claude-opus ✗ didn't answer: timed out\n")), QString("timed out"));
+        QCOMPARE(Models::testDetail("There's no model called nope.\n"), QString("There's no model called nope."));
+        QCOMPARE(Models::testDetail(""), QString());
+    }
+
+    void modelsReadWhatTheKitHas()
+    {
+        QTemporaryDir dir;
+        const ModelsKit mk = modelsKit(dir, modelsState({}));
+        Models models(mk.paths);
+        QVERIFY(models.installed());
+        QVERIFY(!models.loaded());
+        models.refresh();
+        QVERIFY(models.checking());
+        QTRY_VERIFY(models.loaded() && !models.checking());
+        QCOMPARE(models.error(), QString());
+        QCOMPARE(models.routing(), QString("off"));
+        QCOMPARE(models.ready(), QStringList({"codex", "gemini", "ollama"}));
+        QStringList tools;
+        for (const QVariant &t : models.tools())
+            tools << t.toMap().value("tool").toString() + ":" + t.toMap().value("group").toString();
+        QCOMPARE(tools.join(" "), QString("codex:plan gemini:plan agy:plan ollama:here lmstudio:here openai:key google:key mistral:key "
+                                            "groq:key deepseek:key openrouter:key xai:key api:other"));
+        QCOMPARE(models.local().size(), 1);
+        QCOMPARE(models.local().first().toMap().value("name").toString(), QString("local"));
+        QCOMPARE(models.claude().size(), 3);
+        QCOMPARE(mk.calls(true), QStringList({"run [connect] [--json]"}));
+
+        // Without the kit: nothing to show, and nothing is run.
+        Models none{ModelsPaths{}};
+        QVERIFY(!none.installed());
+        none.refresh();
+        QVERIFY(none.loaded() && !none.checking());
+        QVERIFY(!none.connectTool("codex"));
+        QVERIFY(!none.setRouting(true));
+
+        // A kit from before this screen doesn't know `connect --json`: it says so, in words.
+        ModelsPaths old;
+        old.program = dir.filePath("old-models");
+        script(old.program, "#!/bin/sh\necho \"jarvis-models: there's no tool called --json\" >&2\nexit 2\n");
+        Models older(old);
+        older.refresh();
+        QTRY_VERIFY(older.loaded() && !older.checking());
+        QVERIFY2(older.error().contains("older than this screen"), qPrintable(older.error()));
+        QVERIFY(older.tools().isEmpty());
+        // one that fell over says what it said
+        script(old.program, "#!/bin/sh\necho 'Traceback (most recent call last):' >&2\nexit 1\n");
+        older.refresh();
+        QTRY_VERIFY(!older.checking());
+        QCOMPARE(older.error(), QString("jarvis-models didn't answer: Traceback (most recent call last):"));
+        // and a models.json it can't read is the kit's own words
+        QJsonObject broken = QJsonDocument::fromJson(modelsState({})).object();
+        broken.insert("error", "~/.config/jarvis/models.json isn't valid JSON (line 3)");
+        write(mk.state, QJsonDocument(broken).toJson());
+        models.refresh();
+        QTRY_VERIFY(!models.checking() && !models.error().isEmpty());
+        QCOMPARE(models.error(), QString("~/.config/jarvis/models.json isn't valid JSON (line 3)"));
+    }
+
+    void modelsChangeThingsThroughTheKit()
+    {
+        QTemporaryDir dir;
+        const ModelsKit mk = modelsKit(dir, modelsState({}));
+        Models models(mk.paths);
+        QSignalSpy done(&models, &Models::done);
+        QSignalSpy problem(&models, &Models::problem);
+        models.refresh();
+        QTRY_VERIFY(models.loaded() && !models.checking());
+        const auto settled = [&] { return !models.working() && !models.checking(); };
+        const auto modelsOf = [&](const QString &tool) {
+            QStringList names;
+            for (const QVariant &t : models.tools())
+                if (t.toMap().value("tool").toString() == tool)
+                    for (const QVariant &m : t.toMap().value("models").toList())
+                        names << m.toMap().value("name").toString();
+            return names.join(" ");
+        };
+        mk.clear();
+
+        // A tool you are signed in to: one command, one change at a time, and a look afterwards.
+        write(mk.next, modelsState({"codex"}));
+        QVERIFY(models.connectTool("codex"));
+        QCOMPARE(models.busy(), QString("connect:codex"));
+        QVERIFY(!models.connectTool("gemini"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(mk.calls(true), QStringList({"run [connect] [codex]", "run [connect] [--json]"}));
+        QCOMPARE(done.last().first().toString(), QString("Connected."));
+        QCOMPARE(modelsOf("codex"), QString("codex"));
+        QCOMPARE(models.ready(), QStringList({"gemini", "ollama"}));
+        mk.clear();
+
+        // A service with a key: the key is written to `key`'s standard input and is in no argument.
+        write(mk.next, modelsState({"codex", "xai"}));
+        QVERIFY(models.connectTool("xai", "grok-4", "  sk-secret-123 \n"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(mk.calls(), QStringList({"run [connect] [xai] [--model=grok-4]", "run [key] [xai]", "stdin [sk-secret-123]"}));
+        for (const QString &line : mk.calls())
+            QVERIFY2(!line.startsWith("run") || !line.contains("sk-secret"), qPrintable(line));
+        QCOMPARE(done.last().first().toString(), QString("Connected, and its key is kept."));
+        QCOMPARE(modelsOf("xai"), QString("xai"));
+        mk.clear();
+        // nothing that isn't a key gets that far
+        QVERIFY(!models.connectTool("xai", "grok-4", "two words"));
+        QCOMPARE(problem.last().first().toString(), QString("That doesn't look like an API key."));
+        QVERIFY(!models.saveKey("xai", "one\ntwo"));
+        QVERIFY(!models.connectTool("xai", "--model", ""));
+        QCOMPARE(problem.last().first().toString(), QString("That model's name can't be used."));
+        QVERIFY(mk.calls().isEmpty());
+        QVERIFY(models.saveKey("xai", "sk-new-456"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(mk.calls(), QStringList({"run [key] [xai]", "stdin [sk-new-456]"}));
+        QCOMPARE(done.last().first().toString(), QString("The key is kept."));
+        mk.clear();
+
+        // what it takes, the switch, the chat's local model, and letting one go
+        QVERIFY(models.give("xai", {"write", "chat"}, "standard"));
+        QTRY_VERIFY(settled());
+        QVERIFY(models.give("xai", {}, "simple"));
+        QTRY_VERIFY(settled());
+        QVERIFY(!models.give("xai", {"anything"}, "simple"));
+        QVERIFY(models.setRouting(true));
+        QTRY_VERIFY(settled());
+        QVERIFY(models.setRouting(false));
+        QTRY_VERIFY(settled());
+        QVERIFY(models.setLocal("local", true, "gemma3:4b"));
+        QTRY_VERIFY(settled());
+        QVERIFY(models.setLocal("local", false));
+        QTRY_VERIFY(settled());
+        QVERIFY(models.connectAll());
+        QTRY_VERIFY(settled());
+        QVERIFY(models.remove("xai"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(mk.calls(), QStringList({"run [give] [xai] [chat] [write] [--up-to=standard]", "run [give] [xai] [nothing]",
+                                          "run [set] [routing] [on]", "run [set] [routing] [off]",
+                                          "run [local] [on] [--name=local] [--model=gemma3:4b]", "run [local] [off] [--name=local]",
+                                          "run [connect] [--all]", "run [disconnect] [xai]"}));
+        mk.clear();
+
+        // Test: one real call, and what it said is kept for the row.
+        write(mk.dir + "/test.out", QString::fromUtf8("codex: default (codex) ✗ codex said nothing. Run codex once in a terminal and sign in\n").toUtf8());
+        write(mk.dir + "/test.code", "1");
+        QVERIFY(models.test("codex"));
+        QCOMPARE(models.busy(), QString("test:codex"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(models.tests().value("codex").toMap().value("ok").toBool(), false);
+        QCOMPARE(models.tests().value("codex").toMap().value("detail").toString(), QString("codex said nothing. Run codex once in a terminal and sign in"));
+        write(mk.dir + "/test.out", QString::fromUtf8("codex: default (codex) ✓ answered: \"ok\"\n").toUtf8());
+        write(mk.dir + "/test.code", "0");
+        QVERIFY(models.test("codex"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(models.tests().value("codex").toMap().value("ok").toBool(), true);
+        QCOMPARE(mk.calls(), QStringList({"run [test] [codex]", "run [test] [codex]"}));
+        mk.clear();
+
+        // Which models a service has: asked with the key on standard input, kept nowhere.
+        write(mk.dir + "/has.json", R"({"ok": true, "models": ["grok-4", "grok-3-mini", "not a name", "--flag"]})");
+        QVERIFY(models.lookUp("xai", "sk-secret-123"));
+        QCOMPARE(models.busy(), QString("lookup:xai"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(mk.calls(), QStringList({"run [has] [xai] [--json] [--key-stdin]", "stdin [sk-secret-123]"}));
+        QCOMPARE(models.offers().value("xai").toMap().value("ok").toBool(), true);
+        QCOMPARE(models.offers().value("xai").toMap().value("models").toStringList(), QStringList({"grok-4", "grok-3-mini"}));
+        mk.clear();
+        write(mk.dir + "/has.json", R"({"ok": false, "models": [], "reason": "key", "why": "it refused the key (401)"})");
+        write(mk.dir + "/has.code", "1");
+        QVERIFY(models.lookUp("xai"));   // with the key it has
+        QTRY_VERIFY(settled());
+        QCOMPARE(mk.calls(), QStringList({"run [has] [xai] [--json]", "stdin []"}));
+        QCOMPARE(models.offers().value("xai").toMap().value("ok").toBool(), false);
+        QCOMPARE(models.offers().value("xai").toMap().value("reason").toString(), QString("key"));
+        models.forgetOffer("xai");
+        QVERIFY(models.offers().isEmpty());
+        mk.clear();
+
+        // What the kit refuses is said in its words.
+        write(mk.dir + "/fail", "jarvis-models: There's no model called nope (jarvis-models list shows yours).\n");
+        problem.clear();
+        QVERIFY(models.remove("nope"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(problem.size(), 1);
+        QCOMPARE(problem.last().first().toString(),
+                 QString("That didn't work: jarvis-models: There's no model called nope (jarvis-models list shows yours)."));
+    }
+
+    void macModelsPaneConnectsEachKind()
+    {
+        // Settings › Models: a tool you are signed in to connects in one click, a model on
+        // this computer by picking which, a service with a key by pasting it; a connected
+        // model says how it is and, behind its chevron, what it takes.
+        QTemporaryDir dir;
+        const ModelsKit mk = modelsKit(dir, modelsState({}));
+        Models models(mk.paths);
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("models", &models);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\nimport \"qrc:/settings\"\n"
+                        "ApplicationWindow {\n width: 700; height: 1700; visible: true; color: theme.canvas\n"
+                        " ModelsPane { objectName: \"pane\"; x: 40; y: 20; width: 620 }\n}\n", QUrl("qrc:/MacModelsTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        const auto settled = [&] { return models.loaded() && !models.working() && !models.checking(); };
+        const auto item = [&](const QString &name) { return itemsNamed(window, name).value(0); };
+        const auto press = [&](const QString &name) {
+            QQuickItem *target = item(name);
+            if (!target)
+                QFAIL(qPrintable(name + " isn't shown"));
+            clickOn(window, target);
+        };
+        const auto mark = [&](const QString &row) {
+            const auto tiles = item(row) ? marksUnder(item(row)) : QList<QQuickItem *>();
+            return tiles.size() == 1 ? markOf(tiles.first()) : QString("(%1 marks)").arg(tiles.size());
+        };
+        const auto says = [&](const QString &name, const char *property = "text") {
+            return item(name) ? item(name)->property(property).toString() : QString("(%1 isn't shown)").arg(name);
+        };
+        const auto top = [&](const QString &name) { return item(name) ? item(name)->mapToScene(QPointF(0, 0)).y() : -1.0; };
+        QTRY_VERIFY(settled() && item("tool-codex"));
+        mk.clear();
+
+        // Nothing connected yet: every tool with its mark faded, and what each needs.
+        QCOMPARE(mark("claudeRow"), QString("claude"));
+        QCOMPARE(mark("tool-codex"), QString("openai~"));
+        QCOMPARE(mark("tool-gemini"), QString("gemini~"));
+        QCOMPARE(mark("tool-agy"), QString("antigravity~"));
+        QCOMPARE(mark("tool-ollama"), QString("ollama~"));
+        QCOMPARE(mark("tool-lmstudio"), QString("lmstudio~"));
+        QCOMPARE(mark("tool-xai"), QString("grok~"));
+        QCOMPARE(mark("tool-groq"), QString("groq~"));
+        QCOMPARE(mark("tool-google"), QString("gemini~"));
+        QCOMPARE(says("tool-codex", "title"), QString("ChatGPT"));
+        QCOMPARE(says("tool-xai", "title"), QString("Grok (xAI)"));
+        QCOMPARE(says("tool-agy", "description"), QString("Needs the agy command line, installed and signed in"));
+        QCOMPARE(says("missing-agy"), QString("Not installed"));
+        QVERIFY(!item("connect-agy"));
+        QCOMPARE(says("missing-lmstudio"), QString("Not running"));
+        QVERIFY(!item("connect-lmstudio"));
+        QCOMPARE(says("tool-ollama", "description"), QString("Running. Which of its models?"));
+        QVERIFY(item("pick-ollama") && item("connect-ollama"));
+        QVERIFY(top("tool-openai") < top("tool-xai"));
+        QVERIFY(item("connectFound"));
+        QCOMPARE(says("routingSwitch", "description"), QString("Off. Every task uses the model it asks for."));
+        QVERIFY(says("claudeRow", "description").contains("Fast (Claude Haiku), Balanced (Claude Sonnet), Deep (Claude Opus)"));
+        QVERIFY(!item("modelsError"));
+        shot(window, "models-fresh");
+
+        // Looking again changes nothing, so no row is made again (a form being typed in would lose its words).
+        const QPointer<QQuickItem> openaiRow = item("tool-openai");
+        const QPointer<QQuickItem> codexRow = item("tool-codex");
+        press("checkAgain");
+        QTRY_COMPARE(mk.calls(true), QStringList({"run [connect] [--json]"}));
+        QTRY_VERIFY(settled());
+        QCOMPARE(item("tool-openai"), openaiRow.data());
+        QCOMPARE(item("tool-codex"), codexRow.data());
+        mk.clear();
+
+        // ChatGPT, through codex: one click.
+        write(mk.next, modelsState({"codex"}));
+        press("connect-codex");
+        QTRY_VERIFY(settled() && item("model-codex"));
+        QCOMPARE(mk.calls(), QStringList({"run [connect] [codex]"}));
+        QVERIFY(!item("tool-codex"));
+        QCOMPARE(mark("model-codex"), QString("openai"));
+        QCOMPARE(says("model-codex", "title"), QString("ChatGPT (Codex)"));
+        QCOMPARE(says("model-codex", "description"), QString("Takes code, up to standard · on a plan you already pay"));
+        QCOMPARE(says("state-codex"), QString("Ready"));
+        QCOMPARE(item("tool-openai"), openaiRow.data());
+        mk.clear();
+
+        // A model on this computer: the second of the two Ollama has.
+        QVERIFY(QMetaObject::invokeMethod(item("pick-ollama"), "activated", Q_ARG(int, 1)));
+        write(mk.next, modelsState({"codex", "ollama"}));
+        press("connect-ollama");
+        QTRY_VERIFY(settled() && item("model-ollama"));
+        QCOMPARE(mk.calls(), QStringList({"run [connect] [ollama] [--model=qwen3-coder:latest]"}));
+        QCOMPARE(says("model-ollama", "title"), QString("Ollama"));
+        QCOMPARE(says("model-ollama", "description"), QString("gemma3:4b · Takes anything, up to simple · on this computer"));
+        QVERIFY(!item("connectFound"));   // only Gemini is left to find
+        mk.clear();
+
+        // Grok: its key, then which of xAI's models.
+        QVERIFY(!item("key-xai"));
+        press("connect-xai");
+        QTRY_VERIFY(item("key-xai") && item("go-xai"));
+        QVERIFY(!item("connect-xai"));
+        QCOMPARE(item("find-xai")->isEnabled(), false);   // nothing to ask with yet
+        QCOMPARE(item("go-xai")->isEnabled(), false);
+        QVERIFY(item("key-xai")->setProperty("text", "sk-secret-123"));
+        QCOMPARE(item("find-xai")->isEnabled(), true);
+        QCOMPARE(item("go-xai")->isEnabled(), false);     // no model named yet
+        // a key the service refuses
+        write(mk.dir + "/has.json", R"({"ok": false, "models": [], "reason": "key", "why": "it refused the key (401)"})");
+        write(mk.dir + "/has.code", "1");
+        press("find-xai");
+        QTRY_COMPARE(says("offer-xai", "description"), QString("It refused that key."));
+        QVERIFY(!item("offered-xai"));
+        // and one it takes: its models to choose from
+        write(mk.dir + "/has.json", R"({"ok": true, "models": ["grok-4", "grok-3-mini"]})");
+        write(mk.dir + "/has.code", "0");
+        mk.clear();
+        press("find-xai");
+        QTRY_VERIFY(settled() && item("offered-xai"));
+        QCOMPARE(mk.calls(), QStringList({"run [has] [xai] [--json] [--key-stdin]", "stdin [sk-secret-123]"}));
+        QVERIFY(!item("typed-xai") && !item("find-xai"));
+        QCOMPARE(item("key-xai")->property("text").toString(), QString("sk-secret-123"));   // the look left the form alone
+        QCOMPARE(item("go-xai")->isEnabled(), true);
+        QVERIFY(QMetaObject::invokeMethod(item("offered-xai"), "activated", Q_ARG(int, 1)));
+        shot(window, "models-key");
+        write(mk.next, modelsState({"codex", "ollama", "xai"}));
+        mk.clear();
+        press("go-xai");
+        QTRY_VERIFY(settled() && item("model-xai"));
+        QCOMPARE(mk.calls(), QStringList({"run [connect] [xai] [--model=grok-3-mini]", "run [key] [xai]", "stdin [sk-secret-123]"}));
+        QVERIFY(!item("key-xai") && !item("tool-xai"));
+        QCOMPARE(mark("model-xai"), QString("grok"));
+        QCOMPARE(says("model-xai", "title"), QString("Grok (xAI)"));
+        QCOMPARE(says("model-xai", "description"), QString("grok-4 · Given nothing by itself · paid per use"));
+        QCOMPARE(says("state-xai"), QString("Ready"));
+        QVERIFY(top("model-xai") < top("tool-openai"));   // what is connected comes first
+        // its options are open, for what it takes: nothing until you say
+        QVERIFY(item("takes-xai") && item("kind-xai-chat"));
+        QCOMPARE(item("kind-xai-chat")->property("on").toBool(), false);
+        QVERIFY(!item("upTo-xai"));
+        QVERIFY(models.offers().isEmpty());
+        mk.clear();
+        press("kind-xai-chat");
+        QTRY_VERIFY(settled() && !mk.calls().isEmpty());
+        QCOMPARE(mk.calls(), QStringList({"run [give] [xai] [chat] [--up-to=simple]"}));
+        // a new key for it, from its options
+        QVERIFY(item("newKey-xai")->setProperty("text", "sk-new-456"));
+        mk.clear();
+        press("saveKey-xai");
+        QTRY_VERIFY(settled() && !mk.calls().isEmpty());
+        QCOMPARE(mk.calls(), QStringList({"run [key] [xai]", "stdin [sk-new-456]"}));
+        QCOMPARE(item("newKey-xai")->property("text").toString(), QString());
+        mk.clear();
+
+        // One model's options at a time. ChatGPT takes code up to standard: harder too, then nothing.
+        press("options-codex");
+        QTRY_VERIFY(item("takes-codex"));
+        QVERIFY(!item("takes-xai"));
+        QCOMPARE(item("kind-codex-code")->property("on").toBool(), true);
+        QCOMPARE(item("kind-codex-chat")->property("on").toBool(), false);
+        QCOMPARE(item("upTo-codex")->property("currentIndex").toInt(), 1);
+        QVERIFY(!item("newKey-codex"));   // it has no key: codex signs in by itself
+        QVERIFY(QMetaObject::invokeMethod(item("upTo-codex"), "activated", Q_ARG(int, 2)));
+        QTRY_VERIFY(settled() && !mk.calls().isEmpty());
+        press("kind-codex-code");
+        QTRY_VERIFY(settled() && mk.calls().size() == 2);
+        QCOMPARE(mk.calls(), QStringList({"run [give] [codex] [code] [--up-to=complex]", "run [give] [codex] [nothing]"}));
+        mk.clear();
+
+        // Test makes one real call and says what came back.
+        write(mk.dir + "/test.out", QString::fromUtf8("codex: default (codex) ✗ codex said nothing. Run codex once in a terminal and sign in\n").toUtf8());
+        write(mk.dir + "/test.code", "1");
+        QVERIFY(!item("tested-codex"));
+        press("test-codex");
+        QTRY_VERIFY(settled() && item("tested-codex"));
+        QCOMPARE(says("tested-codex"), QString("It didn't answer: codex said nothing. Run codex once in a terminal and sign in"));
+        QCOMPARE(mk.calls(), QStringList({"run [test] [codex]"}));
+        mk.clear();
+
+        // Disconnect asks first.
+        press("disconnect-codex");
+        QTRY_VERIFY(item("confirmDisconnect-codex"));
+        QVERIFY(!item("disconnect-codex") && !item("test-codex"));
+        QVERIFY(mk.calls().isEmpty());
+        write(mk.next, modelsState({"ollama", "xai"}));
+        press("confirmDisconnect-codex");
+        QTRY_VERIFY(settled() && item("tool-codex"));
+        QCOMPARE(mk.calls(), QStringList({"run [disconnect] [codex]"}));
+        QVERIFY(!item("model-codex"));
+        mk.clear();
+
+        // The switch that lets Jarvis choose.
+        QCOMPARE(says("routingSwitch", "description"), QString("Off. What is connected below takes work once this is on."));
+        write(mk.next, modelsState({"ollama", "xai"}, "on"));
+        QVERIFY(QMetaObject::invokeMethod(item("routingSwitch"), "toggled", Q_ARG(bool, true)));
+        QTRY_VERIFY(settled() && item("routingSwitch")->property("value").toBool());
+        QCOMPARE(mk.calls(), QStringList({"run [set] [routing] [on]"}));
+        mk.clear();
+
+        // The model a whole chat can run on: switched on with what Ollama has, and changed to another.
+        QCOMPARE(item("local-local")->property("value").toBool(), false);
+        QVERIFY(says("local-local", "description").startsWith("qwen3-coder through Ollama"));
+        QVERIFY(!item("localModel-local"));
+        write(mk.next, modelsState({"ollama", "xai"}, "on", true));
+        QVERIFY(QMetaObject::invokeMethod(item("local-local"), "toggled", Q_ARG(bool, true)));
+        QTRY_VERIFY(settled() && item("local-local")->property("value").toBool());
+        QCOMPARE(mk.calls(), QStringList({"run [local] [on] [--name=local]"}));
+        QVERIFY(says("local-local", "description").startsWith("gemma3:4b through Ollama"));
+        QTRY_VERIFY(item("localModel-local"));
+        QCOMPARE(item("localModel-local")->property("currentIndex").toInt(), 0);
+        mk.clear();
+        QVERIFY(QMetaObject::invokeMethod(item("localModel-local"), "activated", Q_ARG(int, 1)));
+        QTRY_VERIFY(settled() && !mk.calls().isEmpty());
+        QCOMPARE(mk.calls(), QStringList({"run [local] [on] [--name=local] [--model=qwen3-coder:latest]"}));
+        shot(window, "models");
+
+        // A kit that can't say: its words, and no switch to flip.
+        QJsonObject broken = QJsonDocument::fromJson(modelsState({})).object();
+        broken.insert("error", "~/.config/jarvis/models.json isn't valid JSON (line 3)");
+        write(mk.state, QJsonDocument(broken).toJson());
+        press("checkAgain");
+        QTRY_VERIFY(settled() && item("modelsError"));
+        QCOMPARE(says("modelsError", "description"), QString("~/.config/jarvis/models.json isn't valid JSON (line 3)"));
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    void macModelsPaneWithoutTheKit()
+    {
+        // No kit on this computer: the pane says so and offers nothing to click.
+        QTemporaryDir dir;
+        Models models{ModelsPaths{}};
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("models", &models);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\nimport \"qrc:/settings\"\n"
+                        "ApplicationWindow {\n width: 700; height: 500; visible: true; color: theme.canvas\n"
+                        " ModelsPane { objectName: \"pane\"; x: 40; y: 20; width: 620 }\n}\n", QUrl("qrc:/MacModelsTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(models.loaded());
+        for (const char *name : {"routingSwitch", "claudeRow", "planGroup", "hereGroup", "keyGroup", "checkAgain", "connectFound"})
+            QVERIFY2(itemsNamed(window, name).isEmpty(), name);
+        QVERIFY(itemTitled(window->contentItem(), "what", "These settings"));
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
     void macConnectionsShowEachServicesMark()
@@ -8975,6 +9496,71 @@ private:
         QDir().mkpath(QFileInfo(path).absolutePath());
         write(path, body.toUtf8());
         QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    }
+
+    // A stand-in for the kit's jarvis-models. `connect --json` gives state.json; anything else
+    // is written to a log (its arguments, and for has and key what came on standard input),
+    // and a change puts next.json in state.json's place when there is one.
+    struct ModelsKit {
+        QString dir, log, state, next;
+        ModelsPaths paths;
+        // What was asked, in order; without the looks (`connect --json`) unless looks is true.
+        QStringList calls(bool looks = false) const
+        {
+            QStringList lines;
+            for (const QString &line : QString::fromUtf8(readFile(log)).split('\n', Qt::SkipEmptyParts))
+                if (looks || line != "run [connect] [--json]")
+                    lines << line;
+            return lines;
+        }
+        void clear() const { QFile::remove(log); }
+    };
+    static ModelsKit modelsKit(const QTemporaryDir &dir, const QByteArray &state)
+    {
+        ModelsKit mk;
+        mk.dir = dir.filePath("models-kit");
+        QDir().mkpath(mk.dir);
+        mk.log = mk.dir + "/log";
+        mk.state = mk.dir + "/state.json";
+        mk.next = mk.dir + "/next.json";
+        mk.paths.program = mk.dir + "/jarvis-models";
+        write(mk.state, state);
+        write(mk.dir + "/has.json", R"({"ok": true, "models": []})");
+        write(mk.dir + "/has.code", "0");
+        write(mk.dir + "/test.out", "");
+        write(mk.dir + "/test.code", "0");
+        script(mk.paths.program, "#!/bin/sh\nD='" + mk.dir + "'\n"
+               "{ printf 'run'; for a in \"$@\"; do printf ' [%s]' \"$a\"; done; echo; } >> \"$D/log\"\n"
+               "if [ \"$1 $2\" = 'connect --json' ]; then cat \"$D/state.json\"; exit 0; fi\n"
+               "case \"$1\" in has|key) printf 'stdin [%s]\\n' \"$(cat)\" >> \"$D/log\";; esac\n"
+               "if [ \"$1\" = has ]; then cat \"$D/has.json\"; exit \"$(cat \"$D/has.code\")\"; fi\n"
+               "if [ -f \"$D/fail\" ]; then cat \"$D/fail\" >&2; exit 1; fi\n"
+               "if [ \"$1\" = test ]; then cat \"$D/test.out\"; exit \"$(cat \"$D/test.code\")\"; fi\n"
+               "if [ -f \"$D/next.json\" ]; then mv \"$D/next.json\" \"$D/state.json\"; fi\n"
+               "exit 0\n");
+        return mk;
+    }
+    // What `jarvis-models connect --json` says (tests/fixtures/models, both taken from the kit's
+    // own command): nothing connected, but for the named tools, which are as they are once connected.
+    static QByteArray modelsState(const QStringList &connected, const QString &routing = "off", bool localOn = false)
+    {
+        QJsonObject state = QJsonDocument::fromJson(readFile(QString(FIXTURES) + "/models/fresh.json")).object();
+        const QJsonObject all = QJsonDocument::fromJson(readFile(QString(FIXTURES) + "/models/connected.json")).object();
+        QJsonArray tools = state.value("tools").toArray();
+        QJsonArray ready;
+        for (int i = 0; i < tools.size(); ++i) {
+            const QString id = tools.at(i).toObject().value("tool").toString();
+            if (connected.contains(id))
+                tools[i] = all.value("tools").toArray().at(i);
+            else if (state.value("ready").toArray().contains(id))
+                ready << id;
+        }
+        state.insert("tools", tools);
+        state.insert("ready", ready);
+        state.insert("routing", routing);
+        if (localOn)
+            state.insert("local", all.value("local"));
+        return QJsonDocument(state).toJson();
     }
 
     static ConnectionPaths connectionPaths(const QTemporaryDir &dir)

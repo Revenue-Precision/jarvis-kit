@@ -121,6 +121,7 @@
         <file>settings/GeneralPane.qml</file>
         <file>settings/IslandPane.qml</file>
         <file>settings/KitMissing.qml</file>
+        <file>settings/ModelsPane.qml</file>
         <file>settings/SettingsGroup.qml</file>
         <file>settings/SettingsRow.qml</file>
         <file>settings/SettingsStatus.qml</file>

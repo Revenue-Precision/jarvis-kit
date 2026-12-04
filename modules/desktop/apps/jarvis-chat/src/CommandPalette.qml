@@ -12,7 +12,7 @@ import "mac"
 //   shell.showView(name)        "chat", "today", "work", "agents", "night", "usage", "guide"
 //   shell.openChat(id)          a saved chat
 //   shell.startNewChat()
-//   shell.openSettings(tab)     "general", "voice", "island", "connections", "agents", "shortcuts", "advanced"
+//   shell.openSettings(tab)     "general", "voice", "island", "connections", "models", "agents", "shortcuts", "advanced"
 //   shell.usePrompt(text)       text into the message box
 //   shell.toggleSidebar()       on a Mac the one sidebar (Main.qml)
 //   shell.showShortcuts()
@@ -180,6 +180,8 @@ Popup {
           keywords: "controls hud motion" },
         { title: qsTr("Connections Settings"), icon: "plug", tab: "connections",
           subtitle: qsTr("Gmail, Calendar, GitHub, Vercel, the Hub, MCP servers"), keywords: "connect sign in" },
+        { title: qsTr("Models Settings"), icon: "sparkle", tab: "models",
+          subtitle: qsTr("ChatGPT, Gemini, Grok, a model on this computer"), keywords: "connect api key ollama routing local llm" },
         { title: qsTr("Agents Settings"), icon: "agents", tab: "agents", subtitle: qsTr("Notes, improvements, which agents run here") },
         { title: qsTr("Shortcuts Settings"), icon: "keyboard", tab: "shortcuts", subtitle: qsTr("Keys, slash commands, things to ask"),
           keywords: "commands" },

@@ -25,6 +25,11 @@
                                           ollama, lmstudio (a model on this computer), openai, google, mistral, groq,
                                           deepseek, openrouter, xai, or api --url U (any server that speaks the OpenAI
                                           chat API). --all: every tool found on this computer
+  jarvis-models connect --json            the overview for a program (Jarvis Chat's Settings › Models): every tool,
+                                          whether it was found, the models connected from it, what a local server has
+  jarvis-models has <tool> [--url U] [--key-stdin] [--json]
+                                          the models that tool's server says it has. --key-stdin: ask with the API
+                                          key read from stdin (used for this one question, kept nowhere)
   jarvis-models disconnect <name>         take one out again
   jarvis-models key <name> [--forget]     keep an API key for that model (read from stdin, never shown or printed)
   jarvis-models give <name> <type...|anything|nothing> [--up-to simple|standard|complex]
@@ -314,6 +319,16 @@ class Config:
             if k:
                 return k, ""
         return "", f"it has no API key yet (jarvis-models key {name})"
+
+    def key_from(self, name):
+        """Where that key is: "file" (jarvis-models key kept it), "env" (the variable "key_env" names), "" (nowhere)."""
+        try:
+            if (KEYS / name).read_text(encoding="utf-8").strip():
+                return "file"
+        except OSError:
+            pass
+        var = str(self.models[name].get("key_env") or "").strip()
+        return "env" if var and (os.environ.get(var) or kit_env().get(var) or "").strip() else ""
 
     def rank(self, name):
         m = self.models.get(name)
@@ -922,6 +937,8 @@ def listing(cfg):
         t = cfg.takes(n)
         if t and cfg.engine(n) in RUN_ENGINES:
             m["takes"] = {"types": t[0], "tiers": t[1]}
+        if cfg.engine(n) == "api" and not cfg.here(n):   # it needs an API key: where that is ("": nowhere yet)
+            m["key"] = cfg.key_from(n)
         if not ok:
             m["why"] = why
         models.append(m)
@@ -1422,9 +1439,107 @@ def connect_overview(cfg):
     return 0
 
 
+def look_again(url):
+    """For a screen that asks now: drop the answer kept for a minute, but not the rest after a failed call."""
+    c = read_json(REACH, {}).get(url)
+    if not (isinstance(c, dict) and c.get("until", 0) > time.time()):
+        reachable(url, fresh=True)
+
+
+def connect_data(cfg):
+    """The overview as data. "tools": every tool Jarvis looks for, in the three groups of the words above ("plan": a
+    command-line tool you are signed in to; "here": a server on this computer; "key": paid per use, with an API key)
+    and "other" for whatever else models.json has; each with "found" and its connected "models" (as in list --json).
+    "local": the models Claude Code runs on this computer (jarvis-models local), with what their server "has".
+    "ready": the tools found that aren't connected yet (what connect --all would add)."""
+    for n in cfg.models:
+        if cfg.here(n) and cfg.enabled(n):
+            look_again(cfg.url(n))
+    found = found_tools()
+    data = listing(cfg)
+    by_name = {m["name"]: m for m in data["models"]}
+    taken, tools, has = set(), [], {}
+
+    def offers(url, answering):
+        if url not in has:
+            has[url] = (server_models(url) or []) if answering else []
+        return has[url]
+
+    def entry(tool, group, what, names, **more):
+        taken.update(names)
+        return {"tool": tool, "group": group, "what": what, "found": tool in found, **more,
+                "models": [by_name[n] for n in names]}
+
+    for t, p in CLI_TOOLS.items():
+        tools.append(entry(t, "plan", p["what"], connected_as(cfg, t), signin=p["signin"]))
+    for t in ("ollama", "lmstudio"):
+        url = API_TOOLS[t]["url"]
+        tools.append(entry(t, "here", API_TOOLS[t]["what"], connected_as(cfg, t), url=url, has=offers(url, t in found)))
+    for t, p in API_TOOLS.items():
+        if p.get("key_env"):
+            tools.append(entry(t, "key", p["what"], connected_as(cfg, t), url=p["url"], key_env=p["key_env"]))
+    tools.append(entry("api", "other", API_TOOLS["api"]["what"],
+                       [n for n in cfg.models if cfg.engine(n) in RUN_ENGINES and n not in taken], url=""))
+    local = [{**m, "has": offers(api_base(m.get("url", "")), m["available"])} for m in data["models"] if m["engine"] == "local"]
+    out = {"routing": cfg.routing, "tools": tools, "local": local,
+           "claude": [m for m in data["models"] if m["engine"] == "claude"],
+           "ready": [e["tool"] for e in tools if e["group"] in ("plan", "here") and e["found"] and not e["models"]],
+           "spill": cfg.spill, "file": str(cfg.path)}
+    if cfg.error:
+        out["error"] = cfg.error
+    return out
+
+
+def cmd_has(argv):
+    o, rest_ = take(argv, "--url", flags=("--json", "--key-stdin"))
+    as_json = bool(o.get("json"))
+
+    def answer(ok, why="", reason="", models=(), code=0):
+        if as_json:
+            print(json.dumps({"ok": ok, "models": list(models), **({} if ok else {"why": why, "reason": reason})}, ensure_ascii=False))
+            return code
+        if not ok:
+            return say_err(why, code)
+        print("\n".join(models) if models else "It has no model yet.")
+        return 0
+
+    if len(rest_) != 1 or rest_[0] not in API_TOOLS:
+        return say_err(f"usage: jarvis-models has <tool> [--url U] [--key-stdin] [--json]   (one of: {', '.join(API_TOOLS)})", 2)
+    tool = rest_[0]
+    p = API_TOOLS[tool]
+    url = api_base(o.get("url") or p["url"])
+    if not host_port(url):
+        return answer(False, "Say where it is: jarvis-models has api --url https://HOST/v1" if not url
+                      else f"That isn't a web address: {url}", "address", code=2)
+    key = ""
+    if o.get("key-stdin"):
+        key = sys.stdin.readline().strip() if sys.stdin is not None else ""
+        if not key or " " in key:
+            return answer(False, "That doesn't look like a key.", "key", code=1)
+    elif not is_here(url):
+        cfg = Config()
+        var = p.get("key_env") or ""
+        key = next((cfg.key(n)[0] for n in connected_as(cfg, tool) if cfg.key(n)[0]), "") \
+            or (os.environ.get(var) or kit_env().get(var) or "" if var else "")
+        if not key:
+            return answer(False, f"It needs an API key to say what it has: jarvis-models has {tool} --key-stdin", "key", code=1)
+    status, data = http_json(f"{url}/models", headers={"authorization": f"Bearer {key or 'local'}"}, timeout=10)
+    if status == 200 and isinstance(data, dict) and isinstance(data.get("data"), list):
+        return answer(True, models=[str(m.get("id")) for m in data["data"] if isinstance(m, dict) and m.get("id")])
+    if status in (401, 403):
+        return answer(False, f"{p['what']} refused that key.", "key", code=1)
+    if status == 0:
+        return answer(False, f"Nothing answers at {url}." + (f" {server_help(url, 'a model')}" if is_here(url) else f" ({data})"),
+                      "silent", code=1)
+    return answer(False, f"{url} answered with an error ({status}), and no list of models.", "error", code=1)
+
+
 def cmd_connect(argv):
-    o, rest_ = take(argv, "--model", "--name", "--url", "--key-env", "--rank", flags=("--all", "--one-of-many"))
+    o, rest_ = take(argv, "--model", "--name", "--url", "--key-env", "--rank", flags=("--all", "--one-of-many", "--json"))
     cfg = Config()
+    if o.get("json"):
+        print(json.dumps(connect_data(cfg), ensure_ascii=False))
+        return 0
     if cfg.error:
         return say_err(f"{cfg.error}. Fix it, or move it away and the kit's defaults are used again.")
     if o.get("all"):
@@ -1920,7 +2035,7 @@ def cmd_savings(argv):
 COMMANDS = {"list": cmd_list, "route": cmd_route, "explain": cmd_explain, "set": cmd_set, "local": cmd_local,
             "test": cmd_test, "rule": cmd_rule, "log": cmd_log, "doctor": cmd_doctor, "failed": cmd_failed,
             "connect": cmd_connect, "disconnect": cmd_disconnect, "key": cmd_key, "give": cmd_give, "run": cmd_run,
-            "ask": cmd_ask, "savings": cmd_savings}
+            "ask": cmd_ask, "savings": cmd_savings, "has": cmd_has}
 
 
 def main(argv):

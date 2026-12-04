@@ -84,6 +84,8 @@
     {"id": "ollama", "name": "Ollama", "icon": "logos:ollama", "match": ["ollama"]},
     {"id": "lmstudio", "name": "LM Studio", "icon": "si:lmstudio", "match": ["lm studio", "lmstudio"]},
     {"id": "openrouter", "name": "OpenRouter", "icon": "logos:openrouter-icon", "match": ["openrouter"]},
+    {"id": "grok", "name": "Grok", "icon": "logos:grok-icon", "match": ["grok", "xai", "x ai"], "ids": ["xai"]},
+    {"id": "groq", "name": "Groq", "icon": "logos:groq", "match": ["groq"]},
     {"id": "mistral", "name": "Mistral", "icon": "logos:mistral-ai-icon", "match": ["mistral"]},
     {"id": "deepseek", "name": "DeepSeek", "icon": "logos:deepseek-icon", "match": ["deepseek"]},
     {"id": "perplexity", "name": "Perplexity", "icon": "logos:perplexity-icon", "match": ["perplexity"]},

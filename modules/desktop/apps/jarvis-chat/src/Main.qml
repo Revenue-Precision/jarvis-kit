@@ -251,6 +251,12 @@ ApplicationWindow {
         function onProblem(message) { toast.show(message) }
         function onDone(message) { toast.show(message, true) }
     }
+    // Settings › Models: what a change there said.
+    Connections {
+        target: typeof models !== "undefined" ? models : null
+        function onProblem(message) { toast.show(message) }
+        function onDone(message) { toast.show(message, true) }
+    }
     // "jarvis-chat --view agents" while this window is open: come forward on that view.
     Connections {
         target: typeof viewRequests !== "undefined" ? viewRequests : null

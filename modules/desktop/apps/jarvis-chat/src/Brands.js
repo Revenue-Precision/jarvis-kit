@@ -90,6 +90,8 @@ const list = [
     ["ollama","Ollama",["ollama"],[]],
     ["lmstudio","LM Studio",["lm studio","lmstudio"],[]],
     ["openrouter","OpenRouter",["openrouter"],[]],
+    ["grok","Grok",["grok","xai","x ai"],["xai"]],
+    ["groq","Groq",["groq"],[]],
     ["mistral","Mistral",["mistral"],[]],
     ["deepseek","DeepSeek",["deepseek"],[]],
     ["perplexity","Perplexity",["perplexity"],[]],

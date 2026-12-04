@@ -13,6 +13,7 @@
 
 #include "backend.h"
 #include "connections.h"
+#include "models.h"
 #include "kit.h"
 #include "theme.h"
 #include "translator.h"
@@ -100,6 +101,7 @@ int main(int argc, char *argv[]) {
     Backend backend(BackendPaths::defaults(), &picker);
     Kit kit;
     Connections connections;
+    Models models;
     backend.setSpeechLanguage(translator.language());
     QObject::connect(&translator, &Translator::changed, &backend,
                      [&] { backend.setSpeechLanguage(translator.language()); });
@@ -111,6 +113,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("kit", &kit);
     engine.rootContext()->setContextProperty("connections", &connections);
+    engine.rootContext()->setContextProperty("models", &models);
     engine.rootContext()->setContextProperty("viewRequests", &viewRequests);
     // Shortcut labels: Qt maps Ctrl to Command on a Mac, so say so.
 #ifdef Q_OS_MACOS

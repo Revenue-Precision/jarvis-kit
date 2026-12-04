@@ -27,6 +27,9 @@ Item {
     // something of its own under the description (a keycap sentence, a form)
     property alias extra: extraHolder.data
     readonly property bool hovered: hover.hovered
+    // the hairline above it: every row but a group's first. A row inside a block of its own
+    // (ModelsPane) says for itself whether something is over it.
+    property bool hairline: y > 0
     // the whole row is a button (a prompt to use): a fill on hover
     property bool clickable: false
     signal clicked()
@@ -51,7 +54,7 @@ Item {
     Accessible.onPressAction: if (root.clickable) root.clicked()
     // the hairline above (not above the first row of a group)
     Rectangle {
-        visible: root.y > 0
+        visible: root.hairline
         x: 12
         width: parent.width - 24
         height: 1
