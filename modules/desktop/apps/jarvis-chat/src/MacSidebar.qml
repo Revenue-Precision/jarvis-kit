@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import "mac"
+import "mac/Keys.js" as KeyNames
 
 // The Mac window's one sidebar (SPEC 4.1), in place of the rail and the chat
 // list: New Chat, the Jarvis views with their counts, the chats grouped by
@@ -19,6 +20,18 @@ Rectangle {
     signal chatChosen(string id)
     signal newChatRequested()
     signal settingsRequested()
+    // A view's key ("⌘3"), from the window (Main.macViewKey); shown on the row on hover.
+    property var keyFor: null
+    function viewKey(id) { return root.keyFor ? KeyNames.label(root.keyFor(id)) : "" }
+    // Linux (the Mac look there): Commands, Controls, Connections and the Guide have rows of
+    // their own at the bottom, as the default look's rail has; a Mac has them in Settings.
+    readonly property bool showMore: Qt.platform.os !== "osx" && Qt.platform.os !== "macos"
+    readonly property var moreViews: [
+        { id: "commands", icon: "slash", label: qsTr("Commands"), show: true },
+        { id: "controls", icon: "toggle", label: qsTr("Controls"), show: kit.available },
+        { id: "connections", icon: "plug", label: qsTr("Connections"), show: true },
+        { id: "guide", icon: "book", label: qsTr("Guide"), show: true },
+    ].filter(v => v.show)
 
     // The search field is in the list's header (the list makes the header; null until it has).
     readonly property var filterField: flick.headerItem ? flick.headerItem.filter : null
@@ -49,14 +62,25 @@ Rectangle {
 
     // The views (Controls, Connections, Commands and Guide live in Settings,
     // the palette and Help on a Mac).
+    readonly property string usageNote: {
+        const parts = []
+        const spend = kit.available && kit.todayStats ? (kit.todayStats.cost || 0) : 0
+        if (spend > 0) parts.push("$" + (spend >= 100 ? Math.round(spend) : spend.toFixed(2)))
+        if (agyUsage.state === "ok" && agyUsage.peak > 0) parts.push(qsTr("agy %1%").arg(Math.round(agyUsage.peak * 100)))
+        return parts.join(" · ")
+    }
     readonly property var views: [
         { id: "today", icon: "sun", label: qsTr("Today"), show: kit.available },
         { id: "work", icon: "work", label: qsTr("Work"), show: kit.hasWork, count: kit.prs.length },
-        { id: "agents", icon: "agents", label: qsTr("Agents"), show: kit.available, badge: kit.status.agents || 0 },
+        { id: "agents", icon: "agents", label: qsTr("Agents"), show: kit.available, badge: activity.running || kit.status.agents || 0 },
         { id: "night", icon: "moon", label: qsTr("Night"), show: kit.hasNight, count: kit.night.length },
-        { id: "usage", icon: "chart", label: qsTr("Usage"), show: kit.available },
-        { id: "foryou", icon: "tray", label: qsTr("For You"), show: kit.hasHuman, count: kit.humanOpen },
-        { id: "timeline", icon: "list", label: qsTr("Timeline"), show: activity.available },
+        // today's spend and agy's fullest limit, as the default look's HUD shows them
+        { id: "usage", icon: "chart", label: qsTr("Usage"), show: kit.available || agyUsage.installed, note: root.usageNote },
+        // a dot while today's question waits for an answer
+        { id: "foryou", icon: "tray", label: qsTr("For You"), show: kit.hasHuman || kit.hasInterview, count: kit.humanOpen,
+          dot: !!kit.question.waiting },
+        // runs that failed today
+        { id: "timeline", icon: "list", label: qsTr("Timeline"), show: activity.available, badge: activity.failedToday },
     ]
 
     // The chats in date groups: today's right under "Chats", then Yesterday,
@@ -206,7 +230,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.rightMargin: 1
-        anchors.bottom: footer.top
+        anchors.bottom: more.top
         bottomMargin: 8
         boundsBehavior: Flickable.StopAtBounds
         clip: true
@@ -231,7 +255,7 @@ Rectangle {
                     width: parent.width
                     icon: "compose"
                     text: qsTr("New Chat")
-                    shortcut: "⌘N"
+                    shortcut: KeyNames.label("⌘N")
                     windowActive: root.windowActive
                     onClicked: root.newChatRequested()
                 }
@@ -300,11 +324,13 @@ Rectangle {
                         selected: root.current === modelData.id
                         count: modelData.count || 0
                         badge: modelData.badge || 0
+                        note: modelData.note || ""
+                        shortcut: root.viewKey(modelData.id)
                         expandable: nests
                         expanded: root.agentsOpen
                         // folded away: say here that one of them is still answering, or has a new reply
                         running: nests && !root.agentsOpen && root.agentsBusy
-                        unread: nests && !root.agentsOpen && root.agentsUnread
+                        unread: (nests && !root.agentsOpen && root.agentsUnread) || !!modelData.dot
                         windowActive: root.windowActive
                         onClicked: root.viewChosen(modelData.id)
                         onToggled: root.agentsOpen = !root.agentsOpen
@@ -416,6 +442,34 @@ Rectangle {
                 color: theme.text2
                 font: Mac.font.callout
                 wrapMode: Text.Wrap
+            }
+        }
+    }
+
+    // Linux: the utilities, pinned above the status line (the default look's rail has them at its foot).
+    Column {
+        id: more
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: 10
+        anchors.rightMargin: 11
+        anchors.bottom: footer.top
+        visible: root.showMore
+        height: visible ? implicitHeight : 0
+        Rectangle { width: parent.width; height: 1; color: theme.separator; visible: more.visible }
+        Item { width: 1; height: 4 }
+        Repeater {
+            model: root.showMore ? root.moreViews : []
+            MacSidebarRow {
+                required property var modelData
+                objectName: "sidebarView-" + modelData.id
+                width: more.width
+                icon: modelData.icon
+                text: modelData.label
+                selected: root.current === modelData.id
+                shortcut: root.viewKey(modelData.id)
+                windowActive: root.windowActive
+                onClicked: root.viewChosen(modelData.id)
             }
         }
     }

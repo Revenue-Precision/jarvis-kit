@@ -41,7 +41,13 @@ Item {
     Loader {
         active: isMac
         anchors.fill: parent
-        sourceComponent: MacWelcome { onPromptChosen: (text, sendNow) => root.promptChosen(text, sendNow) }
+        sourceComponent: MacWelcome {
+            onPromptChosen: (text, sendNow) => root.promptChosen(text, sendNow)
+            onEntryChosen: (entry) => root.entryChosen(entry)
+            onTimelineRequested: root.timelineRequested()
+            onProjectRequested: (project) => root.projectRequested(project)
+            onForYouRequested: root.forYouRequested()
+        }
     }
 
     Flickable {

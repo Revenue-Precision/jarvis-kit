@@ -26,7 +26,7 @@ Window {
     readonly property var tabs: [
         { id: "general", icon: "gear", label: qsTr("General") },
         { id: "voice", icon: "wave", label: qsTr("Voice") },
-        { id: "island", icon: "capsule", label: qsTr("Island") },
+        { id: "island", icon: "capsule", label: Qt.platform.os === "osx" ? qsTr("Island") : qsTr("HUD") },
         { id: "connections", icon: "plug", label: qsTr("Connections") },
         { id: "models", icon: "sparkle", label: qsTr("Models") },
         { id: "agents", icon: "agents", label: qsTr("Agents") },
@@ -70,9 +70,14 @@ Window {
     // at least 240); the top stays put and a taller pane scrolls.
     readonly property int wantedHeight: Math.max(minimumHeight, Math.min(Screen.desktopAvailableHeight - 96,
                                                                          headerHeight + body.contentHeight))
-    height: wantedHeight
+    // Linux: one height for every tab. A window that grows and shrinks with each pane is
+    // resized (and animated) by the compositor on every switch, which flashes on Hyprland;
+    // a taller pane scrolls instead. A Mac keeps the native Settings behaviour.
+    readonly property bool followsPane: Qt.platform.os === "osx" || Qt.platform.os === "macos"
+    readonly property int steadyHeight: Math.max(minimumHeight, Math.min(Screen.desktopAvailableHeight - 96, 760))
+    height: followsPane ? wantedHeight : steadyHeight
     Behavior on height {
-        enabled: root.visible && Mac.motion.move > 0
+        enabled: root.followsPane && root.visible && Mac.motion.move > 0
         NumberAnimation { duration: Mac.motion.base; easing.type: Mac.motion.baseEasing }
     }
     title: currentTab.label

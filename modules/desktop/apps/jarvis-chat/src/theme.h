@@ -73,11 +73,11 @@ class Theme : public QObject {
     // The type scale in pixels (Inter, bundled): labels and captions,
     // secondary text, UI body, emphasised UI text, chat and markdown reading
     // text, dialog titles, view titles, the welcome headline.
-    Q_PROPERTY(int textXs READ textXs CONSTANT)
-    Q_PROPERTY(int textSm READ textSm CONSTANT)
-    Q_PROPERTY(int textMd READ textMd CONSTANT)
-    Q_PROPERTY(int textBase READ textBase CONSTANT)
-    Q_PROPERTY(int textReading READ textReading CONSTANT)
+    Q_PROPERTY(int textXs READ textXs NOTIFY compactChanged)
+    Q_PROPERTY(int textSm READ textSm NOTIFY compactChanged)
+    Q_PROPERTY(int textMd READ textMd NOTIFY compactChanged)
+    Q_PROPERTY(int textBase READ textBase NOTIFY compactChanged)
+    Q_PROPERTY(int textReading READ textReading NOTIFY compactChanged)
     Q_PROPERTY(int textLg READ textLg CONSTANT)
     Q_PROPERTY(int textXl READ textXl CONSTANT)
     Q_PROPERTY(int textDisplay READ textDisplay CONSTANT)
@@ -138,9 +138,10 @@ class Theme : public QObject {
     // Code: SF Mono where it is installed, Menlo otherwise (Mac); the system
     // fixed-width font elsewhere.
     Q_PROPERTY(QString monoFamily READ monoFamily CONSTANT)
-    // Settings › General › Density on a Mac: Compact fits more rows in lists and
-    // the sidebar. Kept in the app's settings on a Mac; false on Linux, where
-    // nothing reads it.
+    // Settings › General › Density: Compact fits more rows in lists and the
+    // sidebar, and in the Mac look sets the type a step smaller. Kept in the
+    // app's settings. The default is Comfortable on a Mac and Compact on Linux
+    // (where only the Mac look reads it).
     Q_PROPERTY(bool compact READ compact WRITE setCompact NOTIFY compactChanged)
 
 public:
@@ -175,11 +176,16 @@ public:
     int radius() const { return 8; }
     int radiusLg() const { return 12; }
     int windowRadius() const { return m_radius; }
-    int textXs() const { return 11; }
-    int textSm() const { return 12; }
-    int textMd() const { return 13; }
-    int textBase() const { return 13; }
-    int textReading() const { return 14; }
+    // The Mac look in Compact (the Linux default there) sets the shared views a pixel smaller.
+    int textXs() const { return shrunk(11); }
+    int textSm() const { return shrunk(12); }
+    int textMd() const { return shrunk(13); }
+    int textBase() const { return shrunk(13); }
+    int textReading() const { return shrunk(14); }
+    int shrunk(int px) const { return m_macLook && m_compact ? px - 1 : px; }
+    // Set once at start-up: the Mac look is on (always on a Mac; JARVIS_CHAT_LOOK=mac on Linux).
+    // On Linux the Mac look starts Compact (Settings › General › Density keeps the choice).
+    void setMacLook(bool on);
     int textLg() const { return 14; }
     int textXl() const { return 16; }
     int textDisplay() const { return 22; }
@@ -302,6 +308,7 @@ private:
     bool m_reduceMotion = false;
     bool m_highContrast = false;
     bool m_compact = false;
+    bool m_macLook = false;
     bool m_dark = true;
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;

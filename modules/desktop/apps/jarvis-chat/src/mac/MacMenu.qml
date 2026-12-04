@@ -31,7 +31,11 @@ Popup {
     padding: 5
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    // Kept inside the window: a menu that would run off an edge flips to the other side
+    // of its button, and one taller than the window gets shorter and scrolls.
+    margins: 8
     implicitWidth: Math.max(minimumWidth, column.implicitWidth + 2 * padding)
+    implicitHeight: column.implicitHeight + 2 * padding
     enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Mac.motion.fast } }
     exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Mac.motion.exit } }
 
@@ -51,18 +55,42 @@ Popup {
         for (let i = 1; i <= n; ++i) {
             const k = ((root.highlighted < 0 ? (step > 0 ? -1 : 0) : root.highlighted) + step * i + n) % n
             const it = root.model[k]
-            if (!it.separator && it.enabled !== false) { root.highlighted = k; return }
+            if (!it.separator && !it.header && it.enabled !== false) { root.highlighted = k; return }
         }
     }
+    // The highlighted row stays in view when the arrow keys move past the visible part.
+    onHighlightedChanged: {
+        if (highlighted < 0) return
+        let top = 0
+        for (let i = 0; i < highlighted; ++i) top += rowHeight(model[i])
+        const h = rowHeight(model[highlighted])
+        if (top < flick.contentY) flick.contentY = top
+        else if (top + h > flick.contentY + flick.height) flick.contentY = top + h - flick.height
+    }
+    // A heading row ({ header: true, text }) names the rows under it and can't be picked.
+    function rowHeight(it) { return it.separator ? Mac.size.menuSeparator : it.header ? Mac.size.menuHeader : Mac.size.menuRow }
     function activate(index) {
         const it = root.model[index]
-        if (!it || it.separator || it.enabled === false) return
+        if (!it || it.separator || it.header || it.enabled === false) return
         root.close()
         root.triggered(index, it)
     }
 
-    contentItem: Column {
+    contentItem: Flickable {
+        id: flick
+        focus: true
+        clip: true
+        implicitWidth: column.implicitWidth
+        implicitHeight: column.implicitHeight
+        contentWidth: width
+        contentHeight: column.implicitHeight
+        interactive: contentHeight > height
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: flick.interactive ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
+        Keys.forwardTo: [column]
+    Column {
         id: column
+        width: flick.width
         focus: true
         Accessible.role: Accessible.PopupMenu
         Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
@@ -76,11 +104,11 @@ Popup {
                 id: entry
                 required property var modelData
                 required property int index
-                readonly property bool lit: root.highlighted === index && !modelData.separator && modelData.enabled !== false
-                width: Math.max(column.width, rowContent.implicitWidth + 40)
-                implicitWidth: modelData.separator ? 0 : rowContent.implicitWidth + 40
-                height: modelData.separator ? 11 : 22
-                Accessible.role: modelData.separator ? Accessible.Separator : Accessible.MenuItem
+                readonly property bool lit: root.highlighted === index && !modelData.separator && !modelData.header && modelData.enabled !== false
+                width: Math.max(column.width, implicitWidth)
+                implicitWidth: modelData.separator ? 0 : rowContent.implicitWidth + 40 + (shortcutText.visible ? shortcutText.implicitWidth + 16 : 0)
+                height: root.rowHeight(modelData)
+                Accessible.role: modelData.separator ? Accessible.Separator : modelData.header ? Accessible.StaticText : Accessible.MenuItem
                 Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
                 Accessible.name: modelData.separator ? "" : (modelData.text || "")
                 Accessible.description: modelData.shortcut || ""
@@ -109,8 +137,9 @@ Popup {
                     x: 8
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 6
-                    opacity: entry.modelData.enabled === false ? 0.4 : 1
+                    opacity: entry.modelData.enabled === false && !entry.modelData.header ? 0.4 : 1
                     IconGlyph {
+                        visible: !entry.modelData.header
                         anchors.verticalCenter: parent.verticalCenter
                         name: "check"
                         size: 12
@@ -121,11 +150,13 @@ Popup {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: entry.modelData.text || ""
-                        color: entry.lit ? theme.onAccent : entry.modelData.destructive ? theme.dangerText : theme.text
-                        font: Mac.font.body
+                        color: entry.lit ? theme.onAccent : entry.modelData.header ? theme.text2
+                             : entry.modelData.destructive ? theme.dangerText : theme.text
+                        font: entry.modelData.header ? Mac.font.sectionLabel : Mac.font.body
                     }
                 }
                 Text {
+                    id: shortcutText
                     visible: !!entry.modelData.shortcut && !entry.modelData.separator
                     anchors.right: parent.right
                     anchors.rightMargin: 10
@@ -140,5 +171,6 @@ Popup {
                 TapHandler { onTapped: root.activate(entry.index) }
             }
         }
+    }
     }
 }

@@ -29,6 +29,8 @@ ApplicationWindow {
     Material.roundedScale: theme.radius
 
     property bool helpVisible: false
+    // A real Mac (not the Mac look on Linux): what differs by system, not by look.
+    readonly property bool onMac: Qt.platform.os === "osx" || Qt.platform.os === "macos"
     // "chat", or one of the Jarvis views in the rail (KitRail).
     property string view: "chat"
     // The rail's views in order: what the number keys jump to.
@@ -46,6 +48,8 @@ ApplicationWindow {
     property bool sidebarPeek: false
     readonly property bool sidebarVisible: sidebarOpen && (!compact || sidebarPeek)
     readonly property bool overlayOpen: helpVisible || settings.opened || palette.opened || notifications.opened
+                                        || (paletteLoader.item !== null && paletteLoader.item.opened)
+                                        || (settingsWindowLoader.item !== null && settingsWindowLoader.item.visible === true)
 
     function focusComposer() { composer.focusInput() }
     function toggleSidebar() {
@@ -265,6 +269,20 @@ ApplicationWindow {
         list.push({ label: qsTr("Quit"), hint: mod + "Q", icon: "close", run: () => Qt.quit() })
         return list
     }
+    // The Mac palette's first rows while the inspector is open: its actions by name.
+    function inspectorRows() {
+        if (!inspector.opened) return []
+        const list = []
+        if (inspector.canRestart && !inspector.restarted)
+            list.push({ title: qsTr("Restart This Run"), icon: "retry", run: () => inspector.restart() })
+        if (inspector.prUrl.length > 0)
+            list.push({ title: qsTr("Open Its Pull Request"), icon: "work", run: () => Qt.openUrlExternally(inspector.prUrl) })
+        if (inspector.canReview)
+            list.push({ title: inspector.reviewed ? qsTr("Mark as Not Reviewed") : qsTr("Mark Reviewed"), icon: "check",
+                        run: () => inspector.toggleReviewed() })
+        list.push({ title: qsTr("Ask Jarvis About This"), icon: "compose", run: () => askAbout(inspector.title, inspector.filePath) })
+        return list
+    }
     // The palette's last row: a new chat that asks the typed text.
     function askJarvis(text) {
         showView("chat")
@@ -404,10 +422,48 @@ ApplicationWindow {
         sequence: "Ctrl+F"; context: Qt.ApplicationShortcut; enabled: isMac
         onActivated: { win.macSidebarOpen = true; macSidebarLoader.item.showFilter() }
     }
+    // The Mac look's view keys: ⌘1–⌘7 on a Mac; on Linux the same seven and Ctrl+8, 9, 0 for
+    // Commands, Controls and Connections, with Alt and (when not typing) the plain digit too.
+    readonly property var macViewKeys: ["today", "work", "agents", "night", "usage", "foryou", "timeline", "commands", "controls", "connections"]
+    function macViewShown(name) {
+        return name === "today" || name === "agents" ? kit.available
+             : name === "work" ? kit.hasWork : name === "night" ? kit.hasNight
+             : name === "usage" ? kit.available || agyUsage.installed
+             : name === "foryou" ? kit.hasHuman || kit.hasInterview
+             : name === "timeline" ? activity.available
+             : name === "controls" ? kit.available
+             : true
+    }
+    // "⌘3" for a view's key in the Mac look (MacToolTip and the palette show it as Ctrl+3 on Linux), or "".
+    function macViewKey(name) {
+        const i = macViewKeys.indexOf(name)
+        if (i < 0 || (onMac && i > 6)) return ""
+        return "⌘" + String((i + 1) % 10)
+    }
+    Instantiator {
+        model: isMac && !win.onMac ? 10 : 0
+        delegate: QtObject {
+            required property int index
+            readonly property string key: String((index + 1) % 10)
+            readonly property string name: win.macViewKeys[index]
+            property Shortcut withMod: Shortcut {
+                sequences: ["Ctrl+" + key, "Alt+" + key]
+                context: Qt.ApplicationShortcut
+                enabled: win.macViewShown(name)
+                onActivated: { notifications.close(); win.showView(name) }
+            }
+            property Shortcut plain: Shortcut {
+                sequence: key
+                context: Qt.ApplicationShortcut
+                enabled: !win.typing && !win.overlayOpen && win.macViewShown(name)
+                onActivated: win.showView(name)
+            }
+        }
+    }
     Repeater {
-        model: isMac ? [["Ctrl+1", "today", kit.available], ["Ctrl+2", "work", kit.hasWork], ["Ctrl+3", "agents", kit.available],
+        model: isMac && win.onMac ? [["Ctrl+1", "today", kit.available], ["Ctrl+2", "work", kit.hasWork], ["Ctrl+3", "agents", kit.available],
                         ["Ctrl+4", "night", kit.hasNight], ["Ctrl+5", "usage", kit.available],
-                        ["Ctrl+6", "foryou", kit.hasHuman], ["Ctrl+7", "timeline", activity.available]] : []
+                        ["Ctrl+6", "foryou", kit.hasHuman || kit.hasInterview], ["Ctrl+7", "timeline", activity.available]] : []
         Item {
             required property var modelData
             Shortcut {
@@ -507,7 +563,8 @@ ApplicationWindow {
     Connections {
         target: activity
         // Mac: run notifications reach the desktop (the island and Notification Centre), not a toast.
-        function onNotify(notification) { if (!isMac) toasts.push(notification) }
+        // On Linux in the Mac look they come as toasts, as in the default look.
+        function onNotify(notification) { if (!isMac || !win.onMac) toasts.push(notification) }
     }
 
     // The HUD's numbers: switches every 15s, today's spend and agy's limits every minute, PRs
@@ -569,6 +626,7 @@ ApplicationWindow {
                     onChatChosen: (id) => win.openChat(id)
                     onNewChatRequested: win.startNewChat()
                     onSettingsRequested: win.openSettings()
+                    keyFor: (view) => win.macViewKey(view)
                 }
             }
 
@@ -672,6 +730,11 @@ ApplicationWindow {
                                 leadingInset: !win.macSidebarOpen && macUnifiedTitleBar ? Mac.size.trafficLightsInset : 12
                                 onSidebarToggled: win.toggleMacSidebar()
                                 onPaletteRequested: win.openPalette()
+                                // Linux: the notification centre's bell (a Mac has Notification Centre)
+                                showBell: !win.onMac && activity.available
+                                unread: activity.unread
+                                notificationsOpen: notifications.opened
+                                onNotificationsRequested: win.toggleNotifications()
                             }
                         }
 

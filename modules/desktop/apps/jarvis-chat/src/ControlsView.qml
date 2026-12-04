@@ -9,6 +9,8 @@ import "settings"
 KitPage {
     icon: "toggle"
     id: page
+    // On a Mac these live in Settings (its panes below); the Mac look on Linux keeps this page's own content.
+    readonly property bool macPanes: isMac && (Qt.platform.os === "osx" || Qt.platform.os === "macos")
     title: qsTr("Controls")
     canRefresh: true
     onRefreshRequested: kit.refresh()
@@ -16,32 +18,32 @@ KitPage {
 
     readonly property var s: kit.status
 
-    SectionTitle { visible: !isMac; text: qsTr("Listening") }
+    SectionTitle { visible: !page.macPanes; text: qsTr("Listening") }
     SwitchRow {
-        visible: !isMac
+        visible: !page.macPanes
         title: qsTr("Voice replies")
-        description: isMac ? qsTr("Jarvis talks back (⌃⌥. stops it)") : qsTr("Jarvis talks back (SUPER+. stops it)")
+        description: page.macPanes ? qsTr("Jarvis talks back (⌃⌥. stops it)") : qsTr("Jarvis talks back (SUPER+. stops it)")
         value: !!page.s.voice
         onToggled: (checked) => kit.setSwitch("voice", checked)
     }
     SwitchRow {
-        visible: !isMac
+        visible: !page.macPanes
         title: qsTr("Wake word")
-        description: isMac ? qsTr("Listen for “Hey Jarvis” on the mic (experimental on a Mac)") : qsTr("Listen for “Hey Jarvis” on the mic")
+        description: page.macPanes ? qsTr("Listen for “Hey Jarvis” on the mic (experimental on a Mac)") : qsTr("Listen for “Hey Jarvis” on the mic")
         value: !!page.s.wake
         onToggled: (checked) => kit.setSwitch("wake", checked)
     }
     SwitchRow {
-        visible: !isMac
+        visible: !page.macPanes
         title: qsTr("Hand gestures")
         description: page.s.saverHolding ? qsTr("Paused by battery saver until you plug in")
-                   : isMac ? qsTr("The camera watches for swipes, palm and thumbs (experimental on a Mac)")
+                   : page.macPanes ? qsTr("The camera watches for swipes, palm and thumbs (experimental on a Mac)")
                            : qsTr("The camera watches for swipes, palm and thumbs")
         value: !!page.s.gestures
         onToggled: (checked) => kit.setSwitch("gestures", checked)
     }
     SwitchRow {
-        visible: !isMac
+        visible: !page.macPanes
         title: qsTr("Battery saver")
         description: page.s.onBattery ? qsTr("Pause gestures while unplugged (on battery now)")
                                       : qsTr("Pause gestures while unplugged")
@@ -50,17 +52,17 @@ KitPage {
     }
 
     // On a Mac the same switch is the Jarvis menu's "Rings Behind the Windows"; off is the island only.
-    SectionTitle { visible: !isMac; text: isMac ? qsTr("Island and rings") : qsTr("HUD") }
+    SectionTitle { visible: !page.macPanes; text: page.macPanes ? qsTr("Island and rings") : qsTr("HUD") }
     SwitchRow {
-        visible: !isMac
-        title: isMac ? qsTr("Rings behind the windows") : qsTr("Theme mode")
-        description: isMac ? qsTr("The Jarvis rings on the desktop, behind your windows. Off: only the island at the top of the screen")
+        visible: !page.macPanes
+        title: page.macPanes ? qsTr("Rings behind the windows") : qsTr("Theme mode")
+        description: page.macPanes ? qsTr("The Jarvis rings on the desktop, behind your windows. Off: only the island at the top of the screen")
                            : qsTr("Jarvis behind see-through windows")
         value: !!page.s.theme
         onToggled: (checked) => kit.setSwitch("theme", checked)
     }
     RowLayout {
-        visible: !isMac
+        visible: !page.macPanes
         Layout.fillWidth: true
         spacing: theme.sp(8)
         ColumnLayout {
@@ -84,9 +86,9 @@ KitPage {
         }
     }
 
-    SectionTitle { visible: !isMac; text: qsTr("Work") }
+    SectionTitle { visible: !page.macPanes; text: qsTr("Work") }
     SwitchRow {
-        visible: !isMac
+        visible: !page.macPanes
         title: qsTr("Task nudges")
         description: qsTr("Reminders when you drift onto other windows")
         value: !!page.s.nudges
@@ -95,8 +97,8 @@ KitPage {
 
     // Mac: the Settings panes
     Loader {
-        active: isMac
-        visible: isMac
+        active: page.macPanes
+        visible: page.macPanes
         Layout.fillWidth: true
         Layout.maximumWidth: 560
         sourceComponent: Column {

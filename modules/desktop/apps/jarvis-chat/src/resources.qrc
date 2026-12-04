@@ -87,6 +87,7 @@
         <file>mac/MacGallery.qml</file>
         <file>mac/MacIconButton.qml</file>
         <file>mac/MacIcons.js</file>
+        <file>mac/Keys.js</file>
         <file>mac/MacKeycap.qml</file>
         <file>mac/MacMenu.qml</file>
         <file>mac/MacPopUpButton.qml</file>

@@ -90,6 +90,9 @@ Item {
         Rectangle {
             id: macRoot
             color: Qt.rgba(0, 0, 0, theme.dark ? 0.30 : 0.12)
+            // The Mac look on Linux: the keycaps say Ctrl, Super, Alt (MacKeycap); the views
+            // have Ctrl+1–0 and the desktop keys are the kit's Hyprland ones.
+            readonly property bool onMac: Qt.platform.os === "osx" || Qt.platform.os === "macos"
             // [group, [[keys, what], ...]]: keys are glyphs, one keycap each.
             readonly property var leftGroups: [
                 [qsTr("Chat"), [
@@ -104,6 +107,7 @@ Item {
                     [["⌃", "⌘", "S"], qsTr("Show or hide the sidebar")],
                     [["⌘", ","], qsTr("Settings")],
                     [["⌘", "/"], qsTr("Keyboard Shortcuts")],
+                    [["⌘", "P"], qsTr("Command palette")],
                     [["⌘", "Q"], qsTr("Quit")],
                 ]],
             ]
@@ -111,17 +115,24 @@ Item {
                 [qsTr("Navigation"), [
                     [["⌘", "K"], qsTr("Search or type a command")],
                     [["⌘", "F"], qsTr("Find a chat")],
-                ].concat(kit.available ? [[["⌘", "1–7"], qsTr("Today, Work, Agents, Night, Usage, For You, Timeline")]] : [])
+                    [["⌘", "J"], qsTr("Notifications")],
+                ].concat(kit.available ? (macRoot.onMac ? [[["⌘", "1–7"], qsTr("Today, Work, Agents, Night, Usage, For You, Timeline")]]
+                                                        : [[["⌘", "1–0"], qsTr("Today, Work, Agents, Night, Usage, For You, Timeline, Commands, Controls, Connections (the digit alone when not typing)")]])
+                                       : [])
                  .concat([[["esc"], qsTr("Back to the chat")]])],
             ].concat(kit.available ? [
                 [qsTr("Agents"), [
                     [["?"], qsTr("The Agents page's own keys")],
                     [["⌘", "R"], qsTr("Refresh")],
                 ]],
-                [qsTr("Voice"), [
+                [qsTr("Voice"), macRoot.onMac ? [
                     [["⌃", "⌥", "V"], qsTr("Hold to talk to Jarvis")],
                     [["⌃", "⌥", "L"], qsTr("Look at This Window")],
                     [["⌃", "⌥", "."], qsTr("Stop Talking")],
+                ] : [
+                    [["Super", "Alt", "V"], qsTr("Hold to talk to Jarvis")],
+                    [["Super", "Alt", "J"], qsTr("Type to Jarvis")],
+                    [["Super", "."], qsTr("Stop Talking")],
                 ]],
             ] : [])
 

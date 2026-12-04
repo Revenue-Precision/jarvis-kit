@@ -129,7 +129,7 @@ Item {
         Column {
             width: 280
             spacing: 12
-            MacText { width: parent.width; role: "headline"; wrapMode: Text.Wrap; text: qsTr("Switch on “%1” on this Mac?").arg(insp.agent ? insp.agent.name : "") }
+            MacText { width: parent.width; role: "headline"; wrapMode: Text.Wrap; text: ((Qt.platform.os === "osx") ? qsTr("Switch on “%1” on this Mac?") : qsTr("Switch on “%1” on this computer?")).arg(insp.agent ? insp.agent.name : "") }
             MacText {
                 width: parent.width
                 role: "callout"
@@ -377,7 +377,7 @@ Item {
                     model: insp.agent ? [
                         [qsTr("Schedule"), macAgents.scheduleWords(insp.agent.schedule), false],
                         [qsTr("Script"), macAgents.shortPath(insp.agent.script), true],
-                        [qsTr("Runs on"), insp.isOff ? qsTr("Off on this Mac") : qsTr("This Mac"), false]
+                        [qsTr("Runs on"), insp.isOff ? ((Qt.platform.os === "osx") ? qsTr("Off on this Mac") : qsTr("Off on this computer")) : ((Qt.platform.os === "osx") ? qsTr("This Mac") : qsTr("This computer")), false]
                     ].filter(function (r) { return r[1].length > 0 }) : []
                     delegate: Item {
                         required property var modelData

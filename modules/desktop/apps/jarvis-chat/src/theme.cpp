@@ -540,6 +540,14 @@ void Theme::reload() {
     apply(readColors(colorsFile));
 }
 
+void Theme::setMacLook(bool on) {
+    m_macLook = on;
+#ifndef Q_OS_MACOS
+    if (on)
+        m_compact = QSettings().value("density/compact", true).toBool();
+#endif
+}
+
 void Theme::setCompact(bool compact) {
     if (compact == m_compact)
         return;
@@ -547,6 +555,8 @@ void Theme::setCompact(bool compact) {
 #ifdef Q_OS_MACOS
     if (!m_omarchy)
         QSettings().setValue("density/compact", compact);
+#else
+    QSettings().setValue("density/compact", compact);
 #endif
     emit compactChanged();
 }

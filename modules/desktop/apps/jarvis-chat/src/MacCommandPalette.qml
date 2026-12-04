@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import "mac"
+import "mac/Keys.js" as KeyNames
 
 // The command palette, ⌘K on a Mac (SPEC 4.11, the `palette` picture): one
 // field that reaches every view, the agents' actions, the window's commands,
@@ -98,8 +99,12 @@ Popup {
         const lower = String(text || "").toLowerCase()
         return words.every(w => wordAt(lower, w) >= 0)
     }
+    // A view's key from the window ("⌘8"), or "" where the window has none.
+    function viewKey(view) { return shell && typeof shell.macViewKey === "function" ? shell.macViewKey(view) : "" }
     function matches(item) {
-        return words.length === 0 || hasWords(item.title + " " + (item.subtitle || "") + " " + (item.keywords || ""))
+        // a row with `typed` waits for words (the long lists: switches, steps, filters)
+        if (words.length === 0) return !item.typed
+        return hasWords(item.title + " " + (item.subtitle || "") + " " + (item.keywords || ""))
     }
     function escaped(text) {
         return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -148,9 +153,9 @@ Popup {
         { title: qsTr("Night"), icon: "moon", keys: "⌘4", run: () => shell.showView("night"), show: kit.hasNight,
           subtitle: kit.night.length > 0 ? count(kit.night.length, qsTr("1 task on tonight's list"), qsTr("%1 tasks on tonight's list"))
                                          : qsTr("Work for tonight"), keywords: "tonight overnight" },
-        { title: qsTr("Usage"), icon: "chart", keys: "⌘5", run: () => shell.showView("usage"), show: kit.available,
+        { title: qsTr("Usage"), icon: "chart", keys: "⌘5", run: () => shell.showView("usage"), show: kit.available || agyUsage.installed,
           subtitle: qsTr("What Jarvis was used for, and what it cost"), keywords: "cost stats" },
-        { title: qsTr("For You"), icon: "tray", keys: "⌘6", run: () => shell.showView("foryou"), show: kit.hasHuman,
+        { title: qsTr("For You"), icon: "tray", keys: "⌘6", run: () => shell.showView("foryou"), show: kit.hasHuman || kit.hasInterview,
           subtitle: kit.humanOpen > 0 ? count(kit.humanOpen, qsTr("1 step only you can do"), qsTr("%1 steps only you can do"))
                                       : qsTr("Steps only you can do"), keywords: "human inbox steps loop" },
         { title: qsTr("Timeline"), icon: "list", keys: "⌘7", run: () => shell.showView("timeline"), show: activity.available,
@@ -159,6 +164,14 @@ Popup {
           subtitle: backend.currentTitle.length > 0 ? backend.currentTitle : qsTr("The message box"), keywords: "message" },
         { title: qsTr("Jarvis Guide"), icon: "book", run: () => shell.showView("guide"), show: true,
           subtitle: qsTr("How to use Jarvis"), keywords: "help" },
+        // Linux: the default look's views of their own (on a Mac they are Settings tabs, below)
+        { title: qsTr("Commands"), icon: "slash", keys: root.viewKey("commands"), run: () => shell.showView("commands"),
+          show: !KeyNames.onMac(), subtitle: qsTr("Slash commands, skills and things to ask"), keywords: "skills slash" },
+        { title: qsTr("Controls"), icon: "toggle", keys: root.viewKey("controls"), run: () => shell.showView("controls"),
+          show: !KeyNames.onMac() && kit.available, subtitle: qsTr("Voice, wake word, gestures, live background, nudges, animation"),
+          keywords: "switches voice wake gestures saver motion animation" },
+        { title: qsTr("Connections"), icon: "plug", keys: root.viewKey("connections"), run: () => shell.showView("connections"),
+          show: !KeyNames.onMac(), subtitle: qsTr("Gmail, Calendar, GitHub, Vercel, the Hub, MCP servers"), keywords: "connect sign in links" },
     ]
     readonly property var windowCommands: [
         { title: qsTr("New Chat"), icon: "compose", keys: "⌘N", run: () => shell.startNewChat() },
@@ -169,19 +182,68 @@ Popup {
           show: backend.canOpenTerminal && backend.currentId.length > 0 && !backend.busy, subtitle: qsTr("This chat, in a terminal") },
         { title: backend.readAloud ? qsTr("Stop Reading Replies Aloud") : qsTr("Read Replies Aloud"), icon: "speaker",
           run: () => backend.readAloud = !backend.readAloud, show: backend.canReadAloud, keywords: "voice speak" },
-        { title: qsTr("Stop Talking"), icon: "stop", keys: "⌃⌥.", run: () => kit.stopSpeaking(),
+        { title: qsTr("Stop Talking"), icon: "stop", keys: KeyNames.onMac() ? "⌃⌥." : "", run: () => kit.stopSpeaking(),
           show: kit.available && !!kit.status.speaking, keywords: "quiet" },
-        { title: qsTr("Look at This Window"), icon: "eye", keys: "⌃⌥L", run: () => kit.look(), show: kit.available,
+        { title: qsTr("Look at This Window"), icon: "eye", keys: KeyNames.onMac() ? "⌃⌥L" : "", run: () => kit.look(), show: kit.available,
           keywords: "window screenshot" },
         { title: qsTr("Where Was I?"), icon: "retry", run: () => kit.whereWasI(), show: kit.available, keywords: "resume context" },
         { title: qsTr("Keyboard Shortcuts"), icon: "keyboard", keys: "⌘/", run: () => shell.showShortcuts(), show: true, keywords: "keys help" },
+        { title: qsTr("Notifications"), icon: "bell", keys: "⌘J", run: () => shell.toggleNotifications(), show: activity.available,
+          subtitle: activity.unread > 0 ? qsTr("%1 unread").arg(activity.unread) : "", keywords: "bell unread alerts" },
+        { title: qsTr("Mark All Notifications Read"), icon: "check", run: () => activity.markAllRead(),
+          show: activity.available && activity.unread > 0, typed: true, keywords: "notifications bell" },
+        { title: qsTr("Answer Today's Question"), icon: "bubble", run: () => shell.showView("foryou"),
+          show: !!kit.question.waiting, subtitle: kit.question.text || "", keywords: "for you daily question" },
+        { title: qsTr("Ask Today's Question Now"), icon: "bubble", run: () => { kit.askQuestionNow(); shell.showView("foryou") },
+          show: kit.hasInterview && !kit.question.waiting && !kit.question.asked && !kit.questionBusy, typed: true,
+          keywords: "for you daily question interview" },
+        { title: qsTr("Ask the Last Message Again"), icon: "retry", run: () => { backend.retry(); shell.focusComposer() },
+          show: shell && shell.view === "chat" && !backend.busy && backend.entries.count > 0, typed: true, keywords: "retry again" },
+        { title: qsTr("Focus for 25 Minutes"), icon: "timer", run: () => kit.startFocus(25),
+          show: kit.available && (kit.status.focus || "") === "", typed: true, keywords: "timer pomodoro" },
+        { title: qsTr("Focus for 60 Minutes"), icon: "timer", run: () => kit.startFocus(60),
+          show: kit.available && (kit.status.focus || "") === "", typed: true, keywords: "timer pomodoro hour" },
+        { title: qsTr("End Focus"), icon: "stop", run: () => kit.stopFocus(),
+          show: kit.available && (kit.status.focus || "") !== "", keywords: "timer" },
+        { title: qsTr("Open the Jarvis Terminal"), icon: "terminal", run: () => kit.openJarvisTerminal(),
+          show: kit.available, typed: true, keywords: "session claude main" },
+        { title: qsTr("Check Connections Again"), icon: "retry", run: () => connections.refresh(), show: true, typed: true,
+          keywords: "links refresh connect" },
+        { title: qsTr("Quit Jarvis"), icon: "power", keys: "⌘Q", run: () => Qt.quit(), show: true, typed: true, keywords: "exit close" },
     ]
+    // The kit's switches (the default look's Controls), by name: "Turn Off Voice".
+    readonly property var switchRows: {
+        if (!kit.available) return []
+        const st = kit.status
+        const names = [["voice", qsTr("Voice")], ["wake", qsTr("the Wake Word")], ["gestures", qsTr("Gestures")],
+                       ["saver", qsTr("Battery Saver")], ["theme", qsTr("the Live Background")], ["nudges", qsTr("Nudges")]]
+        return names.map(n => {
+            const on = !!st[n[0]]
+            return { title: (on ? qsTr("Turn Off %1") : qsTr("Turn On %1")).arg(n[1]), icon: "toggle", typed: true,
+                     subtitle: on ? qsTr("On now") : qsTr("Off now"), keywords: "controls switch " + n[0],
+                     run: () => kit.setSwitch(n[0], !on) }
+        })
+    }
+    // The chat's model and effort by name: "Model: Opus 5.5", "Effort: High" (the model menu's rows).
+    readonly property var modelRows: backend.models.map(m => ({
+        title: qsTr("Model: %1").arg(m.id === "" ? qsTr("Default") : m.label), icon: "sparkle", typed: true,
+        subtitle: backend.model === m.id ? qsTr("Current") : m.group === "Antigravity" ? qsTr("Antigravity") : "",
+        keywords: "model switch " + (m.group || ""), run: () => { backend.model = m.id } }))
+        .concat(backend.efforts.map(e => ({
+        title: qsTr("Effort: %1").arg(e === "" ? qsTr("Default") : e), icon: "sparkle", typed: true,
+        subtitle: backend.effort === e ? qsTr("Current") : "", keywords: "effort thinking", run: () => { backend.effort = e } })))
+    // Timeline filters: "Timeline: Only PRs".
+    readonly property var timelineRows: !activity.available ? [] : [
+        ["runs", qsTr("Agent Runs")], ["prs", qsTr("PRs")], ["alerts", qsTr("Alerts")], ["briefs", qsTr("Briefs")], ["chats", qsTr("Chats")]
+    ].map(f => ({ title: qsTr("Timeline: Only %1").arg(f[1]), icon: "list", typed: true, keywords: "filter",
+                  run: () => shell.showTimeline(f[0]) }))
     readonly property var settingsTabs: [
         { title: qsTr("General Settings"), icon: "gear", keys: "⌘,", tab: "general",
           subtitle: qsTr("Working folder, language, reading aloud") },
         { title: qsTr("Voice Settings"), icon: "wave", tab: "voice", subtitle: qsTr("Voice replies, wake word, task nudges"),
           keywords: "controls mic" },
-        { title: qsTr("Island Settings"), icon: "capsule", tab: "island", subtitle: qsTr("The island, the rings, animation"),
+        { title: KeyNames.onMac() ? qsTr("Island Settings") : qsTr("HUD and Animation Settings"), icon: "capsule", tab: "island",
+          subtitle: KeyNames.onMac() ? qsTr("The island, the rings, animation") : qsTr("The live background, animation"),
           keywords: "controls hud motion" },
         { title: qsTr("Connections Settings"), icon: "plug", tab: "connections",
           subtitle: qsTr("Gmail, Calendar, GitHub, Vercel, the Hub, MCP servers"), keywords: "connect sign in" },
@@ -205,7 +267,7 @@ Popup {
             // the agent's other actions only when the words go beyond its name ("talk", "report", "off")
             const beyondName = words.some(w => wordAt(nameLower, w) < 0)
             const run = () => kit.agentRun(a.id)
-            const status = a.state === "running" ? qsTr("Running now") : a.state === "off" ? qsTr("Off on this Mac") : ago(a.lastMs)
+            const status = a.state === "running" ? qsTr("Running now") : a.state === "off" ? ((Qt.platform.os === "osx") ? qsTr("Off on this Mac") : qsTr("Off on this computer")) : ago(a.lastMs)
             const rows = [
                 { title: qsTr("Run %1 Now").arg(name), subtitle: status, icon: "play", keys: "⌘↩", run: run, alt: run,
                   verb: qsTr("Run"), keywords: "agent", show: a.state !== "running" },
@@ -214,9 +276,9 @@ Popup {
                 { title: qsTr("Read %1’s Report").arg(name), subtitle: qsTr("The last run's full report"), icon: "doc",
                   run: () => kit.agentOpen(a.id), alt: run, keywords: "agent open", secondary: true, show: !!a.report },
                 a.state === "off"
-                    ? { title: qsTr("Switch %1 On").arg(name), subtitle: qsTr("Runs on its schedule on this Mac"), icon: "power",
+                    ? { title: qsTr("Switch %1 On").arg(name), subtitle: ((Qt.platform.os === "osx") ? qsTr("Runs on its schedule on this Mac") : qsTr("Runs on its schedule on this computer")), icon: "power",
                         run: () => kit.agentEnable(a.id), alt: run, keywords: "agent enable", secondary: true }
-                    : { title: qsTr("Switch %1 Off").arg(name), subtitle: qsTr("Stops it running on this Mac"), icon: "power",
+                    : { title: qsTr("Switch %1 Off").arg(name), subtitle: ((Qt.platform.os === "osx") ? qsTr("Stops it running on this Mac") : qsTr("Stops it running on this computer")), icon: "power",
                         run: () => kit.agentDisable(a.id), alt: run, keywords: "agent disable", secondary: true },
             ]
             for (const r of rows)
@@ -226,6 +288,35 @@ Popup {
                           run: () => kit.agentsReview(""), keywords: "agents improve", show: !kit.reviewRunning }
         if (suggest.show && matches(suggest)) out.push(suggest)
         return out.slice(0, 8)
+    }
+    // The latest runs and announcements (running ones first): open in the panel.
+    function activityRows() {
+        if (!activity.available) return []
+        const r = activity.recap || {}
+        const seen = {}
+        const latest = (r.running || []).concat(activity.notifications).filter(e => {
+            if (!e || !e.id || seen[e.id]) return false
+            seen[e.id] = true
+            return true
+        })
+        return latest.slice(0, words.length === 0 ? 3 : 12).map(e => ({
+            title: e.title || "", icon: e.status === "running" ? "play" : e.status === "bad" ? "alert" : "list",
+            subtitle: e.status === "running" ? qsTr("Running") : Qt.formatDateTime(new Date(e.time), "ddd HH:mm"),
+            keywords: (e.project || "") + " " + (e.kind || ""), run: () => shell.openEntry(e) }))
+    }
+    // The agents' Claude Code sessions (jarvis-agent open), in their terminal.
+    function sessionRows() {
+        if (words.length === 0 || !kit.available) return []
+        return (kit.agents || []).map(a => ({ title: qsTr("Open %1 in Terminal").arg(a.title), subtitle: a.repo || "", icon: "terminal",
+                                              keywords: "agent session " + a.name, run: () => kit.openAgent(a.name) }))
+                                 .filter(r => matches(r)).slice(0, 6)
+    }
+    // The open steps in For You, by what they say.
+    function stepRows() {
+        if (words.length === 0 || !kit.hasHuman) return []
+        return kit.human.filter(i => i.open).map(i => ({ title: i.text, subtitle: i.project || "", icon: "tray", keywords: "for you step",
+                                                         run: () => { shell.showView("foryou"); shell.openStep(i) } }))
+                        .filter(r => matches(r)).slice(0, 6)
     }
     function commandRows() {
         if (words.length === 0) return []
@@ -260,14 +351,28 @@ Popup {
             out.push({ header: name })
             for (const i of shown) out.push(i)
         }
+        // what is open in the inspector first: its actions by name
+        if (shell && shell.inspectorRows) group(qsTr("Open in the Panel"), shell.inspectorRows())
         group(qsTr("Go to"), goTo)
-        group(qsTr("Agents"), agentRows())
-        group(qsTr("Commands"), windowCommands.concat(commandRows()))
+        group(qsTr("Recent Activity"), activityRows())
+        group(qsTr("Agents"), agentRows().concat(sessionRows()))
+        group(qsTr("For You"), stepRows())
+        group(qsTr("Commands"), windowCommands.concat(switchRows, timelineRows, modelRows, commandRows()))
         group(qsTr("Chats"), chatRows(), true)
         group(qsTr("Settings"), words.length === 0
               ? [{ title: qsTr("Settings"), subtitle: qsTr("Every setting, in its own window"), icon: "gear", keys: "⌘,",
                    run: () => shell.openSettings("general") }]
               : settingsTabs.map(t => Object.assign({ run: () => shell.openSettings(t.tab) }, t)))
+        // the last rows: the typed words as a question for Jarvis, or a step for yourself
+        if (words.length > 0) {
+            const text = field.text.trim()
+            const ask = [{ title: qsTr("Ask Jarvis: “%1”").arg(text), icon: "compose", subtitle: qsTr("A new chat"),
+                           run: () => shell.askJarvis(text) }]
+            if (kit.hasHuman)
+                ask.push({ title: qsTr("Add to For You: “%1”").arg(text), icon: "tray", subtitle: qsTr("A step only you can do"),
+                           run: () => { kit.addHuman(text); shell.showView("foryou") } })
+            group(qsTr("Ask"), ask, true)
+        }
         return out
     }
     onRowsChanged: selected = firstSelectable(0, 1)
@@ -441,7 +546,7 @@ Popup {
                     anchors.right: parent.right
                     anchors.rightMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
-                    text: entry.modelData.keys || ""
+                    text: KeyNames.label(entry.modelData.keys || "")
                     color: entry.lit ? Qt.alpha(theme.onAccent, 0.8) : theme.text2
                     font.pixelSize: 12
                     font.letterSpacing: 0.5

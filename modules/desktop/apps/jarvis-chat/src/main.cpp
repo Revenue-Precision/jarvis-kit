@@ -104,11 +104,18 @@ int main(int argc, char *argv[]) {
     QQuickStyle::setStyle(macLook ? "Basic" : "JarvisStyle");
 
     // Inter (SIL OFL, bundled): a UI face with even rhythm, open shapes and
-    // tabular figures, the same everywhere the app runs (the Mac look keeps the
-    // system font).
+    // tabular figures, the same everywhere the app runs (on a Mac the Mac look keeps
+    // the system font).
     for (const char *weight : {"Regular", "Medium", "SemiBold", "Bold"})
         QFontDatabase::addApplicationFont(QString(":/fonts/Inter-%1.ttf").arg(weight));
-    if (!macLook && QFontDatabase::families().contains("Inter")) {
+    // The Mac look on Linux takes Inter too: left to the desktop it got whatever font the
+    // session hands Qt (on Omarchy a wide monospace one), not the UI face the look is drawn for.
+#ifdef Q_OS_MACOS
+    const bool useInter = false;
+#else
+    const bool useInter = true;
+#endif
+    if (useInter && QFontDatabase::families().contains("Inter")) {
         QFont font("Inter");
         font.setPixelSize(13);
         font.setHintingPreference(QFont::PreferNoHinting);
@@ -122,6 +129,7 @@ int main(int argc, char *argv[]) {
 
     // JARVIS_CHAT_THEME_DIR: another Omarchy theme folder (for screenshots in light mode).
     Theme theme(qEnvironmentVariable("JARVIS_CHAT_THEME_DIR"));
+    theme.setMacLook(macLook);
     Picker picker;
     Backend backend(BackendPaths::defaults(), &picker);
     Kit kit;

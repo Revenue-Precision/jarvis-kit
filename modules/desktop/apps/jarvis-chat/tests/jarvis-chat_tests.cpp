@@ -7874,7 +7874,13 @@ ApplicationWindow {
         QVERIFY(itemTitled(pane(), "title", "Voice replies"));
         QVERIFY(itemTitled(pane(), "title", "Task nudges"));
         QVERIFY(open("island"));
+#ifdef Q_OS_MACOS
         QTRY_VERIFY(pane() && itemTitled(pane(), "title", "Rings behind the windows"));
+#else
+        // the Mac look on Linux: the HUD's live background, and the kit's animation setting
+        QTRY_VERIFY(pane() && itemTitled(pane(), "title", "Theme mode"));
+        QVERIFY(pane()->findChild<QObject *>("motionControl"));
+#endif
         QVERIFY(open("advanced"));
         QTRY_VERIFY(pane() && itemTitled(pane(), "title", "Hand gestures"));
         QVERIFY(QMetaObject::invokeMethod(itemTitled(pane(), "title", "Battery saver"), "toggled", Q_ARG(bool, false)));
@@ -7997,7 +8003,12 @@ ApplicationWindow {
 
         // every Settings tab by name
         for (const auto &[words, title, call] : std::vector<std::tuple<QString, QString, QString>>{
-                 {"island", "Island Settings", "settings:island"}, {"agents settings", "Agents Settings", "settings:agents"},
+#ifdef Q_OS_MACOS
+                 {"island", "Island Settings", "settings:island"},
+#else
+                 {"hud", "HUD and Animation Settings", "settings:island"},   // the Mac look on Linux: no island
+#endif
+                 {"agents settings", "Agents Settings", "settings:agents"},
                  {"grok", "Models Settings", "settings:models"}, {"ollama", "Models Settings", "settings:models"},
                  {"advanced", "Advanced Settings", "settings:advanced"}, {"language", "General Settings", "settings:general"}}) {
             search(words);
@@ -8007,8 +8018,10 @@ ApplicationWindow {
             QCOMPARE(window->property("calls").toStringList().last(), call);
         }
 
+        // nothing matches: only the last rows, the words as a question for Jarvis (as in the default look)
         search("zzqx nothing");
-        QCOMPARE(palette->property("rows").toList().size(), 0);
+        QCOMPARE(headers(), QStringList({"Ask"}));
+        QVERIFY(rowIndex("Ask Jarvis: “zzqx nothing”") >= 0);
 
         qInstallMessageHandler(previous);
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));

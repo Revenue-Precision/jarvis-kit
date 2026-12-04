@@ -10,6 +10,8 @@ import "settings"
 KitPage {
     icon: "slash"
     id: page
+    // On a Mac these live in Settings (its panes below); the Mac look on Linux keeps this page's own content.
+    readonly property bool macPanes: isMac && (Qt.platform.os === "osx" || Qt.platform.os === "macos")
     title: qsTr("Commands")
     subtitle: qsTr("Click one to put it in the message box, add any details and send. Your own slash commands and skills work in the chat; Claude Code's built-in ones (/model, /compact, /resume…) need the terminal.")
     canRefresh: true
@@ -21,7 +23,7 @@ KitPage {
     // Example phrases from the bar panel's help view (the kit's voice commands
     // work in the chat as well, and more besides).
     readonly property var examples: [
-        isMac ? { title: qsTr("Your Mac"), say: [qsTr("Open Safari"), qsTr("Put this window on the left half"), qsTr("Turn the volume down"), qsTr("Lock the screen")] }
+        page.macPanes ? { title: qsTr("Your Mac"), say: [qsTr("Open Safari"), qsTr("Put this window on the left half"), qsTr("Turn the volume down"), qsTr("Lock the screen")] }
               : { title: qsTr("Desktop"), say: [qsTr("Open Discord"), qsTr("Go to workspace 2"), qsTr("Set me up for work"), qsTr("Lock the screen")] },
         { title: qsTr("Jobs"), note: qsTr("Go and · look into · research · find out. Runs in the background and reports back."),
           say: [qsTr("Go and find three CRM tools under £50 a month"), qsTr("Look into why the build fails in jarvis-kit"), qsTr("Any jobs running?")] },
@@ -32,17 +34,17 @@ KitPage {
         { title: qsTr("Documents"), say: [qsTr("Write a one-page brief on our Q1 plan and put it in a doc")] }
     ]
 
-    SectionTitle { visible: !isMac; text: qsTr("Your commands and skills") }
+    SectionTitle { visible: !page.macPanes; text: qsTr("Your commands and skills") }
     Text {
         Layout.fillWidth: true
-        visible: !isMac && page.commands.length === 0
+        visible: !page.macPanes && page.commands.length === 0
         text: qsTr("None yet. Commands live in ~/.claude/commands, skills in ~/.claude/skills (or the working folder's .claude).")
         color: theme.muted
         font.pixelSize: theme.textMd
         wrapMode: Text.Wrap
     }
     GridLayout {
-        visible: !isMac
+        visible: !page.macPanes
         Layout.fillWidth: true
         columns: page.width > 700 ? 2 : 1
         rowSpacing: theme.sp(6)
@@ -77,7 +79,7 @@ KitPage {
     }
 
     Repeater {
-        model: kit.available && !isMac ? page.examples : []
+        model: kit.available && !page.macPanes ? page.examples : []
         delegate: ColumnLayout {
             id: group
             required property var modelData
@@ -113,8 +115,8 @@ KitPage {
     // Mac: the same commands and things to ask, as Settings rows
     Loader {
         id: macPane
-        active: isMac
-        visible: isMac
+        active: page.macPanes
+        visible: page.macPanes
         Layout.fillWidth: true
         Layout.maximumWidth: 560
         sourceComponent: CommandsPane { onPromptChosen: (text) => page.promptChosen(text) }

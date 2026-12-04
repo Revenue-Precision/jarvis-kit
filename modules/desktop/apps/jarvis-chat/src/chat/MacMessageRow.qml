@@ -90,6 +90,34 @@ Item {
         id: userBubble
         Item {
             implicitHeight: bubble.height
+            // On hover, left of the bubble: Copy, and Edit (the words back in the message box).
+            Row {
+                anchors.right: bubble.left
+                anchors.rightMargin: 4
+                anchors.bottom: bubble.bottom
+                spacing: 2
+                visible: row.text.length > 0
+                opacity: rowHover.hovered ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Mac.motion.fast } }
+                MacIconButton {
+                    id: userCopy
+                    property bool copied: false
+                    small: true
+                    icon: copied ? "check" : "copy"
+                    iconColor: hovered ? theme.text : theme.text3
+                    toolTip: copied ? qsTr("Copied") : qsTr("Copy")
+                    onClicked: { backend.copyText(row.text); copied = true; userCopied.restart() }
+                    Timer { id: userCopied; interval: 1500; onTriggered: userCopy.copied = false }
+                }
+                MacIconButton {
+                    objectName: "editMessage"
+                    small: true
+                    icon: "pencil"
+                    iconColor: hovered ? theme.text : theme.text3
+                    toolTip: qsTr("Edit in the Message Box")
+                    onClicked: if (row.view && row.view.editRequested) row.view.editRequested(row.text)
+                }
+            }
             Rectangle {
                 id: bubble
                 anchors.right: parent.right

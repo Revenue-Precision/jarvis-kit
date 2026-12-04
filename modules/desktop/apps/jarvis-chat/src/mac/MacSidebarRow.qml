@@ -19,6 +19,7 @@ Item {
     property string text
     property bool selected: false
     property int count: 0            // a grey count (0 hides it)
+    property string note: ""         // a short grey word in its place ("$4.20 · agy 12%"); a count wins
     property int badge: 0            // an orange needs-you pill (0 hides it)
     property string shortcut: ""     // "⌘N", on hover or when selected
     property string toolTip: ""
@@ -122,6 +123,14 @@ Item {
             visible: !shortcutText.visible && !pill.visible && root.count > 0
             text: String(root.count)
             color: theme.text2
+            font: Mac.font.callout
+        }
+        Text {
+            id: noteText
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !shortcutText.visible && !pill.visible && !countText.visible && root.note.length > 0
+            text: root.note
+            color: theme.text3
             font: Mac.font.callout
         }
         // the chevron: a click on it opens or closes the rows under this one (the row's own click is the rest of it)

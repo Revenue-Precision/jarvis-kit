@@ -16,6 +16,12 @@ Item {
     property int leadingInset: 12
     signal sidebarToggled()
     signal paletteRequested()
+    signal notificationsRequested()
+    // Linux (the Mac look there): the bell for the notification centre (Ctrl+J), with the
+    // unread count; on a Mac they reach the desktop (Notification Centre and the island).
+    property bool showBell: false
+    property int unread: 0
+    property bool notificationsOpen: false
 
     implicitHeight: Mac.size.toolbar
     Accessible.role: Accessible.ToolBar
@@ -68,6 +74,30 @@ Item {
             toolTip: qsTr("Search or Type a Command")
             shortcut: "⌘K"
             onClicked: root.paletteRequested()
+        }
+        Item {
+            visible: root.showBell
+            anchors.verticalCenter: parent.verticalCenter
+            width: bell.width
+            height: bell.height
+            MacIconButton {
+                id: bell
+                objectName: "notificationsButton"
+                icon: "bell"
+                active: root.notificationsOpen
+                toolTip: root.unread > 0 ? qsTr("Notifications (%1 unread)").arg(root.unread) : qsTr("Notifications")
+                shortcut: "⌘J"
+                onClicked: root.notificationsRequested()
+            }
+            MacBadge {
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.rightMargin: -4
+                anchors.topMargin: -3
+                count: root.unread
+                text: root.unread > 99 ? "99+" : String(root.unread)
+                kind: "accent"
+            }
         }
     }
     Rectangle {

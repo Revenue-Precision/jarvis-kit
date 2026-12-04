@@ -13,6 +13,11 @@ import "."
 Item {
     id: root
     signal promptChosen(string text, bool sendNow)
+    // The recap's ("Since you were last here", RecapCard), as on the default look's start screen.
+    signal entryChosen(var entry)
+    signal timelineRequested()
+    signal projectRequested(string project)
+    signal forYouRequested()
 
     readonly property string folderName: backend.currentFolder.split("/").filter(p => p.length > 0).pop() || backend.displayFolder
     readonly property string step: !backend.claudeFound ? "install"
@@ -214,6 +219,19 @@ Item {
                 wrapMode: Text.Wrap
             }
 
+            // ---- returning: what happened while you were away ----
+            Item { visible: recap.visible; width: 1; height: 20 }
+            RecapCard {
+                id: recap
+                objectName: "macRecap"
+                visible: root.ready && activity.available && backend.conversations.length > 0 && hasNews
+                width: parent.width
+                onEntryChosen: (entry) => root.entryChosen(entry)
+                onAllRequested: root.timelineRequested()
+                onProjectChosen: (project) => root.projectRequested(project)
+                onForYouRequested: root.forYouRequested()
+            }
+
             // ---- install or sign in: one primary button, then the three steps ----
             Column {
                 id: setup
@@ -244,7 +262,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     Text {
                         text: root.step === "install" ? qsTr("Installs from claude.ai. It takes a minute or two.")
-                                                      : qsTr("Uses Claude Code on this Mac")
+                                                      : ((Qt.platform.os === "osx") ? qsTr("Uses Claude Code on this Mac") : qsTr("Uses Claude Code on this computer"))
                         color: theme.text2
                         font: Mac.font.callout
                     }
