@@ -2,6 +2,9 @@
 
 ## [Unreleased] - 2026-11-16
 
+### Fixed
+- **Mac: only one Jarvis Chat in Spotlight.** Building Jarvis Chat (`jarvis apps`, or an update) now moves the new app into Applications instead of copying it, so no second "Jarvis Chat" is left in the kit's build folder for Spotlight to show beside the real one. The .dmg stays in the build folder.
+
 ### Added
 - **Jarvis Chat on a Mac: Settings › Models, to connect your other AI tools without a terminal** (Jarvis Chat, `jarvis-models`). The model layer could already hand work to ChatGPT, Gemini, a model on your Mac and services with an API key, but only from Terminal (`jarvis-models connect`). Settings (⌘,) now has a **Models** tab that does the same:
   - **Tools you are signed in to:** ChatGPT (through `codex`), Gemini, Antigravity. One that is installed has a **Connect** button; one that isn't says what it needs.

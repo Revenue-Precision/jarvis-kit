@@ -580,7 +580,9 @@ apps)
     info "Building Jarvis Chat"
     if (cd "$A" && bin/build-mac) >> "$LOG" 2>&1 && [ -d "$A/build/mac/Jarvis Chat.app" ]; then
       mkdir -p "$DEST"; rm -rf "$DEST/Jarvis Chat.app.new"
-      if cp -R "$A/build/mac/Jarvis Chat.app" "$DEST/Jarvis Chat.app.new" && rm -rf "$DEST/Jarvis Chat.app" && mv "$DEST/Jarvis Chat.app.new" "$DEST/Jarvis Chat.app"; then
+      # moved, not copied: a second "Jarvis Chat" left in the kit's build folder shows up in Spotlight beside the real one
+      # (the next build starts by emptying build/mac anyway; the .dmg stays there)
+      if mv "$A/build/mac/Jarvis Chat.app" "$DEST/Jarvis Chat.app.new" && rm -rf "$DEST/Jarvis Chat.app" && mv "$DEST/Jarvis Chat.app.new" "$DEST/Jarvis Chat.app"; then
         [ -n "$tree" ] && echo "$tree" > "$APPST/jarvis-chat.built"
         ok "Jarvis Chat is in $DEST (open it from Spotlight, or run: jarvis)"
         if pgrep -x jarvis-chat >/dev/null 2>&1; then

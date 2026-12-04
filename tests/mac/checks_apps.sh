@@ -45,6 +45,7 @@ check "a Mac without Jarvis Chat: an update builds nothing and says nothing abou
 mkdir -p "$APP/Contents/MacOS"; echo old > "$APP/Contents/MacOS/build-number"   # the app you built a while ago
 AUPD "$T/apps-upd1.log"; rc=$?
 check "a Mac with Jarvis Chat: the update rebuilds it and puts the new one in place" "[ $rc = 0 ] && [ \"\$(abuilds)\" = 1 ] && [ \"\$(cat '$APP/Contents/MacOS/build-number')\" = 1 ] && [ ! -e '$APP.new' ] && [ \"\$(cat '$ASA/jarvis-chat.built')\" = \"\$(atree)\" ]"
+check "...moved there, not copied: no second Jarvis Chat is left in the build folder for Spotlight to find" "[ ! -e '$AC/build/mac/Jarvis Chat.app' ] && [ -d '$APP' ]"
 check "...and tells you, in a notification and in the update's report" "atold | grep -qx 'Jarvis Chat updated: The new Jarvis Chat is installed.' && grep -qx -- '- The new Jarvis Chat is installed.' '$ASA/last-run.md'"
 AUPD "$T/apps-upd2.log"
 check "an update that didn't change the app builds nothing more and tells nothing more" "[ \"\$(abuilds)\" = 1 ] && [ \"\$(atold | grep -c 'Jarvis Chat')\" = 1 ] && [ ! -s '$ASA/last-run.md' ]"
