@@ -10,11 +10,26 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSaveFile>
+#include <QStandardPaths>
+
+#ifdef Q_OS_UNIX
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 namespace {
 constexpr int kJobs = 12;
 constexpr int kBriefs = 14;
 constexpr int kDescription = 160;
+constexpr int kBriefTickMs = 2000;
+#ifndef Q_OS_UNIX
+// Where it can't tell whether morning-brief is still running: give up after 20 minutes
+// (its own timeouts add up to 990 s: 90 + 120 + 300 + 480). Where it can, never while it runs.
+constexpr int kBriefTicks = 20 * 60 * 1000 / kBriefTickMs;
+#endif
+// brief-watch writes its stamp, waits 3 s, then starts morning-brief.
+constexpr qint64 kStampFreshMs = 30 * 1000;
 
 QByteArray readAll(const QString &path) {
     QFile file(path);
@@ -47,6 +62,7 @@ KitPaths KitPaths::defaults() {
     // JARVIS_CHAT_PERSONAL_STATE: another interview state folder (screenshots).
     const QString personal = qEnvironmentVariable("JARVIS_CHAT_PERSONAL_STATE");
     paths.personal = personal.isEmpty() ? home + "/.local/state/jarvis/personal" : personal;
+    paths.state = home + "/.local/state";
     return paths;
 }
 
@@ -71,6 +87,43 @@ Kit::Kit(const KitPaths &paths, QObject *parent) : QObject(parent), m_paths(path
     m_settle.setSingleShot(true);
     m_settle.setInterval(900);
     connect(&m_settle, &QTimer::timeout, this, &Kit::refresh);
+    m_briefWatch.setInterval(kBriefTickMs);
+    connect(&m_briefWatch, &QTimer::timeout, this, &Kit::briefTick);
+    // The tab opens in the look agents-view.json names, Plain when it names none,
+    // and follows it when the voice or a terminal changes it.
+    m_agentsTheme = configAgentsTheme();
+    connect(&m_configWatch, &QFileSystemWatcher::directoryChanged, this, &Kit::followConfigTheme);
+    connect(&m_configWatch, &QFileSystemWatcher::fileChanged, this, &Kit::followConfigTheme);
+    followConfigTheme();
+}
+
+QString Kit::configAgentsTheme() const {
+    const QJsonDocument config = QJsonDocument::fromJson(readAll(m_paths.config + "/agents-view.json"));
+    return config.isObject() && config.object().value("theme").toString() == "hud" ? "hud" : "plain";
+}
+
+void Kit::followConfigTheme() {
+    // Watched again each time: the folder may come later, and a file replaced by a new one is no longer watched.
+    if (!m_paths.config.isEmpty()) {
+        const QString file = m_paths.config + "/agents-view.json";
+        for (const QString &path : {m_paths.config, file})
+            if (QFileInfo::exists(path) && !m_configWatch.files().contains(path)
+                && !m_configWatch.directories().contains(path))
+                m_configWatch.addPath(path);
+    }
+    // While this window's own switch is being written, the look it shows stands.
+    if (m_themeWrites > 0)
+        return;
+    const QString theme = configAgentsTheme();
+    if (theme != m_agentsTheme) {
+        setShownAgentsTheme(theme);
+        emit agentsViewChanged();
+    }
+}
+
+void Kit::setShownAgentsTheme(const QString &theme) {
+    if (theme == "plain" || theme == "hud")
+        m_agentsTheme = theme;
 }
 
 Kit::~Kit() {
@@ -91,8 +144,13 @@ bool Kit::available() const { return isProgram("jarvis-ctl"); }
 
 void Kit::run(const QString &name, const QStringList &args, int timeoutMs,
               std::function<void(const QByteArray &, bool)> done) {
+    runFull(name, args, timeoutMs, [done](const QByteArray &out, const QByteArray &, bool ok) { done(out, ok); });
+}
+
+void Kit::runFull(const QString &name, const QStringList &args, int timeoutMs,
+                  std::function<void(const QByteArray &, const QByteArray &, bool)> done) {
     if (!isProgram(name)) {
-        done({}, false);
+        done({}, {}, false);
         return;
     }
     auto *process = new QProcess(this);
@@ -107,8 +165,9 @@ void Kit::run(const QString &name, const QStringList &args, int timeoutMs,
             return;
         m_running.removeAll(process);
         const QByteArray out = process->readAllStandardOutput();
+        const QByteArray err = process->readAllStandardError();
         process->deleteLater();
-        done(out, ok);
+        done(out, err, ok);
     };
     connect(process, &QProcess::finished, this, [process, finish](int code, QProcess::ExitStatus status) {
         Q_UNUSED(process);
@@ -142,8 +201,13 @@ void Kit::refresh() {
         m_statusLoading = false;
         const QJsonDocument doc = QJsonDocument::fromJson(out);
         if (doc.isObject()) {
-            m_status = doc.object().toVariantMap();
-            emit statusChanged();
+            // Asked every few seconds, and nearly always the same: only a change is news
+            // (everything showing a switch or a count would be worked out again for nothing).
+            const QVariantMap status = doc.object().toVariantMap();
+            if (status != m_status) {
+                m_status = status;
+                emit statusChanged();
+            }
         }
     });
 }
@@ -171,6 +235,224 @@ void Kit::stopSpeaking() { launch("jarvis-dismiss", {}); }
 void Kit::whereWasI() { launch("jarvis-whereami", {}); }
 void Kit::look() { launch("jarvis-look", {}); }
 void Kit::readBriefAloud() { launch("jarvis-brief", {"say", "today"}); }
+
+// Make It Now. morning-brief only reads (your tasks, yesterday's work, and with the
+// work module the calendar and email through read-only tools), then writes today's
+// brief, adds its tasks to your list, says it and opens it: it sends nothing to
+// anyone. brief-watch's stamp is written first, so the next unlock doesn't make a
+// second brief today.
+void Kit::makeBrief() {
+    if (makingBrief())
+        return;
+    if (!isProgram("morning-brief")) {
+        emit problem(tr("%1 isn't installed (it comes with the Jarvis kit).").arg("morning-brief"));
+        return;
+    }
+    // Already made today (brief-watch's run has finished): show it rather than make another.
+    if (todaysBriefWritten()) {
+        loadBriefs();
+        return;
+    }
+    // brief-watch has just written its stamp: its morning-brief starts in a moment.
+    if (stampSaysRunning()) {
+        watchBriefElsewhere();
+        return;
+    }
+    if (!m_paths.state.isEmpty() && QDir().mkpath(m_paths.state + "/brief")) {
+        QSaveFile stamp(m_paths.state + "/brief/done");
+        if (stamp.open(QIODevice::WriteOnly)) {
+            stamp.write(QDate::currentDate().toString(Qt::ISODate).toUtf8() + "\n");
+            if (stamp.commit())
+                m_ownStamp = QFileInfo(m_paths.state + "/brief/done").lastModified();
+        }
+    }
+    // Busy from now on. Whether one is already running is asked of pgrep without
+    // waiting for it here; briefProbed starts ours only if none is.
+    m_briefChecking = true;
+    emit briefsChanged();
+    if (!probeBriefElsewhere())
+        briefProbed(0);
+}
+
+void Kit::startBrief() {
+    qint64 pid = 0;
+    if (!QProcess::startDetached(program("morning-brief"), {}, QDir::homePath(), &pid) || pid <= 0) {
+        emit briefsChanged();   // no longer busy
+        emit problem(tr("Couldn't start the morning brief."));
+        return;
+    }
+    m_briefPid = pid;
+    m_ownBriefPids.append(pid);
+    m_briefTicks = 0;
+    m_briefWatch.start();
+    emit briefsChanged();
+}
+
+void Kit::lookForBrief() {
+    if (makingBrief() || !isProgram("morning-brief"))
+        return;
+    if (todaysBriefWritten()) {
+        const QString today = QDate::currentDate().toString(Qt::ISODate);
+        if (m_briefs.isEmpty() || m_briefs.first().toMap().value("date").toString() != today)
+            loadBriefs();
+        return;
+    }
+    if (stampSaysRunning())
+        watchBriefElsewhere();
+    else
+        probeBriefElsewhere();   // briefProbed watches the run it finds
+}
+
+void Kit::watchBriefElsewhere() {
+    m_briefElsewhere = true;
+    m_briefTicks = 0;
+    m_briefWatch.start();
+    emit briefsChanged();
+}
+
+// brief-watch has just written today's stamp (it starts morning-brief 3 s later), and
+// this window didn't write it.
+bool Kit::stampSaysRunning() const {
+    if (m_paths.state.isEmpty())
+        return false;
+    const QString stampPath = m_paths.state + "/brief/done";
+    const QFileInfo stamp(stampPath);
+    const QDateTime written = stamp.lastModified();
+    return stamp.isFile() && written != m_ownStamp
+        && qAbs(written.msecsTo(QDateTime::currentDateTime())) < kStampFreshMs
+        && QString::fromUtf8(readAll(stampPath)).trimmed() == QDate::currentDate().toString(Qt::ISODate);
+}
+
+// Asks pgrep, in the background, whether a morning-brief this window didn't start is
+// running: brief-watch's or another window's, its own path run by a shell or directly,
+// with no arguments (a --dry-run doesn't count). The pattern starts with ^, so it
+// matches neither pgrep itself nor this app. The answer goes to briefProbed: 1 running,
+// 0 none, -1 unknown (pgrep didn't answer in time). Returns false, and asks nothing,
+// where pgrep can't be used; true when an answer is coming (one already on its way counts).
+bool Kit::probeBriefElsewhere() {
+#ifdef Q_OS_UNIX
+    if (m_briefProbe)
+        return true;
+    QString pgrep = QStandardPaths::findExecutable("pgrep");
+    for (const char *candidate : {"/usr/bin/pgrep", "/bin/pgrep"}) {
+        if (pgrep.isEmpty() && QFileInfo(QString::fromLatin1(candidate)).isExecutable())
+            pgrep = QString::fromLatin1(candidate);
+    }
+    if (pgrep.isEmpty())
+        return false;
+    QString path;   // the program's path, as an extended regular expression
+    for (const QChar c : program("morning-brief")) {
+        if (QStringLiteral("\\.[]()*+?{}|^$").contains(c))
+            path += QLatin1Char('\\');
+        path += c;
+    }
+    auto *process = new QProcess(this);
+    m_briefProbe = process;
+    auto answer = [this, process](int running) {
+        if (m_briefProbe != process)
+            return;   // answered already
+        m_briefProbe = nullptr;
+        process->deleteLater();
+        briefProbed(running);
+    };
+    connect(process, &QProcess::finished, this, [this, process, answer](int, QProcess::ExitStatus status) {
+        if (status != QProcess::NormalExit) {
+            answer(-1);
+            return;
+        }
+        // Runs started here are left out: once they've written the brief, they are only saying it.
+        bool found = false;
+        const QStringList pids = QString::fromUtf8(process->readAllStandardOutput()).split('\n', Qt::SkipEmptyParts);
+        for (const QString &pid : pids)
+            found = found || !m_ownBriefPids.contains(pid.trimmed().toLongLong());
+        answer(found ? 1 : 0);
+    });
+    connect(process, &QProcess::errorOccurred, this, [answer](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            answer(0);
+    });
+    QTimer::singleShot(3000, process, [process] { process->kill(); });   // finished then says unknown
+    process->start(pgrep, {"-U", QString::number(::getuid()), "-f", "^(([^ ]*/)?(ba|z|da)?sh )?" + path + "$"});
+    return true;
+#else
+    return false;
+#endif
+}
+
+void Kit::briefProbed(int running) {
+    if (m_briefChecking) {   // Make It Now, waiting to start its own
+        m_briefChecking = false;
+        if (running == 1) {
+            // Not ours after all: age the stamp written for it, so other windows don't
+            // take it for brief-watch's start and wait on it after that run has ended.
+            const QString stampPath = m_paths.state + "/brief/done";
+            QFile stamp(stampPath);
+            if (!m_paths.state.isEmpty() && QFileInfo(stampPath).lastModified() == m_ownStamp
+                && stamp.open(QIODevice::ReadWrite)
+                && stamp.setFileTime(QDateTime::currentDateTime().addMSecs(-2 * kStampFreshMs), QFileDevice::FileModificationTime))
+                m_ownStamp = QFileInfo(stampPath).lastModified();
+            watchBriefElsewhere();
+        } else if (todaysBriefWritten())
+            loadBriefs();   // emits briefsChanged
+        else
+            startBrief();
+        return;
+    }
+    if (m_briefElsewhere) {   // still running? (an unknown answer keeps waiting)
+        if (running == 0 && !stampSaysRunning() && !todaysBriefWritten())
+            endBriefWatch(false);
+        return;
+    }
+    if (running == 1 && !makingBrief() && !todaysBriefWritten())   // lookForBrief found one
+        watchBriefElsewhere();
+}
+
+bool Kit::todaysBriefWritten() const {
+    const QFileInfo brief(m_paths.briefs + "/" + QDate::currentDate().toString(Qt::ISODate) + ".md");
+    return brief.isFile() && brief.size() > 0;
+}
+
+void Kit::briefTick() {
+    // Done when today's brief is there (it is still being read aloud), or when
+    // morning-brief has ended without one. Never while it's still running.
+    ++m_briefTicks;
+    if (todaysBriefWritten()) {
+        endBriefWatch(true);
+        return;
+    }
+    if (m_briefElsewhere) {
+        if (stampSaysRunning())
+            return;
+#ifdef Q_OS_UNIX
+        // Asked in the background; briefProbed ends the wait when none is running.
+        if (!probeBriefElsewhere())
+            endBriefWatch(false);
+#else
+        if (m_briefTicks >= kBriefTicks)
+            endBriefWatch(false);
+#endif
+        return;
+    }
+#ifdef Q_OS_UNIX
+    // Detached, it belongs to init, which collects it when it ends.
+    const bool alive = ::kill(pid_t(m_briefPid), 0) == 0;
+#else
+    const bool alive = m_briefTicks < kBriefTicks;
+#endif
+    if (!alive)
+        endBriefWatch(false);
+}
+
+void Kit::endBriefWatch(bool written) {
+    const bool ours = !m_briefElsewhere;
+    m_briefWatch.stop();
+    m_briefPid = 0;
+    m_briefElsewhere = false;
+    loadBriefs();   // emits briefsChanged
+    // A run brief-watch started tells of its own failure (a notification and last.log).
+    if (!written && ours)
+        emit problem(tr("Couldn't make the brief. What went wrong is in ~/.local/state/brief/last.log."));
+}
 void Kit::openAgent(const QString &name) { launch("jarvis-agent", {"open", name}); }
 void Kit::openJarvisTerminal() { launch("jarvis-session", {}); }
 
@@ -809,6 +1091,585 @@ QString Kit::readFile(const QString &path) const {
         const QString base = QFileInfo(root).canonicalFilePath();
         if (!base.isEmpty() && canonical.startsWith(base + "/"))
             return QString::fromUtf8(readAll(canonical));
+    }
+    return {};
+}
+
+// ---- the agents view (jarvis-agents) ----
+//
+// jarvis-agents does the work (systemd timers, the jobs folder, reports, the
+// review, the quick chat); the window only shows what it says and runs its
+// actions, each with a fixed argument list and never through a shell.
+
+namespace {
+constexpr int kAgentReport = 256 * 1024;
+constexpr int kAgentMessage = 4000;
+constexpr int kAgentTemplateNote = 600;   // the person's notes for a template's job (jarvis-routine keeps as many)
+constexpr int kAgentLine = 240;
+constexpr int kAgentDetail = 3000;
+
+qint64 epochMs(const QJsonValue &value) {
+    const double seconds = value.isDouble() ? value.toDouble() : value.isString() ? value.toString().toDouble() : 0;
+    return seconds > 0 ? qint64(seconds * 1000) : 0;
+}
+
+QString clipLine(const QString &text) {
+    return text.size() > kAgentLine ? text.left(kAgentLine - 1) + "…" : text;
+}
+
+QString firstLine(const QByteArray &out) {
+    for (const QString &line : QString::fromUtf8(out).split('\n')) {
+        const QString text = line.simplified();
+        if (!text.isEmpty())
+            return clipLine(text);
+    }
+    return {};
+}
+
+// A message as an argument: one that starts with a dash would read as an option.
+QString asArgument(const QString &text) { return text.startsWith('-') ? " " + text : text; }
+
+// The tab's look: "hud" only when jarvis-agents says so.
+QString themeName(const QJsonValue &value) { return value.toString() == "hud" ? "hud" : "plain"; }
+}  // namespace
+
+bool Kit::isAgentId(const QString &id) {
+    static const QRegularExpression safe("^[A-Za-z0-9][A-Za-z0-9_.@-]{0,79}$");
+    return safe.match(id).hasMatch();
+}
+
+// The services an agent works with, as the kit lists them ([{id, name, used}]): the page
+// shows their marks. An id is a short slug; anything else in the list is dropped.
+static QVariantList agentTools(const QJsonValue &value) {
+    static const QRegularExpression slug(QStringLiteral("^[a-z0-9][a-z0-9-]{0,39}$"));
+    QVariantList tools;
+    QStringList seen;
+    for (const auto &item : value.toArray()) {
+        const QJsonObject t = item.toObject();
+        const QString id = t.value("id").toString();
+        if (!slug.match(id).hasMatch() || seen.contains(id))
+            continue;
+        seen << id;
+        const QString name = t.value("name").toString().simplified().left(60);
+        tools.append(QVariantMap{{"id", id}, {"name", name.isEmpty() ? id : name}, {"used", t.value("used").toBool()}});
+        if (tools.size() == 8)
+            break;
+    }
+    return tools;
+}
+
+QVariantMap Kit::parseAgentsView(const QByteArray &json) {
+    const QJsonDocument doc = QJsonDocument::fromJson(json);
+    if (!doc.isObject() || !doc.object().value("agents").isArray())
+        return {{"ok", false}};
+    const QJsonObject all = doc.object();
+
+    // Blocks, in the order given; "other" (agents no block claims) goes last.
+    QVariantList groups;
+    QHash<QString, int> sides;
+    QVariantMap other;
+    for (const auto &value : all.value("groups").toArray()) {
+        const QJsonObject g = value.toObject();
+        const QString key = g.value("key").toString().trimmed();
+        if (key.isEmpty() || sides.contains(key))
+            continue;
+        const int side = g.value("side").toInt() == 1 ? 1 : 0;
+        sides.insert(key, side);
+        const QString title = g.value("title").toString().simplified();
+        const QVariantMap group{{"key", key}, {"title", title.isEmpty() ? key : title}, {"side", side}};
+        if (key == "other")
+            other = group;
+        else
+            groups.append(group);
+    }
+
+    static const QStringList states{"running", "ok", "failed", "idle", "off"};
+    QVariantList agents;
+    QStringList seen;
+    int running = 0, questions = 0, perSide[2] = {0, 0};
+    bool anyOther = false;
+    for (const auto &value : all.value("agents").toArray()) {
+        const QJsonObject a = value.toObject();
+        const QString id = a.value("id").toString();
+        if (!isAgentId(id) || seen.contains(id))
+            continue;
+        seen << id;
+        QString group = a.value("group").toString();
+        if (group.isEmpty() || group == "other" || !sides.contains(group)) {
+            group = "other";
+            anyOther = true;
+        } else {
+            perSide[sides.value(group)]++;
+        }
+        QString state = a.value("state").toString();
+        if (!states.contains(state))
+            state = "idle";
+        if (a.value("running").toBool())
+            state = "running";
+        running += state == "running";
+        const int waiting = qMax(0, a.value("questions").toInt());
+        questions += waiting;
+        const QString name = a.value("name").toString().simplified();
+        const QString unit = a.value("unit").toString();
+        agents.append(QVariantMap{{"id", id},
+                                  {"unit", unit.isEmpty() ? "jarvis-" + id : unit},
+                                  {"name", name.isEmpty() ? id : name},
+                                  {"group", group},
+                                  {"state", state},
+                                  {"running", state == "running"},
+                                  {"lastMs", epochMs(a.value("lastRun"))},
+                                  {"nextMs", epochMs(a.value("nextRun"))},
+                                  {"schedule", a.value("schedule").toString().simplified()},
+                                  {"summary", a.value("summary").toString().simplified()},
+                                  {"detail", a.value("detail").toString().trimmed().left(kAgentDetail)},
+                                  {"report", a.value("report").toString()},
+                                  {"jobId", a.value("jobId").toString()},
+                                  {"sessionId", a.value("sessionId").toString()},
+                                  {"script", a.value("script").toString()},
+                                  {"brief", a.value("brief").toString()},
+                                  {"tools", agentTools(a.value("tools"))},
+                                  {"questions", waiting},
+                                  {"suggestions", qMax(0, a.value("suggestions").toInt())}});
+    }
+    if (anyOther || !other.isEmpty()) {
+        if (other.isEmpty())  // on whichever side has fewer agents
+            other = QVariantMap{{"key", "other"}, {"title", "Other"}, {"side", perSide[0] <= perSide[1] ? 0 : 1}};
+        groups.append(other);
+    }
+
+    const QJsonValue runningValue = all.value("running"), waitingValue = all.value("waiting");
+    return QVariantMap{{"ok", true},
+                       {"agents", agents},
+                       {"groups", groups},
+                       {"running", runningValue.isDouble() ? runningValue.toInt() : running},
+                       {"waiting", waitingValue.isDouble() ? waitingValue.toInt() : questions},
+                       {"nextReviewMs", epochMs(all.value("nextReview"))},
+                       {"reviewRunning", all.value("reviewRunning").toBool()},
+                       {"theme", themeName(all.value("theme"))},
+                       {"you", all.value("you").toString().simplified()}};
+}
+
+QVariantMap Kit::parseAgentSuggestions(const QByteArray &json) {
+    const QJsonDocument doc = QJsonDocument::fromJson(json);
+    if (!doc.isObject() || !doc.object().value("items").isArray())
+        return {{"ok", false}};
+    static const QStringList kinds{"improve", "note", "question"};
+    static const QStringList statuses{"pending", "applying", "failed"};
+    QVariantList items;
+    for (const auto &value : doc.object().value("items").toArray()) {
+        const QJsonObject s = value.toObject();
+        const QString id = s.value("id").toString();
+        const QString title = s.value("title").toString().simplified();
+        if (!isAgentId(id) || title.isEmpty())
+            continue;
+        QString kind = s.value("kind").toString();
+        if (!kinds.contains(kind))
+            kind = "improve";
+        QString status = s.value("status").toString();
+        if (!statuses.contains(status))
+            status = "pending";
+        QStringList answers;
+        for (const auto &answer : s.value("answers").toArray())
+            if (!answer.toString().simplified().isEmpty())
+                answers << answer.toString().simplified();
+        const QString from = s.value("from").toString(), to = s.value("to").toString();
+        QString agent = s.value("agent").toString();
+        if (agent.isEmpty())
+            agent = !to.isEmpty() ? to : from;
+        const QString error = s.value("error").toString().simplified();
+        const QString detail = s.value("detail").toString().trimmed();
+        // What saying yes does, in full ("change"), and why it came up ("why"):
+        // jarvis-agents sends both, and whether yes starts a background job
+        // ("startsJob"). An older jarvis-agents sent only "detail" (the why, a
+        // blank line, then the change); its text is split only as a fallback.
+        static const QStringList yesNo{QStringLiteral("Yes, go ahead"), QStringLiteral("No")};
+        const bool modern = s.contains("change") || s.contains("why") || s.contains("startsJob");
+        QString change = s.value("change").toString().trimmed();
+        QString why = s.value("why").toString().trimmed();
+        bool startsJob = false;
+        if (modern) {
+            if (change.isEmpty() && why.isEmpty())
+                change = detail;
+            startsJob = kind == "question" && s.value("startsJob").toBool();
+        } else {
+            static const QRegularExpression chatWhy(QStringLiteral("^[^\\n]{1,80} in a quick chat: [^\\n]*\\n\\s*\\n"));
+            const QRegularExpressionMatch match = chatWhy.match(detail);
+            change = match.hasMatch() ? detail.mid(match.capturedLength()).trimmed() : detail;
+            if (match.hasMatch())
+                why = match.captured(0).trimmed();
+            startsJob = kind == "question" && answers == yesNo && title.startsWith("Start a job:");
+        }
+        // A question that starts a background job, or asks a plain yes to a
+        // change: the card shows all of what would be done before the yes.
+        const bool confirm = kind == "question" && (startsJob || answers == yesNo);
+        // Words the person said: only for a job a quick chat proposed, as
+        // jarvis-agents marks it (never because a why reads like a chat; a
+        // review writes its own whys). "<name> in a quick chat: " goes.
+        QString said;
+        if (modern && startsJob && !why.isEmpty()) {
+            static const QRegularExpression chatPrefix(QStringLiteral("^[^\\n]{1,80}? in a quick chat: "));
+            said = why;
+            said.remove(chatPrefix);
+            said = said.trimmed();
+        }
+        items.append(QVariantMap{{"id", id}, {"agent", agent}, {"kind", kind}, {"title", title},
+                                 {"detail", detail}, {"answers", answers},
+                                 {"change", change}, {"why", why}, {"said", said}, {"startsJob", startsJob},
+                                 {"confirm", confirm},
+                                 {"from", from}, {"to", to}, {"status", status},
+                                 {"error", status == "failed" ? clipLine(error) : QString()}});
+    }
+    const QJsonObject settings = doc.object().value("settings").toObject();
+    return QVariantMap{{"ok", true},
+                       {"items", items},
+                       {"settings", QVariantMap{{"notesGoAhead", settings.value("notesGoAhead").toBool()},
+                                                {"improvementsGoAhead", settings.value("improvementsGoAhead").toBool()}}}};
+}
+
+QVariantList Kit::parseAgentChat(const QByteArray &json) {
+    QVariantList messages;
+    for (const auto &value : QJsonDocument::fromJson(json).object().value("messages").toArray()) {
+        const QJsonObject m = value.toObject();
+        const QString text = m.value("text").toString().trimmed();
+        if (text.isEmpty())
+            continue;
+        messages.append(QVariantMap{{"who", m.value("who").toString() == "you" ? "you" : "agent"},
+                                    {"text", text},
+                                    {"atMs", epochMs(m.value("at"))}});
+    }
+    return messages;
+}
+
+QString Kit::agentsReason(const QByteArray &out, const QByteArray &err, const QString &fallback) const {
+    // The last thing it said on standard error, else on standard output.
+    for (const QByteArray &stream : {err, out}) {
+        const QStringList lines = QString::fromUtf8(stream).split('\n', Qt::SkipEmptyParts);
+        for (auto it = lines.crbegin(); it != lines.crend(); ++it) {
+            const QString text = it->simplified();
+            if (!text.isEmpty())
+                return clipLine(text);
+        }
+    }
+    return fallback;
+}
+
+void Kit::loadAgentsView() {
+    if (!hasAgentsView()) {
+        emit agentsViewChanged();  // so hasAgentsView is read again
+        return;
+    }
+    // A load asked for while one runs (after an action, say) runs again when
+    // that one ends, so the screen never keeps what was read before the action.
+    followConfigTheme();
+    if (m_agentsViewLoading) {
+        m_agentsViewReloadAgain = true;
+    } else {
+        m_agentsViewLoading = true;
+        const int themeAsked = m_themeAsked;
+        runFull("jarvis-agents", {"list", "--json"}, 30000,
+                [this, themeAsked](const QByteArray &out, const QByteArray &err, bool) {
+            m_agentsViewLoading = false;
+            // The page asks again every half minute: the same answer isn't news, and
+            // telling it so would have the whole map drawn again each time.
+            bool changed = !m_agentsViewLoaded;
+            const QString themeBefore = m_agentsTheme;
+            const QVariantMap parsed = parseAgentsView(out);
+            if (parsed.value("ok").toBool()) {
+                changed = changed || parsed != m_agentsView || !m_agentsViewError.isEmpty();
+                m_agentsView = parsed;
+                m_agentsViewError.clear();
+                // A list read before the person last switched the look still says the old one.
+                if (themeAsked == m_themeAsked && m_themeWrites == 0)
+                    setShownAgentsTheme(parsed.value("theme").toString());
+            } else {
+                const QString reason = agentsReason({}, err, tr("Couldn't list the agents."));
+                changed = changed || reason != m_agentsViewError;
+                m_agentsViewError = reason;
+            }
+            m_agentsViewLoaded = true;
+            if (changed || m_agentsTheme != themeBefore)
+                emit agentsViewChanged();
+            if (std::exchange(m_agentsViewReloadAgain, false))
+                loadAgentsView();
+        });
+    }
+    if (m_suggestionsLoading) {
+        m_suggestionsReloadAgain = true;
+    } else {
+        m_suggestionsLoading = true;
+        run("jarvis-agents", {"suggestions", "--json"}, 30000, [this](const QByteArray &out, bool) {
+            m_suggestionsLoading = false;
+            const QVariantMap parsed = parseAgentSuggestions(out);
+            if (parsed.value("ok").toBool()) {
+                const QVariantList items = parsed.value("items").toList();
+                const QVariantMap settings = parsed.value("settings").toMap();
+                if (items != m_agentSuggestions || settings != m_agentSettings) {
+                    m_agentSuggestions = items;
+                    m_agentSettings = settings;
+                    emit agentsViewChanged();
+                }
+            }
+            if (std::exchange(m_suggestionsReloadAgain, false))
+                loadAgentsView();
+        });
+    }
+}
+
+void Kit::loadAgentChat(const QString &id) {
+    if (!hasAgentsView() || !isAgentId(id))
+        return;
+    run("jarvis-agents", {"chat", id, "--json"}, 15000, [this, id](const QByteArray &out, bool) {
+        if (!QJsonDocument::fromJson(out).isObject() || m_agentAsking.contains(id))
+            return;  // keep what's on screen (a message still waiting for its reply)
+        const QVariantList chat = parseAgentChat(out);
+        if (chat.isEmpty() && !m_agentChats.value(id).toList().isEmpty())
+            return;  // not written down yet: keep what was said here
+        m_agentChats.insert(id, chat);
+        emit agentChatsChanged();
+    });
+}
+
+bool Kit::agentAsk(const QString &id, const QString &message) {
+    const QString text = message.trimmed().left(kAgentMessage);
+    if (!hasAgentsView() || !isAgentId(id) || text.isEmpty() || m_agentAsking.contains(id))
+        return false;
+    QVariantList chat = m_agentChats.value(id).toList();
+    chat.append(QVariantMap{{"who", "you"}, {"text", text}, {"atMs", QDateTime::currentMSecsSinceEpoch()}});
+    m_agentChats.insert(id, chat);
+    m_agentAsking.append(id);
+    emit agentChatsChanged();
+    // jarvis-agents answers within 4 minutes; the window waits 5.
+    runFull("jarvis-agents", {"ask", id, asArgument(text)}, 300000,
+            [this, id](const QByteArray &out, const QByteArray &err, bool ok) {
+        m_agentAsking.removeAll(id);
+        const QString reply = ok ? QString::fromUtf8(out).trimmed()
+                                 : agentsReason(out, err, tr("The agent didn't answer. Try again in a moment."));
+        // The reply as printed for now; the conversation as jarvis-agents keeps it follows.
+        QVariantList chat = m_agentChats.value(id).toList();
+        if (!reply.isEmpty())
+            chat.append(QVariantMap{{"who", "agent"}, {"text", reply},
+                                    {"atMs", QDateTime::currentMSecsSinceEpoch()}, {"failed", !ok}});
+        m_agentChats.insert(id, chat);
+        emit agentChatsChanged();
+        if (ok) {
+            loadAgentChat(id);
+            loadAgentsView();
+        } else {
+            emit problem(reply);
+        }
+    });
+    return true;
+}
+
+void Kit::agentsAction(const QStringList &args, int timeoutMs, std::function<void(bool)> after) {
+    if (!hasAgentsView()) {
+        emit problem(tr("The agents view needs a newer kit. Update the kit to get it."));
+        if (after)
+            after(false);
+        return;
+    }
+    // A suggestion shows as being handled until jarvis-agents has answered.
+    const QString pending = QStringList{"apply", "skip", "answer"}.contains(args.value(0)) ? args.value(1) : QString();
+    if (!pending.isEmpty()) {
+        m_agentPending.append(pending);
+        emit agentsViewChanged();
+    }
+    runFull("jarvis-agents", args, timeoutMs,
+            [this, args, pending, after](const QByteArray &out, const QByteArray &err, bool ok) {
+        if (!pending.isEmpty())
+            m_agentPending.removeAll(pending);
+        if (after)
+            after(ok);
+        if (ok) {
+            const QString line = firstLine(out);
+            if (!line.isEmpty())
+                emit done(line);
+        } else {
+            emit problem(agentsReason(out, err, tr("That didn't work. Try again in a moment.")));
+        }
+        emit agentsViewChanged();
+        loadAgentsView();
+    });
+}
+
+void Kit::agentTalk(const QString &id) { if (isAgentId(id)) agentsAction({"talk", id}); }
+void Kit::agentResume(const QString &id) { if (isAgentId(id)) agentsAction({"resume", id}); }
+void Kit::agentOpen(const QString &id) { if (isAgentId(id)) agentsAction({"open", id}); }
+
+void Kit::agentChat(const QString &kind, const QString &id) {
+    if (!isAgentId(id) || !QStringList{"talk", "resume", "session"}.contains(kind))
+        return;
+    const bool session = kind == "session";
+    const QString tool = session ? QStringLiteral("jarvis-agent") : QStringLiteral("jarvis-agents");
+    if (!isProgram(tool)) {
+        emit problem(tr("%1 isn't installed (it comes with the Jarvis kit).").arg(tool));
+        return;
+    }
+    const QStringList args = session ? QStringList{"open", id, "--json"} : QStringList{kind, id, "--json"};
+    runFull(tool, args, 20000, [this, kind](const QByteArray &out, const QByteArray &err, bool ok) {
+        const QJsonObject about = QJsonDocument::fromJson(out.trimmed()).object();
+        if (ok && about.value("mode").toString() == kind && about.value("live").toBool()) {
+            // Its terminal is open right now: that comes forward, so one session isn't written from two windows.
+            launch("jarvis-agent", {"open", about.value("id").toString(), "--terminal"});
+        } else if (ok && about.value("mode").toString() == kind) {
+            emit agentChatReady(about.toVariantMap());
+        } else if (ok) {
+            // An older kit doesn't know --json: it has opened its terminal and said so.
+            const QString line = firstLine(out);
+            if (!line.isEmpty())
+                emit done(line);
+        } else {
+            emit problem(agentsReason(out, err, tr("That didn't work. Try again in a moment.")));
+        }
+    });
+}
+// ---- agent templates (jarvis-routine) ----
+
+void Kit::loadAgentTemplates(const QString &language) { readAgentTemplates(language, {}); }
+
+void Kit::readAgentTemplates(const QString &language, std::function<void()> after) {
+    if (!hasAgentTemplates()) {
+        emit agentTemplatesChanged();   // so hasAgentTemplates is read again
+        if (after)
+            after();
+        return;
+    }
+    QStringList args{"templates", "--json"};
+    if (language.startsWith("pt"))   // the catalogue's languages: English, and European Portuguese
+        args << "--lang" << "pt";
+    runFull("jarvis-routine", args, 20000, [this, after](const QByteArray &out, const QByteArray &, bool ok) {
+        const QJsonObject root = QJsonDocument::fromJson(out.trimmed()).object();
+        if (ok && root.value("templates").isArray()) {
+            m_agentTemplates = root.value("templates").toArray().toVariantList();
+            m_agentTemplateCategories = root.value("categories").toArray().toVariantList();
+            m_agentTemplatesError.clear();
+        } else {
+            // A kit from before templates prints its help here: say what to do about it.
+            m_agentTemplates.clear();
+            m_agentTemplateCategories.clear();
+            m_agentTemplatesError = tr("Couldn't read the agent templates. They come with the kit: update it, then try again.");
+        }
+        m_agentTemplatesLoaded = true;
+        emit agentTemplatesChanged();
+        if (after)
+            after();
+    });
+}
+
+void Kit::agentTemplateOn(const QString &key, const QString &at, const QString &folder, const QString &language) {
+    agentTemplateSet(key, {{"at", at}, {"folder", folder}}, language);
+}
+
+// Switches a template on, or changes one that is on, with what the person made of it:
+// "at" (its times of day), "folder" (the one it watches), "weekends" (true: Saturdays and
+// Sundays too), "name" (their own name for it) and "note" (their notes for its job; given
+// and empty takes the notes away). Each is one argument to jarvis-routine, never a shell line.
+void Kit::agentTemplateSet(const QString &key, const QVariantMap &options, const QString &language) {
+    static const QRegularExpression shape("^[a-z0-9][a-z0-9-]{1,40}$");
+    if (!hasAgentTemplates() || !shape.match(key).hasMatch() || !m_agentTemplateBusy.isEmpty())
+        return;   // one at a time, and only a template's key reaches the command line
+    QStringList args{"add", "--template", key, "--no-check"};   // this window knows what is connected already
+    const QString at = options.value("at").toString().simplified();
+    const QString folder = options.value("folder").toString().trimmed();
+    const QString name = options.value("name").toString().simplified().left(60);
+    if (!at.isEmpty())
+        args << "--at" << at;
+    if (!folder.isEmpty())
+        args << "--watch" << folder;
+    if (options.value("weekends").toBool())
+        args << "--weekends";
+    if (!name.isEmpty())
+        args << "--name" << name;
+    if (options.contains("note"))
+        args << "--note" << options.value("note").toString().left(kAgentTemplateNote).trimmed();
+    if (language.startsWith("pt"))
+        args << "--lang" << "pt";
+    m_agentTemplateBusy = key;
+    emit agentTemplatesChanged();
+    runFull("jarvis-routine", args, 60000, [this, key, language](const QByteArray &out, const QByteArray &err, bool ok) {
+        m_agentTemplateBusy.clear();
+        if (!ok) {
+            // jarvis-routine says why on standard output ("I can't find that folder ...").
+            QString why = agentsReason({}, out, QString());
+            if (why.isEmpty())
+                why = agentsReason({}, err, tr("That didn't work. Try again in a moment."));
+            emit agentTemplatesChanged();
+            emit agentTemplateSwitched(key, false, why);
+            return;
+        }
+        // Both again: the template now shows as on, and its agent is on the page.
+        loadAgentsView();
+        readAgentTemplates(language, [this, key] {
+            QString line = tr("The agent is on.");
+            for (const QVariant &value : std::as_const(m_agentTemplates)) {
+                const QVariantMap row = value.toMap();
+                const QString called = row.value("called").toString();   // the person's own name for it
+                if (row.value("key").toString() == key && !row.value("name").toString().isEmpty())
+                    line = tr("%1 is on · %2").arg(called.isEmpty() ? row.value("name").toString() : called,
+                                                   row.value("when").toString());
+            }
+            emit done(line);
+            emit agentTemplateSwitched(key, true, line);
+        });
+    });
+}
+
+void Kit::agentRun(const QString &id) { if (isAgentId(id)) agentsAction({"run", id}, 60000); }
+void Kit::agentEnable(const QString &id) { if (isAgentId(id)) agentsAction({"enable", id}, 60000); }
+void Kit::agentDisable(const QString &id) { if (isAgentId(id)) agentsAction({"disable", id}, 60000); }
+void Kit::suggestionApply(const QString &suggestion) { if (isAgentId(suggestion)) agentsAction({"apply", suggestion}, 60000); }
+void Kit::suggestionSkip(const QString &suggestion) { if (isAgentId(suggestion)) agentsAction({"skip", suggestion}); }
+
+void Kit::suggestionAnswer(const QString &suggestion, const QString &answer) {
+    const QString text = answer.simplified().left(kAgentMessage);
+    if (isAgentId(suggestion) && !text.isEmpty())
+        agentsAction({"answer", suggestion, asArgument(text)}, 60000);
+}
+
+void Kit::agentsReview(const QString &id) {
+    if (reviewRunning() || !hasAgentsView() || (!id.isEmpty() && !isAgentId(id)))
+        return;
+    m_reviewStarted = true;
+    emit agentsViewChanged();
+    // A Claude review of every agent: minutes, not seconds.
+    agentsAction(id.isEmpty() ? QStringList{"review"} : QStringList{"review", id}, 20 * 60 * 1000,
+                 [this](bool) { m_reviewStarted = false; });
+}
+
+void Kit::agentsSetting(const QString &kind, bool on) {
+    static const QHash<QString, QString> keys{{"notes", "notesGoAhead"}, {"improvements", "improvementsGoAhead"}};
+    if (!keys.contains(kind))
+        return;
+    m_agentSettings.insert(keys.value(kind), on);  // shown at once, confirmed on reload
+    emit agentsViewChanged();
+    agentsAction({"settings", kind, on ? "on" : "off"});
+}
+
+void Kit::setAgentsTheme(const QString &theme) {
+    if ((theme != "plain" && theme != "hud") || !hasAgentsView())
+        return;
+    // The look changes at once; jarvis-agents keeps it for next time.
+    ++m_themeAsked;
+    ++m_themeWrites;
+    if (m_agentsTheme != theme) {
+        setShownAgentsTheme(theme);
+        emit agentsViewChanged();
+    }
+    agentsAction({"settings", "theme", theme}, 30000, [this](bool) {
+        --m_themeWrites;
+        followConfigTheme();  // kept, or not: the file says which
+    });
+}
+
+QString Kit::agentReport(const QString &id) const {
+    for (const auto &value : m_agentsView.value("agents").toList()) {
+        const QVariantMap agent = value.toMap();
+        if (agent.value("id").toString() != id)
+            continue;
+        QFile file(agent.value("report").toString());
+        if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly))
+            return {};
+        return QString::fromUtf8(file.read(kAgentReport));
     }
     return {};
 }

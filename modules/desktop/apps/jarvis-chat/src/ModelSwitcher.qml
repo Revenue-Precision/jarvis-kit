@@ -18,7 +18,7 @@ Rectangle {
             if (m.id === backend.model) return m
         return null
     }
-    readonly property bool hasEfforts: !current || current.efforts.length > 0
+    readonly property bool hasEfforts: !current || (current.efforts || []).length > 0
 
     function effortName(level) {
         return level === "" ? qsTr("Default")
@@ -56,7 +56,8 @@ Rectangle {
         padding: theme.sp(4)
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-        Material.roundedScale: theme.radius
+        // Material's corner scale (Qt 6.5+); a Qt without it just skips the binding.
+        Binding { target: menu.Material; property: "roundedScale"; value: theme.radius }
         background: Rectangle {
             color: theme.elevated
             radius: theme.radiusLg
@@ -107,7 +108,8 @@ Rectangle {
                                 Layout.leftMargin: theme.sp(6)
                                 Layout.topMargin: index === 0 ? 2 : 6
                                 Layout.bottomMargin: 2
-                                text: modelData.group === "Antigravity" ? qsTr("Antigravity") : qsTr("Claude")
+                                text: modelData.group === "Antigravity" ? qsTr("Antigravity")
+                                    : modelData.group === "Jarvis" ? qsTr("Your models (jarvis-models)") : qsTr("Claude")
                                 color: theme.subtle
                                 font.pixelSize: theme.textXs
                                 font.weight: Font.DemiBold
@@ -115,7 +117,9 @@ Rectangle {
                             Choice {
                                 Layout.fillWidth: true
                                 label: modelData.id === "" ? qsTr("Default (Claude Code's setting)") : modelData.label
-                                note: modelData.engine === "agy" && modelData.efforts.length === 0 ? qsTr("no effort levels") : ""
+                                note: modelData.engine === "agy" && (modelData.efforts || []).length === 0 ? qsTr("no effort levels")
+                                    : modelData.engine === "auto" ? qsTr("picks per message")
+                                    : modelData.engine === "local" && modelData.available === false ? qsTr("not answering") : ""
                                 chosen: backend.model === modelData.id
                                 onPicked: backend.model = modelData.id
                             }

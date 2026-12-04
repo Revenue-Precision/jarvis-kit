@@ -1,11 +1,14 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "mac"
+import "pages"
 
 // The bar panel's stats view: asks, tokens and API-equivalent cost, what
 // Jarvis did, what it was used for, tips, and usage by feature
 // (jarvis-stats and jarvis-insights). Beside Claude, Antigravity's limits
-// (agy usage --json): each model group's 5-hour and weekly meters.
+// (agy usage --json): each model group's 5-hour and weekly meters. On a Mac:
+// pages/MacUsage.qml, with Today | 7 Days | All Time in the toolbar.
 KitPage {
     icon: "chart"
     id: page
@@ -13,6 +16,20 @@ KitPage {
     canRefresh: true
     onRefreshRequested: { kit.loadStats(); agyUsage.refresh() }
     Component.onCompleted: { kit.loadStats(); agyUsage.refresh() }
+
+    // ---- on a Mac ----
+    macContent: typeof isMac !== "undefined" && isMac ? macUsage : null
+    macSubtitle: kit.period === "week" ? qsTr("The last 7 days")
+               : kit.period === "all" ? qsTr("All time")
+               : qsTr("Today, %1").arg(new Date().toLocaleDateString(Qt.locale(translator.language), "dddd d MMMM"))
+    Component { id: macUsage; MacUsage {} }
+    macToolbar: Component {
+        MacSegmentedControl {
+            model: [qsTr("Today"), qsTr("7 Days"), qsTr("All Time")]
+            currentIndex: Math.max(0, ["today", "week", "all"].indexOf(kit.period))
+            onActivated: (index) => kit.period = ["today", "week", "all"][index]
+        }
+    }
 
     readonly property var st: kit.stats
     readonly property var ins: kit.insights

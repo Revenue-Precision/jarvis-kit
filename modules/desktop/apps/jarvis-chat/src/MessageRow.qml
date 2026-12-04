@@ -1,9 +1,13 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "chat"
 
 // One line of the conversation: something the person sent, part of Jarvis's
 // reply, a step Jarvis took, an error, or a notice.
+// On a Mac the line is chat/MacMessageRow.qml (SPEC 4.2: no avatar or name,
+// a quiet bubble, replies as a document, steps folded); Linux keeps the
+// layout below.
 Item {
     id: row
     required property int index
@@ -16,6 +20,11 @@ Item {
     required property bool failed
     required property var attachments
     required property bool startsReply
+    required property string toolName     // a step's tool (Read, Grep, …), for its symbol on a Mac
+    required property var stepObject      // what the step worked on (undefined for older chats)
+    // The row itself, for the roles only the Mac list's model has (a step's
+    // run, the neighbours' kinds: FoldedEntries).
+    required property var model
 
     property bool expanded: false
     readonly property real columnWidth: Math.min(760, width - 48)
@@ -28,10 +37,39 @@ Item {
     HoverHandler { id: rowHover }
 
     width: ListView.view ? ListView.view.width : 600
-    height: body.implicitHeight + body.anchors.topMargin
+    height: isMac ? (macRow.item ? macRow.item.height : 0) : body.implicitHeight + body.anchors.topMargin
+
+    Loader {
+        id: macRow
+        active: isMac
+        width: row.width
+        sourceComponent: MacMessageRow {
+            view: row.ListView.view
+            index: row.index
+            sourceRow: row.model.sourceRow !== undefined ? row.model.sourceRow : row.index
+            runLength: row.model.runLength || 1
+            runHeader: !!row.model.runHeader
+            runFolds: !!row.model.runFolds
+            runOpen: !!row.model.runOpen
+            prevKind: row.model.prevKind || ""
+            nextKind: row.model.nextKind || ""
+            kind: row.kind
+            text: row.text
+            label: row.label
+            detail: row.detail
+            result: row.result
+            running: row.running
+            failed: row.failed
+            attachments: row.attachments
+            startsReply: row.startsReply
+            toolName: row.toolName
+            stepObject: row.stepObject
+        }
+    }
 
     ColumnLayout {
         id: body
+        visible: !isMac
         width: row.columnWidth
         x: (row.width - width) / 2
         anchors.top: parent.top
@@ -53,6 +91,7 @@ Item {
 
         Loader {
             Layout.fillWidth: true
+            active: !isMac
             sourceComponent: row.kind === "user" ? userBubble
                            : row.kind === "text" ? replyText
                            : row.kind === "tool" ? toolStep
@@ -143,7 +182,7 @@ Item {
                         spacing: theme.sp(4)
                         Repeater {
                             model: row.attachments
-                            AttachmentChip { required property string modelData; path: modelData }
+                            AttachmentChip { required property string modelData; path: modelData; sent: true }
                         }
                     }
                 }

@@ -1,10 +1,12 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "settings"
 
 // What Jarvis is connected to, whether each one works, and a one-click way to
 // connect or fix it (the services' own browser sign-ins). Below, MCP servers
-// added by hand, for power users (claude mcp add / remove).
+// added by hand, for power users (claude mcp add / remove). On a Mac this is
+// Settings › Connections; reached here (--view connections) the page shows that pane.
 KitPage {
     icon: "plug"
     id: page
@@ -12,8 +14,8 @@ KitPage {
     subtitle: qsTr("What Jarvis can reach, and whether it's working. Connecting happens in your browser, with each service's own sign-in.")
     canRefresh: true
     loading: connections.checking
-    onRefreshRequested: page.check()
-    Component.onCompleted: page.check()
+    onRefreshRequested: isMac && macPane.item ? macPane.item.check() : page.check()
+    Component.onCompleted: if (!isMac) page.check()
 
     property bool hubFormOpen: false
     property string removing: ""
@@ -45,7 +47,7 @@ KitPage {
 
     // A browser sign-in in progress (GitHub, Vercel).
     Card {
-        visible: connections.loginFor.length > 0
+        visible: !isMac && connections.loginFor.length > 0
         ColumnLayout {
             Layout.fillWidth: true
             spacing: theme.sp(6)
@@ -110,10 +112,11 @@ KitPage {
         }
     }
 
-    SectionTitle { text: qsTr("Accounts and services") }
+    SectionTitle { visible: !isMac; text: qsTr("Accounts and services") }
 
     // Claude itself: everything else goes through it.
     Card {
+        visible: !isMac
         RowLayout {
             Layout.fillWidth: true
             spacing: theme.sp(8)
@@ -160,6 +163,7 @@ KitPage {
         model: connections.services
         delegate: Card {
             id: service
+            visible: !isMac
             required property var modelData
             RowLayout {
                 Layout.fillWidth: true
@@ -220,7 +224,7 @@ KitPage {
     // The Hub's address, token and the person's email. The token field never
     // shows a kept token; empty keeps it.
     Card {
-        visible: page.hubFormOpen
+        visible: !isMac && page.hubFormOpen
         ColumnLayout {
             Layout.fillWidth: true
             spacing: theme.sp(6)
@@ -278,8 +282,9 @@ KitPage {
         }
     }
 
-    SectionTitle { text: qsTr("Your MCP servers") }
+    SectionTitle { visible: !isMac; text: qsTr("Your MCP servers") }
     Text {
+        visible: !isMac
         Layout.fillWidth: true
         text: qsTr("For power users: other tools Claude can use, added the way claude mcp add does. A web address, or the command that starts the server.")
         color: theme.muted
@@ -288,7 +293,7 @@ KitPage {
     }
     Text {
         Layout.fillWidth: true
-        visible: connections.servers.length === 0
+        visible: !isMac && connections.servers.length === 0
         text: connections.checking ? qsTr("Checking…") : qsTr("None added.")
         color: theme.muted
         font.pixelSize: theme.textMd
@@ -297,6 +302,7 @@ KitPage {
         model: connections.servers
         delegate: Card {
             id: server
+            visible: !isMac
             required property var modelData
             RowLayout {
                 Layout.fillWidth: true
@@ -361,6 +367,7 @@ KitPage {
     }
 
     Card {
+        visible: !isMac
         ColumnLayout {
             Layout.fillWidth: true
             spacing: theme.sp(6)
@@ -391,6 +398,15 @@ KitPage {
                 onClicked: page.addServer()
             }
         }
+    }
+    // Mac: Settings › Connections
+    Loader {
+        id: macPane
+        active: isMac
+        visible: isMac
+        Layout.fillWidth: true
+        Layout.maximumWidth: 560
+        sourceComponent: ConnectionsPane {}
     }
     function addServer() {
         connections.folder = backend.currentFolder

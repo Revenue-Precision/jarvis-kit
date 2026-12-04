@@ -1,17 +1,19 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "settings"
 
 // One-click prompts: the slash commands and skills Claude Code has here (they
 // work in a chat too), and things to ask Jarvis. Picking one puts it in the
-// message box.
+// message box. On a Mac they live in Settings › Shortcuts and the palette
+// (⌘K); reached here (--view commands) the page shows them as rows.
 KitPage {
     icon: "slash"
     id: page
     title: qsTr("Commands")
     subtitle: qsTr("Click one to put it in the message box, add any details and send. Your own slash commands and skills work in the chat; Claude Code's built-in ones (/model, /compact, /resume…) need the terminal.")
     canRefresh: true
-    onRefreshRequested: commands = kit.slashCommands(backend.currentFolder)
+    onRefreshRequested: { commands = kit.slashCommands(backend.currentFolder); if (macPane.item) macPane.item.reload() }
 
     signal promptChosen(string text)
     property var commands: kit.slashCommands(backend.currentFolder)
@@ -19,7 +21,8 @@ KitPage {
     // Example phrases from the bar panel's help view (the kit's voice commands
     // work in the chat as well, and more besides).
     readonly property var examples: [
-        { title: qsTr("Desktop"), say: [qsTr("Open Discord"), qsTr("Go to workspace 2"), qsTr("Set me up for work"), qsTr("Lock the screen")] },
+        isMac ? { title: qsTr("Your Mac"), say: [qsTr("Open Safari"), qsTr("Put this window on the left half"), qsTr("Turn the volume down"), qsTr("Lock the screen")] }
+              : { title: qsTr("Desktop"), say: [qsTr("Open Discord"), qsTr("Go to workspace 2"), qsTr("Set me up for work"), qsTr("Lock the screen")] },
         { title: qsTr("Jobs"), note: qsTr("Go and · look into · research · find out. Runs in the background and reports back."),
           say: [qsTr("Go and find three CRM tools under £50 a month"), qsTr("Look into why the build fails in jarvis-kit"), qsTr("Any jobs running?")] },
         { title: qsTr("Night list"), note: qsTr("Worked through overnight; results land in the morning brief."),
@@ -29,16 +32,17 @@ KitPage {
         { title: qsTr("Documents"), say: [qsTr("Write a one-page brief on our Q1 plan and put it in a doc")] }
     ]
 
-    SectionTitle { text: qsTr("Your commands and skills") }
+    SectionTitle { visible: !isMac; text: qsTr("Your commands and skills") }
     Text {
         Layout.fillWidth: true
-        visible: page.commands.length === 0
+        visible: !isMac && page.commands.length === 0
         text: qsTr("None yet. Commands live in ~/.claude/commands, skills in ~/.claude/skills (or the working folder's .claude).")
         color: theme.muted
         font.pixelSize: theme.textMd
         wrapMode: Text.Wrap
     }
     GridLayout {
+        visible: !isMac
         Layout.fillWidth: true
         columns: page.width > 700 ? 2 : 1
         rowSpacing: theme.sp(6)
@@ -73,7 +77,7 @@ KitPage {
     }
 
     Repeater {
-        model: kit.available ? page.examples : []
+        model: kit.available && !isMac ? page.examples : []
         delegate: ColumnLayout {
             id: group
             required property var modelData
@@ -104,5 +108,15 @@ KitPage {
                 }
             }
         }
+    }
+
+    // Mac: the same commands and things to ask, as Settings rows
+    Loader {
+        id: macPane
+        active: isMac
+        visible: isMac
+        Layout.fillWidth: true
+        Layout.maximumWidth: 560
+        sourceComponent: CommandsPane { onPromptChosen: (text) => page.promptChosen(text) }
     }
 }

@@ -1,9 +1,11 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "settings"
 
 // The bar panel's switches. Each one runs jarvis-ctl, exactly as the panel
-// does, so the two always agree.
+// does, so the two always agree. On a Mac these live in Settings › Voice,
+// Island and Advanced; reached here (--view controls) the page shows those panes.
 KitPage {
     icon: "toggle"
     id: page
@@ -14,27 +16,32 @@ KitPage {
 
     readonly property var s: kit.status
 
-    SectionTitle { text: qsTr("Listening") }
+    SectionTitle { visible: !isMac; text: qsTr("Listening") }
     SwitchRow {
+        visible: !isMac
         title: qsTr("Voice replies")
-        description: qsTr("Jarvis talks back (SUPER+. stops it)")
+        description: isMac ? qsTr("Jarvis talks back (⌃⌥. stops it)") : qsTr("Jarvis talks back (SUPER+. stops it)")
         value: !!page.s.voice
         onToggled: (checked) => kit.setSwitch("voice", checked)
     }
     SwitchRow {
+        visible: !isMac
         title: qsTr("Wake word")
-        description: qsTr("Listen for “Hey Jarvis” on the mic")
+        description: isMac ? qsTr("Listen for “Hey Jarvis” on the mic (experimental on a Mac)") : qsTr("Listen for “Hey Jarvis” on the mic")
         value: !!page.s.wake
         onToggled: (checked) => kit.setSwitch("wake", checked)
     }
     SwitchRow {
+        visible: !isMac
         title: qsTr("Hand gestures")
         description: page.s.saverHolding ? qsTr("Paused by battery saver until you plug in")
-                                         : qsTr("The camera watches for swipes, palm and thumbs")
+                   : isMac ? qsTr("The camera watches for swipes, palm and thumbs (experimental on a Mac)")
+                           : qsTr("The camera watches for swipes, palm and thumbs")
         value: !!page.s.gestures
         onToggled: (checked) => kit.setSwitch("gestures", checked)
     }
     SwitchRow {
+        visible: !isMac
         title: qsTr("Battery saver")
         description: page.s.onBattery ? qsTr("Pause gestures while unplugged (on battery now)")
                                       : qsTr("Pause gestures while unplugged")
@@ -42,14 +49,18 @@ KitPage {
         onToggled: (checked) => kit.setSwitch("saver", checked)
     }
 
-    SectionTitle { text: qsTr("HUD") }
+    // On a Mac the same switch is the Jarvis menu's "Rings Behind the Windows"; off is the island only.
+    SectionTitle { visible: !isMac; text: isMac ? qsTr("Island and rings") : qsTr("HUD") }
     SwitchRow {
-        title: qsTr("Theme mode")
-        description: qsTr("Jarvis behind see-through windows")
+        visible: !isMac
+        title: isMac ? qsTr("Rings behind the windows") : qsTr("Theme mode")
+        description: isMac ? qsTr("The Jarvis rings on the desktop, behind your windows. Off: only the island at the top of the screen")
+                           : qsTr("Jarvis behind see-through windows")
         value: !!page.s.theme
         onToggled: (checked) => kit.setSwitch("theme", checked)
     }
     RowLayout {
+        visible: !isMac
         Layout.fillWidth: true
         spacing: theme.sp(8)
         ColumnLayout {
@@ -73,12 +84,27 @@ KitPage {
         }
     }
 
-    SectionTitle { text: qsTr("Work") }
+    SectionTitle { visible: !isMac; text: qsTr("Work") }
     SwitchRow {
+        visible: !isMac
         title: qsTr("Task nudges")
         description: qsTr("Reminders when you drift onto other windows")
         value: !!page.s.nudges
         onToggled: (checked) => kit.setSwitch("nudges", checked)
+    }
+
+    // Mac: the Settings panes
+    Loader {
+        active: isMac
+        visible: isMac
+        Layout.fillWidth: true
+        Layout.maximumWidth: 560
+        sourceComponent: Column {
+            spacing: 18
+            VoicePane { width: parent.width }
+            IslandPane { width: parent.width }
+            AdvancedPane { width: parent.width; showHelp: false }
+        }
     }
 
     Timer { interval: 3000; running: page.visible; repeat: true; onTriggered: kit.refresh() }
