@@ -2,6 +2,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QImage>
 #include <QJSValue>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -19,6 +20,7 @@
 #include <QPointer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QtEndian>
 #include <QtTest>
 
 #include "backend.h"
@@ -4731,6 +4733,176 @@ ApplicationWindow {
         // the chats that are left, each once
         QCOMPARE(shell.row("Invoices for March"), invoices);
         QCOMPARE(shell.sidebar()->property("rows").toList().size(), 3);   // the stopped job, the landlord, the invoices
+        QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
+    }
+
+    // The app icon (icon/make-icon.js makes it): the .icns holds every size a Mac asks for, each a
+    // PNG of that size, and the Linux icon is the same drawing.
+    void appIconHasEverySize()
+    {
+        const QString app = QString(FIXTURES) + "/../..";
+        QFile file(app + "/macos/jarvis-chat.icns");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray icns = file.readAll();
+        auto number = [&](qsizetype at) { return qFromBigEndian<quint32>(icns.constData() + at); };
+        QCOMPARE(icns.left(4), QByteArray("icns"));
+        QCOMPARE(qsizetype(number(4)), icns.size());
+        QMap<QString, int> found;
+        for (qsizetype at = 8; at + 8 <= icns.size();) {
+            const qsizetype length = number(at + 4);
+            QVERIFY(length > 8 && at + length <= icns.size());
+            QImage picture;
+            QVERIFY(picture.loadFromData(icns.mid(at + 8, length - 8), "PNG"));
+            QCOMPARE(picture.width(), picture.height());
+            QVERIFY(picture.hasAlphaChannel());
+            // room around the icon, and something drawn in the middle of it
+            QCOMPARE(qAlpha(picture.pixel(0, 0)), 0);
+            QCOMPARE(qAlpha(picture.pixel(picture.width() / 2, picture.height() / 2)), 255);
+            found.insert(QString::fromLatin1(icns.mid(at, 4)), picture.width());
+            at += length;
+        }
+        const QMap<QString, int> wanted{{"icp4", 16}, {"icp5", 32}, {"icp6", 64}, {"ic07", 128}, {"ic08", 256}, {"ic09", 512},
+                                        {"ic10", 1024}, {"ic11", 32}, {"ic12", 64}, {"ic13", 256}, {"ic14", 512}};
+        QCOMPARE(found, wanted);
+        // the core of the big one is the lit green of the drawing
+        QImage big;
+        const qsizetype last = icns.indexOf("ic10");
+        QVERIFY(last > 0 && big.loadFromData(icns.mid(last + 8, number(last + 4) - 8), "PNG"));
+        const QColor core = big.pixelColor(512, 512);
+        QVERIFY2(core.green() > 200 && core.green() > core.red() + 40 && core.green() > core.blue() + 40, qPrintable(core.name()));
+
+        const QString scalable = QString::fromUtf8(readFile(app + "/pkgbuild/jarvis-chat.svg"));
+        QVERIFY(scalable.startsWith("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\""));
+        QVERIFY(scalable.contains("id=\"jm-core\"") && scalable.contains("#22D98F"));
+        QCOMPARE(QString::fromUtf8(readFile(app + "/icon/jarvis-chat.svg")).section("role=", 1), scalable.section("role=", 1));
+        // the Mac build takes the .icns, the Linux package the .svg
+        QVERIFY(QString::fromUtf8(readFile(app + "/jarvis-chat.pro")).contains("ICON = $$PWD/macos/jarvis-chat.icns"));
+        QVERIFY(QString::fromUtf8(readFile(app + "/pkgbuild/PKGBUILD")).contains("jarvis-chat.svg"));
+    }
+
+    // A chat with an agent isn't among your own chats: it is under the Agents row, behind a
+    // chevron that is closed until you click it or open one of those chats.
+    void macSidebarKeepsAgentChatsUnderAgents()
+    {
+        MacShell shell;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        auto agentChat = [&](const QString &id, const QString &title, qint64 updated) {
+            ConversationStore store(shell.chatsFolder());
+            Conversation c{id, title, "", shell.dir.path(), updated, updated, {}};
+            c.agentKey = "agents:" + id + ":talk";
+            c.agentName = title;
+            return store.save(c);
+        };
+        QVERIFY(shell.chat("20260102-000000-aaaaaaaa", "Plan the launch", now - 3000));
+        QVERIFY(agentChat("20260102-000000-bbbbbbbb", "Outbound & meetings agent", now - 2000));
+        QVERIFY(agentChat("20260102-000000-cccccccc", "End-of-day wrap agent", now - 1000));
+        QVERIFY(shell.open());
+        Backend &backend = *shell.backend;
+        QQuickItem *sidebar = shell.sidebar();
+        QQuickItem *agents = nullptr, *launch = nullptr;
+        QTRY_VERIFY((agents = shell.row("Agents")) && (launch = shell.row("Plan the launch")));
+        auto titles = [&] {
+            QStringList out;
+            for (const QVariant &row : sidebar->property("rows").toList())
+                out << row.toMap().value("kind").toString() + ":" + row.toMap().value("title").toString();
+            return out;
+        };
+        auto chevron = [&] {   // the far end of the Agents row
+            const QPoint at = agents->mapToScene(QPointF(agents->width() - 16, agents->height() / 2)).toPoint();
+            QTest::mouseClick(shell.window, Qt::LeftButton, Qt::NoModifier, at);
+        };
+
+        // closed to begin with: your own chat is in Chats, the agents' are nowhere yet
+        QVERIFY(agents->property("expandable").toBool());
+        QVERIFY(!agents->property("expanded").toBool());
+        QCOMPARE(titles(), (QStringList{"draft:", "chat:Plan the launch"}));
+        QVERIFY(!shell.row("Outbound & meetings agent"));
+        QVERIFY(!shell.row("End-of-day wrap agent"));
+        QVERIFY(!agents->property("running").toBool() && !agents->property("unread").toBool());
+
+        // the chevron opens them, under Agents and above the next view, their titles under the word
+        // "Agents"; it doesn't open the Agents page
+        chevron();
+        QQuickItem *outbound = nullptr, *wrap = nullptr;
+        QTRY_VERIFY((outbound = shell.row("Outbound & meetings agent")) && (wrap = shell.row("End-of-day wrap agent")));
+        QVERIFY(agents->property("expanded").toBool());
+        QCOMPARE(shell.view(), QString("chat"));
+        QCOMPARE(titles(), (QStringList{"draft:", "chat:Plan the launch"}));
+        auto top = [&](QQuickItem *item) { return item->mapToItem(sidebar, QPointF(0, 0)).y(); };
+        QVERIFY(top(wrap) > top(agents) && top(outbound) > top(wrap) && top(launch) > top(outbound));   // newest first
+        QQuickItem *next = shell.row("Usage");
+        QVERIFY(next && top(next) > top(outbound));
+        QCOMPARE(outbound->property("indent").toInt(), 24);
+        QCOMPARE(outbound->property("icon").toString(), QString());
+
+        // one of them opens like any chat, and its row is the selected one; the rows stay the rows they were
+        const QPointer<QQuickItem> keptOutbound(outbound), keptWrap(wrap);
+        shell.click(outbound);
+        shot(shell.window, "sidebar-agent-chats");
+        QCOMPARE(backend.currentId(), QString("20260102-000000-bbbbbbbb"));
+        QCOMPARE(shell.view(), QString("chat"));
+        QTRY_VERIFY(outbound->property("selected").toBool());
+        QVERIFY(!launch->property("selected").toBool());
+
+        // answering, with the rows folded away again: the Agents row says so; open, its own row does
+        QVERIFY(backend.send("what did you do today?"));
+        QTRY_VERIFY(outbound->property("running").toBool());
+        QVERIFY(!agents->property("running").toBool());
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(keptOutbound && keptWrap);
+        QCOMPARE(shell.row("End-of-day wrap agent"), wrap);
+        chevron();
+        QTRY_VERIFY(!shell.row("Outbound & meetings agent"));
+        QVERIFY(!agents->property("expanded").toBool());
+        QTRY_VERIFY(agents->property("running").toBool());
+        QCOMPARE(backend.currentId(), QString("20260102-000000-bbbbbbbb"));   // still the chat on screen
+        QSignalSpy stopped(&backend, &Backend::busyChanged);
+        backend.stop();
+        QTRY_VERIFY(!agents->property("running").toBool());
+
+        // the row itself still opens the Agents page
+        shell.click(shell.row("Agents"));
+        QCOMPARE(shell.view(), QString("agents"));
+        QVERIFY(!agents->property("expanded").toBool());
+
+        // opening a chat with an agent from anywhere shows where it is
+        shell.eval("win.openChat('20260102-000000-cccccccc')");
+        QTRY_VERIFY(agents->property("expanded").toBool());
+        QTRY_VERIFY((wrap = shell.row("End-of-day wrap agent")) && wrap->property("selected").toBool());
+
+        // searching looks through every chat: an agent's is in the one list, with the Agents symbol
+        QVERIFY(QMetaObject::invokeMethod(sidebar, "showFilter"));
+        backend.setSearchQuery("agent");
+        // (the one that was just asked something is the newest)
+        QTRY_COMPARE(titles(), (QStringList{"chat:Outbound & meetings agent", "chat:End-of-day wrap agent"}));
+        QTRY_VERIFY((wrap = shell.row("End-of-day wrap agent")) && wrap->property("icon").toString() == "agents");
+        QVERIFY(!agents->property("expandable").toBool());
+        QVERIFY(QMetaObject::invokeMethod(sidebar, "hideFilter"));
+        QTRY_COMPARE(titles(), (QStringList{"chat:Plan the launch"}));
+        QTRY_VERIFY(agents->property("expandable").toBool());
+
+        // more than a few: the newest six, and a row for the rest
+        for (int i = 0; i < 6; ++i)
+            QVERIFY(agentChat(QString("20260103-00000%1-dddddddd").arg(i), QString("Agent number %1").arg(i), now + 1000 + i));
+        backend.setSearchQuery("x");   // the list is read again
+        backend.setSearchQuery("");
+        QQuickItem *more = nullptr;
+        QTRY_VERIFY((more = sidebar->findChild<QQuickItem *>("agentChatsMore")) && more->isVisible());
+        QCOMPARE(more->property("text").toString(), QString("Show All (8)"));
+        QTRY_VERIFY(shell.row("Agent number 5") && shell.row("Agent number 0"));
+        QTRY_VERIFY(!shell.row("End-of-day wrap agent"));   // the oldest two are behind Show All
+        QVERIFY(!shell.row("Outbound & meetings agent"));
+        shell.click(more);
+        QTRY_VERIFY(shell.row("End-of-day wrap agent") && shell.row("Outbound & meetings agent"));
+        QCOMPARE(more->property("text").toString(), QString("Show Fewer"));
+
+        // with no agent chat left there is nothing to open: no chevron
+        for (const QVariant &c : backend.conversations())
+            if (c.toMap().value("agent").toBool())
+                backend.deleteConversation(c.toMap().value("id").toString());
+        QTRY_VERIFY(!agents->property("expandable").toBool());
+        QVERIFY(!more->isVisible());
+        QVERIFY(shell.row("Plan the launch"));
         QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
     }
 

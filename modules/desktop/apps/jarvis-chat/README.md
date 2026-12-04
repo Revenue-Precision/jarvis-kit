@@ -45,7 +45,8 @@ Without the kit (a Mac, or Omarchy without it) the rail has only Chat, Commands,
 
 On a Mac the window has one sidebar instead of the rail and the chat list: New Chat, Today, Work, Agents, Night and
 Usage with their counts, then your chats by date (right-click one to delete it), and at the bottom what Jarvis is
-doing and the Settings gear. The toolbar sits level with the window buttons and holds each view's actions. Commands,
+doing and the Settings gear. Chats with an agent are not in that list: they are under the Agents row, behind the
+chevron at its end, closed until you click it or open one of them (the row shows a spinner while one is answering). The toolbar sits level with the window buttons and holds each view's actions. Commands,
 Controls, Connections and Guide live in Settings (⌘,) and the command palette (⌘K), which reaches every view, chat
 and setting.
 
@@ -300,6 +301,6 @@ bin/test        # the stream-json parser, chat storage, session ids, the kit vie
 
 C++ and Qt Quick, built with qmake6, in the style of Omarchy's own apps. Platform code sits behind `Q_OS_MACOS`:
 the file dialogs (the xdg-desktop-portal over D-Bus on Linux, `src/dialogfilepicker.cpp` with the native panel on a
-Mac), the theme, the language, `say` and the login-shell `PATH`. `macos/` holds the app's Info.plist and icon. `src/streamparser.cpp` turns Claude's
+Mac), the theme, the language, `say` and the login-shell `PATH`. `macos/` holds the app's Info.plist and icon; `icon/` holds the icon's drawing and what makes the icon files from it (`icon/README.md`). `src/streamparser.cpp` turns Claude's
 stream-json into chat events and plain-words tool lines, `src/backend.cpp` runs Claude and keeps the chat, `src/kit.cpp` runs the Jarvis kit's commands for the views, and the
 QML files are the window. `tests/fixtures/` holds recorded (scrubbed) Claude output.

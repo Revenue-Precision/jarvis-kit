@@ -1148,5 +1148,9 @@
   "Connections…": "Ligações…",
   "%1 more": "mais %1",
   "Your agents work on their own for now: none uses a service.": "Por agora os seus agentes trabalham sozinhos: nenhum usa um serviço.",
-  "Templates": "Modelos"
+  "Templates": "Modelos",
+  "Show Fewer": "Mostrar Menos",
+  "Show All (%1)": "Mostrar Tudo (%1)",
+  "Expanded": "Expandido",
+  "Collapsed": "Recolhido"
 }
