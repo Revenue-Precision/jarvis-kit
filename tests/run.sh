@@ -1163,6 +1163,9 @@ echo "== 5d. agent loop: backlog dated items, autopilot fair share, Ops watchdog
 echo "== 5e. jarvis-human: For you (report steps, own steps, Hub tasks; fake Hub)"
 . "$KIT/tests/human.sh"
 
+echo "== 5e2. agent-loop roles and skills (modules/loop): frontmatter, sections, no edit tools for reviewers, link.sh"
+. "$KIT/tests/roles.sh"
+
 echo "== 5f. Jarvis for Mac on a pretend Mac (tests/mac.sh: installer, stand-ins, launchd, hooks, Needs you, routines, Hammerspoon mock)"
 if bash "$KIT/tests/mac.sh" > "$T/mac.log" 2>&1; then macrc=0; else macrc=1; fi
 grep -E '^  FAIL|^  SKIP|^RESULT' "$T/mac.log" | sed 's/^/   /'

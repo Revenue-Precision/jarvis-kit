@@ -111,6 +111,39 @@ Steps that don't block the build, like a DB step to run after the merge, are cop
    - macOS: `jarvis-loop launchd --install`;
    - Linux: `systemctl --user enable --now jarvis-loop.timer`.
 
+## v2: one agent per role, and a report per run
+*(7 Dec 2026, being tried out; the design is in the v2 brief. The dispatcher above still runs v1.)*
+
+In v2 a job (from the Hub, chat, Discord, an email or a client) goes through steps, and **each step is its own agent with one purpose**. The roles are Claude Code agent definitions in `modules/loop/agents/`, and their checklists are skills in `modules/loop/skills/`.
+
+| Step | Role (`modules/loop/agents/`) | Writes in the run folder | Can edit? | Model |
+|---|---|---|---|---|
+| 1 Plan | `planner` | `SPEC.md`: goal, checkable criteria, parts, specialists, spend, questions | `SPEC.md` only | opus |
+| 2 Build | `builder` (one per part, in parallel) | commits on `jarvis/<job>`, `BUILD.md` | yes, the only one | opus |
+| 3 Specialists | `seo`, `copy`, `ui-ux`, `growth`, `legal`, `data`, `security` | `SEO.md`, `COPY.md`, `UX.md`, `GROWTH.md`, `LEGAL.md`, `DATA.md`, `SECURITY.md` | **no** (review only) | sonnet; opus for legal, security |
+| 4 Check | `checker` | `CHECK.md`, `evidence/`, `screens/` | only the run folder | sonnet |
+| 5 Review | `reviewer` | `REVIEW.md` | **no** | opus |
+| 6 QA | `qa` (as a customer, phone first) | `QA.md`, `screens/` | only the run folder | sonnet |
+| 8 Report | `reporter` | the summary at the top of `REPORT.md` | `REPORT.md` only | sonnet |
+
+- **Specialists review; the builder works.** When a job needs SEO or copy work, the builder does it using that specialist's skill (`loop-seo`, `loop-copy`, …), and the specialist then reviews it with no edit tools. So no one reviews their own work, and a reviewer can't "fix" what it should report.
+- **Review-only roles** (the specialists and the reviewer) have no Edit, Write or Bash. Their final message is their file; the dispatcher saves it.
+- **Every role file** has the same sections: Purpose, Inputs, Outputs (exact file names), Checklist, Evidence, Never, Ask a person when. Each is under 80 lines.
+- **Skills:** `loop-house-rules` (rules every step follows), `loop-evidence` (what counts as evidence), `loop-report` (the run folder and report), and one checklist per speciality: `loop-seo`, `loop-copy`, `loop-ux`, `loop-growth`, `loop-legal`, `loop-data`, `loop-security`.
+
+### The run report
+Each job has one run folder (`RUN`) holding every step's files (names in the `loop-report` skill).
+- **Each step ends its final message with its section**, starting with the line `<!-- report -->`: role, input, what it did, evidence links, verdict (PASS, PASS WITH NOTES, BLOCK, ASK A PERSON) and problems.
+- **The dispatcher appends that section to `RUN/REPORT.md`**, filling in the start and end times and the tokens or cost it measured.
+- **The reporter writes a one-page summary at the top**, between `<!-- summary:start -->` and `<!-- summary:end -->`: the result and link, what changed for the user, each criterion with its evidence, what needs a person, problems on the way, and spend.
+- The template and an example filled in from a made-up run are in `modules/loop/skills/loop-report/` (`TEMPLATE.md`, `EXAMPLE.md`).
+
+### Installing the roles
+`modules/loop/link.sh` links the roles into `~/.claude/agents/` and the skills into `~/.claude/skills/` for the current user. The links point at the kit checkout, so pulling the kit updates every role.
+- **It checks first:** a file or folder of yours with the same name and different content is kept and reported (exit 3); an identical copy becomes a link; its own stale links are relinked.
+- **Options:** `--dry-run` shows what it would do, `--check` exits 1 if anything is missing, `--remove` takes away only its own links. `CLAUDE_DIR` points it somewhere other than `~/.claude`.
+- **Using a role by hand:** `claude --agent planner`, or ask Claude Code to use the `reviewer` agent. The kit tests check every role file (`tests/roles.sh`).
+
 ## Previews
 Vercel blocks builds of commits whose author isn't a deploying team member (docs/DEPLOYS.md), so an agent's PR may have no preview.
 - **Without a preview:** the check says so on the review card. It doesn't fail the card unless `"required": true`.

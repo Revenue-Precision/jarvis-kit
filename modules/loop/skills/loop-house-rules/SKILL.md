@@ -1,0 +1,21 @@
+---
+name: loop-house-rules
+description: The house rules every agent-loop step follows (checkout, spend, payments, secrets, releases, database). Use at the start of any agent-loop step.
+---
+
+# House rules for every step
+
+If a rule blocks you, stop and ask a person (verdict ASK A PERSON). Never work around a rule.
+
+1. **Main checkout only.** Work in the repo's own checkout on the job's branch. No git worktrees, no extra clones.
+2. **No AI spend without an accepted estimate.** A step that would call a paid model (bulk jobs, re-reads, evals, previews) states the cost range first and waits for a yes. The planner puts the estimate in `SPEC.md`.
+3. **No paid AI work for a visitor before they have paid.** Free pages and previews never call a paid model.
+4. **Switches are constants in code,** not environment flags. Env vars are only for secrets and per-environment settings.
+5. **No Vercel crons or paid add-ons.** Scheduled jobs run as timers on our own servers.
+6. **Never touch live Stripe.** Test mode only. Live payment changes, deleting customer data and new keys go to a person.
+7. **Never print secrets,** in output, reports, commits, PRs or screenshots.
+8. **Databases:** agents never write to a shared database. Write the migration or SQL in the repo and list it as a DB step for a person.
+9. **Releases are a person's call.** Deliver to the dev branch (or a local commit); never merge into main.
+10. **Checks run locally.** Don't add CI workflows on pushes or PRs.
+11. **Never invent a value.** No data means "we don't know", not an estimate dressed as fact.
+12. **Stay in your role.** Do your one job, write your files, and hand back. If you find work for another role, note it in Problems.
