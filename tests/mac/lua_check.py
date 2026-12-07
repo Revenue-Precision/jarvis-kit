@@ -310,8 +310,10 @@ del toggled[:]
 hud("idle")
 J.hud.setNeeds(0); J.cfg.hud.notch = None
 
-# On a notch the quiet island's wings are in the menu bar. It leaves the menu bar to whatever is there already.
+# On a notch the quiet island's wings are in the menu bar. With hud.wings = "auto" it leaves the menu bar to whatever
+# is there already (the default, on, always spreads there: checked after these).
 J.hud.setNeeds(2)
+J.cfg.hud.wings = "auto"
 wings = lambda: pill._shown and J.hud.kind == "quiet" and pill[1].type == "segments" and frame(hit) == (609, 0, 294, BAR)
 # the drop: the notch's own width, grown down out of it by a row for the chips (it used to be a capsule under the bar)
 capsule = lambda: (pill._shown and J.hud.kind == "quiet" and pill[1].type == "segments" and pill._frame.y == 0
@@ -360,8 +362,12 @@ tree.attrs.AXMenuBar = menus(599); n0 = len(calls("windowList")); J.hud.checkMen
 check("...menus that stop short of it: the wings again", wings())
 J.cfg.hud.wings = False; J.hud.render()
 check("hud.wings off: the drop under the notch even with the menu bar clear, so it never moves", capsule(), f"{J.hud.kind} {frame(hit)}")
+tree.attrs.AXMenuBar = menus(640); J.hud.checkMenus()
 J.cfg.hud.wings = True; J.hud.render()
-check("...and on again: the wings", wings())
+check("hud.wings on (the default): the wings across the menu bar even when the app's menus reach them", wings(), f"{J.hud.kind} {frame(hit)}")
+MOCK.menubarFrame = icon(880); J.hud.render()
+check("...and with a menu bar icon under the right wing too, so it never moves", wings(), f"{J.hud.kind} {frame(hit)}")
+MOCK.menubarFrame = icon(1290)
 check("...and the icons on the right are looked at afresh when the app in front changes", len(calls("windowList")) == n0 + 1)
 tree.attrs.AXMenuBar = None; J.hud.checkMenus()
 J.hud.setNeeds(0)

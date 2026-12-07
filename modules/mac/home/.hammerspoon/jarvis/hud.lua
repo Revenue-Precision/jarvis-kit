@@ -311,9 +311,13 @@ local function view(scr)
   -- the left, icons on the right) the quiet island leaves the menu bar to it: it stays the notch's own width and grows
   -- down out of it, the chips in a row under the notch (the drop). It still reads as the notch, nothing in the menu bar
   -- is covered, and it never comes loose as a capsule under the menu bar. (It used to be that capsule.)
-  -- hud.wings = false (mac.lua or "jarvis-mac setting set hud.wings off") keeps it in the drop all the time: it then
-  -- never moves when you switch apps or a menu bar icon comes and goes.
-  local wings = scr.notched and J.cfg.hud.wings ~= false and not H.menusReach and not iconsReach(scr)
+  -- hud.wings (mac.lua, or "jarvis-mac setting set hud.wings on|auto|off"):
+  --   on (the default)  always the wings, spread across the menu bar either side of the notch. It never moves; a menu
+  --                     or icon right next to the notch is under it while it shows
+  --   auto              the wings while the menu bar is clear there, the drop when menus or an icon reach it
+  --   off               always the drop: under the notch, nothing in the menu bar covered
+  local mode = J.cfg.hud.wings
+  local wings = scr.notched and mode ~= false and (mode ~= "auto" or (not H.menusReach and not iconsReach(scr)))
   local drop = scr.notched and not wings
   -- hud.inBar (mac.lua, off by default): on a screen without a notch the quiet island is a small pill inside the
   -- menu bar, just as wide as its chips, instead of the capsule under the menu bar. Listening and answers still drop
