@@ -11,8 +11,9 @@
 --   Quiet       at most two chips: what needs you (orange, the only colour) and the next meeting, focus time or jobs.
 --               It hides when nothing needs you and no meeting is near, and in a full-screen app. On a notch the chips
 --               sit in the menu bar, either side of the notch; when the menu bar has something there already (the
---               menus of the app in front, or a menu bar icon, Jarvis's own included) they drop into a capsule under
---               the notch, so the island never lies on anything in the menu bar that you might want to click
+--               menus of the app in front, or a menu bar icon, Jarvis's own included) the island keeps to the notch's
+--               width and grows down out of it, the chips in a row under the notch, so it never lies on anything in
+--               the menu bar that you might want to click
 -- Click it: what needs you (or, when nothing does, what Jarvis said). Right-click: stop talking. Only the island itself
 -- takes clicks: the picture (with the room round it for its shadow) is one canvas that lets every click through, and a
 -- second one, exactly the island's size and drawn with nothing, listens for them (see "the clicks" below). A capsule
@@ -46,6 +47,7 @@ local WHITE, SOFT, CHIP, FAINT, TEXT = grey(1, 1), grey(1, 0.6), grey(1, 0.75), 
 local ORANGE = { red = 1.00, green = 0.62, blue = 0.27, alpha = 1 }   -- warningText on dark: #FF9F45
 local GREEN = { red = 0.19, green = 0.82, blue = 0.35, alpha = 1 }
 local M, C = 14, 10                 -- the room around the island for its shadow; the inverted corners' radius
+local DROP = 26                     -- the row the quiet island grows down by, under the notch, when the menu bar is busy
 local WING, QUIET_WING = 16, 52     -- the wings' inset; how far the quiet island reaches past the notch on each side
 local GAP = 6                       -- a capsule sits 6 under the menu bar
 
@@ -306,21 +308,23 @@ local function view(scr)
   local words = {}
   for _, c in ipairs(quiet) do words[#words + 1] = c.word end
   -- On a notch the chips go in the wings, which are in the menu bar. When the menu bar has something there (menus on
-  -- the left, icons on the right) the quiet island leaves the menu bar to it and is the capsule under the notch, the
-  -- same one a screen without a notch gets: the chips still show and nothing in the menu bar is covered. Either side
-  -- reached moves the whole island, so it is never half a notch. (It used to hide for menus and did nothing for icons.)
+  -- the left, icons on the right) the quiet island leaves the menu bar to it: it stays the notch's own width and grows
+  -- down out of it, the chips in a row under the notch (the drop). It still reads as the notch, nothing in the menu bar
+  -- is covered, and it never comes loose as a capsule under the menu bar. (It used to be that capsule.)
   local wings = scr.notched and not H.menusReach and not iconsReach(scr)
+  local drop = scr.notched and not wings
   -- hud.inBar (mac.lua, off by default): on a screen without a notch the quiet island is a small pill inside the
   -- menu bar, just as wide as its chips, instead of the capsule under the menu bar. Listening and answers still drop
   -- under the menu bar: they need the room for words.
   local inBar = not scr.notched and J.cfg.hud.inBar == true
   local w = wings and (scr.notch + 2 * QUIET_WING) or 168
+  if drop then w = scr.notch end
   if inBar then
     local function cw(c) return c and (14 + ((c.text or "") ~= "" and (4 + width(c.text, 12, true)) or 0)) or 0 end
     w = math.ceil(10 + cw(left) + ((left and right) and 12 or 0) + cw(right) + 10)
   end
   return { kind = "quiet", words = table.concat(words, " · "), left = left, right = right,
-    w = w, rows = 0, capsule = not wings, inBar = inBar }
+    w = w, rows = 0, capsule = not wings and not drop, drop = drop, inBar = inBar }
 end
 
 -- ------------------------------------------------------------------------------------------------ the island
@@ -405,15 +409,16 @@ local function place(v, scr)
   local rowTop = band + (v.kind == "working" and 3 or 4)
   local rowH = v.rows > 0 and (v.rows * (v.size == 13 and 18 or 20)) or 0
   local h = v.rows > 0 and (band + 4 + rowH + (v.rows > 1 and 8 or 10)) or band
+  if v.drop then h = band + DROP end                    -- the notch, grown down by one row for the chips
   local w = v.w
   local frame, x0, top = frameFor(scr, w, h, notched, v.inBar)   -- the canvas on the screen; the island's corner in it
   local els = {}
   -- 1: the island; 2: its edge (only with Increase Contrast, or round a capsule); 3: the words
   -- (the shapes with the ids "island" and "stop" are the ones that take clicks: render() copies them to the click canvas)
   if notched then
-    els[1] = { id = "island", type = "segments", action = "fill", closed = true, coordinates = outline(x0, w, h, v.rows > 0 and 22 or 14),
+    els[1] = { id = "island", type = "segments", action = "fill", closed = true, coordinates = outline(x0, w, h, (v.rows > 0 or v.drop) and 18 or 14),
       fillColor = grey(0, 1), withShadow = true, shadow = { blurRadius = 9, color = grey(0, 0.32), offset = { h = -3, w = 0 } } }
-    els[2] = { type = "segments", action = "stroke", closed = true, coordinates = outline(x0, w, h, v.rows > 0 and 22 or 14),
+    els[2] = { type = "segments", action = "stroke", closed = true, coordinates = outline(x0, w, h, (v.rows > 0 or v.drop) and 18 or 14),
       strokeColor = grey(1, solid and 0.75 or 0), strokeWidth = 1 }
   else
     local r = math.min(16, h / 2)
@@ -494,8 +499,24 @@ local function place(v, scr)
           frame = { x = x + 18, y = midY - 8, w = tw + 4, h = 16 } }
       end
     end
-    if v.left then chip(v.left, false) end
-    if v.right then chip(v.right, true) end
+    if v.drop then   -- under the notch: the chips side by side in the middle of the row below it
+      local function cw(c) return c and (14 + ((c.text or "") ~= "" and (4 + width(c.text, 12, true)) or 0)) or 0 end
+      local total = cw(v.left) + ((v.left and v.right) and 14 or 0) + cw(v.right)
+      local x, y = x0 + (w - total) / 2, top + band + DROP / 2 - 2
+      for _, c in ipairs({ v.left or false, v.right or false }) do
+        if c then
+          symbol(els, c.sym, x, y - 7, 14, c.color, 1.5)
+          if (c.text or "") ~= "" then
+            els[#els + 1] = { type = "text", text = styled({ { c.text, c.color, bold = true } }, 12, "left", "clip"),
+              frame = { x = x + 18, y = y - 8, w = width(c.text, 12, true) + 4, h = 16 } }
+          end
+          x = x + cw(c) + 14
+        end
+      end
+    else
+      if v.left then chip(v.left, false) end
+      if v.right then chip(v.right, true) end
+    end
   end
   -- the picture's canvas, and the island's own rectangle on the screen (what the click canvas covers)
   return els, frame, { x = frame.x + x0, y = frame.y + top, w = w, h = h }

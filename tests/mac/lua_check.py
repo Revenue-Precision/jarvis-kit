@@ -313,13 +313,14 @@ J.hud.setNeeds(0); J.cfg.hud.notch = None
 # On a notch the quiet island's wings are in the menu bar. It leaves the menu bar to whatever is there already.
 J.hud.setNeeds(2)
 wings = lambda: pill._shown and J.hud.kind == "quiet" and pill[1].type == "segments" and frame(hit) == (609, 0, 294, BAR)
-capsule = lambda: (pill._shown and J.hud.kind == "quiet" and pill[1].type == "rectangle" and over_bar() == []
-                   and frame(hit) == (672, BAR + 6, 168, 32) and "2 need you" in words())
+# the drop: the notch's own width, grown down out of it by a row for the chips (it used to be a capsule under the bar)
+capsule = lambda: (pill._shown and J.hud.kind == "quiet" and pill[1].type == "segments" and pill._frame.y == 0
+                   and frame(hit) == (661, 0, 190, BAR + 26) and "2 need you" in words())
 icon = lambda x, w=30: to_lua({"x": x, "y": 0, "w": w, "h": BAR})
 check("on a notch with the menu bar clear either side: the wings", wings() and click(880, 19) == ("hit", "island"), f"{frame(pill)} {frame(hit)}")
 del toggled[:]
 MOCK.menubarFrame = icon(880); J.hud.render()
-check("Jarvis's own menu bar icon is where the right wing would be: the quiet island drops under the notch as a capsule, still saying what needs you",
+check("Jarvis's own menu bar icon is where the right wing would be: the quiet island keeps to the notch and grows down out of it, still saying what needs you",
       capsule() and [str(e.text) for e in kinds("text") if str(e.text)] == ["2"], f"{J.hud.kind} {frame(pill)} {frame(hit)} {words()}")
 check("...and the icon can be clicked", all(click(x, 19) == (None, None) for x in (881, 895, 909)) and toggled == [])
 MOCK.menubarFrame = icon(912); J.hud.render()
@@ -341,7 +342,7 @@ MOCK.menubarFrame = icon(1290)
 # other apps' icons: the window server's list of windows (one call, kept for ten seconds)
 item = lambda x, y=0, w=28, h=24, layer=25, owner="Dropbox": {"kCGWindowLayer": layer, "kCGWindowOwnerName": owner, "kCGWindowBounds": {"X": x, "Y": y, "Width": w, "Height": h}}
 MOCK.cgWindows = to_lua([item(1400), item(870)]); J.hud.icons = None; J.hud.render()
-check("another app's menu bar icon under the right wing: the capsule too", capsule() and click(884, 12) == (None, None), f"{J.hud.kind} {frame(hit)}")
+check("another app's menu bar icon under the right wing: the drop too", capsule() and click(884, 12) == (None, None), f"{J.hud.kind} {frame(hit)}")
 MOCK.cgWindows = to_lua([item(1000), item(860, layer=0, owner="Safari"), item(0, w=1512, h=BAR, owner="Window Server"), item(870, y=300), item(880, h=200), item(700, layer=24)])
 J.hud.icons = None; J.hud.render()
 check("...but not an icon clear of the wing, a window that isn't an icon's, the menu bar itself or something further down the screen", wings())
@@ -354,7 +355,7 @@ menus = lua.eval("""function(edge) return { attributeValue = function(_, name) i
   { attributeValue = function(_, n) if n == "AXFrame" then return { x = 10, y = 0, w = 40, h = 24 } end end },
   { attributeValue = function(_, n) if n == "AXFrame" then return { x = edge - 60, y = 0, w = 60, h = 24 } end end } } end end } end""")
 tree.attrs.AXMenuBar = menus(640); J.hud.checkMenus()
-check("the app in front has menus that reach the left wing: the same capsule (the island used to hide, and say nothing)", capsule(), f"{J.hud.kind} {frame(hit)}")
+check("the app in front has menus that reach the left wing: the same drop (the island used to hide, and say nothing)", capsule(), f"{J.hud.kind} {frame(hit)}")
 tree.attrs.AXMenuBar = menus(599); n0 = len(calls("windowList")); J.hud.checkMenus()
 check("...menus that stop short of it: the wings again", wings())
 check("...and the icons on the right are looked at afresh when the app in front changes", len(calls("windowList")) == n0 + 1)
