@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 export JARVIS_WEEKEND=1   # agent-run tests must not depend on the day of the week (weekends-off guard)
+# Tests never tell the person anything: every jarvis-notify (the kit's, or the one already installed in your own
+# ~/.local/bin when a test's install didn't happen) only writes files. tests/mac.sh has its own stand-ins for the
+# notifications and checks the desktop sink with them, so it runs without this.
+export JARVIS_NOTIFY_DRYRUN=1
 # tests/run.sh — dry run, then real installs into throwaway HOMEs (never your own): core only, then everything with
 # a private profile folder (if present), then the headless server profile (tests/server.sh). Checks templates are filled, no /home/<you> path or
 # secret is left, doctor runs, uninstall restores, and the server's guardrails actually hold.
@@ -1157,7 +1161,7 @@ echo "== 5c. jarvis-release (merges release PRs as the Vercel owner; fake gh/ver
 . "$KIT/tests/release.sh"
 
 echo "== 5d. Jarvis for Mac on a pretend Mac (tests/mac.sh: installer, stand-ins, launchd, hooks, Needs you, routines, Hammerspoon mock)"
-if bash "$KIT/tests/mac.sh" > "$T/mac.log" 2>&1; then macrc=0; else macrc=1; fi
+if env -u JARVIS_NOTIFY_DRYRUN bash "$KIT/tests/mac.sh" > "$T/mac.log" 2>&1; then macrc=0; else macrc=1; fi
 grep -E '^  FAIL|^  SKIP|^RESULT' "$T/mac.log" | sed 's/^/   /'
 check "tests/mac.sh passes ($(grep -c '^  PASS' "$T/mac.log") checks)" "[ $macrc = 0 ]"
 
