@@ -6697,6 +6697,36 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
+    // A Markdown table in a reply on a Mac is a table: its header, alignments and rows,
+    // a pipe inside code or escaped stays in its cell, and the rows don't run into one paragraph.
+    void macReplyTablesAreTables()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import "qrc:/chat/ChatText.js" as T
+            QtObject {
+                readonly property var b: T.blocks("How it works:\n\n| | Jessica | Filipe |\n|---|:---:|---:|\n| **Topics** | New `a|b` | Same " + String.fromCharCode(92) + "| now |\n| Voice | x\n\nAfter.")
+                property var types: b.map(x => x.type)
+                property string json: b[1].text
+                property string html: T.tableHtml(b[1].text, { mono: "Menlo", codeSize: 12, codeBackground: "silver", link: "blue", line: "gray", headFill: "white" })
+                property var notTable: T.blocks("a | b\nc | d").map(x => x.type)
+            })", QUrl("qrc:/TableTest.qml"));
+        QScopedPointer<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        QCOMPARE(object->property("types").toStringList(), QStringList({"p", "table", "p"}));
+        const QJsonObject t = QJsonDocument::fromJson(object->property("json").toString().toUtf8()).object();
+        QCOMPARE(t["head"].toVariant().toStringList(), QStringList({"", "Jessica", "Filipe"}));
+        QCOMPARE(t["align"].toVariant().toStringList(), QStringList({"left", "center", "right"}));
+        QCOMPARE(t["rows"].toArray().size(), 2);
+        QCOMPARE(t["rows"][0].toVariant().toStringList(), QStringList({"**Topics**", "New `a|b`", "Same | now"}));
+        QCOMPARE(t["rows"][1].toVariant().toStringList(), QStringList({"Voice", "x", ""}));
+        const QString html = object->property("html").toString();
+        QVERIFY(html.startsWith("<table") && html.count("<tr>") == 3 && html.contains("font-weight:600\">Topics"));
+        QCOMPARE(object->property("notTable").toStringList(), QStringList({"p"}));
+    }
+
     // A step saved before steps had their object (older chats): an English label still
     // splits into verb and object; one in another language stays whole and plain.
     void macOlderStepsSplitOnlyInEnglish()

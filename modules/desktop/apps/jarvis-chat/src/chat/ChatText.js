@@ -38,7 +38,57 @@ function inline(text, style) {
     return s
 }
 
-// Prose as blocks: {type: "p"|"h"|"li"|"quote"|"rule", text, level, marker, indent}
+// A table row's cells: split on "|" (not one escaped as \| or inside `code`), without the outer pipes.
+function cells(line) {
+    let s = line.trim()
+    if (s.startsWith("|")) s = s.slice(1)
+    if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1)
+    const out = []
+    let cur = "", code = false
+    for (let i = 0; i < s.length; ++i) {
+        const c = s[i]
+        if (c === "\\" && s[i + 1] === "|") { cur += "|"; ++i; continue }
+        if (c === "`") code = !code
+        if (c === "|" && !code) { out.push(cur.trim()); cur = ""; continue }
+        cur += c
+    }
+    out.push(cur.trim())
+    return out
+}
+
+// The line under a table's header: | --- | :---: | ---: |
+function isTableRule(line) {
+    const t = line.trim()
+    return t.includes("-") && t.includes("|") || /^:?-{3,}:?$/.test(t)
+        ? cells(t).every(c => /^:?-+:?$/.test(c)) : false
+}
+
+// A table as { head: [cells], align: ["left"|"center"|"right"], rows: [[cells]] } (JSON in a block's text)
+function table(lines) {
+    const head = cells(lines[0])
+    const align = cells(lines[1]).map(c => c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : "left")
+    const rows = lines.slice(2).map(l => {
+        const r = cells(l)
+        while (r.length < head.length) r.push("")
+        return r.slice(0, head.length)
+    })
+    while (align.length < head.length) align.push("left")
+    return { head: head, align: align.slice(0, head.length), rows: rows }
+}
+
+// A table as Qt rich text: a header row in semibold on a faint fill, a hairline under each row, cells wrapping.
+//   style: inline()'s, plus { line, headFill }
+function tableHtml(json, style) {
+    const t = JSON.parse(json)
+    const cell = (text, a, head) => "<td align=\"" + a + "\" style=\"padding:6px 10px; border-bottom:1px solid " + style.line
+        + (head ? "; background-color:" + style.headFill + "; font-weight:600" : "") + "\">" + inline(text, style) + "</td>"
+    let s = "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse; line-height:20px\">"
+    s += "<tr>" + t.head.map((c, i) => cell(c, t.align[i], true)).join("") + "</tr>"
+    for (const r of t.rows) s += "<tr>" + r.map((c, i) => cell(c, t.align[i], false)).join("") + "</tr>"
+    return s + "</table>"
+}
+
+// Prose as blocks: {type: "p"|"h"|"li"|"quote"|"rule"|"table", text, level, marker, indent}
 function blocks(markdown) {
     const out = []
     const lines = markdown.replace(/\r/g, "").split("\n")
@@ -52,6 +102,17 @@ function blocks(markdown) {
         const trimmed = line.trim()
         let m
         if (trimmed.length === 0) { flush(); continue }
+        // a table: a row of cells, the rule under its header, then the rows (the text is the table as JSON)
+        if (trimmed.includes("|") && i + 1 < lines.length && isTableRule(lines[i + 1])
+            && cells(trimmed).length === cells(lines[i + 1]).length) {
+            flush()
+            const rows = [trimmed, lines[i + 1].trim()]
+            i += 2
+            while (i < lines.length && lines[i].trim().length && lines[i].includes("|")) rows.push(lines[i++].trim())
+            --i
+            out.push({ type: "table", text: JSON.stringify(table(rows)) })
+            continue
+        }
         if ((m = trimmed.match(/^(#{1,6})\s+(.*)$/))) {
             flush(); out.push({ type: "h", level: m[1].length, text: m[2].replace(/\s+#+$/, "") }); continue
         }
