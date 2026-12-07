@@ -3,6 +3,7 @@
 ## [Unreleased] - 2026-11-16
 
 ### Fixed
+- **Bug catcher (Mac, opt-in): fewer false alarms.** A report or nudge that Claude wrote and that merely mentioned a failed payment or a crash was handed to the bug catcher as an error, starting a needless run. Plain words like "failed" or "error" now count only where error messages put them (at the start of the line, after a timestamp or a `name:` prefix, or before a colon); tracebacks, "No such file", "command not found" and the like still count anywhere.
 - **Running the kit's tests no longer pops up notifications.** On a Mac, a test that checks the notifier could reach your real Jarvis and show a "Smoke: hello from the test" notification. `tests/run.sh` now makes every notification during the tests a dry run that only writes files.
 - **Mac: the island stays attached to the notch when the menu bar is busy.** When an app's menus or a menu bar icon reached the notch's wings, the quiet island moved to a separate capsule under the menu bar. Now it keeps to the notch's width and grows down from it, with the chips in a row under the notch, so it still looks like part of the notch and doesn't cover anything in the menu bar. Screens without a notch don't change.
 - **Jarvis Chat on a Mac: the chat search is always visible.** The Find a Chat field under **Chats** in the sidebar used to stay hidden until you pressed ⌘F. It is now always there, and it searches inside chats as well as their titles. ⌘F still puts the cursor in it, and Esc clears it.

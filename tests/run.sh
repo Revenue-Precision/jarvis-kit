@@ -1266,6 +1266,20 @@ dk "$HD/.local/bin/jarvis-kit" apps > "$T/desk-apps2.log" 2>&1
 check "a newer app than the kit's is never downgraded" "! grep -q makepkg '$FLOG' && grep -q 'Jarvis Chat 99.0 is up to date' '$T/desk-apps2.log'"
 unset FAKE_PKGDB FAKE_LOG
 
+# The bug catcher hands over error lines, not report sentences that merely mention a failure
+BCM=$(python3 - "$KIT/modules/mac/home/.local/bin/jarvis-bug-catcher" <<'PYEOF'
+import re, sys
+src = open(sys.argv[1]).read(); ns = {"re": re}
+exec(src[src.index("SURE = re.compile"):src.index("ERR = _Err()") + len("ERR = _Err()")], ns); E = ns["ERR"]
+yes = ["Failed: no answer from Claude.", "x: line 6: /a/b: No such file or directory", "fatal: not a git repository",
+       "2026-12-03T10:00:01 voice-command: transcription failed", "Traceback (most recent call last):", "Job 1 failed: exit 1"]
+no = ["Nudged at 10:30: your one thing is the webhook; look at the latest failed delivery first.",
+      "Good morning. Review the pull request before anything merges; a crash later is how small problems grow."]
+print("ok" if all(E.search(l) for l in yes) and not any(E.search(l) for l in no) else "bad")
+PYEOF
+)
+check "bug catcher: error lines are picked up, a report sentence that mentions a failure is not" "[ '$BCM' = ok ]"
+
 # --help on every jarvis-* command prints its usage and starts nothing (no job, no sign-in, no run, no file written)
 HB=""; for f in "$KIT"/modules/*/home*/.local/bin/jarvis*; do
   HH=$(mktemp -d); out=$(HOME=$HH timeout 10 "$f" --help </dev/null 2>&1); rc=$?
