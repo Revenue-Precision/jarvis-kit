@@ -3,6 +3,7 @@
 ## [Unreleased] - 2026-11-16
 
 ### Fixed
+- **Mac: the island can stay in one place on a notch** (`hud.wings`, on by default, so nothing changes unless you switch it off). By default the quiet island spreads into the menu bar either side of the notch when there is room, and moves under the notch when an app's menus or a menu bar icon are in the way, so it moves as you switch apps. Switch Island Beside the Notch off (`jarvis-mac setting set hud.wings off`) and it always stays under the notch and never moves.
 - **Running the kit's tests no longer pops up notifications.** On a Mac, a test that checks the notifier could reach your real Jarvis and show a "Smoke: hello from the test" notification. `tests/run.sh` now makes every notification during the tests a dry run that only writes files.
 - **Mac: the island stays attached to the notch when the menu bar is busy.** When an app's menus or a menu bar icon reached the notch's wings, the quiet island moved to a separate capsule under the menu bar. Now it keeps to the notch's width and grows down from it, with the chips in a row under the notch, so it still looks like part of the notch and doesn't cover anything in the menu bar. Screens without a notch don't change.
 - **Jarvis Chat on a Mac: the chat search is always visible.** The Find a Chat field under **Chats** in the sidebar used to stay hidden until you pressed ⌘F. It is now always there, and it searches inside chats as well as their titles. ⌘F still puts the cursor in it, and Esc clears it.
