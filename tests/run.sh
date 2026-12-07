@@ -11,6 +11,17 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 KIT=$PWD; ME_HOME=$HOME; pass=0; failn=0
 T=${TEST_TMP:-$(mktemp -d)}
+# On a Mac these tests run beside your real desktop: nothing they start may speak aloud or open an app there (a
+# "resume leads-acme" reaching your real Jarvis Chat, a test approval read out by the Mac's voice). macOS's say, open,
+# osascript and afplay get quiet stand-ins for this whole run, tests/mac.sh included; what they were asked is in $T/real-mac.log.
+if [ "$(uname -s)" = Darwin ]; then
+  mkdir -p "$T/quiet-mac"
+  for c in say open osascript afplay; do
+    printf '#!/bin/sh\necho "%s $*" >> "%s/real-mac.log"\nexit 0\n' "$c" "$T" > "$T/quiet-mac/$c"
+  done
+  chmod +x "$T/quiet-mac"/*
+  export PATH="$T/quiet-mac:$PATH" JARVIS_MAC_SAY="$T/quiet-mac/say" JARVIS_SYSTEM_SAY="$T/quiet-mac/say"
+fi
 ok()   { echo "  PASS $*"; pass=$((pass+1)); }
 bad()  { echo "  FAIL $*"; failn=$((failn+1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }

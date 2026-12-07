@@ -85,6 +85,10 @@ for f in sox pmset open pbcopy screencapture shortcuts sys-say; do printf '#!/bi
 printf '#!/bin/bash\necho "copied text here"\n' > "$FAKE/pbpaste"
 chmod +x "$FAKE"/*
 export FAKE_STATE=$T/fakestate; mkdir -p "$FAKE_STATE"
+# Jarvis's say ends in macOS's own say (/usr/bin/say) when no stand-in is named. On a real Mac that speaks out loud
+# ("I need your OK. Send the invoice to Acme?"), so every test gets a quiet one; a check that wants its own still names it.
+printf '#!/bin/bash\necho "say $*" >> "%s/said.log"; exit 0\n' "$FAKE_STATE" > "$FAKE/quiet-say"
+chmod +x "$FAKE/quiet-say"; export JARVIS_MAC_SAY=$FAKE/quiet-say JARVIS_SYSTEM_SAY=$FAKE/quiet-say
 M() { env HOME="$H" JARVIS_OS_OVERRIDE=Darwin PATH="$FAKE:$PATH" JARVIS_HS="$FAKE/hs" "$@"; }   # run something "on the Mac"
 
 # ---------------------------------------------------------------- 1. dry run
