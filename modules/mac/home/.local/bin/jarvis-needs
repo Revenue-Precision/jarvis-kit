@@ -28,7 +28,7 @@ What's on it:
   job        a background job that finished, with its report
 
 The tray under the notch (⌃⌥N) shows this list; so does `jarvis-needs`. Nothing here decides for you."""
-import json, os, re, signal, subprocess, sys, time
+import fcntl, json, os, re, signal, subprocess, sys, time
 from pathlib import Path
 
 HOME = Path.home()
@@ -90,7 +90,7 @@ def read(path, default=None):
 
 def write(path, data):
     path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")   # its own: several dismissals can write at once
     tmp.write_text(json.dumps(data)); tmp.replace(path)
 
 
@@ -105,7 +105,11 @@ def seen():
 
 
 def mark_seen(key):
-    s = seen(); s[key] = now(); write(SEEN, s)
+    # "Dismiss All Updates" runs one of these per row at the same moment: one at a time, so none is lost or fails
+    SEEN.parent.mkdir(parents=True, exist_ok=True)
+    with open(SEEN.with_name("seen.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        s = seen(); s[key] = now(); write(SEEN, s)
 
 
 def run_detached(argv):
@@ -130,6 +134,8 @@ def from_notify():
             f.unlink(missing_ok=True); continue
         acts = [{"key": a["key"], "label": a.get("label") or a["key"], "primary": i == 0} for i, a in enumerate(p["actions"])
                 if a.get("key") != "default" or len(p["actions"]) == 1]
+        if not any(a["key"] == "dismiss" for a in acts):
+            acts.append({"key": "dismiss", "label": "Dismiss"})   # off the list without answering it
         out.append({"id": f"notify:{p['id']}", "kind": "notify", "title": p.get("title", ""), "detail": p.get("body", ""),
                     "source": p.get("app", "Jarvis"), "ts": p.get("ts", now()), "actions": acts})
     return out
@@ -349,6 +355,8 @@ def act(item_id, key):
     if kind == "notify":
         if not (NOTIFY / f"{rest}.json").exists():
             print("that notification has gone", file=sys.stderr); return 1
+        if key == "dismiss" and not any(a.get("key") == "dismiss" for a in (read(NOTIFY / f"{rest}.json") or {}).get("actions") or []):
+            key = ""   # Dismiss: what was waiting hears no button, as when it runs out of time
         (NOTIFY / f"{rest}.result").write_text(key); return 0
     if kind == "need":
         f = NEEDS / f"{rest}.json"; it = read(f)
