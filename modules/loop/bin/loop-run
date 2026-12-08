@@ -236,9 +236,9 @@ def cmd_evidence(a):
     for f in sorted(glob.glob(os.path.join(run, "*.md"))):
         if os.path.basename(f) == "PROGRESS.md": continue
         text = open(f, encoding="utf-8").read()
-        for base, p in sorted(set(re.findall(r"((?:~|/)[A-Za-z0-9_./\-]*/)?((?:evidence|screens)/[A-Za-z0-9_.{},*\-]+)", text))):
+        for base, p in sorted(set(re.findall(r"((?:~|/|\.\./)[A-Za-z0-9_./\-]*/)?((?:evidence|screens)/[A-Za-z0-9_.{},*\-]+)", text))):
             p = p.rstrip(".,")
-            root = os.path.expanduser(base) if base else run   # a link into another run folder is checked there
+            root = (os.path.join(run, base) if base.startswith("..") else os.path.expanduser(base)) if base else run   # a link into another run folder is checked there
             for q in expand(p):
                 seen += 1
                 full = os.path.join(root, q)

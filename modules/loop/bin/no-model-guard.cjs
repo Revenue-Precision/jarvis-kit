@@ -10,6 +10,8 @@ const LOG = process.env.LOOP_GUARD_LOG || "";
 const isModel = (h) => MODEL.some((m) => h === m || h.endsWith("." + m));
 const isoLocal = (d = new Date()) => { const p = (x) => String(x).padStart(2, "0"); const o = -d.getTimezoneOffset(); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${o >= 0 ? "+" : "-"}${p(Math.floor(Math.abs(o) / 60))}:${p(Math.abs(o) % 60)}`; };
 const note = (kind, host, bad) => { if (LOG) try { fs.appendFileSync(LOG, JSON.stringify({ kind, host, bad, pid: process.pid, t: isoLocal() }) + "\n"); } catch {} };
+// A start line on load: the log file exists even when nothing went out, which proves the guard was loaded.
+note("start", "", false);
 const liveStripe = (headers) => { try { const h = headers instanceof Headers ? headers.get("authorization") : headers && (headers.authorization || headers.Authorization); return typeof h === "string" && /sk_live_|rk_live_/.test(h); } catch { return false; } };
 const hostOf = (u) => { try { return new URL(String(u && u.url ? u.url : u)).hostname; } catch { return ""; } };
 if (typeof globalThis.fetch === "function") {

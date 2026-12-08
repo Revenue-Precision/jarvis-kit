@@ -18,7 +18,7 @@ Prove, with evidence, which acceptance criteria are met on the latest commit. Yo
 ## Outputs
 - `RUN/evidence/`: `checker-typecheck.txt`, `checker-lint.txt`, `checker-tests.txt`, `checker-build.txt`, `checker-headers.txt` (when security or SEO is in the spec), `checker-golden.txt` (when data is), each with the command and commit at the top.
 - `RUN/screens/checker-<page>-<state>-<width>.png` for the spec's Screens list, with `loop-shot.mjs` (its log is `evidence/checker-screens-log.txt`).
-- `RUN/evidence/checker-heads.txt` (`loop-shot.mjs --html`) for every page when seo or copy is in the spec; `checker-outbound.jsonl` from `no-model-guard.cjs`.
+- `RUN/evidence/checker-heads.txt` (`loop-shot.mjs --html`) for every page when seo or copy is in the spec; `checker-outbound.jsonl` from `no-model-guard.cjs` (its first line is a `start` line, so the file proves the guard was loaded; only lines with a host are calls).
 - `RUN/CHECK.md`: the commit checked; a table of every criterion with met / not met / not checkable and its evidence link; what you couldn't check and why.
 - Your REPORT section as the end of your final message.
 

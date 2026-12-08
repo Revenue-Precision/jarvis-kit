@@ -99,10 +99,15 @@ check "loop-run finish refuses to overwrite a role's file" "! '$LB/loop-run' fin
 check "loop-run evidence: a link to a missing file fails" "! '$LB/loop-run' evidence '$RF' > '$T/ev.txt' && grep -q 'MISSING  COPY.md: evidence/missing.txt' '$T/ev.txt'"
 touch "$RF/evidence/missing.txt"
 check "loop-run evidence: passes once the file exists" "'$LB/loop-run' evidence '$RF' >/dev/null"
+mkdir -p "$T/other-run/evidence" && touch "$T/other-run/evidence/snap.tar.gz" && printf 'Base is ../other-run/evidence/snap.tar.gz\n' > "$RF/NOTE.md"
+check "loop-run evidence: a ../ link into a sibling run folder is checked there" "'$LB/loop-run' evidence '$RF' >/dev/null"
+rm -f "$RF/NOTE.md"
 check "loop-run diff: diff.patch, diff-stat.txt and log.txt with the head commit" "'$LB/loop-run' diff '$RF' >/dev/null && head -1 '$RF/evidence/log.txt' | grep -q 'head [0-9a-f]\{7\}' && [ -f '$RF/evidence/diff.patch' ]"
 if command -v node >/dev/null; then
   g=$(LOOP_GUARD_LOG=$T/guard.jsonl node -r "$LB/no-model-guard.cjs" -e 'fetch("https://generativelanguage.googleapis.com/v1/x").then(()=>console.log("SENT"),e=>console.log(e.message))' 2>&1)
   check "no-model-guard: a Gemini call is refused and logged as bad" "grep -q 'LOOP GUARD: model host blocked' <<<\"\$g\" && grep -q '\"bad\":true' '$T/guard.jsonl'"
+  LOOP_GUARD_LOG=$T/guard-quiet.jsonl node -r "$LB/no-model-guard.cjs" -e '1'
+  check "no-model-guard: a run with no calls still writes its start line" "grep -q '\"kind\":\"start\"' '$T/guard-quiet.jsonl'"
   check "loop-shot.mjs parses" "node --check '$LB/loop-shot.mjs'"
 fi
 G=$T/baseline-repo; git init -q "$G" && git -C "$G" -c user.email=t@example.com -c user.name=t commit -q --allow-empty -m one && git -C "$G" -c user.email=t@example.com -c user.name=t commit -q --allow-empty -m two
