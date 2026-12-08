@@ -74,6 +74,9 @@ systems, a database write, a legal call or a release: those stop that part of th
 - `loop-run evidence RUN > RUN/evidence/evidence-check.txt`; fix missing links (re-run the role) before the reporter.
 - Then the reporter. Then send its short message to whoever asked.
 
+Brief the reporter with the loop fixes you made during the run (kit commits and what each fixed), so it doesn't
+report a fixed tool as still broken.
+
 ## 8. After a restart
 A role killed mid-step (a restart, the 10-minute stop): read its PROGRESS.md lines and `git log`/`git status` on the
 branch, keep what it committed, check any uncommitted file, and start the step again with a brief that says what is
