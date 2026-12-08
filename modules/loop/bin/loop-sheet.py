@@ -10,7 +10,7 @@ import glob, html, json, os, struct, sys, datetime as dt
 if len(sys.argv) != 2: print(__doc__); sys.exit(2)
 run = sys.argv[1]
 rows = []
-for f in sorted(glob.glob(os.path.join(run, "evidence", "*-screens-log.txt"))):
+for f in sorted(glob.glob(os.path.join(run, "evidence", "*-screens-log*.txt"))):
     for line in open(f, encoding="utf-8"):
         try: d = json.loads(line)
         except ValueError: continue

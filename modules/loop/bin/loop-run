@@ -204,13 +204,17 @@ def cmd_evidence(a):
     for f in sorted(glob.glob(os.path.join(run, "*.md"))):
         if os.path.basename(f) == "PROGRESS.md": continue
         text = open(f, encoding="utf-8").read()
-        for p in sorted(set(re.findall(r"(?:evidence|screens)/[A-Za-z0-9_.{},*\-]+", text))):
+        for base, p in sorted(set(re.findall(r"((?:~|/)[A-Za-z0-9_./\-]*/)?((?:evidence|screens)/[A-Za-z0-9_.{},*\-]+)", text))):
             p = p.rstrip(".,")
+            root = os.path.expanduser(base) if base else run   # a link into another run folder is checked there
             for q in expand(p):
                 seen += 1
-                full = os.path.join(run, q)
-                ok = glob.glob(full) if "*" in q else (os.path.exists(full) or os.path.exists(full + ".txt"))
-                if not ok: missing.append(f"{os.path.basename(f)}: {q}")
+                full = os.path.join(root, q)
+                if q.endswith("-"): full += "*"                 # a name prefix, e.g. screens/qa-rapport-
+                ok = glob.glob(full) if "*" in full else (os.path.exists(full) or os.path.exists(full + ".txt"))
+                if not ok and q.endswith(".png"):               # a planned name: loop-shot adds -<YYYYMMDDTHHMMSS>
+                    ok = glob.glob(full[:-4] + "-[0-9]*T[0-9]*.png")
+                if not ok: missing.append(f"{os.path.basename(f)}: {(base or '') + q}")
     by_hash = {}
     for png in sorted(glob.glob(os.path.join(run, "screens", "*.png"))):
         by_hash.setdefault(hashlib.sha256(open(png, "rb").read()).hexdigest(), []).append(os.path.basename(png))
@@ -218,7 +222,7 @@ def cmd_evidence(a):
     print(f"# loop-run evidence {run}, {now()}\n{seen} evidence links checked; {len(missing)} missing")
     for m in missing: print("  MISSING  " + m)
     logged = set()
-    for lf in glob.glob(os.path.join(run, "evidence", "*-screens-log.txt")):
+    for lf in glob.glob(os.path.join(run, "evidence", "*-screens-log*.txt")):
         for line in open(lf, encoding="utf-8"):
             m = re.search(r'"file": ?"screens/([^"]+)"', line)
             if m: logged.add(m.group(1))
