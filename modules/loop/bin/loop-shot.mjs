@@ -29,6 +29,8 @@
 //   --commit HASH            the commit under test (default: git rev-parse --short HEAD in --repo or cwd)
 //   --step 'click:CSS' | 'type:CSS=TEXT' | 'wait-text:TEXT' | 'wait-ms:N' | 'goto:URL' | 'shot:NAME' | 'eval:JS'
 //          | 'mark:CSS=LABEL' (or LABEL|fail, |warn, |info: a box on the next picture)
+//          | 'key:Tab' (a real key press: Tab, Shift+Tab, Enter, Space, Escape, ArrowDown…; 'key:Tab*3' presses it 3 times;
+//            each press logs the focused element)
 //          | 'expect:TEXT' | 'absent:TEXT' (checked on the next picture only; --expect/--absent are checked on every one)
 // Text checks ignore case (CSS text-transform changes what innerText returns) and treat no-break spaces as spaces. A 5xx that --stub answered on purpose
 // doesn't fail the run; --allow-5xx PATTERN accepts a known 5xx (say why in the report).
@@ -177,6 +179,20 @@ async function main() {
       else if (op === "wait-text") { if (!(await waitText(arg))) { console.error(`${w}: "${arg}" never showed`); failed = true; } }
       else if (op === "wait-ms") await sleep(+arg);
       else if (op === "goto") await go(arg);
+      else if (op === "key") {
+        const [spec, times] = arg.split("*"); const parts = spec.split("+"); const key = parts.pop();
+        const mods = { Alt: 1, Control: 2, Ctrl: 2, Meta: 4, Shift: 8 }; const modifiers = parts.reduce((m, p) => m | (mods[p] || 0), 0);
+        const codes = { Tab: [9, "Tab"], Enter: [13, "Enter"], Space: [32, "Space"], Escape: [27, "Escape"], ArrowDown: [40, "ArrowDown"], ArrowUp: [38, "ArrowUp"], ArrowLeft: [37, "ArrowLeft"], ArrowRight: [39, "ArrowRight"] };
+        const [vk, code] = codes[key] || [key.toUpperCase().charCodeAt(0), "Key" + key.toUpperCase()];
+        for (let k = 0; k < (+times || 1); k++) {
+          const base = { key: key === "Space" ? " " : key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers };
+          await S("Input.dispatchKeyEvent", { type: "rawKeyDown", ...base });
+          if (key === "Enter" || key === "Space") await S("Input.dispatchKeyEvent", { type: "char", ...base, text: key === "Enter" ? "\r" : " " });
+          await S("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+          await sleep(120);
+          console.log(`${w}: key ${arg} → focus ${JSON.stringify(await evalJs(`(() => { const e = document.activeElement; if (!e || e === document.body) return "body"; return e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") + (e.getAttribute("href") ? "[href=" + e.getAttribute("href") + "]" : "") + " " + (e.innerText || e.value || "").trim().slice(0, 40) + (e.matches(":focus-visible") ? " (focus-visible)" : ""); })()`))}`);
+        }
+      }
       else if (op === "eval") console.log(`${w}: eval → ${JSON.stringify(await evalJs(arg))}`);
       else if (op === "shot") { await shoot(arg); shotAtEnd = false; }
       else if (op === "expect" || op === "absent") pendingChecks.push([op, arg]);
