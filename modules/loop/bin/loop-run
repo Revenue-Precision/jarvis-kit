@@ -258,16 +258,23 @@ def cmd_prog(a):
         o, r = opts(rest, {"title", "from", "request"})
         if len(r) != 1 or "title" not in o: die("usage: loop-run prog init DIR --title T [--from WHO] [--request TEXT]")
         d = r[0]
-        if os.path.exists(os.path.join(d, "PROGRAMME.md")): die(f"{d} already has a PROGRAMME.md", 1)
         os.makedirs(os.path.join(d, ".loop"), exist_ok=True); open(os.path.join(d, ".loop", "jobs.tsv"), "a").close()
-        with open(os.path.join(d, "PROGRAMME.md"), "w", encoding="utf-8") as fh:
-            fh.write(f"# Programme: {o['title']}\n\n- **From:** {o.get('from', 'unknown')}\n- **Opened:** {now()}\n\n"
-                     f"## Request\n{o.get('request', '(the request as it came in)')}\n\n"
-                     "No request is too big: it is delivered as many S/M jobs, run in order to the end. Each job has its own run\n"
-                     "folder and report; this file is the list, and `PROGRAMME-REPORT.md` the summary across them.\n\n"
-                     "## Jobs\n<!-- jobs:start -->\n<!-- jobs:end -->\n\n## Checkpoints\n"
-                     "(after each job: what it delivered, the branch and commit the next job starts from)\n")
-        with open(os.path.join(d, "PROGRAMME-REPORT.md"), "w", encoding="utf-8") as fh:
+        pm = os.path.join(d, "PROGRAMME.md")
+        if os.path.exists(pm):  # the planner wrote the plan: keep it, add the live job table under it
+            t0 = open(pm, encoding="utf-8").read()
+            if "<!-- jobs:start -->" in t0: die(f"{d} is already a programme", 1)
+            with open(pm, "a", encoding="utf-8") as fh:
+                fh.write(f"\n## Jobs, live (loop-run prog, since {now()})\n<!-- jobs:start -->\n<!-- jobs:end -->\n\n## Checkpoints\n")
+        else:
+          with open(pm, "w", encoding="utf-8") as fh:
+              fh.write(f"# Programme: {o['title']}\n\n- **From:** {o.get('from', 'unknown')}\n- **Opened:** {now()}\n\n"
+                       f"## Request\n{o.get('request', '(the request as it came in)')}\n\n"
+                       "No request is too big: it is delivered as many S/M jobs, run in order to the end. Each job has its own run\n"
+                       "folder and report; this file is the list, and `PROGRAMME-REPORT.md` the summary across them.\n\n"
+                       "## Jobs\n<!-- jobs:start -->\n<!-- jobs:end -->\n\n## Checkpoints\n"
+                       "(after each job: what it delivered, the branch and commit the next job starts from)\n")
+        if not os.path.exists(os.path.join(d, "PROGRAMME-REPORT.md")):
+          with open(os.path.join(d, "PROGRAMME-REPORT.md"), "w", encoding="utf-8") as fh:
             fh.write(f"# Programme report: {o['title']}\n\nOpened {now()}.\n\n<!-- summary:start -->\n(The reporter writes the programme summary here.)\n<!-- summary:end -->\n")
         prog_write(d, []); print(d)
     elif sub == "add":

@@ -122,3 +122,6 @@ check "no request is too big: the planner and dispatcher say so, and no role cap
 check "loop-run stamp: a file written without a clock gets an ISO time, once" "printf 'x\n' > '$T/s.md' && '$LB/loop-run' stamp '$T/s.md' >/dev/null && '$LB/loop-run' stamp '$T/s.md' >/dev/null && [ \"\$(grep -c 'written by' '$T/s.md')\" = 1 ] && head -1 '$T/s.md' | grep -qE '[0-9-]{10}T[0-9:]{8}'"
 printf '{"file":"screens/a.png","width":390,"marks":[{"x":1,"y":2,"w":30,"h":40,"label":"here","severity":"fail"}],"consoleErrors":["boom"]}\n' > "$RF/evidence/qa-screens-log.txt"
 check "loop-sheet.py: a screen sheet with each mark drawn and each measured problem listed" "python3 '$LB/loop-sheet.py' '$RF' >/dev/null && grep -q 'class=b ' '$RF/screens/index.html' && grep -q 'error: boom' '$RF/screens/index.html'"
+PA=$T/prog-adopt; mkdir -p "$PA"; printf '# Plan by the planner\nJobs: P1, P2\n' > "$PA/PROGRAMME.md"
+"$LB/loop-run" prog init "$PA" --title X > /dev/null; "$LB/loop-run" prog add "$PA" P1 p1 "One" > /dev/null
+check "loop-run prog init keeps a planner's PROGRAMME.md and adds the live job table under it" "grep -q 'Plan by the planner' '$PA/PROGRAMME.md' && grep -q '\*\*P1\*\* One' '$PA/PROGRAMME.md'"
