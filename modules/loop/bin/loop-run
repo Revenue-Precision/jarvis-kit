@@ -343,7 +343,7 @@ def cmd_cmd(a):
                  f"{' · by ' + o['role'] if o.get('role') else ''}\n"
                  + (f"# env {' '.join(envs)}\n" if envs else ""))
         fh.flush()
-        pr = subprocess.Popen(command, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        pr = subprocess.Popen(command, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, "NEXT_TELEMETRY_DISABLED": "1"})  # no build telemetry leaves the machine
         for raw in pr.stdout:  # drop tool noise such as <claude-code-hint .../> lines
             if raw.lstrip().startswith(b"<claude-code-hint"): continue
             fh.write(raw.decode("utf-8", "replace")); fh.flush()

@@ -27,6 +27,7 @@ What every role needs to know to work on Terrain without rediscovering it. Facts
   so the header shows which build it was.
 
 ## Running France locally
+- `loop-run cmd` and `loop-baseline` set `NEXT_TELEMETRY_DISABLED=1`; a build run any other way sets it too.
 - Build: `TERRAIN_COUNTRY=fr NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:9 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=loop-dummy npm run build`
   (dummy Supabase so the server's auth lookup fails fast without a network; no real keys exist on this machine).
 - A local France server calls IGN's free public APIs (`apicarto.ign.fr`, `data.geopf.fr`) to find a zone, before any
