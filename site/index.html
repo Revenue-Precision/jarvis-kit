@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis: agentes de IA gratuitos e de código aberto, para todo o Portugal</title>
+<meta name="description" content="O Jarvis é uma equipa de agentes de IA gratuita e de código aberto, para empresas, escolas e serviços públicos em Portugal. Corre no seu computador e, em breve, na nuvem. Faça muito mais com os mesmos recursos.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#070D0B">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="pt_PT">
+<meta property="og:site_name" content="Revenue Precision">
+<meta property="og:title" content="Jarvis: agentes de IA de código aberto, para todo o Portugal">
+<meta property="og:description" content="Uma equipa de agentes que trabalha por si. Gratuita, de código aberto, no seu computador ou na nuvem.">
+<meta property="og:image" content="assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@RevenuePrecision">
+<meta name="twitter:image" content="assets/og.png">
+<link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Jarvis","inLanguage":"pt-PT","applicationCategory":"ProductivityApplication","operatingSystem":"macOS 13+, Linux (Omarchy)","offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"license":"https://opensource.org/licenses/MIT","codeRepository":"https://github.com/Revenue-Precision/jarvis-kit","publisher":{"@type":"Organization","name":"Revenue Precision","url":"https://www.revenueprecision.com/"}}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;family=Instrument+Serif:ital@0;1&amp;display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a href="#top" class="jv-skip">Saltar para o conteúdo</a>
+<div style="min-height:100vh;background:var(--bg);color:var(--ink);overflow-x:clip">
+
+<header style="position:sticky;top:0;z-index:20;background:rgba(7,13,11,.72);backdrop-filter:blur(16px) saturate(140%);-webkit-backdrop-filter:blur(16px) saturate(140%);border-bottom:1px solid var(--line)">
+  <div style="max-width:1200px;margin:0 auto;padding:12px clamp(20px,3vw,32px);display:flex;align-items:center;gap:28px">
+    <a href="#top" aria-label="Jarvis, início" style="display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink)">
+      <img src="assets/mark-small.svg" alt="" width="30" height="30" style="display:block;flex:none">
+      <span style="font:600 17px/1 Geist;letter-spacing:-0.03em">Jarvis<span style="color:var(--accent)">.</span></span>
+    </a>
+    <nav aria-label="Secções" class="jv-navlinks" style="gap:4px;flex:1;justify-content:center">
+      <a href="#portugal" class="jv-link" style="font:400 14px/1 Geist;color:var(--muted);text-decoration:none;padding:9px 12px">Para Portugal</a>
+      <a href="#agentes" class="jv-link" style="font:400 14px/1 Geist;color:var(--muted);text-decoration:none;padding:9px 12px">Agentes</a>
+      <a href="#equipa" class="jv-link" style="font:400 14px/1 Geist;color:var(--muted);text-decoration:none;padding:9px 12px">Equipa</a>
+      <a href="#modelos" class="jv-link" style="font:400 14px/1 Geist;color:var(--muted);text-decoration:none;padding:9px 12px">Modelos</a>
+      <a href="#onde" class="jv-link" style="font:400 14px/1 Geist;color:var(--muted);text-decoration:none;padding:9px 12px">Nuvem</a>
+      <a href="#perguntas" class="jv-link" style="font:400 14px/1 Geist;color:var(--muted);text-decoration:none;padding:9px 12px">Perguntas</a>
+    </nav>
+    <div style="flex:1" class="jv-hide-sm"></div>
+    <div style="display:flex;align-items:center;gap:8px;margin-left:auto">
+      <a href="https://github.com/Revenue-Precision/jarvis-kit" class="jv-ghost jv-hide-sm" style="display:flex;align-items:center;gap:8px;font:500 14px/1 Geist;color:var(--muted);text-decoration:none;padding:10px 14px;border-radius:999px;border:1px solid var(--line-strong)"><img src="assets/icons/github.svg" alt="" width="15" height="15" style="display:block;filter:invert(1);opacity:.8">Código</a>
+      <a href="#instalar" class="jv-btn" style="font:600 14px/1 Geist;color:var(--on-accent);background:var(--accent);text-decoration:none;padding:11px 18px;border-radius:999px;white-space:nowrap;box-shadow:0 0 0 1px rgba(154,245,207,.4) inset,0 8px 24px -10px rgba(34,217,143,.8)">Instalar o Jarvis</a>
+      <button type="button" class="jv-menu-btn" aria-label="Menu" aria-expanded="false" aria-controls="jv-mobile"><span aria-hidden="true"></span></button>
+    </div>
+  </div>
+  <nav id="jv-mobile" class="jv-mobile" aria-label="Secções" hidden>
+    <a href="#portugal">Para Portugal</a>
+    <a href="#agentes">Agentes</a>
+    <a href="#equipa">Equipa</a>
+    <a href="#cronologia">Cronologia</a>
+    <a href="#modelos">Modelos</a>
+    <a href="#onde">Nuvem</a>
+    <a href="#funcionalidades">Por dentro</a>
+    <a href="#instalar">Instalar</a>
+    <a href="#perguntas">Perguntas</a>
+    <a href="https://github.com/Revenue-Precision/jarvis-kit">Código no GitHub ↗</a>
+  </nav>
+</header>
+
+<main id="top">
+
+<section data-screen-label="01 Hero" style="position:relative;padding:clamp(56px,8vw,112px) clamp(20px,3vw,32px) clamp(40px,6vw,80px)">
+  <div aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 55% 45% at 50% 0%,rgba(34,217,143,.22),transparent 70%),radial-gradient(ellipse 35% 30% at 85% 30%,rgba(34,217,143,.08),transparent 70%)"></div>
+  <div aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:64px 64px;-webkit-mask-image:radial-gradient(ellipse 60% 50% at 50% 20%,#000 20%,transparent 75%);mask-image:radial-gradient(ellipse 60% 50% at 50% 20%,#000 20%,transparent 75%)"></div>
+  <div style="position:relative;max-width:1200px;margin:0 auto;display:flex;flex-direction:column;align-items:center;text-align:center;gap:28px">
+    <a href="#onde" data-reveal="" class="jv-ghost" style="display:inline-flex;align-items:center;gap:10px;font:400 13px/1 Geist;color:var(--muted);text-decoration:none;border:1px solid var(--line-strong);background:rgba(13,24,20,.7);border-radius:999px;padding:6px 14px 6px 6px">
+      <span style="font:500 11px/1 'Geist Mono';color:var(--on-accent);background:var(--accent);border-radius:999px;padding:5px 9px">Em breve</span>
+      Agentes que trabalham na nuvem, com o portátil fechado <span aria-hidden="true" style="color:var(--ink)">→</span>
+    </a>
+    <h1 style="margin:0;max-width:1040px;font:500 clamp(48px,7.6vw,108px)/0.95 Geist;letter-spacing:-0.055em;text-wrap:balance"><span data-reveal="" style="display:inline-block;transition-delay:0.00s">Fazer</span> <span data-reveal="" style="display:inline-block;transition-delay:0.07s">muito</span> <span data-reveal="" style="display:inline-block;transition-delay:0.14s">mais</span> <span data-reveal="" style="display:inline-block;transition-delay:0.21s">com</span> <span data-reveal="" style="display:inline-block;transition-delay:0.28s">os</span> <span data-reveal="" class="jv-em" style="display:inline-block;transition-delay:0.35s">mesmos recursos.</span></h1>
+    <p data-reveal="" style="margin:0;max-width:680px;font:400 clamp(18px,1.6vw,21px)/1.5 Geist;letter-spacing:-0.01em;color:var(--muted);text-wrap:pretty;transition-delay:.45s"><span style="color:var(--ink)">O Jarvis é uma equipa de agentes de IA, gratuita e de código aberto, para todo o Portugal.</span> Põe agentes a tratar do trabalho repetitivo de cada área e usa as subscrições de IA que já paga.</p>
+    <div data-reveal="" style="display:flex;flex-wrap:wrap;justify-content:center;gap:12px;transition-delay:.55s">
+      <a href="#instalar" class="jv-btn" style="display:flex;align-items:center;gap:10px;font:600 16px/1 Geist;color:var(--on-accent);background:var(--accent);text-decoration:none;padding:17px 26px;border-radius:999px;white-space:nowrap;box-shadow:0 0 0 1px rgba(154,245,207,.45) inset,0 14px 40px -12px rgba(34,217,143,.75)"><img src="assets/icons/apple.svg" alt="" width="16" height="16" style="display:block;opacity:.85">Instalar o Jarvis</a>
+      <a href="https://github.com/Revenue-Precision/jarvis-kit" class="jv-btn jv-ghost" style="display:flex;align-items:center;gap:8px;font:600 16px/1 Geist;color:var(--ink);background:rgba(13,24,20,.6);border:1px solid var(--line-strong);text-decoration:none;padding:16px 25px;border-radius:999px;white-space:nowrap">Ver o código <span aria-hidden="true">↗</span></a>
+    </div>
+    <ul data-reveal="" style="list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;justify-content:center;gap:10px 26px;font:400 12px/1 'Geist Mono';color:var(--dim);transition-delay:.62s">
+      <li style="display:flex;align-items:center;gap:8px"><span aria-hidden="true" style="color:var(--accent)">✓</span>Gratuito, licença MIT</li>
+      <li style="display:flex;align-items:center;gap:8px"><span aria-hidden="true" style="color:var(--accent)">✓</span>No seu computador ou na nuvem</li>
+      <li style="display:flex;align-items:center;gap:8px"><span aria-hidden="true" style="color:var(--accent)">✓</span>Usa as subscrições que já tem</li>
+      <li style="display:flex;align-items:center;gap:8px"><span aria-hidden="true" style="color:var(--accent)">✓</span>Feito em Lisboa e Braga</li>
+    </ul>
+    <div data-reveal="" style="width:100%;margin-top:clamp(28px,4vw,56px);transition-delay:.3s"><div data-w="heroStage"><div class="jv-frame"><img src="assets/app/today.webp" alt="A página Hoje do Jarvis: o resumo da manhã, a agenda e o que os agentes fizeram" width="2000" height="1200" fetchpriority="high" style="display:block;width:100%;height:auto"></div></div></div>
+  </div>
+</section>
+
+<section data-screen-label="01b Ligações" style="padding:clamp(24px,3vw,40px) 0 clamp(48px,6vw,80px)">
+  <p style="margin:0 0 26px;text-align:center;font:400 12px/1.5 'Geist Mono';color:var(--dim);padding:0 20px">Liga-se a qualquer aplicação com servidor MCP</p>
+  <div data-w="marquee"></div>
+</section>
+
+<section id="portugal" data-screen-label="02 Para Portugal" style="position:relative;padding:clamp(64px,9vw,128px) clamp(20px,3vw,32px);border-top:1px solid var(--line);background:linear-gradient(180deg,var(--bg2),var(--bg))">
+  <div aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 40% 40% at 85% 20%,rgba(34,217,143,.08),transparent 70%)"></div>
+  <div style="position:relative;max-width:1200px;margin:0 auto;display:flex;flex-direction:column;gap:clamp(44px,6vw,72px)">
+    <div style="display:flex;flex-wrap:wrap;gap:28px clamp(40px,6vw,96px);align-items:flex-end">
+      <div style="flex:1.3 1 520px;display:flex;flex-direction:column;gap:22px;align-items:flex-start">
+        <span style="display:inline-flex;align-items:center;gap:8px;font:400 12px/1 'Geist Mono';color:var(--muted);border:1px solid var(--line-strong);border-radius:999px;padding:8px 12px"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)"></span>Porque o abrimos a todos</span>
+        <h2 data-reveal="" style="margin:0;font:500 clamp(40px,5.6vw,74px)/1 Geist;letter-spacing:-0.05em;text-wrap:balance">A IA não pode ser um privilégio de <span class="jv-em">quem tem orçamento.</span></h2>
+      </div>
+      <div style="flex:1 1 380px;display:flex;flex-direction:column;gap:16px">
+        <p data-reveal="" style="margin:0;font:400 19px/1.55 Geist;color:var(--muted);text-wrap:pretty"><span style="color:var(--ink)">Portugal faz-se de equipas pequenas com muito trabalho em cima.</span> Responder a emails, passar encomendas, preparar relatórios, perseguir facturas. É trabalho que se repete todos os dias e rouba horas ao que importa.</p>
+        <p data-reveal="" style="margin:0;font:400 19px/1.55 Geist;color:var(--muted);text-wrap:pretty">Por isso o Jarvis é público e gratuito, para quem quiser. Sem licenças, sem mensalidade, sem letra pequena.</p>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px">
+      <div data-reveal="" class="jv-card" style="border:1px solid var(--line-strong);border-radius:20px;padding:26px;display:flex;flex-direction:column;gap:10px;background:linear-gradient(180deg,rgba(226,240,233,.04),rgba(226,240,233,.01))">
+        <span style="font:500 clamp(48px,5vw,64px)/1 Geist;letter-spacing:-0.05em;color:var(--accent)">0 €</span>
+        <span style="font:500 18px/1.3 Geist;letter-spacing:-0.02em">de licença, hoje e amanhã.</span>
+        <span style="font:400 15px/1.5 Geist;color:var(--muted)">Paga apenas a IA que já usa, directamente ao fornecedor.</span>
+      </div>
+      <div data-reveal="" class="jv-card" style="border:1px solid var(--line-strong);border-radius:20px;padding:26px;display:flex;flex-direction:column;gap:10px;background:linear-gradient(180deg,rgba(226,240,233,.04),rgba(226,240,233,.01));transition-delay:.08s">
+        <span style="font:500 clamp(48px,5vw,64px)/1 Geist;letter-spacing:-0.05em;color:var(--accent)">100%</span>
+        <span style="font:500 18px/1.3 Geist;letter-spacing:-0.02em">do código é público.</span>
+        <span style="font:400 15px/1.5 Geist;color:var(--muted)">Leia-o, altere-o, adapte-o à sua organização e partilhe-o.</span>
+      </div>
+      <div data-reveal="" class="jv-card" style="border:1px solid rgba(34,217,143,.35);border-radius:20px;padding:26px;display:flex;flex-direction:column;gap:10px;background:linear-gradient(180deg,rgba(34,217,143,.10),rgba(34,217,143,.02));transition-delay:.16s">
+        <span style="font:500 clamp(48px,5vw,64px)/1 Geist;letter-spacing:-0.05em;color:var(--accent)">+1</span>
+        <span style="font:500 18px/1.3 Geist;letter-spacing:-0.02em">pessoa a tempo inteiro, por cada dez.</span>
+        <span style="font:400 15px/1.5 Geist;color:var(--muted)">Se dez pessoas entregarem uma hora por dia aos agentes, a equipa ganha dez horas: mais do que um dia de trabalho.</span>
+      </div>
+    </div>
+
+    <div data-reveal="" style="display:flex;flex-direction:column;gap:18px">
+      <span style="font:400 12px/1 'Geist Mono';color:var(--dim)">Para quem</span>
+      <ul style="margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px">
+        <li style="border:1px solid var(--line-strong);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;background:var(--bg2)"><span style="font:500 16px/1.25 Geist;letter-spacing:-0.015em">PME e comércio</span><span style="font:400 13px/1.45 Geist;color:var(--muted)">Encomendas, clientes, facturas.</span></li>
+        <li style="border:1px solid var(--line-strong);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;background:var(--bg2)"><span style="font:500 16px/1.25 Geist;letter-spacing:-0.015em">Indústria e logística</span><span style="font:400 13px/1.45 Geist;color:var(--muted)">Pedidos, rotas, relatórios de turno.</span></li>
+        <li style="border:1px solid var(--line-strong);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;background:var(--bg2)"><span style="font:500 16px/1.25 Geist;letter-spacing:-0.015em">IPSS e associações</span><span style="font:400 13px/1.45 Geist;color:var(--muted)">Candidaturas, sócios, comunicação.</span></li>
+        <li style="border:1px solid var(--line-strong);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;background:var(--bg2)"><span style="font:500 16px/1.25 Geist;letter-spacing:-0.015em">Escolas e universidades</span><span style="font:400 13px/1.45 Geist;color:var(--muted)">Secretaria, horários, avisos.</span></li>
+        <li style="border:1px solid var(--line-strong);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;background:var(--bg2)"><span style="font:500 16px/1.25 Geist;letter-spacing:-0.015em">Autarquias</span><span style="font:400 13px/1.45 Geist;color:var(--muted)">Pedidos de munícipes, actas, prazos.</span></li>
+        <li style="border:1px solid var(--line-strong);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;background:var(--bg2)"><span style="font:500 16px/1.25 Geist;letter-spacing:-0.015em">Independentes</span><span style="font:400 13px/1.45 Geist;color:var(--muted)">Propostas, agenda, recibos.</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="agentes" data-screen-label="03 Agentes" style="position:relative;padding:clamp(64px,9vw,128px) clamp(20px,3vw,32px);border-top:1px solid var(--line)">
+  <div aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 50% 40% at 50% 30%,rgba(34,217,143,.08),transparent 70%)"></div>
+  <div style="position:relative;max-width:1200px;margin:0 auto;display:flex;flex-direction:column;gap:clamp(44px,6vw,72px)">
+    <div style="display:flex;flex-direction:column;align-items:center;text-align:center;gap:22px">
+      <span style="display:inline-flex;align-items:center;gap:8px;font:400 12px/1 'Geist Mono';color:var(--muted);border:1px solid var(--line-strong);border-radius:999px;padding:8px 12px"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)"></span>01 · Agentes</span>
+      <h2 data-reveal="" style="margin:0;max-width:900px;font:500 clamp(40px,5.8vw,76px)/1 Geist;letter-spacing:-0.05em;text-wrap:balance">O trabalho repetitivo, <span class="jv-em">entregue a agentes.</span></h2>
+      <p data-reveal="" style="margin:0;max-width:620px;font:400 19px/1.5 Geist;color:var(--muted);text-wrap:pretty"><span style="color:var(--ink)">Os agentes tratam do trabalho a que teria de voltar.</span> Começam a uma hora marcada ou quando algo acontece, trabalham em segundo plano e prestam contas quando acabam.</p>
+    </div>
+
+    <ol style="margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px;position:relative">
+      <li data-reveal="" class="jv-card" style="position:relative;border:1px solid var(--line-strong);border-radius:18px;background:linear-gradient(180deg,rgba(226,240,233,.04),rgba(226,240,233,.01));padding:24px;display:flex;flex-direction:column;gap:12px;overflow:hidden">
+        <span style="width:34px;height:34px;border-radius:10px;border:1px solid rgba(34,217,143,.4);background:var(--fill);display:grid;place-items:center;font:500 12px/1 'Geist Mono';color:var(--accent)">01</span>
+        <span style="font:500 21px/1.2 Geist;letter-spacing:-0.025em">Algo dá início</span>
+        <span style="font:400 15px/1.55 Geist;color:var(--muted)">Uma hora do dia, um email novo, uma mensagem no Slack, o fim de uma reunião.</span>
+      </li>
+      <li data-reveal="" class="jv-card" style="position:relative;border:1px solid var(--line-strong);border-radius:18px;background:linear-gradient(180deg,rgba(226,240,233,.04),rgba(226,240,233,.01));padding:24px;display:flex;flex-direction:column;gap:12px;overflow:hidden;transition-delay:.08s">
+        <span style="width:34px;height:34px;border-radius:10px;border:1px solid rgba(34,217,143,.4);background:var(--fill);display:grid;place-items:center;font:500 12px/1 'Geist Mono';color:var(--accent)">02</span>
+        <span style="font:500 21px/1.2 Geist;letter-spacing:-0.025em">Faz o trabalho</span>
+        <span style="font:400 15px/1.55 Geist;color:var(--muted)">Em segundo plano, enquanto continua a trabalhar. Vários agentes podem correr ao mesmo tempo.</span>
+      </li>
+      <li data-reveal="" class="jv-card" style="position:relative;border:1px solid rgba(34,217,143,.35);border-radius:18px;background:linear-gradient(180deg,rgba(34,217,143,.10),rgba(34,217,143,.02));padding:24px;display:flex;flex-direction:column;gap:12px;overflow:hidden;transition-delay:.16s">
+        <span style="width:34px;height:34px;border-radius:10px;border:1px solid rgba(34,217,143,.6);background:var(--accent);display:grid;place-items:center;font:500 12px/1 'Geist Mono';color:var(--on-accent)">03</span>
+        <span style="font:500 21px/1.2 Geist;letter-spacing:-0.025em">Pede antes de agir</span>
+        <span style="font:400 15px/1.55 Geist;color:var(--muted)">Tudo o que envia, compra ou apaga espera pelo seu OK.</span>
+      </li>
+      <li data-reveal="" class="jv-card" style="position:relative;border:1px solid var(--line-strong);border-radius:18px;background:linear-gradient(180deg,rgba(226,240,233,.04),rgba(226,240,233,.01));padding:24px;display:flex;flex-direction:column;gap:12px;overflow:hidden;transition-delay:.24s">
+        <span style="width:34px;height:34px;border-radius:10px;border:1px solid rgba(34,217,143,.4);background:var(--fill);display:grid;place-items:center;font:500 12px/1 'Geist Mono';color:var(--accent)">04</span>
+        <span style="font:500 21px/1.2 Geist;letter-spacing:-0.025em">Presta contas</span>
+        <span style="font:400 15px/1.55 Geist;color:var(--muted)">Em Hoje e na cronologia. Uma execução que falhou recomeça com um clique.</span>
+      </li>
+    </ol>
+
+    <figure data-reveal="" style="margin:0;display:flex;flex-direction:column;gap:12px">
+      <div style="position:relative;border-radius:24px;padding:1px;background:linear-gradient(160deg,rgba(34,217,143,.5),rgba(226,240,233,.08) 35%,rgba(226,240,233,.04) 65%,rgba(34,217,143,.3))">
+        <div class="jv-map" style="position:relative;border-radius:23px;overflow:hidden;background:#F5F5F5"><img src="assets/app/agents.webp" alt="O Mapa de Agentes: os agentes do dia e os outros à volta do Jarvis, com o que cada um fez e quando volta a correr" width="2000" height="1200" loading="lazy" decoding="async"></div>
+      </div>
+      <figcaption style="display:flex;justify-content:space-between;gap:16px;font:400 12px/1.4 'Geist Mono';color:var(--dim);padding:0 6px"><span>o Mapa de Agentes, no Jarvis Chat</span><span>dados de exemplo</span></figcaption>
+    </figure>
+
+    <div data-reveal="" style="display:flex;flex-direction:column;gap:22px">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px 24px">
+        <h3 style="margin:0;font:500 clamp(26px,2.6vw,34px)/1.15 Geist;letter-spacing:-0.035em">Modelos prontos, ligados com um clique</h3>
+        <span style="font:400 12px/1 'Geist Mono';color:var(--accent)">experimente · ligue um</span>
+      </div>
+      <div data-w="routines"></div>
+    </div>
+  </div>
+</section>
+
+<section id="equipa" data-screen-label="04 Equipa" style="position:relative;padding:clamp(64px,9vw,128px) clamp(20px,3vw,32px);border-top:1px solid var(--line)">
+  <div style="max-width:1200px;margin:0 auto;display:flex;flex-direction:column;gap:clamp(40px,5vw,64px)">
+    <div style="display:flex;flex-wrap:wrap;gap:20px 64px;justify-content:space-between;align-items:flex-end">
+      <div style="display:flex;flex-direction:column;gap:22px;flex:1 1 560px;align-items:flex-start">
+        <span style="display:inline-flex;align-items:center;gap:8px;font:400 12px/1 'Geist Mono';color:var(--muted);border:1px solid var(--line-strong);border-radius:999px;padding:8px 12px"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)"></span>02 · Equipa</span>
+        <h2 data-reveal="" style="margin:0;font:500 clamp(38px,5.2vw,68px)/1 Geist;letter-spacing:-0.05em;text-wrap:balance">Um agente para cada área, <span class="jv-em">todos na mesma equipa.</span></h2>
+      </div>
+      <div style="flex:0 1 440px;display:flex;flex-direction:column;gap:12px;align-items:flex-start">
+        <p style="margin:0;font:400 18px/1.5 Geist;color:var(--muted);text-wrap:pretty"><span style="color:var(--ink)">Dê a cada agente um nome, uma função e as ferramentas de que precisa.</span> Usam as suas aplicações através de MCP, deixam notas uns aos outros e respondem-lhe num só sítio.</p>
+      </div>
+    </div>
+
+    <ul style="margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px">
+      <li data-reveal="" class="jv-card" style="border:1px solid var(--line-strong);border-radius:18px;padding:22px;display:flex;flex-direction:column;gap:14px;background:var(--bg2)">
+        <div style="display:flex;align-items:center;gap:12px"><span aria-hidden="true" style="width:42px;height:42px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#D4FFEC,#5BF0B4 35%,#22D98F 70%,#0A8656);box-shadow:0 0 24px -6px rgba(34,217,143,.8);display:grid;place-items:center;font:600 16px/1 Geist;color:#03261A">R</span><span style="flex:1;display:flex;flex-direction:column;gap:5px"><span style="font:500 18px/1.2 Geist;letter-spacing:-0.02em">Rita</span><span style="font:400 11px/1 'Geist Mono';color:var(--dim)">Vendas</span></span><span style="font:400 11px/1 'Geist Mono';color:var(--accent);display:flex;align-items:center;gap:6px"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent);animation:jv-blink 1.4s infinite"></span>a trabalhar</span></div>
+        <span style="font:400 15px/1.5 Geist;color:var(--muted)">Segue os contactos novos, prepara propostas e lembra-o de quem ficou sem resposta.</span>
+      </li>
+      <li data-reveal="" class="jv-card" style="border:1px solid var(--line-strong);border-radius:18px;padding:22px;display:flex;flex-direction:column;gap:14px;background:var(--bg2);transition-delay:.06s">
+        <div style="display:flex;align-items:center;gap:12px"><span aria-hidden="true" style="width:42px;height:42px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#E6F2FF,#8CC8FF 40%,#3F8FE0 80%);display:grid;place-items:center;font:600 16px/1 Geist;color:#061A2E">D</span><span style="flex:1;display:flex;flex-direction:column;gap:5px"><span style="font:500 18px/1.2 Geist;letter-spacing:-0.02em">Duarte</span><span style="font:400 11px/1 'Geist Mono';color:var(--dim)">Apoio ao cliente</span></span><span style="font:400 11px/1 'Geist Mono';color:var(--soon);display:flex;align-items:center;gap:6px"><span style="width:6px;height:6px;border-radius:50%;background:var(--soon)"></span>precisa de si</span></div>
+        <span style="font:400 15px/1.5 Geist;color:var(--muted)">Responde a pedidos no Zendesk e por email, e passa-lhe os casos difíceis.</span>
+      </li>
+      <li data-reveal="" class="jv-card" style="border:1px solid var(--line-strong);border-radius:18px;padding:22px;display:flex;flex-direction:column;gap:14px;background:var(--bg2);transition-delay:.12s">
+        <div style="display:flex;align-items:center;gap:12px"><span aria-hidden="true" style="width:42px;height:42px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#F3ECFF,#C9B6FF 40%,#8A6FE0 80%);display:grid;place-items:center;font:600 16px/1 Geist;color:#1A0F33">L</span><span style="flex:1;display:flex;flex-direction:column;gap:5px"><span style="font:500 18px/1.2 Geist;letter-spacing:-0.02em">Leonor</span><span style="font:400 11px/1 'Geist Mono';color:var(--dim)">Marketing</span></span><span style="font:400 11px/1 'Geist Mono';color:var(--dim);display:flex;align-items:center;gap:6px"><span style="width:6px;height:6px;border-radius:50%;background:var(--line-strong)"></span>às 09:00</span></div>
+        <span style="font:400 15px/1.5 Geist;color:var(--muted)">Escreve as publicações da semana e o boletim, e guarda-os para aprovar.</span>
+      </li>
+      <li data-reveal="" class="jv-card" style="border:1px solid var(--line-strong);border-radius:18px;padding:22px;display:flex;flex-direction:column;gap:14px;background:var(--bg2)">
+        <div style="display:flex;align-items:center;gap:12px"><span aria-hidden="true" style="width:42px;height:42px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#FFF1E0,#F5B26B 40%,#D07A2A 80%);display:grid;place-items:center;font:600 16px/1 Geist;color:#2E1603">A</span><span style="flex:1;display:flex;flex-direction:column;gap:5px"><span style="font:500 18px/1.2 Geist;letter-spacing:-0.02em">Afonso</span><span style="font:400 11px/1 'Geist Mono';color:var(--dim)">Operações</span></span><span style="font:400 11px/1 'Geist Mono';color:var(--accent);display:flex;align-items:center;gap:6px"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent);animation:jv-blink 1.4s infinite"></span>a trabalhar</span></div>
+        <span style="font:400 15px/1.5 Geist;color:var(--muted)">Passa as encomendas do email para tarefas e avisa quando falta stock.</span>
+      </li>
+      <li data-reveal="" class="jv-card" style="border:1px solid var(--line-strong);border-radius:18px;padding:22px;display:flex;flex-direction:column;gap:14px;background:var(--bg2);transition-delay:.06s">
+        <div style="display:flex;align-items:center;gap:12px"><span aria-hidden="true" style="width:42px;height:42px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#FFFFFF,#DCE8E3 45%,#93A9A0 85%);display:grid;place-items:center;font:600 16px/1 Geist;color:#0E1F1B">B</span><span style="flex:1;display:flex;flex-direction:column;gap:5px"><span style="font:500 18px/1.2 Geist;letter-spacing:-0.02em">Beatriz</span><span style="font:400 11px/1 'Geist Mono';color:var(--dim)">Facturação</span></span><span style="font:400 11px/1 'Geist Mono';color:var(--dim);display:flex;align-items:center;gap:6px"><span style="width:6px;height:6px;border-radius:50%;background:var(--line-strong)"></span>segundas-feiras</span></div>
+        <span style="font:400 15px/1.5 Geist;color:var(--muted)">Junta as facturas da semana e prepara os lembretes de pagamento em atraso.</span>
+      </li>
+      <li data-reveal="" class="jv-card" style="border:1px solid var(--line-strong);border-radius:18px;padding:22px;display:flex;flex-direction:column;gap:14px;background:var(--bg2);transition-delay:.12s">
+        <div style="display:flex;align-items:center;gap:12px"><span aria-hidden="true" style="width:42px;height:42px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#E3FFF6,#7FD8FF 45%,#1F8FA8 85%);display:grid;place-items:center;font:600 16px/1 Geist;color:#04222A">G</span><span style="flex:1;display:flex;flex-direction:column;gap:5px"><span style="font:500 18px/1.2 Geist;letter-spacing:-0.02em">Gil</span><span style="font:400 11px/1 'Geist Mono';color:var(--dim)">Código</span></span><span style="font:400 11px/1 'Geist Mono';color:var(--accent);display:flex;align-items:center;gap:6px"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent);animation:jv-blink 1.4s infinite"></span>a trabalhar</span></div>
+        <span style="font:400 15px/1.5 Geist;color:var(--muted)">Uma sessão do Claude Code por repositório. Trabalha no seu próprio ramo e abre um pull request.</span>
+      </li>
+    </ul>
+
+    <div data-reveal="" style="display:flex;flex-direction:column;gap:24px">
+      <div style="display:flex;flex-wrap:wrap;gap:12px 48px;justify-content:space-between;align-items:flex-end">
+        <div style="flex:1 1 420px;display:flex;flex-direction:column;gap:10px">
+          <span style="font:400 12px/1 'Geist Mono';color:var(--accent)">Integrações · MCP</span>
+          <h3 style="margin:0;font:500 clamp(26px,2.8vw,38px)/1.1 Geist;letter-spacing:-0.035em">Ligado às ferramentas que a sua empresa já usa.</h3>
+        </div>
+        <p style="margin:0;flex:0 1 440px;font:400 16px/1.55 Geist;color:var(--muted);text-wrap:pretty"><span style="color:var(--ink)">Se a aplicação tem servidor MCP, os seus agentes podem usá-la.</span> Email, CRM, pagamentos, código, apoio ao cliente e documentos, com as permissões que já tem.</p>
+      </div>
+      <div class="jv-conn"><ul aria-label="Exemplos de aplicações com servidor MCP" style="flex:1 1 480px;margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,168px),1fr));gap:10px;align-content:start">
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/gmail.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Gmail</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><span aria-hidden="true" style="width:20px;height:20px;flex:none;border-radius:6px;border:1.5px solid var(--muted);display:grid;place-items:center;font:600 11px/1 Geist;color:var(--muted)">O</span><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Outlook</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/googlecalendar.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Google Calendar</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/googledrive.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Google Drive</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/slack.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Slack</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/notion.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Notion</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/hubspot.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">HubSpot</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/salesforce.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Salesforce</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><span aria-hidden="true" style="width:20px;height:20px;flex:none;border-radius:6px;border:1.5px solid var(--muted);display:grid;place-items:center;font:600 11px/1 Geist;color:var(--muted)">C</span><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Clay</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/stripe.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Stripe</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/github.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">GitHub</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/vercel.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Vercel</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/linear.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Linear</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/jira.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Jira</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/confluence.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Confluence</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/asana.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Asana</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/zendesk.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Zendesk</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/intercom.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Intercom</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/shopify.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Shopify</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/supabase.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Supabase</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/figma.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Figma</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/airtable.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Airtable</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/canva.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Canva</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/box.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Box</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/dropbox.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Dropbox</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/sentry.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Sentry</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/cloudflare.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Cloudflare</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/zapier.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Zapier</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/clickup.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">ClickUp</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/miro.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Miro</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/calendly.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Calendly</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/zoom.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Zoom</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/quickbooks.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">QuickBooks</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/xero.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Xero</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/mailchimp.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Mailchimp</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/paypal.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">PayPal</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/twilio.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Twilio</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/datadog.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Datadog</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/posthog.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">PostHog</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;background:var(--bg2);min-width:0"><img src="assets/icons/snowflake.svg" alt="" width="20" height="20" loading="lazy" style="display:block;flex:none;filter:invert(1);opacity:.85"><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Snowflake</span></li>
+        <li style="display:flex;align-items:center;gap:12px;border:1px dashed rgba(34,217,143,.5);border-radius:14px;padding:14px 16px;background:var(--fill);min-width:0"><span aria-hidden="true" style="width:20px;height:20px;flex:none;border-radius:50%;background:var(--accent);display:grid;place-items:center;font:600 14px/1 Geist;color:var(--on-accent)">+</span><span style="font:500 15px/1.2 Geist;letter-spacing:-0.01em">Qualquer app com MCP</span></li>
+      </ul>
+      <figure class="jv-conn-fig"><div><img src="assets/app/connections.webp" alt="A página Ligações do Jarvis: contas e serviços, os conectores da sua conta Claude e os seus servidores MCP, cada um com o seu estado" width="700" height="1300" loading="lazy" decoding="async"></div><figcaption>a página Ligações · dados de exemplo</figcaption></figure></div>
+    </div>
+  </div>
+</section>
+
+<section id="cronologia" data-screen-label="05 Cronologia" style="position:relative;padding:clamp(64px,9vw,128px) clamp(20px,3vw,32px);border-top:1px solid var(--line)">
+  <div style="max-width:1200px;margin:0 auto;display:flex;flex-direction:column;gap:clamp(40px,5vw,64px)">
+    <div style="display:flex;flex-wrap:wrap;gap:20px 64px;justify-content:space-between;align-items:flex-end">
+      <div style="display:flex;flex-direction:column;gap:22px;flex:1 1 560px;align-items:flex-start">
+        <span style="display:inline-flex;align-items:center;gap:8px;font:400 12px/1 'Geist Mono';color:var(--muted);border:1px solid var(--line-strong);border-radius:999px;padding:8px 12px"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)"></span>Cronologia</span>
+        <h2 data-reveal="" style="margin:0;font:500 clamp(38px,5.2vw,68px)/1 Geist;letter-spacing:-0.05em;text-wrap:balance">Tudo o que os seus agentes fizeram, <span class="jv-em">num só sítio.</span></h2>
+      </div>
+      <p style="margin:0;flex:0 1 420px;font:400 18px/1.5 Geist;color:var(--muted);text-wrap:pretty"><span style="color:var(--ink)">Execuções, pull requests, alertas, resumos e conversas, do mais recente para o mais antigo.</span> Abra qualquer item para ler o relatório completo.</p>
+    </div>
+    <div data-reveal=""><div data-w="timeline"></div></div>
+  </div>
+</section>
+
+<section id="modelos" data-screen-label="06 Modelos" style="position:relative;padding:clamp(64px,9vw,128px) clamp(20px,3vw,32px);border-top:1px solid var(--line)">
+  <div aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 45% 35% at 20% 40%,rgba(34,217,143,.07),transparent 70%)"></div>
+  <div style="position:relative;max-width:1200px;margin:0 auto;display:flex;flex-direction:column;gap:clamp(40px,5vw,64px)">
+    <div style="display:flex;flex-direction:column;align-items:center;text-align:center;gap:22px">
+      <span style="display:inline-flex;align-items:center;gap:8px;font:400 12px/1 'Geist Mono';color:var(--muted);border:1px solid var(--line-strong);border-radius:999px;padding:8px 12px"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)"></span>03 · Modelos</span>
+      <h2 data-reveal="" style="margin:0;max-width:960px;font:500 clamp(38px,5.6vw,72px)/1 Geist;letter-spacing:-0.05em;text-wrap:balance">A IA que já paga, a trabalhar <span class="jv-em">a tempo inteiro.</span></h2>
+      <p data-reveal="" style="margin:0;max-width:640px;font:400 19px/1.5 Geist;color:var(--muted);text-wrap:pretty"><span style="color:var(--ink)">Ligue as subscrições que já tem e o Jarvis põe-nas todas a render.</span> Em modo Auto, escolhe um modelo por mensagem, conforme a dificuldade do trabalho. O que é fácil ou privado fica no seu computador.</p>
+    </div>
+
+    <div data-reveal=""><div data-w="routerBlock"></div></div>
+
+    <div data-reveal="" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px">
+      <div class="jv-card" style="border:1px solid var(--line-strong);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:12px;background:var(--bg2)">
+        <div style="display:flex;align-items:center;gap:10px"><img src="assets/icons/claude.svg" alt="" width="18" height="18" style="display:block;filter:invert(1);opacity:.85"><span style="font:500 18px/1.2 Geist;letter-spacing:-0.02em;flex:1">Claude</span><span style="font:400 11px/1 'Geist Mono';color:var(--dim)">Claude Code</span></div>
+        <span style="font:400 15px/1.5 Geist;color:var(--muted)">O seu plano Pro, Max ou Team. Fica com o trabalho difícil.</span>
+      </div>
+      <div class="jv-card" style="border:1px solid var(--line-strong);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:12px;background:var(--bg2)">
+        <div style="display:flex;align-items:center;gap:10px"><img src="assets/icons/googlegemini.svg" alt="" width="18" height="18" style="display:block;filter:invert(1);opacity:.85"><span style="font:500 18px/1.2 Geist;letter-spacing:-0.02em;flex:1">Gemini</span><span style="font:400 11px/1 'Geist Mono';color:var(--dim)">Antigravity CLI</span></div>
+        <span style="font:400 15px/1.5 Geist;color:var(--muted)">Tem os seus próprios limites, por isso não gasta os do Claude.</span>
+      </div>
+      <div class="jv-card" style="border:1px solid var(--line-strong);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:12px;background:var(--bg2)">
+        <div style="display:flex;align-items:center;gap:10px"><span aria-hidden="true" style="width:18px;height:18px;border-radius:5px;background:var(--fill);border:1px solid var(--accent-ink)"></span><span style="font:500 18px/1.2 Geist;letter-spacing:-0.02em;flex:1">Modelos locais</span><span style="font:400 11px/1 'Geist Mono';color:var(--dim)">este computador</span></div>
+        <span style="font:400 15px/1.5 Geist;color:var(--muted)">Um ou vários. Sem plano, e nada sai da máquina.</span>
+      </div>
+      <div style="border:1px dashed var(--line-strong);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:12px">
+        <span style="font:500 18px/1.2 Geist;letter-spacing:-0.02em;color:var(--muted)">Mais fornecedores</span>
+        <span style="font:400 15px/1.5 Geist;color:var(--muted)">ChatGPT e outros serviços, com a sua conta ou uma chave de API.</span>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:0 32px">
+      <div style="border-top:1px solid var(--line-strong);padding-top:18px;display:flex;flex-direction:column;gap:10px">
+        <span style="font:400 12px/1 'Geist Mono';color:var(--dim)">Os seus limites do Claude</span>
+        <span style="font:500 21px/1.3 Geist;letter-spacing:-0.025em">Duram mais. <span style="color:var(--muted)">O trabalho fácil vai para outro lado.</span></span>
+      </div>
+      <div style="border-top:1px solid var(--line-strong);padding-top:18px;display:flex;flex-direction:column;gap:10px">
+        <span style="font:400 12px/1 'Geist Mono';color:var(--dim)">Cada subscrição</span>
+        <span style="font:500 21px/1.3 Geist;letter-spacing:-0.025em">Vale o que custa. <span style="color:var(--muted)">Cada plano faz o trabalho em que é melhor.</span></span>
+      </div>
+      <div style="border-top:1px solid var(--line-strong);padding-top:18px;display:flex;flex-direction:column;gap:10px">
+        <span style="font:400 12px/1 'Geist Mono';color:var(--dim)">Tudo à vista</span>
+        <span style="font:500 21px/1.3 Geist;letter-spacing:-0.025em">A página Utilização. <span style="color:var(--muted)">O uso do Claude e os limites de 5 horas e semanais de cada grupo do Gemini.</span></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="onde" data-screen-label="07 Onde corre" style="position:relative;padding:clamp(64px,9vw,128px) clamp(20px,3vw,32px);border-top:1px solid var(--line);background:linear-gradient(180deg,var(--bg2),var(--bg))">
+  <div aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 45% 40% at 80% 30%,rgba(34,217,143,.09),transparent 70%)"></div>
+  <div style="position:relative;max-width:1200px;margin:0 auto;display:flex;flex-direction:column;gap:clamp(40px,5vw,64px)">
+    <div style="display:flex;flex-wrap:wrap;gap:20px 64px;justify-content:space-between;align-items:flex-end">
+      <div style="display:flex;flex-direction:column;gap:22px;flex:1 1 560px;align-items:flex-start">
+        <span style="display:inline-flex;align-items:center;gap:8px;font:400 12px/1 'Geist Mono';color:var(--muted);border:1px solid var(--line-strong);border-radius:999px;padding:8px 12px"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)"></span>04 · Onde corre</span>
+        <h2 data-reveal="" style="margin:0;font:500 clamp(38px,5.2vw,68px)/1 Geist;letter-spacing:-0.05em;text-wrap:balance">No seu computador hoje. <span class="jv-em">Na nuvem em breve.</span></h2>
+      </div>
+      <p style="margin:0;flex:0 1 440px;font:400 18px/1.5 Geist;color:var(--muted);text-wrap:pretty"><span style="color:var(--ink)">Escolha onde os seus agentes vivem.</span> Na nuvem, cada agente tem o seu próprio computador e continua a trabalhar com o seu portátil fechado.</p>
+    </div>
+
+    <div data-reveal=""><div data-w="runWhere"></div></div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px">
+      <div class="jv-card" style="border:1px solid var(--line-strong);border-radius:18px;padding:24px;display:flex;flex-direction:column;gap:12px;background:var(--bg2)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span style="font:400 12px/1 'Geist Mono';color:var(--dim)">No seu computador</span><span style="font:500 11px/1 'Geist Mono';color:var(--on-accent);background:var(--accent);border-radius:999px;padding:5px 9px">disponível</span></div>
+        <span style="font:500 21px/1.3 Geist;letter-spacing:-0.025em">Mac e Linux. <span style="color:var(--muted)">Conversas e definições ficam na sua máquina.</span></span>
+      </div>
+      <div class="jv-card" style="border:1px solid var(--line-strong);border-radius:18px;padding:24px;display:flex;flex-direction:column;gap:12px;background:var(--bg2)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span style="font:400 12px/1 'Geist Mono';color:var(--dim)">No seu servidor</span><span style="font:500 11px/1 'Geist Mono';color:var(--soon);border:1px solid rgba(245,178,107,.5);border-radius:999px;padding:5px 9px">em breve</span></div>
+        <span style="font:500 21px/1.3 Geist;letter-spacing:-0.025em">Uma linha por SSH. <span style="color:var(--muted)">Na sua infra-estrutura, sob as suas regras.</span></span>
+      </div>
+      <div class="jv-card" style="border:1px solid rgba(34,217,143,.35);border-radius:18px;padding:24px;display:flex;flex-direction:column;gap:12px;background:linear-gradient(180deg,rgba(34,217,143,.10),rgba(34,217,143,.02))">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span style="font:400 12px/1 'Geist Mono';color:var(--dim)">Na nuvem Jarvis</span><span style="font:500 11px/1 'Geist Mono';color:var(--soon);border:1px solid rgba(245,178,107,.5);border-radius:999px;padding:5px 9px">em breve</span></div>
+        <span style="font:500 21px/1.3 Geist;letter-spacing:-0.025em">Sempre ligado. <span style="color:var(--muted)">Um computador por agente, gerido por nós.</span></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="funcionalidades" data-screen-label="08 Funcionalidades" style="padding:clamp(64px,9vw,128px) clamp(20px,3vw,32px);border-top:1px solid var(--line)">
+  <div style="max-width:1200px;margin:0 auto;display:flex;flex-direction:column;gap:clamp(40px,5vw,64px)">
+    <div style="display:flex;flex-direction:column;align-items:center;text-align:center;gap:22px">
+      <span style="display:inline-flex;align-items:center;gap:8px;font:400 12px/1 'Geist Mono';color:var(--muted);border:1px solid var(--line-strong);border-radius:999px;padding:8px 12px"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)"></span>Por dentro</span>
+      <h2 data-reveal="" style="margin:0;font:500 clamp(38px,5.6vw,72px)/1 Geist;letter-spacing:-0.05em;text-wrap:balance">O poder do Claude Code, <span class="jv-em">sem o terminal.</span></h2>
+      <p data-reveal="" style="margin:0;max-width:560px;font:400 19px/1.5 Geist;color:var(--muted);text-wrap:pretty">Tudo o que o Claude Code faz, numa janela feita para o trabalho à volta dele.</p>
+    </div>
+
+    <div class="jv-bento">
+      <article data-reveal="" class="jv-card jv-s4" style="border:1px solid var(--line-strong);border-radius:22px;background:linear-gradient(180deg,rgba(226,240,233,.04),rgba(226,240,233,.01));overflow:hidden;display:flex;flex-direction:column">
+        <div style="padding:28px 28px 20px;display:flex;flex-direction:column;gap:10px">
+          <span style="font:400 12px/1 'Geist Mono';color:var(--accent)">Conversa</span>
+          <h3 style="margin:0;font:500 clamp(24px,2.3vw,30px)/1.1 Geist;letter-spacing:-0.035em">Uma janela de conversa a sério</h3>
+          <p style="margin:0;max-width:540px;font:400 16px/1.55 Geist;color:var(--muted);text-wrap:pretty">Várias conversas ao mesmo tempo, cada uma a responder por si, por isso um trabalho longo numa não atrasa a seguinte. Arraste ficheiros e imagens. Pesquise em tudo o que já disse.</p>
+        </div>
+        <div style="position:relative;flex:1;min-height:260px;margin:0 0 0 28px;border-top:1px solid var(--line-strong);border-left:1px solid var(--line-strong);border-radius:14px 0 0 0;overflow:hidden;box-shadow:0 -20px 60px -30px rgba(34,217,143,.35)"><img src="assets/app/chat.webp" alt="Uma conversa no Jarvis Chat: uma comparação de preços com uma tabela e uma recomendação" width="2000" height="1200" loading="lazy" decoding="async" class="jv-crop" style="--w:1100px;--x:-176px;--y:-6px"></div>
+      </article>
+      <article data-reveal="" class="jv-card jv-s2" style="border:1px solid var(--line-strong);border-radius:22px;background:linear-gradient(180deg,rgba(226,240,233,.04),rgba(226,240,233,.01));overflow:hidden;display:flex;flex-direction:column;transition-delay:.08s">
+        <div class="jv-island" role="img" aria-label="A ilha do Jarvis por baixo do entalhe do Mac: a ouvir, e depois com dois pedidos à sua espera"><img src="assets/app/island-listening.webp" alt="" width="1600" height="220" loading="lazy" decoding="async"><img src="assets/app/island-needs.webp" alt="" width="1600" height="220" loading="lazy" decoding="async"></div>
+        <div style="padding:24px 26px 28px;display:flex;flex-direction:column;gap:10px">
+          <span style="font:400 12px/1 'Geist Mono';color:var(--accent)">Voz</span>
+          <h3 style="margin:0;font:500 22px/1.15 Geist;letter-spacing:-0.03em">Carregue numa tecla e fale, em qualquer lado</h3>
+          <p style="margin:0;font:400 15px/1.55 Geist;color:var(--muted)">Funciona por cima de qualquer aplicação, e o Jarvis pode responder em voz alta. A ilha por baixo do entalhe mostra quando está a ouvir, a pensar ou a falar.</p>
+        </div>
+      </article>
+      <article data-reveal="" class="jv-card jv-s2" style="border:1px solid var(--line-strong);border-radius:22px;background:linear-gradient(180deg,rgba(226,240,233,.04),rgba(226,240,233,.01));overflow:hidden;display:flex;flex-direction:column">
+        <div style="padding:26px 26px 18px;display:flex;flex-direction:column;gap:10px">
+          <span style="font:400 12px/1 'Geist Mono';color:var(--accent)">Noite</span>
+          <h3 style="margin:0;font:500 22px/1.15 Geist;letter-spacing:-0.03em">Deixe uma lista para a noite</h3>
+          <p style="margin:0;font:400 15px/1.55 Geist;color:var(--muted)">O Jarvis trata dela enquanto dorme, uma tarefa de cada vez. Os resultados chegam no resumo da manhã.</p>
+        </div>
+        <div style="position:relative;flex:1;min-height:200px;margin:0 26px;border:1px solid var(--line-strong);border-bottom:0;border-radius:12px 12px 0 0;overflow:hidden"><img src="assets/app/night.webp" alt="A página Noite do Jarvis Chat, com duas tarefas para esta noite" width="2000" height="1200" loading="lazy" decoding="async" class="jv-crop" style="--w:1000px;--x:-196px;--y:-28px"></div>
+      </article>
+      <article data-reveal="" class="jv-card jv-s4" style="border:1px solid var(--line-strong);border-radius:22px;background:linear-gradient(180deg,rgba(226,240,233,.04),rgba(226,240,233,.01));overflow:hidden;display:flex;flex-wrap:wrap;transition-delay:.08s">
+        <div style="flex:1 1 260px;padding:28px;display:flex;flex-direction:column;gap:12px;justify-content:center">
+          <span style="font:400 12px/1 'Geist Mono';color:var(--accent)">Hoje · Trabalho · Utilização</span>
+          <h3 style="margin:0;font:500 clamp(24px,2.3vw,30px)/1.1 Geist;letter-spacing:-0.035em">Três páginas, três perguntas</h3>
+          <div role="tablist" aria-label="Páginas do Jarvis Chat" class="jv-pages" data-tabs="pages">
+            <button type="button" role="tab" aria-selected="true" data-tab="today"><span>Hoje:</span> o que precisa de si.</button>
+            <button type="button" role="tab" aria-selected="false" data-tab="work"><span>Trabalho:</span> o que correu, e os pull requests à espera de revisão.</button>
+            <button type="button" role="tab" aria-selected="false" data-tab="usage"><span>Utilização:</span> quanto custou, em tokens e no que o mesmo trabalho custaria pela API.</button>
+          </div>
+        </div>
+        <div data-panes="pages" style="position:relative;flex:1.4 1 320px;min-height:320px;border-left:1px solid var(--line-strong);overflow:hidden;background:#F5F5F5"><img src="assets/app/today.webp" alt="A página Hoje do Jarvis Chat" width="2000" height="1200" loading="lazy" decoding="async" class="jv-crop jv-pane" data-pane="today" data-on style="--w:1120px;--x:-214px;--y:-44px"><img src="assets/app/work.webp" alt="A página Trabalho do Jarvis Chat, com pull requests para rever" width="2000" height="1200" loading="lazy" decoding="async" class="jv-crop jv-pane" data-pane="work" style="--w:1120px;--x:-214px;--y:-44px"><img src="assets/app/usage.webp" alt="A página Utilização do Jarvis Chat" width="2000" height="1200" loading="lazy" decoding="async" class="jv-crop jv-pane" data-pane="usage" style="--w:1120px;--x:-214px;--y:-44px"></div>
+      </article>
+      <article data-reveal="" class="jv-card jv-s2" style="border:1px solid var(--line-strong);border-radius:22px;background:linear-gradient(180deg,rgba(226,240,233,.04),rgba(226,240,233,.01));overflow:hidden;display:flex;flex-direction:column;padding:26px;gap:18px">
+        <svg viewBox="0 0 260 90" role="img" aria-label="Um ramo sai do main, com commits, e volta como pull request" style="width:100%;height:auto;display:block">
+          <path d="M10 70 H250" stroke="rgba(226,240,233,.25)" stroke-width="2" fill="none"></path>
+          <path d="M60 70 C90 70 90 24 120 24 H190 C220 24 220 70 240 70" stroke="#22D98F" stroke-width="2" fill="none" stroke-dasharray="4 4"></path>
+          <circle cx="30" cy="70" r="5" fill="#0D1814" stroke="rgba(226,240,233,.5)" stroke-width="2"></circle>
+          <circle cx="60" cy="70" r="5" fill="#0D1814" stroke="rgba(226,240,233,.5)" stroke-width="2"></circle>
+          <circle cx="130" cy="24" r="5" fill="#22D98F"></circle>
+          <circle cx="160" cy="24" r="5" fill="#22D98F"></circle>
+          <circle cx="190" cy="24" r="5" fill="#22D98F"></circle>
+          <circle cx="240" cy="70" r="7" fill="#0D1814" stroke="#22D98F" stroke-width="2"></circle>
+        </svg>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <span style="font:400 12px/1 'Geist Mono';color:var(--accent)">Agentes de código</span>
+          <h3 style="margin:0;font:500 22px/1.15 Geist;letter-spacing:-0.03em">Um ramo próprio, sempre</h3>
+          <p style="margin:0;font:400 15px/1.55 Geist;color:var(--muted)">Uma sessão do Claude Code por repositório. Abre um pull request para rever, e nunca faz push.</p>
+        </div>
+      </article>
+      <article data-reveal="" class="jv-card jv-s2" style="border:1px solid var(--line-strong);border-radius:22px;background:linear-gradient(180deg,rgba(226,240,233,.04),rgba(226,240,233,.01));overflow:hidden;display:flex;flex-direction:column;padding:26px;gap:18px;transition-delay:.08s">
+        <div class="jv-needs"><img src="assets/app/needs-you.webp" alt="A lista Precisa de si no Mac: um orçamento à espera de aprovação, com os botões Aprovar e Rejeitar" width="904" height="1190" loading="lazy" decoding="async"></div>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <span style="font:400 12px/1 'Geist Mono';color:var(--accent)">Aprovações</span>
+          <h3 style="margin:0;font:500 22px/1.15 Geist;letter-spacing:-0.03em">Quem decide é você</h3>
+          <p style="margin:0;font:400 15px/1.55 Geist;color:var(--muted)">Tudo o que envia, compra ou apaga espera pelo seu OK. Pode impedir as tarefas em segundo plano de usar uma ferramenta.</p>
+        </div>
+      </article>
+      <article data-reveal="" class="jv-card jv-s2" style="border:1px solid var(--line-strong);border-radius:22px;background:linear-gradient(180deg,rgba(226,240,233,.04),rgba(226,240,233,.01));overflow:hidden;display:flex;flex-direction:column;padding:26px;gap:18px;transition-delay:.16s">
+        <div aria-hidden="true" style="display:flex;gap:10px;height:96px">
+          <div style="flex:1;border-radius:10px;background:#F4F8F6;border:1px solid rgba(255,255,255,.3);position:relative;overflow:hidden"><span style="position:absolute;left:0;top:0;bottom:0;width:22%;background:#E7EFEB"></span><span style="position:absolute;left:30%;top:22%;width:50%;height:6px;border-radius:3px;background:#C6D3CD"></span><span style="position:absolute;left:30%;top:40%;width:38%;height:6px;border-radius:3px;background:#22D98F"></span><span style="position:absolute;left:30%;top:58%;width:44%;height:6px;border-radius:3px;background:#C6D3CD"></span></div>
+          <div style="flex:1;border-radius:10px;background:#0B1411;border:1px solid var(--line-strong);position:relative;overflow:hidden"><span style="position:absolute;left:0;top:0;bottom:0;width:22%;background:#11201B"></span><span style="position:absolute;left:30%;top:22%;width:50%;height:6px;border-radius:3px;background:#2A3B35"></span><span style="position:absolute;left:30%;top:40%;width:38%;height:6px;border-radius:3px;background:#22D98F"></span><span style="position:absolute;left:30%;top:58%;width:44%;height:6px;border-radius:3px;background:#2A3B35"></span></div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <span style="font:400 12px/1 'Geist Mono';color:var(--accent)">Desenhado com cuidado</span>
+          <h3 style="margin:0;font:500 22px/1.15 Geist;letter-spacing:-0.03em">Uma aplicação que parece uma aplicação</h3>
+          <p style="margin:0;font:400 15px/1.55 Geist;color:var(--muted)">Segue o modo claro ou escuro do sistema e, num Mac, a cor de destaque do sistema.</p>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="codigo-aberto" data-screen-label="09 Código aberto" style="position:relative;padding:clamp(64px,9vw,128px) clamp(20px,3vw,32px);border-top:1px solid var(--line);background:linear-gradient(180deg,var(--bg2),var(--bg))">
+  <div style="max-width:1200px;margin:0 auto;display:flex;flex-wrap:wrap;gap:clamp(40px,6vw,96px)">
+    <div style="flex:1 1 440px;display:flex;flex-direction:column;gap:28px">
+      <span style="align-self:flex-start;display:inline-flex;align-items:center;gap:8px;font:400 12px/1 'Geist Mono';color:var(--muted);border:1px solid var(--line-strong);border-radius:999px;padding:8px 12px"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)"></span>Código aberto</span>
+      <h2 data-reveal="" style="margin:0;font:500 clamp(38px,5vw,64px)/1.02 Geist;letter-spacing:-0.05em;text-wrap:balance">Os agentes devem pertencer a <span class="jv-em">quem os põe a trabalhar.</span></h2>
+      <p style="margin:0;max-width:520px;font:400 19px/1.5 Geist;color:var(--muted);text-wrap:pretty">Por isso cada linha do Jarvis é pública, e não há nada para pagar. Leia, altere, partilhe. E se melhorar alguma coisa, devolva-a a todos.</p>
+      <div style="display:flex;flex-direction:column;border-top:1px solid var(--line-strong)">
+        <div style="display:flex;flex-wrap:wrap;gap:8px 24px;padding:18px 0;border-bottom:1px solid var(--line)">
+          <span style="flex:0 0 110px;font:400 12px/1.7 'Geist Mono';color:var(--dim)">Licença</span>
+          <div style="flex:1 1 260px;display:flex;flex-direction:column;gap:10px;align-items:flex-start">
+            <span style="font:400 17px/1.4 Geist">Licença MIT</span>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px 24px;padding:18px 0;border-bottom:1px solid var(--line)">
+          <span style="flex:0 0 110px;font:400 12px/1.7 'Geist Mono';color:var(--dim)">Repositório</span>
+          <a href="https://github.com/Revenue-Precision/jarvis-kit" style="flex:1 1 260px;font:400 17px/1.4 Geist;color:var(--ink);word-break:break-all">github.com/Revenue-Precision/jarvis-kit ↗</a>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px 24px;padding:18px 0;border-bottom:1px solid var(--line)">
+          <span style="flex:0 0 110px;font:400 12px/1.7 'Geist Mono';color:var(--dim)">Contribuir</span>
+          <span style="flex:1 1 260px;font:400 16px/1.55 Geist;color:var(--muted)">Abra um issue ou envie um pull request. Antes de fazer commit, corra <code style="font:400 13px 'Geist Mono';color:var(--accent)">tests/scrub.sh</code> e <code style="font:400 13px 'Geist Mono';color:var(--accent)">tests/run.sh</code>.</span>
+        </div>
+      </div>
+    </div>
+    <div data-reveal="" style="flex:1 1 420px;display:flex;flex-direction:column;gap:18px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">
+        <h3 style="margin:0;font:500 26px/1.15 Geist;letter-spacing:-0.03em">Novidades recentes</h3>
+      </div>
+      <ol style="margin:0;padding:0;list-style:none;border:1px solid var(--line-strong);border-radius:18px;background:var(--card);overflow:hidden">
+        <li style="display:flex;gap:16px;align-items:flex-start;padding:18px 20px;border-bottom:1px solid var(--line)"><span style="flex:none;width:84px;font:500 11px/1 'Geist Mono';color:var(--on-accent);background:var(--accent);border-radius:999px;padding:6px 0;text-align:center">Novo</span><span style="font:400 16px/1.45 Geist">Modelos de agentes: agentes prontos que se ligam com um clique.</span></li>
+        <li style="display:flex;gap:16px;align-items:flex-start;padding:18px 20px;border-bottom:1px solid var(--line)"><span style="flex:none;width:84px;font:500 11px/1 'Geist Mono';color:var(--accent);border:1px solid rgba(34,217,143,.4);border-radius:999px;padding:5px 0;text-align:center">Novo</span><span style="font:400 16px/1.45 Geist">As tarefas em segundo plano podem ser impedidas de usar uma ferramenta.</span></li>
+        <li style="display:flex;gap:16px;align-items:flex-start;padding:18px 20px;border-bottom:1px solid var(--line)"><span style="flex:none;width:84px;font:400 11px/1 'Geist Mono';color:var(--muted);border:1px solid var(--line-strong);border-radius:999px;padding:5px 0;text-align:center">Melhorado</span><span style="font:400 16px/1.45 Geist">Em ecrãs sem entalhe, a ilha passa a uma pequena pílula.</span></li>
+        <li style="display:flex;gap:16px;align-items:flex-start;padding:18px 20px;border-bottom:1px solid var(--line)"><span style="flex:none;width:84px;font:400 11px/1 'Geist Mono';color:var(--muted);border:1px solid var(--line-strong);border-radius:999px;padding:5px 0;text-align:center">Melhorado</span><span style="font:400 16px/1.45 Geist">Uma actualização do kit num Mac reconstrói o Jarvis Chat sozinha.</span></li>
+        <li style="display:flex;gap:16px;align-items:flex-start;padding:18px 20px;border-bottom:1px solid var(--line)"><span style="flex:none;width:84px;font:400 11px/1 'Geist Mono';color:var(--muted);border:1px solid var(--line-strong);border-radius:999px;padding:5px 0;text-align:center">Melhorado</span><span style="font:400 16px/1.45 Geist">O Mapa de Agentes cabe num só ecrã.</span></li>
+        <li style="display:flex;gap:16px;align-items:flex-start;padding:18px 20px"><span style="flex:none;width:84px;font:400 11px/1 'Geist Mono';color:var(--muted);border:1px solid var(--line-strong);border-radius:999px;padding:5px 0;text-align:center">Correcção</span><span style="font:400 16px/1.45 Geist">Mudar de conversa já não bloqueia a janela.</span></li>
+      </ol>
+      <a href="https://github.com/Revenue-Precision/jarvis-kit" class="jv-link" style="align-self:flex-start;font:400 13px/1 'Geist Mono';color:var(--muted);text-decoration:none">Todas as alterações no GitHub ↗</a>
+    </div>
+  </div>
+</section>
+
+<section id="instalar" data-screen-label="10 Instalar" style="position:relative;padding:clamp(64px,9vw,128px) clamp(20px,3vw,32px);border-top:1px solid var(--line)">
+  <div aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 45% 40% at 50% 60%,rgba(34,217,143,.09),transparent 70%)"></div>
+  <div style="position:relative;max-width:1000px;margin:0 auto;display:flex;flex-direction:column;gap:clamp(36px,5vw,56px)">
+    <div style="display:flex;flex-direction:column;align-items:center;text-align:center;gap:22px">
+      <span style="display:inline-flex;align-items:center;gap:8px;font:400 12px/1 'Geist Mono';color:var(--muted);border:1px solid var(--line-strong);border-radius:999px;padding:8px 12px"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)"></span>Instalar</span>
+      <h2 data-reveal="" style="margin:0;font:500 clamp(40px,5.6vw,72px)/1 Geist;letter-spacing:-0.05em">Uma linha <span class="jv-em">e está a correr.</span></h2>
+      <p style="margin:0;max-width:560px;font:400 18px/1.5 Geist;color:var(--muted);text-wrap:pretty">Em cada computador precisa de uma conta Claude com Claude Code: Pro, Max ou Team.</p>
+    </div>
+    <div data-reveal=""><div data-w="installer"></div></div>
+    <ol style="margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px">
+      <li style="display:flex;gap:14px;align-items:flex-start"><span style="flex:none;width:30px;height:30px;border-radius:50%;border:1px solid rgba(34,217,143,.5);display:grid;place-items:center;font:500 12px/1 'Geist Mono';color:var(--accent)">1</span><span style="display:flex;flex-direction:column;gap:6px"><span style="font:500 18px/1.2 Geist;letter-spacing:-0.02em">Instale</span><span style="font:400 15px/1.5 Geist;color:var(--muted)">Corra a linha do seu computador. O instalador diz o que está a fazer.</span></span></li>
+      <li style="display:flex;gap:14px;align-items:flex-start"><span style="flex:none;width:30px;height:30px;border-radius:50%;border:1px solid rgba(34,217,143,.5);display:grid;place-items:center;font:500 12px/1 'Geist Mono';color:var(--accent)">2</span><span style="display:flex;flex-direction:column;gap:6px"><span style="font:500 18px/1.2 Geist;letter-spacing:-0.02em">Entre no Claude</span><span style="font:400 15px/1.5 Geist;color:var(--muted)">O primeiro ecrã instala o Claude Code e inicia a sessão, um botão para cada.</span></span></li>
+      <li style="display:flex;gap:14px;align-items:flex-start"><span style="flex:none;width:30px;height:30px;border-radius:50%;background:var(--accent);display:grid;place-items:center;font:500 12px/1 'Geist Mono';color:var(--on-accent)">3</span><span style="display:flex;flex-direction:column;gap:6px"><span style="font:500 18px/1.2 Geist;letter-spacing:-0.02em">Ligue o primeiro agente</span><span style="font:400 15px/1.5 Geist;color:var(--muted)">Escolha um modelo, como o resumo da manhã, e ligue-o.</span></span></li>
+    </ol>
+    <figure data-reveal="" class="jv-welcome"><div><img src="assets/app/welcome.webp" alt="O primeiro ecrã do Jarvis num Mac: três passos, com um botão para cada permissão que o macOS pede" width="1280" height="1082" loading="lazy" decoding="async"></div><figcaption>o primeiro ecrã, num Mac · dados de exemplo</figcaption></figure>
+  </div>
+</section>
+
+<section id="perguntas" data-screen-label="11 Perguntas" style="padding:clamp(64px,9vw,128px) clamp(20px,3vw,32px);border-top:1px solid var(--line)">
+  <div style="max-width:1200px;margin:0 auto;display:flex;flex-wrap:wrap;gap:clamp(40px,6vw,96px)">
+    <div style="flex:1 1 340px;display:flex;flex-direction:column;gap:22px;align-items:flex-start">
+      <span style="display:inline-flex;align-items:center;gap:8px;font:400 12px/1 'Geist Mono';color:var(--muted);border:1px solid var(--line-strong);border-radius:999px;padding:8px 12px"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)"></span>Perguntas</span>
+      <h2 data-reveal="" style="margin:0;font:500 clamp(38px,5vw,64px)/1 Geist;letter-spacing:-0.05em">Antes de <span class="jv-em">instalar.</span></h2>
+      <p style="margin:0;max-width:380px;font:400 18px/1.5 Geist;color:var(--muted);text-wrap:pretty">Preço, o que precisa, e para onde vão os seus dados.</p>
+      <div style="display:flex;flex-direction:column;gap:12px;margin-top:8px">
+        <span style="font:400 12px/1 'Geist Mono';color:var(--dim)">Ainda com dúvidas? Pergunte sobre o Jarvis no</span>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <a href="https://claude.ai/new?q=O%20que%20%C3%A9%20o%20Jarvis%20da%20Revenue%20Precision%20(github.com%2FRevenue-Precision%2Fjarvis-kit)%20e%20como%20funciona%20com%20o%20Claude%20Code%3F" class="jv-ghost" style="display:flex;align-items:center;gap:8px;font:500 14px/1 Geist;color:var(--ink);text-decoration:none;border:1px solid var(--line-strong);border-radius:999px;padding:10px 14px"><img src="assets/icons/claude.svg" alt="" width="14" height="14" style="display:block;filter:invert(1);opacity:.85">Claude</a>
+          <a href="https://chatgpt.com/?q=O%20que%20%C3%A9%20o%20Jarvis%20da%20Revenue%20Precision%20(github.com%2FRevenue-Precision%2Fjarvis-kit)%20e%20como%20funciona%20com%20o%20Claude%20Code%3F" class="jv-ghost" style="display:flex;align-items:center;gap:8px;font:500 14px/1 Geist;color:var(--ink);text-decoration:none;border:1px solid var(--line-strong);border-radius:999px;padding:10px 14px"><img src="assets/icons/openai.svg" alt="" width="14" height="14" style="display:block;filter:invert(1);opacity:.85">ChatGPT</a>
+          <a href="https://www.perplexity.ai/search?q=O%20que%20%C3%A9%20o%20Jarvis%20da%20Revenue%20Precision%20(github.com%2FRevenue-Precision%2Fjarvis-kit)%20e%20como%20funciona%20com%20o%20Claude%20Code%3F" class="jv-ghost" style="display:flex;align-items:center;gap:8px;font:500 14px/1 Geist;color:var(--ink);text-decoration:none;border:1px solid var(--line-strong);border-radius:999px;padding:10px 14px"><img src="assets/icons/perplexity.svg" alt="" width="14" height="14" style="display:block;filter:invert(1);opacity:.85">Perplexity</a>
+        </div>
+      </div>
+    </div>
+    <div style="flex:1.5 1 480px;display:flex;flex-direction:column;gap:10px">
+      <details open="" style="border:1px solid var(--line-strong);border-radius:16px;background:var(--bg2)">
+        <summary style="list-style:none;cursor:pointer;padding:22px 24px;display:flex;gap:20px;align-items:center"><span style="flex:1;font:500 clamp(18px,1.6vw,20px)/1.3 Geist;letter-spacing:-0.02em">É mesmo gratuito?</span><span class="jv-plus" aria-hidden="true" style="flex:none;width:28px;height:28px;border-radius:50%;border:1px solid var(--line-strong);display:grid;place-items:center;font:400 16px/1 'Geist Mono';color:var(--accent)">+</span></summary>
+        <p style="margin:0;padding:0 24px 24px;max-width:680px;font:400 16px/1.6 Geist;color:var(--muted);text-wrap:pretty">Sim. Não há subscrição do Jarvis nem versão paga. Precisa do seu próprio plano Claude (Pro, Max ou Team), que paga à Anthropic.</p>
+      </details>
+      <details style="border:1px solid var(--line-strong);border-radius:16px;background:var(--bg2)">
+        <summary style="list-style:none;cursor:pointer;padding:22px 24px;display:flex;gap:20px;align-items:center"><span style="flex:1;font:500 clamp(18px,1.6vw,20px)/1.3 Geist;letter-spacing:-0.02em">Porque é que é gratuito?</span><span class="jv-plus" aria-hidden="true" style="flex:none;width:28px;height:28px;border-radius:50%;border:1px solid var(--line-strong);display:grid;place-items:center;font:400 16px/1 'Geist Mono';color:var(--accent)">+</span></summary>
+        <p style="margin:0;padding:0 24px 24px;max-width:680px;font:400 16px/1.6 Geist;color:var(--muted);text-wrap:pretty">Porque queremos que qualquer organização em Portugal, grande ou pequena, consiga produzir mais com as pessoas e o orçamento que já tem. A Revenue Precision vive de projectos à medida, não de licenças do Jarvis.</p>
+      </details>
+      <details style="border:1px solid var(--line-strong);border-radius:16px;background:var(--bg2)">
+        <summary style="list-style:none;cursor:pointer;padding:22px 24px;display:flex;gap:20px;align-items:center"><span style="flex:1;font:500 clamp(18px,1.6vw,20px)/1.3 Geist;letter-spacing:-0.02em">O que preciso para o correr?</span><span class="jv-plus" aria-hidden="true" style="flex:none;width:28px;height:28px;border-radius:50%;border:1px solid var(--line-strong);display:grid;place-items:center;font:400 16px/1 'Geist Mono';color:var(--accent)">+</span></summary>
+        <p style="margin:0;padding:0 24px 24px;max-width:680px;font:400 16px/1.6 Geist;color:var(--muted);text-wrap:pretty">Uma conta Claude com Claude Code (Pro, Max ou Team). Num Mac: macOS 13 ou posterior em Apple Silicon (M1 ou mais recente), com Homebrew. Em Linux: Omarchy (Arch com Hyprland). Opcional: o Antigravity CLI para o Gemini, e um modelo local para o trabalho fácil.</p>
+      </details>
+      <details style="border:1px solid var(--line-strong);border-radius:16px;background:var(--bg2)">
+        <summary style="list-style:none;cursor:pointer;padding:22px 24px;display:flex;gap:20px;align-items:center"><span style="flex:1;font:500 clamp(18px,1.6vw,20px)/1.3 Geist;letter-spacing:-0.02em">E na nuvem, como vai funcionar?</span><span class="jv-plus" aria-hidden="true" style="flex:none;width:28px;height:28px;border-radius:50%;border:1px solid var(--line-strong);display:grid;place-items:center;font:400 16px/1 'Geist Mono';color:var(--accent)">+</span></summary>
+        <p style="margin:0;padding:0 24px 24px;max-width:680px;font:400 16px/1.6 Geist;color:var(--muted);text-wrap:pretty">Cada agente terá o seu próprio computador na nuvem, por isso continua a trabalhar quando desliga o seu. Poderá também instalar o Jarvis no seu próprio servidor. O código continua aberto em ambos os casos.</p>
+      </details>
+      <details style="border:1px solid var(--line-strong);border-radius:16px;background:var(--bg2)">
+        <summary style="list-style:none;cursor:pointer;padding:22px 24px;display:flex;gap:20px;align-items:center"><span style="flex:1;font:500 clamp(18px,1.6vw,20px)/1.3 Geist;letter-spacing:-0.02em">Que dados saem do meu computador?</span><span class="jv-plus" aria-hidden="true" style="flex:none;width:28px;height:28px;border-radius:50%;border:1px solid var(--line-strong);display:grid;place-items:center;font:400 16px/1 'Geist Mono';color:var(--accent)">+</span></summary>
+        <p style="margin:0;padding:0 24px 24px;max-width:680px;font:400 16px/1.6 Geist;color:var(--muted);text-wrap:pretty">As mensagens enviadas ao Claude vão para a Anthropic através do Claude Code. As que vão para o Gemini vão para a Google. As que vão para um modelo local ficam na máquina. Aplicações como o Gmail, o Outlook, o HubSpot ou o Slack são acedidas através dos conectores MCP que configurar, com as suas próprias contas.</p>
+      </details>
+      <details style="border:1px solid var(--line-strong);border-radius:16px;background:var(--bg2)">
+        <summary style="list-style:none;cursor:pointer;padding:22px 24px;display:flex;gap:20px;align-items:center"><span style="flex:1;font:500 clamp(18px,1.6vw,20px)/1.3 Geist;letter-spacing:-0.02em">Posso usá-lo na minha empresa, escola ou autarquia?</span><span class="jv-plus" aria-hidden="true" style="flex:none;width:28px;height:28px;border-radius:50%;border:1px solid var(--line-strong);display:grid;place-items:center;font:400 16px/1 'Geist Mono';color:var(--accent)">+</span></summary>
+        <p style="margin:0;padding:0 24px 24px;max-width:680px;font:400 16px/1.6 Geist;color:var(--muted);text-wrap:pretty">Sim. A licença MIT permite uso comercial e público, e o Jarvis funciona com planos Claude Team. Usa as contas e os conectores que já tem, por isso confirme as regras internas da sua organização para esses serviços.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section data-screen-label="12 Fecho" style="padding:0 clamp(12px,2vw,24px) clamp(12px,2vw,24px)">
+  <div style="position:relative;overflow:hidden;max-width:1320px;margin:0 auto;border-radius:32px;border:1px solid var(--line-strong);background:radial-gradient(ellipse 70% 80% at 50% 110%,rgba(34,217,143,.28),transparent 60%),linear-gradient(180deg,var(--card),var(--bg));padding:clamp(72px,10vw,140px) clamp(20px,3vw,40px)">
+    <div data-w="orb" style="display:contents"></div>
+    <div style="position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;text-align:center;gap:28px">
+      <div data-reveal="" style="position:relative;display:flex;justify-content:center"><img src="assets/mark.svg" alt="" width="132" height="132" style="display:block;flex:none;filter:drop-shadow(0 4px 7px rgba(2,12,9,.28))"></div>
+      <h2 data-reveal="" style="margin:0;max-width:900px;font:500 clamp(46px,7.4vw,104px)/0.95 Geist;letter-spacing:-0.055em;text-wrap:balance">Comece hoje a sua <span class="jv-em">equipa de agentes.</span></h2>
+      <p style="margin:0;max-width:540px;font:400 19px/1.5 Geist;color:var(--muted)"><span style="color:var(--ink)">Gratuito e de código aberto, para todo o Portugal.</span> No Mac e no Linux hoje, na nuvem em breve.</p>
+      <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:12px">
+        <a href="#instalar" class="jv-btn" style="font:600 16px/1 Geist;color:var(--on-accent);background:var(--accent);text-decoration:none;padding:17px 26px;border-radius:999px;white-space:nowrap;box-shadow:0 0 0 1px rgba(154,245,207,.45) inset,0 14px 40px -12px rgba(34,217,143,.75)">Instalar o Jarvis</a>
+        <a href="https://github.com/Revenue-Precision/jarvis-kit" class="jv-btn jv-ghost" style="display:flex;gap:8px;font:600 16px/1 Geist;color:var(--ink);background:rgba(7,13,11,.5);border:1px solid var(--line-strong);text-decoration:none;padding:16px 25px;border-radius:999px;white-space:nowrap">Ver o código <span aria-hidden="true">↗</span></a>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer style="padding:clamp(48px,6vw,80px) clamp(20px,3vw,32px) 28px">
+  <div style="max-width:1200px;margin:0 auto;display:flex;flex-direction:column;gap:48px">
+    <div style="display:flex;flex-wrap:wrap;gap:32px 48px">
+      <div style="flex:1 1 280px;display:flex;flex-direction:column;gap:14px">
+        <span style="display:flex;align-items:center;gap:12px"><img src="assets/mark-small.svg" alt="" width="36" height="36" style="display:block;flex:none"><span style="display:flex;flex-direction:column;gap:5px"><span style="font:600 18px/1 Geist;letter-spacing:-0.03em">Jarvis<span style="color:var(--accent)">.</span></span><span style="font:400 10px/1 'Geist Mono';color:var(--dim)">da Revenue Precision</span></span></span>
+        <span style="max-width:300px;font:400 15px/1.5 Geist;color:var(--muted)">Agentes de IA gratuitos e de código aberto, para todo o Portugal.</span>
+      </div>
+      <div style="flex:0 1 180px;display:flex;flex-direction:column;gap:12px">
+        <span style="font:400 12px/1 'Geist Mono';color:var(--dim)">Produto</span>
+        <a href="#agentes" class="jv-link" style="font:400 15px/1.4 Geist;color:var(--muted);text-decoration:none">Agentes</a>
+        <a href="#equipa" class="jv-link" style="font:400 15px/1.4 Geist;color:var(--muted);text-decoration:none">Equipa</a>
+        <a href="#modelos" class="jv-link" style="font:400 15px/1.4 Geist;color:var(--muted);text-decoration:none">Modelos</a>
+        <a href="#onde" class="jv-link" style="font:400 15px/1.4 Geist;color:var(--muted);text-decoration:none">Nuvem</a>
+        <a href="#instalar" class="jv-link" style="font:400 15px/1.4 Geist;color:var(--muted);text-decoration:none">Instalar</a>
+      </div>
+      <div style="flex:0 1 180px;display:flex;flex-direction:column;gap:12px">
+        <span style="font:400 12px/1 'Geist Mono';color:var(--dim)">Recursos</span>
+        <a href="https://github.com/Revenue-Precision/jarvis-kit" class="jv-link" style="font:400 15px/1.4 Geist;color:var(--muted);text-decoration:none">Código</a>
+        <a href="#codigo-aberto" class="jv-link" style="font:400 15px/1.4 Geist;color:var(--muted);text-decoration:none">Novidades</a>
+        <a href="#perguntas" class="jv-link" style="font:400 15px/1.4 Geist;color:var(--muted);text-decoration:none">Perguntas</a>
+      </div>
+      <div style="flex:0 1 220px;display:flex;flex-direction:column;gap:12px">
+        <span style="font:400 12px/1 'Geist Mono';color:var(--dim)">Feito por</span>
+        <a href="https://www.revenueprecision.com/" class="jv-link" style="font:400 15px/1.4 Geist;color:var(--ink);text-decoration:none">Revenue Precision<span style="color:var(--accent)">.</span></a>
+        <span style="font:400 15px/1.4 Geist;color:var(--muted)">Estúdio de IA aplicada, em Lisboa e Braga.</span>
+      </div>
+    </div>
+    <div aria-hidden="true" style="font:600 clamp(80px,18vw,240px)/0.8 Geist;letter-spacing:-0.07em;text-align:center;background:linear-gradient(180deg,rgba(226,240,233,.10),rgba(226,240,233,0));-webkit-background-clip:text;background-clip:text;color:transparent;user-select:none">Jarvis</div>
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding-top:20px;font:400 12px/1.5 'Geist Mono';color:var(--dim)">
+      <span>© 2026 Revenue Precision, Lda. · Licença MIT</span>
+      <span>Feito em Portugal · 38.7223° N, 9.1393° W</span>
+    </div>
+  </div>
+</footer>
+
+</div>
+
+<script src="vendor/react.production.min.js" defer></script>
+<script src="vendor/react-dom.production.min.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>
