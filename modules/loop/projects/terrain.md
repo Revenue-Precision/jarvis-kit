@@ -53,6 +53,10 @@ What every role needs to know to work on Terrain without rediscovering it. Facts
 - Baseline: `loop-baseline ~/Work/land-baseplate <base> -- sh -c 'npm run build > RUN/evidence/<role>-build-pt-base.txt 2>&1; python3 $LOOP/next-normalise.py .next/server/app /tmp/pt-base RUN/evidence/<role>-pt-base-manifest.txt; rm -rf .next'`
 - Then the same on the job branch into `/tmp/pt-head`, and `diff -r /tmp/pt-base /tmp/pt-head > RUN/evidence/<role>-pt-unchanged.txt`.
   Explain every difference (France-only pages that 404 on Portugal, build offsets), or it's not met.
+  Measured 2026-12-08: two Portugal builds of one commit give identical `.next/server/app/**/*.js` (0 of 294 differ),
+  and only `.meta` files differ by the `postponed` length prefix. A differing route entry (a ~500-byte wrapper) means
+  a shared chunk it loads changed, e.g. France code that the country registries bundle into every build. Name the
+  shared file in the diff that explains it.
 
 ## Design
 - `CLAUDE.md` asks for the rp-design quick path (`rp-ui-change`) for anything users see. If the plugin isn't
