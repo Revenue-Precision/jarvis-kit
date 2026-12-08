@@ -496,9 +496,50 @@ void Kit::newTips() {
 
 // ---- work ----
 
+QVariantList Kit::parseApproved(const QByteArray &auditJsonl, int limit) {
+    // "Org/repo#514 merged into master as a merge commit 2d8a884b47 by someone (...)"
+    static const QRegularExpression merge("^([\\w.-]+)/([\\w.-]+)#(\\d+) merged into ([\\w./-]+)");
+    QVariantList out;
+    const QList<QByteArray> lines = auditJsonl.split('\n');
+    for (auto it = lines.crbegin(); it != lines.crend() && out.size() < limit; ++it) {
+        if (!it->contains("\"approve-yes\"") && !it->contains("\"release-merge\""))
+            continue;   // most lines: skipped without parsing
+        const QJsonObject e = QJsonDocument::fromJson(*it).object();
+        const QString event = e.value("event").toString(), detail = e.value("detail").toString().trimmed();
+        if (detail.isEmpty())
+            continue;
+        QVariantMap row{{"ts", e.value("ts").toString()}};
+        if (event == "approve-yes") {
+            row["kind"] = "approved";
+            row["title"] = detail;
+            row["url"] = QString();
+        } else if (event == "release-merge") {
+            const auto m = merge.match(detail);
+            if (!m.hasMatch())
+                continue;
+            row["kind"] = "merged";
+            row["title"] = QString("%1 #%2 merged into %3").arg(m.captured(2), m.captured(3), m.captured(4));
+            row["url"] = QString("https://github.com/%1/%2/pull/%3").arg(m.captured(1), m.captured(2), m.captured(3));
+        } else {
+            continue;
+        }
+        out.append(row);
+    }
+    return out;
+}
+
 void Kit::loadWork() {
     if (!hasWork())
         return;
+    if (!m_paths.state.isEmpty()) {   // the tail of the log is enough for the last few dozen
+        QFile f(m_paths.state + "/jarvis/audit.jsonl");
+        if (f.open(QIODevice::ReadOnly)) {
+            const qint64 keep = 4 * 1024 * 1024;
+            if (f.size() > keep)
+                f.seek(f.size() - keep);
+            m_approved = parseApproved(f.readAll());
+        }
+    }
     if (!m_prsLoading) {
         m_prsLoading = true;
         run("jarvis-backlog", {"prs", "--json"}, 180000, [this](const QByteArray &out, bool) {

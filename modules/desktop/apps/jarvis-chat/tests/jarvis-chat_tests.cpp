@@ -6697,6 +6697,29 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
+    // Work › Approved: what you approved and the PRs merged for you, newest first, from the audit log;
+    // everything else in the log (notifications, asks, failures) left out, and a broken line skipped.
+    void workApprovedHistoryFromTheAuditLog()
+    {
+        const QByteArray log =
+            R"({"ts":"2026-12-08T13:31:08Z","event":"approve-asked","detail":"Send the invoice?"})" "\n"
+            R"({"ts":"2026-12-08T13:31:13Z","event":"approve-yes","detail":"Schedule this LinkedIn post for Tue 15 Dec 12:30?"})" "\n"
+            "not json\n"
+            R"({"ts":"2026-12-08T13:40:00Z","event":"notify","detail":"approve-yes in a message"})" "\n"
+            R"({"ts":"2026-12-08T13:47:15Z","event":"release-merge","detail":"Example-Org/site#514 merged into master as a merge commit 2d8a by sam, dev"})" "\n"
+            R"({"ts":"2026-12-08T13:50:00Z","event":"approve-no","detail":"Delete the folder?"})" "\n";
+        const QVariantList rows = Kit::parseApproved(log);
+        QCOMPARE(rows.size(), 2);
+        const QVariantMap merged = rows[0].toMap(), approved = rows[1].toMap();
+        QCOMPARE(merged["kind"].toString(), QString("merged"));
+        QCOMPARE(merged["title"].toString(), QString("site #514 merged into master"));
+        QCOMPARE(merged["url"].toString(), QString("https://github.com/Example-Org/site/pull/514"));
+        QCOMPARE(approved["kind"].toString(), QString("approved"));
+        QCOMPARE(approved["title"].toString(), QString("Schedule this LinkedIn post for Tue 15 Dec 12:30?"));
+        QCOMPARE(approved["ts"].toString(), QString("2026-12-08T13:31:13Z"));
+        QCOMPARE(Kit::parseApproved(log, 1).size(), 1);
+    }
+
     // A Markdown table in a reply on a Mac is a table: its header, alignments and rows,
     // a pipe inside code or escaped stays in its cell, and the rows don't run into one paragraph.
     void macReplyTablesAreTables()

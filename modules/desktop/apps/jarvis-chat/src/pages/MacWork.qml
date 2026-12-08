@@ -9,8 +9,15 @@ Item {
     id: work
     implicitHeight: content.implicitHeight
 
-    readonly property bool showReview: page.macFilter !== "start"
-    readonly property bool showStart: page.macFilter !== "review"
+    readonly property bool showReview: page.macFilter === "all" || page.macFilter === "review"
+    readonly property bool showStart: page.macFilter === "all" || page.macFilter === "start"
+    readonly property bool showApproved: page.macFilter === "all" || page.macFilter === "approved"
+    // On All, the last few; the Approved filter shows them all.
+    readonly property var approvedShown: page.macFilter === "approved" ? kit.approved : kit.approved.slice(0, 8)
+    function timeOf(iso) {
+        if (!iso) return ""
+        return new Date(iso).toLocaleTimeString(Qt.locale(translator.language), "HH:mm")
+    }
     // The backlog in its sections (Website, App), in the order they come.
     readonly property var sections: {
         const out = []
@@ -230,6 +237,56 @@ Item {
                             ]
                         }
                     }
+                }
+            }
+        }
+
+        Item { visible: work.showApproved && (work.showReview || work.showStart); width: 1; height: 32 }
+
+        // ------------------------------------------------------ Approved
+        ListSection {
+            visible: work.showApproved
+            width: parent.width
+            title: qsTr("Approved")
+            count: kit.approved.length
+            hint: page.macFilter !== "approved" && kit.approved.length > work.approvedShown.length
+                  ? qsTr("The newest %1. Approved shows them all.").arg(work.approvedShown.length) : ""
+
+            Item {
+                visible: kit.approved.length === 0
+                width: parent.width
+                height: 200
+                MacEmptyState {
+                    anchors.centerIn: parent
+                    icon: "check"
+                    title: qsTr("Nothing approved yet")
+                    text: qsTr("What you approve in Needs you, and pull requests merged for you, show up here.")
+                }
+            }
+            Repeater {
+                id: approvedRows
+                model: work.approvedShown
+                delegate: ListRow {
+                    id: done
+                    required property var modelData
+                    required property int index
+                    width: parent.width
+                    first: index === 0
+                    previousHovered: index > 0 && approvedRows.itemAt(index - 1) !== null && approvedRows.itemAt(index - 1).hovered
+                    clickable: !!modelData.url
+                    onClicked: if (modelData.url) backend.openUrl(modelData.url)
+                    title: modelData.title
+                    meta: modelData.kind === "merged" ? qsTr("Pull request merged") : qsTr("You approved")
+                    lead: [ IconGlyph { anchors.centerIn: parent; name: "check"; size: 16; color: theme.success } ]
+                    Accessible.role: clickable ? Accessible.Button : Accessible.ListItem
+                    Accessible.name: [modelData.title, meta, work.relativeDay(modelData.ts), work.timeOf(modelData.ts)].filter(function (x) { return !!x }).join(", ")
+                    trailing: [
+                        MacText {
+                            anchors.verticalCenter: parent.verticalCenter
+                            secondary: true
+                            text: [work.relativeDay(done.modelData.ts), work.timeOf(done.modelData.ts)].filter(function (x) { return !!x }).join(" ")
+                        }
+                    ]
                 }
             }
         }

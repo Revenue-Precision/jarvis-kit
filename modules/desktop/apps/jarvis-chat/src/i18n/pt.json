@@ -1259,5 +1259,12 @@
   "codex isn't signed in. Run codex in Terminal once and choose Sign in with ChatGPT, then send your message again.": "O codex não tem sessão iniciada. Execute o codex no Terminal uma vez e escolha Sign in with ChatGPT; depois envie a mensagem de novo.",
   "The Gemini command line isn't signed in. Run gemini in Terminal once and choose Login with Google, then send your message again.": "A linha de comandos do Gemini não tem sessão iniciada. Execute o gemini no Terminal uma vez e escolha Login with Google; depois envie a mensagem de novo.",
   "ChatGPT (codex) couldn't finish.": "O ChatGPT (codex) não conseguiu terminar.",
-  "Gemini couldn't finish.": "O Gemini não conseguiu terminar."
+  "Gemini couldn't finish.": "O Gemini não conseguiu terminar.",
+  "Approved": "Aprovado",
+  "Pull requests your agents opened, backlog an agent can start on, and what you approved.": "Pull requests que os teus agentes abriram, backlog que um agente pode começar, e o que aprovaste.",
+  "The newest %1. Approved shows them all.": "Os %1 mais recentes. Aprovado mostra todos.",
+  "Nothing approved yet": "Ainda nada aprovado",
+  "What you approve in Needs you, and pull requests merged for you, show up here.": "O que aprovas em Precisa de ti, e os pull requests integrados por ti, aparecem aqui.",
+  "Pull request merged": "Pull request integrado",
+  "You approved": "Aprovaste"
 }
