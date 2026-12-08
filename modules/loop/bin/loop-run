@@ -364,20 +364,26 @@ def cmd_prog(a):
             fh.write(f"# Programme report: {o['title']}\n\nOpened {now()}.\n\n<!-- summary:start -->\n(The reporter writes the programme summary here.)\n<!-- summary:end -->\n")
         prog_write(d, []); print(d)
     elif sub == "add":
-        o, r = opts(rest, {"size", "after"})
-        if len(r) != 4: die('usage: loop-run prog add DIR JOB_ID RUN_FOLDER "TITLE" [--size S|M] [--after JOB_ID]')
+        o, r = opts(rest, {"size", "after", "before"})
+        if len(r) != 4: die('usage: loop-run prog add DIR JOB_ID RUN_FOLDER "TITLE" [--size S|M] [--after JOB_ID] [--before JOB_ID]')
         d, jid, folder, title = r
         rows = prog_rows(d)
         if any(x[0] == jid for x in rows): die(f"{jid} is already in the programme", 1)
-        rows.append([jid, folder, title, o.get("size", ""), o.get("after", ""), "planned", now(), ""])
+        new_row = [jid, folder, title, o.get("size", ""), o.get("after", ""), "planned", now(), ""]
+        at = next((i for i, x in enumerate(rows) if x[0] == o.get("before")), None) if o.get("before") else None
+        if o.get("before") and at is None: die(f"no job {o['before']} to put {jid} before", 1)
+        rows.insert(at, new_row) if at is not None else rows.append(new_row)
         prog_write(d, rows); print(f"{now()} {jid} added")
     elif sub == "set":
-        if len(rest) < 3: die("usage: loop-run prog set DIR JOB_ID STATUS [NOTE]")
+        o, rest = opts(rest, {"after"})
+        if len(rest) < 3: die("usage: loop-run prog set DIR JOB_ID STATUS [NOTE] [--after JOB_ID]")
         d, jid, status = rest[:3]; note = " ".join(rest[3:])
         if status not in PROG_STATUSES: die(f"status must be one of {', '.join(PROG_STATUSES)}")
         rows = prog_rows(d); row = next((x for x in rows if x[0] == jid), None)
         if not row: die(f"no job {jid} in {d}", 1)
         row += [""] * (8 - len(row)); row[5], row[6], row[7] = status, now(), note
+        if o.get("after"):
+            row[4] = o["after"]; note = (note + "; " if note else "") + f"now after {o['after']}"
         prog_write(d, rows)
         with open(os.path.join(d, "PROGRAMME.md"), "a", encoding="utf-8") as fh:
             fh.write(f"- {row[6]} · {jid} → {status}{': ' + note if note else ''}\n")
