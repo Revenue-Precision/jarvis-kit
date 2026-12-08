@@ -28,6 +28,8 @@ Tell the team and the person who asked, on one page: what was done, the proof, w
 - [ ] Findings from non-blocking specialists go under "Carried to the next job".
 - [ ] "Needs a person" lists each decision with who, the recommendation and where to answer. "Nothing" if nothing.
 - [ ] Problems on the way: what went wrong in the run itself (a crash, a re-run, a wrong guess) so the loop can improve.
+- [ ] A fault in the loop's own tools or roles goes under Problems, marked "for the loop", never under "Carried to the next job": the dispatcher fixes the loop and may have fixed it already during the run. Don't write that it is still broken unless a step after the fix hit it again.
+- [ ] If your own step section is already in `REPORT.md`, `loop-run finish` replaces it in place; write it once, at the end.
 - [ ] Spend: tokens per role from the sections and the total; dollars only if paid AI was used, against its estimate.
 - [ ] Plain words, no jargon, no praise.
 

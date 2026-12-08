@@ -166,9 +166,15 @@ def cmd_finish(a):
     vm = re.search(r"^- \*\*Verdict:\*\* *(.+)$", section, re.M)
     row[4], row[5], row[6] = end, (vm.group(1).strip() if vm else "unknown"), tokens
     write_steps(run, rows)
-    with open(os.path.join(run, "REPORT.md"), "a", encoding="utf-8") as fh:
-        fh.write("\n" + section.rstrip() + "\n")
-    print(f"{end} step {n} saved: verdict {row[5]}")
+    rp = os.path.join(run, "REPORT.md")
+    rt = open(rp, encoding="utf-8").read() if os.path.exists(rp) else ""
+    old = re.search(rf"^## {re.escape(n)}\. .*?(?=^## |\Z)", rt, re.M | re.S)
+    if old:  # the role (e.g. the reporter) already wrote its own section: replace it, don't add a second one
+        rt = rt[:old.start()] + section.rstrip() + "\n" + ("\n" if rt[old.end():] else "") + rt[old.end():]
+        open(rp, "w", encoding="utf-8").write(rt)
+    else:
+        with open(rp, "a", encoding="utf-8") as fh: fh.write("\n" + section.rstrip() + "\n")
+    print(f"{end} step {n} saved{' (replaced its own section)' if old else ''}: verdict {row[5]}")
 
 def git(repo, *args):
     return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
