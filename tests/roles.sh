@@ -125,3 +125,6 @@ check "loop-sheet.py: a screen sheet with each mark drawn and each measured prob
 PA=$T/prog-adopt; mkdir -p "$PA"; printf '# Plan by the planner\nJobs: P1, P2\n' > "$PA/PROGRAMME.md"
 "$LB/loop-run" prog init "$PA" --title X > /dev/null; "$LB/loop-run" prog add "$PA" P1 p1 "One" > /dev/null
 check "loop-run prog init keeps a planner's PROGRAMME.md and adds the live job table under it" "grep -q 'Plan by the planner' '$PA/PROGRAMME.md' && grep -q '\*\*P1\*\* One' '$PA/PROGRAMME.md'"
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"early"}]}}' '{"type":"assistant","message":{"content":[{"type":"thinking","thinking":""}]}}' '{"type":"assistant","message":{"content":[{"type":"text","text":"# UX.md\nbody\n<!-- report -->\n## UI/UX: fine\n- **Verdict:** PASS\n"}]}}' > "$T/agent.jsonl"
+n=$("$LB/loop-run" start "$RF" ui-ux); "$LB/loop-run" finish "$RF" "$n" --from-transcript "$T/agent.jsonl" --own UX.md > /dev/null
+check "loop-run finish --from-transcript: the role's last message becomes its file and its section" "grep -q '^# UX.md' '$RF/UX.md' && grep -q '^## $n. UI/UX: fine' '$RF/REPORT.md' && [ -f '$RF/.loop/msg-$n.md' ]"

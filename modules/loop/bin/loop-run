@@ -5,6 +5,9 @@
       Make RUN/ with JOB.md, REPORT.md (title + empty summary), PROGRESS.md, evidence/, screens/.
   loop-run start RUN ROLE [LABEL]          Number the next step, note its start time. Prints the step number.
   loop-run finish RUN N MESSAGE_FILE [--own FILE.md] [--tokens TEXT]
+  loop-run finish RUN N --from-transcript AGENT.jsonl [--own FILE.md] [--tokens TEXT]
+      Same, taking the role's last message from its Claude Code transcript (review-only roles can't write files,
+      so the dispatcher doesn't retype them). The message is also kept as RUN/.loop/msg-N.md.
       Save a role's final message: the text before '<!-- report -->' goes to RUN/FILE.md (if --own),
       the section after it is appended to REPORT.md as step N, with Started / ended and Tokens filled in.
   loop-run diff RUN                         Save evidence/diff.patch, diff-stat.txt and log.txt (base...branch).
@@ -105,9 +108,29 @@ def cmd_start(a):
 
 SECTION_HEAD = re.compile(r"^## *(?:(?:\d+[a-z]?|<n>|n)\.)? *(.*)$", re.M)
 
+def last_message(path):
+    """The last assistant text in a Claude Code agent transcript (JSON lines)."""
+    import json
+    last = ""
+    for line in open(os.path.realpath(path), encoding="utf-8"):
+        try: d = json.loads(line)
+        except ValueError: continue
+        m = d.get("message") if d.get("type") == "assistant" else None
+        if isinstance(m, dict) and isinstance(m.get("content"), list):
+            txt = "".join(x.get("text", "") for x in m["content"] if x.get("type") == "text")
+            if txt.strip(): last = txt
+    return last
+
 def cmd_finish(a):
-    o, rest = opts(a, {"own", "tokens"})
-    if len(rest) != 3: die("usage: loop-run finish RUN N MESSAGE_FILE [--own FILE.md] [--tokens TEXT]")
+    o, rest = opts(a, {"own", "tokens", "from-transcript"})
+    if o.get("from-transcript") and len(rest) == 2:
+        run, n = rest
+        text = last_message(o["from-transcript"])
+        if not text: die(f"no final text message in {o['from-transcript']}", 1)
+        msgf = os.path.join(run, ".loop", f"msg-{n}.md")
+        with open(msgf, "w", encoding="utf-8") as fh: fh.write(text)
+        rest = [run, n, msgf]
+    if len(rest) != 3: die("usage: loop-run finish RUN N MESSAGE_FILE|--from-transcript AGENT.jsonl [--own FILE.md] [--tokens TEXT]")
     run, n, msgf = rest
     rows = read_steps(run)
     row = next((r for r in rows if r[0] == n), None)
