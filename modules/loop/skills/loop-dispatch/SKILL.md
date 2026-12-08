@@ -44,6 +44,8 @@ straight, and decide the next step. The scripts are in `~/.claude/loop-bin/` (`$
   reviews alongside it: the baseline checks out another commit and a reviewer reading files sees the wrong code (B-2's
   security review caught `caps.ts` at the base mid-review). Run them after the checker, or tell them to cite changed
   files only from `evidence/diff.patch`.
+- Run every specialist the spec's Specialists table lists, blocking or not; before the reviewer, tick the table
+  off against `loop-run status`. A step you skip gets a PROGRESS.md line saying why (fr-1's Data step was missed).
 - No QA step when the spec's Screens list says nothing users see changes (B-2: guards, caps, tests). Note it in
   PROGRESS.md; the reviewer confirms the diff changes no page, text or flow, or asks for QA.
 - Builds are heavy: one build on the machine at a time, `.next` deleted after each. A checker and a builder never

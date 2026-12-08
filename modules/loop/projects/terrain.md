@@ -18,8 +18,13 @@ What every role needs to know to work on Terrain without rediscovering it. Facts
 - `npx eslint <changed files>`
 - `TERRAIN_COUNTRY=fr npm run build` and, when shared code changed, `npm run build` (Portugal). One at a time;
   `rm -rf .next` after each. A build takes several minutes and a lot of memory.
-- `npm run pdm:parity` is known not clean on main (PDM #216/#217 not merged); compare with main's output, don't
-  expect it clean.
+- `npm run pdm:parity`: CLEAN from `loop/fr-parity-1-sync` (8c3cdef) on; every file kept different is on
+  `scripts/pdm-parity-divergence.txt` with a reason. A job that makes it NOT CLEAN lists each new file there or
+  explains it. (Main and branches before fr-1 are not clean: PDM #216/#217 were merged but not listed.)
+- Evidence names for the gate, so specs and checkpoints can link them: `<role>-tsc.txt`, `<role>-vitest.txt`,
+  `<role>-eslint.txt`, `<role>-build-fr.txt`, `<role>-build-pt.txt`, `<role>-parity.txt`, `<role>-pt-unchanged.txt`
+  (round 2: `<role>-r2-…`). Put the country in the command (`loop-run cmd … -- env TERRAIN_COUNTRY=fr npm run build`)
+  so the header shows which build it was.
 
 ## Running France locally
 - Build: `TERRAIN_COUNTRY=fr NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:9 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=loop-dummy npm run build`

@@ -292,6 +292,9 @@ def cmd_stamp(a):
         open(f, "w", encoding="utf-8").write(f"<!-- written by {now()} at the latest (stamped by loop-run) -->\n" + t)
         print(f"{now()} stamped {f}")
 
+# Settings that change what a command does; shown in the evidence header (never secrets: names chosen here).
+SHOWN_ENV = ("TERRAIN_COUNTRY", "VERCEL", "VERCEL_ENV", "NODE_ENV", "NODE_OPTIONS", "LOOP_GUARD_LOG", "NEXT_PUBLIC_SUPABASE_URL")
+
 def cmd_cmd(a):
     if "--" not in a: die("usage: loop-run cmd RUN NAME [--role R] -- COMMAND...")
     i = a.index("--"); head, command = a[:i], a[i + 1:]
@@ -314,8 +317,10 @@ def cmd_cmd(a):
     path = os.path.join(run, "evidence", name)
     start = now()
     with open(path, "w", encoding="utf-8") as fh:
+        envs = [f"{k}={os.environ[k]}" for k in SHOWN_ENV if os.environ.get(k)]
         fh.write(f"# $ {' '.join(command)}\n# repo {repo} · branch {br} · commit {head_c} · started {start}"
-                 f"{' · by ' + o['role'] if o.get('role') else ''}\n")
+                 f"{' · by ' + o['role'] if o.get('role') else ''}\n"
+                 + (f"# env {' '.join(envs)}\n" if envs else ""))
         fh.flush()
         pr = subprocess.Popen(command, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         for raw in pr.stdout:  # drop tool noise such as <claude-code-hint .../> lines
