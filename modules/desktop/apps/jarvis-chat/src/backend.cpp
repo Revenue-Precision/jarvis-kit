@@ -31,9 +31,14 @@ constexpr int kSpeakLimit = 1200;
 
 BackendPaths BackendPaths::defaults() {
     BackendPaths paths;
-    paths.dataDirectory = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/jarvis-chat";
-    paths.settingsFile = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
-                         + "/jarvis-chat/settings.json";
+    // JARVIS_CHAT_DATA_DIR keeps chats and settings somewhere else (a demo or a snapshot run)
+    const QString own = qEnvironmentVariable("JARVIS_CHAT_DATA_DIR");
+    paths.dataDirectory = own.isEmpty()
+                              ? QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/jarvis-chat"
+                              : own;
+    paths.settingsFile = own.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                                             + "/jarvis-chat/settings.json"
+                                       : own + "/settings.json";
     paths.claude = findProgram("claude");
     const QString say = QDir::homePath() + "/.local/bin/say";
     paths.say = QFileInfo(say).isExecutable() ? say : QString();

@@ -8,6 +8,8 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QQmlExpression>
+#include <QTimer>
 #include <QUrl>
 #include <cstdio>
 
@@ -144,6 +146,34 @@ int main(int argc, char *argv[]) {
     }
 #endif
     backend.checkSignIn();
+
+    // Pictures of the app for the docs and the website (no effect unless set):
+    //   JARVIS_CHAT_SNAPSHOT=out.png       draw the window into out.png after a few seconds, then quit
+    //   JARVIS_CHAT_SNAPSHOT_SIZE=1280x800 the window's size first
+    //   JARVIS_CHAT_SNAPSHOT_QML='…'       QML run on the window first (e.g. win.openChat("<id>"))
+    // The window draws itself (QQuickWindow::grabWindow): no screen recording, nothing else on the screen.
+    const QString snapshot = qEnvironmentVariable("JARVIS_CHAT_SNAPSHOT");
+    if (!snapshot.isEmpty()) {
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        const QStringList size = qEnvironmentVariable("JARVIS_CHAT_SNAPSHOT_SIZE").split('x');
+        if (window && size.size() == 2 && size[0].toInt() > 0 && size[1].toInt() > 0)
+            window->resize(size[0].toInt(), size[1].toInt());
+        const QString code = qEnvironmentVariable("JARVIS_CHAT_SNAPSHOT_QML");
+        QTimer::singleShot(1500, &app, [&engine, code] {
+            if (code.isEmpty())
+                return;
+            QQmlExpression expression(engine.rootContext(), engine.rootObjects().first(), code);
+            expression.evaluate();
+            if (expression.hasError())
+                std::fprintf(stderr, "snapshot QML: %s\n", qPrintable(expression.error().toString()));
+        });
+        const int wait = qEnvironmentVariableIntValue("JARVIS_CHAT_SNAPSHOT_WAIT");
+        QTimer::singleShot(wait > 0 ? wait : 6000, &app, [window, snapshot] {
+            if (window && !window->grabWindow().save(snapshot))
+                std::fprintf(stderr, "snapshot: couldn't write %s\n", qPrintable(snapshot));
+            QCoreApplication::exit(0);
+        });
+    }
 
     return app.exec();
 }
