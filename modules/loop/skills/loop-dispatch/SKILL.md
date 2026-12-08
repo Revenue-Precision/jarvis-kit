@@ -52,9 +52,12 @@ straight, and decide the next step. The scripts are in `~/.claude/loop-bin/` (`$
 ## 3. Size: no request is too big
 - Sizes limit one job, never a request. S: 1 part, up to 5 criteria. M: up to 3 parts, 12 criteria.
 - Bigger is a **programme**: `loop-run prog init PROG`, the planner writes `PROGRAMME.md` and a `SPEC-<job>.md` per
-  job, you `loop-run prog add` each job with its own run folder (`loop-run init`, copy its SPEC in as `SPEC.md`), and
+  job, you `loop-run prog add` each job with its own run folder (`loop-run init`; link its spec in: `ln -s ../SPEC-<job>.md <job>/SPEC.md`, never a copy: the planner
+  updates the programme's specs as carried items arrive, and copies go stale), and
   run them in order to the end, one checkpoint after each (`loop-run prog set … delivered "<branch> <commit>"`).
   A job that stops goes to "Needs a person" and the next job that doesn't depend on it carries on.
+- Items a job carries go back to the programme's planner between jobs (read-only, alongside the next build): it
+  puts each into a job or a new one (`prog add --before`, `prog set --after`), or under "Needs a person".
 - After the last job, the reporter writes `PROGRAMME-REPORT.md`. Never trim a request to fit.
 - The builder gets one part per call and writes a checkpoint line in `PROGRESS.md` after each commit. A builder that
   runs out of context is restarted from `PROGRESS.md`, not from scratch.
