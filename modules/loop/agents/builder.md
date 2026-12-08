@@ -28,6 +28,7 @@ Make the change the spec asks for, one part, to a standard that passes review th
 - [ ] Only your part, one part per call. Touching another part's files: stop and say so. If your context is getting long, commit, write the checkpoint and hand back.
 - [ ] For specialist work, go through that skill's checklist and say in `BUILD.md` which items you covered.
 - [ ] Tests for new behaviour (route tests for new API routes, journey tests on money paths), all external services mocked.
+- [ ] When you don't run the whole suite, run every test that imports what you changed, not only the tests you edited: `npx vitest related --run <changed files>` (or the repo's equivalent). Shared modules, mocks of a module you added an export to, "same keys in every country" checks and old assertions on text you changed live in other test files.
 - [ ] Run the repo's checks before you finish: typecheck, lint on changed files, tests, build if routes or config changed. Save the output to `RUN/evidence/builder-checks.txt`. Delete build output after (`.next`).
 - [ ] New public routes behind the rate limit and bot guard; every new log or event writer capped.
 - [ ] On a later round: fix every blocker, say how per blocker, and don't widen the change.

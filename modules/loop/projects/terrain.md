@@ -13,6 +13,8 @@ What every role needs to know to work on Terrain without rediscovering it. Facts
 ## The gate (run all of it; a step not run is "not met")
 - `npx tsc --noEmit`
 - `npx vitest run` (no TERRAIN_COUNTRY in the env; no network; model calls are mocked)
+- A builder part that skips the full suite runs `npx vitest related --run $(git diff --name-only <base>...HEAD)`:
+  job B-1's parts ran only their own test files and missed 4 failures elsewhere (country-shape test, journey mocks).
 - `npx eslint <changed files>`
 - `TERRAIN_COUNTRY=fr npm run build` and, when shared code changed, `npm run build` (Portugal). One at a time;
   `rm -rf .next` after each. A build takes several minutes and a lot of memory.
