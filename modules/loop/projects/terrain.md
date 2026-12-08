@@ -29,6 +29,9 @@ What every role needs to know to work on Terrain without rediscovering it. Facts
 ## Running France locally
 - Build: `TERRAIN_COUNTRY=fr NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:9 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=loop-dummy npm run build`
   (dummy Supabase so the server's auth lookup fails fast without a network; no real keys exist on this machine).
+- A local France server calls IGN's free public APIs (`apicarto.ign.fr`, `data.geopf.fr`) to find a zone, before any
+  gate, as production does. That is allowed: free, keyless, not AI. Briefs say "no paid or model calls", not "no
+  network"; the guard log lists every host, and checkers name the hosts they saw.
 - Start with the model guard and a test cookie secret:
   `UNLOCK_COOKIE_SECRET=loop-test-secret NODE_OPTIONS="--require $LOOP/no-model-guard.cjs" LOOP_GUARD_LOG=RUN/evidence/<role>-outbound.jsonl TERRAIN_COUNTRY=fr npx next start -p 3111`
   Start it as a background command (Bash run_in_background), and stop it when done.
