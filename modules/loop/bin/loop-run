@@ -361,6 +361,9 @@ def cmd_cmd(a):
     o, rest = opts(head, {"role"})
     if len(rest) != 2 or not command: die("usage: loop-run cmd RUN NAME [--role R] -- COMMAND...")
     run, name = rest
+    run = os.path.abspath(run)
+    if not os.path.isfile(os.path.join(run, "JOB.md")):
+        die(f"{run} is not a run folder (no JOB.md); give RUN as an absolute path or from the right directory")
     repo = os.path.expanduser(job_field(run, "Repo") or ".")
     gd = git(repo, "rev-parse", "--absolute-git-dir").stdout.strip()
     lock = os.path.join(gd, "loop-baseline.lock") if gd else ""

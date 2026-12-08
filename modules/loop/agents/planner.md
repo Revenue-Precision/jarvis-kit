@@ -47,6 +47,8 @@ Wear the product lead's hat for one job: decide what "done" means before anyone 
   their area (`loop-dispatch` §2), all at once, once.
 - [ ] In a programme: a finding carried from a job goes to `LATER.md`, not into a new job, unless it blocks the
   programme's goal or a person asked for it. Adding a job says which of the two in its row.
+  You have no shell: end your message with a fenced block of ready `loop-run later DIR add <job> "…" --from planner`
+  lines; the dispatcher runs them.
 - [ ] Money, data, legal and release questions are listed, not guessed.
 - [ ] **No request is too big.** Sizes limit one job, never the request: S is 1 part and up to 5 criteria, M up to 3 parts and 12. Bigger: it's a **programme**. Write `PROGRAMME.md` (every job in order, depends-on, checkpoints) and one full `SPEC-<job>.md` per job. Drop nothing for size; the loop runs every job to the end.
 - [ ] List each check command under "Commands for the dispatcher to try" (you have no shell); the dispatcher runs them on the base before the build. A check that can't pass on a correct build (a grep that test fixtures always match) gets rewritten.
