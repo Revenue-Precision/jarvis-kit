@@ -31,7 +31,7 @@ What every role needs to know to work on Terrain without rediscovering it. Facts
   `DU_38468|U|uxs|0cde918ad7e9134f3006ab14a8df6044` (point 45.339777, 4.807355): its reading comes from the seed,
   so no model is needed.
 - States that need the model (en cours, différée, erreur): stub `/api/lecture` with `loop-shot.mjs --stub`.
-- Pages: `/`, `/carte`, `/rapport?lat=…&lng=…`, `/rapport/exemple`, `/commune/<nom>-<insee>`, `/guide/…`,
+- Pages: `/`, `/carte`, `/rapport?lat=…&lon=…` (`lon`, not `lng`: with `lng` it says « Ce lien ne désigne pas de lieu »), `/rapport/exemple`, `/commune/<nom>-<insee>`, `/guide/…`,
   `/solutions/…`, `/professionnels`, `/cgv`, `/confidentialite`, `/mentions-legales`, `/retractation`, `/sitemap.xml`,
   `/robots.txt`, `/llms.txt`. Admin: `/admin` (English, needs a signed-in admin: not reachable locally; use tests).
 
