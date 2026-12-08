@@ -207,6 +207,15 @@ def cmd_diff(a):
     if not head or not mb: die(f"can't resolve {branch} or {base} in {repo}", 1)
     top = f"# git diff {base}...{branch} (merge base {mb}, head {head}), saved {now()}\n"
     ev = os.path.join(run, "evidence")
+    # An earlier round's diff stays readable under its head commit: reviews cite diff.patch:N lines.
+    old = os.path.join(ev, "diff.patch")
+    if os.path.exists(old):
+        m = re.search(r"head (\w+)\)", open(old, encoding="utf-8").readline())
+        if m and m.group(1) != head:
+            for name in ("diff.patch", "diff-stat.txt", "log.txt"):
+                src = os.path.join(ev, name); stem, ext = os.path.splitext(name)
+                if os.path.exists(src): os.replace(src, os.path.join(ev, f"{stem}-{m.group(1)}{ext}"))
+            print(f"kept the earlier diff as evidence/diff-{m.group(1)}.patch (its line numbers are what earlier steps cite)")
     for name, args in (("diff.patch", ["diff", f"{base}...{branch}"]),
                        ("diff-stat.txt", ["diff", "--stat", f"{base}...{branch}"]),
                        ("log.txt", ["log", "--format=%h %ad %s", "--date=short", f"{base}..{branch}"])):

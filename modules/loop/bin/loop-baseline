@@ -19,4 +19,8 @@ trap back EXIT INT TERM
 printf 'ref %s\nbranch %s\npid %s\nsince %s\n' "$ref" "$start" "$$" "$(date -Iseconds)" > "$lock"
 git checkout --quiet --detach "$ref" || { echo "loop-baseline: can't check out $ref" >&2; exit 3; }
 echo "$(date -Iseconds) loop-baseline: running at $ref ($(git rev-parse --short HEAD)) in $repo" >&2
-LOOP_BASELINE=1 "$@"
+t0=$(date -Iseconds)
+printf '# $ loop-baseline %s %s -- %s\n# repo %s · at %s (%s) · back to %s after · started %s\n' "$repo" "$ref" "$*" "$repo" "$ref" "$(git rev-parse --short HEAD)" "$start" "$t0"
+LOOP_BASELINE=1 "$@"; rc=$?
+printf '\n# exit %s · ended %s\n' "$rc" "$(date -Iseconds)"
+exit $rc
