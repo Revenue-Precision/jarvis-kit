@@ -4,13 +4,15 @@
 //
 //   loop-shot.mjs --url URL --out RUN/screens/<role>-<page> [--widths 390,1280] [options] [--step S]...
 //
-// Each width makes <out>-<width>.png (plus <out>-<name>-<width>.png for each `shot:` step), and one JSON line per
+// Each width makes <out>-<width>-<stamp>.png (plus <out>-<name>-<width>-<stamp>.png for each `shot:` step), where
+// <stamp> is the local date and time (20261208T142005); --no-stamp leaves it out. One JSON line per
 // picture is appended to --log (default: RUN/evidence/<role>-screens-log.txt, worked out from --out) with the url,
 // width, commit, time, sha256, page title, sideways overflow, and the --expect / --absent text checks.
 //
 // Options
 //   --widths 390,1280        widths in CSS px (height 844 for < 600 wide, else 800)
 //   --full                   full-page picture (default: the viewport)
+//   --no-stamp               no date-time in the file names (the log line always has the time)
 //   --cookie name=value      set a cookie on the URL's host (repeat)
 //   --stub 'PATTERN=STATUS:FILE'  answer requests whose URL contains PATTERN with FILE's body (repeat)
 //   --expect TEXT / --absent TEXT  text that must / must not be on the page (repeat); a miss makes exit 1
@@ -29,7 +31,10 @@ import { join, dirname, basename } from "node:path";
 const MODEL_HOSTS = ["generativelanguage.googleapis.com", "aiplatform.googleapis.com", "api.openai.com", "api.anthropic.com", "openrouter.ai", "api.mistral.ai", "api.groq.com"];
 const a = { widths: "390,1280", cookie: [], stub: [], expect: [], absent: [], step: [], timeout: "20000" };
 const multi = new Set(["cookie", "stub", "expect", "absent", "step"]);
-const flags = new Set(["full"]);
+const flags = new Set(["full", "no-stamp"]);
+// Local ISO time with offset (2026-12-08T14:20:05+00:00), and a compact form for file names.
+const isoLocal = (d = new Date()) => { const p = (n) => String(n).padStart(2, "0"); const o = -d.getTimezoneOffset(); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${o >= 0 ? "+" : "-"}${p(Math.floor(Math.abs(o) / 60))}:${p(Math.abs(o) % 60)}`; };
+const stampOf = (d = new Date()) => isoLocal(d).slice(0, 19).replace(/[-:]/g, "");
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
   const k = argv[i].replace(/^--/, "");
@@ -110,13 +115,13 @@ async function main() {
       let clip;
       if (a.full) { const lm = await S("Page.getLayoutMetrics"); clip = { x: 0, y: 0, width: w, height: Math.min(lm.cssContentSize.height, 16000), scale: 1 }; }
       const { data } = await S("Page.captureScreenshot", { format: "png", captureBeyondViewport: !!a.full, ...(clip ? { clip } : {}) });
-      const file = `${a.out}${name ? "-" + name : ""}-${w}.png`; const buf = Buffer.from(data, "base64"); writeFileSync(file, buf);
+      const file = `${a.out}${name ? "-" + name : ""}-${w}${a["no-stamp"] ? "" : "-" + stampOf()}.png`; const buf = Buffer.from(data, "base64"); writeFileSync(file, buf);
       const info = await evalJs(`({title: document.title, url: location.href, overflow: document.documentElement.scrollWidth > innerWidth + 1, text: document.body ? document.body.innerText : ""})`);
       const checks = {};
       for (const t of a.expect) { checks["has: " + t] = info.text.includes(t); if (!checks["has: " + t]) failed = true; }
       for (const t of a.absent) { checks["absent: " + t] = !info.text.includes(t); if (!checks["absent: " + t]) failed = true; }
       if (info.overflow) failed = true;
-      const line = { file: file.includes("/screens/") ? "screens/" + file.split("/screens/").pop() : file, url: info.url.replace(/([?&](token|key|secret|bypass)[^=]*=)[^&]+/gi, "$1…"), width: w, commit, time: new Date().toISOString(), sha256: createHash("sha256").update(buf).digest("hex").slice(0, 16), title: info.title, sidewaysOverflow: info.overflow, checks, modelHostsBlocked: [...new Set(blocked)] };
+      const line = { file: file.includes("/screens/") ? "screens/" + file.split("/screens/").pop() : file, url: info.url.replace(/([?&](token|key|secret|bypass)[^=]*=)[^&]+/gi, "$1…"), width: w, commit, time: isoLocal(), sha256: createHash("sha256").update(buf).digest("hex").slice(0, 16), title: info.title, sidewaysOverflow: info.overflow, checks, modelHostsBlocked: [...new Set(blocked)] };
       appendFileSync(log, JSON.stringify(line) + "\n");
       console.log(`${line.file}  overflow=${info.overflow}  ${Object.entries(checks).map(([k, v]) => `${v ? "ok" : "FAIL"} ${k}`).join("  ")}`);
       if (a.html && !name) { const head = await evalJs("document.head.outerHTML"); appendFileSync(a.html, `\n===== ${info.url} @ ${w}px, commit ${commit}, ${line.time}\n${head}\n----- visible text\n${info.text}\n`); }

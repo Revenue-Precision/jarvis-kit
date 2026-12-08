@@ -110,3 +110,12 @@ b=$("$LB/loop-baseline" "$G" HEAD~1 -- git log -1 --format=%s 2>/dev/null)
 check "loop-baseline runs at the other commit and switches back" "[ '$b' = one ] && [ \"\$(git -C '$G' log -1 --format=%s)\" = two ] && git -C '$G' symbolic-ref -q HEAD >/dev/null"
 touch "$G/dirty"
 check "loop-baseline refuses a tree with changes" "! '$LB/loop-baseline' '$G' HEAD~1 -- true 2>/dev/null"
+check "loop-run: step times are ISO local with offset and minutes" "grep -qE 'Started / ended:\*\* [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2} → [0-9-]{10}T[0-9:]{8}[+-][0-9:]{5} \([0-9]+ min\)' '$RF/REPORT.md'"
+"$LB/loop-run" cmd "$RF" t-cmd.txt -- sh -c 'echo hello; exit 3' > /dev/null; rc=$?
+check "loop-run cmd: output saved with command, commit and ISO start, exit code and end; its exit code passed on" "[ $rc = 3 ] && head -2 '$RF/evidence/t-cmd.txt' | grep -q 'commit [0-9a-f]\{7\} · started [0-9-]\{10\}T' && grep -q '^hello' '$RF/evidence/t-cmd.txt' && tail -1 '$RF/evidence/t-cmd.txt' | grep -q '# exit 3 · ended [0-9-]\{10\}T'"
+PG=$T/prog; "$LB/loop-run" prog init "$PG" --title "A giant app" > /dev/null
+"$LB/loop-run" prog add "$PG" J1 "$RF" "First job" --size M > /dev/null; "$LB/loop-run" prog add "$PG" J2 j2 "Second job" --size S --after J1 > /dev/null
+"$LB/loop-run" prog set "$PG" J1 delivered "branch x at abc1234" > /dev/null
+check "loop-run prog: PROGRAMME.md lists every job in order, with status and an ISO time; set is logged" "grep -q '| 1 | \*\*J1\*\* First job | M |' '$PG/PROGRAMME.md' && grep -q '| 2 | \*\*J2\*\* Second job | S | J1 |' '$PG/PROGRAMME.md' && grep -qE '^- [0-9-]{10}T[0-9:]{8}[+-][0-9:]{5} · J1 → delivered: branch x at abc1234' '$PG/PROGRAMME.md' && [ -f '$PG/PROGRAMME-REPORT.md' ]"
+check "loop-run prog status: each job with its run's last step" "'$LB/loop-run' prog status '$PG' | grep -q '^J1 .*delivered.*step 1 copy'"
+check "no request is too big: the planner and dispatcher say so, and no role caps a request's size" "grep -q 'No request is too big' '$LR/agents/planner.md' && grep -q 'no request is too big' '$LR/skills/loop-dispatch/SKILL.md' && ! grep -rqiE 'size L|too big to|refuse.*(large|big) request' '$LR/agents'"

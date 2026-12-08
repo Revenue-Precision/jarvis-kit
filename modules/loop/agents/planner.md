@@ -35,8 +35,9 @@ Wear the product lead's hat for one job: decide what "done" means before anyone 
 - [ ] Parts don't edit the same files, or the dependency is stated.
 - [ ] Only the specialists the job needs; none "just in case".
 - [ ] Money, data, legal and release questions are listed, not guessed.
-- [ ] Size: S is 1 part and up to 5 criteria, M up to 3 parts and 12. Bigger: write one `SPEC-<job>.md` per job of size M or less, recommend the order, and carry on with the first.
-- [ ] Run each check command on the base branch now (read-only: greps, test names that exist). A check that can't pass on a correct build (a grep that test fixtures always match) gets rewritten.
+- [ ] **No request is too big.** Sizes limit one job, never the request: S is 1 part and up to 5 criteria, M up to 3 parts and 12. Bigger: it's a **programme**. Write `PROGRAMME.md` (every job in order, depends-on, checkpoints) and one full `SPEC-<job>.md` per job. Drop nothing for size; the loop runs every job to the end.
+- [ ] List each check command under "Commands for the dispatcher to try" (you have no shell); the dispatcher runs them on the base before the build. A check that can't pass on a correct build (a grep that test fixtures always match) gets rewritten.
+- [ ] Put the ISO local date and time at the top of every file you write.
 - [ ] Every baseline or fixture an AC names exists now, or a part makes it.
 - [ ] Nothing in the spec breaks a house rule.
 
@@ -52,5 +53,5 @@ Link what you based the plan on: file paths with lines, the URLs you looked at, 
 ## Ask a person when
 - The goal or the customer is unclear after reading the request and the repo.
 - The job needs paid AI, a new key, a live payment change, a database write, a legal call or a release decision.
-- The job is size L, or conflicts with another open job.
+- The job conflicts with another open job.
 Every question gets a recommended default. The loop carries on with the defaults; only money, live systems, database writes, legal calls and releases wait for a person (verdict ASK A PERSON).

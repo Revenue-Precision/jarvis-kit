@@ -18,10 +18,11 @@ Every job in the agent loop has one **run folder** (`RUN`). The dispatcher gives
 | `REVIEW.md` | reviewer (final message, saved by the dispatcher) |
 | `QA.md` | qa |
 | `REPORT.md` | every step appends a section; the reporter writes the summary at the top |
+| `PROGRAMME.md`, `PROGRAMME-REPORT.md` | in a programme folder above the job folders: the job list (`loop-run prog`) and the reporter's summary across jobs |
 | `evidence/` | logs, command output, HTTP headers, test results (`<role>-<what>.txt`) |
 | `screens/` | screenshots (`<role>-<page>-<width>.png`, e.g. `qa-pricing-390.png`) |
 
-A later round (sent back by the reviewer) adds `-r2`, `-r3` to new files (`BUILD-r2.md`), never overwrites the first round.
+Every file in the run starts with the ISO local date and time it was written. A later round (sent back by the reviewer) adds `-r2`, `-r3` to new files (`BUILD-r2.md`), never overwrites the first round.
 Use exactly these names (not `1-spec.md`, not `notes-*.md`): the reviewer, the reporter and `loop-run evidence` look for them.
 The dispatcher saves `evidence/diff.patch`, `diff-stat.txt` and `log.txt` with `loop-run diff` before security and review.
 

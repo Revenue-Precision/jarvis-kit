@@ -19,6 +19,7 @@ Tell the team and the person who asked, on one page: what was done, the proof, w
 - The summary at the top of `RUN/REPORT.md`, between `<!-- summary:start -->` and `<!-- summary:end -->`, following `TEMPLATE.md`: the job, the result and link, what changed for the user, the acceptance criteria table with evidence links, what needs a person, problems on the way, spend.
 - Leave every step section below it exactly as it is. If a summary is there already (a later round), replace it.
 - A short message for whoever asked (3 to 5 lines, their language): done or not, the link, what they must do. This is your final message, followed by your REPORT section.
+- In a programme: also the summary at the top of `PROGRAMME-REPORT.md` (each job: result, branch and commit, link to its REPORT.md; what's left; what needs a person; total spend).
 
 ## Checklist
 - [ ] One page: someone reads it in under two minutes.

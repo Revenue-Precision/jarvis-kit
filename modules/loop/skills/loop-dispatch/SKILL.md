@@ -10,6 +10,8 @@ straight, and decide the next step. The scripts are in `~/.claude/loop-bin/` (`$
 
 ## 1. Open the run
 - `$LOOP/loop-run init RUN --title … --repo … --branch … --base … --from …`. Paste the request into `JOB.md` as it came.
+- Run the planner's "Commands for the dispatcher to try" on the base and save them (`loop-run cmd`); a command that
+  can't pass goes back to the planner before the build.
 - Read the project profile (`modules/loop/projects/<project>.md`) if there is one; pass its path to every role.
 - One job per run folder. Several jobs at once: one folder each.
 
@@ -33,8 +35,13 @@ straight, and decide the next step. The scripts are in `~/.claude/loop-bin/` (`$
 - Builds are heavy: one build on the machine at a time, `.next` deleted after each. A checker and a builder never
   run together on one checkout.
 
-## 3. Size
-- S: 1 part, up to 5 criteria. M: up to 3 parts, 12 criteria. Bigger: the planner splits it into jobs (one SPEC each).
+## 3. Size: no request is too big
+- Sizes limit one job, never a request. S: 1 part, up to 5 criteria. M: up to 3 parts, 12 criteria.
+- Bigger is a **programme**: `loop-run prog init PROG`, the planner writes `PROGRAMME.md` and a `SPEC-<job>.md` per
+  job, you `loop-run prog add` each job with its own run folder (`loop-run init`, copy its SPEC in as `SPEC.md`), and
+  run them in order to the end, one checkpoint after each (`loop-run prog set … delivered "<branch> <commit>"`).
+  A job that stops goes to "Needs a person" and the next job that doesn't depend on it carries on.
+- After the last job, the reporter writes `PROGRAMME-REPORT.md`. Never trim a request to fit.
 - The builder gets one part per call and writes a checkpoint line in `PROGRESS.md` after each commit. A builder that
   runs out of context is restarted from `PROGRESS.md`, not from scratch.
 

@@ -135,7 +135,8 @@ In v2 a job (from the Hub, chat, Discord, an email or a client) goes through ste
 - **Order:** plan → build → code reviews (security, copy, legal, data) **alongside** the check → app reviews (seo, ui-ux, growth, which need the checker's screenshots and rendered heads) → review → QA → report. The dispatcher's own guide is the `loop-dispatch` skill.
 - **Tools** in `modules/loop/bin/`: `loop-run` (run folder, step numbers and times, the diff for reviewers, evidence-link check), `loop-shot.mjs` (screenshots and journeys with the system Chromium, no npm install), `no-model-guard.cjs` (proves zero model calls), `loop-baseline` (another commit in the same checkout, always switches back), `next-normalise.py`.
 - **Project profiles** in `modules/loop/projects/`: the gate, how to run the product locally, what can't be done on this machine, delivery. Every role reads the one the dispatcher names.
-- **Sizes:** S (1 part, ≤5 criteria), M (≤3 parts, ≤12). The planner splits anything bigger into jobs; the builder writes a checkpoint in `PROGRESS.md` after each commit.
+- **No request is too big:** sizes S (1 part, ≤5 criteria) and M (≤3 parts, ≤12) limit one job, never a request. Anything bigger is a programme of jobs run in order to the end (`loop-run prog`, `PROGRAMME.md`, `PROGRAMME-REPORT.md`). The builder writes a checkpoint in `PROGRESS.md` after each commit.
+- **Time stamps:** every file, step, progress line, command output and screenshot carries the ISO local date and time.
 - **Blocking:** the spec says which specialists block. The others' findings carry to the next job.
 
 ### The run report

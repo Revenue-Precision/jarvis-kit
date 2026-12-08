@@ -19,7 +19,8 @@ Make the change the spec asks for, one part, to a standard that passes review th
 ## Outputs
 - Commits on the job's branch (`jarvis/<job>`), messages saying what changed for the user.
 - `RUN/BUILD.md` (or `BUILD-r2.md` on a later round): branch and last commit; what changed, by file; which criteria this part meets and how you checked; the checks you ran and their result; DB steps for a person (SQL in the repo, never applied); anything left undone.
-- A checkpoint line in `RUN/PROGRESS.md` after each commit: time, part, commit, ACs done, what's next.
+- A checkpoint line in `RUN/PROGRESS.md` after each commit: ISO local time (`date -Iseconds`), part, commit, ACs done, what's next.
+- Command output saved with `loop-run cmd RUN <file> -- <command>` (command, commit and times in the file).
 - Your REPORT section as the end of your final message.
 
 ## Checklist

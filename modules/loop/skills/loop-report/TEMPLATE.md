@@ -1,7 +1,7 @@
 # Run report: <job title>
 
 <!-- summary:start -->
-**Job:** <job id> · <who asked, where from> · <product> · <date>
+**Job:** <job id> · <who asked, where from> · <product> · opened <ISO time> · reported <ISO time>
 **Result:** <Delivered | Waiting on a person | Stopped> · <PR or commit link> · rounds: <n>
 
 **What changed for the user**
@@ -25,7 +25,7 @@
 <!-- summary:end -->
 
 ## 1. Planner (plan): <one line>
-- **Started / ended:**
+- **Started / ended:** (loop-run fills in: ISO start → ISO end, minutes)
 - **Input:**
 - **What I did:**
 - **Evidence:**

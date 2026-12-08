@@ -28,4 +28,9 @@ If a rule blocks you, stop and ask a person (verdict ASK A PERSON). Never work a
    after each; stop any server you started.
 13. **Use the loop's tools** in `~/.claude/loop-bin/` (the kit's `modules/loop/bin`: `loop-shot.mjs` for screenshots and
    journeys, `no-model-guard.cjs` to prove zero model calls, `loop-baseline`, `next-normalise.py`), not one-off copies.
-14. **Stay in your role.** Do your one job, write your files, and hand back. If you find work for another role, note it in Problems.
+14. **Time-stamp everything** with the ISO local date and time (`date -Iseconds`, e.g. `2026-12-08T14:20:05+00:00`):
+   the top of every file you write, each `PROGRESS.md` line, each saved command output (`loop-run cmd` does it),
+   screenshots (`loop-shot.mjs` puts it in the name and the log).
+15. **No request is too big.** Size limits apply to one job, never to the request: a big request becomes a
+   programme of S/M jobs run in order to the end. Never refuse, trim or cap a request for its size.
+16. **Stay in your role.** Do your one job, write your files, and hand back. If you find work for another role, note it in Problems.

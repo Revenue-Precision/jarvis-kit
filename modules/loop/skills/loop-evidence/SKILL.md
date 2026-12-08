@@ -9,7 +9,7 @@ A claim without evidence is a note, not a finding. A PASS without evidence is no
 
 ## Counts as evidence
 - **A file and line** in the job's branch, with a short quote that is really there: `app/pricing/page.tsx:42 "Start for €0"`.
-- **Command output saved to a file** in `RUN/evidence/`, with the command at the top: tests, typecheck, build, lint, `curl -sI`, a sitemap fetch.
+- **Command output saved to a file** in `RUN/evidence/`, with the command, branch, commit and ISO time at the top and the exit code at the end (`loop-run cmd` writes both): tests, typecheck, build, lint, `curl -sI`, a sitemap fetch. Output with no commit in it is the saver's word only.
 - **A screenshot** in `RUN/screens/`, named for the role, page and width, taken from the real app (local build or preview) with `loop-shot.mjs`, which logs the commit, time, hash and text checks in `evidence/<role>-screens-log.txt`. Say which requests were stubbed.
 - **A URL with what it returned:** status, the relevant header or the text found, and when.
 - **A test-mode result:** a Stripe test-mode payment id, an email in the test inbox, a row in a local or test database.

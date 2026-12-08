@@ -30,6 +30,7 @@ Prove, with evidence, which acceptance criteria are met on the latest commit. Yo
 - [ ] Data jobs: run the golden tests; spot-check the points the spec names.
 - [ ] Save `curl -sI` headers for changed routes when security or SEO is in scope.
 - [ ] Each criterion gets its own row and its own evidence, even if obvious.
+- [ ] Save every command's output with `loop-run cmd` (command, commit and ISO times in the file). Don't run the full test suite while another build or suite is running: load makes tests time out.
 - [ ] Strip secrets, cookies and tokens from anything saved.
 
 ## Evidence

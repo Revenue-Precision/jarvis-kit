@@ -10,8 +10,8 @@ repo=$1 ref=$2; shift 3
 cd "$repo" || exit 2
 [ -z "$(git status --porcelain)" ] || { echo "loop-baseline: $repo has changes; commit or ask first" >&2; exit 3; }
 start=$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)
-back() { git checkout --quiet "$start" && echo "loop-baseline: back on $start at $(git rev-parse --short HEAD)" >&2; }
+back() { git checkout --quiet "$start" && echo "$(date -Iseconds) loop-baseline: back on $start at $(git rev-parse --short HEAD)" >&2; }
 trap back EXIT INT TERM
 git checkout --quiet --detach "$ref" || { echo "loop-baseline: can't check out $ref" >&2; exit 3; }
-echo "loop-baseline: running at $ref ($(git rev-parse --short HEAD)) in $repo" >&2
+echo "$(date -Iseconds) loop-baseline: running at $ref ($(git rev-parse --short HEAD)) in $repo" >&2
 "$@"
