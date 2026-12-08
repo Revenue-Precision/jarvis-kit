@@ -194,7 +194,15 @@ def cmd_evidence(a):
     same = [v for v in by_hash.values() if len(v) > 1]
     print(f"# loop-run evidence {run}, {now()}\n{seen} evidence links checked; {len(missing)} missing")
     for m in missing: print("  MISSING  " + m)
-    for v in same: print("  SAME BYTES (copied, or a page that didn't change?)  " + " = ".join(v))
+    logged = set()
+    for lf in glob.glob(os.path.join(run, "evidence", "*-screens-log.txt")):
+        for line in open(lf, encoding="utf-8"):
+            m = re.search(r'"file": ?"screens/([^"]+)"', line)
+            if m: logged.add(m.group(1))
+    for v in same:
+        why = ("all logged by loop-shot (commit and time differ): the page didn't change" if all(x in logged for x in v)
+               else "not all in a screens log: a copy can't be told from a fresh shot")
+        print(f"  SAME BYTES ({why})  " + " = ".join(v))
     sys.exit(1 if missing else 0)
 
 def cmd_status(a):
