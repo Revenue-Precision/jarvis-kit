@@ -102,6 +102,10 @@ check "loop-run evidence: passes once the file exists" "'$LB/loop-run' evidence 
 mkdir -p "$T/other-run/evidence" && touch "$T/other-run/evidence/snap.tar.gz" && printf 'Base is ../other-run/evidence/snap.tar.gz\n' > "$RF/NOTE.md"
 check "loop-run evidence: a ../ link into a sibling run folder is checked there" "'$LB/loop-run' evidence '$RF' >/dev/null"
 rm -f "$RF/NOTE.md"
+LNR=$T/line-repo; mkdir -p "$LNR/src" && printf 'a\nb\n' > "$LNR/src/one.ts" && git -C "$LNR" init -q && git -C "$LNR" add . && { grep -v '^- \*\*Repo:\*\*' "$RF/JOB.md"; printf -- '- **Repo:** `%s`\n' "$LNR"; } > "$T/job.md" && cp "$RF/JOB.md" "$T/job-orig.md" && cp "$T/job.md" "$RF/JOB.md" && printf 'See src/one.ts:2 and src/one.ts:900\n' > "$RF/NOTE.md"
+le=$("$LB/loop-run" evidence "$RF" 2>&1)
+check "loop-run evidence: a file:line past the file's end is flagged, a real one is not" 'grep -q "LINE PAST END  NOTE.md: src/one.ts:900" <<<"$le" && ! grep -q "one.ts:2 " <<<"$le"'
+rm -f "$RF/NOTE.md"; cp "$T/job-orig.md" "$RF/JOB.md"
 check "loop-run diff: diff.patch, diff-stat.txt and log.txt with the head commit" "'$LB/loop-run' diff '$RF' >/dev/null && head -1 '$RF/evidence/log.txt' | grep -q 'head [0-9a-f]\{7\}' && [ -f '$RF/evidence/diff.patch' ]"
 if command -v node >/dev/null; then
   g=$(LOOP_GUARD_LOG=$T/guard.jsonl node -r "$LB/no-model-guard.cjs" -e 'fetch("https://generativelanguage.googleapis.com/v1/x").then(()=>console.log("SENT"),e=>console.log(e.message))' 2>&1)

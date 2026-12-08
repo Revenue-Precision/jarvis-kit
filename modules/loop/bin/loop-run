@@ -276,6 +276,27 @@ def cmd_evidence(a):
         if when > saved + dt.timedelta(seconds=60):
             late.append(f"{os.path.basename(f)}: says {m.group(0)}, but the file was last saved {saved.isoformat(timespec='seconds')}")
     for l in late: print("  GUESSED TIME  " + l)
+    # A file:line past the file's end was taken from diff.patch, not the file (cite diff lines as diff.patch:N).
+    job = os.path.join(run, "JOB.md"); repo = ""
+    if os.path.exists(job):
+        m = re.search(r"\*\*Repo:\*\* `?([^`\n]+)`?", open(job, encoding="utf-8").read())
+        if m: repo = os.path.expanduser(m.group(1).strip())
+    if repo and os.path.isdir(repo):
+        sizes = {}; by_name = {}
+        try:
+            for t in subprocess.run(["git", "-C", repo, "ls-files"], capture_output=True, text=True).stdout.split():
+                by_name.setdefault(os.path.basename(t), []).append(t)
+        except OSError: pass
+        for f in sorted(glob.glob(os.path.join(run, "*.md"))):
+            for path, a1 in sorted(set(re.findall(r"((?:[A-Za-z0-9_\-\[\]]+/)*[A-Za-z0-9_\-\[\]]+\.(?:tsx?|jsx?|mjs|cjs|py|sql|css|md|json|sh)):(\d+)", open(f, encoding="utf-8").read()))):
+                if "/" not in path:                      # a bare name counts only when the repo has one file by that name
+                    if len(by_name.get(path, [])) != 1: continue
+                    path = by_name[path][0]
+                full = os.path.join(repo, path)
+                if not os.path.isfile(full): continue
+                if full not in sizes: sizes[full] = sum(1 for _ in open(full, encoding="utf-8", errors="replace"))
+                if int(a1) > sizes[full]:
+                    print(f"  LINE PAST END  {os.path.basename(f)}: {path}:{a1} (the file has {sizes[full]} lines; a diff.patch line?)")
     sys.exit(1 if missing else 0)
 
 def cmd_status(a):

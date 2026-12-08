@@ -24,6 +24,8 @@ A claim without evidence is a note, not a finding. A PASS without evidence is no
 ## Measured vs opinion (from Verity, the Hub's QA checker)
 - Code decides, a role's opinion advises. A BLOCK rests on something measured (a failed check, a status, an error
   in the log, exact text) or a file:line; an impression alone is a note.
+- `file:line` is the line in the file at the reviewed commit. A line number read from `evidence/diff.patch` is cited
+  as `diff.patch:N`, never as the file's line (`loop-run evidence` flags a file:line past the file's end).
 - Each problem has a stable key `<page>/<width>/<kind>`, so the next run can say new, still, fixed or broke again.
   Only new or broke-again problems block; "still" goes to the carry-over list unless the spec is about it.
 - Known issues a person accepted live in `projects/<project>-known.md` (key, reason, who, when). Matches are listed
