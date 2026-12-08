@@ -71,6 +71,8 @@ Give the current ISO time (roles without a shell have no clock; `loop-run finish
 (builder) and what's new since last round. Don't paste your own conclusions into a review brief.
 Use the file names the roles and `loop-report` give (`BUILD-r2.md`, `CHECK-r2.md`, never "a Round 2 section"): a brief
 that renames a file wins over the role file and splits the record. Don't tell a role its tools; its role file does.
+A brief that lists evidence files reads as the whole list: include every file the role's own file asks for in this
+job (the checker's `checker-heads.txt` when seo or copy is in the spec), or say "and what your role file asks".
 
 ## 5. Who blocks
 - The spec lists the blocking specialists. A non-blocking specialist's BLOCK becomes a carried item for the next job,

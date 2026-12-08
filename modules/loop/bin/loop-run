@@ -404,6 +404,9 @@ def cmd_prog(a):
         d, jid, folder, title = r
         rows = prog_rows(d)
         if any(x[0] == jid for x in rows): die(f"{jid} is already in the programme", 1)
+        if not os.path.exists(os.path.join(d, folder, "JOB.md")):
+            die(f"{os.path.join(d, folder)} has no JOB.md: make it first (loop-run init {os.path.join(d, folder)} --title … "
+                f"--repo … --branch … --base …; ln -s ../SPEC-{jid}.md {os.path.join(d, folder)}/SPEC.md)", 1)
         new_row = [jid, folder, title, o.get("size", ""), o.get("after", ""), "planned", now(), ""]
         at = next((i for i, x in enumerate(rows) if x[0] == o.get("before")), None) if o.get("before") else None
         if o.get("before") and at is None: die(f"no job {o['before']} to put {jid} before", 1)
