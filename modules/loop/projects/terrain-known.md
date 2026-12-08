@@ -1,0 +1,12 @@
+# Known issues: Terrain (accepted by a person; QA and the checker list matches as "Known, not counted")
+
+Key `<page>/<width>/<kind>` · reason · who accepted · when (ISO). Notes marked "not useful" go at the end, with the
+date; they aren't repeated for 90 days.
+
+| Key | Reason | Who | When |
+|---|---|---|---|
+| `*/*/pdm-parity` | `npm run pdm:parity` not clean on main: PDM #216/#217 not merged into Terrain | dispatcher, from dry run 1 | 2026-12-07T22:00:00+00:00 |
+| `*/*/stripe-test-purchase` | No Stripe test keys on this machine; the test-mode purchase is a person's step on a preview | Alex (house rule) | 2026-12-08T08:00:00+00:00 |
+
+## Not useful
+(none yet)

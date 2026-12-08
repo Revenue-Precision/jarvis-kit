@@ -46,7 +46,7 @@ straight, and decide the next step. The scripts are in `~/.claude/loop-bin/` (`$
   runs out of context is restarted from `PROGRESS.md`, not from scratch.
 
 ## 4. Briefing a role
-Give: the run folder path, the step number, its round, the repo, branch and commit, the project profile, which part
+Give the current ISO time (roles without a shell have no clock; `loop-run finish` also stamps the files it saves). Give: the run folder path, the step number, its round, the repo, branch and commit, the project profile, which part
 (builder) and what's new since last round. Don't paste your own conclusions into a review brief.
 
 ## 5. Who blocks

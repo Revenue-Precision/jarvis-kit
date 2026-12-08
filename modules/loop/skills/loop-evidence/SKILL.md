@@ -21,6 +21,14 @@ A claim without evidence is a note, not a finding. A PASS without evidence is no
 - Output you didn't run or read in this run.
 - Anything from a live payment, live customer data or a production write.
 
+## Measured vs opinion (from Verity, the Hub's QA checker)
+- Code decides, a role's opinion advises. A BLOCK rests on something measured (a failed check, a status, an error
+  in the log, exact text) or a file:line; an impression alone is a note.
+- Each problem has a stable key `<page>/<width>/<kind>`, so the next run can say new, still, fixed or broke again.
+  Only new or broke-again problems block; "still" goes to the carry-over list unless the spec is about it.
+- Known issues a person accepted live in `projects/<project>-known.md` (key, reason, who, when). Matches are listed
+  as "Known, not counted". Notes a person called not useful go there too, and aren't repeated for 90 days.
+
 ## Rules
 - Tie each acceptance criterion in `SPEC.md` to at least one piece of evidence, or say plainly that it's missing.
 - Say which commit the evidence is for. Evidence for an older commit is stale after new commits.

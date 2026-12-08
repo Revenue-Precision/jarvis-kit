@@ -13,6 +13,14 @@
 //   --widths 390,1280        widths in CSS px (height 844 for < 600 wide, else 800)
 //   --full                   full-page picture (default: the viewport)
 //   --no-stamp               no date-time in the file names (the log line always has the time)
+//   --locale fr-FR --tz Europe/Paris   the customer's language and time zone (phones also get a phone user agent)
+//   --links                  HEAD the first 15 same-origin links on the page; broken ones go in the log line
+//   --read-only              refuse every browser request but GET/HEAD/OPTIONS (logged), except --allow-write PATTERN
+// Each log line also has (ideas from Verity, the Hub's QA checker): loadMs, consoleErrors, badResponses (5xx),
+// brokenLinks, stoppedWrites, and marks: boxes {x,y,w,h,label,severity} in CSS px on the picture, kept as data beside
+// a clean PNG (elements that stick out sideways are marked by themselves; add your own with a mark: step).
+// The page is settled before each picture: reduced motion, animations and caret frozen, layout read until stable.
+// An uncaught page error or a 5xx answer fails the run, like a failed --expect.
 //   --cookie name=value      set a cookie on the URL's host (repeat)
 //   --stub 'PATTERN=STATUS:FILE'  answer requests whose URL contains PATTERN with FILE's body (repeat)
 //   --expect TEXT / --absent TEXT  text that must / must not be on the page (repeat); a miss makes exit 1
@@ -20,6 +28,7 @@
 //   --wait-text TEXT         wait (up to --timeout ms, default 20000) until TEXT shows before the first step
 //   --commit HASH            the commit under test (default: git rev-parse --short HEAD in --repo or cwd)
 //   --step 'click:CSS' | 'type:CSS=TEXT' | 'wait-text:TEXT' | 'wait-ms:N' | 'goto:URL' | 'shot:NAME' | 'eval:JS'
+//          | 'mark:CSS=LABEL' (or LABEL|fail, |warn, |info: a box on the next picture)
 // Model hosts (Gemini, OpenAI, Anthropic, …) are always blocked in the browser and logged if tried.
 // Exit: 0 ok, 1 a check failed, 2 bad use or the browser failed.
 import { spawn, execFileSync } from "node:child_process";
@@ -29,9 +38,11 @@ import { tmpdir } from "node:os";
 import { join, dirname, basename } from "node:path";
 
 const MODEL_HOSTS = ["generativelanguage.googleapis.com", "aiplatform.googleapis.com", "api.openai.com", "api.anthropic.com", "openrouter.ai", "api.mistral.ai", "api.groq.com"];
-const a = { widths: "390,1280", cookie: [], stub: [], expect: [], absent: [], step: [], timeout: "20000" };
-const multi = new Set(["cookie", "stub", "expect", "absent", "step"]);
-const flags = new Set(["full", "no-stamp"]);
+const a = { widths: "390,1280", cookie: [], stub: [], expect: [], absent: [], step: [], "allow-write": [], timeout: "20000" };
+const multi = new Set(["cookie", "stub", "expect", "absent", "step", "allow-write"]);
+const flags = new Set(["full", "no-stamp", "links", "read-only"]);
+const PHONE_UA = "Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+const FREEZE = "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}";
 // Local ISO time with offset (2026-12-08T14:20:05+00:00), and a compact form for file names.
 const isoLocal = (d = new Date()) => { const p = (n) => String(n).padStart(2, "0"); const o = -d.getTimezoneOffset(); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${o >= 0 ? "+" : "-"}${p(Math.floor(Math.abs(o) / 60))}:${p(Math.abs(o) % 60)}`; };
 const stampOf = (d = new Date()) => isoLocal(d).slice(0, 19).replace(/[-:]/g, "");
@@ -86,7 +97,19 @@ async function main() {
   const { sessionId: s } = await send("Target.attachToTarget", { targetId, flatten: true });
   const S = (m, p) => send(m, p, s);
   await S("Page.enable"); await S("Runtime.enable"); await S("Network.enable");
-  const blocked = [];
+  const blocked = [], stoppedWrites = [];
+  let consoleErrors = [], badResponses = [], loadMs = null;
+  const cut = (x) => String(x).replace(/([?&](token|key|secret|bypass|code)[^=]*=)[^&\s]+/gi, "$1…").slice(0, 200);
+  handlers.push((m) => {
+    if (m.sessionId !== s) return;
+    if (m.method === "Runtime.exceptionThrown") consoleErrors.push(cut(m.params.exceptionDetails?.exception?.description || m.params.exceptionDetails?.text || "exception"));
+    else if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") consoleErrors.push(cut((m.params.args || []).map((x) => x.value ?? x.description ?? "").join(" ")));
+    else if (m.method === "Network.responseReceived" && m.params.response.status >= 500) badResponses.push(`${m.params.response.status} ${cut(m.params.response.url)}`);
+  });
+  const { userAgent: desktopUA } = await send("Browser.getVersion");
+  await S("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  if (a.locale) await S("Emulation.setLocaleOverride", { locale: a.locale }).catch(() => {});
+  if (a.tz) await S("Emulation.setTimezoneOverride", { timezoneId: a.tz }).catch(() => {});
   await S("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   handlers.push(async (m) => {
     if (m.method !== "Fetch.requestPaused" || m.sessionId !== s) return;
@@ -94,6 +117,7 @@ async function main() {
     try {
       const host = new URL(request.url).hostname;
       if (MODEL_HOSTS.some((h) => host === h || host.endsWith("." + h))) { blocked.push(host); return void S("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }); }
+      if (a["read-only"] && !["GET", "HEAD", "OPTIONS"].includes(request.method) && !a["allow-write"].some((p) => request.url.includes(p))) { stoppedWrites.push(`${request.method} ${cut(request.url)}`); return void S("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }); }
       const st = stubs.find((x) => request.url.includes(x.pat));
       if (st) return void S("Fetch.fulfillRequest", { requestId, responseCode: st.status, responseHeaders: [{ name: "content-type", value: "application/json; charset=utf-8" }], body: st.body.toString("base64") });
     } catch {}
@@ -102,16 +126,24 @@ async function main() {
   for (const c of a.cookie) { const i = c.indexOf("="); await S("Network.setCookie", { name: c.slice(0, i), value: c.slice(i + 1), url: a.url }); }
   const evalJs = async (expr) => (await S("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true })).result.value;
   const waitText = async (t) => { const end = Date.now() + +a.timeout; while (Date.now() < end) { if (await evalJs(`document.body && document.body.innerText.includes(${JSON.stringify(t)})`)) return true; await sleep(250); } return false; };
-  const go = async (url) => { const loaded = new Promise((r) => { const h = (m) => { if (m.method === "Page.loadEventFired" && m.sessionId === s) { handlers.splice(handlers.indexOf(h), 1); r(); } }; handlers.push(h); }); await S("Page.navigate", { url }); await Promise.race([loaded, sleep(+a.timeout)]); await sleep(800); };
+  const go = async (url) => { const loaded = new Promise((r) => { const h = (m) => { if (m.method === "Page.loadEventFired" && m.sessionId === s) { handlers.splice(handlers.indexOf(h), 1); r(); } }; handlers.push(h); }); consoleErrors = []; badResponses = []; const t0 = Date.now(); await S("Page.navigate", { url }); await Promise.race([loaded, sleep(+a.timeout)]); loadMs = Date.now() - t0; await sleep(800); };
+  let pendingMarks = [];
+  const settle = async () => { await evalJs(`(() => { let s = document.getElementById("loop-shot-freeze"); if (!s) { s = document.createElement("style"); s.id = "loop-shot-freeze"; s.textContent = ${JSON.stringify(FREEZE)}; document.head.appendChild(s); } if (document.activeElement) document.activeElement.blur(); return true; })()`); let prev = -1; for (let i = 0; i < 6; i++) { const hgt = await evalJs("document.documentElement.scrollHeight"); if (hgt === prev) break; prev = hgt; await sleep(250); } };
+  const boxesJs = (full) => `((marks) => { const off = ${full ? "scrollY" : "0"}; const out = []; for (const [sel, label, severity] of marks) { const e = document.querySelector(sel); if (!e) { out.push({label, severity, missing: sel}); continue; } const r = e.getBoundingClientRect(); out.push({x: Math.round(r.x), y: Math.round(r.y + off), w: Math.round(r.width), h: Math.round(r.height), label, severity}); } if (document.documentElement.scrollWidth > innerWidth + 1) { let n = 0; for (const e of document.body.querySelectorAll("*")) { const r = e.getBoundingClientRect(); if (r.right > innerWidth + 1 && r.width > 0 && !(e.parentElement && e.parentElement.getBoundingClientRect().right > innerWidth + 1)) { out.push({x: Math.round(r.x), y: Math.round(r.y + off), w: Math.round(r.width), h: Math.round(r.height), label: "sticks out sideways: <" + e.tagName.toLowerCase() + (e.className && typeof e.className === "string" ? "." + e.className.trim().split(/\\s+/)[0] : "") + ">", severity: "fail"}); if (++n >= 10) break; } } } return out.slice(0, 25); })`;
+  const linksJs = `(async () => { const seen = new Set(), bad = []; for (const el of document.querySelectorAll("a[href]")) { const u = new URL(el.href, location.href); if (u.origin !== location.origin || /logout|signout|delete|supprimer|deconnexion/i.test(u.pathname) || seen.has(u.pathname)) continue; seen.add(u.pathname); if (seen.size > 15) break; try { const r = await fetch(u.href, {method: "HEAD", redirect: "follow"}); if (r.status >= 400) bad.push(r.status + " " + u.pathname); } catch (e) { bad.push("failed " + u.pathname); } } return bad; })()`;
   let failed = false;
   mkdirSync(dirname(a.out), { recursive: true }); mkdirSync(dirname(log), { recursive: true });
   for (const w of a.widths.split(",").map(Number)) {
     const h = w < 600 ? 844 : 800;
     await S("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: w < 600 });
     await S("Emulation.setTouchEmulationEnabled", { enabled: w < 600 });
+    await S("Emulation.setUserAgentOverride", { userAgent: w < 600 ? PHONE_UA : desktopUA, ...(a.locale ? { acceptLanguage: a.locale } : {}) });
     await go(a.url);
     if (a["wait-text"] && !(await waitText(a["wait-text"]))) { console.error(`${w}: "${a["wait-text"]}" never showed`); failed = true; }
     const shoot = async (name) => {
+      await settle();
+      const marks = await evalJs(`${boxesJs(!!a.full)}(${JSON.stringify(pendingMarks)})`); pendingMarks = [];
+      const brokenLinks = a.links ? await evalJs(linksJs) : undefined;
       let clip;
       if (a.full) { const lm = await S("Page.getLayoutMetrics"); clip = { x: 0, y: 0, width: w, height: Math.min(lm.cssContentSize.height, 16000), scale: 1 }; }
       const { data } = await S("Page.captureScreenshot", { format: "png", captureBeyondViewport: !!a.full, ...(clip ? { clip } : {}) });
@@ -121,9 +153,11 @@ async function main() {
       for (const t of a.expect) { checks["has: " + t] = info.text.includes(t); if (!checks["has: " + t]) failed = true; }
       for (const t of a.absent) { checks["absent: " + t] = !info.text.includes(t); if (!checks["absent: " + t]) failed = true; }
       if (info.overflow) failed = true;
-      const line = { file: file.includes("/screens/") ? "screens/" + file.split("/screens/").pop() : file, url: info.url.replace(/([?&](token|key|secret|bypass)[^=]*=)[^&]+/gi, "$1…"), width: w, commit, time: isoLocal(), sha256: createHash("sha256").update(buf).digest("hex").slice(0, 16), title: info.title, sidewaysOverflow: info.overflow, checks, modelHostsBlocked: [...new Set(blocked)] };
+      if (consoleErrors.some((x) => !/^Failed to load resource/.test(x)) || badResponses.length) failed = true;
+      if (brokenLinks && brokenLinks.length) failed = true;
+      const line = { file: file.includes("/screens/") ? "screens/" + file.split("/screens/").pop() : file, url: info.url.replace(/([?&](token|key|secret|bypass)[^=]*=)[^&]+/gi, "$1…"), width: w, commit, time: isoLocal(), sha256: createHash("sha256").update(buf).digest("hex").slice(0, 16), title: info.title, sidewaysOverflow: info.overflow, checks, loadMs, consoleErrors: consoleErrors.slice(0, 10), badResponses: badResponses.slice(0, 10), ...(brokenLinks ? { brokenLinks } : {}), ...(a["read-only"] ? { stoppedWrites } : {}), marks, ...(a.locale ? { locale: a.locale } : {}), ...(a.tz ? { tz: a.tz } : {}), modelHostsBlocked: [...new Set(blocked)] };
       appendFileSync(log, JSON.stringify(line) + "\n");
-      console.log(`${line.file}  overflow=${info.overflow}  ${Object.entries(checks).map(([k, v]) => `${v ? "ok" : "FAIL"} ${k}`).join("  ")}`);
+      console.log(`${line.file}  load=${loadMs}ms overflow=${info.overflow} errors=${line.consoleErrors.length} 5xx=${line.badResponses.length} marks=${marks.length}  ${Object.entries(checks).map(([k, v]) => `${v ? "ok" : "FAIL"} ${k}`).join("  ")}`);
       if (a.html && !name) { const head = await evalJs("document.head.outerHTML"); appendFileSync(a.html, `\n===== ${info.url} @ ${w}px, commit ${commit}, ${line.time}\n${head}\n----- visible text\n${info.text}\n`); }
     };
     let shotAtEnd = true;
@@ -136,6 +170,7 @@ async function main() {
       else if (op === "goto") await go(arg);
       else if (op === "eval") console.log(`${w}: eval → ${JSON.stringify(await evalJs(arg))}`);
       else if (op === "shot") { await shoot(arg); shotAtEnd = false; }
+      else if (op === "mark") { const j = arg.indexOf("="); const [label, sev] = arg.slice(j + 1).split("|"); pendingMarks.push([arg.slice(0, j), label, sev || "warn"]); }
       else { console.error(`unknown step ${st}`); process.exit(2); }
     }
     if (shotAtEnd || !a.step.some((x) => x.startsWith("shot:"))) await shoot("");

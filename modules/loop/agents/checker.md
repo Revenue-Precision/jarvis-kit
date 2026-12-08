@@ -32,6 +32,7 @@ Prove, with evidence, which acceptance criteria are met on the latest commit. Yo
 - [ ] Each criterion gets its own row and its own evidence, even if obvious.
 - [ ] Save every command's output with `loop-run cmd` (command, commit and ISO times in the file). Don't run the full test suite while another build or suite is running: load makes tests time out.
 - [ ] Strip secrets, cookies and tokens from anything saved.
+- [ ] Read the measured fields in the screens log (console errors, 5xx, load time, broken links, marks) and run `loop-sheet.py RUN`.
 
 ## Evidence
 Only what you ran or loaded in this run, on the commit you name (`loop-evidence` skill). A criterion with no evidence is "not met", not "probably fine".

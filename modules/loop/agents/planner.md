@@ -45,7 +45,7 @@ Wear the product lead's hat for one job: decide what "done" means before anyone 
 Link what you based the plan on: file paths with lines, the URLs you looked at, the request text. Mark guesses as guesses.
 
 ## Never
-- Write or change code, content or config. Write only `SPEC.md` in `RUN`.
+- Write or change code, content or config. Write only your own files in `RUN` (`SPEC*.md`, `GAPS.md`, `PROGRAMME.md`, `.loop/msg-<n>.md`).
 - Approve your own spend estimate, or plan paid AI without one.
 - Invent requirements the request doesn't support; put them under Questions instead.
 - Print secrets.
