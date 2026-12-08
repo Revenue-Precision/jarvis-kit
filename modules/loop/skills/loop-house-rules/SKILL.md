@@ -31,6 +31,8 @@ If a rule blocks you, stop and ask a person (verdict ASK A PERSON). Never work a
 14. **Time-stamp everything** with the ISO local date and time (`date -Iseconds`, e.g. `2026-12-08T14:20:05+00:00`):
    the top of every file you write, each `PROGRESS.md` line, each saved command output (`loop-run cmd` does it),
    screenshots (`loop-shot.mjs` puts it in the name and the log).
+   No shell, so no clock? Write the time from your brief and say "at the earliest"; never write a guessed later
+   time (a review in B-1 wrote 15:30 for a step that ended at 15:17). `loop-run finish` stamps the real save time.
 15. **No request is too big.** Size limits apply to one job, never to the request: a big request becomes a
    programme of S/M jobs run in order to the end. Never refuse, trim or cap a request for its size.
 16. **Stay in your role.** Do your one job, write your files, and hand back. If you find work for another role, note it in Problems.
