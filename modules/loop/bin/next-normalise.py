@@ -5,7 +5,8 @@ can be compared page by page with `diff -r` (the "pages unchanged" check).
   next-normalise.py .next/server/app OUT_DIR MANIFEST.txt
 
 Takes .html/.rsc/.body/.meta files. Replaces the build id, %%drp hashes and the hashed names of /_next/static chunks,
-css and media. Writes the normalised files under OUT_DIR and one "sha256  ./path" line per file to MANIFEST.txt.
+css and media. Writes the normalised files under OUT_DIR and one "sha256  ./path" line per file to MANIFEST.txt,
+and OUT_DIR/server-js.sha256 with the raw hash of every server .js file (compare those with `diff`).
 Text files come out as dry run 1's two-pass normaliser made them. Binary bodies (images) are copied byte for byte:
 that normaliser read them as text and turned CRLF into LF, so its saved PNGs differ from a fresh build's.
 """
@@ -36,4 +37,12 @@ for root, _, files in os.walk(src):
         lines.append(hashlib.sha256(t.encode()).hexdigest() + "  ./" + rel)
 lines.sort(key=lambda l: l[66:])
 open(manifest, "w").write("\n".join(lines) + "\n")
-print(len(lines), "files")
+# Server route files, hashed as they are (two builds of one commit give identical .js; a change means a chunk changed).
+js = []
+for root, _, files in os.walk(src):
+    for f in files:
+        if f.endswith(".js"):
+            p = os.path.join(root, f); js.append(hashlib.sha256(open(p, "rb").read()).hexdigest() + "  ./" + os.path.relpath(p, src))
+js.sort(key=lambda l: l[66:])
+open(os.path.join(dst, "server-js.sha256"), "w").write("\n".join(js) + "\n")
+print(len(lines), "files;", len(js), "server .js hashed in OUT_DIR/server-js.sha256")
