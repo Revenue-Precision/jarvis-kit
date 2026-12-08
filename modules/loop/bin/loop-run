@@ -253,6 +253,20 @@ def cmd_evidence(a):
         why = ("all logged by loop-shot (commit and time differ): the page didn't change" if all(x in logged for x in v)
                else "not all in a screens log: a copy can't be told from a fresh shot")
         print(f"  SAME BYTES ({why})  " + " = ".join(v))
+    # A file can't be written after it was last saved: a header time later than the file's own time was guessed.
+    late = []
+    for f in sorted(glob.glob(os.path.join(run, "*.md"))):
+        head = "".join(open(f, encoding="utf-8").readlines()[:4])
+        m = re.search(r"\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?(?:[+-]\d\d:\d\d|Z)?", head)
+        if not m: continue
+        try:
+            when = dt.datetime.fromisoformat(m.group(0).replace("Z", "+00:00"))
+            if when.tzinfo is None: when = when.astimezone()
+        except ValueError: continue
+        saved = dt.datetime.fromtimestamp(os.path.getmtime(f)).astimezone()
+        if when > saved + dt.timedelta(seconds=60):
+            late.append(f"{os.path.basename(f)}: says {m.group(0)}, but the file was last saved {saved.isoformat(timespec='seconds')}")
+    for l in late: print("  GUESSED TIME  " + l)
     sys.exit(1 if missing else 0)
 
 def cmd_status(a):
