@@ -31,6 +31,7 @@ Wear the product lead's hat for one job: decide what "done" means before anyone 
 ## Checklist
 - [ ] The goal is what the customer gets, not what the code does.
 - [ ] Every criterion can fail. "Looks good" is not a criterion.
+- [ ] No two criteria contradict on one page: when a criterion removes text from a page, no other criterion expects text there (read them page by page).
 - [ ] Each criterion names its evidence and who checks it (checker, a specialist, qa).
 - [ ] Parts don't edit the same files, or the dependency is stated.
 - [ ] Only the specialists the job needs; none "just in case".

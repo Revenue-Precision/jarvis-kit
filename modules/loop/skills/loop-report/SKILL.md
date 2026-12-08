@@ -11,7 +11,7 @@ Every job in the agent loop has one **run folder** (`RUN`). The dispatcher gives
 |---|---|
 | `JOB.md` | the dispatcher (`loop-run init`): the request as it came in, who asked, repo, branch, base |
 | `PROGRESS.md` | the builder: one checkpoint line per part or commit, so a fresh builder can pick up |
-| `SPEC.md` | planner |
+| `SPEC.md` | planner (in a programme it is a link to `../SPEC-<job>.md`: open it with Read; Glob and file lists may skip links) |
 | `BUILD.md` | builder (one `## Part n` per part when builders run in parallel) |
 | `SEO.md`, `COPY.md`, `UX.md`, `GROWTH.md`, `LEGAL.md`, `DATA.md`, `SECURITY.md` | the specialists (review-only: your final message, saved by the dispatcher) |
 | `CHECK.md` | checker |
