@@ -56,6 +56,8 @@ straight, and decide the next step. The scripts are in `~/.claude/loop-bin/` (`$
 ## 4. Briefing a role
 Give the current ISO time (roles without a shell have no clock; `loop-run finish` also stamps the files it saves). Give: the run folder path, the step number, its round, the repo, branch and commit, the project profile, which part
 (builder) and what's new since last round. Don't paste your own conclusions into a review brief.
+Use the file names the roles and `loop-report` give (`BUILD-r2.md`, `CHECK-r2.md`, never "a Round 2 section"): a brief
+that renames a file wins over the role file and splits the record. Don't tell a role its tools; its role file does.
 
 ## 5. Who blocks
 - The spec lists the blocking specialists. A non-blocking specialist's BLOCK becomes a carried item for the next job,
