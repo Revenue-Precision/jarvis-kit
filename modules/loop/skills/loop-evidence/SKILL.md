@@ -32,6 +32,8 @@ A claim without evidence is a note, not a finding. A PASS without evidence is no
   as "Known, not counted". Notes a person called not useful go there too, and aren't repeated for 90 days.
 
 ## Rules
+- Evidence is written once. Never rename a picture or edit a log line after it was written; a later round shoots
+  under a new name (`p3-r2-…`) and the earlier files stay as they are, so the log and the pictures keep matching.
 - Tie each acceptance criterion in `SPEC.md` to at least one piece of evidence, or say plainly that it's missing.
 - Say which commit the evidence is for. Evidence for an older commit is stale after new commits.
 - A BLOCK needs: where (file:line or URL), the trigger, what breaks for whom, and the smallest fix.

@@ -30,7 +30,7 @@
 //   --html FILE              also save the rendered <head> and the visible text to FILE (for SEO and copy)
 //   --wait-text TEXT         wait (up to --timeout ms, default 20000) until TEXT shows before the first step
 //   --commit HASH            the commit under test (default: git rev-parse --short HEAD in --repo or cwd)
-//   --step 'click:CSS' | 'type:CSS=TEXT' | 'wait-text:TEXT' | 'wait-ms:N' | 'goto:URL' | 'shot:NAME' | 'eval:JS'
+//   --step 'click:CSS' | 'type:CSS=TEXT' (an = inside [attr=x] belongs to the CSS) | 'wait-text:TEXT' | 'wait-ms:N' | 'goto:URL' | 'shot:NAME' | 'eval:JS'
 //          | 'mark:CSS=LABEL' (or LABEL|fail, |warn, |info: a box on the next picture)
 //          | 'key:Tab' (a real key press: Tab, Shift+Tab, Enter, Space, Escape, ArrowDown…; 'key:Tab*3' presses it 3 times;
 //            each press logs the focused element)
@@ -77,6 +77,7 @@ const proc = spawn(chrome, ["--headless=new", "--remote-debugging-port=0", `--us
 const cleanup = () => { try { proc.kill("SIGKILL"); } catch {} try { rmSync(profile, { recursive: true, force: true }); } catch {} };
 process.on("exit", cleanup);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const splitSel = (x) => { let d = 0; for (let i = 0; i < x.length; i++) { const c = x[i]; if (c === "[") d++; else if (c === "]") d--; else if (c === "=" && d === 0) return i; } return -1; };
 
 async function wsUrl() {
   for (let i = 0; i < 100; i++) {
@@ -182,7 +183,7 @@ async function main() {
       const i = st.indexOf(":"); const op = st.slice(0, i), arg = st.slice(i + 1);
       if (!["key", "shot", "expect", "absent", "mark", "wait-ms", "eval"].includes(op)) keepFocus = false;
       if (op === "click") { const ok = await evalJs(`(() => { const e = document.querySelector(${JSON.stringify(arg)}); if (!e) return false; e.scrollIntoView({block: "center"}); e.click(); return true; })()`); if (!ok) { console.error(`${w}: click: no ${arg}`); failed = true; } await sleep(600); }
-      else if (op === "type") { const j = arg.indexOf("="); const ok = await evalJs(`(() => { const e = document.querySelector(${JSON.stringify(arg.slice(0, j))}); if (!e) return false; e.focus(); const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), "value").set; set.call(e, ${JSON.stringify(arg.slice(j + 1))}); e.dispatchEvent(new Event("input", {bubbles: true})); e.dispatchEvent(new Event("change", {bubbles: true})); return true; })()`); if (!ok) { console.error(`${w}: type: no ${arg.slice(0, j)}`); failed = true; } }
+      else if (op === "type") { const j = splitSel(arg); const ok = await evalJs(`(() => { const e = document.querySelector(${JSON.stringify(arg.slice(0, j))}); if (!e) return false; e.focus(); const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), "value").set; set.call(e, ${JSON.stringify(arg.slice(j + 1))}); e.dispatchEvent(new Event("input", {bubbles: true})); e.dispatchEvent(new Event("change", {bubbles: true})); return true; })()`); if (!ok) { console.error(`${w}: type: no ${arg.slice(0, j)}`); failed = true; } }
       else if (op === "wait-text") { if (!(await waitText(arg))) { console.error(`${w}: "${arg}" never showed`); failed = true; } }
       else if (op === "wait-ms") await sleep(+arg);
       else if (op === "goto") await go(arg);
@@ -203,7 +204,7 @@ async function main() {
       else if (op === "eval") console.log(`${w}: eval → ${JSON.stringify(await evalJs(arg))}`);
       else if (op === "shot") { await shoot(arg); shotAtEnd = false; }
       else if (op === "expect" || op === "absent") pendingChecks.push([op, arg]);
-      else if (op === "mark") { const j = arg.indexOf("="); const [label, sev] = arg.slice(j + 1).split("|"); pendingMarks.push([arg.slice(0, j), label, sev || "warn"]); }
+      else if (op === "mark") { const j = splitSel(arg); const [label, sev] = arg.slice(j + 1).split("|"); pendingMarks.push([arg.slice(0, j), label, sev || "warn"]); }
       else { console.error(`unknown step ${st}`); process.exit(2); }
     }
     if (shotAtEnd || !a.step.some((x) => x.startsWith("shot:"))) await shoot("");
