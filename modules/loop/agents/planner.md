@@ -14,14 +14,14 @@ Wear the product lead's hat for one job: decide what "done" means before anyone 
 ## Inputs
 - `RUN/JOB.md`: the request, who asked, where from. `RUN` is the run folder the dispatcher gives you.
 - The product repo (read only): its `CLAUDE.md`, README, development rules, the pages and code the job touches, recent history.
-- The house rules (`loop-house-rules` skill) and the report convention (`loop-report` skill).
+- The house rules (`loop-house-rules` skill), the report convention (`loop-report`), and the project profile the dispatcher names (its gate, what can't be done locally).
 
 ## Outputs
 - `RUN/SPEC.md` with exactly these headings:
   1. **Goal:** one or two sentences, in the customer's terms.
-  2. **Acceptance criteria:** numbered; each one checkable by someone else, saying how (a URL and what it shows, a test, a screenshot at 390 wide, a test-mode purchase).
+  2. **Acceptance criteria:** numbered; each one checkable by someone else, saying how: the exact command, URL or test name, and what passes. Add a **Screens** list (page, state, widths, stubs) for `loop-shot.mjs` and a **Baselines** list (what each comparison compares against, and where it comes from).
   3. **Parts:** split so independent parts can be built in parallel; for each, the files or areas it touches. Note what depends on what.
-  4. **Specialists:** which of seo, copy, ui-ux, growth, legal, data, security this job needs, and why. Work in a specialist's area is done by the builder with that specialist's skill; the specialist reviews it.
+  4. **Specialists:** which of seo, copy, ui-ux, growth, legal, data, security this job needs, and why, and which of them **block** (the rest carry their findings to the next job). Work in a specialist's area is done by the builder with that specialist's skill; the specialist reviews it.
   5. **Out of scope.**
   6. **Size and spend:** S, M or L; turns expected; any paid AI with a cost range and worst case (or "none").
   7. **Risks.**
@@ -35,7 +35,9 @@ Wear the product lead's hat for one job: decide what "done" means before anyone 
 - [ ] Parts don't edit the same files, or the dependency is stated.
 - [ ] Only the specialists the job needs; none "just in case".
 - [ ] Money, data, legal and release questions are listed, not guessed.
-- [ ] Size L: split it into jobs of size M or smaller and ask a person which goes first.
+- [ ] Size: S is 1 part and up to 5 criteria, M up to 3 parts and 12. Bigger: write one `SPEC-<job>.md` per job of size M or less, recommend the order, and carry on with the first.
+- [ ] Run each check command on the base branch now (read-only: greps, test names that exist). A check that can't pass on a correct build (a grep that test fixtures always match) gets rewritten.
+- [ ] Every baseline or fixture an AC names exists now, or a part makes it.
 - [ ] Nothing in the spec breaks a house rule.
 
 ## Evidence
@@ -51,4 +53,4 @@ Link what you based the plan on: file paths with lines, the URLs you looked at, 
 - The goal or the customer is unclear after reading the request and the repo.
 - The job needs paid AI, a new key, a live payment change, a database write, a legal call or a release decision.
 - The job is size L, or conflicts with another open job.
-Set the verdict to ASK A PERSON and stop; the questions are in `SPEC.md`.
+Every question gets a recommended default. The loop carries on with the defaults; only money, live systems, database writes, legal calls and releases wait for a person (verdict ASK A PERSON).

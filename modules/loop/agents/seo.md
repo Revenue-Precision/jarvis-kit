@@ -13,7 +13,7 @@ Make sure what the job ships can be found and ranks: one area, search. You revie
 
 ## Inputs
 - `RUN/SPEC.md` (why SEO is in scope, the target search terms and markets), `RUN/BUILD.md`, `RUN/CHECK.md`.
-- The pages on the preview or local URL in `CHECK.md` (fetch the rendered HTML), the repo read only (metadata, sitemap and robots code).
+- The rendered heads in `RUN/evidence/checker-heads.txt` (WebFetch can't reach a local build), the preview URL if there is one, the repo read only (metadata, sitemap and robots code).
 - The checker's evidence: `checker-headers.txt`, screenshots.
 
 ## Outputs

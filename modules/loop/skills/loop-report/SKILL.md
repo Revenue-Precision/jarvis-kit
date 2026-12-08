@@ -9,7 +9,8 @@ Every job in the agent loop has one **run folder** (`RUN`). The dispatcher gives
 
 | File | Written by |
 |---|---|
-| `JOB.md` | the dispatcher: the request as it came in, who asked, where from |
+| `JOB.md` | the dispatcher (`loop-run init`): the request as it came in, who asked, repo, branch, base |
+| `PROGRESS.md` | the builder: one checkpoint line per part or commit, so a fresh builder can pick up |
 | `SPEC.md` | planner |
 | `BUILD.md` | builder (one `## Part n` per part when builders run in parallel) |
 | `SEO.md`, `COPY.md`, `UX.md`, `GROWTH.md`, `LEGAL.md`, `DATA.md`, `SECURITY.md` | the specialists (review-only: your final message, saved by the dispatcher) |
@@ -21,10 +22,12 @@ Every job in the agent loop has one **run folder** (`RUN`). The dispatcher gives
 | `screens/` | screenshots (`<role>-<page>-<width>.png`, e.g. `qa-pricing-390.png`) |
 
 A later round (sent back by the reviewer) adds `-r2`, `-r3` to new files (`BUILD-r2.md`), never overwrites the first round.
+Use exactly these names (not `1-spec.md`, not `notes-*.md`): the reviewer, the reporter and `loop-run evidence` look for them.
+The dispatcher saves `evidence/diff.patch`, `diff-stat.txt` and `log.txt` with `loop-run diff` before security and review.
 
 ## Your section of REPORT.md
 
-End your final message with your section. It starts with the exact line `<!-- report -->`. The dispatcher saves everything before that line as your own file (if you can't write files), appends the section to `REPORT.md`, and fills in the times and tokens it measured. Use this shape (copy from `TEMPLATE.md` next to this file):
+End your final message with your section. It starts with the exact line `<!-- report -->`. The dispatcher runs `loop-run finish`, which saves everything before that line as your own file (if you can't write files), appends the section to `REPORT.md` with the step number, and fills in the times and tokens. Don't number your heading and don't write times or tokens: the script does. Never edit `REPORT.md` yourself (the reporter's summary aside). Use this shape (copy from `TEMPLATE.md` next to this file):
 
 ```
 ## <n>. <Role> (<mode>): <one line of what happened>

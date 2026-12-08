@@ -1,0 +1,55 @@
+# Project profile: Terrain (land-baseplate), for agent-loop roles
+
+What every role needs to know to work on Terrain without rediscovering it. Facts for 8 Dec 2026.
+`$LOOP` is `~/.claude/loop-bin` (the kit's `modules/loop/bin`).
+
+## Repo and delivery
+- Checkout: `~/Work/land-baseplate`. One checkout, no worktrees or clones.
+- No GitHub remote yet (`pdm-upstream` is PDM, push disabled). Delivery = local commits on the job branch.
+  Job branches start from the previous job's branch; never commit to `main`.
+- Countries: `countries/pt` (Portugal, live as PDM) and `countries/fr` (France, consultezleplu.fr, not live).
+  The country is picked at build time: `TERRAIN_COUNTRY=fr` (default pt).
+
+## The gate (run all of it; a step not run is "not met")
+- `npx tsc --noEmit`
+- `npx vitest run` (no TERRAIN_COUNTRY in the env; no network; model calls are mocked)
+- `npx eslint <changed files>`
+- `TERRAIN_COUNTRY=fr npm run build` and, when shared code changed, `npm run build` (Portugal). One at a time;
+  `rm -rf .next` after each. A build takes several minutes and a lot of memory.
+- `npm run pdm:parity` is known not clean on main (PDM #216/#217 not merged); compare with main's output, don't
+  expect it clean.
+
+## Running France locally
+- Build: `TERRAIN_COUNTRY=fr NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:9 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=loop-dummy npm run build`
+  (dummy Supabase so the server's auth lookup fails fast without a network; no real keys exist on this machine).
+- Start with the model guard and a test cookie secret:
+  `UNLOCK_COOKIE_SECRET=loop-test-secret NODE_OPTIONS="--require $LOOP/no-model-guard.cjs" LOOP_GUARD_LOG=RUN/evidence/<role>-outbound.jsonl TERRAIN_COUNTRY=fr npx next start -p 3111`
+  Start it as a background command (Bash run_in_background), and stop it when done.
+- An owned zone without Stripe or Supabase: a signed device cookie `pdm_unlocks`:
+  `node -e 'const c=require("crypto");const b=Buffer.from(JSON.stringify({k:[process.argv[1]]})).toString("base64url");console.log(b+"."+c.createHmac("sha256","loop-test-secret").update(b).digest("base64url"))' '<purchase key>'`
+  then `loop-shot.mjs --cookie pdm_unlocks=<value>`. The Salaise seed zone key is
+  `DU_38468|U|uxs|0cde918ad7e9134f3006ab14a8df6044` (point 45.339777, 4.807355): its reading comes from the seed,
+  so no model is needed.
+- States that need the model (en cours, différée, erreur): stub `/api/lecture` with `loop-shot.mjs --stub`.
+- Pages: `/`, `/carte`, `/rapport?lat=…&lng=…`, `/rapport/exemple`, `/commune/<nom>-<insee>`, `/guide/…`,
+  `/solutions/…`, `/professionnels`, `/cgv`, `/confidentialite`, `/mentions-legales`, `/retractation`, `/sitemap.xml`,
+  `/robots.txt`, `/llms.txt`. Admin: `/admin` (English, needs a signed-in admin: not reachable locally; use tests).
+
+## Things you can't do here (say so, don't work around)
+- A Stripe test-mode purchase: no test keys on this machine. Use the journey test and the device cookie.
+- Any database: France's migrations (`supabase/fr/migrations`) are not applied anywhere. Write SQL; never apply.
+- A paid model call: none, ever, before a customer pays. The guard log must show no `"bad":true` line.
+
+## "Portugal unchanged" check
+- Baseline: `loop-baseline ~/Work/land-baseplate <base> -- sh -c 'npm run build > RUN/evidence/<role>-build-pt-base.txt 2>&1; python3 $LOOP/next-normalise.py .next/server/app /tmp/pt-base RUN/evidence/<role>-pt-base-manifest.txt; rm -rf .next'`
+- Then the same on the job branch into `/tmp/pt-head`, and `diff -r /tmp/pt-base /tmp/pt-head > RUN/evidence/<role>-pt-unchanged.txt`.
+  Explain every difference (France-only pages that 404 on Portugal, build offsets), or it's not met.
+
+## Design
+- `CLAUDE.md` asks for the rp-design quick path (`rp-ui-change`) for anything users see. If the plugin isn't
+  installed, follow its steps by hand (real content in every state, 2–3 references, two rounds of screenshots, a
+  screen sheet) and say so. `docs/design/decisions.md` doesn't exist yet.
+
+## People
+- Alex (CTO) asks for the work. Fil releases and owns Vercel, Stripe and the database. Tomás reads French.
+- Alex, 8 Dec: legal findings never block a job; they go to the next job's list.

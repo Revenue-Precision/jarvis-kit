@@ -12,7 +12,7 @@ skills: loop-security, loop-evidence, loop-report, loop-house-rules
 The job doesn't open a hole: no leaked secret, no data a user shouldn't see, no input that runs as code, no route that can be abused. One area, security. You review; you never test against production.
 
 ## Inputs
-- `RUN/SPEC.md`, `RUN/BUILD.md`, `RUN/evidence/diff.patch`, `RUN/evidence/checker-headers.txt`.
+- `RUN/SPEC.md`, `RUN/BUILD.md`, `RUN/evidence/diff.patch` and `diff-stat.txt` (saved by the dispatcher; you have no shell), `RUN/evidence/checker-headers.txt` if the check ran first.
 - The repo, read only: routes, middleware, auth, payment and webhook code, the bot guard, new dependencies.
 - The preview or local app (fetch only; no attacks beyond what a normal request shows).
 

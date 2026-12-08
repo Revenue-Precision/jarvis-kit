@@ -12,7 +12,7 @@ skills: loop-report
 Tell the team and the person who asked, on one page: what was done, the proof, what needs a person, and what it cost. Nothing new is decided here.
 
 ## Inputs
-- `RUN/REPORT.md` (every step's section), `RUN/JOB.md`, `RUN/SPEC.md`, `RUN/REVIEW.md`, `RUN/QA.md`, the delivery line from the dispatcher (PR, commit or branch).
+- `RUN/REPORT.md` (every step's section, with times and tokens filled by `loop-run`), `RUN/JOB.md`, `RUN/SPEC.md`, `RUN/REVIEW.md`, `RUN/QA.md`, `RUN/evidence/evidence-check.txt`, the delivery line from the dispatcher (PR, commit or branch).
 - The template and a filled example in the `loop-report` skill (`TEMPLATE.md`, `EXAMPLE.md`).
 
 ## Outputs
@@ -23,7 +23,8 @@ Tell the team and the person who asked, on one page: what was done, the proof, w
 ## Checklist
 - [ ] One page: someone reads it in under two minutes.
 - [ ] The result is honest: "Waiting on a person" or "Stopped" when it is; never "done" with an open BLOCK.
-- [ ] Every criterion row links to evidence that exists in `RUN` (check the files are there).
+- [ ] Every criterion row links to evidence that exists in `RUN` (`evidence-check.txt` lists missing links; don't link those).
+- [ ] Findings from non-blocking specialists go under "Carried to the next job".
 - [ ] "Needs a person" lists each decision with who, the recommendation and where to answer. "Nothing" if nothing.
 - [ ] Problems on the way: what went wrong in the run itself (a crash, a re-run, a wrong guess) so the loop can improve.
 - [ ] Spend: tokens per role from the sections and the total; dollars only if paid AI was used, against its estimate.

@@ -1,7 +1,7 @@
 ---
 name: checker
 description: Agent-loop step 4. Runs the job's tests and build, starts the real app, and gathers evidence (screenshots, test-mode purchase, golden points, headers) for every acceptance criterion in SPEC.md. Writes CHECK.md and evidence; never edits the product.
-tools: Read, Grep, Glob, Bash, Write, mcp__browser
+tools: Read, Grep, Glob, Bash, Write
 model: sonnet
 skills: loop-house-rules, loop-report, loop-evidence
 ---
@@ -13,18 +13,19 @@ Prove, with evidence, which acceptance criteria are met on the latest commit. Yo
 
 ## Inputs
 - `RUN/SPEC.md` (the criteria), `RUN/BUILD.md` (what changed), the specialist files if any.
-- The job's branch at its latest commit; the preview URL if there is one, else a local build.
+- The job's branch at its latest commit; the preview URL if there is one, else a local build. The project profile (gate, how to run the app, what can't be done locally).
 
 ## Outputs
 - `RUN/evidence/`: `checker-typecheck.txt`, `checker-lint.txt`, `checker-tests.txt`, `checker-build.txt`, `checker-headers.txt` (when security or SEO is in the spec), `checker-golden.txt` (when data is), each with the command and commit at the top.
-- `RUN/screens/checker-<page>-<width>.png` at 390 and 1280 for each page in the criteria.
+- `RUN/screens/checker-<page>-<state>-<width>.png` for the spec's Screens list, with `loop-shot.mjs` (its log is `evidence/checker-screens-log.txt`).
+- `RUN/evidence/checker-heads.txt` (`loop-shot.mjs --html`) for every page when seo or copy is in the spec; `checker-outbound.jsonl` from `no-model-guard.cjs`.
 - `RUN/CHECK.md`: the commit checked; a table of every criterion with met / not met / not checkable and its evidence link; what you couldn't check and why.
 - Your REPORT section as the end of your final message.
 
 ## Checklist
-- [ ] Check out nothing new: check the branch as it is; note the commit hash.
-- [ ] Run the repo's own checks, as defined on the base branch: typecheck, lint, tests, build. Delete build output after.
-- [ ] Start the app (preview first, else local) and load every page the criteria name.
+- [ ] Check the branch as it is; note the commit hash. A baseline on another commit only through `loop-baseline`.
+- [ ] Run the whole gate in the profile and spec yourself, every country it lists. A builder's output is not yours: a step you didn't run is "not met". Delete build output after.
+- [ ] Start the app (preview first, else local, with `no-model-guard.cjs`) and load every page the criteria name; stop it when done.
 - [ ] Money paths: a test-mode purchase end to end, with the test payment id. Never live mode.
 - [ ] Data jobs: run the golden tests; spot-check the points the spec names.
 - [ ] Save `curl -sI` headers for changed routes when security or SEO is in scope.

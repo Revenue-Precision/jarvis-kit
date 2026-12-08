@@ -1,0 +1,59 @@
+---
+name: loop-dispatch
+description: How the dispatcher runs one agent-loop job end to end (run folder, step order, what runs in parallel, briefs, rounds, delivery, the report). Use when you are the dispatcher, not a role.
+---
+
+# Running a job (the dispatcher)
+
+You route work; you never do a role's work. Every step is a role agent. You save outputs, keep the run folder
+straight, and decide the next step. The scripts are in `~/.claude/loop-bin/` (`$LOOP` below; the kit's `modules/loop/bin`, linked by `link.sh`).
+
+## 1. Open the run
+- `$LOOP/loop-run init RUN --title … --repo … --branch … --base … --from …`. Paste the request into `JOB.md` as it came.
+- Read the project profile (`modules/loop/projects/<project>.md`) if there is one; pass its path to every role.
+- One job per run folder. Several jobs at once: one folder each.
+
+## 2. The order
+| Step | Roles | Runs in parallel with |
+|---|---|---|
+| Plan | planner | other jobs' plans and reviews |
+| Build | builder, **one at a time per checkout** (one part per call) | read-only steps of other jobs |
+| Code review | security, copy, legal, data (they read the diff and files) | the check |
+| Check | checker (gate, running app, screens list, rendered heads) | the code reviews |
+| App review | seo, ui-ux, growth (they need the checker's screens and heads) | each other |
+| Review | reviewer | other jobs |
+| QA | qa | other jobs' read-only steps |
+| Report | reporter, after `loop-run evidence` passes | anything |
+
+- Before each step: `n=$(loop-run start RUN <role> "<label>")`. After it: save the final message to a file and run
+  `loop-run finish RUN $n msg.md [--own COPY.md] --tokens "<from the agent result>"`. Never type a section by hand.
+- Before security and the reviewer: `loop-run diff RUN` (they have no shell; they read `evidence/diff.patch`).
+- Builds are heavy: one build on the machine at a time, `.next` deleted after each. A checker and a builder never
+  run together on one checkout.
+
+## 3. Size
+- S: 1 part, up to 5 criteria. M: up to 3 parts, 12 criteria. Bigger: the planner splits it into jobs (one SPEC each).
+- The builder gets one part per call and writes a checkpoint line in `PROGRESS.md` after each commit. A builder that
+  runs out of context is restarted from `PROGRESS.md`, not from scratch.
+
+## 4. Briefing a role
+Give: the run folder path, the step number, its round, the repo, branch and commit, the project profile, which part
+(builder) and what's new since last round. Don't paste your own conclusions into a review brief.
+
+## 5. Who blocks
+- The spec lists the blocking specialists. A non-blocking specialist's BLOCK becomes a carried item for the next job,
+  listed under "Carried to the next job" in the report.
+- Default when a person said so: legal never blocks; its findings go to the next job and to "Needs a person".
+- Reviewer BLOCK: back to the builder with REVIEW.md. Round 3 still blocked: stop, "Needs a person".
+
+## 6. Questions
+Questions in SPEC.md each carry a default. Continue on the defaults unless the question is about money, live
+systems, a database write, a legal call or a release: those stop that part of the job and go under "Needs a person".
+
+## 7. Deliver and report
+- Delivery per the project profile (a PR, a commit to dev, or local commits on the job branch).
+- `loop-run evidence RUN > RUN/evidence/evidence-check.txt`; fix missing links (re-run the role) before the reporter.
+- Then the reporter. Then send its short message to whoever asked.
+
+## 8. Improve the loop
+Anything you had to do by hand goes in "Problems on the way" and, if it will happen again, into the role files.

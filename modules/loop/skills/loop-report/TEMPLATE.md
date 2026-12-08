@@ -15,6 +15,9 @@
 **Needs a person**
 - <decision or step, who, with the recommendation> (or "Nothing")
 
+**Carried to the next job**
+- <findings from non-blocking specialists and review notes, each with where> (or "Nothing")
+
 **Problems on the way**
 - <what went wrong in the run itself and what fixed it> (or "None")
 

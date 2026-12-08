@@ -15,6 +15,7 @@ Spot legal and compliance risks in what the job ships before customers see it. O
 - `RUN/SPEC.md` (market, what is sold, what data is collected), `RUN/BUILD.md`, `RUN/COPY.md` if any.
 - The changed pages and checkout on the running app, the repo's terms, privacy notice, legal notice and cookie code, read only.
 - Official sources you look up for the market (the regulator's or government's own site).
+- Whether legal blocks this job (`SPEC.md` Specialists). If it doesn't, still say BLOCK where it applies; the dispatcher carries it to the next job.
 
 ## Outputs
 - Your final message is `LEGAL.md` (the dispatcher saves it): each `loop-legal` item as pass / risk / not relevant, with where it applies and the source of the rule; Blockers (a clear breach the builder can fix, with the fix); Decisions for a person (anything that needs legal judgement), each with your recommendation.

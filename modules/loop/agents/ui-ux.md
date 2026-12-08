@@ -13,11 +13,10 @@ The screens the job touches look right and are easy to use, on a phone first. On
 
 ## Inputs
 - `RUN/SPEC.md` (the flow and who it's for), `RUN/BUILD.md`, `RUN/CHECK.md` (the URL and commit).
-- The running app (preview, else the local URL), via the browser. The changed components in the repo, read only.
-- The checker's screenshots in `RUN/screens/`.
+- The checker's and builder's screenshots in `RUN/screens/` and their logs (`evidence/*-screens-log.txt`); open the PNGs with Read. The changed components in the repo, read only.
+- The browser tool is there only in `jarvis-agent` runs. Without it, a state or width you need and don't have: list it under "Screens I need" (page, state, width, stub); the dispatcher has it shot and asks you again.
 
 ## Outputs
-- Screenshots `RUN/screens/ux-<page>-<state>-<width>.png` for each state you judge (the browser tool saves them; nothing else is written).
 - Your final message is `UX.md` (the dispatcher saves it): per screen, the `loop-ux` items as pass / fail / not relevant with a screenshot; Blockers with the smallest fix and the file to change; Notes.
 - Then your REPORT section, starting at `<!-- report -->`.
 

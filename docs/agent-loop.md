@@ -119,7 +119,7 @@ In v2 a job (from the Hub, chat, Discord, an email or a client) goes through ste
 | Step | Role (`modules/loop/agents/`) | Writes in the run folder | Can edit? | Model |
 |---|---|---|---|---|
 | 1 Plan | `planner` | `SPEC.md`: goal, checkable criteria, parts, specialists, spend, questions | `SPEC.md` only | opus |
-| 2 Build | `builder` (one per part, in parallel) | commits on `jarvis/<job>`, `BUILD.md` | yes, the only one | opus |
+| 2 Build | `builder` (one part per call; one at a time per checkout) | commits on `jarvis/<job>`, `BUILD.md` | yes, the only one | opus |
 | 3 Specialists | `seo`, `copy`, `ui-ux`, `growth`, `legal`, `data`, `security` | `SEO.md`, `COPY.md`, `UX.md`, `GROWTH.md`, `LEGAL.md`, `DATA.md`, `SECURITY.md` | **no** (review only) | sonnet; opus for legal, security |
 | 4 Check | `checker` | `CHECK.md`, `evidence/`, `screens/` | only the run folder | sonnet |
 | 5 Review | `reviewer` | `REVIEW.md` | **no** | opus |
@@ -131,10 +131,17 @@ In v2 a job (from the Hub, chat, Discord, an email or a client) goes through ste
 - **Every role file** has the same sections: Purpose, Inputs, Outputs (exact file names), Checklist, Evidence, Never, Ask a person when. Each is under 80 lines.
 - **Skills:** `loop-house-rules` (rules every step follows), `loop-evidence` (what counts as evidence), `loop-report` (the run folder and report), and one checklist per speciality: `loop-seo`, `loop-copy`, `loop-ux`, `loop-growth`, `loop-legal`, `loop-data`, `loop-security`.
 
+### Order, tools and project profiles (8 Dec 2026, after dry run 1)
+- **Order:** plan → build → code reviews (security, copy, legal, data) **alongside** the check → app reviews (seo, ui-ux, growth, which need the checker's screenshots and rendered heads) → review → QA → report. The dispatcher's own guide is the `loop-dispatch` skill.
+- **Tools** in `modules/loop/bin/`: `loop-run` (run folder, step numbers and times, the diff for reviewers, evidence-link check), `loop-shot.mjs` (screenshots and journeys with the system Chromium, no npm install), `no-model-guard.cjs` (proves zero model calls), `loop-baseline` (another commit in the same checkout, always switches back), `next-normalise.py`.
+- **Project profiles** in `modules/loop/projects/`: the gate, how to run the product locally, what can't be done on this machine, delivery. Every role reads the one the dispatcher names.
+- **Sizes:** S (1 part, ≤5 criteria), M (≤3 parts, ≤12). The planner splits anything bigger into jobs; the builder writes a checkpoint in `PROGRESS.md` after each commit.
+- **Blocking:** the spec says which specialists block. The others' findings carry to the next job.
+
 ### The run report
 Each job has one run folder (`RUN`) holding every step's files (names in the `loop-report` skill).
 - **Each step ends its final message with its section**, starting with the line `<!-- report -->`: role, input, what it did, evidence links, verdict (PASS, PASS WITH NOTES, BLOCK, ASK A PERSON) and problems.
-- **The dispatcher appends that section to `RUN/REPORT.md`**, filling in the start and end times and the tokens or cost it measured.
+- **The dispatcher appends that section to `RUN/REPORT.md` with `loop-run finish`**, which numbers it and fills in the start and end times and the tokens it measured.
 - **The reporter writes a one-page summary at the top**, between `<!-- summary:start -->` and `<!-- summary:end -->`: the result and link, what changed for the user, each criterion with its evidence, what needs a person, problems on the way, and spend.
 - The template and an example filled in from a made-up run are in `modules/loop/skills/loop-report/` (`TEMPLATE.md`, `EXAMPLE.md`).
 

@@ -7,7 +7,13 @@ description: The house rules every agent-loop step follows (checkout, spend, pay
 
 If a rule blocks you, stop and ask a person (verdict ASK A PERSON). Never work around a rule.
 
+**When rules disagree:** rules 2, 3, 6, 7 and 8 below always win. Then, in order: the person's words for this job
+(`JOB.md`, "Answers from a person"), the repo's own rules (`CLAUDE.md`, `DEVELOPMENT-RULES.md`), the project profile
+(`modules/loop/projects/<project>.md`), briefs, and last your role file. Name the conflict under Problems.
+
 1. **Main checkout only.** Work in the repo's own checkout on the job's branch. No git worktrees, no extra clones.
+   To build or test another commit (a baseline), use `loop-baseline REPO REF -- CMD`: it needs a clean tree and
+   always switches back. Never leave the checkout on another branch.
 2. **No AI spend without an accepted estimate.** A step that would call a paid model (bulk jobs, re-reads, evals, previews) states the cost range first and waits for a yes. The planner puts the estimate in `SPEC.md`.
 3. **No paid AI work for a visitor before they have paid.** Free pages and previews never call a paid model.
 4. **Switches are constants in code,** not environment flags. Env vars are only for secrets and per-environment settings.
@@ -18,4 +24,8 @@ If a rule blocks you, stop and ask a person (verdict ASK A PERSON). Never work a
 9. **Releases are a person's call.** Deliver to the dev branch (or a local commit); never merge into main.
 10. **Checks run locally.** Don't add CI workflows on pushes or PRs.
 11. **Never invent a value.** No data means "we don't know", not an estimate dressed as fact.
-12. **Stay in your role.** Do your one job, write your files, and hand back. If you find work for another role, note it in Problems.
+12. **One heavy job at a time.** One build or full test run on the machine at a time; delete build output (`.next`)
+   after each; stop any server you started.
+13. **Use the loop's tools** in `~/.claude/loop-bin/` (the kit's `modules/loop/bin`: `loop-shot.mjs` for screenshots and
+   journeys, `no-model-guard.cjs` to prove zero model calls, `loop-baseline`, `next-normalise.py`), not one-off copies.
+14. **Stay in your role.** Do your one job, write your files, and hand back. If you find work for another role, note it in Problems.
