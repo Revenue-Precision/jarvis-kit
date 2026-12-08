@@ -29,6 +29,9 @@
 //   --commit HASH            the commit under test (default: git rev-parse --short HEAD in --repo or cwd)
 //   --step 'click:CSS' | 'type:CSS=TEXT' | 'wait-text:TEXT' | 'wait-ms:N' | 'goto:URL' | 'shot:NAME' | 'eval:JS'
 //          | 'mark:CSS=LABEL' (or LABEL|fail, |warn, |info: a box on the next picture)
+//          | 'expect:TEXT' | 'absent:TEXT' (checked on the next picture only; --expect/--absent are checked on every one)
+// Text checks ignore case (CSS text-transform changes what innerText returns). A 5xx that --stub answered on purpose
+// doesn't fail the run; --allow-5xx PATTERN accepts a known 5xx (say why in the report).
 // Model hosts (Gemini, OpenAI, Anthropic, …) are always blocked in the browser and logged if tried.
 // Exit: 0 ok, 1 a check failed, 2 bad use or the browser failed.
 import { spawn, execFileSync } from "node:child_process";
@@ -38,8 +41,8 @@ import { tmpdir } from "node:os";
 import { join, dirname, basename } from "node:path";
 
 const MODEL_HOSTS = ["generativelanguage.googleapis.com", "aiplatform.googleapis.com", "api.openai.com", "api.anthropic.com", "openrouter.ai", "api.mistral.ai", "api.groq.com"];
-const a = { widths: "390,1280", cookie: [], stub: [], expect: [], absent: [], step: [], "allow-write": [], timeout: "20000" };
-const multi = new Set(["cookie", "stub", "expect", "absent", "step", "allow-write"]);
+const a = { widths: "390,1280", cookie: [], stub: [], expect: [], absent: [], step: [], "allow-write": [], "allow-5xx": [], timeout: "20000" };
+const multi = new Set(["cookie", "stub", "expect", "absent", "step", "allow-write", "allow-5xx"]);
 const flags = new Set(["full", "no-stamp", "links", "read-only"]);
 const PHONE_UA = "Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 const FREEZE = "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}";
@@ -104,7 +107,10 @@ async function main() {
     if (m.sessionId !== s) return;
     if (m.method === "Runtime.exceptionThrown") consoleErrors.push(cut(m.params.exceptionDetails?.exception?.description || m.params.exceptionDetails?.text || "exception"));
     else if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") consoleErrors.push(cut((m.params.args || []).map((x) => x.value ?? x.description ?? "").join(" ")));
-    else if (m.method === "Network.responseReceived" && m.params.response.status >= 500) badResponses.push(`${m.params.response.status} ${cut(m.params.response.url)}`);
+    else if (m.method === "Network.responseReceived" && m.params.response.status >= 500) {
+      const u = m.params.response.url;
+      if (!stubs.some((x) => u.includes(x.pat)) && !a["allow-5xx"].some((p) => u.includes(p))) badResponses.push(`${m.params.response.status} ${cut(u)}`);
+    }
   });
   const { userAgent: desktopUA } = await send("Browser.getVersion");
   await S("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
@@ -125,9 +131,10 @@ async function main() {
   });
   for (const c of a.cookie) { const i = c.indexOf("="); await S("Network.setCookie", { name: c.slice(0, i), value: c.slice(i + 1), url: a.url }); }
   const evalJs = async (expr) => (await S("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true })).result.value;
-  const waitText = async (t) => { const end = Date.now() + +a.timeout; while (Date.now() < end) { if (await evalJs(`document.body && document.body.innerText.includes(${JSON.stringify(t)})`)) return true; await sleep(250); } return false; };
+  const waitText = async (t) => { const end = Date.now() + +a.timeout; while (Date.now() < end) { if (await evalJs(`document.body && document.body.innerText.toLocaleLowerCase("fr").includes(${JSON.stringify(t.toLocaleLowerCase("fr"))})`)) return true; await sleep(250); } return false; };
   const go = async (url) => { const loaded = new Promise((r) => { const h = (m) => { if (m.method === "Page.loadEventFired" && m.sessionId === s) { handlers.splice(handlers.indexOf(h), 1); r(); } }; handlers.push(h); }); consoleErrors = []; badResponses = []; const t0 = Date.now(); await S("Page.navigate", { url }); await Promise.race([loaded, sleep(+a.timeout)]); loadMs = Date.now() - t0; await sleep(800); };
-  let pendingMarks = [];
+  let pendingMarks = [], pendingChecks = [];
+  const low = (x) => x.toLocaleLowerCase("fr");
   const settle = async () => { await evalJs(`(() => { let s = document.getElementById("loop-shot-freeze"); if (!s) { s = document.createElement("style"); s.id = "loop-shot-freeze"; s.textContent = ${JSON.stringify(FREEZE)}; document.head.appendChild(s); } if (document.activeElement) document.activeElement.blur(); return true; })()`); let prev = -1; for (let i = 0; i < 6; i++) { const hgt = await evalJs("document.documentElement.scrollHeight"); if (hgt === prev) break; prev = hgt; await sleep(250); } };
   const boxesJs = (full) => `((marks) => { const off = ${full ? "scrollY" : "0"}; const out = []; for (const [sel, label, severity] of marks) { const e = document.querySelector(sel); if (!e) { out.push({label, severity, missing: sel}); continue; } const r = e.getBoundingClientRect(); out.push({x: Math.round(r.x), y: Math.round(r.y + off), w: Math.round(r.width), h: Math.round(r.height), label, severity}); } if (document.documentElement.scrollWidth > innerWidth + 1) { let n = 0; for (const e of document.body.querySelectorAll("*")) { const r = e.getBoundingClientRect(); if (r.right > innerWidth + 1 && r.width > 0 && !(e.parentElement && e.parentElement.getBoundingClientRect().right > innerWidth + 1)) { out.push({x: Math.round(r.x), y: Math.round(r.y + off), w: Math.round(r.width), h: Math.round(r.height), label: "sticks out sideways: <" + e.tagName.toLowerCase() + (e.className && typeof e.className === "string" ? "." + e.className.trim().split(/\\s+/)[0] : "") + ">", severity: "fail"}); if (++n >= 10) break; } } } return out.slice(0, 25); })`;
   const linksJs = `(async () => { const seen = new Set(), bad = []; for (const el of document.querySelectorAll("a[href]")) { const u = new URL(el.href, location.href); if (u.origin !== location.origin || /logout|signout|delete|supprimer|deconnexion/i.test(u.pathname) || seen.has(u.pathname)) continue; seen.add(u.pathname); if (seen.size > 15) break; try { const r = await fetch(u.href, {method: "HEAD", redirect: "follow"}); if (r.status >= 400) bad.push(r.status + " " + u.pathname); } catch (e) { bad.push("failed " + u.pathname); } } return bad; })()`;
@@ -150,8 +157,10 @@ async function main() {
       const file = `${a.out}${name ? "-" + name : ""}-${w}${a["no-stamp"] ? "" : "-" + stampOf()}.png`; const buf = Buffer.from(data, "base64"); writeFileSync(file, buf);
       const info = await evalJs(`({title: document.title, url: location.href, overflow: document.documentElement.scrollWidth > innerWidth + 1, text: document.body ? document.body.innerText : ""})`);
       const checks = {};
-      for (const t of a.expect) { checks["has: " + t] = info.text.includes(t); if (!checks["has: " + t]) failed = true; }
-      for (const t of a.absent) { checks["absent: " + t] = !info.text.includes(t); if (!checks["absent: " + t]) failed = true; }
+      const txt = low(info.text);
+      for (const t of [...a.expect, ...pendingChecks.filter((c) => c[0] === "expect").map((c) => c[1])]) { checks["has: " + t] = txt.includes(low(t)); if (!checks["has: " + t]) failed = true; }
+      for (const t of [...a.absent, ...pendingChecks.filter((c) => c[0] === "absent").map((c) => c[1])]) { checks["absent: " + t] = !txt.includes(low(t)); if (!checks["absent: " + t]) failed = true; }
+      pendingChecks = [];
       if (info.overflow) failed = true;
       if (consoleErrors.some((x) => !/^Failed to load resource/.test(x)) || badResponses.length) failed = true;
       if (brokenLinks && brokenLinks.length) failed = true;
@@ -170,6 +179,7 @@ async function main() {
       else if (op === "goto") await go(arg);
       else if (op === "eval") console.log(`${w}: eval → ${JSON.stringify(await evalJs(arg))}`);
       else if (op === "shot") { await shoot(arg); shotAtEnd = false; }
+      else if (op === "expect" || op === "absent") pendingChecks.push([op, arg]);
       else if (op === "mark") { const j = arg.indexOf("="); const [label, sev] = arg.slice(j + 1).split("|"); pendingMarks.push([arg.slice(0, j), label, sev || "warn"]); }
       else { console.error(`unknown step ${st}`); process.exit(2); }
     }
