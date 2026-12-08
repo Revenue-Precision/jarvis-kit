@@ -82,6 +82,7 @@ file instead (tests, simulate).
 import datetime as dt, fcntl, fnmatch, hashlib, importlib.machinery, importlib.util, json, os, platform, re, shutil
 import signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from pathlib import Path
+os.environ.setdefault("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "0")   # claude -p: don't stop background subagents after 10 min
 
 HOME = Path.home()
 BIN = HOME / ".local/bin"

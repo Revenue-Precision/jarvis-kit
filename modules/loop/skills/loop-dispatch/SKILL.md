@@ -35,6 +35,11 @@ straight, and decide the next step. The scripts are in `~/.claude/loop-bin/` (`$
 - A job in parts: tell the first builder part to shoot every "before" screen in the spec (all parts' pages) on the base
   before its first edit. If that was missed, a later part takes them with `loop-baseline` on the base commit.
 - Before security and the reviewer: `loop-run diff RUN` (they have no shell; they read `evidence/diff.patch`).
+- **Never end your turn while a role is running.** In a headless run (`claude -p`) the CLI stops background
+  subagents 10 minutes after your last turn ends, and a builder dies mid-part. Run roles in the foreground: one Agent
+  call per role, or several in one message for steps that run in parallel (they run together; the call returns when
+  all are done). Only end your turn when no role is running. Launchers set `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`
+  as a second guard.
 - Builds are heavy: one build on the machine at a time, `.next` deleted after each. A checker and a builder never
   run together on one checkout.
 
@@ -68,6 +73,9 @@ systems, a database write, a legal call or a release: those stop that part of th
 - Then the reporter. Then send its short message to whoever asked.
 
 ## 8. After a restart
+A role killed mid-step (a restart, the 10-minute stop): read its PROGRESS.md lines and `git log`/`git status` on the
+branch, keep what it committed, check any uncommitted file, and start the step again with a brief that says what is
+done and what is left. Note it under Problems.
 `loop-run status RUN` (or `prog status`) shows steps still "(running)". Resume that agent if you can (it keeps its
 context), else start the step again with the same number's brief; note it under Problems.
 

@@ -15,6 +15,9 @@
 case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
+# Headless runs: let background subagents finish. Without this, `claude -p` stops them 10 minutes after its last turn
+# ("Background tasks still running 10m after the last turn; stopping them"); an agent-loop dispatcher lost a builder to it.
+export CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS:-0}
 ME=${JARVIS_USER_NAME:-the user}; OPS=${JARVIS_OPS_CONTACT:-$ME}; WORKDIR=${JARVIS_WORK_DIR:-$HOME/Work}
 WORKCTX=${JARVIS_WORK_CONTEXT:-$WORKDIR/JARVIS-WORK.md}; BACKLOG=${JARVIS_BACKLOG:-$WORKDIR/BACKLOG.md}
 VERCEL_RULE=""; [ -n "${JARVIS_VERCEL_TEAM:-}" ] && VERCEL_RULE="- Vercel: the CLI is logged in (team $JARVIS_VERCEL_TEAM); read-only commands only (vercel logs / ls / inspect). Always run it as: timeout 100 vercel ... > /tmp/vc-\$n.txt 2>&1 < /dev/null, then read the file; never pipe vercel straight into head/tail/grep (if its reader goes away it loops on EPIPE until it runs out of memory). Production deploys only from merges into main/master done on the Vercel owner's machine: never push or merge to main/master yourself; when asked to release, open a \"Dev → main\" PR (head dev, base main/master) and leave it open (jarvis-release merges it)."

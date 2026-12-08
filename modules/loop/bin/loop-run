@@ -259,6 +259,16 @@ def cmd_cmd(a):
     if len(rest) != 2 or not command: die("usage: loop-run cmd RUN NAME [--role R] -- COMMAND...")
     run, name = rest
     repo = os.path.expanduser(job_field(run, "Repo") or ".")
+    gd = git(repo, "rev-parse", "--absolute-git-dir").stdout.strip()
+    lock = os.path.join(gd, "loop-baseline.lock") if gd else ""
+    if lock and os.path.exists(lock) and not os.environ.get("LOOP_BASELINE"):
+        info = dict(l.split(" ", 1) for l in open(lock, encoding="utf-8").read().splitlines() if " " in l)
+        try: os.kill(int(info.get("pid", "0")), 0); alive = True
+        except (OSError, ValueError): alive = False
+        if alive: die(f"{repo} is checked out at {info.get('ref')} for a baseline (pid {info.get('pid')}, since "
+                      f"{info.get('since')}); wait until loop-baseline ends", 3)
+        print(f"loop-run: stale baseline lock (pid {info.get('pid')} gone); the repo should be on {info.get('branch')}"
+              f": check `git status` before trusting this run", file=sys.stderr)
     br = git(repo, "branch", "--show-current").stdout.strip() or "(detached)"
     head_c = git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
     path = os.path.join(run, "evidence", name)

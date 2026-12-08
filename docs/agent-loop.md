@@ -152,6 +152,11 @@ Each job has one run folder (`RUN`) holding every step's files (names in the `lo
 - **Options:** `--dry-run` shows what it would do, `--check` exits 1 if anything is missing, `--remove` takes away only its own links. `CLAUDE_DIR` points it somewhere other than `~/.claude`.
 - **Using a role by hand:** `claude --agent planner`, or ask Claude Code to use the `reviewer` agent. The kit tests check every role file (`tests/roles.sh`).
 
+Headless runs: `claude -p` stops background subagents 10 minutes after the dispatcher's last turn. The dispatcher
+runs roles in the foreground and never ends its turn while one runs, and every launcher (`jarvis-claude`,
+`jarvis-agent`, `jarvis-loop`, Jarvis Chat) sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`. Launch a dispatcher by
+hand the same way: `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 claude -p ...`.
+
 ## Previews
 Vercel blocks builds of commits whose author isn't a deploying team member (docs/DEPLOYS.md), so an agent's PR may have no preview.
 - **Without a preview:** the check says so on the review card. It doesn't fail the card unless `"required": true`.

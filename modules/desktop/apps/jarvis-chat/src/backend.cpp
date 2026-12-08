@@ -555,6 +555,9 @@ QProcessEnvironment Backend::claudeEnvironment(const QProcessEnvironment &base) 
     // the child must not think it is that session.
     env.remove("CLAUDECODE");
     env.remove("CLAUDE_CODE_ENTRYPOINT");
+    // claude -p would stop background subagents 10 minutes after its last turn.
+    if (!env.contains("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"))
+        env.insert("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "0");
     return env;
 }
 

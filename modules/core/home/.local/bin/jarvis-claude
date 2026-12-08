@@ -39,6 +39,9 @@ case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, "");
 feature=${1:-misc}; shift
 rtext=${JARVIS_ROUTE_TEXT:-}; unset JARVIS_ROUTE_TEXT   # for the router only: claude never sees it
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
+# Headless runs: let background subagents finish. Without this, `claude -p` stops them 10 minutes after its last turn
+# ("Background tasks still running 10m after the last turn; stopping them"); an agent-loop dispatcher lost a builder to it.
+export CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS:-0}
 S=~/.local/state/jarvis; U=$S/usage.jsonl; mkdir -p "$S"
 refuse() { printf '{"ts":%s,"feature":"%s","ok":false,"skipped":"%s"}\n' "$(date +%s)" "$feature" "$1" >> "$U"
            ~/.local/bin/jarvis-log claude-skipped "$feature: $1" 2>/dev/null; echo "jarvis-claude: $1" >&2; exit 75; }
