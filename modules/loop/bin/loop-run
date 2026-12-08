@@ -257,7 +257,11 @@ def cmd_cmd(a):
         fh.write(f"# $ {' '.join(command)}\n# repo {repo} · branch {br} · commit {head_c} · started {start}"
                  f"{' · by ' + o['role'] if o.get('role') else ''}\n")
         fh.flush()
-        rc = subprocess.run(command, cwd=repo, stdout=fh, stderr=subprocess.STDOUT).returncode
+        pr = subprocess.Popen(command, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for raw in pr.stdout:  # drop tool noise such as <claude-code-hint .../> lines
+            if raw.lstrip().startswith(b"<claude-code-hint"): continue
+            fh.write(raw.decode("utf-8", "replace")); fh.flush()
+        rc = pr.wait()
         end = now()
         fh.write(f"\n# exit {rc} · ended {end} ({minutes(start, end)})\n")
     print(f"{end} {name}: exit {rc}")

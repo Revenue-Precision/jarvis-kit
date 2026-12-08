@@ -138,7 +138,7 @@ async function main() {
   const settle = async () => { await evalJs(`(() => { let s = document.getElementById("loop-shot-freeze"); if (!s) { s = document.createElement("style"); s.id = "loop-shot-freeze"; s.textContent = ${JSON.stringify(FREEZE)}; document.head.appendChild(s); } if (document.activeElement) document.activeElement.blur(); return true; })()`); let prev = -1; for (let i = 0; i < 6; i++) { const hgt = await evalJs("document.documentElement.scrollHeight"); if (hgt === prev) break; prev = hgt; await sleep(250); } };
   const boxesJs = (full) => `((marks) => { const off = ${full ? "scrollY" : "0"}; const out = []; for (const [sel, label, severity] of marks) { const e = document.querySelector(sel); if (!e) { out.push({label, severity, missing: sel}); continue; } const r = e.getBoundingClientRect(); out.push({x: Math.round(r.x), y: Math.round(r.y + off), w: Math.round(r.width), h: Math.round(r.height), label, severity}); } if (document.documentElement.scrollWidth > innerWidth + 1) { let n = 0; for (const e of document.body.querySelectorAll("*")) { const r = e.getBoundingClientRect(); if (r.right > innerWidth + 1 && r.width > 0 && !(e.parentElement && e.parentElement.getBoundingClientRect().right > innerWidth + 1)) { out.push({x: Math.round(r.x), y: Math.round(r.y + off), w: Math.round(r.width), h: Math.round(r.height), label: "sticks out sideways: <" + e.tagName.toLowerCase() + (e.className && typeof e.className === "string" ? "." + e.className.trim().split(/\\s+/)[0] : "") + ">", severity: "fail"}); if (++n >= 10) break; } } } return out.slice(0, 25); })`;
   const linksJs = `(async () => { const seen = new Set(), bad = []; for (const el of document.querySelectorAll("a[href]")) { const u = new URL(el.href, location.href); if (u.origin !== location.origin || /logout|signout|delete|supprimer|deconnexion/i.test(u.pathname) || seen.has(u.pathname)) continue; seen.add(u.pathname); if (seen.size > 15) break; try { const r = await fetch(u.href, {method: "HEAD", redirect: "follow"}); if (r.status >= 400) bad.push(r.status + " " + u.pathname); } catch (e) { bad.push("failed " + u.pathname); } } return bad; })()`;
-  let failed = false;
+  let failed = false; let shots = 0;
   mkdirSync(dirname(a.out), { recursive: true }); mkdirSync(dirname(log), { recursive: true });
   for (const w of a.widths.split(",").map(Number)) {
     const h = w < 600 ? 844 : 800;
@@ -164,8 +164,8 @@ async function main() {
       if (info.overflow) failed = true;
       if (consoleErrors.some((x) => !/^Failed to load resource/.test(x)) || badResponses.length) failed = true;
       if (brokenLinks && brokenLinks.length) failed = true;
-      const line = { file: file.includes("/screens/") ? "screens/" + file.split("/screens/").pop() : file, url: info.url.replace(/([?&](token|key|secret|bypass)[^=]*=)[^&]+/gi, "$1…"), width: w, commit, time: isoLocal(), sha256: createHash("sha256").update(buf).digest("hex").slice(0, 16), title: info.title, sidewaysOverflow: info.overflow, checks, loadMs, consoleErrors: consoleErrors.slice(0, 10), badResponses: badResponses.slice(0, 10), ...(brokenLinks ? { brokenLinks } : {}), ...(a["read-only"] ? { stoppedWrites } : {}), marks, ...(a.locale ? { locale: a.locale } : {}), ...(a.tz ? { tz: a.tz } : {}), modelHostsBlocked: [...new Set(blocked)] };
-      appendFileSync(log, JSON.stringify(line) + "\n");
+      const line = { file: file.includes("/screens/") ? "screens/" + file.split("/screens/").pop() : file, url: info.url.replace(/([?&](token|key|secret|bypass)[^=]*=)[^&]+/gi, "$1…"), width: w, commit, time: isoLocal(), sha256: createHash("sha256").update(buf).digest("hex").slice(0, 16), title: info.title, sidewaysOverflow: info.overflow, checks, loadMs, consoleErrors: consoleErrors.slice(0, 10), badResponses: badResponses.slice(0, 10), ...(brokenLinks ? { brokenLinks } : {}), ...(a["read-only"] ? { stoppedWrites } : {}), marks, ...(a.locale ? { locale: a.locale } : {}), ...(a.tz ? { tz: a.tz } : {}), modelHostsBlocked: [...new Set(blocked)], ...(stubs.length ? { stubs: stubs.map((x) => `${x.pat}=${x.status}`) } : {}) };
+      appendFileSync(log, JSON.stringify(line) + "\n"); shots++;
       console.log(`${line.file}  load=${loadMs}ms overflow=${info.overflow} errors=${line.consoleErrors.length} 5xx=${line.badResponses.length} marks=${marks.length}  ${Object.entries(checks).map(([k, v]) => `${v ? "ok" : "FAIL"} ${k}`).join("  ")}`);
       if (a.html && !name) { const head = await evalJs("document.head.outerHTML"); appendFileSync(a.html, `\n===== ${info.url} @ ${w}px, commit ${commit}, ${line.time}\n${head}\n----- visible text\n${info.text}\n`); }
     };
@@ -186,6 +186,7 @@ async function main() {
     if (shotAtEnd || !a.step.some((x) => x.startsWith("shot:"))) await shoot("");
   }
   if (blocked.length) { console.error(`model hosts blocked in the browser: ${[...new Set(blocked)].join(", ")}`); failed = true; }
+  appendFileSync(log, JSON.stringify({ run: "end", exit: failed ? 1 : 0, time: isoLocal(), url: a.url.replace(/([?&](token|key|secret|bypass)[^=]*=)[^&]+/gi, "$1…"), commit, pictures: shots }) + "\n");
   ws.close(); cleanup(); process.exit(failed ? 1 : 0);
 }
 main().catch((e) => { console.error(String(e)); cleanup(); process.exit(2); });

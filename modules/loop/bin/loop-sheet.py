@@ -12,8 +12,9 @@ run = sys.argv[1]
 rows = []
 for f in sorted(glob.glob(os.path.join(run, "evidence", "*-screens-log.txt"))):
     for line in open(f, encoding="utf-8"):
-        try: rows.append(json.loads(line))
-        except ValueError: pass
+        try: d = json.loads(line)
+        except ValueError: continue
+        if "file" in d: rows.append(d)
 def size(p):
     try:
         with open(p, "rb") as fh: head = fh.read(24)
