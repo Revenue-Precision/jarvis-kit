@@ -103,7 +103,7 @@ def cmd_start(a):
     write_steps(run, rows)
     print(n)
 
-SECTION_HEAD = re.compile(r"^## *(?:\d+[a-z]?\.)? *(.*)$", re.M)
+SECTION_HEAD = re.compile(r"^## *(?:(?:\d+[a-z]?|<n>|n)\.)? *(.*)$", re.M)
 
 def cmd_finish(a):
     o, rest = opts(a, {"own", "tokens"})
