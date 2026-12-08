@@ -16,6 +16,8 @@
 //   --locale fr-FR --tz Europe/Paris   the customer's language and time zone (phones also get a phone user agent)
 //   --links                  HEAD the first 15 same-origin links on the page; broken ones go in the log line
 //   --read-only              refuse every browser request but GET/HEAD/OPTIONS (logged), except --allow-write PATTERN
+//   --log-body PATTERN       log the method, URL and body (first 2000 chars) of every request whose URL contains PATTERN
+//                            (repeat), as "sent" in the next picture's log line: e.g. what the page tracks or asks for
 // Each log line also has (ideas from Verity, the Hub's QA checker): loadMs, consoleErrors, badResponses (5xx),
 // brokenLinks, stoppedWrites, and marks: boxes {x,y,w,h,label,severity} in CSS px on the picture, kept as data beside
 // a clean PNG (elements that stick out sideways are marked by themselves; add your own with a mark: step).
@@ -43,8 +45,8 @@ import { tmpdir } from "node:os";
 import { join, dirname, basename } from "node:path";
 
 const MODEL_HOSTS = ["generativelanguage.googleapis.com", "aiplatform.googleapis.com", "api.openai.com", "api.anthropic.com", "openrouter.ai", "api.mistral.ai", "api.groq.com"];
-const a = { widths: "390,1280", cookie: [], stub: [], expect: [], absent: [], step: [], "allow-write": [], "allow-5xx": [], timeout: "20000" };
-const multi = new Set(["cookie", "stub", "expect", "absent", "step", "allow-write", "allow-5xx"]);
+const a = { widths: "390,1280", cookie: [], stub: [], expect: [], absent: [], step: [], "allow-write": [], "allow-5xx": [], "log-body": [], timeout: "20000" };
+const multi = new Set(["cookie", "stub", "expect", "absent", "step", "allow-write", "allow-5xx", "log-body"]);
 const flags = new Set(["full", "no-stamp", "links", "read-only"]);
 const PHONE_UA = "Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 const FREEZE = "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}";
@@ -102,7 +104,7 @@ async function main() {
   const { sessionId: s } = await send("Target.attachToTarget", { targetId, flatten: true });
   const S = (m, p) => send(m, p, s);
   await S("Page.enable"); await S("Runtime.enable"); await S("Network.enable");
-  const blocked = [], stoppedWrites = [];
+  const blocked = [], stoppedWrites = [], sent = [];
   let consoleErrors = [], badResponses = [], loadMs = null;
   const cut = (x) => String(x).replace(/([?&](token|key|secret|bypass|code)[^=]*=)[^&\s]+/gi, "$1…").slice(0, 200);
   handlers.push((m) => {
@@ -126,6 +128,7 @@ async function main() {
       const host = new URL(request.url).hostname;
       if (MODEL_HOSTS.some((h) => host === h || host.endsWith("." + h))) { blocked.push(host); return void S("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }); }
       if (a["read-only"] && !["GET", "HEAD", "OPTIONS"].includes(request.method) && !a["allow-write"].some((p) => request.url.includes(p))) { stoppedWrites.push(`${request.method} ${cut(request.url)}`); return void S("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }); }
+      if (a["log-body"].some((p) => request.url.includes(p))) sent.push({ method: request.method, url: cut(request.url), body: request.postData !== undefined ? String(request.postData).slice(0, 2000) : (request.hasPostData ? "(body not readable)" : "") });
       const st = stubs.find((x) => request.url.includes(x.pat));
       if (st) return void S("Fetch.fulfillRequest", { requestId, responseCode: st.status, responseHeaders: [{ name: "content-type", value: "application/json; charset=utf-8" }], body: st.body.toString("base64") });
     } catch {}
@@ -167,7 +170,7 @@ async function main() {
       if (info.overflow) failed = true;
       if (consoleErrors.some((x) => !/^Failed to load resource/.test(x)) || badResponses.length) failed = true;
       if (brokenLinks && brokenLinks.length) failed = true;
-      const line = { file: file.includes("/screens/") ? "screens/" + file.split("/screens/").pop() : file, url: info.url.replace(/([?&](token|key|secret|bypass)[^=]*=)[^&]+/gi, "$1…"), width: w, commit, time: isoLocal(), sha256: createHash("sha256").update(buf).digest("hex").slice(0, 16), title: info.title, sidewaysOverflow: info.overflow, checks, loadMs, consoleErrors: consoleErrors.slice(0, 10), badResponses: badResponses.slice(0, 10), ...(brokenLinks ? { brokenLinks } : {}), ...(a["read-only"] ? { stoppedWrites } : {}), marks, ...(a.locale ? { locale: a.locale } : {}), ...(a.tz ? { tz: a.tz } : {}), modelHostsBlocked: [...new Set(blocked)], ...(stubs.length ? { stubs: stubs.map((x) => `${x.pat}=${x.status}`) } : {}) };
+      const line = { file: file.includes("/screens/") ? "screens/" + file.split("/screens/").pop() : file, url: info.url.replace(/([?&](token|key|secret|bypass)[^=]*=)[^&]+/gi, "$1…"), width: w, commit, time: isoLocal(), sha256: createHash("sha256").update(buf).digest("hex").slice(0, 16), title: info.title, sidewaysOverflow: info.overflow, checks, loadMs, consoleErrors: consoleErrors.slice(0, 10), badResponses: badResponses.slice(0, 10), ...(brokenLinks ? { brokenLinks } : {}), ...(a["read-only"] ? { stoppedWrites } : {}), ...(a["log-body"].length ? { sent: sent.splice(0) } : {}), marks, ...(a.locale ? { locale: a.locale } : {}), ...(a.tz ? { tz: a.tz } : {}), modelHostsBlocked: [...new Set(blocked)], ...(stubs.length ? { stubs: stubs.map((x) => `${x.pat}=${x.status}`) } : {}) };
       appendFileSync(log, JSON.stringify(line) + "\n"); shots++;
       console.log(`${line.file}  load=${loadMs}ms overflow=${info.overflow} errors=${line.consoleErrors.length} 5xx=${line.badResponses.length} marks=${marks.length}  ${Object.entries(checks).map(([k, v]) => `${v ? "ok" : "FAIL"} ${k}`).join("  ")}`);
       if (a.html && !name) { const head = await evalJs("document.head.outerHTML"); appendFileSync(a.html, `\n===== ${info.url} @ ${w}px, commit ${commit}, ${line.time}\n${head}\n----- visible text\n${info.text}\n`); }
