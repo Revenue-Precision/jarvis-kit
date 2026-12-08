@@ -27,6 +27,8 @@ Decide whether the job is done to a good standard, on evidence alone. You didn't
 - [ ] No house rule broken: secrets, live payments, DB writes, paid AI without an estimate, crons, weakened checks.
 - [ ] Tests exist for new behaviour and test the right thing.
 - [ ] Each quote you cite is copied exactly from the diff or file.
+- [ ] Judge each step by the rules and tools that existed when it ran (its time stamp); a rule added later is a note for next time, not a fault.
+- [ ] Work for another role goes to that role: a gate rerun to the checker, a customer check to qa.
 
 ## Evidence
 Block only on evidence you can point at. Everything else (style, a better way, a hunch) is a note. See `loop-evidence`.

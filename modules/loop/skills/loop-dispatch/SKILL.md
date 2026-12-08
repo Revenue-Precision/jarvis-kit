@@ -64,5 +64,13 @@ systems, a database write, a legal call or a release: those stop that part of th
 - `loop-run evidence RUN > RUN/evidence/evidence-check.txt`; fix missing links (re-run the role) before the reporter.
 - Then the reporter. Then send its short message to whoever asked.
 
-## 8. Improve the loop
+## 8. After a restart
+`loop-run status RUN` (or `prog status`) shows steps still "(running)". Resume that agent if you can (it keeps its
+context), else start the step again with the same number's brief; note it under Problems.
+
+## 9. Load
+Your own heavy work counts too (a kit test run, a build): while a checker runs a suite or a build, start nothing
+heavy. Read-only agents are fine.
+
+## 10. Improve the loop
 Anything you had to do by hand goes in "Problems on the way" and, if it will happen again, into the role files.
