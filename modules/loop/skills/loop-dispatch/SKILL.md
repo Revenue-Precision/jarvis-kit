@@ -20,7 +20,7 @@ straight, and decide the next step. The scripts are in `~/.claude/loop-bin/` (`$
 |---|---|---|
 | Plan | planner | other jobs' plans and reviews |
 | Build | builder, **one at a time per checkout** (one part per call) | read-only steps of other jobs |
-| Code review | security, copy, legal, data (they read the diff and files) | the check |
+| Code review | security, copy, legal, data (they read the diff and files) | the check, unless it runs `loop-baseline` |
 | Check | checker (gate, running app, screens list, rendered heads) | the code reviews |
 | App review | seo, ui-ux, growth (they need the checker's screens and heads) | each other |
 | Review | reviewer | other jobs |
@@ -40,6 +40,10 @@ straight, and decide the next step. The scripts are in `~/.claude/loop-bin/` (`$
   call per role, or several in one message for steps that run in parallel (they run together; the call returns when
   all are done). Only end your turn when no role is running. Launchers set `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`
   as a second guard.
+- When the checker will run `loop-baseline` (a Portugal-unchanged or before/after comparison), don't run code
+  reviews alongside it: the baseline checks out another commit and a reviewer reading files sees the wrong code (B-2's
+  security review caught `caps.ts` at the base mid-review). Run them after the checker, or tell them to cite changed
+  files only from `evidence/diff.patch`.
 - No QA step when the spec's Screens list says nothing users see changes (B-2: guards, caps, tests). Note it in
   PROGRESS.md; the reviewer confirms the diff changes no page, text or flow, or asks for QA.
 - Builds are heavy: one build on the machine at a time, `.next` deleted after each. A checker and a builder never
