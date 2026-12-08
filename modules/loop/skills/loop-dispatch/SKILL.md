@@ -32,6 +32,8 @@ straight, and decide the next step. The scripts are in `~/.claude/loop-bin/` (`$
 - Roles that can write save their message as `RUN/.loop/msg-<n>.md`. For review-only roles use
   `loop-run finish RUN n --from-transcript <the agent's output file> --own UX.md`; never retype a message. Give each
   role its step number in the brief.
+- A job in parts: tell the first builder part to shoot every "before" screen in the spec (all parts' pages) on the base
+  before its first edit. If that was missed, a later part takes them with `loop-baseline` on the base commit.
 - Before security and the reviewer: `loop-run diff RUN` (they have no shell; they read `evidence/diff.patch`).
 - Builds are heavy: one build on the machine at a time, `.next` deleted after each. A checker and a builder never
   run together on one checkout.
