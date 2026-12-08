@@ -107,7 +107,9 @@ if command -v node >/dev/null; then
 fi
 G=$T/baseline-repo; git init -q "$G" && git -C "$G" -c user.email=t@example.com -c user.name=t commit -q --allow-empty -m one && git -C "$G" -c user.email=t@example.com -c user.name=t commit -q --allow-empty -m two
 b=$("$LB/loop-baseline" "$G" HEAD~1 -- git log -1 --format=%s 2>/dev/null | grep -v "^#" | grep -v "^$")
-check "loop-baseline runs at the other commit, switches back, and heads its output with the command and exit" "[ '$b' = one ] && [ \"\$(git -C '$G' log -1 --format=%s)\" = two ] && git -C '$G' symbolic-ref -q HEAD >/dev/null"
+check "loop-baseline runs at the other commit and switches back" "[ '$b' = one ] && [ \"\$(git -C '$G' log -1 --format=%s)\" = two ] && git -C '$G' symbolic-ref -q HEAD >/dev/null"
+hb=$("$LB/loop-baseline" "$G" HEAD~1 -- true 2>/dev/null)
+check "loop-baseline output has the command header and the exit footer" 'grep -q "^# \$ loop-baseline" <<<"$hb" && grep -q "^# exit 0" <<<"$hb"'
 touch "$G/dirty"
 check "loop-baseline refuses a tree with changes" "! '$LB/loop-baseline' '$G' HEAD~1 -- true 2>/dev/null"
 check "loop-run: step times are ISO local with offset and minutes" "grep -qE 'Started / ended:\*\* [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2} → [0-9-]{10}T[0-9:]{8}[+-][0-9:]{5} \([0-9]+ min\)' '$RF/REPORT.md'"
