@@ -24,7 +24,8 @@
 // The page is settled before each picture: reduced motion, animations and caret frozen, layout read until stable.
 // An uncaught page error or a 5xx answer fails the run, like a failed --expect.
 //   --cookie name=value      set a cookie on the URL's host (repeat)
-//   --stub 'PATTERN=STATUS:FILE'  answer requests whose URL contains PATTERN with FILE's body (repeat)
+//   --stub 'PATTERN=STATUS:FILE'  answer requests whose URL contains PATTERN with FILE's body (repeat);
+//                            'PATTERN=STATUS+MSms:FILE' answers after MS ms (to picture a loading state)
 //   --expect TEXT / --absent TEXT  text that must / must not be on the page (repeat); a miss makes exit 1
 //   --html FILE              also save the rendered <head> and the visible text to FILE (for SEO and copy)
 //   --wait-text TEXT         wait (up to --timeout ms, default 20000) until TEXT shows before the first step
@@ -67,7 +68,7 @@ const role = basename(a.out).split("-")[0];
 const log = a.log || join(dirname(dirname(a.out)), "evidence", `${role}-screens-log.txt`);
 let commit = a.commit;
 if (!commit) { try { commit = execFileSync("git", ["-C", a.repo || process.cwd(), "rev-parse", "--short", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { commit = "unknown"; } }
-const stubs = a.stub.map((s) => { const m = s.match(/^(.*)=(\d{3}):(.+)$/); if (!m) { console.error(`bad --stub ${s}`); process.exit(2); } return { pat: m[1], status: +m[2], body: readFileSync(m[3]) }; });
+const stubs = a.stub.map((s) => { const m = s.match(/^(.*)=(\d{3})(?:\+(\d+)ms)?:(.+)$/); if (!m) { console.error(`bad --stub ${s}`); process.exit(2); } return { pat: m[1], status: +m[2], delay: +(m[3] || 0), body: readFileSync(m[4]) }; });
 
 const chrome = process.env.CHROME || ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find(existsSync);
 if (!chrome) { console.error("no Chromium found (set CHROME=/path)"); process.exit(2); }
@@ -130,6 +131,7 @@ async function main() {
       if (a["read-only"] && !["GET", "HEAD", "OPTIONS"].includes(request.method) && !a["allow-write"].some((p) => request.url.includes(p))) { stoppedWrites.push(`${request.method} ${cut(request.url)}`); return void S("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }); }
       if (a["log-body"].some((p) => request.url.includes(p))) sent.push({ method: request.method, url: cut(request.url), body: request.postData !== undefined ? String(request.postData).slice(0, 2000) : (request.hasPostData ? "(body not readable)" : "") });
       const st = stubs.find((x) => request.url.includes(x.pat));
+      if (st && st.delay) await sleep(st.delay);
       if (st) return void S("Fetch.fulfillRequest", { requestId, responseCode: st.status, responseHeaders: [{ name: "content-type", value: "application/json; charset=utf-8" }], body: st.body.toString("base64") });
     } catch {}
     S("Fetch.continueRequest", { requestId }).catch(() => {});
