@@ -489,7 +489,11 @@ def parse_t(s):
     except (ValueError, TypeError): return None
 
 def tok(s):
-    m = re.search(r"(\d[\d,]*)\s*tokens", s or ""); return int(m.group(1).replace(",", "")) if m else 0
+    """'88310 tokens', '88,310 tokens', '88.3k tokens', '1.2M tokens' -> int."""
+    m = re.search(r"(\d[\d,]*(?:\.\d+)?)\s*([kKmM]?)\s*tokens", s or "")
+    if not m: return 0
+    n = float(m.group(1).replace(",", "")); mult = {"k": 1e3, "m": 1e6}.get(m.group(2).lower(), 1)
+    return int(n * mult)
 
 def cmd_stats(a):
     if not a: die("usage: loop-run stats DIR...")
