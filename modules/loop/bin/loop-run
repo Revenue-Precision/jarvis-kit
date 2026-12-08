@@ -14,6 +14,13 @@
   loop-run evidence RUN                     Every evidence/ and screens/ link in RUN/*.md must exist;
                                             also lists screenshots that are byte-identical under two names.
   loop-run status RUN                       Steps so far, with times, verdicts and tokens.
+  loop-run stats DIR...                     Time and tokens per step, role, job and size, from every run folder found
+                                            under DIR (steps.tsv): wall time, agents, agent minutes, rounds.
+  loop-run shared RUN                       Files the diff changes outside the profile's country-only paths. Exit 0 and
+                                            "none" means no shared code changed: skip the other country's build.
+  loop-run later DIR add JOB_ID "ITEM" [--from ROLE] | list   The programme's one LATER.md list for non-blocking notes.
+start and finish also add a PROGRESS.md line, post a desktop notification (unless LOOP_QUIET=1) and write
+~/.local/state/jarvis/loop-status.tsv (LOOP_STATUS_FILE): one line per run with its current step, for loop-status.
   loop-run cmd RUN NAME [--role R] -- COMMAND...
       Run COMMAND in the job's repo and save its output to RUN/evidence/NAME with a header (command, branch,
       commit, start time) and a footer (exit code, end time). Exits with COMMAND's code.
@@ -75,6 +82,27 @@ def job_field(run, name):
     m = re.search(rf"^- \*\*{re.escape(name)}:\*\* `?([^`\n]+)`?", open(p, encoding="utf-8").read(), re.M)
     return m.group(1).strip() if m else None
 
+def status_file():
+    return os.environ.get("LOOP_STATUS_FILE") or os.path.expanduser("~/.local/state/jarvis/loop-status.tsv")
+
+def tell(run, what, when=None, progress=True):
+    """Bookkeeping people see: a PROGRESS.md line, the live status file, a desktop notification."""
+    when = when or now(); name = os.path.basename(os.path.abspath(run))
+    if progress and os.path.exists(os.path.join(run, "PROGRESS.md")):
+        with open(os.path.join(run, "PROGRESS.md"), "a", encoding="utf-8") as fh: fh.write(f"- {when} · {what}\n")
+    sf = status_file()
+    try:
+        os.makedirs(os.path.dirname(sf), exist_ok=True)
+        rows = [l for l in (open(sf, encoding="utf-8").read().splitlines() if os.path.exists(sf) else [])
+                if l.split("\t")[0] != os.path.abspath(run)]
+        rows.append(f"{os.path.abspath(run)}\t{when}\t{what}")
+        open(sf, "w", encoding="utf-8").write("\n".join(rows[-50:]) + "\n")
+    except OSError: pass
+    if os.environ.get("LOOP_QUIET") != "1":
+        try: subprocess.run(["notify-send", "-a", "Agent loop", "-t", "6000", f"Loop · {name}", what],
+                            capture_output=True, timeout=5)
+        except (OSError, subprocess.SubprocessError): pass
+
 def cmd_init(a):
     o, rest = opts(a, {"title", "repo", "branch", "base", "from", "request"})
     if len(rest) != 1 or not all(k in o for k in ("title", "repo", "branch", "base")):
@@ -104,6 +132,7 @@ def cmd_start(a):
     n = str(max([int(r[0]) for r in rows] or [0]) + 1)
     rows.append([n, role, label, now(), "", "", ""])
     write_steps(run, rows)
+    tell(run, f"step {n} {role}{' (' + label + ')' if label else ''} started")
     print(n)
 
 SECTION_HEAD = re.compile(r"^## *(?:(?:\d+[a-z]?|<n>|n)\.)? *(.*)$", re.M)
@@ -183,6 +212,7 @@ def cmd_finish(a):
     vm = re.search(r"^- \*\*Verdict:\*\* *(.+)$", section, re.M)
     row[4], row[5], row[6] = end, (vm.group(1).strip() if vm else "unknown"), tokens
     write_steps(run, rows)
+    tell(run, f"step {n} {row[1]}{' (' + row[2] + ')' if row[2] else ''} ended: {row[5]} ({minutes(start, end)})", when=end)
     rp = os.path.join(run, "REPORT.md")
     rt = open(rp, encoding="utf-8").read() if os.path.exists(rp) else ""
     old = re.search(rf"^## {re.escape(n)}\. .*?(?=^## |\Z)", rt, re.M | re.S)
@@ -316,6 +346,15 @@ def cmd_stamp(a):
 # Settings that change what a command does; shown in the evidence header (never secrets: names chosen here).
 SHOWN_ENV = ("TERRAIN_COUNTRY", "VERCEL", "VERCEL_ENV", "NODE_ENV", "NODE_OPTIONS", "LOOP_GUARD_LOG", "NEXT_PUBLIC_SUPABASE_URL")
 
+def priority():
+    """Normal priority when the loop is the only agent; nice 10 when other Jarvis agents run (LOOP_NICE overrides)."""
+    if os.environ.get("LOOP_NICE", "").lstrip("-").isdigit(): return int(os.environ["LOOP_NICE"])
+    try:
+        out = subprocess.run(["systemctl", "--user", "list-units", "--type=service", "--state=active", "--no-legend",
+                              "jarvis-agent-*"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError): return 0
+    return 10 if out.strip() else 0
+
 def cmd_cmd(a):
     if "--" not in a: die("usage: loop-run cmd RUN NAME [--role R] -- COMMAND...")
     i = a.index("--"); head, command = a[:i], a[i + 1:]
@@ -336,14 +375,15 @@ def cmd_cmd(a):
     br = git(repo, "branch", "--show-current").stdout.strip() or "(detached)"
     head_c = git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
     path = os.path.join(run, "evidence", name)
+    prio = priority()
     start = now()
     with open(path, "w", encoding="utf-8") as fh:
         envs = [f"{k}={os.environ[k]}" for k in SHOWN_ENV if os.environ.get(k)]
         fh.write(f"# $ {' '.join(command)}\n# repo {repo} · branch {br} · commit {head_c} · started {start}"
-                 f"{' · by ' + o['role'] if o.get('role') else ''}\n"
+                 f"{' · by ' + o['role'] if o.get('role') else ''} · nice {prio}\n"
                  + (f"# env {' '.join(envs)}\n" if envs else ""))
         fh.flush()
-        pr = subprocess.Popen(command, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, "NEXT_TELEMETRY_DISABLED": "1"})  # no build telemetry leaves the machine
+        pr = subprocess.Popen(command, cwd=repo, preexec_fn=lambda: os.nice(prio), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, "NEXT_TELEMETRY_DISABLED": "1"})  # no build telemetry leaves the machine
         for raw in pr.stdout:  # drop tool noise such as <claude-code-hint .../> lines
             if raw.lstrip().startswith(b"<claude-code-hint"): continue
             fh.write(raw.decode("utf-8", "replace")); fh.flush()
@@ -425,6 +465,9 @@ def cmd_prog(a):
         prog_write(d, rows)
         with open(os.path.join(d, "PROGRAMME.md"), "a", encoding="utf-8") as fh:
             fh.write(f"- {row[6]} · {jid} → {status}{': ' + note if note else ''}\n")
+        jf = row[1] if os.path.isabs(row[1]) else os.path.join(d, row[1])
+        if os.path.isdir(jf):  # the job's own PROGRESS ends with its status line too (watchers read the last line)
+            tell(jf, f"{jid} {status}{': ' + note if note else ''}", when=row[6])
         print(f"{row[6]} {jid} {status}")
     elif sub == "status":
         if len(rest) != 1: die("usage: loop-run prog status DIR")
@@ -437,9 +480,94 @@ def cmd_prog(a):
     else:
         die(f"unknown prog command {sub}")
 
+def parse_t(s):
+    try:
+        d = dt.datetime.fromisoformat(s); return d if d.tzinfo else d.astimezone()
+    except (ValueError, TypeError): return None
+
+def tok(s):
+    m = re.search(r"(\d[\d,]*)\s*tokens", s or ""); return int(m.group(1).replace(",", "")) if m else 0
+
+def cmd_stats(a):
+    if not a: die("usage: loop-run stats DIR...")
+    runs = sorted({os.path.dirname(os.path.dirname(p)) for d in a for p in glob.glob(os.path.join(d, "**", ".loop", "steps.tsv"), recursive=True)})
+    sizes = {}
+    for d in a:
+        for jt in glob.glob(os.path.join(d, "**", ".loop", "jobs.tsv"), recursive=True):
+            pd = os.path.dirname(os.path.dirname(jt))
+            for r in prog_rows(pd):
+                r += [""] * 8; sizes[os.path.abspath(r[1] if os.path.isabs(r[1]) else os.path.join(pd, r[1]))] = r[3]
+    print(f"# loop-run stats, {now()}")
+    print(f"{'job':<28} {'size':<4} {'wall':>6} {'agents':>6} {'agent-min':>9} {'rounds':>6} {'tokens':>9}")
+    by_role, by_size = {}, {}
+    for run in runs:
+        rows = [r for r in read_steps(run) if r[4]]
+        if not rows: continue
+        st = [parse_t(r[3]) for r in rows]; en = [parse_t(r[4]) for r in rows]
+        wall = (max(e for e in en if e) - min(s for s in st if s)).total_seconds() / 60
+        mins = sum((e - s).total_seconds() / 60 for s, e in zip(st, en) if s and e)
+        tokens = sum(tok(r[6]) for r in rows)
+        rounds = max(1, sum(1 for r in rows if r[1] == "checker"))
+        size = "prog" if os.path.exists(os.path.join(run, ".loop", "jobs.tsv")) else (sizes.get(os.path.abspath(run), "") or "?")
+        print(f"{os.path.basename(run):<28} {size:<4} {wall:>5.0f}m {len(rows):>6} {mins:>8.0f}m {rounds:>6} {tokens/1000:>8.0f}k")
+        for r, s, e in zip(rows, st, en):
+            b = by_role.setdefault(r[1], [0, 0.0, 0]); b[0] += 1; b[1] += (e - s).total_seconds() / 60 if s and e else 0; b[2] += tok(r[6])
+        z = by_size.setdefault(size, [0, 0.0, 0]); z[0] += 1; z[1] += wall; z[2] += tokens
+    print(f"\n{'role':<10} {'steps':>5} {'min':>6} {'avg min':>7} {'tokens':>9}")
+    for k, (c, m, t) in sorted(by_role.items(), key=lambda x: -x[1][1]):
+        print(f"{k:<10} {c:>5} {m:>5.0f}m {m/c:>6.1f}m {t/1000:>8.0f}k")
+    print(f"\n{'size':<5} {'jobs':>4} {'avg wall':>8} {'avg tokens':>10}")
+    for k, (c, m, t) in sorted(by_size.items()):
+        print(f"{k:<5} {c:>4} {m/c:>7.0f}m {t/c/1000:>9.0f}k")
+
+def profile_local(run):
+    """Country-only path prefixes: JOB.md's 'Local paths' field, else the project profile's 'Country-only paths:' line."""
+    f = job_field(run, "Local paths")
+    if not f:
+        prof = job_field(run, "Profile")
+        here = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "projects")
+        cands = [os.path.expanduser(prof)] if prof else glob.glob(os.path.join(here, "*.md"))
+        repo = os.path.basename(os.path.expanduser(job_field(run, "Repo") or "").rstrip("/"))
+        for c in cands:
+            t = open(c, encoding="utf-8").read() if os.path.exists(c) else ""
+            m = re.search(r"^Country-only paths(?: for ([\w.-]+))?: *(.+)$", t, re.M)
+            if m and (prof or not m.group(1) or m.group(1) == repo): f = m.group(2); break
+    return [x.strip(" `") for x in (f or "").split(",") if x.strip(" `")]
+
+def cmd_shared(a):
+    if len(a) != 1: die("usage: loop-run shared RUN")
+    run = a[0]; repo, branch, base = job_field(run, "Repo"), job_field(run, "Branch"), job_field(run, "Base")
+    if not (repo and branch and base): die("JOB.md needs Repo, Branch and Base")
+    local = profile_local(run)
+    if not local: die("no country-only paths: add '- **Local paths:** a/, b/' to JOB.md or a 'Country-only paths:' line to the profile")
+    files = git(os.path.expanduser(repo), "diff", "--name-only", f"{base}...{branch}").stdout.split()
+    import fnmatch
+    shared = [f for f in files if not any(fnmatch.fnmatch(f, p) if "*" in p else f.startswith(p) for p in local)]
+    print(f"# loop-run shared {run}, {now()}: {len(files)} files changed, {len(shared)} outside {', '.join(local)}")
+    for f in shared: print("  SHARED  " + f)
+    if not shared: print("none: no shared code changed; skip the other country's build and diff")
+    sys.exit(1 if shared else 0)
+
+def cmd_later(a):
+    if len(a) < 2: die('usage: loop-run later DIR add JOB_ID "ITEM" [--from ROLE] | loop-run later DIR list')
+    d, sub = a[0], a[1]; p = os.path.join(d, "LATER.md")
+    if not os.path.exists(p):
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(f"# Later: non-blocking notes, one list per programme\n\nOpened {now()}. Nothing here becomes a job unless it "
+                     "blocks the goal or a person says so. Each line: time, job it came from, who raised it, the note.\n\n")
+    if sub == "add":
+        o, r = opts(a[2:], {"from"})
+        if len(r) != 2: die('usage: loop-run later DIR add JOB_ID "ITEM" [--from ROLE]')
+        with open(p, "a", encoding="utf-8") as fh: fh.write(f"- {now()} · {r[0]} · {o.get('from', '?')} · {r[1]}\n")
+        print(f"{now()} parked in {p}")
+    elif sub == "list":
+        items = [l for l in open(p, encoding="utf-8") if l.startswith("- ")]
+        print(f"{len(items)} items in {p}"); sys.stdout.write("".join(items))
+    else: die(f"unknown later command {sub}")
+
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"): print(__doc__); sys.exit(0)
-    cmds = {"init": cmd_init, "start": cmd_start, "finish": cmd_finish, "diff": cmd_diff, "evidence": cmd_evidence, "status": cmd_status,
+    cmds = {"stats": cmd_stats, "shared": cmd_shared, "later": cmd_later, "init": cmd_init, "start": cmd_start, "finish": cmd_finish, "diff": cmd_diff, "evidence": cmd_evidence, "status": cmd_status,
             "cmd": cmd_cmd, "prog": cmd_prog, "stamp": cmd_stamp}
     if sys.argv[1] not in cmds: die(f"unknown command {sys.argv[1]} (see --help)")
     cmds[sys.argv[1]](sys.argv[2:])

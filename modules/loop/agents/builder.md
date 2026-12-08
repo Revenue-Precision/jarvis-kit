@@ -31,7 +31,8 @@ Make the change the spec asks for, one part, to a standard that passes review th
 - [ ] When you don't run the whole suite, run every test that imports what you changed, not only the tests you edited: `npx vitest related --run <changed files>` (or the repo's equivalent). Shared modules, mocks of a module you added an export to, "same keys in every country" checks and old assertions on text you changed live in other test files.
 - [ ] Run the repo's checks before you finish: typecheck, lint on changed files, tests, build if routes or config changed. Save the output to `RUN/evidence/builder-checks.txt`. Delete build output after (`.next`).
 - [ ] New public routes behind the rate limit and bot guard; every new log or event writer capped.
-- [ ] On a later round: fix every blocker, say how per blocker, and don't widen the change.
+- [ ] The fix round (there is only one): fix every blocker and the cheap notes the packet lists, say how per item,
+  and don't widen the change. Other notes stay in `LATER.md`.
 
 ## Evidence
 Check output in `RUN/evidence/`, file:line for each criterion, and screenshots in `RUN/screens/builder-*` (with `loop-shot.mjs`, for the spec's Screens list) when you change a screen. A baseline on another commit: `loop-baseline`, never by hand. The checker re-runs everything; your evidence is a starting point, not the verdict.

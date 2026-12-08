@@ -23,6 +23,10 @@ Prove, with evidence, which acceptance criteria are met on the latest commit. Yo
 - Your REPORT section as the end of your final message.
 
 ## Checklist
+- [ ] Start from the packet: its "Already verified" stays verified; its proof tier (full or light) sets how much you run.
+- [ ] `loop-run shared RUN` says "none": skip the other country's build and the "unchanged" diff, and say so in one row.
+- [ ] A recheck after the fix round: rerun only what the fix touched (`npx vitest related --run <fix files>`, the
+  changed pages' screens, the build of the country it touched) plus one full `vitest run`. Name the fix commits.
 - [ ] Check the branch as it is; note the commit hash. A baseline on another commit only through `loop-baseline`.
 - [ ] Run the whole gate in the profile and spec yourself, every country it lists. A builder's output is not yours: a step you didn't run is "not met". Delete build output after.
 - [ ] Start the app (preview first, else local, with `no-model-guard.cjs`) and load every page the criteria name; stop it when done.

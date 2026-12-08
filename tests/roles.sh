@@ -89,6 +89,7 @@ check "link.sh --remove takes away only its own links" "[ -z \"\$(find '$CL' -ty
 
 # The loop's tools (modules/loop/bin): run folder, step numbering, evidence check, guard, baseline
 LB=$LR/bin; RF=$T/loop-run
+export LOOP_QUIET=1 LOOP_STATUS_FILE=$T/loop-status.tsv
 "$LB/loop-run" init "$RF" --title "Test job" --repo "$KIT" --branch HEAD --base HEAD~1 --from tests > /dev/null 2>&1
 check "loop-run init: JOB.md, REPORT.md with summary markers, PROGRESS.md, evidence/ and screens/" "[ -f '$RF/JOB.md' ] && grep -q 'summary:start' '$RF/REPORT.md' && [ -f '$RF/PROGRESS.md' ] && [ -d '$RF/evidence' ] && [ -d '$RF/screens' ]"
 n=$("$LB/loop-run" start "$RF" copy "first review")
@@ -128,6 +129,15 @@ PG=$T/prog; "$LB/loop-run" prog init "$PG" --title "A giant app" > /dev/null
 mkdir -p "$PG/j2" && touch "$PG/j2/JOB.md"; "$LB/loop-run" prog add "$PG" J1 "$RF" "First job" --size M > /dev/null; "$LB/loop-run" prog add "$PG" J2 j2 "Second job" --size S --after J1 > /dev/null
 "$LB/loop-run" prog set "$PG" J1 delivered "branch x at abc1234" > /dev/null
 check "loop-run prog: PROGRAMME.md lists every job in order, with status and an ISO time; set is logged" "grep -q '| 1 | \*\*J1\*\* First job | M |' '$PG/PROGRAMME.md' && grep -q '| 2 | \*\*J2\*\* Second job | S | J1 |' '$PG/PROGRAMME.md' && grep -qE '^- [0-9-]{10}T[0-9:]{8}[+-][0-9:]{5} · J1 → delivered: branch x at abc1234' '$PG/PROGRAMME.md' && [ -f '$PG/PROGRAMME-REPORT.md' ]"
+check "loop-run prog set delivered: the job's own PROGRESS.md ends with its delivered line" "tail -1 '$RF/PROGRESS.md' | grep -qE '^- [0-9-]{10}T[0-9:]{8}[+-][0-9:]{5} · J1 delivered: branch x at abc1234'"
+check "loop-run start/finish: a PROGRESS line per step and the run's line in the status file" "grep -q '· step 1 copy (first review) started' '$RF/PROGRESS.md' && grep -q '· step 1 copy (first review) ended: ' '$RF/PROGRESS.md' && grep -q \"^$RF\$(printf '\\t')\" '$T/loop-status.tsv'"
+check "loop-run stats: wall time, agents, agent minutes, rounds and tokens per job, and per role" "'$LB/loop-run' stats '$T' > '$T/stats.txt' && grep -qE '^loop-run +M +[0-9]+m +[0-9]+ ' '$T/stats.txt' && grep -qE '^copy +[0-9]+ ' '$T/stats.txt'"
+SG=$T/shared-repo; git init -q "$SG" && git -C "$SG" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base && mkdir -p "$SG/countries/fr" && echo x > "$SG/countries/fr/a.ts" && git -C "$SG" add -A && git -C "$SG" -c user.email=t@t -c user.name=t commit -q -m fr
+"$LB/loop-run" init "$T/sh" --title S --repo "$SG" --branch HEAD --base HEAD~1 > /dev/null; printf -- '- **Local paths:** countries/fr/, *.fr.test.ts\n' >> "$T/sh/JOB.md"
+check "loop-run shared: a France-only diff says none (skip Portugal); a shared file is listed and exits 1" "'$LB/loop-run' shared '$T/sh' | grep -q '^none' && echo y > '$SG/lib.ts' && git -C '$SG' add -A && git -C '$SG' -c user.email=t@t -c user.name=t commit -q -m lib && ! '$LB/loop-run' shared '$T/sh' > '$T/sh.txt' && grep -q 'SHARED  lib.ts' '$T/sh.txt'"
+check "loop-run later: non-blocking notes go to one LATER.md per programme" "'$LB/loop-run' later '$PG' add J1 'move the button' --from ui-ux >/dev/null && '$LB/loop-run' later '$PG' list | grep -q '^1 items' && grep -qE '^- [0-9-]{10}T.* · J1 · ui-ux · move the button' '$PG/LATER.md'"
+check "loop-run cmd: the header shows the priority it ran at" "LOOP_NICE=0 '$LB/loop-run' cmd '$RF' t-nice.txt -- true >/dev/null && head -2 '$RF/evidence/t-nice.txt' | grep -q 'nice 0'"
+check "the loop's speed rules: packets, specialists by diff, one fix round, proof tiers, already-done check" "grep -q 'handoff packet' '$LR/skills/loop-dispatch/SKILL.md' && grep -q 'Specialists by diff' '$LR/skills/loop-dispatch/SKILL.md' && grep -q 'One fix round, at most' '$LR/skills/loop-dispatch/SKILL.md' && grep -q 'Proof matches risk' '$LR/skills/loop-evidence/SKILL.md' && grep -q 'already done' '$LR/agents/planner.md' && grep -q 'Start from the packet' '$LR/skills/loop-report/SKILL.md'"
 check "loop-run prog status: each job with its run's last step" "'$LB/loop-run' prog status '$PG' | grep -q '^J1 .*delivered.*step 1 copy'"
 check "no request is too big: the planner and dispatcher say so, and no role caps a request's size" "grep -q 'No request is too big' '$LR/agents/planner.md' && grep -q 'no request is too big' '$LR/skills/loop-dispatch/SKILL.md' && ! grep -rqiE 'size L|too big to|refuse.*(large|big) request' '$LR/agents'"
 check "loop-run stamp: a file written without a clock gets an ISO time, once" "printf 'x\n' > '$T/s.md' && '$LB/loop-run' stamp '$T/s.md' >/dev/null && '$LB/loop-run' stamp '$T/s.md' >/dev/null && [ \"\$(grep -c 'written by' '$T/s.md')\" = 1 ] && head -1 '$T/s.md' | grep -qE '[0-9-]{10}T[0-9:]{8}'"

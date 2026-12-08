@@ -10,6 +10,10 @@ What every role needs to know to work on Terrain without rediscovering it. Facts
 - Countries: `countries/pt` (Portugal, live as PDM) and `countries/fr` (France, consultezleplu.fr, not live).
   The country is picked at build time: `TERRAIN_COUNTRY=fr` (default pt).
 
+Country-only paths for land-baseplate: countries/fr/, countries/pt/, supabase/fr/, *.fr.test.ts, *.fr.test.tsx
+(`loop-run shared RUN` lists diff files outside these. "none": the other country's build and "Portugal unchanged"
+are skipped. Any shared file: run them. App routes under `app/` count as shared: Portugal compiles them too.)
+
 ## The gate (run all of it; a step not run is "not met")
 - `npx tsc --noEmit`
 - `npx vitest run` (no TERRAIN_COUNTRY in the env; no network; model calls are mocked)

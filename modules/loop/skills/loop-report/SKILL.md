@@ -26,6 +26,13 @@ Every file in the run starts with the ISO local date and time it was written. A 
 Use exactly these names (not `1-spec.md`, not `notes-*.md`): the reviewer, the reporter and `loop-run evidence` look for them.
 The dispatcher saves `evidence/diff.patch`, `diff-stat.txt` and `log.txt` with `loop-run diff` before security and review.
 
+## Start from the packet
+The dispatcher's brief is a handoff packet: the job in 3 lines, the diff, what is already verified, what you check,
+the proof tier and where to look. Start there. Open only the files it points to, plus what your own checklist needs
+for the items you check; don't read every file in the run folder, and don't redo what it lists as verified unless
+your checklist says you must run it yourself. If the packet is missing something you need, read that one thing and
+say so under Problems ("for the loop"), so the next packet has it.
+
 ## Your section of REPORT.md
 
 End your final message with your section. It starts with the exact line `<!-- report -->`. The dispatcher runs `loop-run finish`, which saves everything before that line as your own file (if you can't write files), appends the section to `REPORT.md` with the step number, and fills in the times and tokens. Don't number your heading and don't write times or tokens: the script does. If you can write files, also save your whole final message to `RUN/.loop/msg-<n>.md` (n is the step number in your brief), so the dispatcher doesn't have to copy it. Never edit `REPORT.md` yourself (the reporter's summary aside). Use this shape (copy from `TEMPLATE.md` next to this file):

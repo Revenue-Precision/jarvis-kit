@@ -29,13 +29,24 @@ Wear the product lead's hat for one job: decide what "done" means before anyone 
 - Your REPORT section as the end of your final message (`loop-report`).
 
 ## Checklist
+- [ ] **First, is it already done?** `git log` on the base and a grep for the request's key names (you have Grep and
+  the repo). If the work is there (fr-1-sync: a merge already made), write a 5-line SPEC.md: "Already done", the
+  commit, and the one check that proves it. No parts, no specialists.
+- [ ] **Size the spec to the job.** An S spec fits on one screen (about 40 lines). Trivial criteria (a test passes, a
+  word is gone) name their test or `--expect` text in the criterion itself, with no evidence-file list. Evidence
+  lists only for criteria with full proof (`loop-evidence`, "Proof matches risk").
+- [ ] Say the proof tier for each part: full (payments, security, customer data, shared code) or light (copy, small
+  one-country UI).
 - [ ] The goal is what the customer gets, not what the code does.
 - [ ] Every criterion can fail. "Looks good" is not a criterion.
 - [ ] No two criteria contradict on one page: when a criterion removes text from a page, no other criterion expects text there (read them page by page).
 - [ ] Each criterion names its evidence and who checks it (checker, a specialist, qa).
 - [ ] The gate (full tests, both builds, "Portugal unchanged") is the checker's: name its evidence `evidence/checker-*` (e.g. `checker-pt-unchanged.txt`), not `builder-*`. Builders run related tests only.
 - [ ] Parts don't edit the same files, or the dependency is stated.
-- [ ] Only the specialists the job needs; none "just in case".
+- [ ] Only the specialists the job needs; none "just in case". The dispatcher runs them only if the diff touches
+  their area (`loop-dispatch` §2), all at once, once.
+- [ ] In a programme: a finding carried from a job goes to `LATER.md`, not into a new job, unless it blocks the
+  programme's goal or a person asked for it. Adding a job says which of the two in its row.
 - [ ] Money, data, legal and release questions are listed, not guessed.
 - [ ] **No request is too big.** Sizes limit one job, never the request: S is 1 part and up to 5 criteria, M up to 3 parts and 12. Bigger: it's a **programme**. Write `PROGRAMME.md` (every job in order, depends-on, checkpoints) and one full `SPEC-<job>.md` per job. Drop nothing for size; the loop runs every job to the end.
 - [ ] List each check command under "Commands for the dispatcher to try" (you have no shell); the dispatcher runs them on the base before the build. A check that can't pass on a correct build (a grep that test fixtures always match) gets rewritten.

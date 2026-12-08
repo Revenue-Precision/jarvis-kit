@@ -31,6 +31,16 @@ A claim without evidence is a note, not a finding. A PASS without evidence is no
 - Known issues a person accepted live in `projects/<project>-known.md` (key, reason, who, when). Matches are listed
   as "Known, not counted". Notes a person called not useful go there too, and aren't repeated for 90 days.
 
+## Proof matches risk
+- **Full proof** when the diff touches payments, security (auth, cookies, headers, secrets), data a customer is shown,
+  or shared code another country builds: the whole gate, both builds, the "unchanged" diff, a row per criterion.
+- **Light proof** for copy and small UI that touch one country only: the related tests pass, one full `vitest run`,
+  that country's build, and one screenshot per changed page with its `--expect` text. No evidence list per AC: one
+  table row per criterion that points at the test or screenshot is enough.
+- Skip the other country's build and "unchanged" diff when `loop-run shared RUN` says "none". Say so in one line.
+- The dispatcher's packet says which tier; a role that finds the diff riskier than the packet says (a shared file, a
+  price) moves up to full proof and says why.
+
 ## Rules
 - Evidence is written once. Never rename a picture or edit a log line after it was written; a later round shoots
   under a new name (`p3-r2-…`) and the earlier files stay as they are, so the log and the pictures keep matching.

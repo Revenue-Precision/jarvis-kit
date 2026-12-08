@@ -28,6 +28,8 @@ Decide whether the job is done to a good standard, on evidence alone. You didn't
 - [ ] Tests exist for new behaviour and test the right thing.
 - [ ] Each quote you cite is copied exactly from the diff or file.
 - [ ] Judge each step by the rules and tools that existed when it ran (its time stamp); a rule added later is a note for next time, not a fault.
+- [ ] Start from the packet; block only on what blocks the goal. Polish goes to `LATER.md` as a note, never a BLOCK.
+  After the one fix round there is no round 3: a BLOCK then stops the job for a person, so say what they decide.
 - [ ] Work for another role goes to that role: a gate rerun to the checker, a customer check to qa.
 
 ## Evidence

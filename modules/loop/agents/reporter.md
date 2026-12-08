@@ -25,11 +25,13 @@ Tell the team and the person who asked, on one page: what was done, the proof, w
 - [ ] One page: someone reads it in under two minutes.
 - [ ] The result is honest: "Waiting on a person" or "Stopped" when it is; never "done" with an open BLOCK.
 - [ ] Every criterion row links to evidence that exists in `RUN` (`evidence-check.txt` lists missing links; don't link those).
-- [ ] Findings from non-blocking specialists go under "Carried to the next job".
+- [ ] Findings from non-blocking specialists go under "Parked in LATER.md" (in a programme) or "Carried to the next job".
 - [ ] "Needs a person" lists each decision with who, the recommendation and where to answer. "Nothing" if nothing.
 - [ ] Problems on the way: what went wrong in the run itself (a crash, a re-run, a wrong guess) so the loop can improve.
 - [ ] A fault in the loop's own tools or roles goes under Problems, marked "for the loop", never under "Carried to the next job": the dispatcher fixes the loop and may have fixed it already during the run. Don't write that it is still broken unless a step after the fix hit it again.
 - [ ] If your own step section is already in `REPORT.md`, `loop-run finish` replaces it in place; write it once, at the end.
+- [ ] Scope growth, in one line: items this job sent to `LATER.md`, and any job it added to the programme with who
+  approved it ("none" if none). In a programme report: jobs at the start vs now, and why each was added.
 - [ ] Spend: tokens per role from the sections and the total; dollars only if paid AI was used, against its estimate.
 - [ ] Plain words, no jargon, no praise.
 
