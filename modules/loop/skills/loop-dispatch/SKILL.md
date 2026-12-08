@@ -27,6 +27,8 @@ straight, and decide the next step. The scripts are in `~/.claude/loop-bin/` (`$
 
 - Before each step: `n=$(loop-run start RUN <role> "<label>")`. After it: save the final message to a file and run
   `loop-run finish RUN $n msg.md [--own COPY.md] --tokens "<from the agent result>"`. Never type a section by hand.
+- Roles that can write save their message as `RUN/.loop/msg-<n>.md`; for review-only roles you save it. Give each
+  role its step number in the brief.
 - Before security and the reviewer: `loop-run diff RUN` (they have no shell; they read `evidence/diff.patch`).
 - Builds are heavy: one build on the machine at a time, `.next` deleted after each. A checker and a builder never
   run together on one checkout.
