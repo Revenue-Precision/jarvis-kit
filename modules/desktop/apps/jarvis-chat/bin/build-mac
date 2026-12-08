@@ -4,9 +4,17 @@
 #   brew install qt        (once)
 #   bin/build-mac          -> build/mac/Jarvis Chat.app and build/mac/Jarvis-Chat-<version>.dmg
 #
-# The app is signed ad hoc (no Apple developer account), so a copy downloaded
-# from the internet needs one "Open Anyway" in System Settings > Privacy &
-# Security the first time (see the README).
+# There is no Apple developer account, so a copy downloaded from the internet
+# needs one "Open Anyway" in System Settings > Privacy & Security the first time
+# (see the README).
+#
+# On your own Mac the app is signed with a certificate made on this Mac, once
+# ("Jarvis Local Code Signing", in its own keychain). macOS knows an app by its
+# signature: signed ad hoc, every rebuild (every kit update that changes Jarvis
+# Chat) looked like a new app, and macOS asked again for Documents, Desktop,
+# Downloads and the rest. With the same certificate each time, what you allowed
+# once stays allowed. JARVIS_MAC_SIGN=adhoc (kit.env or the environment) signs
+# ad hoc as before; so does any Mac where the certificate can't be made.
 set -eu
 
 [ "$(uname)" = Darwin ] || { echo "bin/build-mac runs on a Mac (on Linux use bin/build)." >&2; exit 1; }
@@ -27,6 +35,48 @@ if [ -z "$QMAKE" ] || [ -z "$DEPLOY" ]; then
   exit 1
 fi
 
+# ---- signing: the same local certificate every build, else ad hoc
+SIGN_NAME="Jarvis Local Code Signing"
+SIGN_KC="$HOME/Library/Keychains/jarvis-signing.keychain-db"
+SIGN_PW="$HOME/.config/jarvis/signing-keychain.pw"   # this keychain's own password (it holds only this key)
+
+local_identity() {   # makes the certificate and its keychain the first time; fails quietly when it can't
+  if [ ! -f "$SIGN_KC" ]; then
+    command -v openssl >/dev/null && command -v security >/dev/null || return 1
+    t="$(mktemp -d)" || return 1
+    (
+      cd "$t" &&
+      printf '[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=%s\n[ext]\nbasicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,codeSigning\n' "$SIGN_NAME" > c.cnf &&
+      openssl req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -days 7300 -config c.cnf >/dev/null 2>&1 &&
+      # (Apple's security reads only the older PKCS#12 encryption: -legacy on OpenSSL 3, nothing to add on LibreSSL)
+      { openssl pkcs12 -export -legacy -inkey k.pem -in c.pem -out c.p12 -passout pass:jarvis >/dev/null 2>&1 ||
+        openssl pkcs12 -export -inkey k.pem -in c.pem -out c.p12 -passout pass:jarvis >/dev/null 2>&1; } &&
+      mkdir -p "$(dirname "$SIGN_PW")" &&
+      ( umask 077; LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32 > "$SIGN_PW" ) &&
+      pw="$(cat "$SIGN_PW")" && [ -n "$pw" ] &&
+      security create-keychain -p "$pw" "$SIGN_KC" >/dev/null 2>&1 &&
+      security set-keychain-settings "$SIGN_KC" >/dev/null 2>&1 &&   # never locks itself
+      security unlock-keychain -p "$pw" "$SIGN_KC" >/dev/null 2>&1 &&
+      security import c.p12 -k "$SIGN_KC" -P jarvis -T /usr/bin/codesign >/dev/null 2>&1 &&
+      security set-key-partition-list -S apple-tool:,apple: -s -k "$pw" "$SIGN_KC" >/dev/null 2>&1
+    ) || { rm -rf "$t" "$SIGN_KC" "$SIGN_PW"; return 1; }
+    rm -rf "$t"
+  fi
+  [ -s "$SIGN_PW" ] && security unlock-keychain -p "$(cat "$SIGN_PW")" "$SIGN_KC" >/dev/null 2>&1
+}
+
+sign_app() {
+  mode="${JARVIS_MAC_SIGN:-}"
+  [ -n "$mode" ] || mode="$(sed -n 's/^JARVIS_MAC_SIGN="\{0,1\}\([a-z]*\).*/\1/p' "$HOME/.config/jarvis/kit.env" 2>/dev/null | tail -1)"
+  if [ "$mode" != adhoc ] && local_identity \
+     && codesign --force --deep --keychain "$SIGN_KC" --sign "$SIGN_NAME" "$1" 2>/dev/null; then
+    echo "Signed with $SIGN_NAME (macOS keeps what you allowed across updates)"
+    return 0
+  fi
+  [ "$mode" = adhoc ] || echo "Signed ad hoc (the local certificate couldn't be used)"
+  codesign --force --deep --sign - "$1"
+}
+
 VERSION="$(sed -n 's/^VERSION = //p' "$ROOT/jarvis-chat.pro")"
 OUT="$ROOT/build/mac"
 APP="$OUT/Jarvis Chat.app"
@@ -43,7 +93,7 @@ make -j"$(sysctl -n hw.ncpu)"
 # the app, so it runs on a Mac without Homebrew.
 "$DEPLOY" jarvis-chat.app -qmldir="$ROOT/src" -always-overwrite
 mv jarvis-chat.app "$APP"
-codesign --force --deep --sign - "$APP"
+sign_app "$APP"
 
 STAGE="$OUT/dmg"
 mkdir "$STAGE"
