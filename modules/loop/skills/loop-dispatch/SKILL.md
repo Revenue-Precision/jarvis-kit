@@ -40,6 +40,8 @@ straight, and decide the next step. The scripts are in `~/.claude/loop-bin/` (`$
   call per role, or several in one message for steps that run in parallel (they run together; the call returns when
   all are done). Only end your turn when no role is running. Launchers set `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`
   as a second guard.
+- No QA step when the spec's Screens list says nothing users see changes (B-2: guards, caps, tests). Note it in
+  PROGRESS.md; the reviewer confirms the diff changes no page, text or flow, or asks for QA.
 - Builds are heavy: one build on the machine at a time, `.next` deleted after each. A checker and a builder never
   run together on one checkout.
 
