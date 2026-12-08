@@ -6,7 +6,8 @@ can be compared page by page with `diff -r` (the "pages unchanged" check).
 
 Takes .html/.rsc/.body/.meta files. Replaces the build id, %%drp hashes and the hashed names of /_next/static chunks,
 css and media. Writes the normalised files under OUT_DIR and one "sha256  ./path" line per file to MANIFEST.txt.
-Same result as dry run 1's two-pass normaliser (builder-r3-normalise-1.py then -2.py), so its saved baselines still compare.
+Text files come out as dry run 1's two-pass normaliser made them. Binary bodies (images) are copied byte for byte:
+that normaliser read them as text and turned CRLF into LF, so its saved PNGs differ from a fresh build's.
 """
 import hashlib, os, re, sys
 if len(sys.argv) != 4: print(__doc__); sys.exit(2)
@@ -22,11 +23,16 @@ for root, _, files in os.walk(src):
     for f in files:
         if not f.endswith((".html", ".rsc", ".body", ".meta")): continue
         p = os.path.join(root, f); rel = os.path.relpath(p, src)
-        t = open(p, "rb").read().decode("utf8", "replace")
+        raw = open(p, "rb").read()
+        o = os.path.join(dst, rel); os.makedirs(os.path.dirname(o), exist_ok=True)
+        try:
+            t = raw.decode("utf8")
+        except UnicodeDecodeError:   # an image or other binary body: copied byte for byte, never as text
+            open(o, "wb").write(raw)
+            lines.append(hashlib.sha256(raw).hexdigest() + "  ./" + rel); continue
         for r, s in PASS1: t = r.sub(s, t)
         t = PASS2.sub(r"\1H\2", t)
-        o = os.path.join(dst, rel); os.makedirs(os.path.dirname(o), exist_ok=True)
-        open(o, "w").write(t)
+        open(o, "w", encoding="utf-8", newline="").write(t)
         lines.append(hashlib.sha256(t.encode()).hexdigest() + "  ./" + rel)
 lines.sort(key=lambda l: l[66:])
 open(manifest, "w").write("\n".join(lines) + "\n")
