@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# loop-baseline: run one command on another commit of the SAME checkout, then come back. No worktree, no clone.
+#   loop-baseline REPO REF -- COMMAND...
+# Refuses if the tree has changes (tracked or untracked, ignored files aside). Checks out REF (detached), runs
+# COMMAND from REPO, and always checks the starting branch out again, even if COMMAND fails or is interrupted.
+# Prints the commit it ran at. Exit: COMMAND's exit code; 2 bad use; 3 the tree wasn't clean or the switch failed.
+set -uo pipefail
+[ $# -ge 4 ] && [ "$3" = "--" ] || { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+repo=$1 ref=$2; shift 3
+cd "$repo" || exit 2
+[ -z "$(git status --porcelain)" ] || { echo "loop-baseline: $repo has changes; commit or ask first" >&2; exit 3; }
+start=$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)
+back() { git checkout --quiet "$start" && echo "loop-baseline: back on $start at $(git rev-parse --short HEAD)" >&2; }
+trap back EXIT INT TERM
+git checkout --quiet --detach "$ref" || { echo "loop-baseline: can't check out $ref" >&2; exit 3; }
+echo "loop-baseline: running at $ref ($(git rev-parse --short HEAD)) in $repo" >&2
+"$@"

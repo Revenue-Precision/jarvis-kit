@@ -2,6 +2,7 @@
 # modules/loop/link.sh: link the agent-loop roles and skills into Claude Code for this user.
 #   agents/<role>.md   -> ~/.claude/agents/<role>.md
 #   skills/<name>/     -> ~/.claude/skills/<name>
+#   bin/               -> ~/.claude/loop-bin   (the loop's tools: loop-run, loop-shot.mjs, no-model-guard.cjs, …)
 # Links point at this checkout, so a `git pull` (or the kit's auto-update) updates every role at once.
 # A file or folder that is already there and differs is never overwritten: it's reported and kept.
 # Usage: link.sh [--dry-run] [--check] [--remove] [--help]   (CLAUDE_DIR overrides ~/.claude)
@@ -17,7 +18,7 @@ esac
 linked=0 same=0 kept=0 todo=0 removed=0
 
 ours() {   # $1 = an existing symlink: does it point into a modules/loop folder (this or an older checkout)?
-  case $(readlink "$1") in */modules/loop/agents/*|*/modules/loop/skills/*) return 0 ;; esac; return 1
+  case $(readlink "$1") in */modules/loop/agents/*|*/modules/loop/skills/*|*/modules/loop/bin) return 0 ;; esac; return 1
 }
 identical() { if [ -d "$1" ]; then diff -rq "$1" "$2" >/dev/null 2>&1; else cmp -s "$1" "$2"; fi; }
 
@@ -45,6 +46,7 @@ one() {   # $1 = source in this checkout, $2 = destination in ~/.claude
 
 for f in "$SRC"/agents/*.md; do one "$f" "$CD/agents/$(basename "$f")"; done
 for d in "$SRC"/skills/*/; do d=${d%/}; one "$d" "$CD/skills/$(basename "$d")"; done
+one "$SRC/bin" "$CD/loop-bin"
 
 case $mode in
   remove) echo "loop roles: removed $removed link(s) (only links into modules/loop; your own files untouched)"; exit 0 ;;

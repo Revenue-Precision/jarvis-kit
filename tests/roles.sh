@@ -79,10 +79,34 @@ check "link.sh: links every role and skill, exit 3 because one of yours differs"
 check "link.sh: your different planner.md is kept, untouched" "[ ! -L '$CL/agents/planner.md' ] && [ \"\$(cat '$CL/agents/planner.md')\" = 'my own planner' ] && grep -q 'KEPT .*agents/planner.md' '$T/roles-link.log'"
 check "link.sh: an identical copy becomes a link" "[ -L '$CL/skills/loop-seo' ]"
 CLAUDE_DIR=$CL "$LR/link.sh" > "$T/roles-link2.log" 2>&1
-check "link.sh again: nothing new, still keeps yours" "grep -q '0 linked, 22 already linked, 1 kept' '$T/roles-link2.log'"
+check "link.sh again: nothing new, still keeps yours" "grep -q '0 linked, 24 already linked, 1 kept' '$T/roles-link2.log'"
 rm "$CL/agents/planner.md"; ln -s /old/checkout/modules/loop/agents/planner.md "$CL/agents/planner.md"
 CLAUDE_DIR=$CL "$LR/link.sh" > "$T/roles-link3.log" 2>&1
 check "link.sh relinks its own stale links; --check then passes" "grep -q 'relinked' '$T/roles-link3.log' && CLAUDE_DIR='$CL' '$LR/link.sh' --check >/dev/null"
 echo 'mine' > "$CL/agents/extra.md"
 CLAUDE_DIR=$CL "$LR/link.sh" --remove > /dev/null
 check "link.sh --remove takes away only its own links" "[ -z \"\$(find '$CL' -type l)\" ] && [ -f '$CL/agents/extra.md' ]"
+
+# The loop's tools (modules/loop/bin): run folder, step numbering, evidence check, guard, baseline
+LB=$LR/bin; RF=$T/loop-run
+"$LB/loop-run" init "$RF" --title "Test job" --repo "$KIT" --branch HEAD --base HEAD~1 --from tests > /dev/null 2>&1
+check "loop-run init: JOB.md, REPORT.md with summary markers, PROGRESS.md, evidence/ and screens/" "[ -f '$RF/JOB.md' ] && grep -q 'summary:start' '$RF/REPORT.md' && [ -f '$RF/PROGRESS.md' ] && [ -d '$RF/evidence' ] && [ -d '$RF/screens' ]"
+n=$("$LB/loop-run" start "$RF" copy "first review")
+printf 'Own file body, see evidence/missing.txt\n<!-- report -->\n## 7. Copy (review): fine\n- **Started / ended:** whatever\n- **Input:** x\n- **Verdict:** PASS WITH NOTES\n- **Problems:** None.\n' > "$T/msg.md"
+"$LB/loop-run" finish "$RF" "$n" "$T/msg.md" --own COPY.md --tokens "10k in / 1k out" > /dev/null
+check "loop-run finish: own file saved, section renumbered, times and tokens filled" "grep -q 'Own file body' '$RF/COPY.md' && grep -q '^## 1. Copy (review): fine' '$RF/REPORT.md' && grep -q 'Tokens / cost:\*\* 10k in / 1k out' '$RF/REPORT.md' && ! grep -q 'whatever' '$RF/REPORT.md'"
+check "loop-run finish refuses to overwrite a role's file" "! '$LB/loop-run' finish '$RF' '$n' '$T/msg.md' --own COPY.md >/dev/null 2>&1"
+check "loop-run evidence: a link to a missing file fails" "! '$LB/loop-run' evidence '$RF' > '$T/ev.txt' && grep -q 'MISSING  COPY.md: evidence/missing.txt' '$T/ev.txt'"
+touch "$RF/evidence/missing.txt"
+check "loop-run evidence: passes once the file exists" "'$LB/loop-run' evidence '$RF' >/dev/null"
+check "loop-run diff: diff.patch, diff-stat.txt and log.txt with the head commit" "'$LB/loop-run' diff '$RF' >/dev/null && head -1 '$RF/evidence/log.txt' | grep -q 'head [0-9a-f]\{7\}' && [ -f '$RF/evidence/diff.patch' ]"
+if command -v node >/dev/null; then
+  g=$(LOOP_GUARD_LOG=$T/guard.jsonl node -r "$LB/no-model-guard.cjs" -e 'fetch("https://generativelanguage.googleapis.com/v1/x").then(()=>console.log("SENT"),e=>console.log(e.message))' 2>&1)
+  check "no-model-guard: a Gemini call is refused and logged as bad" "grep -q 'LOOP GUARD: model host blocked' <<<\"\$g\" && grep -q '\"bad\":true' '$T/guard.jsonl'"
+  check "loop-shot.mjs parses" "node --check '$LB/loop-shot.mjs'"
+fi
+G=$T/baseline-repo; git init -q "$G" && git -C "$G" -c user.email=t@example.com -c user.name=t commit -q --allow-empty -m one && git -C "$G" -c user.email=t@example.com -c user.name=t commit -q --allow-empty -m two
+b=$("$LB/loop-baseline" "$G" HEAD~1 -- git log -1 --format=%s 2>/dev/null)
+check "loop-baseline runs at the other commit and switches back" "[ '$b' = one ] && [ \"\$(git -C '$G' log -1 --format=%s)\" = two ] && git -C '$G' symbolic-ref -q HEAD >/dev/null"
+touch "$G/dirty"
+check "loop-baseline refuses a tree with changes" "! '$LB/loop-baseline' '$G' HEAD~1 -- true 2>/dev/null"
