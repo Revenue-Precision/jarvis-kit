@@ -32,9 +32,12 @@ def now():
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
 def minutes(a, b):
+    def parse(s):  # older runs wrote "2026-12-08 13:55" with no offset: read it as local time
+        d = dt.datetime.fromisoformat(s)
+        return d if d.tzinfo else d.astimezone()
     try:
-        return f"{round((dt.datetime.fromisoformat(b) - dt.datetime.fromisoformat(a)).total_seconds() / 60)} min"
-    except ValueError:
+        return f"{round((parse(b) - parse(a)).total_seconds() / 60)} min"
+    except (ValueError, TypeError):
         return "?"
 
 def opts(args, names):
