@@ -31,7 +31,9 @@ straight, and decide the next step. The scripts are in `~/.claude/loop-bin/` (`$
   `loop-run finish RUN $n msg.md [--own COPY.md] --tokens "<from the agent result>"`. Never type a section by hand.
 - Roles that can write save their message as `RUN/.loop/msg-<n>.md`. For review-only roles use
   `loop-run finish RUN n --from-transcript <the agent's output file> --own UX.md`; never retype a message. Give each
-  role its step number in the brief.
+  role its step number in the brief, and its opening time copied from `RUN/.loop/steps.tsv` (`awk -F'\t' -v n=$n
+  '$1==n{print $4}' RUN/.loop/steps.tsv`); never write a time you did not read. `--own` is only for review-only roles;
+  a role that writes its own file (CHECK-r2.md, BUILD-r2.md) is finished without it.
 - A job in parts: tell the first builder part to shoot every "before" screen in the spec (all parts' pages) on the base
   before its first edit. If that was missed, a later part takes them with `loop-baseline` on the base commit.
 - Before security and the reviewer: `loop-run diff RUN` (they have no shell; they read `evidence/diff.patch`).
