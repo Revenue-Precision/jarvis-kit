@@ -9,12 +9,30 @@ The bar (Alex, 9 Dec 2026): premium, macOS-level quality, top-tier apps. "Fine" 
 dashboard was correct, accessible and responsive, and still "chunky, bland, vibecodey, very AI 2025": nobody
 decided what great looked like before building.
 
+## 0. The generic AI look (a fail on sight)
+Finances v2 (9 Dec) followed every rule below and still looked "basic, plain, bland, AI-typical" to Alex, while
+our own ui-ux agent scored it 4/5. Agents rate the default AI aesthetic as "clean". These tells mean generic; two
+or more on a screen is a BLOCK, whatever else scores well:
+- Inter (or the system stack) everywhere, one weight jump, no display face with character.
+- One teal/emerald/indigo accent on white or slate; the "alabaster + obsidian" pair.
+- Every surface the same white card: same radius (12-16px), hairline border, same padding, in a uniform grid.
+- Lucide/Heroicons outline icons on every row and button; a sparkles icon for anything AI; emoji as icons.
+- Left sidebar of icon + label rows, a KPI row or hero card, then a 2x2 of charts and a "recent activity" list.
+- Default Recharts look: area fill fading to nothing, dotted grid, grey axis labels.
+- Even spacing everywhere, so nothing has rhythm; no texture, depth, material or imagery.
+- Pills and badges for every number ("+£768 vs Nov" in a tinted pill).
+
 ## 1. Before building: references and a direction (planner, or a design part before the first build part)
+- Ask for (or use) the person's own taste references first: apps, sites, X/Dribbble posts they like.
 - Study 3 best-in-class products in the same space (for finance: ClearScore, Monzo, Copilot Money, Apple Wallet;
   ask the request for named favourites first and always include them). Use their public sites, app-store
-  screenshots and design write-ups. For each: what makes it feel premium (hierarchy, type, colour, density,
+  screenshots and design write-ups. **Save real screenshots** of each to `RUN/refs/` (loop-shot or download);
+  prose about a reference is not enough, the reviewer compares pixels. For each: what makes it feel premium (hierarchy, type, colour, density,
   motion, charts, empty states), in specific, checkable words, with the URL.
 - Write `RUN/DESIGN.md` (part of the spec, built against, reviewed against):
+  - **Signature:** the one or two distinctive ideas that make it unmistakably this app (a type pairing, a
+    material, a layout break, a custom chart style, a colour story, illustration). Name which generic tells (§0)
+    it avoids and how.
   - **Feel** in one line (e.g. "calm, confident, like Apple Wallet with ClearScore's friendly scores").
   - **Layout:** the first screen, what the eye lands on first, second, third; density; what is NOT on it.
   - **Type:** font (a real one: Inter, Geist, SF-like system stack), the scale (sizes and weights for display,
@@ -22,7 +40,8 @@ decided what great looked like before building.
   - **Colour:** neutrals, one accent, semantic colours (up, down, warning) in light AND dark; no default
     shadcn grey-on-grey; no gradient blobs or decorative glows.
   - **Components:** shadcn base, plus a real chart library (shadcn charts / Recharts, or visx) with proper
-    tooltips, crosshair and keyboard support. Never hand-drawn SVG charts. Icons from one set.
+    tooltips, crosshair and keyboard support. Never hand-drawn SVG charts. Icons: few and chosen; never a sparkles icon for AI, never emoji.
+    Radii, padding and surfaces vary by role (hero, list, control), not one card style for everything.
   - **Motion:** small, purposeful (number tick-ups, chart draw-in, sheet transitions), respects reduced motion.
   - **Product thinking:** the views a real user expects (for money: week, month, year; trends; "where did it go";
     what changed since last time) and the one insight each screen gives. Add them to the criteria, don't leave
@@ -38,7 +57,11 @@ decided what great looked like before building.
   on a grid, consistent radii and spacing.
 
 ## 3. Taste review (ui-ux, after the defect checklist)
-Judge the screenshots side by side with the references' screenshots and DESIGN.md. Score each 1-5, with the
+First the §0 tells: list every one you can see, with the screenshot. Two or more is a BLOCK.
+Then judge the screenshots side by side with the saved reference screenshots (`RUN/refs/`) and DESIGN.md.
+**Calibration:** 5 = could sit in Apple's, Linear's or Copilot's own marketing; 4 = a designer would ask who
+made it; 3 = clean, competent, generic (finances v2 was a 3, not a 4); 2 = the default shadcn/AI look (finances
+v1); 1 = broken. Score 4 only if you can name what makes it distinctive. Score each 1-5, with the
 reason in specific words and the screenshot:
 - [ ] **First impression:** would someone who uses the reference apps call this premium? Or "a template"?
 - [ ] **Hierarchy:** one clear focal point per screen; secondary info quieter; nothing shouting.
@@ -49,5 +72,5 @@ reason in specific words and the screenshot:
       identical boxes.
 - [ ] **Detail:** hover, focus, empty, loading, transitions all feel designed.
 - [ ] **Product:** the views and insights in DESIGN.md exist and answer real questions.
-Any score under 4 is a BLOCK with the smallest change that lifts it (file, what to change, which reference to
+Any score under 4 is a BLOCK, so is a Signature that isn't visible in the screenshots, with the smallest change that lifts it (file, what to change, which reference to
 copy). "Looks generic / AI template" is a valid blocker when the scores back it.
