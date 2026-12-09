@@ -38,7 +38,7 @@ Specialists by diff (`evidence/diff-stat.txt`), not by habit; each runs once per
 |---|---|
 | words users read (content, messages, legal pages) | copy |
 | metadata, sitemap, robots, structured data, page routes | seo |
-| a screen's layout or a flow | ui-ux |
+| a screen's layout or a flow | ui-ux (defects and taste, `loop-design`) |
 | checkout, pricing, a promise or a legal page | legal, growth |
 | routes, auth, payments, cookies, env, headers, dependencies | security |
 | data sources, imports, computed values | data |
@@ -143,6 +143,8 @@ done and what is left. Note it under Problems.
 context), else start the step again with the same number's brief; note it under Problems.
 
 ## 8b. Size of the loop by job
+- A new small app: one builder part (the planner's design-system setup and features together), then check with
+  ui-ux (taste included), one fix round, review, QA. Aim for about 30 minutes; never skip DESIGN.md or taste.
 - S (copy, small UI, one part): plan (one screen), build, check with the specialists the diff calls for, QA, report.
   The reviewer stays (about 2 min a job): it reads the packet, the diff and the checker's table, nothing else.
 - M: the full order above. L or risky (payments, security, data, other-country): full order and full proof.

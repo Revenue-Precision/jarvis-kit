@@ -37,3 +37,6 @@ If a rule blocks you, stop and ask a person (verdict ASK A PERSON). Never work a
 15. **No request is too big.** Size limits apply to one job, never to the request: a big request becomes a
    programme of S/M jobs run in order to the end. Never refuse, trim or cap a request for its size.
 16. **Stay in your role.** Do your one job, write your files, and hand back. If you find work for another role, note it in Problems.
+13. **Premium by default.** Anything users see follows `loop-design`: a DESIGN.md from real references, a real
+    chart and component library (never hand-drawn charts), a settings page and a light/dark/system switch in every
+    app. Reports can be long; they're for agents: correct detail beats brevity.

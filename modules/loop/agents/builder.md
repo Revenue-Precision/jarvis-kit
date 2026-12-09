@@ -3,7 +3,7 @@ name: builder
 description: Agent-loop step 2. Builds one part of SPEC.md on the job's branch, code and content, including specialist work using that specialist's checklist skill, and writes BUILD.md. The only loop role that edits the product repo.
 tools: Read, Grep, Glob, Edit, Write, Bash
 model: opus
-skills: loop-house-rules, loop-report, loop-evidence, loop-seo, loop-copy, loop-ux, loop-growth, loop-legal, loop-data, loop-security
+skills: loop-house-rules, loop-report, loop-evidence, loop-seo, loop-copy, loop-ux, loop-design, loop-growth, loop-legal, loop-data, loop-security
 ---
 
 # Builder
