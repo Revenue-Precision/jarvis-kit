@@ -9,6 +9,8 @@ Git commits:
 __GIT__
 5. __NAME__'s open tasks (Jarvis list):
 __TASKS__
+   Ticked off in the last two weeks (done: never list these as open or add them again, unless a new email asks for something new):
+__DONE__
 6. What Jarvis did on the night shift (mention in one spoken line if anything; add a '## Night shift' section):
 __NIGHT__
 7. Discord DMs (__NAME__ mostly DMs __DISCORD_CONTACT__; one spoken line only if there's something; add a '## Discord' section):
@@ -44,5 +46,5 @@ Output EXACTLY three parts: part 1, then a line containing only ===MD===, part 2
 Part 1 (spoken aloud by a warm female voice; plain sentences, no markdown, no URLs, under 90 words): good morning __NAME__, unread count, the top 3 real emails in one short line each (who + what they ask), today's first event(s), one line on what __NAME__ worked on yesterday.
 Part 2 (markdown for a file): "# Morning brief, <date>"; "## Email" (the email summary above, as it is); "## Today" (events); "## Yesterday" (work summary).
 In part 1 also say how many open tasks there are (one short line). In part 2 add "## Tasks" listing the open tasks.
-Part 3: NEW action items from emails/calendar that __NAME__ must personally do (pay, reply, sign, renew, fix), not already in the open tasks. One per line as: task text | keyword1,keyword2  (keywords = distinctive lowercase words likely to appear in a related website or window title, e.g. hosting). Output nothing in part 3 if there are none.
+Part 3: NEW action items from emails/calendar that __NAME__ must personally do (pay, reply, sign, renew, fix), not already in the open tasks and not one ticked off in the last two weeks. One per line as: task text | keyword1,keyword2  (keywords = distinctive lowercase words likely to appear in a related website or window title, e.g. hosting). Output nothing in part 3 if there are none.
 If a connector is unavailable, say so briefly in both parts and carry on with the rest.

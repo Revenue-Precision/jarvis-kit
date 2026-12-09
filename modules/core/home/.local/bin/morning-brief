@@ -34,6 +34,7 @@ PROMPT=${PROMPT//__WORK__/${WORK:-nothing changed}}
 PROMPT=${PROMPT//__GIT__/${GIT:-none}}
 PROMPT=${PROMPT//__NIGHT__/$(cat ~/.local/share/jarvis/night/"$(date +%F)".md 2>/dev/null || echo nothing)}
 PROMPT=${PROMPT//__TASKS__/$(~/.local/bin/jtask list)}
+PROMPT=${PROMPT//__DONE__/$(~/.local/bin/jtask recent 2>/dev/null || echo none)}
 PROMPT=${PROMPT//__WORKCTX__/$(cat "$WORKCTX" 2>/dev/null || echo none)}
 PROMPT=${PROMPT//__BACKLOG__/$(cat "$BACKLOG" 2>/dev/null || echo none)}
 PROMPT=${PROMPT//__BACKLOG_IDS__/$(~/.local/bin/jarvis-backlog list 2>/dev/null || echo none)}
