@@ -1,6 +1,7 @@
 # Jarvis landing page
 
-A static page: `index.html`, `styles.css`, `app.js`, and the files under `assets/` and `vendor/`. No build step.
+A static page: `index.html`, `styles.css`, `app.js`, and the files under `assets/` and `vendor/`, plus one small
+function in `api/`. No build step.
 
 - **Preview:** `python3 -m http.server -d site 8080`, then open http://localhost:8080.
 - **Deploy:** the Vercel project `jarvis-landing` (root directory `site`) builds this folder on every push to the
@@ -9,6 +10,14 @@ A static page: `index.html`, `styles.css`, `app.js`, and the files under `assets
 - **Copy** is in `index.html` (Portuguese). The interactive parts (the app tour, agent templates, timeline, model router,
   installer and where-it-runs demo) are in `app.js`, written with plain `React.createElement`.
 - **Screens** are in `assets/app/`. To change one, replace the file and keep its name and size.
+- **The installer asks for an email first.** `api/subscribe.js` (a Vercel function) checks the address (its shape, and
+  that its domain takes mail), keeps it as a contact in Resend, sends the thank-you email with the install line, and
+  only then answers with the lines for Mac, Linux and Windows. One email per address; a browser that has unlocked it
+  once keeps the lines. The email's words and the install lines are in that file. It needs these in the Vercel
+  project's environment: `RESEND_API_KEY`, and optionally `RESEND_SEGMENT_ID` (the segment new contacts join),
+  `JARVIS_FROM` (the sender) and `JARVIS_REPLY_TO`. A plain static host can't run it: without the function the
+  form says to try later.
+- **Windows** installs from the `windows` branch (`git clone -b windows ...`) until that branch is merged.
 - **If the address changes** (a custom domain): update `og:url`, the canonical link, `og:image` and `twitter:image` in
   `index.html`.
 

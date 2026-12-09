@@ -233,35 +233,56 @@ function RouterBlock() {
 }
 
 /* ---------- Installer ---------- */
-const CMD = {
-  mac:'git clone https://github.com/Revenue-Precision/jarvis-kit && cd jarvis-kit && ./install-mac.sh',
-  linux:'git clone https://github.com/Revenue-Precision/jarvis-kit && cd jarvis-kit && ./install.sh'
-};
-const REQ = {mac:'macOS 13 ou posterior · Apple Silicon (M1 ou mais recente) · Homebrew', linux:'Omarchy (Arch com Hyprland)', win:'ainda não disponível', cloud:'em breve'};
+/* The install lines come from /api/subscribe once the visitor gives an email address (see site/api/subscribe.js). */
+const REQ = {mac:'macOS 13 ou posterior · Apple Silicon (M1 ou mais recente) · Homebrew', linux:'Omarchy (Arch com Hyprland)', win:'Windows 10 (1809) ou 11 · PowerShell', cloud:'em breve'};
+const GATE_KEY = 'jv-install';
+const GATE_ERR = {invalid:'Esse endereço não parece válido. Confirme e tente outra vez.', later:'Não foi possível agora. Tente outra vez daqui a pouco.'};
 function Installer() {
   const [os, setOs] = useS('mac'), [copied, setCopied] = useS(false);
+  const [cmds, setCmds] = useS(null), [email, setEmail] = useS(''), [trap, setTrap] = useS(''), [busy, setBusy] = useS(false), [err, setErr] = useS(null), [fresh, setFresh] = useS(false);
   const tR = useR();
-  const copy = () => { if (navigator.clipboard) navigator.clipboard.writeText(CMD[os]).catch(() => {}); setCopied(true); clearTimeout(tR.current); tR.current = setTimeout(() => setCopied(false), 1600); };
+  useE(() => { try { const s = JSON.parse(localStorage.getItem(GATE_KEY) || 'null'); if (s && s.mac && s.linux && s.win) setCmds(s); } catch (e) {} }, []);
+  const copy = () => { if (navigator.clipboard) navigator.clipboard.writeText(cmds[os]).catch(() => {}); setCopied(true); clearTimeout(tR.current); tR.current = setTimeout(() => setCopied(false), 1600); };
+  const ask = ev => {
+    ev.preventDefault(); if (busy) return;
+    setBusy(true); setErr(null);
+    fetch('/api/subscribe', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email:email, os:os, website:trap})})
+      .then(r => r.json().catch(() => ({})).then(d => {
+        if (r.ok && d.ok && d.commands) { setCmds(d.commands); setFresh(true); try { localStorage.setItem(GATE_KEY, JSON.stringify(d.commands)); } catch (e) {} }
+        else setErr(GATE_ERR[d.error] || GATE_ERR.later);
+      }))
+      .catch(() => setErr(GATE_ERR.later))
+      .then(() => setBusy(false));
+  };
   const tabs = [['mac', 'Mac', 'apple'], ['linux', 'Linux', 'linux'], ['win', 'Windows', null], ['cloud', 'Nuvem', null]];
+  const gate = h('form', {role:'tabpanel', onSubmit:ask, noValidate:true, style:{display:'flex', flexDirection:'column', gap:'14px', padding:'26px 20px 24px 24px'}},
+    h('label', {htmlFor:'jv-email', style:{font:'500 18px/1.3 Geist', letterSpacing:'-0.02em'}}, 'Diga-nos o seu email e mostramos a linha de instalação.'),
+    h('div', {style:{display:'flex', flexWrap:'wrap', gap:'10px'}},
+      h('input', {id:'jv-email', type:'email', name:'email', required:true, autoComplete:'email', inputMode:'email', placeholder:'nome@empresa.pt', value:email, onChange:e => { setEmail(e.target.value); setErr(null); }, 'aria-invalid':err ? 'true' : 'false', 'aria-describedby':'jv-email-note', style:{flex:'1 1 260px', minWidth:0, font:'400 16px/1.2 Geist', color:'var(--ink)', background:'rgba(226,240,233,.05)', border:'1px solid ' + (err ? 'var(--soon)' : 'var(--line-strong)'), borderRadius:'999px', padding:'13px 18px', outlineOffset:'2px'}}),
+      h('input', {type:'text', name:'website', tabIndex:-1, autoComplete:'off', 'aria-hidden':'true', value:trap, onChange:e => setTrap(e.target.value), style:{position:'absolute', left:'-9999px', width:'1px', height:'1px', opacity:0}}),
+      h('button', {type:'submit', disabled:busy, className:'jv-btn', style:{flex:'none', font:'600 15px/1 Geist', color:'var(--on-accent)', background:'var(--accent)', border:0, borderRadius:'999px', padding:'14px 22px', cursor:busy ? 'default' : 'pointer', opacity:busy ? .7 : 1, whiteSpace:'nowrap'}}, busy ? 'A confirmar…' : 'Ver a instalação')),
+    h('span', {id:'jv-email-note', role:err ? 'alert' : null, style:{font:'400 13px/1.5 Geist', color:err ? 'var(--soon)' : 'var(--dim)'}}, err || 'Enviamos-lhe a mesma linha por email e, de vez em quando, novidades do Jarvis. Pode sair quando quiser.'));
+  const line = cmds ? h('div', {role:'tabpanel', style:{display:'flex', flexDirection:'column', gap:'14px', padding:'26px 20px 26px 24px'}},
+    h('div', {style:{display:'flex', alignItems:'center', gap:'14px', flexWrap:'wrap'}},
+      h('code', {key:os, style:{flex:'1 1 360px', minWidth:0, font:'400 14px/1.7 ' + MF, color:'var(--ink)', wordBreak:'break-all', animation:'jv-fade .3s both'}}, h('span', {style:{color:'var(--accent)', userSelect:'none'}}, os === 'win' ? '> ' : '$ '), cmds[os]),
+      h('button', {type:'button', onClick:copy, style:{flex:'none', display:'flex', alignItems:'center', gap:'8px', font:'500 13px/1 Geist', color:copied ? 'var(--on-accent)' : 'var(--ink)', background:copied ? 'var(--accent)' : 'rgba(226,240,233,.06)', border:'1px solid ' + (copied ? 'var(--accent)' : 'var(--line-strong)'), borderRadius:'999px', padding:'11px 16px', cursor:'pointer', transition:'all .2s'}}, copied ? '✓ Copiado' : 'Copiar')),
+    os === 'win' ? h('span', {style:{font:'400 13px/1.5 Geist', color:'var(--dim)'}}, 'No PowerShell. A primeira versão para Windows traz os agentes, as rotinas, a voz e o Jarvis Chat.') : null,
+    fresh ? h('span', {role:'status', style:{font:'400 13px/1.5 Geist', color:'var(--accent)'}}, 'Obrigado. Enviámos esta linha para o seu email.') : null) : null;
   return h('div', {style:{borderRadius:'22px', padding:'1px', background:'linear-gradient(180deg, rgba(34,217,143,.45), rgba(226,240,233,.08) 40%, rgba(226,240,233,.05))', boxShadow:'0 40px 90px -40px rgba(0,0,0,.9), 0 0 80px -40px rgba(34,217,143,.4)'}},
     h('div', {style:{borderRadius:'21px', background:'#050908', overflow:'hidden'}},
       h('div', {style:{display:'flex', flexWrap:'wrap', alignItems:'center', gap:'12px', padding:'12px 14px', borderBottom:'1px solid var(--line)'}},
-        h('div', {role:'tablist', 'aria-label':'Onde quer correr o Jarvis', style:{display:'flex', gap:'4px'}},
+        h('div', {role:'tablist', 'aria-label':'Onde quer correr o Jarvis', style:{display:'flex', flexWrap:'wrap', gap:'4px'}},
           ...tabs.map(([id, n, slug]) => { const on = os === id; return h('button', {key:id, type:'button', role:'tab', 'aria-selected':on, onClick:() => { setOs(id); setCopied(false); }, style:{display:'flex', alignItems:'center', gap:'8px', font:'500 14px/1 Geist', color:on ? 'var(--ink)' : 'var(--muted)', background:on ? 'rgba(226,240,233,.08)' : 'transparent', border:'1px solid ' + (on ? 'var(--line-strong)' : 'transparent'), borderRadius:'10px', padding:'9px 14px', cursor:'pointer'}}, slug ? h(Logo, {slug:slug, size:14, op:on ? .9 : .6}) : null, n); })),
         h('span', {style:{flex:1}}),
         h('span', {style:{font:'400 11px/1 ' + MF, color:'var(--dim)'}}, REQ[os])),
-      os === 'win'
-        ? h('div', {role:'tabpanel', style:{padding:'32px 24px', display:'flex', flexDirection:'column', gap:'8px'}}, h('span', {style:{font:'500 18px/1.3 Geist'}}, 'O Windows ainda não está disponível.'), h('span', {style:{font:'400 15px/1.5 Geist', color:'var(--muted)'}}, 'Acompanhe o repositório para novidades.'))
-        : os === 'cloud'
+      os === 'cloud'
         ? h('div', {role:'tabpanel', style:{padding:'32px 24px', display:'flex', flexWrap:'wrap', alignItems:'center', gap:'16px 24px'}}, h('span', {style:{flex:'1 1 360px', display:'flex', flexDirection:'column', gap:'8px'}}, h('span', {style:{font:'500 18px/1.3 Geist'}}, 'A nuvem Jarvis está a caminho.'), h('span', {style:{font:'400 15px/1.5 Geist', color:'var(--muted)'}}, 'Sem nada para instalar: cada agente tem o seu próprio computador na nuvem e continua a trabalhar com o seu portátil fechado.')), h('a', {href:'https://github.com/Revenue-Precision/jarvis-kit', className:'jv-ghost', style:{flex:'none', font:'500 13px/1 Geist', color:'var(--ink)', textDecoration:'none', border:'1px solid var(--line-strong)', borderRadius:'999px', padding:'11px 16px'}}, 'Acompanhar no GitHub ↗'))
-        : h('div', {role:'tabpanel', style:{display:'flex', alignItems:'center', gap:'14px', padding:'26px 20px 26px 24px', flexWrap:'wrap'}},
-            h('code', {key:os, style:{flex:'1 1 360px', minWidth:0, font:'400 14px/1.7 ' + MF, color:'var(--ink)', wordBreak:'break-all', animation:'jv-fade .3s both'}}, h('span', {style:{color:'var(--accent)', userSelect:'none'}}, '$ '), CMD[os]),
-            h('button', {type:'button', onClick:copy, style:{flex:'none', display:'flex', alignItems:'center', gap:'8px', font:'500 13px/1 Geist', color:copied ? 'var(--on-accent)' : 'var(--ink)', background:copied ? 'var(--accent)' : 'rgba(226,240,233,.06)', border:'1px solid ' + (copied ? 'var(--accent)' : 'var(--line-strong)'), borderRadius:'999px', padding:'11px 16px', cursor:'pointer', transition:'all .2s'}}, copied ? '✓ Copiado' : 'Copiar'))));
+        : cmds ? line : gate));
 }
 
 /* ---------- Onde corre: portátil fechado ---------- */
 const PLACES = [
-  {id:'local', n:'No seu computador', sub:'Mac e Linux', tag:'disponível'},
+  {id:'local', n:'No seu computador', sub:'Mac, Linux e Windows', tag:'disponível'},
   {id:'server', n:'No seu servidor', sub:'uma linha por SSH', tag:'em breve'},
   {id:'cloud', n:'Na nuvem Jarvis', sub:'um computador por agente', tag:'em breve'}
 ];
