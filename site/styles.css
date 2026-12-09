@@ -166,3 +166,13 @@ img{max-width:100%}
 .jv-close .jv-primary{background:#06120D;color:#E4EFE9!important}
 .jv-plainlink{font:500 16px/1 Geist;color:#06120D!important;text-underline-offset:5px}
 .jv-close :focus-visible{outline-color:#06120D}
+
+/* PT / EN */
+html.jv-wait body{visibility:hidden}
+.jv-lang{display:flex;flex:none;border:1px solid var(--line-strong);border-radius:999px;padding:3px}
+.jv-lang a{font:500 12px/1 'Geist Mono',ui-monospace,monospace;color:var(--muted);text-decoration:none;padding:7px 9px;border-radius:999px}
+.jv-lang a:hover{color:var(--ink)}
+html[data-lang="pt"] .jv-lang a[data-l="pt"],html[data-lang="en"] .jv-lang a[data-l="en"]{color:var(--bg);background:var(--ink)}
+html:not([data-lang]) .jv-lang a[data-l="pt"]{color:var(--bg);background:var(--ink)}
+@media (max-width:520px){header>div:first-child{gap:10px!important}.jv-lang a{padding:7px 7px}header .jv-btn{padding:11px 13px!important}}
+@media (max-width:440px){header>div:first-child>a:first-child>span{display:none}}

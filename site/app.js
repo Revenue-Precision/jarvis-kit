@@ -245,7 +245,7 @@ function Installer() {
   const ask = ev => {
     ev.preventDefault(); if (busy) return;
     setBusy(true); setErr(null);
-    fetch('/api/subscribe', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email:email, os:os, website:trap})})
+    fetch('/api/subscribe', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email:email, os:os, website:trap, lang:window.JV_LANG === 'en' ? 'en' : 'pt'})})
       .then(r => r.json().catch(() => ({})).then(d => {
         if (r.ok && d.ok && d.commands) { setCmds(d.commands); setFresh(true); try { localStorage.setItem(GATE_KEY, JSON.stringify(d.commands)); } catch (e) {} }
         else setErr(GATE_ERR[d.error] || GATE_ERR.later);
