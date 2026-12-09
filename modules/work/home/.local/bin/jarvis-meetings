@@ -37,6 +37,7 @@ refresh)
   json=$(sed -n '/^\[/,/^\]/p' <<<"$out"); [ -z "$json" ] && json=$(grep -oE '\[.*\]' <<<"$out" | head -1)
   if ! jq -e 'type=="array"' <<<"$json" >/dev/null 2>&1; then   # say why in the log, instead of an empty log and exit 2
     if [ -z "$out" ]; then echo "jarvis-meetings refresh: no answer from Claude (signed in? at its limit?); the calendar was not updated" >&2
+    elif grep -qE '^API Error' <<<"$out"; then echo "jarvis-meetings refresh: couldn't reach Claude (network, sign-in or limit); the calendar was not updated: $(head -c 200 <<<"$out" | tr '\n' ' ')" >&2
     else echo "jarvis-meetings refresh: Claude's answer was not a list of events (is Google Calendar connected to your Claude account?); the calendar was not updated: $(head -c 300 <<<"$out" | tr '\n' ' ')" >&2; fi
     exit 1
   fi
