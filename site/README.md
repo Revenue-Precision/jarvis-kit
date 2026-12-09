@@ -7,6 +7,11 @@ function in `api/`. No build step.
 - **Deploy:** the Vercel project `jarvis-landing` (root directory `site`) builds this folder on every push to the
   `mac` branch that changes it, and serves it at https://jarvis-landing-smoky-iota.vercel.app. On any other static host, publish the
   folder as it is.
+- **Two languages.** The page is written in Portuguese; `en.js` holds the English for each piece of Portuguese text
+  (in `index.html` and `app.js`), and `i18n.js` applies it. The PT / EN switch in the header sets it (`?lang=en`,
+  `?lang=pt`); a browser that isn't set to Portuguese starts in English. When you change or add Portuguese text, add its
+  English to `en.js` with exactly the same Portuguese as the key, or that piece stays in Portuguese. The thank-you
+  email has both languages in `api/subscribe.js`.
 - **Copy** is in `index.html` (Portuguese). The interactive parts (the app tour, agent templates, timeline, model router,
   installer and where-it-runs demo) are in `app.js`, written with plain `React.createElement`.
 - **Screens** are in `assets/app/`. To change one, replace the file and keep its name and size.
