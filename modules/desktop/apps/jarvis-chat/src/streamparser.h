@@ -40,8 +40,10 @@ struct ChatEvent {
 class StreamParser {
 public:
     // Claude Code's stream-json, or the Antigravity CLI's (`agy -p
-    // --output-format stream-json`), which has its own event shapes.
-    enum Format { Claude, Agy };
+    // --output-format stream-json`), which has its own event shapes; codex's
+    // (`codex exec --json`) and the Gemini command line's (`gemini
+    // --output-format stream-json`) have theirs.
+    enum Format { Claude, Agy, Codex, Gemini };
     explicit StreamParser(Format format = Claude) : m_format(format) {}
 
     QList<ChatEvent> feed(const QByteArray &chunk);
@@ -54,6 +56,8 @@ public:
 
 private:
     QList<ChatEvent> parseAgy(const QJsonObject &event);
+    QList<ChatEvent> parseCodex(const QJsonObject &event);
+    QList<ChatEvent> parseGemini(const QJsonObject &event);
 
     Format m_format = Claude;
     int m_agyTextStep = -1;  // the agy step whose reply text is streaming
@@ -64,6 +68,10 @@ private:
     // follows in the "assistant" event isn't shown twice.
     QSet<QString> m_streamedMessages;
     QSet<QString> m_agyTools;  // agy tool calls already shown as started
+    QSet<QString> m_startedTools;  // codex's and Gemini's calls already shown as started
+    QString m_reply;           // codex's last message, Gemini's streamed text: the turn's reply
+    QString m_lastError;       // what an error event said, for a turn that fails without words
+    bool m_inText = false;     // Gemini: reply text is streaming (a tool call ends the block)
     bool m_sawResult = false;
 };
 

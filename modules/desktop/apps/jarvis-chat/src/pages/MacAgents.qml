@@ -5,8 +5,11 @@ import "../mac"
 import "AgentText.js" as AgentText
 
 // The Agents tab on a Mac, Plain look (SPEC 4.5 to 4.7): the head ("Agents"
-// and one status line), the Map, the Cards or the List (MacAgentsList.qml), and the
+// and one status line, and at its right the marks of the services the agents work
+// with), the Map, the Cards or the List (MacAgentsList.qml), and the
 // inspector pane on the right with one agent's panel or the suggestions.
+// Under the Map, when the page has room left under every agent, sits the overview
+// (MacAgentsOverview.qml): what needs you, what runs next, and the services by name.
 // Made by AgentsView.qml, whose `tab` holds the state and does the work.
 Item {
     id: macAgents
@@ -15,7 +18,16 @@ Item {
     readonly property var theme: tab.appTheme
 
     readonly property bool scrolled: (flick.visible && flick.contentY > 1) || (listFlick.visible && listFlick.contentY > 1)
+                                     || (templates.visible && !!templates.item && templates.item.scrolled === true)
+    readonly property bool templatesShown: tab.mode === "templates"
+    // The overview under the Map: only where it fits under every agent without the page
+    // scrolling (its cards take three rows of what is left there, or two), in a page wide
+    // enough for its three cards, and never under the floating inspector. The Map is laid
+    // out as if it weren't there.
+    readonly property bool overviewShown: overview.fits && flick.visible && !(inspectorOpen && inspectorFloats)
     readonly property int cardColumns: body.item && body.item.columns ? body.item.columns : 3
+    // The Map's agents in the order it has laid them out (the arrow keys walk them so).
+    readonly property var mapOrder: tab.mode === "map" && body.item && body.item.order ? body.item.order : null
     readonly property bool inspectorOpen: tab.macInspector === "suggestions" || (tab.macInspector === "agent" && tab.current !== null)
     readonly property int inset: pageArea.width < 600 ? Mac.space.xl : Mac.space.xxl
     // In a narrow window the inspector floats over the page instead of taking room from it.
@@ -55,10 +67,13 @@ Item {
             if (r && r.x !== undefined) {
                 const left = body.x + r.x, right = left + r.w + Mac.space.m
                 if (right > inspector.x) {
+                    // The Map: the agent's column moves to the page's inset (a short page puts
+                    // the groups in two columns even here), the column before it out of sight.
+                    if (tab.mode !== "cards") shift = Math.max(0, left - macAgents.inset)
                     // The whole card beside it, when it then fits (its leading edge stays on screen);
                     // else at least its leading edge and title, at the page's inset, the rest under
                     // the inspector's shade (720 pt with the sidebar open has no room for a card).
-                    if (right - inspector.x <= left - Mac.space.l) shift = right - inspector.x
+                    else if (right - inspector.x <= left - Mac.space.l) shift = right - inspector.x
                     else if (left + macAgents.titleRoom > inspector.x) shift = Math.max(0, left - macAgents.inset)
                 }
             }
@@ -79,12 +94,70 @@ Item {
         function onModeChanged() { besideLater.restart() }
     }
 
+    // ---- what the agents work with ----
+    // jarvis-agents gives each agent its tools ([{id, name, used}]): Gmail, Slack, GitHub, the
+    // web, a folder. Their marks sit on the agent's row, and all of them together in the head.
+    // Whether a tool's connection works, by the tool's id: "ok", "off" (not connected, signed
+    // out, not installed), or nothing when nobody knows (the web, a folder, a service that
+    // Settings › Connections doesn't list).
+    readonly property var connectionStates: {
+        const out = {}
+        if (typeof connections === "undefined" || !connections) return out
+        function put(id, ok) { if (ok) out[id] = "ok"; else if (out[id] !== "ok") out[id] = "off" }
+        const services = connections.services
+        for (let i = 0; i < services.length; ++i)
+            if (services[i].state !== "checking")
+                put(services[i].id === "vercel-mcp" ? "vercel" : services[i].id, services[i].state === "ok")
+        const servers = connections.servers   // the person's own MCP servers, by their names
+        for (let i = 0; i < servers.length; ++i)
+            put(String(servers[i].name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""), servers[i].status === "ok")
+        return out
+    }
+    function toolState(id) { return connectionStates[id] || "" }
+    // Every service the agents work with, the one most agents use first (a folder is one agent's own).
+    readonly property var toolsInUse: {
+        const seen = {}, out = []
+        const list = tab.agents
+        for (let i = 0; i < list.length; ++i) {
+            const tools = list[i].tools || []
+            for (let j = 0; j < tools.length; ++j) {
+                if (tools[j].id === "folder") continue
+                let row = seen[tools[j].id]
+                if (!row) { row = seen[tools[j].id] = { id: tools[j].id, name: tools[j].name, agents: 0, used: false }; out.push(row) }
+                row.agents += 1
+                row.used = row.used || tools[j].used === true
+            }
+        }
+        out.sort(function (a, b) { return b.agents - a.agents || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) })
+        return out
+    }
+    // The tool the pointer is on in the head: the agents that work with it light up.
+    property string pickedTool: ""
+    function worksWith(agent, tool) {
+        const tools = agent && agent.tools ? agent.tools : []
+        for (let i = 0; i < tools.length; ++i) if (tools[i].id === tool) return true
+        return false
+    }
+    function openConnections() { if (typeof win !== "undefined" && win.openSettings) win.openSettings("connections") }
+    // Ask once which connections work (Settings › Connections asks again whenever it opens).
+    Component.onCompleted: {
+        if (typeof connections === "undefined" || !connections || connections.checking) return
+        if (!connections.services.some(function (s) { return s.kind === "connector" && s.state !== "checking" })) connections.refresh()
+    }
+
     // ---- words (the Mac's: "Ran 8 h ago · Next today 18:00") ----
     function runLine(a) {
         if (a.state === "off") return qsTr("Off on this Mac")
         const ran = a.state === "running" ? qsTr("Running now")
                   : a.lastMs > 0 ? qsTr("Ran %1").arg(tab.ago(a.lastMs)) : qsTr("Hasn't run yet")
         return ran + " · " + (a.nextMs > 0 ? qsTr("Next %1").arg(nextWords(a.nextMs)) : qsTr("Not scheduled"))
+    }
+    // The short of it, for a row of one line: when it runs next, else when it last ran.
+    function shortLine(a) {
+        if (a.state === "off") return qsTr("Off")
+        if (a.state === "running") return qsTr("Running now")
+        return a.nextMs > 0 ? qsTr("Next %1").arg(nextWords(a.nextMs))
+             : a.lastMs > 0 ? qsTr("Ran %1").arg(tab.ago(a.lastMs)) : qsTr("Not scheduled")
     }
     function nextWords(ms) {
         void translator.language
@@ -128,10 +201,18 @@ Item {
             x: macAgents.inset
             y: Mac.space.xs
             width: pageArea.width - 2 * macAgents.inset
-            MacText { role: "pageTitle"; text: qsTr("Agents") }
-            Row {
-                height: Mac.lineHeight.body
+            MacText { role: "pageTitle"; text: macAgents.templatesShown ? qsTr("Agent Templates") : qsTr("Agents") }
+            MacText {
+                visible: macAgents.templatesShown
                 width: parent.width
+                secondary: true
+                elide: Text.ElideRight
+                text: qsTr("Ready-made agents. Switch one on as it is, or make it yours first.")
+            }
+            Row {
+                visible: !macAgents.templatesShown
+                height: Mac.lineHeight.body
+                width: parent.width - (rail.visible ? rail.width + Mac.space.l : 0)
                 clip: true
                 spacing: 6
                 readonly property int running: tab.agents.filter(function (a) { return a.state === "running" }).length
@@ -165,10 +246,62 @@ Item {
             }
         }
 
+        // What the agents work with, all of it: the services' marks at the right of the head.
+        // Pointing at one lights up the agents that work with it; a click opens Settings ›
+        // Connections. One that isn't connected is faded. As many as the head has room for.
+        // (While the overview shows under the Map, its "Works with" card stands in for it.)
+        Row {
+            id: rail
+            objectName: "toolsRail"
+            readonly property int room: Math.floor((head.width - 300) / (22 + spacing))
+            readonly property int shown: macAgents.toolsInUse.length > room ? Math.max(0, room - 1) : macAgents.toolsInUse.length
+            visible: tab.mode !== "list" && tab.mode !== "templates" && tab.agents.length > 0 && shown > 0
+                     && !macAgents.overviewShown   // (its last card has them all, by name)
+            anchors.right: head.right
+            anchors.bottom: head.bottom
+            anchors.bottomMargin: 1
+            spacing: 5
+            MacText {
+                anchors.verticalCenter: parent.verticalCenter
+                rightPadding: 3
+                role: "callout"
+                secondary: true
+                text: qsTr("Works with")
+            }
+            Repeater {
+                model: rail.visible ? macAgents.toolsInUse.slice(0, rail.shown) : []
+                delegate: BrandTile {
+                    required property var modelData
+                    objectName: "railTool-" + modelData.id
+                    anchors.verticalCenter: parent.verticalCenter
+                    size: 22
+                    brand: modelData.id
+                    label: modelData.name
+                    dimmed: macAgents.toolState(modelData.id) === "off"
+                    ring: macAgents.pickedTool === modelData.id
+                    toolTip: (macAgents.toolState(modelData.id) === "off" ? qsTr("%1 · not connected").arg(modelData.name) : modelData.name)
+                             + " · " + (modelData.agents === 1 ? qsTr("1 agent") : qsTr("%1 agents").arg(modelData.agents))
+                    onHoveredChanged: {
+                        if (hovered) macAgents.pickedTool = modelData.id
+                        else if (macAgents.pickedTool === modelData.id) macAgents.pickedTool = ""
+                    }
+                    TapHandler { onTapped: macAgents.openConnections() }
+                }
+            }
+            MacText {
+                visible: macAgents.toolsInUse.length > rail.shown
+                anchors.verticalCenter: parent.verticalCenter
+                role: "callout"
+                secondary: true
+                tabular: true
+                text: "+" + (macAgents.toolsInUse.length - rail.shown)
+            }
+        }
+
         // A refresh that failed while agents are on screen: say the states may be old.
         MacText {
             id: problem
-            visible: kit.agentsViewError.length > 0 && tab.agents.length > 0
+            visible: kit.agentsViewError.length > 0 && tab.agents.length > 0 && !macAgents.templatesShown
             anchors.top: head.bottom
             anchors.topMargin: 4
             x: macAgents.inset
@@ -182,7 +315,7 @@ Item {
         // The Map or the Cards.
         Flickable {
             id: flick
-            visible: tab.mode !== "list" && tab.agents.length > 0
+            visible: tab.mode !== "list" && !macAgents.templatesShown && tab.agents.length > 0
             anchors.top: problem.visible ? problem.bottom : head.bottom
             anchors.topMargin: Mac.space.l
             anchors.left: parent.left
@@ -191,26 +324,58 @@ Item {
             // How far the page has moved left to keep an agent beside the floating inspector.
             property real sideways: 0
             contentWidth: width + sideways
-            contentHeight: body.height + Mac.space.x40
+            // The Map and the Cards arrange themselves to fit the page in view (fitHeight),
+            // leaving at least `least` under them. 40 sits under them when there is room for
+            // it, and when they can't fit and the page scrolls.
+            readonly property int least: Mac.space.l
+            readonly property real overviewRoom: macAgents.overviewShown ? overview.gap + overview.tall : 0
+            readonly property real under: height - body.height - overviewRoom
+            contentHeight: body.height + overviewRoom + (under >= least ? Math.min(Mac.space.x40, under) : Mac.space.x40)
+            // a layout that fits again takes the page back to its top
+            onContentHeightChanged: if (contentY > 0 && contentHeight <= height) contentY = 0
             boundsBehavior: Flickable.StopAtBounds
             clip: true
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
             Loader {
                 id: body
                 x: macAgents.inset
-                width: Math.max(0, Math.min(Mac.size.dashboard, (macAgents.cardsBeside ? macAgents.width - inspector.width
-                                                                                          : flick.width) - 2 * macAgents.inset))
+                // The page's whole width: the Map and the Cards keep to a dashboard's width
+                // themselves, and go wider only for a column that makes everything fit.
+                width: Math.max(0, (macAgents.cardsBeside ? macAgents.width - inspector.width : flick.width) - 2 * macAgents.inset)
                 // the cards laid out again: keep the selected one in view
                 onWidthChanged: if (macAgents.inspectorOpen && macAgents.inspectorFloats) besideLater.start()
                 source: tab.mode === "cards" ? "MacAgentCards.qml" : "MacAgentsMap.qml"
-                onLoaded: item.width = Qt.binding(function () { return body.width })
+                onLoaded: {
+                    item.width = Qt.binding(function () { return body.width })
+                    item.fitHeight = Qt.binding(function () { return Math.max(0, flick.height - flick.least) })
+                }
+            }
+            // The overview: three cards under the Map, as wide as a dashboard (see overviewShown).
+            Loader {
+                id: overview
+                readonly property int gap: Mac.space.xl
+                readonly property int narrowest: 640
+                readonly property bool fits: status === Loader.Ready && !!item && item.fits === true
+                readonly property real tall: fits ? item.height : 0
+                x: macAgents.inset
+                y: body.y + body.height + gap
+                width: Math.min(Mac.size.dashboard, body.width)
+                active: tab.mode === "map" && tab.agents.length > 0 && width >= narrowest
+                visible: macAgents.overviewShown
+                source: "MacAgentsOverview.qml"
+                onLoaded: {
+                    item.width = Qt.binding(function () { return overview.width })
+                    item.room = Qt.binding(function () { return flick.height - body.height - overview.gap - flick.least })
+                }
             }
             // While the Cards are moved sideways (720 pt with the sidebar open), the cut-off
             // column to the left of the selected card is hidden, and each group's title stays
             // at the page's inset, over its cards as before (a copy: VoiceOver reads the real one).
+            // The Map moved sideways hides the end of the column before the selected one the
+            // same way (its groups' titles are inside their cards, and move with them).
             Item {
                 id: sidewaysCover
-                visible: flick.sideways > 0 && tab.mode === "cards" && !!body.item && !!body.item.blocks
+                visible: flick.sideways > 0 && !!body.item && !!body.item.blocks
                 x: flick.sideways
                 width: inspector.x
                 height: flick.contentHeight
@@ -222,7 +387,7 @@ Item {
                     MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons }
                 }
                 Repeater {
-                    model: sidewaysCover.visible ? body.item.blocks : []
+                    model: sidewaysCover.visible && tab.mode === "cards" ? body.item.blocks : []
                     delegate: Rectangle {
                         required property var modelData
                         readonly property var first: body.item.rowTop(modelData.agents[0].id)
@@ -268,9 +433,22 @@ Item {
             }
         }
 
+        // The Templates: the kit's ready-made agents, as a page of cards (MacAgentTemplates.qml).
+        Loader {
+            id: templates
+            visible: macAgents.templatesShown
+            active: macAgents.templatesShown
+            anchors.top: head.bottom
+            anchors.topMargin: Mac.space.l
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            source: "MacAgentTemplates.qml"
+        }
+
         // No agents yet (or not read yet): the shared empty state, about 35% of the way down.
         Column {
-            visible: tab.mode !== "list" && tab.agents.length === 0
+            visible: tab.mode !== "list" && !macAgents.templatesShown && tab.agents.length === 0
             anchors.horizontalCenter: parent.horizontalCenter
             y: Math.max(head.y + head.height + 40, pageArea.height * 0.35 - height / 2)
             spacing: 14
@@ -290,6 +468,13 @@ Item {
                 kind: "primary"
                 text: qsTr("New Agent…")
                 onClicked: tab.newAgent()
+            }
+            MacButton {
+                visible: kit.agentsViewLoaded && kit.agentsViewError.length === 0 && kit.hasAgentTemplates
+                anchors.horizontalCenter: parent.horizontalCenter
+                kind: "link"
+                text: qsTr("Browse the Templates")
+                onClicked: tab.mode = "templates"
             }
             MacButton {
                 visible: kit.agentsViewLoaded && kit.agentsViewError.length > 0

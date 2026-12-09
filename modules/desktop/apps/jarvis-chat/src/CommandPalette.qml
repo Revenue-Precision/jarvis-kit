@@ -12,7 +12,7 @@ import "mac"
 //   shell.showView(name)        "chat", "today", "work", "agents", "night", "usage", "guide"
 //   shell.openChat(id)          a saved chat
 //   shell.startNewChat()
-//   shell.openSettings(tab)     "general", "voice", "island", "connections", "agents", "shortcuts", "advanced"
+//   shell.openSettings(tab)     "general", "voice", "island", "connections", "models", "agents", "shortcuts", "advanced"
 //   shell.usePrompt(text)       text into the message box
 //   shell.toggleSidebar()       on a Mac the one sidebar (Main.qml)
 //   shell.showShortcuts()
@@ -50,17 +50,10 @@ Popup {
     onOpened: { field.forceActiveFocus(); selected = firstSelectable(0, 1) }
     onQueryChanged: if (opened) chatSearch.restart()
 
-    // The chat search is the backend's (it looks inside the chats too). It is
-    // the sidebar's filter as well, so it is borrowed and given back at once:
-    // the sidebar never shows the palette's words.
-    function searchChats(words) {
-        const kept = backend.searchQuery
-        if (kept === words) return backend.conversations
-        backend.searchQuery = words
-        const found = backend.conversations
-        backend.searchQuery = kept
-        return found
-    }
+    // The chat search is the backend's (it looks inside the chats too), asked for these
+    // words alone: the sidebar's own filter is not touched, and the answer is the
+    // palette's to keep (the sidebar's list would change under it).
+    function searchChats(words) { return backend.findChats(words) }
     Timer {
         id: chatSearch
         interval: 120
@@ -163,7 +156,7 @@ Popup {
           subtitle: qsTr("How to use Jarvis"), keywords: "help" },
     ]
     readonly property var windowCommands: [
-        { title: qsTr("New Chat"), icon: "compose", keys: "⌘N", run: () => shell.startNewChat(), show: !backend.busy },
+        { title: qsTr("New Chat"), icon: "compose", keys: "⌘N", run: () => shell.startNewChat() },
         { title: qsTr("Show or Hide the Sidebar"), icon: "sidebar", keys: "⌃⌘S", run: () => shell.toggleSidebar(), show: true },
         { title: qsTr("Change Working Folder…"), icon: "folder", run: () => backend.pickFolder(), show: true,
           subtitle: backend.displayFolder, keywords: "directory project" },
@@ -187,6 +180,8 @@ Popup {
           keywords: "controls hud motion" },
         { title: qsTr("Connections Settings"), icon: "plug", tab: "connections",
           subtitle: qsTr("Gmail, Calendar, GitHub, Vercel, the Hub, MCP servers"), keywords: "connect sign in" },
+        { title: qsTr("Models Settings"), icon: "sparkle", tab: "models",
+          subtitle: qsTr("ChatGPT, Gemini, Grok, a model on this computer"), keywords: "connect api key ollama routing local llm" },
         { title: qsTr("Agents Settings"), icon: "agents", tab: "agents", subtitle: qsTr("Notes, improvements, which agents run here") },
         { title: qsTr("Shortcuts Settings"), icon: "keyboard", tab: "shortcuts", subtitle: qsTr("Keys, slash commands, things to ask"),
           keywords: "commands" },
@@ -209,8 +204,8 @@ Popup {
             const rows = [
                 { title: qsTr("Run %1 Now").arg(name), subtitle: status, icon: "play", keys: "⌘↩", run: run, alt: run,
                   verb: qsTr("Run"), keywords: "agent", show: a.state !== "running" },
-                { title: qsTr("Talk to %1").arg(name), subtitle: qsTr("A terminal with a Claude that knows this agent"), icon: "terminal",
-                  run: () => kit.agentTalk(a.id), alt: run, keywords: "agent chat", secondary: true },
+                { title: qsTr("Talk to %1").arg(name), subtitle: qsTr("A chat with a Claude that knows this agent"), icon: "compose",
+                  run: () => kit.agentChat("talk", a.id), alt: run, keywords: "agent chat", secondary: true },
                 { title: qsTr("Read %1’s Report").arg(name), subtitle: qsTr("The last run's full report"), icon: "doc",
                   run: () => kit.agentOpen(a.id), alt: run, keywords: "agent open", secondary: true, show: !!a.report },
                 a.state === "off"

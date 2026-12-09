@@ -22,6 +22,9 @@ Item {
     required property bool startsReply
     required property string toolName     // a step's tool (Read, Grep, …), for its symbol on a Mac
     required property var stepObject      // what the step worked on (undefined for older chats)
+    // The row itself, for the roles only the Mac list's model has (a step's
+    // run, the neighbours' kinds: FoldedEntries).
+    required property var model
 
     property bool expanded: false
     readonly property real columnWidth: Math.min(760, width - 48)
@@ -36,6 +39,13 @@ Item {
         sourceComponent: MacMessageRow {
             view: row.ListView.view
             index: row.index
+            sourceRow: row.model.sourceRow !== undefined ? row.model.sourceRow : row.index
+            runLength: row.model.runLength || 1
+            runHeader: !!row.model.runHeader
+            runFolds: !!row.model.runFolds
+            runOpen: !!row.model.runOpen
+            prevKind: row.model.prevKind || ""
+            nextKind: row.model.nextKind || ""
             kind: row.kind
             text: row.text
             label: row.label
@@ -128,7 +138,7 @@ Item {
                         spacing: 6
                         Repeater {
                             model: row.attachments
-                            AttachmentChip { required property string modelData; path: modelData }
+                            AttachmentChip { required property string modelData; path: modelData; sent: true }
                         }
                     }
                 }

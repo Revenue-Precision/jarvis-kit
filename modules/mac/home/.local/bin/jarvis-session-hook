@@ -13,6 +13,7 @@ Background runs (`claude -p`: jobs, agents, the voice) are left out: their resul
 .headless-<session id> file holding their process id, so later events of that run are skipped quickly; an interactive
 session with the same id (an agent's session opened by hand) still counts. Never blocks and never prints: any failure
 is silent and exits 0, so a problem here can't get in the way of Claude."""
+if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
 import hashlib, json, os, re, subprocess, sys, time
 from pathlib import Path
 

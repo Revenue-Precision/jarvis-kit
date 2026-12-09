@@ -5,6 +5,7 @@
 #   jarvis-spotify liked              play Liked Songs
 #   jarvis-spotify search "query"     open the search page in the app (fallback)
 #   jarvis-spotify now                what's playing
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 sp() { osascript -e "tell application \"Spotify\" to $1" 2>/dev/null; }
 ensure() {

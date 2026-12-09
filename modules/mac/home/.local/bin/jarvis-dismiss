@@ -3,6 +3,7 @@
 # The stop key also keeps models' hands off the Mac for a minute: no job, agent or voice command changes anything
 # through jarvis-mac until then (jarvis-mac standdown off ends it sooner). Not when it only throws away a recording:
 # the hold-to-talk key does that whenever a key press turns out to be typing.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 P=~/.local/state/voice-command/rec.pid
 recording=0; [ -f "$P" ] && recording=1
 ~/.local/bin/say-stop

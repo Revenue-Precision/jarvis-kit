@@ -312,7 +312,7 @@ Popup {
                 AgentButton {
                     primary: !panel.isOff
                     text: isMac ? qsTr("Talk to Agent (T)") : qsTr("Talk to agent (T)")
-                    tip: qsTr("A terminal with a new Claude session that knows this agent's schedule, script, brief and last report, to ask about it or change how it works")
+                    tip: qsTr("A chat with a new Claude session that knows this agent's schedule, script, brief and last report, to ask about it or change how it works")
                     onClicked: tab.talk(panel.agent.id)
                 }
                 AgentButton {

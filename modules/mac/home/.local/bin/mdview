@@ -26,6 +26,25 @@ def link(m):
     return m.group(0) if re.match(r"([a-z][a-z0-9+.-]*:|#|/)", m.group(1)) else m.group(2)
 html = re.sub(r"(<img[^>]*?\ssrc=\")([^\"]+)(\")", img, sys.stdin.read())
 sys.stdout.write(re.sub(r"<a href=\"([^\"]*)\"[^>]*>(.*?)</a>", link, html, flags=re.S))' "$(dirname "$f")" 2>/dev/null || printf '%s' "$body")"
+    # "- [ ] #12 Pay the invoice" is one of your tasks (jtask): its checkbox shows whether it is done now and ticks it
+    # off from here (reader.lua runs jtask done/undo). Without jtask the boxes stay as the file wrote them.
+    if [ -x "$HOME/.local/bin/jtask" ]; then
+      body="$(printf '%s' "$body" | python3 -I -c '
+import json, re, sys
+try:
+    done = {str(t["id"]): bool(t.get("done")) for t in json.loads(sys.argv[1]).get("tasks", []) if t.get("owner") != "claude"}
+except Exception:
+    done = {}
+def box(m):
+    n = m.group(2)
+    if n not in done:
+        return m.group(0)
+    return ("<li class=\"task%s\"><input type=\"checkbox\" data-task=\"%s\"%s /> %s"
+            % (" ticked" if done[n] else "", n, " checked=\"\"" if done[n] else "", m.group(1)))
+html = sys.stdin.read()
+sys.stdout.write(re.sub(r"<li class=\"task\"><input type=\"checkbox\"(?: checked=\"\")? disabled=\"\" /> (#(\d+)\b)", box, html))' \
+        "$("$HOME/.local/bin/jtask" json 2>/dev/null)" 2>/dev/null || printf '%s' "$body")"
+    fi
   else   # no Markdown renderer installed (brew install cmark-gfm): plain text, still readable
     body="<pre style=\"white-space:pre-wrap\">$(sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' "$f")</pre>"
   fi
@@ -53,6 +72,14 @@ sys.stdout.write(re.sub(r"<a href=\"([^\"]*)\"[^>]*>(.*?)</a>", link, html, flag
       short="$(printf '%s' "${base:0:1}" | tr '[:lower:]' '[:upper:]')${base:1}"
     else short=$title; fi
   fi
+  # Continue in Chat: a Jarvis Chat that can be opened with a report (--continue-report)
+  local chat_btn="" app
+  for app in "/Applications/Jarvis Chat.app" "$HOME/Applications/Jarvis Chat.app"; do
+    if grep -qaF -- --continue-report "$app"/Contents/MacOS/* 2>/dev/null; then
+      chat_btn='<button id="b-chat" class="wide" title="A new chat in Jarvis Chat with this report attached, to answer it or carry on"><svg viewBox="0 0 20 20"><path d="M4 5.6A1.8 1.8 0 0 1 5.8 3.8h8.4A1.8 1.8 0 0 1 16 5.6v5.6a1.8 1.8 0 0 1-1.8 1.8H9.2L6 15.8V13h-.2A1.8 1.8 0 0 1 4 11.2z"/></svg>Continue in Chat</button>'
+      break
+    fi
+  done
   esc() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'; }
   esc_title=$(esc "$title"); esc_head=$(esc "$short"); esc_src=$(esc "$f")
   if [ "$short" = "$title" ]; then esc_sub=$(esc "$when"); else esc_sub=$(esc "$title${when:+ · $when}"); fi
@@ -81,6 +108,7 @@ body{margin:0;color:var(--text);font:400 15px/24px -apple-system,BlinkMacSystemF
 #bar button{all:unset;box-sizing:border-box;height:28px;width:28px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;color:var(--text-2)}
 #bar button:hover{background:var(--fill-hover);color:var(--text)}
 #bar button[hidden]{display:none}
+#bar button.wide{width:auto;padding:0 9px 0 7px;gap:5px;font-size:13px;color:var(--text);box-shadow:inset 0 0 0 1px var(--border-strong);margin-right:4px}
 #bar button:focus-visible{box-shadow:0 0 0 3px rgba(0,136,255,.45)}
 #bar svg,.cb svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 #bar .done{color:var(--success-text)}
@@ -115,10 +143,13 @@ hr{border:0;border-top:1px solid var(--separator);margin:28px 0}img{max-width:10
 li.task{list-style:none;margin-left:-22px;padding-left:26px;position:relative}
 li.task>input{-webkit-appearance:none;appearance:none;position:absolute;left:0;top:4px;width:16px;height:16px;margin:0;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--text-4);background:transparent}
 li.task>input:checked{box-shadow:none;background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5.5 10.4 8.6 13.4 14.6 6.8' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/12px no-repeat}
+li.task>input[data-task]{cursor:pointer}
+li.task>input[data-task]:not(:checked):hover{box-shadow:inset 0 0 0 1.5px var(--text-2)}
+li.task.ticked{color:var(--text-3);text-decoration:line-through;text-decoration-color:var(--text-4)}
 pre[style]{font-family:-apple-system,"SF Pro Text",sans-serif}
 </style></head><body>
 <header id="bar"><div class="in"><div class="ttl"><b>$esc_head</b><span>$esc_sub</span></div>
-<button id="b-copy" title="Copy" aria-label="Copy"><svg viewBox="0 0 20 20"><rect x="7" y="7" width="9.6" height="9.6" rx="2.2"/><path d="M13 7V5.4A1.6 1.6 0 0 0 11.4 3.8H5.4A1.6 1.6 0 0 0 3.8 5.4v6A1.6 1.6 0 0 0 5.4 13H7"/></svg></button>
+$chat_btn<button id="b-copy" title="Copy" aria-label="Copy"><svg viewBox="0 0 20 20"><rect x="7" y="7" width="9.6" height="9.6" rx="2.2"/><path d="M13 7V5.4A1.6 1.6 0 0 0 11.4 3.8H5.4A1.6 1.6 0 0 0 3.8 5.4v6A1.6 1.6 0 0 0 5.4 13H7"/></svg></button>
 <button id="b-reveal" title="Show in Finder" aria-label="Show in Finder"><svg viewBox="0 0 20 20"><path d="M2.8 6.2a1.8 1.8 0 0 1 1.8-1.8h3.1l1.8 1.9h5.9a1.8 1.8 0 0 1 1.8 1.8v6.5a1.8 1.8 0 0 1-1.8 1.8H4.6a1.8 1.8 0 0 1-1.8-1.8z"/></svg></button>
 </div></header>
 <main>
@@ -133,6 +164,22 @@ $body
   if (!hs) { var a = document.querySelectorAll("#bar button"); for (var i = 0; i < a.length; i++) a[i].hidden = true; }
   document.getElementById("b-copy").onclick = function(){ send({copy: true}); flash(this); };
   document.getElementById("b-reveal").onclick = function(){ send({reveal: true}); };
+  var chat = document.getElementById("b-chat");
+  if (chat) chat.onclick = function(){ send({chat: true}); flash(this); };
+  // your tasks' checkboxes: ticking one marks the task done in Jarvis's list (reader.lua: jtask done / undo)
+  var boxes = document.querySelectorAll("li.task > input[data-task]");
+  for (var t = 0; t < boxes.length; t++) (function(box){
+    if (!hs) { box.disabled = true; return; }
+    box.onchange = function(){
+      box.parentNode.classList.toggle("ticked", box.checked);
+      send({task: parseInt(box.getAttribute("data-task"), 10), done: box.checked});
+    };
+  })(boxes[t]);
+  // reader.lua puts a box back when jtask couldn't change the task
+  window.jarvisTaskFailed = function(id, done){
+    var b = document.querySelector('li.task > input[data-task="' + id + '"]');
+    if (b) { b.checked = !done; b.parentNode.classList.toggle("ticked", !done); }
+  };
   // a hairline under the bar only once the page has scrolled
   var bar = document.getElementById("bar");
   addEventListener("scroll", function(){ bar.classList.toggle("lined", scrollY > 2); }, {passive: true});
@@ -147,8 +194,7 @@ $body
     pre.parentNode.insertBefore(box, pre); box.appendChild(cb); box.appendChild(pre);
     var b = cb.querySelector("button"); if (b) b.onclick = function(){ send({copyText: code.textContent}); flash(b); };
   })(pres[k]);
-  // the bar has the short name; the page starts with its full first heading, as a document does. (No Open in Chat
-  // here yet: Jarvis Chat cannot be opened with a file.)
+  // the bar has the short name; the page starts with its full first heading, as a document does
 })();
 </script>
 </body></html>

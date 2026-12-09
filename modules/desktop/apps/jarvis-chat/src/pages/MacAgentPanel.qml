@@ -87,9 +87,9 @@ Item {
                 onClicked: kit.agentRun(insp.agent.id)
             }
             MacButton {
-                icon: "terminal"
+                icon: "compose"
                 text: qsTr("Talk to Agent")
-                toolTip: qsTr("A terminal with a new Claude session that knows this agent's schedule, script, brief and last report, to ask about it or change how it works")
+                toolTip: qsTr("A chat with a new Claude session that knows this agent's schedule, script, brief and last report, to ask about it or change how it works")
                 shortcut: "T"
                 onClicked: tab.talk(insp.agent.id)
             }
@@ -304,6 +304,66 @@ Item {
                         icon: "play"
                         text: qsTr("Run Now")
                         onClicked: kit.agentRun(insp.agent.id)
+                    }
+                }
+            }
+
+            // Works with: each service the agent's job may use, its mark and its name, and
+            // under the name whether its last run used it, or that it isn't connected (a
+            // click on that one opens Settings › Connections).
+            Column {
+                objectName: "worksWith"
+                visible: !!insp.agent && (insp.agent.tools || []).length > 0
+                width: parent.width
+                spacing: 8
+                MacText { role: "sectionLabel"; text: qsTr("Works with") }
+                Flow {
+                    width: parent.width
+                    spacing: 8
+                    Repeater {
+                        model: insp.agent ? (insp.agent.tools || []) : []
+                        delegate: Rectangle {
+                            id: chip
+                            required property var modelData
+                            readonly property bool off: macAgents.toolState(modelData.id) === "off"
+                            objectName: "worksWith-" + modelData.id
+                            width: Math.min(chipRow.implicitWidth + 20, parent.width)
+                            height: 40
+                            radius: Mac.radius.button
+                            color: chipHover.hovered && chip.off ? theme.fillHover : theme.fillSubtle
+                            Row {
+                                id: chipRow
+                                x: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 8
+                                BrandTile {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    size: 24
+                                    brand: chip.modelData.id
+                                    label: chip.modelData.name
+                                    dimmed: chip.off
+                                }
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    MacText {
+                                        width: Math.min(implicitWidth, chip.parent.width - 60)
+                                        role: "calloutMedium"
+                                        text: chip.modelData.name
+                                        elide: Text.ElideMiddle
+                                    }
+                                    MacText {
+                                        role: "caption"
+                                        color: chip.off ? theme.warning : theme.text3
+                                        text: chip.off ? qsTr("Not connected") : chip.modelData.used ? qsTr("Used in the last run") : qsTr("May use it")
+                                    }
+                                }
+                            }
+                            HoverHandler { id: chipHover }
+                            TapHandler { enabled: chip.off; onTapped: macAgents.openConnections() }
+                            Accessible.role: chip.off ? Accessible.Button : Accessible.StaticText
+                            Accessible.name: chip.modelData.name + ", " + (chip.off ? qsTr("Not connected") : chip.modelData.used ? qsTr("Used in the last run") : qsTr("May use it"))
+                            Accessible.onPressAction: if (chip.off) macAgents.openConnections()
+                        }
                     }
                 }
             }

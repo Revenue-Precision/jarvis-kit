@@ -5,6 +5,7 @@
 #   on       ("theme") the rings stay behind your windows all the time
 #   off      back to the island only
 #   motion auto|off|on: accepted so the same commands work as on Linux; on a Mac the rings only move while Jarvis is busy
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 C=~/.config/jarvis; mkdir -p "$C"; M=$C/hud-mode
 if [ "${1:-}" = motion ]; then

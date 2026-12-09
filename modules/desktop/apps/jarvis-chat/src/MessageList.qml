@@ -6,23 +6,17 @@ import "chat"
 // has scrolled up to read something.
 // On a Mac (SPEC 4.2) it is a 680 pt column that scrolls under the floating
 // composer, with a hairline under the toolbar once it scrolls; a turn's tool
-// steps fold into "N steps" (chat/MacMessageRow.qml).
+// steps fold into "N steps" (chat/MacMessageRow.qml). Its rows come from
+// backend.foldedEntries, which leaves a folded run's steps out: a run of 150
+// steps is one row, not 150 empty ones the list would have to make.
 ListView {
     id: list
     property bool followEnd: true
 
-    // ---- Mac: what a row needs to know about its neighbours ----
-    // Bumped whenever the entries change, so rows re-read their neighbours.
-    property int revision: 0
-    // Runs of tool steps the person opened, by the run's first row.
-    property var openSteps: ({})
     readonly property bool macScrolled: isMac && !atYBeginning && count > 0
-    function setStepsOpen(row, open) {
-        if (!isMac) return
-        const map = Object.assign({}, openSteps)
-        map[row] = open
-        openSteps = map
-    }
+    // Opens or folds the run of steps that entry `row` (a row of
+    // backend.entries) is part of.
+    function setStepsOpen(row, open) { if (isMac) backend.foldedEntries.setRunOpen(row, open) }
     // positionViewAtEnd/AtBeginning leave out the margins; on a Mac the bottom
     // one is the room under the floating composer, so go all the way.
     function toEnd() {
@@ -33,22 +27,18 @@ ListView {
         positionViewAtBeginning()
         if (isMac) contentY = originY - topMargin
     }
-    // An entry's field by row (roles: EntryModel's order, from Qt.UserRole + 1).
-    readonly property var roles: ({ kind: 257, text: 258, label: 259, running: 262, failed: 263 })
-    function entry(row, field) {
-        void list.revision
-        if (row < 0 || row >= backend.entries.count) return undefined
-        return backend.entries.data(backend.entries.index(row, 0), roles[field])
-    }
 
-    model: backend.entries
+    model: isMac ? backend.foldedEntries : backend.entries
     clip: true
     spacing: 0
     boundsBehavior: Flickable.StopAtBounds
     topMargin: 20
     bottomMargin: isMac ? ChatLayout.composerHeight + 32 : 12
     reuseItems: false
-    cacheBuffer: 2000
+    // On a Mac every row is made, not only those near the screen (folded steps keep the rows
+    // few). With a 2000 pt buffer some chats froze the window as they opened: a row at the
+    // buffer's edge came in, its real height pushed it out, it went, and it came back in, forever.
+    cacheBuffer: isMac ? 1000000 : 2000
     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
     delegate: MessageRow {}
@@ -86,13 +76,7 @@ ListView {
     Connections {
         target: backend
         function onBusyChanged() { if (backend.busy) { list.followEnd = true; Qt.callLater(list.toEnd) } }
-        function onCurrentChanged() { if (isMac) list.openSteps = ({}) }
-    }
-    Connections {
-        target: isMac ? backend.entries : null
-        function onRowsInserted() { list.revision++ }
-        function onRowsRemoved() { list.revision++ }
-        function onDataChanged() { list.revision++ }
-        function onModelReset() { list.revision++ }
+        // Another chat came on screen: start at its end.
+        function onCurrentChanged() { list.followEnd = true; Qt.callLater(list.toEnd) }
     }
 }

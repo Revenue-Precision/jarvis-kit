@@ -72,6 +72,14 @@ ALLOW=("Bash(hyprctl:*)" "Bash(omarchy-launch-or-focus:*)" "Bash(omarchy-launch-
 # shellcheck disable=SC1091
 [ -r "$HOME/.local/share/jarvis/mac/voice.sh" ] && . "$HOME/.local/share/jarvis/mac/voice.sh"
 [ -r "$HOME/.local/share/jarvis/windows/voice.sh" ] && . "$HOME/.local/share/jarvis/windows/voice.sh"   # Windows: the same seam
+# Your own extra commands the quick brain may run (your own tools): ~/.config/voice-command/allow.d/*.txt, one Claude Code
+# permission per line, e.g. Bash(my-tool:*). Updates never touch them. They go first, ahead of any deny list in ALLOW.
+EXTRA=()
+for f in "$HOME"/.config/voice-command/allow.d/*.txt; do
+  [ -f "$f" ] || continue
+  while IFS= read -r l || [ -n "$l" ]; do [[ $l =~ ^Bash\([^\)]+\)$ ]] && EXTRA+=("$l"); done < "$f"
+done
+ALLOW=("${EXTRA[@]}" "${ALLOW[@]}")
 
 run_command() {
   local text="$1" reply
@@ -174,10 +182,13 @@ $(cat "$HOME/.config/voice-command/shortcuts.md" "$HOME"/.config/voice-command/s
 }
 
 finish() {
-  stop_recording || return
+  if ! stop_recording; then
+    "$HOME/.local/bin/jarvis-hud" idle 2>/dev/null || true
+    return 1
+  fi
   notify "Transcribing…" 30000
   local text; text=$(transcribe | xargs -0)
-  if [[ -z "${text// }" ]]; then notify "Didn't catch that." 2500; "$HOME/.local/bin/jarvis-hud" idle; return; fi
+  if [[ -z "${text//[[:space:]]/}" ]]; then notify "Didn't catch that." 2500; "$HOME/.local/bin/jarvis-hud" idle; return; fi
   run_command "$text"
 }
 
@@ -186,7 +197,7 @@ case "${1:-toggle}" in
           export JARVIS_VIA=${JARVIS_VIA:-wake}
           cp "$2" "$WAV"; notify "Transcribing…" 30000
           text=$(transcribe | xargs -0)
-          if [[ -z "${text// }" ]]; then notify "Didn't catch that." 2500; "$HOME/.local/bin/jarvis-hud" idle; exit 0; fi
+          if [[ -z "${text//[[:space:]]/}" ]]; then notify "Didn't catch that." 2500; "$HOME/.local/bin/jarvis-hud" idle; exit 0; fi
           run_command "$text" ;;
   start)  start_recording ;;
   stop)   export JARVIS_VIA=${JARVIS_VIA:-key}; finish ;;

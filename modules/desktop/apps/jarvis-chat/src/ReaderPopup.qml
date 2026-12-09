@@ -13,9 +13,13 @@ Popup {
     id: root
     property string title
     property string markdown
-    function show(title, markdown) {
+    // The file the report is in, when there is one: Continue in Chat carries on from it.
+    property string path
+    signal continueRequested(string path)
+    function show(title, markdown, path) {
         root.title = title
         root.markdown = markdown
+        root.path = path || ""
         open()
     }
 
@@ -57,6 +61,12 @@ Popup {
                 font.pixelSize: 17
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
+            }
+            ActionButton {
+                visible: root.path.length > 0
+                primary: false; small: true; icon: "chat"
+                text: qsTr("Continue in chat")
+                onClicked: { root.close(); root.continueRequested(root.path) }
             }
             IconGlyph {
                 name: "close"; size: 16
@@ -182,6 +192,15 @@ Popup {
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 4
+                MacButton {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.path.length > 0
+                    size: "small"
+                    icon: "chat"
+                    text: qsTr("Continue in Chat")
+                    toolTip: qsTr("A new chat with this report attached, to answer it or carry on")
+                    onClicked: { root.close(); root.continueRequested(root.path) }
+                }
                 MacIconButton {
                     icon: "copy"
                     toolTip: qsTr("Copy")

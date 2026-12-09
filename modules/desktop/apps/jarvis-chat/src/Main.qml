@@ -52,10 +52,12 @@ ApplicationWindow {
         composer.setText(text)
         focusComposer()
     }
+    // From any view: the new chat is what shows (on a Mac the sidebar's New Chat is there
+    // on every page).
     function startNewChat() {
         backend.newChat()
         composer.clear()
-        focusComposer()
+        showView("chat")
     }
 
     // ---- The Mac shell (SPEC 4.1); Linux keeps the rail and the chat list ----
@@ -67,16 +69,21 @@ ApplicationWindow {
     //   signal refreshRequested()       ⌘R (KitPage already has it)
     property bool macSidebarOpen: true
     // Mac: the Basic style's own controls (until each view uses src/mac) take the palette's colours.
-    Binding { target: win.palette; property: "window"; value: theme.background; when: isMac }
-    Binding { target: win.palette; property: "windowText"; value: theme.text; when: isMac }
-    Binding { target: win.palette; property: "base"; value: theme.surface; when: isMac }
-    Binding { target: win.palette; property: "text"; value: theme.text; when: isMac }
-    Binding { target: win.palette; property: "button"; value: theme.dark ? "#3A3A3C" : "#FFFFFF"; when: isMac }
-    Binding { target: win.palette; property: "buttonText"; value: theme.text; when: isMac }
-    Binding { target: win.palette; property: "highlight"; value: theme.accent; when: isMac }
-    Binding { target: win.palette; property: "highlightedText"; value: theme.onAccent; when: isMac }
-    Binding { target: win.palette; property: "placeholderText"; value: theme.text3; when: isMac }
-    Binding { target: win.palette; property: "mid"; value: theme.dark ? "#48484A" : "#D1D1D6"; when: isMac }
+    // The palette is held in a property of its own, set once: `target: win.palette` is read
+    // again each time any colour in the palette changes, so ten of these set one another off
+    // and each round walks every item in the window, which took seconds at start-up with a
+    // few hundred chats in the sidebar.
+    property var macPalette: null   // (set when the window is complete, below)
+    Binding { target: win.macPalette; property: "window"; value: theme.background; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "windowText"; value: theme.text; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "base"; value: theme.surface; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "text"; value: theme.text; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "button"; value: theme.dark ? "#3A3A3C" : "#FFFFFF"; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "buttonText"; value: theme.text; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "highlight"; value: theme.accent; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "highlightedText"; value: theme.onAccent; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "placeholderText"; value: theme.text3; when: isMac && win.macPalette !== null }
+    Binding { target: win.macPalette; property: "mid"; value: theme.dark ? "#48484A" : "#D1D1D6"; when: isMac && win.macPalette !== null }
     // The view or the chat on screen: the toolbar row and the background follow it.
     readonly property Item macContent: view === "chat" ? chatArea : viewLoader
     readonly property var macViewItem: view !== "chat" && viewLoader.item ? viewLoader.item : null
@@ -89,10 +96,22 @@ ApplicationWindow {
         ? (backend.currentTitle.length > 0 ? backend.currentTitle : qsTr("New Chat"))
         : (macViewItem && macViewItem.macTitle ? macViewItem.macTitle : (viewNames[view] || qsTr("Jarvis")))
     // The shell API the palette and the Settings window call (CommandPalette.qml, SettingsWindow.qml).
+    // (A chat that is still answering keeps going when another one is opened.)
     function openChat(id) {
-        if (backend.busy) return
         backend.openConversation(id)
         showView("chat")
+    }
+    // One of the kit's agents as a chat (kind: talk, resume or session). The
+    // chat opens once the kit has said what the agent is (kit.agentChatReady).
+    function openAgentChat(kind, id) { kit.agentChat(kind, id) }
+    // A new chat that carries on from a report (a job's result, a brief): the
+    // report attached, in the job's own folder when it had one, ready to type.
+    function continueFromReport(path) {
+        startNewChat()
+        backend.newChatIn(kit.reportFolder(path))
+        backend.attachUrls(["file://" + path])
+        composer.setText(qsTr("About the attached report:") + " ")
+        focusComposer()
     }
     function openPalette() { if (paletteLoader.item) paletteLoader.item.open() }
     function openSettings(tab) {
@@ -152,7 +171,8 @@ ApplicationWindow {
         }
     }
     Shortcut { sequences: ["F1", "Ctrl+/"]; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
-    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: !backend.busy; onActivated: win.startNewChat() }
+    // (Omarchy's chat list still waits for the answer before another chat; the Mac sidebar doesn't.)
+    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: isMac || !backend.busy; onActivated: win.startNewChat() }
     Shortcut {
         sequence: "Ctrl+K"; context: Qt.ApplicationShortcut
         onActivated: {
@@ -217,14 +237,32 @@ ApplicationWindow {
         target: backend
         function onProblem(message) { toast.show(message) }
         function onCurrentChanged() { messages.followEnd = true }
+        // A chat left answering in the background is done.
+        function onFinishedElsewhere(id, title, ok) {
+            const name = title.length > 0 ? title : qsTr("Untitled chat")
+            if (ok) toast.show(qsTr("Jarvis answered in “%1”.").arg(name), true)
+            else toast.show(qsTr("“%1” stopped before Jarvis could finish.").arg(name))
+        }
     }
     Connections {
         target: kit
         function onProblem(message) { toast.show(message) }
         function onDone(message) { toast.show(message, true) }
+        // An agent, opened as a chat in place of a terminal.
+        function onAgentChatReady(about) {
+            if (!backend.startAgentChat(about)) return
+            win.showView("chat")
+            win.focusComposer()
+        }
     }
     Connections {
         target: connections
+        function onProblem(message) { toast.show(message) }
+        function onDone(message) { toast.show(message, true) }
+    }
+    // Settings › Models: what a change there said.
+    Connections {
+        target: typeof models !== "undefined" ? models : null
         function onProblem(message) { toast.show(message) }
         function onDone(message) { toast.show(message, true) }
     }
@@ -233,6 +271,20 @@ ApplicationWindow {
         target: typeof viewRequests !== "undefined" ? viewRequests : null
         function onViewRequested(view) {
             win.showView(view)
+            if (win.visibility === Window.Minimized || win.visibility === Window.Hidden) win.showNormal()
+            win.raise()
+            win.requestActivate()
+        }
+        // "jarvis-chat --agent-chat talk:eod" (the kit's jarvis-agents talk): a chat with that agent.
+        function onAgentRequested(kind, id) {
+            win.openAgentChat(kind, id)
+            if (win.visibility === Window.Minimized || win.visibility === Window.Hidden) win.showNormal()
+            win.raise()
+            win.requestActivate()
+        }
+        // "jarvis-chat --continue-report FILE" (the reading window's Continue in Chat).
+        function onReportRequested(path) {
+            win.continueFromReport(path)
             if (win.visibility === Window.Minimized || win.visibility === Window.Hidden) win.showNormal()
             win.raise()
             win.requestActivate()
@@ -463,7 +515,7 @@ ApplicationWindow {
     }
 
     SettingsPanel { id: settings; objectName: "settings"; onClosed: win.focusComposer() }
-    ReaderPopup { id: reader; objectName: "reader" }
+    ReaderPopup { id: reader; objectName: "reader"; onContinueRequested: (path) => win.continueFromReport(path) }
 
     Component { id: todayView; TodayView {} }
     Component { id: workView; WorkView {} }
@@ -475,10 +527,10 @@ ApplicationWindow {
             appTheme: theme
             mode: win.agentsMode
             onModeChanged: win.agentsMode = mode
-            onReadRequested: (title, markdown) => reader.show(title, markdown)
+            onReadRequested: (title, markdown, path) => reader.show(title, markdown, path)
         }
     }
-    Component { id: nightView; NightView { onReadRequested: (title, markdown) => reader.show(title, markdown) } }
+    Component { id: nightView; NightView { onReadRequested: (title, markdown, path) => reader.show(title, markdown, path) } }
     Component { id: usageView; UsageView {} }
     Component { id: commandsView; CommandsView { onPromptChosen: (text) => win.usePrompt(text) } }
     Component { id: controlsView; ControlsView {} }
@@ -499,8 +551,13 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        if (isMac) macPalette = win.palette
         const asked = typeof viewRequests !== "undefined" ? viewRequests.initialView : ""
-        if (asked) showView(asked)
+        const agent = typeof viewRequests !== "undefined" && viewRequests.initialAgent ? viewRequests.initialAgent : ""
+        const report = typeof viewRequests !== "undefined" && viewRequests.initialReport ? viewRequests.initialReport : ""
+        if (agent) openAgentChat(agent.split(":")[0], agent.split(":").slice(1).join(":"))
+        else if (report) continueFromReport(report)
+        else if (asked) showView(asked)
         else focusComposer()
     }
 }

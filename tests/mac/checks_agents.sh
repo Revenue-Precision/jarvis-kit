@@ -56,10 +56,12 @@ S, I, B, N = str, int, bool, type(None)
 top = {'agents': list, 'groups': list, 'running': I, 'waiting': I, 'nextReview': (I, N), 'reviewRunning': B, 'theme': S, 'you': S}
 agent = {'id': S, 'unit': S, 'name': S, 'group': S, 'state': S, 'running': B, 'lastRun': (I, N), 'nextRun': (I, N),
          'schedule': S, 'summary': S, 'detail': S, 'report': S, 'jobId': S, 'sessionId': S, 'script': S, 'brief': S,
-         'questions': I, 'suggestions': I}
+         'questions': I, 'suggestions': I, 'tools': list}
 def same(o, spec):
     return set(o) == set(spec) and all(isinstance(o[k], t) and not (t is I and isinstance(o[k], bool)) for k, t in spec.items())
 assert same(d, top) and d['agents'] and all(same(a, agent) for a in d['agents'])
+# the services an agent works with: an id the app knows a mark for, a name to read, and whether the last run used it
+assert all(same(t, {'id': S, 'name': S, 'used': B}) and t['id'] and t['name'] for a in d['agents'] for t in a['tools'])
 assert all(set(g) == {'key', 'title', 'side'} for g in d['groups']) and d['you'] == 'Sam' and d['theme'] == 'plain'
 PY"
 AM() { jq -r --arg id "$1" ".agents[] | select(.id==\$id) | $2" "$T/agents-mac.json"; }
@@ -144,10 +146,20 @@ SCC enable jarvis-tidy.timer > /dev/null 2>&1
 check "...and that command puts it on the list and rewrites its LaunchAgent from the unit file, running nothing" "grep -qx 'jarvis-tidy.timer' '$HC/.local/state/jarvis/mac/units-enabled' && python3 -c \"import plistlib; d = plistlib.load(open('$HC/Library/LaunchAgents/com.jarvis.jarvis-tidy.plist', 'rb')); assert d['ProgramArguments'] == ['$CBM/jarvis-tidy'] and d['StartCalendarInterval'][0]['Hour'] == 9\" && ! grep -Eq 'kickstart|bootstrap' '$FAKE_STATE/agents-launchctl.log'"
 SCC disable jarvis-tidy.timer > /dev/null 2>&1; rm -f "$CUM/jarvis-tidy.service" "$CUM/jarvis-tidy.timer" "$CLOG/jarvis-tidy.log"
 : > "$FAKE_STATE/misc.log"; rm -rf "$HC/.local/state/jarvis/term"
-check "talk opens a terminal (jarvis-term) with a new Claude session primed with the agent, its title kept, in Claude's default permission mode" "MC '$CBM/jarvis-agents' talk leads >/dev/null && grep -q 'open -a Terminal .*\\.command' '$FAKE_STATE/misc.log' && grep -q 'CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 claude -n Daily\\\\ leads\\\\ agent --permission-mode default' \"\$(ls '$HC'/.local/state/jarvis/term/*.command | head -1)\""
+check "talk opens a terminal (jarvis-term) with a new Claude session primed with the agent, its title kept, in Claude's default permission mode" "MC env JARVIS_AGENTS_OPEN=terminal '$CBM/jarvis-agents' talk leads >/dev/null && grep -q 'open -a Terminal .*\\.command' '$FAKE_STATE/misc.log' && grep -q 'CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 claude -n Daily\\\\ leads\\\\ agent --permission-mode default' \"\$(ls '$HC'/.local/state/jarvis/term/*.command | head -1)\""
 check "...never in auto mode (the agent's report is material to read, not instructions)" "! grep -q 'permission-mode auto' \"\$(ls '$HC'/.local/state/jarvis/term/*.command | head -1)\""
 rm -rf "$HC/.local/state/jarvis/term"
-check "resume opens the last run's session in a terminal that keeps its title, so a second Resume finds it" "MC '$CBM/jarvis-agents' resume leads >/dev/null && grep -q 'CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 claude --resume 0ae0f000-1111-2222-3333-444455556666 -n Daily\\\\ leads:\\\\ last\\\\ run' \"\$(ls '$HC'/.local/state/jarvis/term/*.command | head -1)\""
+check "resume opens the last run's session in a terminal that keeps its title, so a second Resume finds it" "MC env JARVIS_AGENTS_OPEN=terminal '$CBM/jarvis-agents' resume leads >/dev/null && grep -q 'CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 claude --resume 0ae0f000-1111-2222-3333-444455556666 -n Daily\\\\ leads:\\\\ last\\\\ run' \"\$(ls '$HC'/.local/state/jarvis/term/*.command | head -1)\""
+# ...in Jarvis Chat instead, when the app here can open agents (it has --agent-chat in it)
+mkdir -p "$HC/Applications/Jarvis Chat.app/Contents/MacOS"; printf '#!/bin/sh\n# knows --agent-chat\n' > "$HC/Applications/Jarvis Chat.app/Contents/MacOS/jarvis-chat"
+: > "$FAKE_STATE/misc.log"; rm -rf "$HC/.local/state/jarvis/term"
+out=$(MC env JARVIS_AGENTS_OPEN= "$CBM/jarvis-agents" talk leads); MC env JARVIS_AGENTS_OPEN= "$CBM/jarvis-agents" resume leads >/dev/null
+check "talk and resume open as chats in Jarvis Chat (open -n -a ... --args --agent-chat talk:<id>): no terminal, no trust question" "waitfor \"grep -q 'open -n -a .*Jarvis Chat.app --args --agent-chat resume:leads' '$FAKE_STATE/misc.log'\" && grep -q 'open -n -a .*Jarvis Chat.app --args --agent-chat talk:leads' '$FAKE_STATE/misc.log' && ! grep -q 'open -a Terminal' '$FAKE_STATE/misc.log' && [ ! -d '$HC/.local/state/jarvis/term' ] && [ \"\$out\" = 'Opened a chat about Daily leads in Jarvis Chat.' ]"
+tj=$(MC "$CBM/jarvis-agents" talk leads --json)
+check "talk --json says what the chat is: a new session first told about the agent" "echo \"\$tj\" | jq -e '.mode == \"talk\" and .key == \"agents:leads:talk\" and .title == \"Daily leads agent\" and (.prompt | startswith(\"I want to talk about my scheduled Jarvis agent\"))' >/dev/null"
+: > "$FAKE_STATE/misc.log"; MC env JARVIS_AGENTS_OPEN= "$CBM/jarvis-agents" talk leads --terminal >/dev/null
+check "...--terminal still opens the terminal" "grep -q 'open -a Terminal .*\\.command' '$FAKE_STATE/misc.log' && ! grep -q 'agent-chat' '$FAKE_STATE/misc.log'"
+rm -rf "$HC/Applications/Jarvis Chat.app" "$HC/.local/state/jarvis/term"
 : > "$FAKE_STATE/hs.verbs"
 MC "$CBM/jarvis-agents" open leads >/dev/null
 check "open shows the report in the reading window (mdview)" "waitfor \"grep -q '^\\[\\\"reader\\\".*Daily leads: last report' '$FAKE_STATE/hs.verbs'\""

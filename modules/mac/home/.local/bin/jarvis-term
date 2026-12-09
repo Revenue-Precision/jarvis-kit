@@ -6,6 +6,7 @@
 #   jarvis-term which                                         the terminal app Jarvis uses
 # Terminal app: JARVIS_TERMINAL in kit.env (ghostty | iterm | terminal); unset = Ghostty if installed, else iTerm,
 # else Apple's Terminal. The command runs in your login shell, so it sees the same PATH as your own terminal.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
 has_app() { [ -d "/Applications/$1.app" ] || [ -d "$HOME/Applications/$1.app" ]; }

@@ -7,6 +7,7 @@
 # Anything needing sudo/an update goes on your task list instead.
 #   jarvis-crashfix            run the watcher (systemd: jarvis-crashfix.service)
 #   jarvis-crashfix <pid>      fix one crash from `coredumpctl list` by hand
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 ME=${JARVIS_USER_NAME:-the user}; WORKDIR=${JARVIS_WORK_DIR:-$HOME/Work}

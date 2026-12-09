@@ -4,6 +4,7 @@
 # Holding the talk keys (⌃⌥V) still works while it is off: that only listens while you hold them.
 # It only ever brings back what it switched off itself, and only what is still switched on in Jarvis (if you turned hand
 # gestures off in the menu in the meantime, they stay off). It never switches the camera or the wake word on by itself.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 ST=~/.local/state/jarvis; WAS=$ST/privacy-was; mkdir -p "$ST"
 key=$(~/.local/bin/jarvis-mac shortcut privacy 2>/dev/null)
 name() { case $1 in jarvis-wake) echo 'the wake word ("Hey Jarvis")' ;; jarvis-gestures) echo "hand gestures" ;; esac; }

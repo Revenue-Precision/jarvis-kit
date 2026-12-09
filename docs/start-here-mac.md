@@ -107,7 +107,7 @@ This is the main reason to have Jarvis. The idea is one long-lived Claude agent 
    | Command | What it does |
    |---|---|
    | `jarvis-jobs` | lists jobs |
-   | `jarvis-agent open pdm` | opens the agent's session so you can talk to it directly |
+   | `jarvis-agent open pdm` | opens the agent's session as a chat in Jarvis Chat so you can talk to it directly (`--terminal` for a terminal) |
    | `jarvis-agent list` | shows every agent |
 4. **Small one-off jobs.** `jarvis-do "<task>"` gives a background Claude its own branch in the repo's checkout for a single task. It never pushes.
 5. **A backlog.** Write tasks under `## <product>` headings in a markdown file, map the headings to agents in `backlog.json`, and `jarvis-backlog` hands them out. `jarvis-autopilot` does that every 10 minutes if you switch it on. It's off by default.

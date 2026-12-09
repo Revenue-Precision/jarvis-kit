@@ -31,6 +31,7 @@ Commands:
   jarvis-personal status            what's on and where things live
 No paid API: the interview's questions come from `claude -p` on your subscription (through jarvis-claude).
 """
+if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
 import json, os, re, shlex, subprocess, sys, time
 from datetime import date, datetime, timedelta
 from pathlib import Path

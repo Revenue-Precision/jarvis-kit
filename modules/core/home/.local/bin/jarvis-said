@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # jarvis-said — read what Jarvis said recently (newest first), in a floating reader. Opened by clicking the island.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 F=~/.local/state/jarvis/said.tsv
 if [ "${1:-}" != --print ]; then exec omarchy launch floating terminal with presentation "$0" --print; fi
 { echo "What Jarvis said (newest first)"; echo

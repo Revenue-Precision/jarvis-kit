@@ -232,7 +232,7 @@ U.defaults = {
     chat = false,                   -- open Jarvis Chat (off by default)
   },
   holdKey = false,                  -- "rightalt", "rightcmd", "rightctrl" or "fn": hold that one key to talk, as well as the keys above
-  hud = { island = true, width = 460, chips = true },
+  hud = { island = true, width = 460, chips = true, notch = "auto", notchWidth = 190, inBar = false, wings = true },   -- notch: "auto", true or false; wings: true, "auto" or false
   tray = { webview = true },
   windows = false,                  -- true: ⌃⌥ + arrows snap windows (left/right half, maximise, centre)
   timeline = "auto",                -- self module's window timeline: "auto" = only when the self module is installed
@@ -353,6 +353,9 @@ function U.cleanConfig(user, source)
         out[k] = {}
         for name, x in pairs(v) do
           if d[name] == nil then complain(k .. "." .. tostring(name) .. " isn't a setting Jarvis knows. Jarvis left it out.")
+          elseif k == "hud" and (name == "notch" or name == "wings") then
+            if x == "auto" or type(x) == "boolean" then out[k][name] = x
+            else complain('hud.' .. name .. ' should be "auto", true or false. Jarvis uses its own value for now.') end
           elseif type(x) ~= type(d[name]) then complain(k .. "." .. tostring(name) .. " should be " .. WANT[type(d[name])] .. ". Jarvis uses its own value for now.")
           else out[k][name] = x end
         end

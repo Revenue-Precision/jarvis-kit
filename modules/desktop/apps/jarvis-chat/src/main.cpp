@@ -8,11 +8,14 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QQmlExpression>
+#include <QTimer>
 #include <QUrl>
 #include <cstdio>
 
 #include "backend.h"
 #include "connections.h"
+#include "models.h"
 #include "kit.h"
 #include "theme.h"
 #include "translator.h"
@@ -43,9 +46,14 @@ int main(int argc, char *argv[]) {
             return 0;
         }
         if (arg == "--help" || arg == "-h") {
-            std::printf("Usage: jarvis-chat [--view VIEW]\nA chat window over Jarvis (Claude Code). Settings shows "
-                        "where conversations are kept.\n  --view VIEW  open on one of the views (%s); when the "
-                        "window is already open, it comes forward on that view\n",
+            std::printf("Usage: jarvis-chat [--view VIEW] [--agent-chat KIND:AGENT] [--continue-report FILE]\nA chat window over Jarvis (Claude "
+                        "Code). Settings shows where conversations are kept.\n  --view VIEW  open on one of the views "
+                        "(%s); when the window is already open, it comes forward on that view\n"
+                        "  --agent-chat KIND:AGENT  open a chat with one of the kit's agents (talk:<id>, resume:<id> "
+                        "for a scheduled agent, session:<name> for a product agent); jarvis-agents and jarvis-agent "
+                        "use it\n"
+                        "  --continue-report FILE  open a new chat that carries on from a report (a job's result, a "
+                        "brief): the report is attached, in the job's folder\n",
                         qPrintable(ViewRequests::views().join(", ")));
             return 0;
         }
@@ -55,6 +63,8 @@ int main(int argc, char *argv[]) {
         arguments << QString::fromLocal8Bit(argv[i]);
     QString viewError;
     const QString initialView = ViewRequests::parse(arguments, &viewError);
+    const QString initialAgent = viewError.isEmpty() ? ViewRequests::parseAgent(arguments, &viewError) : QString();
+    const QString initialReport = viewError.isEmpty() ? ViewRequests::parseReport(arguments, &viewError) : QString();
     if (!viewError.isEmpty()) {
         std::fprintf(stderr, "jarvis-chat: %s\n", qPrintable(viewError));
         return 2;
@@ -66,6 +76,8 @@ int main(int argc, char *argv[]) {
     // login shell's PATH can take seconds on a Mac), so a launch made while
     // it starts is handed over instead of opening a second window.
     ViewRequests viewRequests(initialView);
+    viewRequests.setInitialAgent(initialAgent);
+    viewRequests.setInitialReport(initialReport);
     if (viewRequests.start() == ViewRequests::HandedOver)
         return 0;
 
@@ -100,6 +112,7 @@ int main(int argc, char *argv[]) {
     Backend backend(BackendPaths::defaults(), &picker);
     Kit kit;
     Connections connections;
+    Models models;
     backend.setSpeechLanguage(translator.language());
     QObject::connect(&translator, &Translator::changed, &backend,
                      [&] { backend.setSpeechLanguage(translator.language()); });
@@ -111,6 +124,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("kit", &kit);
     engine.rootContext()->setContextProperty("connections", &connections);
+    engine.rootContext()->setContextProperty("models", &models);
     engine.rootContext()->setContextProperty("viewRequests", &viewRequests);
     // Shortcut labels: Qt maps Ctrl to Command on a Mac, so say so.
 #ifdef Q_OS_MACOS
@@ -147,6 +161,34 @@ int main(int argc, char *argv[]) {
     }
 #endif
     backend.checkSignIn();
+
+    // Pictures of the app for the docs and the website (no effect unless set):
+    //   JARVIS_CHAT_SNAPSHOT=out.png       draw the window into out.png after a few seconds, then quit
+    //   JARVIS_CHAT_SNAPSHOT_SIZE=1280x800 the window's size first
+    //   JARVIS_CHAT_SNAPSHOT_QML='…'       QML run on the window first (e.g. win.openChat("<id>"))
+    // The window draws itself (QQuickWindow::grabWindow): no screen recording, nothing else on the screen.
+    const QString snapshot = qEnvironmentVariable("JARVIS_CHAT_SNAPSHOT");
+    if (!snapshot.isEmpty()) {
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        const QStringList size = qEnvironmentVariable("JARVIS_CHAT_SNAPSHOT_SIZE").split('x');
+        if (window && size.size() == 2 && size[0].toInt() > 0 && size[1].toInt() > 0)
+            window->resize(size[0].toInt(), size[1].toInt());
+        const QString code = qEnvironmentVariable("JARVIS_CHAT_SNAPSHOT_QML");
+        QTimer::singleShot(1500, &app, [&engine, code] {
+            if (code.isEmpty())
+                return;
+            QQmlExpression expression(engine.rootContext(), engine.rootObjects().first(), code);
+            expression.evaluate();
+            if (expression.hasError())
+                std::fprintf(stderr, "snapshot QML: %s\n", qPrintable(expression.error().toString()));
+        });
+        const int wait = qEnvironmentVariableIntValue("JARVIS_CHAT_SNAPSHOT_WAIT");
+        QTimer::singleShot(wait > 0 ? wait : 6000, &app, [window, snapshot] {
+            if (window && !window->grabWindow().save(snapshot))
+                std::fprintf(stderr, "snapshot: couldn't write %s\n", qPrintable(snapshot));
+            QCoreApplication::exit(0);
+        });
+    }
 
     return app.exec();
 }

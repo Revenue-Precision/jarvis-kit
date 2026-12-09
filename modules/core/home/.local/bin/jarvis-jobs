@@ -9,6 +9,7 @@
 #   jarvis-jobs retry <id>      start a failed, stopped or skipped job again, as a new job, told not to redo anything
 #                               the first try already sent, bought or changed
 #   jarvis-jobs reap            mark running jobs whose process has gone (a crash, a restart) as stopped
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 JOBS=~/.local/share/jarvis/jobs
 job() { [ -n "${1:-}" ] && [ -f "$JOBS/$1/job.json" ] || { echo "No job called ${1:-(none)}. jarvis-jobs list shows them." >&2; exit 1; }; }
 field() { jq -r --arg k "$2" '.[$k] // empty' "$JOBS/$1/job.json" 2>/dev/null; }

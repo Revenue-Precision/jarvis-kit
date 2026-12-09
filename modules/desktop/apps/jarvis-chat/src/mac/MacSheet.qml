@@ -24,7 +24,17 @@ Popup {
     focus: true
     padding: 20
     closePolicy: Popup.CloseOnEscape
-    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, theme.dark ? 0.30 : 0.12) }
+    // The keyboard is the sheet's while it is open. The tap that opened it may hand the focus
+    // to the page underneath a moment later (a page takes it on any tap): take it back.
+    function keepFocus() { if (visible && !activeFocus) forceActiveFocus() }
+    onAboutToShow: Qt.callLater(root.keepFocus)
+    onOpened: keepFocus()
+    // A click on the sheet or on the dimmed window around it stays there. Without these, it
+    // also reaches the tap handlers of the page underneath (a card there would open).
+    Overlay.modal: Rectangle {
+        color: Qt.rgba(0, 0, 0, theme.dark ? 0.30 : 0.12)
+        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds }
+    }
 
     enter: Transition {
         ParallelAnimation {
@@ -37,6 +47,7 @@ Popup {
     }
 
     background: Item {
+        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds }
         MacShadow { anchors.fill: parent; radius: Mac.radius.sheet; shadow: Mac.shadow.modal }
         Rectangle {
             anchors.fill: parent
