@@ -49,8 +49,7 @@ function HeroStage() {
     const btn = e.currentTarget.querySelectorAll('button')[k];
     if (btn) btn.focus();
   };
-  return h('div', {style:{position:'relative', maxWidth:'1180px', margin:'0 auto', textAlign:'left'}},
-    h('div', {'aria-hidden':'true', style:{position:'absolute', left:'8%', right:'8%', top:'4%', bottom:'-6%', background:'radial-gradient(ellipse at center, rgba(34,217,143,.35), transparent 65%)', filter:'blur(60px)', animation:'jv-glow 6s ease-in-out infinite', pointerEvents:'none'}}),
+  return h('div', {style:{position:'relative', textAlign:'left'}},
     h('div', {className:'jv-frame'},
       h('div', {className:'jv-chrome'},
         h('span', {className:'jv-lights', 'aria-hidden':'true'}, ...['#FF5F57', '#FEBC2E', '#28C840'].map((c, k) => h('span', {key:k, style:{background:c}}))),
@@ -61,7 +60,7 @@ function HeroStage() {
         ...TOUR.map((t, k) => seen[k] ? h('img', {key:t[0], src:'assets/app/' + t[0] + '.webp', alt:k === tab ? t[2] : '', 'aria-hidden':k === tab ? null : 'true', width:2000, height:1200, decoding:'async', style:{position:'absolute', inset:0, width:'100%', height:'100%', display:'block', opacity:k === tab ? 1 : 0, transition:'opacity .5s'}}) : null),
         auto ? h('div', {key:'bar' + tab, 'aria-hidden':'true', style:{position:'absolute', left:0, right:0, bottom:0, height:'2px', background:'var(--accent)', transformOrigin:'left', animation:'jv-progress 5.2s linear both', opacity:.9}}) : null)),
     h('div', {className:'jv-ask'},
-      h('div', {key:'card' + i, role:'group', 'aria-label':'Um agente a pedir aprovação', style:{position:'relative', transform:out ? 'translateY(-10px) scale(.97)' : 'none', opacity:out ? 0 : 1, transition:'opacity .4s, transform .4s', animation:'jv-card-in .6s cubic-bezier(.2,.7,.2,1) backwards', background:'rgba(13,24,20,.94)', backdropFilter:'blur(16px)', WebkitBackdropFilter:'blur(16px)', border:'1px solid rgba(34,217,143,.35)', borderRadius:'18px', padding:'20px', boxShadow:'0 40px 80px -24px rgba(0,0,0,.85), 0 0 60px -20px rgba(34,217,143,.4)', overflow:'hidden', color:'var(--ink)'}},
+      h('div', {key:'card' + i, role:'group', 'aria-label':'Um agente a pedir aprovação', style:{position:'relative', transform:out ? 'translateY(-10px) scale(.97)' : 'none', opacity:out ? 0 : 1, transition:'opacity .4s, transform .4s', animation:'jv-card-in .6s cubic-bezier(.2,.7,.2,1) backwards', background:'rgba(13,24,20,.94)', backdropFilter:'blur(16px)', WebkitBackdropFilter:'blur(16px)', border:'1px solid rgba(34,217,143,.35)', borderRadius:'6px', padding:'20px', boxShadow:'0 40px 80px -24px rgba(0,0,0,.85)', overflow:'hidden', color:'var(--ink)'}},
         h('div', {style:{display:'flex', alignItems:'center', gap:'10px'}},
           h('span', {style:{width:'34px', height:'34px', borderRadius:'10px', background:'rgba(226,240,233,.07)', border:'1px solid var(--line)', display:'grid', placeItems:'center'}}, h(Logo, {slug:a.slug, glyph:a.glyph, size:16})),
           h('span', {style:{display:'flex', flexDirection:'column', gap:'4px', flex:1, minWidth:0}}, h('span', {style:{font:'500 13px/1.2 Geist'}}, a.agent), h('span', {style:{font:'400 11px/1 ' + MF, color:'var(--muted)'}}, a.from)),
@@ -70,7 +69,7 @@ function HeroStage() {
         h('div', {style:{font:'400 14px/1.5 Geist', color:'var(--muted)', background:'rgba(226,240,233,.04)', border:'1px solid var(--line)', borderRadius:'10px', padding:'12px 14px'}}, a.body),
         h('div', {style:{display:'flex', justifyContent:'flex-end', gap:'8px', marginTop:'16px'}},
           h('button', {type:'button', onClick:() => go(false), style:{font:'600 14px/1 Geist', color:'var(--ink)', background:'transparent', border:'1px solid var(--line-strong)', borderRadius:'999px', padding:'11px 16px', cursor:'pointer'}}, 'Agora não'),
-          h('button', {type:'button', onClick:() => go(true), style:{font:'600 14px/1 Geist', color:'var(--on-accent)', background:'var(--accent)', border:0, borderRadius:'999px', padding:'12px 18px', cursor:'pointer', boxShadow:'0 8px 24px -8px rgba(34,217,143,.7)'}}, a.verb)),
+          h('button', {type:'button', onClick:() => go(true), style:{font:'600 14px/1 Geist', color:'var(--on-accent)', background:'var(--accent)', border:0, borderRadius:'999px', padding:'12px 18px', cursor:'pointer'}}, a.verb)),
         h('div', {key:'p' + i, style:{position:'absolute', left:0, right:0, bottom:0, height:'2px', background:'var(--accent)', transformOrigin:'left', animation:'jv-progress 8s linear both', opacity:.8}})),
       h('div', {style:{display:'flex', flexWrap:'wrap', justifyContent:'space-between', gap:'6px 14px', marginTop:'10px', padding:'0 4px', font:'400 11px/1.3 ' + MF, color:'var(--dim)'}}, h('span', null, 'experimente · carregue em ' + a.verb), h('span', null, 'dados de exemplo')),
       toast ? h('div', {key:'t' + toast.k, role:'status', style:{position:'absolute', left:'50%', top:'-46px', transform:'translateX(-50%)', animation:'jv-toast 3s ease both', display:'flex', alignItems:'center', gap:'8px', font:'400 12px/1 ' + MF, color:'var(--ink)', background:'#000', border:'1px solid var(--line-strong)', borderRadius:'999px', padding:'9px 14px', whiteSpace:'nowrap'}}, h('span', {style:{color:toast.ok ? 'var(--accent)' : 'var(--muted)'}}, toast.ok ? '✓' : '→'), toast.t) : null));
@@ -101,7 +100,7 @@ function Routines() {
     h('div', {style:{display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(min(100%,320px),1fr))', gap:'14px'}},
       ...TPL.map(t => {
         const o = !!on[t.id];
-        return h('div', {key:t.id, className:'jv-card', style:{position:'relative', border:'1px solid ' + (o ? 'rgba(34,217,143,.45)' : 'var(--line-strong)'), borderRadius:'18px', padding:'20px', display:'flex', flexDirection:'column', gap:'14px', background:o ? 'linear-gradient(160deg, rgba(34,217,143,.12), rgba(34,217,143,.02) 60%)' : 'var(--bg2)', transition:'background .35s, border-color .35s', boxShadow:o ? '0 20px 50px -30px rgba(34,217,143,.6)' : 'none'}},
+        return h('div', {key:t.id, className:'jv-card', style:{position:'relative', border:'1px solid ' + (o ? 'rgba(34,217,143,.45)' : 'var(--line-strong)'), borderRadius:'6px', padding:'20px', display:'flex', flexDirection:'column', gap:'14px', background:o ? 'linear-gradient(160deg, rgba(34,217,143,.12), rgba(34,217,143,.02) 60%)' : 'var(--bg2)', transition:'background .35s, border-color .35s', boxShadow:o ? '0 20px 50px -30px rgba(34,217,143,.6)' : 'none'}},
           h('div', {style:{display:'flex', alignItems:'center', gap:'12px'}},
             h('span', {style:{width:'40px', height:'40px', flex:'none', borderRadius:'11px', border:'1px solid ' + (o ? 'rgba(34,217,143,.5)' : 'var(--line-strong)'), background:'rgba(226,240,233,.03)', display:'grid', placeItems:'center'}}, h(Logo, {slug:t.slug, glyph:t.glyph, size:18})),
             h('span', {style:{flex:1, display:'flex', flexDirection:'column', gap:'6px', minWidth:0}}, h('span', {style:{font:'500 17px/1.25 Geist', letterSpacing:'-0.015em'}}, t.n), h('span', {style:{font:'400 11px/1 ' + MF, color:'var(--dim)'}}, t.tr)),
@@ -133,8 +132,8 @@ function TimelineDemo() {
   const list = TL.filter(x => f === 'all' || x.k === f);
   const cur = TL.find(x => x.id === sel) || list[0] || TL[0];
   const kc = KIND[cur.k];
-  return h('div', {style:{borderRadius:'22px', padding:'1px', background:'linear-gradient(180deg, rgba(34,217,143,.4), rgba(226,240,233,.08) 30%, rgba(226,240,233,.05))', boxShadow:'0 50px 100px -50px rgba(0,0,0,.9)'}},
-    h('div', {style:{borderRadius:'21px', background:'var(--card)', overflow:'hidden'}},
+  return h('div', {style:{borderRadius:'6px', padding:'1px', background:'linear-gradient(180deg, rgba(34,217,143,.4), rgba(226,240,233,.08) 30%, rgba(226,240,233,.05))', boxShadow:'0 50px 100px -50px rgba(0,0,0,.9)'}},
+    h('div', {style:{borderRadius:'6px', background:'var(--card)', overflow:'hidden'}},
       h('div', {style:{display:'flex', flexWrap:'wrap', alignItems:'center', gap:'12px 20px', padding:'16px 20px', borderBottom:'1px solid var(--line)'}},
         h('span', {style:{font:'500 16px/1 Geist'}}, 'Cronologia'),
         h('span', {className:'jv-hide-sm', style:{font:'400 13px/1 Geist', color:'var(--dim)', flex:1}}, 'Tudo o que o Jarvis e os seus agentes fizeram, do mais recente para o mais antigo.'),
@@ -145,7 +144,7 @@ function TimelineDemo() {
         h('ol', {style:{flex:'1.3 1 0', minWidth:0, margin:0, padding:'10px', listStyle:'none', display:'flex', flexDirection:'column', gap:'4px'}},
           h('li', {style:{font:'400 11px/1 ' + MF, color:'var(--dim)', padding:'10px 12px 6px'}}, 'Hoje'),
           ...list.map(x => { const on = x.id === cur.id, k = KIND[x.k];
-            return h('li', {key:x.id, style:{animation:'jv-drop .35s both'}}, h('button', {type:'button', 'aria-current':on ? 'true' : null, onClick:() => setSel(x.id), style:{width:'100%', textAlign:'left', display:'flex', gap:'14px', alignItems:'flex-start', padding:'12px', borderRadius:'12px', border:'1px solid ' + (on ? 'rgba(34,217,143,.35)' : 'transparent'), background:on ? 'rgba(34,217,143,.07)' : 'transparent', color:'var(--ink)', cursor:'pointer', transition:'background .2s, border-color .2s'}},
+            return h('li', {key:x.id, style:{animation:'jv-drop .35s both'}}, h('button', {type:'button', 'aria-current':on ? 'true' : null, onClick:() => setSel(x.id), style:{width:'100%', textAlign:'left', display:'flex', gap:'14px', alignItems:'flex-start', padding:'12px', borderRadius:'6px', border:'1px solid ' + (on ? 'rgba(34,217,143,.35)' : 'transparent'), background:on ? 'rgba(34,217,143,.07)' : 'transparent', color:'var(--ink)', cursor:'pointer', transition:'background .2s, border-color .2s'}},
               h('span', {style:{flex:'none', width:'40px', font:'400 12px/1.4 ' + MF, color:'var(--dim)', paddingTop:'1px'}}, x.at),
               h('span', {style:{flex:'none', width:'26px', height:'26px', borderRadius:'8px', border:'1px solid var(--line-strong)', display:'grid', placeItems:'center', background:'rgba(226,240,233,.03)'}}, h(Logo, {slug:x.slug, glyph:x.glyph, size:12})),
               h('span', {style:{flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:'5px'}},
@@ -198,7 +197,7 @@ function RouterBlock() {
   }, []);
   const cur = MSGS[s.i % MSGS.length];
   const total = Math.max(1, s.n), cl = s.c.claude;
-  const panel = {border:'1px solid var(--line-strong)', borderRadius:'20px', padding:'clamp(20px,2.6vw,28px)', background:'linear-gradient(180deg, rgba(226,240,233,.04), rgba(226,240,233,.01))', display:'flex', flexDirection:'column', gap:'20px', minWidth:0};
+  const panel = {border:'1px solid var(--line-strong)', borderRadius:'6px', padding:'clamp(20px,2.6vw,28px)', background:'linear-gradient(180deg, rgba(226,240,233,.04), rgba(226,240,233,.01))', display:'flex', flexDirection:'column', gap:'20px', minWidth:0};
   const meter = (logo, name, sub, pct, right) => h('div', {style:{display:'flex', flexDirection:'column', gap:'8px'}},
     h('div', {style:{display:'flex', alignItems:'center', gap:'10px'}}, logo, h('span', {style:{font:'500 16px/1 Geist'}}, name), h('span', {style:{font:'400 11px/1 ' + MF, color:'var(--dim)', flex:1, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}, sub), h('span', {style:{font:'400 12px/1 ' + MF, color:'var(--ink)', fontVariantNumeric:'tabular-nums'}}, right)),
     pct == null ? null : h('div', {style:{height:'8px', background:'var(--line)', borderRadius:'999px', overflow:'hidden'}}, h('div', {style:{height:'100%', width:pct + '%', background:'linear-gradient(90deg, #0A8656, #22D98F)', borderRadius:'999px', transition:'width .8s cubic-bezier(.2,.7,.2,1)'}})));
@@ -209,14 +208,14 @@ function RouterBlock() {
   return h('div', {ref:ref, style:{display:'flex', flexWrap:'wrap', gap:'16px', alignItems:'stretch'}},
     h('div', {style:Object.assign({flex:'1.45 1 520px'}, panel)},
       h('div', {style:{display:'flex', justifyContent:'space-between', gap:'12px', font:'400 12px/1 ' + MF, color:'var(--muted)'}}, h('span', {style:{display:'flex', alignItems:'center', gap:'8px'}}, h('span', {style:{width:'7px', height:'7px', borderRadius:'50%', background:'var(--accent)', boxShadow:'0 0 8px var(--accent)', animation:'jv-blink 1.4s infinite'}}), 'auto · um modelo por mensagem'), h('span', {style:{color:'var(--dim)'}}, 'mensagens de exemplo')),
-      h('div', {style:{display:'flex', alignItems:'center', gap:'12px', border:'1px solid var(--line-strong)', borderRadius:'14px', padding:'16px', background:'var(--bg)', minHeight:'24px'}},
+      h('div', {style:{display:'flex', alignItems:'center', gap:'12px', border:'1px solid var(--line-strong)', borderRadius:'6px', padding:'16px', background:'var(--bg)', minHeight:'24px'}},
         h('span', {style:{font:'400 11px/1 ' + MF, color:'var(--dim)', flex:'none'}}, 'você'),
         h('span', {key:'m' + s.i, style:{font:'400 17px/1.35 Geist', color:'var(--ink)', animation:'jv-typein 1s steps(32) both', minWidth:0}}, cur.t),
         h('span', {style:{width:'2px', height:'20px', background:'var(--accent)', animation:'jv-blink 1s infinite', flex:'none'}})),
       h('div', {key:'d' + s.i, style:{display:'flex', alignItems:'center', gap:'8px', flexWrap:'wrap', font:'400 12px/1 ' + MF, color:'var(--muted)', animation:'jv-fade .35s 1s both'}},
         h('span', {style:{color:'var(--on-accent)', background:'var(--accent)', borderRadius:'999px', padding:'6px 10px'}}, 'auto'), '→ ' + cur.why + ' →', h('span', {style:{color:'var(--ink)'}}, LANES.find(l => l.id === cur.to).n)),
       h('div', {style:{display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))', gap:'10px'}},
-        ...LANES.map(l => { const d = l.id === cur.to; return h('div', {key:l.id, style:{border:'1px solid ' + (d ? 'rgba(34,217,143,.6)' : 'var(--line-strong)'), background:d ? 'var(--fill)' : 'transparent', boxShadow:d ? '0 0 40px -16px rgba(34,217,143,.7)' : 'none', borderRadius:'14px', padding:'14px', display:'flex', flexDirection:'column', gap:'10px', minHeight:'170px', transition:'all .35s ' + (d ? '1s' : '0s')}},
+        ...LANES.map(l => { const d = l.id === cur.to; return h('div', {key:l.id, style:{border:'1px solid ' + (d ? 'rgba(34,217,143,.6)' : 'var(--line-strong)'), background:d ? 'var(--fill)' : 'transparent', boxShadow:d ? '0 0 40px -16px rgba(34,217,143,.7)' : 'none', borderRadius:'6px', padding:'14px', display:'flex', flexDirection:'column', gap:'10px', minHeight:'170px', transition:'all .35s ' + (d ? '1s' : '0s')}},
           h('div', {style:{display:'flex', alignItems:'center', gap:'8px'}}, l.slug ? h(Logo, {slug:l.slug, size:14}) : h('span', {style:{width:'14px', height:'14px', borderRadius:'4px', background:'var(--fill)', border:'1px solid var(--accent-ink)'}}), h('span', {style:{display:'flex', flexDirection:'column', gap:'4px'}}, h('span', {style:{font:'500 15px/1.2 Geist'}}, l.n), h('span', {style:{font:'400 11px/1 ' + MF, color:'var(--dim)'}}, l.sub))),
           h('span', {style:{font:'500 36px/1 Geist', letterSpacing:'-0.03em', fontVariantNumeric:'tabular-nums', color:d ? 'var(--accent)' : 'var(--ink)', transition:'color .35s'}}, s.c[l.id]),
           h('div', {style:{display:'flex', flexDirection:'column', gap:'5px'}}, ...s.rec[l.id].map((r, j) => h('span', {key:r.k, style:{font:'400 11px/1.2 ' + MF, color:'var(--muted)', border:'1px solid var(--line)', borderRadius:'6px', padding:'5px 7px', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', animation:j === 0 ? 'jv-drop .45s both' : 'none', background:'var(--bg)'}}, r.s)))); }))),
@@ -268,8 +267,8 @@ function Installer() {
       h('button', {type:'button', onClick:copy, style:{flex:'none', display:'flex', alignItems:'center', gap:'8px', font:'500 13px/1 Geist', color:copied ? 'var(--on-accent)' : 'var(--ink)', background:copied ? 'var(--accent)' : 'rgba(226,240,233,.06)', border:'1px solid ' + (copied ? 'var(--accent)' : 'var(--line-strong)'), borderRadius:'999px', padding:'11px 16px', cursor:'pointer', transition:'all .2s'}}, copied ? '✓ Copiado' : 'Copiar')),
     os === 'win' ? h('span', {style:{font:'400 13px/1.5 Geist', color:'var(--dim)'}}, 'No PowerShell. A primeira versão para Windows traz os agentes, as rotinas, a voz e o Jarvis Chat.') : null,
     fresh ? h('span', {role:'status', style:{font:'400 13px/1.5 Geist', color:'var(--accent)'}}, 'Obrigado. Enviámos esta linha para o seu email.') : null) : null;
-  return h('div', {style:{borderRadius:'22px', padding:'1px', background:'linear-gradient(180deg, rgba(34,217,143,.45), rgba(226,240,233,.08) 40%, rgba(226,240,233,.05))', boxShadow:'0 40px 90px -40px rgba(0,0,0,.9), 0 0 80px -40px rgba(34,217,143,.4)'}},
-    h('div', {style:{borderRadius:'21px', background:'#050908', overflow:'hidden'}},
+  return h('div', {style:{borderRadius:'6px', padding:'1px', background:'var(--line-strong)'}},
+    h('div', {style:{borderRadius:'6px', background:'#050908', overflow:'hidden'}},
       h('div', {style:{display:'flex', flexWrap:'wrap', alignItems:'center', gap:'12px', padding:'12px 14px', borderBottom:'1px solid var(--line)'}},
         h('div', {role:'tablist', 'aria-label':'Onde quer correr o Jarvis', style:{display:'flex', flexWrap:'wrap', gap:'4px'}},
           ...tabs.map(([id, n, slug]) => { const on = os === id; return h('button', {key:id, type:'button', role:'tab', 'aria-selected':on, onClick:() => { setOs(id); setCopied(false); }, style:{display:'flex', alignItems:'center', gap:'8px', font:'500 14px/1 Geist', color:on ? 'var(--ink)' : 'var(--muted)', background:on ? 'rgba(226,240,233,.08)' : 'transparent', border:'1px solid ' + (on ? 'var(--line-strong)' : 'transparent'), borderRadius:'10px', padding:'9px 14px', cursor:'pointer'}}, slug ? h(Logo, {slug:slug, size:14, op:on ? .9 : .6}) : null, n); })),
@@ -294,12 +293,12 @@ const CREW = [
 function RunWhere() {
   const [where, setWhere] = useS('cloud'), [closed, setClosed] = useS(true);
   const paused = closed && where === 'local';
-  const panel = {border:'1px solid var(--line-strong)', borderRadius:'20px', padding:'clamp(20px,2.6vw,28px)', background:'linear-gradient(180deg, rgba(226,240,233,.04), rgba(226,240,233,.01))', display:'flex', flexDirection:'column', gap:'18px', minWidth:0};
+  const panel = {border:'1px solid var(--line-strong)', borderRadius:'6px', padding:'clamp(20px,2.6vw,28px)', background:'linear-gradient(180deg, rgba(226,240,233,.04), rgba(226,240,233,.01))', display:'flex', flexDirection:'column', gap:'18px', minWidth:0};
   return h('div', {style:{display:'flex', flexWrap:'wrap', gap:'16px', alignItems:'stretch'}},
     h('div', {style:Object.assign({flex:'1 1 360px'}, panel)},
       h('div', {style:{display:'flex', justifyContent:'space-between', gap:'12px', font:'400 12px/1 ' + MF, color:'var(--muted)'}}, h('span', null, 'onde vivem os agentes'), h('span', {style:{color:'var(--dim)'}}, 'experimente')),
       h('div', {role:'radiogroup', 'aria-label':'Onde vivem os agentes', style:{display:'flex', flexDirection:'column', gap:'8px'}},
-        ...PLACES.map(p => { const on = where === p.id; return h('button', {key:p.id, type:'button', role:'radio', 'aria-checked':on, onClick:() => setWhere(p.id), style:{display:'flex', alignItems:'center', gap:'14px', textAlign:'left', padding:'14px 16px', borderRadius:'14px', border:'1px solid ' + (on ? 'rgba(34,217,143,.55)' : 'var(--line-strong)'), background:on ? 'var(--fill)' : 'transparent', color:'var(--ink)', cursor:'pointer', transition:'background .25s, border-color .25s'}},
+        ...PLACES.map(p => { const on = where === p.id; return h('button', {key:p.id, type:'button', role:'radio', 'aria-checked':on, onClick:() => setWhere(p.id), style:{display:'flex', alignItems:'center', gap:'14px', textAlign:'left', padding:'14px 16px', borderRadius:'6px', border:'1px solid ' + (on ? 'rgba(34,217,143,.55)' : 'var(--line-strong)'), background:on ? 'var(--fill)' : 'transparent', color:'var(--ink)', cursor:'pointer', transition:'background .25s, border-color .25s'}},
           h('span', {style:{width:'18px', height:'18px', flex:'none', borderRadius:'50%', border:'1.5px solid ' + (on ? 'var(--accent)' : 'var(--muted)'), display:'grid', placeItems:'center'}}, on ? h('span', {style:{width:'8px', height:'8px', borderRadius:'50%', background:'var(--accent)'}}) : null),
           h('span', {style:{flex:1, display:'flex', flexDirection:'column', gap:'5px', minWidth:0}}, h('span', {style:{font:'500 16px/1.2 Geist'}}, p.n), h('span', {style:{font:'400 11px/1 ' + MF, color:'var(--dim)'}}, p.sub)),
           h('span', {style:{flex:'none', font:'500 11px/1 ' + MF, color:p.tag === 'disponível' ? 'var(--accent)' : 'var(--soon)', border:'1px solid ' + (p.tag === 'disponível' ? 'rgba(34,217,143,.45)' : 'rgba(245,178,107,.5)'), borderRadius:'999px', padding:'5px 9px'}}, p.tag)); })),
@@ -310,7 +309,7 @@ function RunWhere() {
     h('div', {style:Object.assign({flex:'1.3 1 440px'}, panel)},
       h('div', {style:{display:'flex', justifyContent:'space-between', gap:'12px', font:'400 12px/1 ' + MF, color:'var(--muted)'}}, h('span', {style:{display:'flex', alignItems:'center', gap:'8px'}}, h('span', {style:{width:'7px', height:'7px', borderRadius:'50%', background:paused ? 'var(--soon)' : 'var(--accent)', boxShadow:paused ? 'none' : '0 0 8px var(--accent)', animation:paused ? 'none' : 'jv-blink 1.4s infinite'}}), paused ? 'em pausa até voltar a abrir o portátil' : 'a trabalhar agora'), h('span', {style:{color:'var(--dim)'}}, 'agentes de exemplo')),
       h('ul', {style:{margin:0, padding:0, listStyle:'none', display:'flex', flexDirection:'column', gap:'10px'}},
-        ...CREW.map((c, i) => h('li', {key:c.n + where + closed, style:{display:'flex', alignItems:'center', gap:'14px', border:'1px solid ' + (paused ? 'var(--line)' : 'var(--line-strong)'), borderRadius:'14px', padding:'14px 16px', background:'var(--bg)', opacity:paused ? .6 : 1, transition:'opacity .35s', animation:'jv-drop .4s ' + (i * 0.06) + 's both'}},
+        ...CREW.map((c, i) => h('li', {key:c.n + where + closed, style:{display:'flex', alignItems:'center', gap:'14px', border:'1px solid ' + (paused ? 'var(--line)' : 'var(--line-strong)'), borderRadius:'6px', padding:'14px 16px', background:'var(--bg)', opacity:paused ? .6 : 1, transition:'opacity .35s', animation:'jv-drop .4s ' + (i * 0.06) + 's both'}},
           h('span', {'aria-hidden':'true', style:{width:'34px', height:'34px', flex:'none', borderRadius:'50%', background:paused ? 'rgba(226,240,233,.12)' : 'radial-gradient(circle at 35% 30%,#D4FFEC,#5BF0B4 35%,#22D98F 70%,#0A8656)', display:'grid', placeItems:'center', font:'600 13px/1 Geist', color:paused ? 'var(--muted)' : '#03261A'}}, c.n[0]),
           h('span', {style:{flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:'5px'}}, h('span', {style:{font:'500 15px/1.2 Geist'}}, c.n + ' · ' + c.r), h('span', {style:{font:'400 12px/1.3 ' + MF, color:'var(--muted)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}, paused ? 'em pausa' : c.job)),
           paused ? h('span', {style:{font:'400 11px/1 ' + MF, color:'var(--soon)'}}, 'pausa') : h('span', {'aria-hidden':'true', style:{display:'flex', gap:'3px', alignItems:'center', height:'16px'}}, ...[0, 1, 2].map(k => h('span', {key:k, style:{width:'3px', height:'100%', background:'var(--accent)', borderRadius:'2px', transformOrigin:'center', animation:'jv-wave ' + (0.8 + k * 0.15) + 's ' + (-k * 0.12) + 's ease-in-out infinite'}})))))),
