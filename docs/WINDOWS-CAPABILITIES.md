@@ -79,7 +79,15 @@ the Hyprland key bindings, Omarchy's voice shortcuts (`~/.config/voice-command`)
 
 ## Jarvis Chat on Windows
 
-The same app as on Omarchy and the Mac (`modules/desktop/apps/jarvis-chat`), with its Omarchy look (Material). The
+The same app as on Omarchy and the Mac (`modules/desktop/apps/jarvis-chat`), drawn with the Mac design: the sidebar,
+the toolbar, the palette (Ctrl+K), Settings in a window of its own (Ctrl+,), the Mac pages for Today, Work, Agents,
+Night and Usage, and the Mac colours around Windows' own accent colour. What only a Mac has is written the Windows way
+or left out: keys are spelled out (Ctrl+N, and Ctrl+B for the sidebar, since Win+Ctrl+S is Windows' own), the Jarvis
+keys are Win+Alt, "this Mac" reads "this PC", Windows keeps its own title bar (the toolbar sits under it), Settings has
+no Island tab (Animation follows Windows' Animation effects setting) and no wake word, gestures or nudges, and the
+type is Segoe UI Variable (Windows 11) or Segoe UI, with Cascadia Mono or Consolas for code.
+`JARVIS_CHAT_LOOK=classic` in the environment keeps the Omarchy look (Material) it had before. On a Mac,
+`JARVIS_CHAT_AS=windows` draws the window as Windows gets it, to check it without a PC. The
 Windows code is in files of its own, so the app's other work merges past it: `src/platform_win.cpp` (with
 `src/platform.h`), `bin/build-windows`, `windows/jarvis-chat.ico` and a `win32` block in `jarvis-chat.pro`. The shared
 files change by one call or one `#elif defined(Q_OS_WIN)` at each place:
@@ -94,7 +102,7 @@ files change by one call or one `#elif defined(Q_OS_WIN)` at each place:
 | the login shell's PATH (Mac) | `~/.local/bin` (where claude.exe goes) put on PATH |
 | GitHub CLI hint: `omarchy pkg add github-cli` / `brew install gh` | `winget install GitHub.cli` |
 
-Light and dark follow Windows' own setting (Qt's colour scheme), as they do on a Mac without Omarchy.
+Light and dark, the accent colour and a contrast theme follow Windows' own settings, as they follow macOS's on a Mac.
 
 **Getting it.** Without Qt, `jarvis-kit apps` downloads the zip `bin/build-windows` makes from the kit's `windows-v1`
 prerelease (WIN_CHAT_TAG, WIN_CHAT_ZIP and WIN_CHAT_SHA256 in `bin/jarvis-kit`; GitHub CLI's sign-in, the repository

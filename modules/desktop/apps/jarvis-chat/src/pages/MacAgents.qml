@@ -147,7 +147,7 @@ Item {
 
     // ---- words (the Mac's: "Ran 8 h ago · Next today 18:00") ----
     function runLine(a) {
-        if (a.state === "off") return qsTr("Off on this Mac")
+        if (a.state === "off") return Mac.pc(qsTr("Off on this Mac"))
         const ran = a.state === "running" ? qsTr("Running now")
                   : a.lastMs > 0 ? qsTr("Ran %1").arg(tab.ago(a.lastMs)) : qsTr("Hasn't run yet")
         return ran + " · " + (a.nextMs > 0 ? qsTr("Next %1").arg(nextWords(a.nextMs)) : qsTr("Not scheduled"))

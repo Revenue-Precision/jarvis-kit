@@ -42,7 +42,7 @@ Item {
     Accessible.name: text
     Accessible.description: (expandable ? (expanded ? qsTr("Expanded") : qsTr("Collapsed")) + ". " : "")
                           + (running ? qsTr("Still answering") : unread ? qsTr("New reply")
-                             : badge > 0 ? qsTr("%1 need you").arg(badge) : count > 0 ? String(count) : shortcut)
+                             : badge > 0 ? qsTr("%1 need you").arg(badge) : count > 0 ? String(count) : Mac.keys(shortcut))
     Accessible.selected: selected
     Accessible.onPressAction: clicked()
 
@@ -105,7 +105,7 @@ Item {
             id: shortcutText
             anchors.verticalCenter: parent.verticalCenter
             visible: !activity.visible && root.shortcut.length > 0 && (hover.hovered || root.selected)
-            text: root.shortcut
+            text: Mac.keys(root.shortcut)
             color: theme.text2
             font: Mac.font.callout
         }

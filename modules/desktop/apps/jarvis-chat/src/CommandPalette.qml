@@ -166,7 +166,7 @@ Popup {
           run: () => backend.readAloud = !backend.readAloud, show: backend.canReadAloud, keywords: "voice speak" },
         { title: qsTr("Stop Talking"), icon: "stop", keys: "⌃⌥.", run: () => kit.stopSpeaking(),
           show: kit.available && !!kit.status.speaking, keywords: "quiet" },
-        { title: qsTr("Look at This Window"), icon: "eye", keys: "⌃⌥L", run: () => kit.look(), show: kit.available,
+        { title: qsTr("Look at This Window"), icon: "eye", keys: isWindows ? "" : "⌃⌥L", run: () => kit.look(), show: kit.available,
           keywords: "window screenshot" },
         { title: qsTr("Where Was I?"), icon: "retry", run: () => kit.whereWasI(), show: kit.available, keywords: "resume context" },
         { title: qsTr("Keyboard Shortcuts"), icon: "keyboard", keys: "⌘/", run: () => shell.showShortcuts(), show: true, keywords: "keys help" },
@@ -200,7 +200,7 @@ Popup {
             // the agent's other actions only when the words go beyond its name ("talk", "report", "off")
             const beyondName = words.some(w => wordAt(nameLower, w) < 0)
             const run = () => kit.agentRun(a.id)
-            const status = a.state === "running" ? qsTr("Running now") : a.state === "off" ? qsTr("Off on this Mac") : ago(a.lastMs)
+            const status = a.state === "running" ? qsTr("Running now") : a.state === "off" ? Mac.pc(qsTr("Off on this Mac")) : ago(a.lastMs)
             const rows = [
                 { title: qsTr("Run %1 Now").arg(name), subtitle: status, icon: "play", keys: "⌘↩", run: run, alt: run,
                   verb: qsTr("Run"), keywords: "agent", show: a.state !== "running" },
@@ -209,9 +209,9 @@ Popup {
                 { title: qsTr("Read %1’s Report").arg(name), subtitle: qsTr("The last run's full report"), icon: "doc",
                   run: () => kit.agentOpen(a.id), alt: run, keywords: "agent open", secondary: true, show: !!a.report },
                 a.state === "off"
-                    ? { title: qsTr("Switch %1 On").arg(name), subtitle: qsTr("Runs on its schedule on this Mac"), icon: "power",
+                    ? { title: qsTr("Switch %1 On").arg(name), subtitle: Mac.pc(qsTr("Runs on its schedule on this Mac")), icon: "power",
                         run: () => kit.agentEnable(a.id), alt: run, keywords: "agent enable", secondary: true }
-                    : { title: qsTr("Switch %1 Off").arg(name), subtitle: qsTr("Stops it running on this Mac"), icon: "power",
+                    : { title: qsTr("Switch %1 Off").arg(name), subtitle: Mac.pc(qsTr("Stops it running on this Mac")), icon: "power",
                         run: () => kit.agentDisable(a.id), alt: run, keywords: "agent disable", secondary: true },
             ]
             for (const r of rows)
@@ -375,7 +375,7 @@ Popup {
                 height: isHeader ? (index === 0 ? 26 : 30) : 36
                 Accessible.role: isHeader ? Accessible.StaticText : Accessible.ListItem
                 Accessible.name: isHeader ? (modelData.header || "") : (modelData.title || "")
-                Accessible.description: isHeader ? "" : [modelData.subtitle || "", modelData.keys || ""].filter(s => s.length > 0).join(", ")
+                Accessible.description: isHeader ? "" : [modelData.subtitle || "", Mac.keys(modelData.keys || "")].filter(s => s.length > 0).join(", ")
                 Accessible.selected: lit
                 Accessible.onPressAction: if (!isHeader) root.activate(index)
                 Text {
@@ -436,7 +436,7 @@ Popup {
                     anchors.right: parent.right
                     anchors.rightMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
-                    text: entry.modelData.keys || ""
+                    text: Mac.keys(entry.modelData.keys || "")
                     color: entry.lit ? Qt.alpha(theme.onAccent, 0.8) : theme.text2
                     font.pixelSize: 12
                     font.letterSpacing: 0.5

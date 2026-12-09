@@ -11,7 +11,7 @@ Rectangle {
     property bool small: false
     Accessible.role: Accessible.StaticText
     Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
-    Accessible.name: text
+    Accessible.name: label.text
     implicitHeight: small ? 18 : Mac.size.keycap
     implicitWidth: Math.max(implicitHeight, label.implicitWidth + 10)
     radius: Mac.radius.keycap
@@ -21,7 +21,7 @@ Rectangle {
     Text {
         id: label
         anchors.centerIn: parent
-        text: root.text
+        text: Mac.keycap(root.text)   // "⌘" is "Ctrl" on Windows
         color: theme.text2
         font: Mac.font.calloutMedium
     }

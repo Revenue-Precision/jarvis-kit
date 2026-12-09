@@ -77,13 +77,15 @@ Popup {
                 required property var modelData
                 required property int index
                 readonly property bool lit: root.highlighted === index && !modelData.separator && modelData.enabled !== false
-                width: Math.max(column.width, rowContent.implicitWidth + 40)
-                implicitWidth: modelData.separator ? 0 : rowContent.implicitWidth + 40
+                // Windows writes a shortcut out (Ctrl+R), so the row makes room for it.
+                readonly property real keysRoom: Mac.windows && shortcutLabel.visible ? shortcutLabel.implicitWidth + 34 : 40
+                width: Math.max(column.width, rowContent.implicitWidth + keysRoom)
+                implicitWidth: modelData.separator ? 0 : rowContent.implicitWidth + keysRoom
                 height: modelData.separator ? 11 : 22
                 Accessible.role: modelData.separator ? Accessible.Separator : Accessible.MenuItem
                 Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
                 Accessible.name: modelData.separator ? "" : (modelData.text || "")
-                Accessible.description: modelData.shortcut || ""
+                Accessible.description: Mac.keys(modelData.shortcut || "")
                 Accessible.checkable: modelData.checked !== undefined
                 Accessible.checked: !!modelData.checked
                 Accessible.selected: lit
@@ -126,11 +128,12 @@ Popup {
                     }
                 }
                 Text {
+                    id: shortcutLabel
                     visible: !!entry.modelData.shortcut && !entry.modelData.separator
                     anchors.right: parent.right
                     anchors.rightMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
-                    text: entry.modelData.shortcut || ""
+                    text: Mac.keys(entry.modelData.shortcut || "")
                     color: entry.lit ? theme.onAccent : theme.text2
                     font: Mac.font.body
                 }

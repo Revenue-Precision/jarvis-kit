@@ -244,7 +244,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     Text {
                         text: root.step === "install" ? qsTr("Installs from claude.ai. It takes a minute or two.")
-                                                      : qsTr("Uses Claude Code on this Mac")
+                                                      : Mac.pc(qsTr("Uses Claude Code on this Mac"))
                         color: theme.text2
                         font: Mac.font.callout
                     }

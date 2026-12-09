@@ -26,7 +26,8 @@ Window {
     readonly property var tabs: [
         { id: "general", icon: "gear", label: qsTr("General") },
         { id: "voice", icon: "wave", label: qsTr("Voice") },
-        { id: "island", icon: "capsule", label: qsTr("Island") },
+        // Windows has no island: the tab keeps what is left of it, the animation setting.
+        { id: "island", icon: "capsule", label: isWindows ? qsTr("Animation") : qsTr("Island") },
         { id: "connections", icon: "plug", label: qsTr("Connections") },
         { id: "models", icon: "sparkle", label: qsTr("Models") },
         { id: "agents", icon: "agents", label: qsTr("Agents") },

@@ -428,10 +428,12 @@ Rectangle {
         height: Mac.size.sidebarFooter
 
         readonly property var s: kit.status
-        readonly property bool off: kit.available && !s.wake && !s.gestures
+        // Windows has no wake word or gestures to be off: the line is there only while Jarvis speaks or you focus.
+        readonly property bool off: kit.available && !isWindows && !s.wake && !s.gestures
         readonly property string line: !kit.available ? ""
             : s.speaking ? qsTr("Speaking")
             : (s.focus || "") !== "" ? s.focus
+            : isWindows ? ""
             : off ? qsTr("Camera and mic off")
             : s.wake ? qsTr("Listening for “Hey Jarvis”")
             : qsTr("Watching for gestures")

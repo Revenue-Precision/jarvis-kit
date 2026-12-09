@@ -1279,5 +1279,20 @@
   "A new chat with this report attached, to answer it or carry on": "Um chat novo com este relatório anexado, para lhe responder ou continuar",
   "About the attached report:": "Sobre o relatório anexado:",
   "Couldn't tick that task off.": "Não foi possível marcar essa tarefa como feita.",
-  "Couldn't open that task again.": "Não foi possível reabrir essa tarefa."
+  "Couldn't open that task again.": "Não foi possível reabrir essa tarefa.",
+  "Microphone off or on": "Microfone desligado ou ligado",
+  "The Jarvis keys, from the kit. To change one, set it in ~/.config/jarvis/kit.env (for example JARVIS_WIN_KEY_TALK); a key another program already holds is left alone, and a notification says so.": "As teclas do Jarvis, do kit. Para mudar uma, defina-a em ~/.config/jarvis/kit.env (por exemplo JARVIS_WIN_KEY_TALK); uma tecla já ocupada por outro programa fica como está, e uma notificação avisa.",
+  "Ask Jarvis to check your setup, or run jarvis-kit doctor in Git Bash.": "Peça ao Jarvis para verificar a sua configuração, ou execute jarvis-kit doctor no Git Bash.",
+  "Jarvis sends emails or messages only when you say “send”. Win+Alt+P turns Jarvis's microphone off; in Git Bash, jarvis-ctl pause stops every Claude call until jarvis-ctl resume.": "O Jarvis só envia emails ou mensagens quando diz “envia”. Win+Alt+P desliga o microfone do Jarvis; no Git Bash, jarvis-ctl pause para todas as chamadas ao Claude até jarvis-ctl resume.",
+  "Open Notepad": "Abre o Bloco de Notas",
+  "%1 come with the Jarvis kit. To add it, run install-windows.ps1 in the jarvis-kit folder.": "%1 vêm com o kit Jarvis. Para o adicionar, execute install-windows.ps1 na pasta jarvis-kit.",
+  "Not on this PC yet. It adds calendar, email, agents and the voice keys: run install-windows.ps1 in the jarvis-kit folder.": "Ainda não está neste PC. Acrescenta calendário, email, agentes e as teclas de voz: execute install-windows.ps1 na pasta jarvis-kit.",
+  "Show in File Explorer": "Mostrar no Explorador de Ficheiros",
+  "Jarvis follows Windows: Settings › Accessibility › Visual effects › Animation effects.": "O Jarvis segue o Windows: Definições › Acessibilidade › Efeitos visuais › Efeitos de animação.",
+  "to talk instead of type.": "para falar em vez de escrever.",
+  "Windows dictation": "Ditado do Windows",
+  "Voice, connections, models, agents, keys and your slash commands.": "Voz, ligações, modelos de IA, agentes, teclas e os seus comandos de barra.",
+  "<b>Talk instead of typing:</b> press Win+H in the message box (Windows dictation).": "<b>Falar em vez de escrever:</b> prima Win+H na caixa de mensagem (ditado do Windows).",
+  "Anywhere in Windows: hold Win+Alt+V and speak (one-liners like “open Spotify”, or anything longer). Voice replies are in Settings › Voice.": "Em qualquer sítio do Windows: mantenha Win+Alt+V premido e fale (pedidos curtos como “abre o Spotify”, ou mais longos). As respostas por voz estão em Definições › Voz.",
+  "Open Spotify": "Abre o Spotify"
 }

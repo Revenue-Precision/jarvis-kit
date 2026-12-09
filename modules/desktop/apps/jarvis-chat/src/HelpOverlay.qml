@@ -126,7 +126,12 @@ Item {
                     [["?"], qsTr("The Agents page's own keys")],
                     [["⌘", "R"], qsTr("Refresh")],
                 ]],
-                [qsTr("Voice"), [
+                // The Jarvis keys: Hammerspoon's on a Mac, the talk key's on Windows (no key looks at a window there).
+                [qsTr("Voice"), isWindows ? [
+                    [["Win", "Alt", "V"], qsTr("Hold to talk to Jarvis")],
+                    [["Win", "Alt", "."], qsTr("Stop Talking")],
+                    [["Win", "Alt", "H"], qsTr("Mute or unmute")],
+                ] : [
                     [["⌃", "⌥", "V"], qsTr("Hold to talk to Jarvis")],
                     [["⌃", "⌥", "L"], qsTr("Look at This Window")],
                     [["⌃", "⌥", "."], qsTr("Stop Talking")],
@@ -206,7 +211,7 @@ Item {
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     spacing: 3
                                                     Repeater {
-                                                        model: parent.parent.modelData[0]
+                                                        model: Mac.keycaps(parent.parent.modelData[0])
                                                         MacKeycap { required property var modelData; text: modelData }
                                                     }
                                                 }

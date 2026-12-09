@@ -11,10 +11,10 @@ Column {
     readonly property var s: kit.status
     Component.onCompleted: if (kit.available) kit.refresh()
 
-    KitMissing { visible: !kit.available; what: qsTr("The island and the rings") }
+    KitMissing { visible: !kit.available && !isWindows; what: qsTr("The island and the rings") }
 
     SettingsGroup {
-        visible: kit.available
+        visible: kit.available && !isWindows   // the island is the Mac's; Windows keeps Animation below
         title: qsTr("Island and rings")
         footnote: qsTr("The island grows out of the top of the screen while Jarvis listens, works or answers, and hides when nothing needs you.")
         SettingsSwitchRow {
@@ -29,7 +29,8 @@ Column {
         title: qsTr("Animation")
         SettingsRow {
             title: qsTr("Reduce motion")
-            description: qsTr("Jarvis follows your Mac: System Settings › Accessibility › Display › Reduce Motion.")
+            description: isWindows ? qsTr("Jarvis follows Windows: Settings › Accessibility › Visual effects › Animation effects.")
+                                   : qsTr("Jarvis follows your Mac: System Settings › Accessibility › Display › Reduce Motion.")
             SettingsStatus {
                 anchors.verticalCenter: parent.verticalCenter
                 status: ""
@@ -39,7 +40,8 @@ Column {
                 anchors.verticalCenter: parent.verticalCenter
                 size: "small"
                 text: qsTr("Open Accessibility…")
-                onClicked: Qt.openUrlExternally("x-apple.systempreferences:com.apple.preference.universalaccess?Seeing_Display")
+                onClicked: Qt.openUrlExternally(isWindows ? "ms-settings:easeofaccess-visualeffects"
+                                                          : "x-apple.systempreferences:com.apple.preference.universalaccess?Seeing_Display")
             }
         }
     }

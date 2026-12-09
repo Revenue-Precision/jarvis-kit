@@ -185,3 +185,15 @@ QStringList WinPlatform::installClaudeCommand() {
     return {"powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
             "irm https://claude.ai/install.ps1 | iex"};
 }
+
+bool WinPlatform::reduceMotion() {
+    BOOL animations = TRUE;
+    return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0) && !animations;
+}
+
+bool WinPlatform::highContrast() {
+    HIGHCONTRASTW contrast = {};
+    contrast.cbSize = sizeof(contrast);
+    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0)
+           && (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
+}

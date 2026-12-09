@@ -13,7 +13,9 @@ ApplicationWindow {
     minimumHeight: isMac ? 480 : 460
     visible: true
     // On a Mac the window title is the view's or the chat's own, with no "— Jarvis".
-    title: isMac ? macTitle
+    // Windows keeps its own title bar, so the app's name stays in it (and in the taskbar).
+    title: isMac && !isWindows ? macTitle
+                 : isMac ? (macTitle.length > 0 && macTitle !== qsTr("Jarvis") ? qsTr("%1 — Jarvis").arg(macTitle) : qsTr("Jarvis"))
                  : backend.currentTitle.length > 0 ? qsTr("%1 — Jarvis").arg(backend.currentTitle) : qsTr("Jarvis")
     color: theme.background
     // Mac: the content runs under the title bar (Qt 6.9's flags; theme_mac.mm
@@ -198,7 +200,8 @@ ApplicationWindow {
             }
         }
     }
-    Shortcut { sequence: "Meta+Ctrl+S"; context: Qt.ApplicationShortcut; enabled: isMac; onActivated: win.toggleMacSidebar() }
+    // (Windows keeps Win+Ctrl+S for itself: the sidebar is Ctrl+B there.)
+    Shortcut { sequence: "Meta+Ctrl+S"; context: Qt.ApplicationShortcut; enabled: isMac && !isWindows; onActivated: win.toggleMacSidebar() }
     Shortcut {
         sequence: "Ctrl+R"; context: Qt.ApplicationShortcut; enabled: isMac && win.macViewItem !== null
         onActivated: if (win.macViewItem.refreshRequested) win.macViewItem.refreshRequested()

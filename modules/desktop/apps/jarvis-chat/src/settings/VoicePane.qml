@@ -19,11 +19,12 @@ Column {
         title: qsTr("Listening")
         SettingsSwitchRow {
             title: qsTr("Voice replies")
-            description: qsTr("Jarvis talks back. ⌃⌥. stops it.")
+            description: Mac.keys(qsTr("Jarvis talks back. ⌃⌥. stops it."))
             value: !!pane.s.voice
             onToggled: (on) => kit.setSwitch("voice", on)
         }
         SettingsSwitchRow {
+            visible: !isWindows   // Windows has the talk key only
             title: qsTr("Wake word")
             description: qsTr("Listen for “Hey Jarvis” on the mic (experimental on a Mac).")
             value: !!pane.s.wake
@@ -42,7 +43,7 @@ Column {
     }
 
     SettingsGroup {
-        visible: kit.available
+        visible: kit.available && !isWindows   // nudges follow the window in front: not on Windows yet
         title: qsTr("Work")
         SettingsSwitchRow {
             title: qsTr("Task nudges")
