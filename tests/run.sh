@@ -1282,6 +1282,7 @@ check "bug catcher: error lines are picked up, a report sentence that mentions a
 
 # --help on every jarvis-* command prints its usage and starts nothing (no job, no sign-in, no run, no file written)
 HB=""; for f in "$KIT"/modules/*/home*/.local/bin/jarvis*; do
+  case $f in "$KIT"/modules/windows/*) continue ;; esac   # Windows' own versions only run there (tests/windows.sh)
   HH=$(mktemp -d); out=$(HOME=$HH timeout 10 "$f" --help </dev/null 2>&1); rc=$?
   { [ $rc = 0 ] && [ -n "$out" ] && [ -z "$(find "$HH" -mindepth 1 -not -type d)" ]; } || HB="$HB ${f##*/}(rc=$rc)"; rm -rf "$HH"
 done
