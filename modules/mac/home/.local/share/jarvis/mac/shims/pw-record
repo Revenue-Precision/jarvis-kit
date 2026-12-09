@@ -6,6 +6,7 @@ while [ $# -gt 0 ]; do case $1 in
   --channels=*) ch=${1#*=}; shift ;; --*) shift ;; *) out=$1; shift ;; esac; done
 [ -n "$out" ] || { echo "pw-record: no output file" >&2; exit 2; }
 command -v sox >/dev/null || { echo "pw-record: sox is missing (brew install sox)" >&2; exit 127; }
+export AUDIODRIVER=coreaudio
 if [ "$out" = - ]; then exec sox -q -d -r "$rate" -c "$ch" -b 16 -e signed-integer -t raw -
 else
   # Recording to a file: sox keeps running after the caller has gone, so it must not hold the caller's output open

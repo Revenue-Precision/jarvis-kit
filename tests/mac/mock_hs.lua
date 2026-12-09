@@ -163,7 +163,7 @@ M.buttons = { left = true }
 hs.eventtap = {
   checkMouseButtons = function() return M.buttons end,
   new = function(types, fn) local t = obj("eventtap"); t.fn = fn; return t end,
-  event = { types = { leftMouseDown = 1, leftMouseUp = 2, keyDown = 10, flagsChanged = 12 },
+  event = { types = { leftMouseDown = 1, leftMouseUp = 2, keyDown = 10, keyUp = 11, flagsChanged = 12 },
     properties = { mouseEventClickState = 1 },
     rawFlagMasks = { deviceRightAlternate = 0x40, deviceRightCommand = 0x10, deviceRightControl = 0x2000, secondaryFn = 0x800000, deviceLeftAlternate = 0x20 },
     newMouseEvent = function(kind, p)

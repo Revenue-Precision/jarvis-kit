@@ -181,10 +181,13 @@ $(cat "$HOME/.config/voice-command/shortcuts.md" "$HOME"/.config/voice-command/s
 }
 
 finish() {
-  stop_recording || return
+  if ! stop_recording; then
+    "$HOME/.local/bin/jarvis-hud" idle 2>/dev/null || true
+    return 1
+  fi
   notify "Transcribing…" 30000
   local text; text=$(transcribe | xargs -0)
-  if [[ -z "${text// }" ]]; then notify "Didn't catch that." 2500; "$HOME/.local/bin/jarvis-hud" idle; return; fi
+  if [[ -z "${text//[[:space:]]/}" ]]; then notify "Didn't catch that." 2500; "$HOME/.local/bin/jarvis-hud" idle; return; fi
   run_command "$text"
 }
 
@@ -193,7 +196,7 @@ case "${1:-toggle}" in
           export JARVIS_VIA=${JARVIS_VIA:-wake}
           cp "$2" "$WAV"; notify "Transcribing…" 30000
           text=$(transcribe | xargs -0)
-          if [[ -z "${text// }" ]]; then notify "Didn't catch that." 2500; "$HOME/.local/bin/jarvis-hud" idle; exit 0; fi
+          if [[ -z "${text//[[:space:]]/}" ]]; then notify "Didn't catch that." 2500; "$HOME/.local/bin/jarvis-hud" idle; exit 0; fi
           run_command "$text" ;;
   start)  start_recording ;;
   stop)   export JARVIS_VIA=${JARVIS_VIA:-key}; finish ;;

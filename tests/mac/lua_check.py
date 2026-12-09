@@ -498,7 +498,7 @@ class Ev:
     def __init__(self, kind, code=0, raw=0): self.kind, self.code, self.raw = kind, code, raw
     def getType(self, *a): return self.kind
     def getKeyCode(self, *a): return self.code
-    def getFlags(self, *a): return to_lua({"alt": bool(self.raw & (RIGHT_OPT | LEFT_OPT))})
+    def getFlags(self, *a): return to_lua({"alt": bool(self.raw & (RIGHT_OPT | LEFT_OPT)), "ctrl": bool(self.raw & 0x2000)})
     def rawFlags(self, *a): return self.raw
 
 
@@ -523,6 +523,31 @@ hud("idle")
 d = rebind(holdKey="capslock")
 check("a holdKey Jarvis doesn't know is listed, not silently ignored", any(x["name"] == "hold" and "can't be the hold key" in x["why"] for x in d["skipped"]), str(d["skipped"]))
 rebind(holdKey=False)
+
+# push-to-talk (⌃⌥V) key release detection: Carbon drop recovery and self-healing
+rebind()
+talk_hk = [h for h in MOCK.hotkeys if getattr(h, "key", None) == "v"][-1]
+n0 = len(calls("task"))
+talk_hk.pressed()
+check("talk keydown starts voice-command and arms eventtap", any(c[0].endswith("/voice-command") and c[1] == "start" for c in calls("task")[n0:]) and K.talkTap is not None)
+K.talkTap.fn(Ev(12, 59, 0))
+ran = [c[1] for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
+check("releasing modifiers triggers talkStop even if Carbon dropped releasedfn", ran == ["start", "stop"] and K.talkTap is None, str(ran))
+hud("idle")
+
+n0 = len(calls("task"))
+talk_hk.pressed()
+talk_hk.released()
+ran = [c[1] for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
+check("standard key release triggers talkStop cleanly", ran == ["start", "stop"] and K.talkTap is None, str(ran))
+hud("idle")
+
+n0 = len(calls("task"))
+talk_hk.pressed()
+talk_hk.pressed()
+ran = [c[1] for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
+check("duplicate press while talking self-heals and stops previous recording", ran == ["start", "stop"], str(ran))
+hud("idle")
 
 print("Lua: menu bar")
 menu = from_lua(J.menubar.menu())

@@ -241,11 +241,88 @@ local function doStop()
     end
   end)
 end
+
+local function stopTalkTap()
+  if K.talkTap then
+    pcall(function() K.talkTap:stop() end)
+    K.talkTap = nil
+  end
+  if K.talkSafetyTimer then
+    pcall(function() K.talkSafetyTimer:stop() end)
+    K.talkSafetyTimer = nil
+  end
+end
+
+local function talkStop()
+  if not talking then return end
+  talking = false
+  stopTalkTap()
+  if starting then   -- start hasn't come back yet: stop as soon as it has (or after 3 s, if it never does)
+    stopWanted = true
+    local mine = press
+    U.after(3, function() if stopWanted and mine == press then stopWanted, starting = false, false; doStop() end end)
+    return
+  end
+  doStop()
+end
+
+local function talkCancel()   -- it was typing or a shortcut, not talking: throw the recording away
+  talking = false
+  stopTalkTap()
+  if not starting then U.run("jarvis-dismiss"); return end
+  dismissWanted = true           -- as with stop: once start has come back, or after 3 s if it never does
+  local mine = press
+  U.after(3, function() if dismissWanted and mine == press then dismissWanted, starting = false, false; U.run("jarvis-dismiss") end end)
+end
+
+-- On macOS, Carbon HotKey callbacks (hs.hotkey.bind) fail to send the release event if the user releases a
+-- modifier key (Control / Option) before or simultaneously with the main key (V). startTalkTap watches for
+-- modifier release (flagsChanged) and key release (keyUp) so talkStop is reliably invoked when letting go.
+local function startTalkTap()
+  stopTalkTap()
+  local types = hs.eventtap and hs.eventtap.event and hs.eventtap.event.types
+  if not types or not types.flagsChanged then return end
+  local mods, key = resolve(J.cfg.keys.talk)
+  local reqMods = modSet(mods)
+  local vCode = type(key) == "number" and key or (hs.keycodes and hs.keycodes.map and hs.keycodes.map[tostring(key or ""):lower()])
+  local evTypes = { types.flagsChanged }
+  if types.keyUp then evTypes[#evTypes + 1] = types.keyUp end
+  local ok, tap = pcall(hs.eventtap.new, evTypes, function(e)
+    if not talking then return false end
+    pcall(function()
+      local t = e:getType()
+      if types.keyUp and t == types.keyUp and vCode and e:getKeyCode() == vCode then
+        talkStop()
+      elseif t == types.flagsChanged then
+        local flags = e:getFlags()
+        for m, _ in pairs(reqMods) do
+          if not flags[m] then
+            talkStop()
+            return
+          end
+        end
+      end
+    end)
+    return false
+  end)
+  if ok and tap then
+    K.talkTap = tap
+    pcall(function() tap:start() end)
+  end
+  -- Safety timeout: never leave recording open indefinitely if events are dropped
+  K.talkSafetyTimer = U.after(45, function() if talking then talkStop() end end)
+end
+
 local function talkStart()
-  if talking then return end
+  if talking then
+    -- A new press arrived while still talking: previous release was dropped. Stop and heal.
+    talkStop()
+    return
+  end
   press = press + 1
   local mine = press
   talking, starting, stopWanted, dismissWanted = true, true, false, false
+  startTalkTap()
   -- say so at once: people start speaking the moment the key is down, before the script has had time to report
   if J.hud and J.hud.show then J.hud.show("listening") end
   local started = U.run("voice-command", { "start" }, function(code)
@@ -255,25 +332,11 @@ local function talkStart()
     if dismissWanted then dismissWanted, stopWanted = false, false; U.run("jarvis-dismiss")
     elseif stopWanted then stopWanted = false; doStop() end
   end)
-  if not started then starting = false end
-end
-local function talkStop()
-  if not talking then return end
-  talking = false
-  if starting then   -- start hasn't come back yet: stop as soon as it has (or after 3 s, if it never does)
-    stopWanted = true
-    local mine = press
-    U.after(3, function() if stopWanted and mine == press then stopWanted, starting = false, false; doStop() end end)
-    return
+  if not started then
+    starting, talking = false, false
+    stopTalkTap()
+    if J.hud then J.hud.readState() end
   end
-  doStop()
-end
-local function talkCancel()   -- it was typing or a shortcut, not talking: throw the recording away
-  talking = false
-  if not starting then U.run("jarvis-dismiss"); return end
-  dismissWanted = true           -- as with stop: once start has come back, or after 3 s if it never does
-  local mine = press
-  U.after(3, function() if dismissWanted and mine == press then dismissWanted, starting = false, false; U.run("jarvis-dismiss") end end)
 end
 
 -- Hold one key on its own to talk (holdKey = "rightalt" | "rightcmd" | "rightctrl" | "fn" in mac.lua).
@@ -371,6 +434,7 @@ function K.stop()
   for _, b in ipairs(K.bound) do if b.hotkey then pcall(function() b.hotkey:delete() end) end end
   if K.holdTap then pcall(function() K.holdTap:stop() end) end
   if K.holdArm then K.holdArm:stop() end
+  stopTalkTap()
   K.bound, K.skipped, K.holdTap, K.holdName, K.holdArm, K.holdActive = {}, {}, nil, nil, nil, false
 end
 -- combo(spec) → Hammerspoon's name for the key a setting would give ("⌃⌥J"), or nil and why it can't be a key
