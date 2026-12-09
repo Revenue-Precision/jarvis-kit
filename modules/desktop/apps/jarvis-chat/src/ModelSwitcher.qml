@@ -109,7 +109,8 @@ Rectangle {
                                 Layout.topMargin: index === 0 ? 2 : 6
                                 Layout.bottomMargin: 2
                                 text: modelData.group === "Antigravity" ? qsTr("Antigravity")
-                                    : modelData.group === "Jarvis" ? qsTr("Your models (jarvis-models)") : qsTr("Claude")
+                                    : modelData.group === "Jarvis" ? qsTr("Your models (jarvis-models)")
+                                    : modelData.group === "Tools" ? qsTr("Other tools") : qsTr("Claude")
                                 color: theme.subtle
                                 font.pixelSize: theme.textXs
                                 font.weight: Font.DemiBold
@@ -118,6 +119,8 @@ Rectangle {
                                 Layout.fillWidth: true
                                 label: modelData.id === "" ? qsTr("Default (Claude Code's setting)") : modelData.label
                                 note: modelData.engine === "agy" && (modelData.efforts || []).length === 0 ? qsTr("no effort levels")
+                                    : modelData.engine === "codex" ? qsTr("via Codex")
+                                    : modelData.engine === "gemini" ? qsTr("via Gemini CLI")
                                     : modelData.engine === "auto" ? qsTr("picks per message")
                                     : modelData.engine === "local" && modelData.available === false ? qsTr("not answering") : ""
                                 chosen: backend.model === modelData.id

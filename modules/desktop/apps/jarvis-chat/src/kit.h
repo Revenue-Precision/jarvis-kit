@@ -47,6 +47,8 @@ class Kit : public QObject {
     Q_PROPERTY(bool tipsLoading READ tipsLoading NOTIFY statsChanged)
     Q_PROPERTY(QVariantList prs READ prs NOTIFY workChanged)
     Q_PROPERTY(QVariantList backlog READ backlog NOTIFY workChanged)
+    // what you approved (jarvis-approve) and the PRs merged for you, newest first, from jarvis/audit.jsonl
+    Q_PROPERTY(QVariantList approved READ approved NOTIFY workChanged)
     Q_PROPERTY(bool workLoading READ workLoading NOTIFY workChanged)
     Q_PROPERTY(QStringList started READ started NOTIFY workChanged)
     // Runs restarted from the inspector this session (their old ids).
@@ -144,6 +146,9 @@ public:
     bool tipsLoading() const { return m_tipsLoading; }
     QVariantList prs() const { return m_prs; }
     QVariantList backlog() const { return m_backlog; }
+    QVariantList approved() const { return m_approved; }
+    // the approvals history from an audit log's text: [{kind: approved|merged, title, ts, url}], newest first
+    static QVariantList parseApproved(const QByteArray &auditJsonl, int limit = 60);
     bool workLoading() const { return m_prsLoading || m_backlogLoading; }
     QStringList started() const { return m_started; }
     QStringList retried() const { return m_retried; }
@@ -351,6 +356,7 @@ private:
     bool m_tipsLoading = false;
     QVariantList m_prs;
     QVariantList m_backlog;
+    QVariantList m_approved;
     bool m_prsLoading = false;
     bool m_backlogLoading = false;
     QStringList m_started;

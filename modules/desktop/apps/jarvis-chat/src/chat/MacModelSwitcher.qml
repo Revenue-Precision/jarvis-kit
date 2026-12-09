@@ -39,7 +39,8 @@ ChatQuietButton {
     // values are what they set. The heading says where a model runs, so the rows are
     // just its name. Too tall for the window, the menu flips below or scrolls (MacMenu).
     function groupName(g) {
-        return g === "Antigravity" ? qsTr("Antigravity") : g === "Jarvis" ? qsTr("Jarvis") : qsTr("Claude")
+        return g === "Antigravity" ? qsTr("Antigravity") : g === "Jarvis" ? qsTr("Jarvis")
+             : g === "Tools" ? qsTr("Other Tools") : qsTr("Claude")
     }
     readonly property var items: {
         const list = []
@@ -52,6 +53,8 @@ ChatQuietButton {
                 last = g
             }
             list.push({ text: m.id === "" ? qsTr("Default (Claude Code's Setting)")
+                                          : m.engine === "codex" ? qsTr("%1 (via Codex)").arg(m.label)
+                                          : m.engine === "gemini" ? qsTr("%1 (via Gemini CLI)").arg(m.label)
                                           : m.engine === "auto" ? qsTr("Auto (Picks a Model per Message)")
                                           : m.engine === "local" && m.available === false
                                             ? qsTr("%1 (Not Answering)").arg(m.label) : m.label,

@@ -338,16 +338,19 @@ jarvis-models has ollama --json       # which models a server or service offers
 jarvis-models has xai --json --key-stdin < keyfile   # the same, asked with a key that is kept nowhere
 ```
 
-Jarvis Chat's model menu gets two things from this page:
+Jarvis Chat's model menu gets three things from this page:
 
 - **Auto.** The router picks the model for each message, the way it does for Jarvis's own calls. Auto works in a chat
   whatever `routing` is set to: picking Auto in the menu is the switch.
 - **Your local models that are switched on** (`jarvis-models local on`), by their label. Pick one and that
   conversation runs on it; what you pick by hand is never sent anywhere else.
+- **ChatGPT and Gemini**, when `codex` or `gemini` is installed and signed in. Pick one and the whole conversation
+  runs on that tool, with its own thread, steps and your plan's allowance (see the Jarvis Chat README); your
+  connections stay with Claude. Auto never moves a chat onto them.
 
 Things to know:
 
-- **Auto keeps a chat on the engine it began on.** Claude, Gemini and the local model each keep their own thread of a
+- **Auto keeps a chat on the engine it began on.** Claude, Gemini, ChatGPT and the local model each keep their own thread of a
   conversation: one hasn't seen what you said to another. So once a chat has an answer from one of them, Auto only
   chooses among that one's models (a quick question on the fast Claude model, a hard one on the strong one), and the
   thread is kept.

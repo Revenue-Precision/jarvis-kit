@@ -26,7 +26,9 @@ struct Conversation {
     // Claude Code's session on a model that runs on this computer. Kept apart
     // from sessionId: each engine only resumes what it wrote itself.
     QString localSessionId;
-    QString lastEngine;    // "claude", "agy" or "local": what answered the last message
+    QString codexSessionId;   // codex's thread, when the chat used ChatGPT
+    QString geminiSessionId;  // the Gemini command line's session
+    QString lastEngine;    // "claude", "agy", "local", "codex" or "gemini": what answered the last message
     QString lastPick;      // the model Auto last chose here, so the chat only says so when it changes
     // A chat about one of the kit's agents (opened from the Agents tab in
     // place of a terminal): which one, and its name for the title.

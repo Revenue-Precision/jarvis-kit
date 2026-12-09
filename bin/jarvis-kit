@@ -457,7 +457,14 @@ setup-wake)
   W=$HOME/.local/share/jarvis-wake
   info "openWakeWord in $W"
   venv_setup "$W" --py-max 14 openwakeword==0.4.0 numpy onnxruntime   # 0.4.0 bundles hey_jarvis_v0.1.onnx and the wakeword_model_paths API wake.py uses
-  say_ "  enable it: systemctl --user enable --now jarvis-wake.service" ;;
+  if [ "$MAC" = 1 ]; then   # a Mac: running this is the ask, so the wake word starts now and at every login
+    # (it used to stop at the Linux hint above, and "Hey Jarvis" did nothing until the service was switched on by hand)
+    if systemctl --user enable --now jarvis-wake.service >/dev/null 2>&1; then
+      ok "Wake word on: say \"Hey Jarvis\" (off again: systemctl --user disable --now jarvis-wake.service)"
+    else warn "Couldn't switch the wake word on: systemctl --user enable --now jarvis-wake.service"; fi
+  else
+    say_ "  enable it: systemctl --user enable --now jarvis-wake.service"
+  fi ;;
 setup-gestures)
   G=$HOME/.local/share/jarvis-gestures
   info "MediaPipe gestures in $G"
@@ -552,6 +559,8 @@ apps)
     REPO=$(app_repo); A=$REPO/modules/desktop/apps/jarvis-chat; mkdir -p "$APPST"; LOG=$APPST/build.log; RESULT=$APPST/last-run.md
     DEST=/Applications; { [ -w "$DEST" ] && [ -z "${JARVIS_KIT_APPS_TEST:-}" ]; } || DEST=$HOME/Applications   # (a test never touches the real one)
     tree=$(app_tree "$REPO" jarvis-chat)
+    # a copy an older kit left in its build folder shows in Spotlight as a second Jarvis Chat: gone once yours is installed
+    [ -d "$DEST/Jarvis Chat.app" ] && rm -rf "$A/build/mac/Jarvis Chat.app"
     : > "$RESULT"
     if [ "$AUTO" = 1 ]; then   # updates: only rebuild an app you already have, and only when its sources changed
       [ -d "$DEST/Jarvis Chat.app" ] && [ -n "$tree" ] && [ "$tree" != "$(cat "$APPST/jarvis-chat.built" 2>/dev/null)" ] || exit 0
@@ -580,7 +589,9 @@ apps)
     info "Building Jarvis Chat"
     if (cd "$A" && bin/build-mac) >> "$LOG" 2>&1 && [ -d "$A/build/mac/Jarvis Chat.app" ]; then
       mkdir -p "$DEST"; rm -rf "$DEST/Jarvis Chat.app.new"
-      if cp -R "$A/build/mac/Jarvis Chat.app" "$DEST/Jarvis Chat.app.new" && rm -rf "$DEST/Jarvis Chat.app" && mv "$DEST/Jarvis Chat.app.new" "$DEST/Jarvis Chat.app"; then
+      # moved, not copied: a second "Jarvis Chat" left in the kit's build folder shows up in Spotlight beside the real one
+      # (the next build starts by emptying build/mac anyway; the .dmg stays there)
+      if mv "$A/build/mac/Jarvis Chat.app" "$DEST/Jarvis Chat.app.new" && rm -rf "$DEST/Jarvis Chat.app" && mv "$DEST/Jarvis Chat.app.new" "$DEST/Jarvis Chat.app"; then
         [ -n "$tree" ] && echo "$tree" > "$APPST/jarvis-chat.built"
         ok "Jarvis Chat is in $DEST (open it from Spotlight, or run: jarvis)"
         if pgrep -x jarvis-chat >/dev/null 2>&1; then

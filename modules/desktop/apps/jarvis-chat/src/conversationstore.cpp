@@ -23,6 +23,10 @@ QJsonObject Conversation::toJson() const {
         object.insert("agySessionId", agySessionId);
     if (!localSessionId.isEmpty())
         object.insert("localSessionId", localSessionId);
+    if (!codexSessionId.isEmpty())
+        object.insert("codexSessionId", codexSessionId);
+    if (!geminiSessionId.isEmpty())
+        object.insert("geminiSessionId", geminiSessionId);
     if (!lastEngine.isEmpty())
         object.insert("lastEngine", lastEngine);
     if (!lastPick.isEmpty())
@@ -50,6 +54,8 @@ Conversation Conversation::fromJson(const QJsonObject &object) {
     c.effort = object.value("effort").toString();
     c.agySessionId = object.value("agySessionId").toString();
     c.localSessionId = object.value("localSessionId").toString();
+    c.codexSessionId = object.value("codexSessionId").toString();
+    c.geminiSessionId = object.value("geminiSessionId").toString();
     c.lastEngine = object.value("lastEngine").toString();
     c.lastPick = object.value("lastPick").toString();
     c.agentKey = object.value("agentKey").toString();

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 export JARVIS_WEEKEND=1   # agent-run tests must not depend on the day of the week (weekends-off guard)
 export PYTHONDONTWRITEBYTECODE=1   # tests import kit scripts (jarvis-human, jarvis-loop): no __pycache__ left in the kit
+# Tests never tell the person anything: every jarvis-notify (the kit's, or the one already installed in your own
+# ~/.local/bin when a test's install didn't happen) only writes files. tests/mac.sh has its own stand-ins for the
+# notifications and checks the desktop sink with them, so it runs without this.
+export JARVIS_NOTIFY_DRYRUN=1
 # tests/run.sh — dry run, then real installs into throwaway HOMEs (never your own): core only, then everything with
 # a private profile folder (if present), then the headless server profile (tests/server.sh). Checks templates are filled, no /home/<you> path or
 # secret is left, doctor runs, uninstall restores, and the server's guardrails actually hold.
@@ -8,6 +12,17 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 KIT=$PWD; ME_HOME=$HOME; pass=0; failn=0
 T=${TEST_TMP:-$(mktemp -d)}
+# On a Mac these tests run beside your real desktop: nothing they start may speak aloud or open an app there (a
+# "resume leads-acme" reaching your real Jarvis Chat, a test approval read out by the Mac's voice). macOS's say, open,
+# osascript and afplay get quiet stand-ins for this whole run, tests/mac.sh included; what they were asked is in $T/real-mac.log.
+if [ "$(uname -s)" = Darwin ]; then
+  mkdir -p "$T/quiet-mac"
+  for c in say open osascript afplay; do
+    printf '#!/bin/sh\necho "%s $*" >> "%s/real-mac.log"\nexit 0\n' "$c" "$T" > "$T/quiet-mac/$c"
+  done
+  chmod +x "$T/quiet-mac"/*
+  export PATH="$T/quiet-mac:$PATH" JARVIS_MAC_SAY="$T/quiet-mac/say" JARVIS_SYSTEM_SAY="$T/quiet-mac/say"
+fi
 ok()   { echo "  PASS $*"; pass=$((pass+1)); }
 bad()  { echo "  FAIL $*"; failn=$((failn+1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
@@ -1167,7 +1182,7 @@ echo "== 5e2. agent-loop roles and skills (modules/loop): frontmatter, sections,
 . "$KIT/tests/roles.sh"
 
 echo "== 5f. Jarvis for Mac on a pretend Mac (tests/mac.sh: installer, stand-ins, launchd, hooks, Needs you, routines, Hammerspoon mock)"
-if bash "$KIT/tests/mac.sh" > "$T/mac.log" 2>&1; then macrc=0; else macrc=1; fi
+if env -u JARVIS_NOTIFY_DRYRUN bash "$KIT/tests/mac.sh" > "$T/mac.log" 2>&1; then macrc=0; else macrc=1; fi
 grep -E '^  FAIL|^  SKIP|^RESULT' "$T/mac.log" | sed 's/^/   /'
 check "tests/mac.sh passes ($(grep -c '^  PASS' "$T/mac.log") checks)" "[ $macrc = 0 ]"
 
@@ -1260,6 +1275,20 @@ sed -i 's/^jarvis-chat .*/jarvis-chat 99.0-1/' "$FDB"; : > "$FLOG"
 dk "$HD/.local/bin/jarvis-kit" apps > "$T/desk-apps2.log" 2>&1
 check "a newer app than the kit's is never downgraded" "! grep -q makepkg '$FLOG' && grep -q 'Jarvis Chat 99.0 is up to date' '$T/desk-apps2.log'"
 unset FAKE_PKGDB FAKE_LOG
+
+# The bug catcher hands over error lines, not report sentences that merely mention a failure
+BCM=$(python3 - "$KIT/modules/mac/home/.local/bin/jarvis-bug-catcher" <<'PYEOF'
+import re, sys
+src = open(sys.argv[1]).read(); ns = {"re": re}
+exec(src[src.index("SURE = re.compile"):src.index("ERR = _Err()") + len("ERR = _Err()")], ns); E = ns["ERR"]
+yes = ["Failed: no answer from Claude.", "x: line 6: /a/b: No such file or directory", "fatal: not a git repository",
+       "2026-12-03T10:00:01 voice-command: transcription failed", "Traceback (most recent call last):", "Job 1 failed: exit 1"]
+no = ["Nudged at 10:30: your one thing is the webhook; look at the latest failed delivery first.",
+      "Good morning. Review the pull request before anything merges; a crash later is how small problems grow."]
+print("ok" if all(E.search(l) for l in yes) and not any(E.search(l) for l in no) else "bad")
+PYEOF
+)
+check "bug catcher: error lines are picked up, a report sentence that mentions a failure is not" "[ '$BCM' = ok ]"
 
 # --help on every jarvis-* command prints its usage and starts nothing (no job, no sign-in, no run, no file written)
 HB=""; for f in "$KIT"/modules/*/home*/.local/bin/jarvis*; do
