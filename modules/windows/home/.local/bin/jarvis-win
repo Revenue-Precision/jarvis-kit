@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""jarvis-win: windows, apps and the system on Windows, for the voice (the quick brain may run it) and for you.
+
+  jarvis-win windows                        the open windows: program<TAB>title
+  jarvis-win focus "<title words>"          bring the first window whose title has those words to the front
+  jarvis-win minimize|maximize "<title words>"
+  jarvis-win park "<pattern>"               minimize every window of a program whose name matches (focus mode); prints
+                                            handle<TAB>program<TAB>title of each one it minimized
+  jarvis-win unpark <handle>...             bring those back as they were, without taking the keyboard
+  jarvis-win open "<app, website or file>"  an app by its Start menu name ("Spotify", "Word"), https://…, a file or folder
+  jarvis-win apps [words]                   the Start menu apps it can open
+  jarvis-win volume up|down|mute|<0-100>    the system volume (as the volume keys do: steps of 2)
+  jarvis-win media playpause|next|previous  the media keys, for the player Windows has in front
+  jarvis-win lock                           lock the screen
+
+It never closes, deletes or types into anything (jarvis-term types into Claude Code sessions, carefully).
+For the tests: JARVIS_WIN_FAKE_WINDOWS as for wininput.py; JARVIS_WIN_NO_OPEN=1 writes opened apps, links and the lock
+to ~/.local/state/jarvis/windows/opened.log instead; JARVIS_WIN_NO_MEDIA=1 writes volume and media keys to media.log;
+JARVIS_WIN_START_MENU=<folder> stands in for the Start menu folders."""
+import os
+import sys
+import time
+from pathlib import Path
+
+HOME = Path(os.environ.get("HOME") or Path.home())
+WS = HOME / ".local/share/jarvis/windows"
+sys.path.insert(0, str(WS))
+ST = HOME / ".local/state/jarvis/windows"
+
+
+def log(name, line):
+    ST.mkdir(parents=True, exist_ok=True)
+    with open(ST / name, "a", encoding="utf-8") as f:
+        f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\t" + line + "\n")
+
+
+def find_window(words):
+    import wininput
+    want = words.lower().split()
+    for h, prog, title in wininput.windows():
+        t = (title + " " + prog).lower()
+        if want and all(w in t for w in want) and prog.lower() not in ("textinputhost", "applicationframehost"):
+            return h, prog, title
+    return None
+
+
+def start_menu_dirs():
+    if os.environ.get("JARVIS_WIN_START_MENU"):
+        return [Path(os.environ["JARVIS_WIN_START_MENU"])]
+    return [Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
+            Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Microsoft/Windows/Start Menu/Programs"]
+
+
+def apps():
+    out = {}
+    for d in start_menu_dirs():
+        if d.is_dir():
+            for p in d.rglob("*"):
+                if p.suffix.lower() in (".lnk", ".url", ".appref-ms") and "uninstall" not in p.stem.lower():
+                    out.setdefault(p.stem, p)
+    return out
+
+
+def best_app(name):
+    """The Start menu entry for a spoken app name: exact, then starts with, then all words in it."""
+    want = " ".join(name.lower().split())
+    found = apps()
+    for test in (lambda s: s == want, lambda s: s.startswith(want), lambda s: all(w in s for w in want.split())):
+        hits = sorted((k for k in found if test(k.lower())), key=len)
+        if hits:
+            return found[hits[0]]
+    return None
+
+
+def start(target, label):
+    if os.environ.get("JARVIS_WIN_NO_OPEN"):
+        log("opened.log", str(target)); return 0
+    os.startfile(str(target))
+    return 0
+
+
+def open_(what):
+    w = what.strip()
+    if not w:
+        return 2
+    if "://" in w or w.startswith("mailto:") or w.startswith("ms-settings:"):
+        return start(w, w)
+    p = Path(os.path.expandvars(os.path.expanduser(w)))
+    if p.exists():
+        return start(p.resolve(), w)
+    app = best_app(w)
+    if app:
+        print(f"Opening {app.stem}.")
+        return start(app, w)
+    print(f"jarvis-win: no app called \"{w}\" in the Start menu (jarvis-win apps lists them)", file=sys.stderr)
+    return 1
+
+
+def keys(vk, times=1):
+    import ctypes
+    u32 = ctypes.WinDLL("user32")
+    for _ in range(times):
+        u32.keybd_event(vk, 0, 0, 0); u32.keybd_event(vk, 0, 2, 0)
+        time.sleep(0.01)
+
+
+def volume(v):
+    if os.environ.get("JARVIS_WIN_NO_MEDIA"):
+        log("media.log", f"volume {v}"); return 0
+    down, up, mute = 0xAE, 0xAF, 0xAD
+    if v == "up":
+        keys(up, 5)
+    elif v == "down":
+        keys(down, 5)
+    elif v == "mute":
+        keys(mute)
+    elif v.rstrip("%").isdigit():
+        n = max(0, min(100, int(v.rstrip("%"))))
+        keys(down, 50); keys(up, round(n / 2))   # to zero, then up: each key step is 2 %
+    else:
+        return 2
+    return 0
+
+
+def main(a):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    cmd, rest = (a[0], a[1:]) if a else ("", [])
+    arg = " ".join(rest)
+    if cmd == "windows":
+        import wininput
+        for _, prog, title in wininput.windows():
+            print(f"{prog}\t{title}")
+        return 0
+    if cmd in ("focus", "minimize", "maximize") and arg:
+        hit = find_window(arg)
+        if not hit:
+            print(f"jarvis-win: no window with \"{arg}\" in its title", file=sys.stderr); return 1
+        import wininput
+        if wininput.FAKE:
+            wininput.log(f"{cmd}\t{hit[2]}"); return 0
+        if cmd == "focus":
+            return 0 if wininput.bring_forward(hit[0]) else 1
+        wininput.u32.ShowWindow(hit[0], 6 if cmd == "minimize" else 3)   # SW_MINIMIZE, SW_MAXIMIZE
+        return 0
+    if cmd == "park" and arg:
+        import re
+        import wininput
+        try:
+            rx = re.compile(arg, re.I)
+        except re.error:
+            print(f"jarvis-win: can't read the pattern {arg!r}", file=sys.stderr); return 2
+        for h, prog, title in wininput.windows():
+            if not rx.search(prog) or prog.lower() in ("jarvis-chat", "windowsterminal", "explorer"):
+                continue
+            if wininput.FAKE:
+                wininput.log(f"park	{title}")
+            elif wininput.u32.IsIconic(h) or not wininput.u32.ShowWindow(h, 6):   # SW_MINIMIZE
+                continue
+            print(f"{h}	{prog}	{title}")
+        return 0
+    if cmd == "unpark":
+        import wininput
+        for h in rest:
+            if not h.isdigit():
+                continue
+            if wininput.FAKE:
+                wininput.log(f"unpark	{h}")
+            elif wininput.u32.IsWindow(int(h)) and wininput.u32.IsIconic(int(h)):
+                wininput.u32.ShowWindow(int(h), 4)   # SW_SHOWNOACTIVATE: back where it was, the keyboard stays with you
+        return 0
+    if cmd == "open":
+        return open_(arg)
+    if cmd == "apps":
+        for k in sorted(apps(), key=str.lower):
+            if all(w in k.lower() for w in arg.lower().split()):
+                print(k)
+        return 0
+    if cmd == "volume" and len(rest) == 1:
+        return volume(rest[0].lower())
+    if cmd == "media" and rest[:1] and rest[0] in ("playpause", "next", "previous"):
+        import winmedia
+        return winmedia.media(rest[0])
+    if cmd == "lock":
+        if os.environ.get("JARVIS_WIN_NO_OPEN"):
+            log("opened.log", "lock"); return 0
+        import ctypes
+        return 0 if ctypes.WinDLL("user32").LockWorkStation() else 1
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

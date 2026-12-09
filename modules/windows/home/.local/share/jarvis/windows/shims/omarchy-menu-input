@@ -1,0 +1,10 @@
+#!/bin/bash
+# omarchy-menu-input "Prompt" [--width N] → a small Windows text box; prints what was typed, exit 1 on Cancel or empty.
+# JARVIS_WIN_INPUT (the tests): answer with that instead of asking.
+p=${1:-Jarvis}
+if [ -n "${JARVIS_WIN_INPUT+x}" ]; then [ -n "$JARVIS_WIN_INPUT" ] || exit 1; printf '%s\n' "$JARVIS_WIN_INPUT"; exit 0; fi
+a=$(JT_PROMPT=$p powershell.exe -NoProfile -NonInteractive -Command \
+  '[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName Microsoft.VisualBasic;
+   [Microsoft.VisualBasic.Interaction]::InputBox($env:JT_PROMPT, "Jarvis", "")' 2>/dev/null | tr -d '\r')
+[ -n "$a" ] || exit 1
+printf '%s\n' "$a"

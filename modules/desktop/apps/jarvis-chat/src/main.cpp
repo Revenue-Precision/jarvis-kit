@@ -32,6 +32,11 @@
 using Application = QApplication;  // the native file panel comes through Qt Widgets
 using Picker = DialogFilePicker;
 bool jarvisMacUnifyTitleBar(QWindow *window);  // theme_mac.mm
+#elif defined(Q_OS_WIN)
+#include <QApplication>
+#include "dialogfilepicker.h"
+using Application = QApplication;  // Windows has no desktop portal: its own file dialog, through Qt Widgets
+using Picker = DialogFilePicker;
 #else
 #include "portalfilepicker.h"
 using Application = QGuiApplication;
@@ -179,6 +184,12 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("macUnifiedTitleBar", false);
     engine.rootContext()->setContextProperty("monoFont",
                                              QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
+#endif
+    // Windows: the Omarchy-only switches (wake word, gestures, HUD, nudges) are left out, and its keys are Win+Alt.
+#ifdef Q_OS_WIN
+    engine.rootContext()->setContextProperty("isWindows", true);
+#else
+    engine.rootContext()->setContextProperty("isWindows", false);
 #endif
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())

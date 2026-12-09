@@ -1,0 +1,27 @@
+#!/bin/bash
+# pgrep for Windows (Git Bash has none), read from /proc: -x NAME (the exact program name), -f PATTERN (the whole command
+# line, an extended regular expression), -P PPID (children of), -n (the newest only); -u, -a, -l are accepted.
+# Without -x or -f, PATTERN is matched against the program name. Exit 1: none.
+mode=name; parent=""; newest=0; pat=""
+while [ $# -gt 0 ]; do case $1 in
+  -x) mode=exact; shift ;; -f) mode=full; shift ;; -P) parent=$2; shift 2 ;; -n) newest=1; shift ;; -u) shift 2 ;;
+  -*) shift ;; *) pat=$1; shift ;; esac; done
+out=()
+for d in /proc/[0-9]*; do
+  p=${d#/proc/}
+  [ "$p" = $$ ] && continue
+  [ -r "$d/cmdline" ] || continue
+  if [ -n "$parent" ] && [ "$(cat "$d/ppid" 2>/dev/null)" != "$parent" ]; then continue; fi
+  if [ -n "$pat" ]; then
+    cl=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null); cl=${cl% }
+    n=${cl%% *}; n=${n##*/}; n=${n%.exe}
+    case $mode in
+      exact) [ "$n" = "$pat" ] || continue ;;
+      name) [[ $n =~ $pat ]] || continue ;;
+      full) [[ $cl =~ $pat ]] || continue; [[ $cl == *pgrep* || $cl == *pkill* ]] && continue ;;
+    esac
+  fi
+  out+=("$p")
+done
+[ ${#out[@]} -gt 0 ] || exit 1
+if [ $newest = 1 ]; then printf '%s\n' "${out[@]}" | sort -n | tail -1; else printf '%s\n' "${out[@]}"; fi

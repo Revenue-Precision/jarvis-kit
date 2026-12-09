@@ -1,0 +1,50 @@
+#!/bin/bash
+# flock for Windows (Git Bash has none). The two forms the kit uses:
+#   flock [-n] [-w SECONDS] FILE COMMAND [ARGS...]   hold the lock while COMMAND runs
+#   flock [-n] [-w SECONDS] [-u] FD                  lock a descriptor the calling shell opened (exec 8>file)
+# The lock is a folder next to the file (FILE.flock.d) holding the owner's process id: made in one step, so two takers
+# can't both get it. The descriptor form belongs to the calling shell and ends when that shell ends (as with a real
+# flock, whose lock goes when the descriptor closes): a lock whose owner is gone is taken over. -s is taken as -x.
+# Exit 1 when the lock is busy (-n) or the wait ran out (-w).
+nb=0; wait=""; unlock=0
+while [ $# -gt 0 ]; do case $1 in
+  -n|--nonblock|--nb) nb=1; shift ;; -w|--wait|--timeout) wait=$2; shift 2 ;; --wait=*|--timeout=*) wait=${1#*=}; shift ;;
+  -s|--shared|-x|-e|--exclusive|-o|--close) shift ;; -u|--unlock) unlock=1; shift ;; --) shift; break ;;
+  -*) echo "flock: unknown option $1" >&2; exit 64 ;; *) break ;; esac; done
+[ $# -ge 1 ] || { sed -n '2,8p' "$0" >&2; exit 64; }
+target=$1; shift
+if [ $# -eq 0 ] && [[ $target =~ ^[0-9]+$ ]]; then
+  if file=$(readlink "/proc/$PPID/fd/$target" 2>/dev/null); then owner=$PPID
+  # `bash -c "...; flock 8"` runs its last command in place of itself: the descriptor is then this process's own and,
+  # as with a real flock, the lock goes when it exits, so it is only taken to see that it can be
+  elif file=$(readlink "/proc/$$/fd/$target" 2>/dev/null); then owner=$$; selfonly=1
+  else echo "flock: $target: bad file descriptor" >&2; exit 1; fi
+else
+  [ $# -gt 0 ] || { echo "flock: no command given" >&2; exit 64; }
+  file=$target; owner=$$
+fi
+lock="$file.flock.d"
+if [ $unlock = 1 ]; then [ "$(cat "$lock/pid" 2>/dev/null)" = "$owner" ] && rm -rf "$lock"; exit 0; fi
+take() {
+  local p
+  if mkdir "$lock" 2>/dev/null; then echo "$owner" > "$lock/pid"; return 0; fi
+  p=$(cat "$lock/pid" 2>/dev/null)
+  [ "$p" = "$owner" ] && return 0   # the same shell locking again
+  if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then
+    rm -rf "$lock"; mkdir "$lock" 2>/dev/null && { echo "$owner" > "$lock/pid"; return 0; }
+  fi
+  # a folder with no owner written into it for over 10 seconds: its taker died between the two steps
+  [ -z "$p" ] && [ -n "$(find "$lock" -maxdepth 0 -not -newermt '-10 seconds' 2>/dev/null)" ] && rm -rf "$lock"
+  return 1
+}
+deadline=""; [ -n "$wait" ] && deadline=$(( $(date +%s) + ${wait%.*} ))
+until take; do
+  [ $nb = 1 ] && exit 1
+  [ -n "$deadline" ] && [ "$(date +%s)" -ge "$deadline" ] && exit 1
+  sleep 0.1
+done
+[ -n "${selfonly:-}" ] && { rm -rf "$lock"; exit 0; }
+[ $# -eq 0 ] && exit 0
+trap 'rm -rf "$lock"; exit 143' TERM INT HUP
+"$@"; rc=$?
+rm -rf "$lock"; exit $rc

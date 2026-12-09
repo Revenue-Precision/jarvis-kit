@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Shut Jarvis up and clear the HUD right now (the stop key, Win+Alt+. by default). Cancels a recording in progress too:
+# the recording stops and is thrown away, so nothing is sent.
+~/.local/bin/say-stop
+V=~/.local/state/voice-command
+if [ -f "$V/rec.pid" ]; then
+  p=$(cat "$V/rec.pid"); rm -f "$V/rec.pid"; : > "$V/command.wav.stop"
+  for _ in $(seq 20); do kill -0 "$p" 2>/dev/null || break; sleep 0.05; done
+  kill "$p" 2>/dev/null; rm -f "$V/command.wav" "$V/command.wav.stop"
+fi
+~/.local/bin/jarvis-hud idle 2>/dev/null; true

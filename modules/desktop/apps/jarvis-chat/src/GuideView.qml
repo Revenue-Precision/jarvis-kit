@@ -91,7 +91,7 @@ KitPage {
             { icon: "moon", name: qsTr("Night"), says: qsTr("Work for Jarvis to do overnight; results land in the morning brief."), kit: true },
             { icon: "chart", name: qsTr("Usage"), says: qsTr("What Jarvis was used for, what it cost, and tips."), kit: true },
             { icon: "slash", name: qsTr("Commands"), says: qsTr("Your slash commands and skills, and things to ask, one click each."), linux: true },
-            { icon: "toggle", name: qsTr("Controls"), says: qsTr("Voice replies, wake word, hand gestures, battery saver, task nudges."), kit: true, linux: true },
+            { icon: "toggle", name: qsTr("Controls"), says: isWindows ? qsTr("Voice replies: whether Jarvis talks back.") : qsTr("Voice replies, wake word, hand gestures, battery saver, task nudges."), kit: true, linux: true },
             { icon: "plug", name: qsTr("Connections"), says: qsTr("Gmail, Calendar, GitHub, Vercel, the Hub: whether each works, and connecting them."), linux: true },
             { icon: "search", name: page.macText ? qsTr("The palette (⌘K)") : qsTr("The palette (Ctrl+K)"), says: qsTr("Every view, agent, command, chat and setting, by typing a few letters."), mac: true },
             { icon: "gear", name: page.macText ? qsTr("Settings (⌘,)") : qsTr("Settings (Ctrl+,)"), says: qsTr("Voice, the island, connections, agents, keys and your slash commands."), mac: true }
@@ -198,6 +198,7 @@ KitPage {
     Para {
         visible: kit.available
         text: page.macText ? qsTr("Anywhere on your Mac: hold ⌃⌥V (Control-Option-V) and speak, or press ⌃⌥H to type (one-liners like “open Safari”). ⌃⌥N opens Needs you, the list of what is waiting for you. Voice replies and the “Hey Jarvis” wake word are in Settings › Voice.")
+                    : isWindows ? qsTr("Anywhere in Windows: hold Win+Alt+V and speak (one-liners like “open Spotify”, or anything longer). Voice replies are switched in Controls.")
                     : qsTr("Anywhere on the desktop: hold SUPER+ALT+V and speak, or SUPER+ALT+J for the quick box (one-liners like “open Spotify”). Voice replies and the “Hey Jarvis” wake word are switched in Controls.")
     }
 
@@ -207,6 +208,7 @@ KitPage {
     Para {
         visible: kit.available
         text: page.macText ? qsTr("⌃⌥. stops it talking; ⌃⌥⇧M keeps it quiet. ⌃⌥⇧P turns camera and mic listening off (the wake word and hand gestures are in Settings too). Pause Jarvis in the Jarvis menu (the Jarvis icon in the menu bar) stops every Claude call until you resume.")
+                    : isWindows ? qsTr("Win+Alt+. stops it talking; Win+Alt+H keeps it quiet. Win+Alt+P turns the talk key off. In a terminal, jarvis-ctl pause stops every Claude call until jarvis-ctl resume.")
                     : qsTr("SUPER+. stops it talking; SUPER+SHIFT+H keeps it quiet. SUPER+SHIFT+P turns camera and mic listening off (wake word and hand gestures are in Controls too). In a terminal, jarvis-ctl pause stops every Claude call until jarvis-ctl resume.")
     }
     Para {

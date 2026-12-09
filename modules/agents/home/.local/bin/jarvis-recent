@@ -89,7 +89,7 @@ def open_session(sid):
     by_session = {v.get("session"): k for k, v in agents().items() if v.get("session")}
     if sid in by_session:   # registered agent: jarvis-agent focuses its window or resumes it
         os.execv(str(HOME / ".local/bin/jarvis-agent"), ["jarvis-agent", "open", by_session[sid]])
-    if sys.platform == "darwin" and os.access(HOME / ".local/bin/jarvis-sessions", os.X_OK):   # a Mac: no hyprctl / ghostty classes
+    if sys.platform in ("darwin", "win32") and os.access(HOME / ".local/bin/jarvis-sessions", os.X_OK):   # a Mac or Windows: no hyprctl / ghostty classes
         os.execv(str(HOME / ".local/bin/jarvis-sessions"), ["jarvis-sessions", "open", sid])
     p = find(sid)
     if not p:

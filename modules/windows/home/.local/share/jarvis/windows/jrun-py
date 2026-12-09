@@ -1,0 +1,11 @@
+#!/bin/bash
+# jrun-py SCRIPT [args...] — like jrun, for the kit's Python scripts. Also:
+#  - USERPROFILE follows HOME: Python's Path.home() reads USERPROFILE on Windows, and the scripts must use the same home
+#    as the bash ones (in a test HOME too, so they never write into your real ~/.claude).
+#  - py/ is put first on PYTHONPATH: its sitecustomize.py makes os.kill(pid, 0) a check (on Windows it would kill the
+#    process) and lets subprocess start the kit's extensionless bash scripts.
+. "$HOME/.local/share/jarvis/windows/env.sh"
+[ -n "${JARVIS_PYTHON:-}" ] || { echo "Jarvis on Windows needs Python 3: run install-windows.ps1 (it installs it with winget)" >&2; exit 127; }
+s=$1; shift
+USERPROFILE=$(cygpath -w "$HOME") PYTHONPATH="$(cygpath -w "$HOME/.local/share/jarvis/windows/py")${PYTHONPATH:+;$PYTHONPATH}" \
+  exec "$JARVIS_PYTHON" "$s" "$@"

@@ -1,0 +1,35 @@
+# Files of the other modules that are NOT installed on Windows (one shell pattern per line, matched against the path
+# under $HOME; * crosses folders). Each is Omarchy/Hyprland-only, replaced by something in this module, or not on
+# Windows yet. PARITY.tsv gives the reason per script; tests/windows.sh checks the two agree.
+
+# The HUD and bar panel are Omarchy shell plugins (a tray icon and island come in a later Windows slice; jarvis-hud
+# itself is installed: it only writes what Jarvis is doing to a file, which they will read)
+.config/omarchy/*
+.local/share/jarvis-gestures/*
+.local/share/jarvis-wake/*
+# Linux-only scripts
+.local/bin/jarvis-crashfix
+.local/bin/jtask-menu
+# Not on Windows yet: the desktop-bound helpers
+.local/bin/jarvis-clip-hook
+.local/bin/jarvis-nudge
+.local/bin/jarvis-spotify
+.local/bin/jarvis-yt
+# ...and their units. Every other unit file is installed as it is: Task Scheduler tasks are made from them.
+.config/systemd/user/jarvis-crashfix.service
+.config/systemd/user/jarvis-wake.service
+.config/systemd/user/jarvis-gestures.service
+.config/systemd/user/jarvis-power.service
+.config/systemd/user/jarvis-nudge.service
+.config/systemd/user/service.d/*
+# Work: the Discord drivers read Omarchy's notifications and type through wtype (skipped on the Mac too)
+.local/bin/jarvis-discord
+.local/bin/jarvis-reply
+.config/systemd/user/jarvis-discord.service
+# Omarchy's voice shortcuts (hyprctl, gtk-launch): on Windows the quick brain uses jarvis-win instead
+.config/voice-command/*
+# Self: the idle watcher is a Quickshell instance (the Windows timeline asks Windows instead)
+.config/jarvis/self-idle/*
+# Self-update pulls the kit from GitHub's main, which has no Windows support yet: off until the windows branch is merged
+.config/systemd/user/jarvis-kit-update.service
+.config/systemd/user/jarvis-kit-update.timer

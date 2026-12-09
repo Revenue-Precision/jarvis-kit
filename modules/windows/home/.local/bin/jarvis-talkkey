@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""jarvis-talkkey: Jarvis's keys on Windows (Omarchy has them in Hyprland, the Mac in Hammerspoon).
+
+  talk      Win+Alt+V   hold to talk, let go to send (voice-command). A quick tap keeps listening until the next tap.
+  stop      Win+Alt+.   stop Jarvis talking, cancel a recording (jarvis-dismiss)
+  mute      Win+Alt+H   mute / unmute Jarvis's voice (say-toggle)
+  privacy   Win+Alt+P   microphone off / on for Jarvis (jarvis-privacy): the talk key does nothing while it's off
+
+Change one in ~/.config/jarvis/kit.env, e.g. JARVIS_WIN_KEY_TALK="ctrl+alt+space" (win, ctrl, alt, shift + a letter,
+digit, f1-f24, space, period, comma, slash, semicolon). A key another program already holds can't be taken: that is
+written to ~/.local/state/jarvis/windows/talkkey.log and shown once as a notification.
+
+Runs as the task made from jarvis-talkkey.service (at logon). It only listens for its own key presses (RegisterHotKey):
+it reads no other keys and never opens the microphone itself.
+
+  jarvis-talkkey          run (the task does this)
+  jarvis-talkkey keys     the keys as set now
+For the tests: JARVIS_WIN_FAKE_KEYS=<file> plays key presses from the file instead ("talk 0.8" = held 0.8 s, "stop",
+"mute", "privacy", "wait 0.5"), then waits for what they started and exits."""
+import ctypes
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path(os.environ.get("HOME") or Path.home())
+BIN = HOME / ".local/bin"
+LOG = HOME / ".local/state/jarvis/windows/talkkey.log"
+PRIVACY = HOME / ".local/state/jarvis/privacy"
+DEFAULTS = {"talk": "win+alt+v", "stop": "win+alt+period", "mute": "win+alt+h", "privacy": "win+alt+p"}
+RUN = {"stop": ["jarvis-dismiss"], "mute": ["say-toggle"], "privacy": ["jarvis-privacy"]}
+HOLD = 0.35          # held at least this long: let go = send. Shorter: a tap, listening goes on until the next tap
+MODS = {"alt": 1, "ctrl": 2, "control": 2, "shift": 4, "win": 8}
+NAMED = {"space": 0x20, "period": 0xBE, "comma": 0xBC, "slash": 0xBF, "semicolon": 0xBA, "minus": 0xBD, "equals": 0xBB,
+         "backquote": 0xC0, "enter": 0x0D, "pause": 0x13, "insert": 0x2D, "home": 0x24, "end": 0x23}
+procs = []
+
+
+def log(line):
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\t" + line + "\n")
+
+
+def settings():
+    keys = dict(DEFAULTS)
+    try:
+        env = (HOME / ".config/jarvis/kit.env").read_text(encoding="utf-8")
+    except OSError:
+        env = ""
+    for name in keys:
+        m = re.search(rf'^JARVIS_WIN_KEY_{name.upper()}=["\']?([^"\'\n]*)', env, re.M)
+        if m and m.group(1).strip():
+            keys[name] = m.group(1).strip().lower()
+    return keys
+
+
+def parse(combo):
+    """'win+alt+v' -> (modifiers, virtual key), or None."""
+    mods, vk = 0, None
+    for part in combo.lower().replace(" ", "").split("+"):
+        if part in MODS:
+            mods |= MODS[part]
+        elif len(part) == 1 and part.isalnum():
+            vk = ord(part.upper())
+        elif re.fullmatch(r"f([1-9]|1\d|2[0-4])", part):
+            vk = 0x6F + int(part[1:])
+        elif part in NAMED:
+            vk = NAMED[part]
+        else:
+            return None
+    return (mods, vk) if vk else None
+
+
+def run(name, *args, wait=False):
+    p = subprocess.Popen([str(BIN / name), *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, creationflags=0x08000000 if os.name == "nt" else 0)
+    procs.append(p)
+    if wait:
+        p.wait()
+    return p
+
+
+class Talk:
+    """The talk key: press starts listening; let go after HOLD sends; a tap leaves it listening until the next press."""
+
+    def __init__(self):
+        self.listening = False
+
+    def press(self, held):   # held(): blocks until the key is let go, returns for how long it was down
+        if self.listening:                      # the tap that ends a tap-started recording
+            held(); self.listening = False
+            run("voice-command", "stop"); return
+        if PRIVACY.exists():
+            run("voice-command", "start")       # says the microphone is off; opens nothing
+            held(); return
+        run("voice-command", "start", wait=True)
+        self.listening = True
+        if held() >= HOLD:
+            self.listening = False
+            run("voice-command", "stop")
+
+
+def fake_loop(path, talk):
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        p = line.split()
+        if not p or p[0].startswith("#"):
+            continue
+        if p[0] == "wait":
+            time.sleep(float(p[1])); continue
+        log(f"key {p[0]}")
+        if p[0] == "talk":
+            secs = float(p[1]) if len(p) > 1 else 1.0
+            talk.press(lambda: (time.sleep(secs), secs)[1])
+        elif p[0] in RUN:
+            if p[0] == "stop":
+                talk.listening = False
+            run(*RUN[p[0]], wait=True)
+    for p in procs:
+        p.wait()
+    return 0
+
+
+def real_loop(keys, talk):
+    from ctypes import wintypes
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    ids, failed = {}, []
+    for i, (name, combo) in enumerate(keys.items(), 1):
+        mv = parse(combo)
+        if not mv:
+            failed.append(f"{name} ({combo}: not a key Jarvis knows)"); continue
+        if u32.RegisterHotKey(None, i, mv[0] | 0x4000, mv[1]):   # MOD_NOREPEAT
+            ids[i] = (name, mv[1])
+        else:
+            failed.append(f"{name} ({combo}: another program has it)")
+    log("listening for " + ", ".join(f"{n} {keys[n]}" for n, _ in ids.values()))
+    if failed:
+        log("not set: " + "; ".join(failed))
+        run("notify-send", "-a", "Jarvis", "Jarvis keys", "Not set: " + "; ".join(failed)
+            + ". Pick others in ~/.config/jarvis/kit.env (JARVIS_WIN_KEY_...).")
+
+    def held_for(vk):
+        t0 = time.time()
+        while u32.GetAsyncKeyState(vk) & 0x8000 and time.time() - t0 < 120:
+            time.sleep(0.02)
+        return time.time() - t0
+
+    msg = wintypes.MSG()
+    while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+        if msg.message == 0x0312 and msg.wParam in ids:   # WM_HOTKEY
+            name, vk = ids[msg.wParam]
+            try:
+                if name == "talk":
+                    talk.press(lambda: held_for(vk))
+                else:
+                    if name == "stop":
+                        talk.listening = False
+                    run(*RUN[name])
+            except Exception as e:
+                log(f"{name}: {e}")
+        procs[:] = [p for p in procs if p.poll() is None]
+    return 0
+
+
+def main(a):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    keys = settings()
+    if a[:1] == ["keys"]:
+        for n, k in keys.items():
+            print(f"{n}\t{k}" + ("" if parse(k) else "\t(not a key Jarvis knows)"))
+        return 0
+    if a:
+        print(__doc__, file=sys.stderr); return 2
+    talk = Talk()
+    fake = os.environ.get("JARVIS_WIN_FAKE_KEYS")
+    return fake_loop(fake, talk) if fake else real_loop(keys, talk)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

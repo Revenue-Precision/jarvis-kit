@@ -8,6 +8,7 @@
 #   ./install.sh --profile ~/Work/jarvis-profile-NAME   your own private preset folder (profile.env, home/, hypr/), kept outside this repo
 #   ./install.sh --profile server      headless team server (Ubuntu 24.04): see docs/server-setup.md
 #   ./install-mac.sh                   on a Mac: installs Homebrew's tools and Hammerspoon first, then runs this (docs/MAC.md)
+#   .\install-windows.ps1              on Windows: installs Git for Windows, Python, jq first, then runs this in Git Bash (docs/WINDOWS.md)
 #
 # Options:
 #   --modules LIST       comma/space list of: core agents work desktop self   (core is always included)
@@ -31,23 +32,36 @@
 #   --no-setup-voice     don't download the voice model
 #   --build-apps         also build and install the switcher, swipes and jarvis-chat apps (desktop; makepkg asks for sudo)
 #   --notifier MODE      where Jarvis's messages go: desktop (laptop default), file (server default), dryrun, none
-#   --no-claude-hooks    (Mac) don't add the Claude Code hooks that let Jarvis see which sessions are waiting for you
+#   --no-claude-hooks    (Mac, Windows) don't add the Claude Code hooks that let Jarvis see which sessions are waiting for you
+#
+# Windows, next to another Claude Code setup (other tools' hooks in ~/.claude/settings.json, or a CLAUDE.md of your own):
+# Jarvis leaves both files exactly as they are, runs its own Claude calls without those hooks (kit.env
+# JARVIS_CLAUDE_ISOLATE=1), switches on only the talk key, and refuses to replace a file it didn't put there. To change that:
+#   --allow-claude-hooks     add Jarvis's hooks to ~/.claude/settings.json anyway (only its own entries; the file keeps its form)
+#   --allow-claude-md        add the kit-rules line to ~/.claude/CLAUDE.md anyway (every Claude session then reads it)
+#   --allow-background-jobs  switch on the background jobs too (morning brief, day wrap, meetings...: Claude runs on a timer)
+#   --allow-replace          replace files in your home that Jarvis didn't put there (backed up first)
+# --dry-run shows the exact changes to those two files as a diff.
 #
 # Everything it replaces is backed up under ~/.local/share/jarvis-kit/backups/<time>/ and listed in
-# ~/.local/share/jarvis-kit/manifest, which `jarvis-kit uninstall` uses to remove and restore.
+# ~/.local/share/jarvis-kit/manifest, which `jarvis-kit uninstall` uses to remove and restore. A file of yours it edits
+# in place (settings.json, CLAUDE.md) is put back byte for byte on uninstall when nothing else changed it since.
 set -euo pipefail
 KIT_SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/mac-boot.sh
 . "$KIT_SRC/lib/mac-boot.sh"   # a Mac: Homebrew bash + GNU tools on PATH (does nothing on Linux)
+# shellcheck source=lib/windows-boot.sh
+. "$KIT_SRC/lib/windows-boot.sh"   # Windows: the kit's stand-ins for Linux commands and a real Python on PATH (nothing elsewhere)
 # shellcheck source=lib/common.sh
 . "$KIT_SRC/lib/common.sh"
 MAC=0; is_mac && MAC=1
+WIN=0; is_windows && WIN=1
 kitlib() { python3 "$KIT_SRC/lib/kitlib.py" "$@"; }
 VERSION=$(sed -n 's/^## \[\([0-9.]*\)\].*/\1/p' "$KIT_SRC/CHANGELOG.md" 2>/dev/null | head -1)
 
 YES=0; DRY=0; DO_SYSTEMD=1; DO_HYPR=1; DO_PLUGINS=1; OVERWRITE_CONFIG=0; SETUP_VOICE=0; BUILD_APPS=0; LIVE_BG=; CUSTOM=0
 PROFILE=""; ARG_MODULES=""; ARG_NAME=""; ARG_VOICE=""; ARG_VOICE_NAME=""; ARG_WITH=""; BIND_CLASH=""; ARG_NOTIFIER=""
-DO_CLAUDE_HOOKS=1
+DO_CLAUDE_HOOKS=1; ALLOW_HOOKS=0; ALLOW_MD=0; ALLOW_JOBS=0; ALLOW_REPLACE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --modules) ARG_MODULES=$2; shift 2 ;;     --modules=*) ARG_MODULES=${1#*=}; shift ;;
@@ -70,6 +84,10 @@ while [ $# -gt 0 ]; do
     --custom) CUSTOM=1; shift ;;
     --build-apps) BUILD_APPS=1; shift ;;
     --no-claude-hooks) DO_CLAUDE_HOOKS=0; shift ;;
+    --allow-claude-hooks) ALLOW_HOOKS=1; shift ;;
+    --allow-claude-md) ALLOW_MD=1; shift ;;
+    --allow-background-jobs) ALLOW_JOBS=1; shift ;;
+    --allow-replace) ALLOW_REPLACE=1; shift ;;
     -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
@@ -98,7 +116,14 @@ if [ "$MAC" = 1 ]; then
   DO_HYPR=0; DO_PLUGINS=0
   mapfile -t MAC_SKIP < <(grep -vE '^[[:space:]]*(#|$)' "$KIT_SRC/modules/mac/skip")
 fi
-mac_skipped() { local p; for p in "${MAC_SKIP[@]}"; do [[ $1 == $p ]] && return 0; done; return 1; }   # patterns in modules/mac/skip
+# Windows: no Hyprland, no Omarchy shell, no systemd. The windows module brings Task Scheduler and the stand-ins.
+# Its skip list fills MAC_SKIP too, so every check below that leaves out a skipped unit works for both.
+if [ "$WIN" = 1 ]; then
+  [ "$SERVER" = 1 ] && die "the server module is for a Linux server, not Windows"
+  DO_HYPR=0; DO_PLUGINS=0
+  mapfile -t MAC_SKIP < <(grep -vE '^[[:space:]]*(#|$)' "$KIT_SRC/modules/windows/skip")
+fi
+mac_skipped() { local p; for p in "${MAC_SKIP[@]}"; do [[ $1 == $p ]] && return 0; done; return 1; }   # patterns in modules/mac/skip (Windows: modules/windows/skip)
 
 # Installing into a HOME that isn't your login home (a test, a container): never touch the live session.
 REAL_HOME=$(real_home)
@@ -164,6 +189,29 @@ if [ "$MAC" = 1 ]; then
   CFG[JARVIS_OS]=mac
   [ "${CFG[JARVIS_CHROMIUM]}" = /usr/bin/chromium ] && CFG[JARVIS_CHROMIUM]="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 fi
+if [ "$WIN" = 1 ]; then
+  CFG[JARVIS_OS]=windows
+  # the agents' browser: Chrome if it's there, else Edge (on every Windows 10/11). Kept as C:/... so Node (Playwright
+  # MCP) and Git Bash both read it. An old /c/... value from an earlier install is turned into that form too.
+  win_browser() {
+    local k p
+    for k in 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe' \
+             'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe'; do
+      p=$(MSYS2_ARG_CONV_EXCL='*' reg query "$k" /ve 2>/dev/null | tr -d '\r' | sed -n 's/^ *(Default) *REG_[A-Z_]* *//p')
+      [ -n "$p" ] && [ -f "$(cygpath -u "$p")" ] && { cygpath -m "$p"; return; }
+    done
+    for p in "/c/Program Files/Google/Chrome/Application/chrome.exe" "/c/Program Files (x86)/Google/Chrome/Application/chrome.exe" \
+             "$(cygpath -u "${LOCALAPPDATA:-C:/nowhere}")/Google/Chrome/Application/chrome.exe" \
+             "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "/c/Program Files/Microsoft/Edge/Application/msedge.exe"; do
+      [ -f "$p" ] && { cygpath -m "$p"; return; }
+    done
+    return 1
+  }
+  case ${CFG[JARVIS_CHROMIUM]} in
+    /usr/bin/chromium|"") CFG[JARVIS_CHROMIUM]=$(win_browser) || CFG[JARVIS_CHROMIUM]="" ;;
+    /[a-z]/*) CFG[JARVIS_CHROMIUM]=$(cygpath -m "${CFG[JARVIS_CHROMIUM]}") ;;
+  esac
+fi
 [ -n "$ARG_NAME" ] && CFG[JARVIS_USER_NAME]=$ARG_NAME
 [ -n "$ARG_VOICE" ] && CFG[JARVIS_VOICE]=$ARG_VOICE
 [ -n "$ARG_VOICE_NAME" ] && CFG[JARVIS_VOICE_NAME]=$ARG_VOICE_NAME
@@ -215,6 +263,7 @@ default_modules="core agents work desktop"
 if [ "$MAC" = 1 ]; then   # the desktop module is Hyprland's window management: macOS has its own
   default_modules=$(for m in $default_modules; do [ "$m" = desktop ] || printf '%s ' "$m"; done)
 fi
+[ "$WIN" = 1 ] && default_modules="core agents work"   # Windows: no desktop module (Windows has its own); self is opt-in
 if [ -z "$ARG_MODULES" ] && [ "$YES" != 1 ] && [ -t 0 ] && [ "$SIMPLE" != 1 ]; then
   say_ ""; say_ "  Modules (core is always installed):"
   for m in $ALL_MODULES; do printf '    %-8s %s\n' "$m" "$(module_conf "$m" DESC)"; done
@@ -226,9 +275,12 @@ for m in $(tr ',' ' ' <<<"${ARG_MODULES:-$default_modules}"); do
   [[ " $ALL_MODULES " == *" $m "* ]] || die "unknown module: $m (have: $ALL_MODULES)"
   [ "$m" = mac ] && { [ "$MAC" = 1 ] && continue || die "the mac module is added by itself on a Mac; it can't be installed on Linux"; }
   [ "$MAC" = 1 ] && [[ $m == desktop || $m == server ]] && die "the $m module isn't for a Mac (desktop is Hyprland window management; macOS has its own)"
+  [ "$m" = windows ] && { [ "$WIN" = 1 ] && continue || die "the windows module is added by itself on Windows; it can't be installed here"; }
+  [ "$WIN" = 1 ] && [[ $m == desktop || $m == server ]] && die "the $m module isn't for Windows (desktop is Hyprland window management; server is a headless Linux box)"
   [[ $MODULES == *" $m "* ]] || MODULES="$MODULES$m "
 done
 [ "$MAC" = 1 ] && MODULES="${MODULES}mac "
+[ "$WIN" = 1 ] && MODULES="${MODULES}windows "
 if [[ $MODULES == *" server "* ]]; then
   for m in desktop self; do [[ $MODULES == *" $m "* ]] && die "the server module is headless: it can't be combined with $m"; done
   [ "$SERVER" = 1 ] || die "server must be chosen up front (--modules server or --profile server)"
@@ -274,7 +326,7 @@ else ok "all required commands found"; fi
 declare -a OPT_UNITS=()
 for m in $MODULES; do
   for u in $(module_conf "$m" UNITS_OPTIONAL); do
-    [ "$MAC" = 1 ] && mac_skipped ".config/systemd/user/$u" && continue
+    { [ "$MAC" = 1 ] || [ "$WIN" = 1 ]; } && mac_skipped ".config/systemd/user/$u" && continue
     if [[ ",$ARG_WITH," == *",$u,"* ]]; then OPT_UNITS+=("$u")
     elif [ -z "$ARG_WITH" ] && [ "$YES" != 1 ] && [ -t 0 ] && [ "$SIMPLE" != 1 ]; then
       case $u in
@@ -305,20 +357,41 @@ done
 # live background: the Jarvis HUD lives behind your windows (jarvis-theme on); laptops only
 if [ "$SERVER" = 1 ] || ! has_module core; then LIVE_BG=0
 elif [ "$MAC" = 1 ]; then LIVE_BG=0   # on a Mac the island under the notch is the default; jarvis-theme on|overlay are opt-in
+elif [ "$WIN" = 1 ]; then LIVE_BG=0   # the live background is Hyprland's
 elif [ -z "$LIVE_BG" ] && [ "$SIMPLE" = 1 ]; then LIVE_BG=1
 elif [ -z "$LIVE_BG" ]; then yesno "Live Jarvis background (HUD behind your windows, windows slightly see-through; jarvis-theme off undoes it)?" y && LIVE_BG=1 || LIVE_BG=0; fi
 
-# ---------------------------------------------------------------- kit.env
-STAMP=$(date +%Y%m%d-%H%M%S); BACKUP_DIR=$KIT_STATE/backups/$STAMP
-info "Writing $KIT_ENV"
-pairs=(); for k in $(printf '%s\n' "${!CFG[@]}" | sort); do pairs+=("$k=${CFG[$k]}"); done
-if [ "$DRY" = 1 ]; then printf '  %s\n' "${pairs[@]}"
-else
-  mkdir -p "$(dirname "$KIT_ENV")" "$KIT_STATE"
-  grep -qxF "file $KIT_ENV" "$MANIFEST" 2>/dev/null || backup_file "$KIT_ENV"
-  kitlib env-write "$KIT_ENV" "${pairs[@]}"
-  grep -qxF "file $KIT_ENV" "$MANIFEST" 2>/dev/null || manifest_add file "$KIT_ENV"
-  ok "kit.env written"
+# ---------------------------------------------------------------- Windows: next to another Claude Code setup
+# Other tools' hooks in ~/.claude/settings.json, or a CLAUDE.md of your own, mean this PC already has a working setup.
+# Then Jarvis leaves both files exactly as they are (unless --allow-claude-hooks / --allow-claude-md), its own Claude
+# runs don't fire those hooks (JARVIS_CLAUDE_ISOLATE=1: jarvis-claude adds --setting-sources ""), and only the talk key
+# is switched on (unless --allow-background-jobs): nothing of Jarvis's starts Claude on its own.
+OTHERS_HOOKS=0; OTHERS_MD=0; COEXIST=0; n_others=0
+CH_SRC=$KIT_SRC/modules/mac/home/.local/share/jarvis/mac/claude-hooks.py
+claude_hooks() {   # claude_hooks CMD: the kit's claude-hooks.py on this HOME's settings.json (never another HOME's)
+  local s=$HOME/.claude/settings.json ch=$CH_SRC
+  [ -f "$HOME/.local/share/jarvis/mac/claude-hooks.py" ] && [ "$1" != diff ] && [ "$1" != foreign ] && ch=$HOME/.local/share/jarvis/mac/claude-hooks.py
+  if [ "$WIN" = 1 ]; then s=$(cygpath -w "$s"); ch=$(cygpath -w "$ch"); fi
+  CLAUDE_SETTINGS=$s PYTHONUTF8=1 python3 "$ch" "$@"
+}
+if [ "$WIN" = 1 ]; then
+  if [ -f "$HOME/.claude/settings.json" ]; then
+    n_others=$(claude_hooks foreign 2>/dev/null) || n_others="?"
+    [ "$n_others" = 0 ] || OTHERS_HOOKS=1   # unreadable counts as someone else's too
+  fi
+  [ -f "$HOME/.claude/CLAUDE.md" ] && tr -d '\r' < "$HOME/.claude/CLAUDE.md" \
+    | grep -vxE '|# Jarvis (kit|for Mac) rules \(added by jarvis-kit\)|@~/\.config/jarvis/(kit|mac)-rules\.md' | grep -q '[^[:space:]]' && OTHERS_MD=1
+  { [ "$OTHERS_HOOKS" = 1 ] || [ "$OTHERS_MD" = 1 ]; } && COEXIST=1
+  if [ "$COEXIST" = 1 ]; then
+    info "Next to your other Claude Code setup"
+    [ "$OTHERS_HOOKS" = 1 ] && say_ "  ~/.claude/settings.json has $n_others hook(s) of other tools: $([ "$ALLOW_HOOKS" = 1 ] && echo "Jarvis adds its own next to them (--allow-claude-hooks)" || echo "left exactly as it is (--allow-claude-hooks adds Jarvis's)")"
+    [ "$OTHERS_MD" = 1 ] && say_ "  ~/.claude/CLAUDE.md is yours: $([ "$ALLOW_MD" = 1 ] && echo "Jarvis adds its one rules line (--allow-claude-md)" || echo "left exactly as it is (--allow-claude-md adds Jarvis's rules line)")"
+    if [ "$OTHERS_HOOKS" = 1 ]; then
+      [ -n "${CFG[JARVIS_CLAUDE_ISOLATE]:-}" ] || CFG[JARVIS_CLAUDE_ISOLATE]=1
+      say_ "  Jarvis's own Claude runs: $([ "${CFG[JARVIS_CLAUDE_ISOLATE]}" = 1 ] && echo "without those hooks (kit.env JARVIS_CLAUDE_ISOLATE=1)" || echo "with those hooks (kit.env JARVIS_CLAUDE_ISOLATE=${CFG[JARVIS_CLAUDE_ISOLATE]})")"
+    fi
+    say_ "  Background jobs: $([ "$ALLOW_JOBS" = 1 ] && echo "switched on (--allow-background-jobs)" || echo "only the talk key; the timed jobs stay off (--allow-background-jobs)")"
+  fi
 fi
 
 # ---------------------------------------------------------------- files
@@ -360,11 +433,61 @@ if [ "$MAC" = 1 ]; then
     done < <(home_files "$d")
   done
 fi
+# Windows: the same, with modules/windows/skip. The Windows versions (modules/windows/home) came in above, after core,
+# so they already replace the Linux ones; files borrowed from the Mac module stay.
+if [ "$WIN" = 1 ]; then
+  for t in "${!SRC_OF[@]}"; do
+    [[ ${SRC_OF[$t]} == "$KIT_SRC/modules/windows/"* || ${SRC_OF[$t]} == "$KIT_SRC/modules/mac/"* ]] && continue
+    mac_skipped "$t" && unset "SRC_OF[$t]"
+  done
+  # Jarvis's hooks left out of settings.json (next to other tools'): the script that adds them has no use here. The
+  # kit's own copy adds them later (./install.sh --allow-claude-hooks), and that run installs it.
+  [ "$OTHERS_HOOKS" = 1 ] && [ "$ALLOW_HOOKS" != 1 ] && ! grep -q '^claudehooks ' "$MANIFEST" 2>/dev/null \
+    && unset "SRC_OF[.local/share/jarvis/mac/claude-hooks.py]"
+  for m in $MODULES; do
+    d=$KIT_SRC/modules/windows/home-$m; [ -d "$d" ] || continue
+    while IFS= read -r -d '' f; do
+      rel=${f#"$d/"}; t=${rel%.tmpl}; PROVIDED[$t]=1; SRC_OF[$t]=$f
+    done < <(home_files "$d")
+  done
+fi
 if [ -n "$PROFILE" ] && [ -d "$PROFILE_DIR/home" ]; then
   while IFS= read -r -d '' f; do
     rel=${f#"$PROFILE_DIR/home/"}; t=${rel%.tmpl}
     if [ -n "${SRC_OF[$t]:-}" ] || [ -z "${PROVIDED[$t]:-}" ]; then SRC_OF[$t]=$f; FROM_PROFILE[$t]=1; fi
   done < <(home_files "$PROFILE_DIR/home")
+fi
+
+# Windows: a file already in your home that Jarvis didn't put there (not in its records, not written by it) is
+# someone else's. Nothing is replaced then, unless --allow-replace (each one backed up first, put back on uninstall).
+if [ "$WIN" = 1 ] && [ "$ALLOW_REPLACE" != 1 ]; then
+  theirs=()
+  while IFS= read -r t; do
+    dst=$HOME/$t
+    { [ -e "$dst" ] || [ -L "$dst" ]; } || continue
+    [ "$OVERWRITE_CONFIG" != 1 ] && keep_if_exists "$t" && continue   # a settings file of yours: kept anyway
+    grep -qxF "file $dst" "$MANIFEST" 2>/dev/null && continue
+    [ -f "$KIT_STATE/installed.sha256" ] && awk -v f="$dst" 'substr($0, 67) == f { found = 1 } END { exit !found }' "$KIT_STATE/installed.sha256" && continue
+    theirs+=("~/$t")
+  done < <(printf '%s\n' "${!SRC_OF[@]}" | sort)
+  if [ ${#theirs[@]} -gt 0 ]; then
+    warn "these are in your home already and Jarvis didn't put them there: ${theirs[*]}"
+    if [ "$DRY" = 1 ]; then say_ "  [dry-run] the install would stop here (--allow-replace replaces them, backed up first)"
+    else die "nothing installed: rename or move those, or run again with --allow-replace (each is backed up first and put back on uninstall)"; fi
+  fi
+fi
+
+# ---------------------------------------------------------------- kit.env
+STAMP=$(date +%Y%m%d-%H%M%S); BACKUP_DIR=$KIT_STATE/backups/$STAMP
+info "Writing $KIT_ENV"
+pairs=(); for k in $(printf '%s\n' "${!CFG[@]}" | sort); do pairs+=("$k=${CFG[$k]}"); done
+if [ "$DRY" = 1 ]; then printf '  %s\n' "${pairs[@]}"
+else
+  mkdir -p "$(dirname "$KIT_ENV")" "$KIT_STATE"
+  grep -qxF "file $KIT_ENV" "$MANIFEST" 2>/dev/null || backup_file "$KIT_ENV"
+  kitlib env-write "$KIT_ENV" "${pairs[@]}"
+  grep -qxF "file $KIT_ENV" "$MANIFEST" 2>/dev/null || manifest_add file "$KIT_ENV"
+  ok "kit.env written"
 fi
 
 info "Installing files into $HOME"
@@ -412,6 +535,7 @@ install_one() {   # install_one <target-rel> <src>
   tmp=$(mktemp "${TMPDIR:-/tmp}/jarvis-kit.XXXXXX")
   if [[ $src == *.tmpl ]]; then cp -p "$src" "$tmp"; kitlib render "$KIT_ENV" "$src" "$tmp"; else cp -p "$src" "$tmp"; fi
   [ "$MAC" = 1 ] && [[ $rel == .local/bin/* || $rel == .config/jarvis/*.sh ]] && mac_shebang "$tmp"
+  [ "$WIN" = 1 ] && [[ $rel == .local/bin/* || $rel == .config/jarvis/*.sh ]] && win_shebang "$tmp"
   if [ -e "$dst" ] && cmp -s "$tmp" "$dst"; then rm -f "$tmp"; n_same=$((n_same+1))
   else
     if [ -e "$dst" ]; then grep -qxF "file $dst" "$MANIFEST" 2>/dev/null || backup_file "$dst"; n_upd=$((n_upd+1)); else n_new=$((n_new+1)); fi
@@ -434,7 +558,14 @@ elif [ "$KIT_SRC" != "$KIT_STATE/kit" ]; then
   (cd "$KIT_SRC" && tar --exclude=.git --exclude='*/build' --exclude=__pycache__ --exclude='*.pyc' --exclude=./.claude -cf - .) \
     | tar -C "$KIT_STATE/kit.new" -xf -
   rm -rf "$KIT_STATE/kit"; mv "$KIT_STATE/kit.new" "$KIT_STATE/kit"
-  mkdir -p "$HOME/.local/bin"; ln -sfn "$KIT_STATE/kit/bin/jarvis-kit" "$HOME/.local/bin/jarvis-kit"
+  mkdir -p "$HOME/.local/bin"
+  if [ "$WIN" = 1 ]; then   # Git Bash copies a symlink instead of linking: the copy wouldn't find the kit beside it
+    rm -f "$HOME/.local/bin/jarvis-kit"
+    printf '#!/bin/bash
+# jarvis-kit, the kit'"'"'s own command (on Windows a launcher: Git Bash can'"'"'t link it)
+exec bash %q "$@"
+'       "$KIT_STATE/kit/bin/jarvis-kit" > "$HOME/.local/bin/jarvis-kit" && chmod +x "$HOME/.local/bin/jarvis-kit"
+  else ln -sfn "$KIT_STATE/kit/bin/jarvis-kit" "$HOME/.local/bin/jarvis-kit"; fi
   grep -qxF "file $HOME/.local/bin/jarvis-kit" "$MANIFEST" || manifest_add file "$HOME/.local/bin/jarvis-kit"
   grep -qxF "dir $KIT_STATE/kit" "$MANIFEST" || manifest_add dir "$KIT_STATE/kit"
   ok "jarvis-kit → $KIT_STATE/kit"
@@ -444,10 +575,21 @@ fi
 # Every Jarvis reads ~/.config/jarvis/kit-rules.md through one import line in ~/.claude/CLAUDE.md, so changes made
 # on any machine get pushed back to the kit. Adds the line once; never touches the rest of the file.
 RULES_IMPORT="@~/.config/jarvis/kit-rules.md"
-if [ "$DRY" = 1 ]; then say_ "  [dry-run] add $RULES_IMPORT to ~/.claude/CLAUDE.md"
-elif ! grep -qxF "$RULES_IMPORT" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
-  mkdir -p "$HOME/.claude"; [ -f "$HOME/.claude/CLAUDE.md" ] && cp -p "$HOME/.claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md.bak.$(date +%s)"
-  printf '\n# Jarvis kit rules (added by jarvis-kit)\n%s\n' "$RULES_IMPORT" >> "$HOME/.claude/CLAUDE.md" && ok "kit rules linked in ~/.claude/CLAUDE.md"
+CMD=$HOME/.claude/CLAUDE.md
+EOL='\n'; [ -f "$CMD" ] && [ -n "$(tr -cd '\r' < "$CMD" | head -c 1)" ] && EOL='\r\n'   # a CRLF file gets CRLF lines
+if tr -d '\r' < "$CMD" 2>/dev/null | grep -qxF "$RULES_IMPORT"; then :   # already there
+elif [ "$WIN" = 1 ] && [ "$OTHERS_MD" = 1 ] && [ "$ALLOW_MD" != 1 ]; then
+  say_ "  ~/.claude/CLAUDE.md left as it is (--allow-claude-md adds Jarvis's rules line)"
+elif [ "$DRY" = 1 ]; then
+  say_ "  [dry-run] ~/.claude/CLAUDE.md$([ -f "$CMD" ] || echo ' (a new file)'): these lines added at its end"
+  printf '      +\n      +# Jarvis kit rules (added by jarvis-kit)\n      +%s\n' "$RULES_IMPORT"
+else
+  mkdir -p "$HOME/.claude"
+  if [ "$WIN" = 1 ]; then pristine_save "$CMD"   # an exact copy for uninstall, kept in the kit's folder (not in ~/.claude)
+  else [ -f "$CMD" ] && cp -p "$CMD" "$CMD.bak.$(date +%s)"; fi
+  [ -f "$CMD" ] || manifest_add claudemdnew "$CMD"   # uninstall takes a file it made away again
+  printf "${EOL}# Jarvis kit rules (added by jarvis-kit)${EOL}%s${EOL}" "$RULES_IMPORT" >> "$CMD" && ok "kit rules linked in ~/.claude/CLAUDE.md"
+  [ "$WIN" = 1 ] && pristine_mark "$CMD"
 fi
 # On a Mac, also what every Claude session there should know (jarvis-mac, who may do what, asking before anything
 # irreversible): ~/.config/jarvis/mac-rules.md, one more import line.
@@ -510,7 +652,51 @@ if [ "$MAC" = 1 ]; then
     if [ "$DRY" = 1 ]; then say_ "  [dry-run] add Jarvis's hooks to ~/.claude/settings.json (backed up first)"
     elif [ -f "$CH" ]; then
       [ -f "$HOME/.claude/settings.json" ] && { grep -q '^claudehooks ' "$MANIFEST" 2>/dev/null || backup_file "$HOME/.claude/settings.json"; }
+      [ -f "$HOME/.claude/settings.json" ] || manifest_add claudesettingsnew "$HOME/.claude/settings.json"
       if python3 "$CH" install; then grep -q '^claudehooks ' "$MANIFEST" 2>/dev/null || manifest_add claudehooks "$HOME/.claude/settings.json"
+      else warn "couldn't add the hooks: run python3 $CH install"; fi
+    fi
+  fi
+fi
+
+# ---------------------------------------------------------------- Windows: Python, PATH, Claude Code hooks
+if [ "$WIN" = 1 ]; then
+  info "Windows"
+  # The Python the kit's scripts run with (a fresh Windows has a python3 that only opens the Store) and this terminal's
+  # folders (Task Scheduler and Claude Code hooks start with a shorter PATH): env.sh reads both files.
+  if [ "$DRY" = 1 ]; then say_ "  [dry-run] remember the Python (${JARVIS_PYTHON:-none found}) and this terminal's PATH in ~/.config/jarvis"
+  else
+    mkdir -p "$HOME/.config/jarvis"
+    if [ -n "${JARVIS_PYTHON:-}" ]; then printf '%s\n' "$JARVIS_PYTHON" > "$HOME/.config/jarvis/windows-python"; ok "Python: $JARVIS_PYTHON"
+    else warn "no Python 3 found: run install-windows.ps1 (it installs it), then this again"; fi
+    wp=""; IFS=: read -ra _wp <<<"${JARVIS_TERMINAL_PATH:-$PATH}"
+    for _p in "${_wp[@]}"; do
+      case $_p in /*) ;; *) continue ;; esac
+      case $_p in */jarvis/windows/shims|"$HOME/.local/bin") continue ;; esac
+      case ":$wp:" in *":$_p:"*) ;; *) wp="${wp:+$wp:}$_p" ;; esac
+    done
+    printf '%s\n' "$wp" > "$HOME/.config/jarvis/windows-path"
+    for f in windows-python windows-path; do
+      grep -qxF "file $HOME/.config/jarvis/$f" "$MANIFEST" 2>/dev/null || manifest_add file "$HOME/.config/jarvis/$f"
+    done
+    unset wp _wp _p
+  fi
+  if [ "$DO_CLAUDE_HOOKS" = 1 ]; then
+    info "Claude Code hooks (which sessions are waiting for you: the Needs-you list)"
+    CH=$HOME/.local/share/jarvis/mac/claude-hooks.py   # the Mac module's, the same file on Windows
+    CS=$HOME/.claude/settings.json                      # this HOME's, never another (a test HOME gets its own)
+    if [ "$OTHERS_HOOKS" = 1 ] && [ "$ALLOW_HOOKS" != 1 ] && ! grep -q '^claudehooks ' "$MANIFEST" 2>/dev/null; then
+      say_ "  ${CS/#$HOME/\~} left exactly as it is: other tools' hooks are in it (--allow-claude-hooks adds Jarvis's)"
+      say_ "  Without them the Needs-you list doesn't show your Claude Code sessions; everything else works."
+    elif [ "$DRY" = 1 ]; then
+      say_ "  [dry-run] ${CS/#$HOME/\~}$([ -f "$CS" ] || echo ' (a new file)'), exactly this change (an exact copy kept first):"
+      claude_hooks diff 2>&1 | sed 's/^/      /'
+    elif [ -f "$CH" ]; then
+      pristine_save "$CS"   # an exact copy, put back byte for byte on uninstall when nothing else changed the file since
+      [ -f "$CS" ] || manifest_add claudesettingsnew "$CS"
+      if claude_hooks install; then
+        grep -q '^claudehooks ' "$MANIFEST" 2>/dev/null || manifest_add claudehooks "$CS"
+        pristine_mark "$CS"
       else warn "couldn't add the hooks: run python3 $CH install"; fi
     fi
   fi
@@ -629,6 +815,7 @@ SYS_OK=0
 unit_on() {   # unit_on UNIT: is it switched on? Asks systemctl when it may; otherwise looks at the files systemctl keeps
   if [ "$SYS_OK" = 1 ]; then systemctl --user is-enabled --quiet "$1" 2>/dev/null
   elif [ "$MAC" = 1 ]; then grep -qxF "$1" "$HOME/.local/state/jarvis/mac/units-enabled" 2>/dev/null
+  elif [ "$WIN" = 1 ]; then grep -qxF "$1" "$HOME/.local/state/jarvis/windows/units-enabled" 2>/dev/null
   else compgen -G "$HOME/.config/systemd/user/*.wants/$1" >/dev/null; fi
 }
 RET_FILE=$KIT_STATE/retired.md; [ "$DRY" = 1 ] || rm -f "$RET_FILE"
@@ -732,29 +919,44 @@ unset group lead new rest members st here keep switched others with rel f u n
 
 # ---------------------------------------------------------------- systemd units
 UNITS=(); for m in $MODULES; do for u in $(module_conf "$m" UNITS_ENABLE); do
-  [ "$MAC" = 1 ] && mac_skipped ".config/systemd/user/$u" && continue
+  { [ "$MAC" = 1 ] || [ "$WIN" = 1 ]; } && mac_skipped ".config/systemd/user/$u" && continue
   UNITS+=("$u"); done; done
 UNITS+=("${OPT_UNITS[@]}")
+# Windows next to another Claude Code setup: only the talk key (and units you named with --with); the timed jobs run
+# Claude on their own, so they wait for --allow-background-jobs
+if [ "$WIN" = 1 ] && [ "$COEXIST" = 1 ] && [ "$ALLOW_JOBS" != 1 ]; then
+  keep=(); held=()
+  for u in "${UNITS[@]}"; do
+    case " jarvis-talkkey.service ${OPT_UNITS[*]} " in *" $u "*) keep+=("$u") ;; *) held+=("$u") ;; esac
+  done
+  UNITS=("${keep[@]}")
+  [ ${#held[@]} -gt 0 ] && say_ "  held back, next to your other setup (--allow-background-jobs switches them on): ${held[*]}"
+  unset keep held
+fi
 if [[ " ${OPT_UNITS[*]} " == *" jarvis-crashfix.service "* ]]; then   # Jarvis fixes crashes: mute Omarchy's click-to-diagnose toast
   d=$HOME/.config/systemd/user/omarchy-crash-watch.service.d/jarvis.conf
   if [ "$DRY" = 1 ]; then say_ "  [dry-run] add $d"
   else mkdir -p "$(dirname "$d")"; backup_file "$d"; cp "$KIT_SRC/modules/core/extras/omarchy-crash-watch-jarvis.conf" "$d"; grep -qxF "file $d" "$MANIFEST" || manifest_add file "$d"; fi
 fi
-if [ "$MAC" = 1 ]; then info "Background jobs (launchd, from the kit's unit files)"; else info "Systemd user units"; fi
+if [ "$MAC" = 1 ]; then info "Background jobs (launchd, from the kit's unit files)"
+elif [ "$WIN" = 1 ]; then info "Background jobs (Task Scheduler, folder Jarvis, from the kit's unit files)"
+else info "Systemd user units"; fi
 if [ "$SERVER" = 1 ] && [ "$DO_SYSTEMD" = 1 ] && [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
   warn "linger is off: the timers stop when you log out. Run once: sudo loginctl enable-linger $(id -un)"
 fi
 if [ "$DO_SYSTEMD" = 1 ]; then
   run systemctl --user daemon-reload
   for u in "${UNITS[@]}"; do
-    if run systemctl --user enable --now "$u" >/dev/null 2>&1; then
+    if en_out=$(run systemctl --user enable --now "$u" 2>&1); then
       grep -qxF "unit $u" "$MANIFEST" 2>/dev/null || manifest_add unit "$u"; ok "enabled $u"
     elif [ "$MAC" = 1 ] && systemctl --user is-enabled --quiet "$u" 2>/dev/null; then
       # written and enabled, but launchd wouldn't load it now (no desktop session, as over ssh, or switched off under Login Items)
       grep -qxF "unit $u" "$MANIFEST" 2>/dev/null || manifest_add unit "$u"
       warn "$u is set up, but macOS didn't start it now. It starts at your next login; if you switched it off, turn it back on in System Settings › General › Login Items."
-    else warn "couldn't enable $u (see: systemctl --user status $u)"; fi
+    else warn "couldn't enable $u: $(printf '%s
+' "$en_out" | grep -v '^[[:space:]]*$' | tail -1)"; fi
   done
+  unset en_out
 else
   say_ "  unit files copied; not enabled (--no-systemd). To enable later:"
   say_ "    systemctl --user daemon-reload && systemctl --user enable --now ${UNITS[*]}"
@@ -769,7 +971,7 @@ if [ "$LIVE_BG" = 1 ]; then
 fi
 # The voice: downloaded on a first interactive install of a laptop (not in tests, updates or dry runs)
 if [ "$SETUP_VOICE" = 0 ] && [ "$INTERACTIVE" = 1 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$UPDATING" = 0 ] \
-   && [ "$SERVER" = 0 ] && has_module core && [ ! -s "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ]; then
+   && [ "$SERVER" = 0 ] && [ "$WIN" = 0 ] && has_module core && [ ! -s "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ]; then
   info "Downloading Jarvis's voice (about 340 MB, once)"; SETUP_VOICE=1
 fi
 if [ "$SETUP_VOICE" = 1 ]; then run "$KIT_SRC/bin/jarvis-kit" setup-voice || warn "the voice didn't download: run jarvis-kit setup-voice later"; fi
@@ -792,6 +994,16 @@ if [ "$MAC" = 1 ]; then   # Jarvis Chat is the one desktop app on a Mac (Qt; bui
     yesno "Build Jarvis Chat now (the chat window with Today, Work, Agents; installs Homebrew's Qt, takes a few minutes)?" y && BUILD_APPS=1
   fi
   [ "$BUILD_APPS" = 1 ] && { run "$KIT_SRC/bin/jarvis-kit" apps || warn "Jarvis Chat didn't build. Try again later with: jarvis-kit apps"; }
+fi
+if [ "$WIN" = 1 ]; then   # Jarvis Chat, the window: ready-made from the kit's prerelease (40 MB), or built if Qt is here
+  la=$(cygpath -u "${LOCALAPPDATA:-$HOME/AppData/Local}" 2>/dev/null || echo "$HOME/AppData/Local")
+  if [ "$BUILD_APPS" = 0 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$UPDATING" = 0 ] \
+     && [ ! -f "${JARVIS_CHAT_DEST:-$la/Programs/Jarvis Chat}/jarvis-chat.exe" ]; then
+    say_ ""
+    yesno "Install Jarvis Chat now (the chat window, in the Start menu; a 40 MB download)?" y && BUILD_APPS=1
+  fi
+  [ "$BUILD_APPS" = 1 ] && [ "$DRY" != 1 ] && { [ "$LIVE" = 1 ] || [ -n "${JARVIS_KIT_APPS_TEST:-}" ]; } \
+    && { run "$KIT_SRC/bin/jarvis-kit" apps || warn "Jarvis Chat isn't installed yet. Try again later with: jarvis-kit apps"; }
 fi
 if [ "$BUILD_APPS" = 1 ] && has_module desktop; then
   if [ "$DRY" != 1 ] && command -v omarchy-pkg-add >/dev/null; then   # what they're built with
@@ -852,6 +1064,21 @@ elif [ "$DRY" != 1 ]; then
   fi
   say_ ""
   say_ "  ${c_bold}Next${c_off}"
+  [ "${CFG[JARVIS_COMPANY]}" = "your company" ] && say_ "    - Your company is \"your company\" for now (a placeholder): set JARVIS_COMPANY in ~/.config/jarvis/kit.env, then: jarvis-kit render"
+  if [ "$WIN" = 1 ]; then
+    say_ "    - Jarvis speaks with Windows' own voice for now; its own voice (Kokoro) comes in a later Windows version"
+    command -v claude >/dev/null 2>&1 || say_ "    - Install Claude Code: in PowerShell, irm https://claude.ai/install.ps1 | iex   (then run: claude, and log in)"
+    if [ "$COEXIST" = 1 ] && [ "$ALLOW_JOBS" != 1 ]; then
+      say_ "    - Only the talk key is on, next to your other Claude Code setup. The timed jobs (morning brief, 15:00 nudge, 18:00 day wrap, night run) are off: ./install.sh --allow-background-jobs"
+    else
+      say_ "    - Its schedule (the morning brief at your first unlock after 07:00, the 15:00 nudge, the 18:00 day wrap) is in Task Scheduler, folder Jarvis"
+    fi
+    [ -n "${CFG[JARVIS_CHROMIUM]}" ] || say_ "    - No Chrome or Edge found for the agents' browser: set JARVIS_CHROMIUM in ~/.config/jarvis/kit.env, then: jarvis-kit render"
+    say_ "    - Hand it a job: jarvis-do \"research the cheapest 1TB NVMe\"   then: jarvis-jobs   What needs you: jarvis-needs"
+    say_ "    - Open Jarvis: run jarvis   (a chat with Claude Code in this terminal; no Jarvis Chat on Windows yet)"
+    say_ "    - What Jarvis for Windows does and doesn't do yet: docs/WINDOWS.md"
+    say_ "    - Anything wrong later: jarvis doctor"
+  else
   if [ "$MAC" = 1 ]; then
     [ -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] || say_ "    - Jarvis speaks with the Mac's voice for now. Its own voice (340 MB): the Download button in the Jarvis window, or jarvis-kit setup-voice"
     compgen -G "$HOME/.local/share/jarvis/whisper/ggml-*.bin" >/dev/null || command -v superwhisper >/dev/null 2>&1 || say_ "    - So it can hear you (150 MB): the Download button in the Jarvis window, or jarvis-kit setup-stt"
@@ -869,4 +1096,5 @@ elif [ "$DRY" != 1 ]; then
   if [ "$MAC" = 1 ]; then say_ "    - What to say on day one: jarvis tips   (opens docs/FIRST-10-MINUTES-MAC.md)"
   else say_ "    - What to say on day one: jarvis tips   (opens docs/FIRST-10-MINUTES.md)"; fi
   say_ "    - Anything wrong later: jarvis doctor"
+  fi
 fi

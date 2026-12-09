@@ -13,6 +13,8 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 
+#include "platform.h"
+
 #ifdef Q_OS_UNIX
 #include <signal.h>
 #include <unistd.h>
@@ -137,7 +139,7 @@ Kit::~Kit() {
 }
 
 bool Kit::isProgram(const QString &name) const {
-    return !m_paths.bin.isEmpty() && QFileInfo(program(name)).isExecutable();
+    return !m_paths.bin.isEmpty() && Platform::isProgram(program(name));
 }
 
 bool Kit::available() const { return isProgram("jarvis-ctl"); }
@@ -178,7 +180,7 @@ void Kit::runFull(const QString &name, const QStringList &args, int timeoutMs,
             finish(false);
     });
     timer->start(timeoutMs);
-    process->start(program(name), args);
+    Platform::start(process, program(name), args);
     process->closeWriteChannel();
 }
 
@@ -187,7 +189,7 @@ void Kit::launch(const QString &name, const QStringList &args) {
         emit problem(tr("%1 isn't installed (it comes with the Jarvis kit).").arg(name));
         return;
     }
-    QProcess::startDetached(program(name), args, QDir::homePath());
+    Platform::startDetached(program(name), args, QDir::homePath());
     m_settle.start();
 }
 
@@ -276,7 +278,7 @@ void Kit::makeBrief() {
 
 void Kit::startBrief() {
     qint64 pid = 0;
-    if (!QProcess::startDetached(program("morning-brief"), {}, QDir::homePath(), &pid) || pid <= 0) {
+    if (!Platform::startDetached(program("morning-brief"), {}, QDir::homePath(), &pid) || pid <= 0) {
         emit briefsChanged();   // no longer busy
         emit problem(tr("Couldn't start the morning brief."));
         return;
@@ -436,6 +438,9 @@ void Kit::briefTick() {
 #ifdef Q_OS_UNIX
     // Detached, it belongs to init, which collects it when it ends.
     const bool alive = ::kill(pid_t(m_briefPid), 0) == 0;
+#elif defined(Q_OS_WIN)
+    // Git Bash's bash.exe, which started it, waits for it to end.
+    const bool alive = WinPlatform::processAlive(m_briefPid) && m_briefTicks < kBriefTicks;
 #else
     const bool alive = m_briefTicks < kBriefTicks;
 #endif

@@ -64,6 +64,11 @@ APPS = {
     "org.omarchy.terminal": "Terminal", "antigravity-ide": "Antigravity IDE", "omawrite": "Omawrite",
     "org.gnome.Nautilus": "Files", "com.anthropic.Claude": "Claude desktop", "claude-desktop": "Claude desktop",
     "Spotify": "Spotify", "GeForceNOW": "GeForce NOW", "org.omarchy.nvim": "Neovim",
+    # Windows (Jarvis for Windows names a window by its program)
+    "chrome": "Chrome", "msedge": "Edge", "firefox": "Firefox", "brave": "Brave", "WindowsTerminal": "Windows Terminal",
+    "mintty": "Git Bash", "Code": "VS Code", "explorer": "File Explorer", "Discord": "Discord", "WhatsApp.Root": "WhatsApp",
+    "claude": "Claude desktop", "OUTLOOK": "Outlook", "ms-teams": "Teams", "Zoom": "Zoom", "slack": "Slack",
+    "notepad": "Notepad", "ApplicationFrameHost": "Windows app",
 }
 
 

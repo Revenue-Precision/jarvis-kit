@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""jarvis-self-timeline — self-tracking ("Learning you"), the window timeline, on Windows (local only).
+
+The same file as on Omarchy, ~/.local/share/jarvis/self/timeline/YYYY-MM-DD.jsonl, one JSON line per event, read by
+jarvis-self-report:
+
+  focus      a different window came to the front    {cls, title, ws, addr}   cls = the program's name ("chrome")
+  title      the front window's title changed meaningfully (a tab or repo switch)
+  idle_start / idle_end   no keyboard or mouse input for IDLE_SECS (idle_start's ts is the last input)
+  daemon_start
+
+Windows has no event socket like Hyprland's, so it looks once a second (GetForegroundWindow, GetLastInputInfo): a
+window that was in front for less than a second may be missed. While the screen is locked it counts as idle.
+
+Privacy: nothing leaves the PC. No keys are read. Terminal titles that look like a command line are reduced to the
+program name. Files older than RETAIN_DAYS are deleted. Runs as the task made from jarvis-self-timeline.service.
+
+  jarvis-self-timeline               run (the task does this)
+  jarvis-self-timeline --seconds N   run for N seconds, then stop (the tests)
+For the tests: JARVIS_WIN_FAKE_FG=<file> ("program<TAB>title<TAB>idle seconds", read each time) stands in for the
+window in front, so nothing of yours is read."""
+import ctypes
+import json
+import os
+import re
+import sys
+import time
+from ctypes import wintypes
+from pathlib import Path
+
+HOME = Path.home()
+DATA = HOME / ".local/share/jarvis/self/timeline"
+IDLE_SECS = 120
+RETAIN_DAYS = 120
+POLL = float(os.environ.get("JARVIS_SELF_POLL", "1"))
+FAKE = os.environ.get("JARVIS_WIN_FAKE_FG", "")
+TERMINALS = re.compile(r"^(WindowsTerminal|mintty|OpenConsole|conhost|wezterm-gui|alacritty|cmd|powershell|pwsh)$", re.I)
+SPINNER = re.compile(r"^[^\w(\[~/]+")
+
+
+def clean_title(cls, title):
+    """Drop spinner glyphs; for terminals keep only titles we know are safe (as on Omarchy)."""
+    t = SPINNER.sub("", title or "").strip()
+    t = re.sub(r"^\(\d+\+?\)\s*", "", t)   # unread counters like "(14) Discord"
+    if cls and TERMINALS.match(cls):
+        plain = re.fullmatch(r"[\w .,'()&-]{0,60}", t) and not re.search(r"(^|\s)-", t) and len(t.split()) <= 8
+        if " · " in t or re.fullmatch(r"\S+@\S+:\S*", t) or plain:
+            return t
+        first = t.split()[0] if t.split() else ""
+        first = re.split(r"[\\/]", first)[-1]
+        return f"[cmd] {first}"[:60]
+    return t[:300]
+
+
+def write(ev, ts=None, **kw):
+    ts = time.time() if ts is None else ts
+    rec = {"ts": round(ts, 3), "ev": ev, **kw}
+    DATA.mkdir(parents=True, exist_ok=True)
+    with open(DATA / f"{time.strftime('%Y-%m-%d', time.localtime(ts))}.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def prune():
+    cutoff = time.time() - RETAIN_DAYS * 86400
+    for p in DATA.glob("*.jsonl"):
+        try:
+            if p.stat().st_mtime < cutoff:
+                p.unlink()
+        except OSError:
+            pass
+
+
+if os.name == "nt" and not FAKE:
+    u32 = ctypes.WinDLL("user32"); k32 = ctypes.WinDLL("kernel32")
+    u32.GetForegroundWindow.restype = wintypes.HWND
+    k32.OpenProcess.restype = wintypes.HANDLE
+
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+
+def front():
+    """(program, title, addr, idle seconds) of the window in front now."""
+    if FAKE:
+        try:
+            p = Path(FAKE).read_text(encoding="utf-8").strip().split("\t")
+            return p[0], p[1], "0x" + format(abs(hash(p[0])) % 0xFFFFFF, "x"), float(p[2]) if len(p) > 2 else 0.0
+        except (OSError, ValueError, IndexError):
+            return "", "", "", 0.0
+    li = LASTINPUTINFO(); li.cbSize = ctypes.sizeof(li)
+    idle = (k32.GetTickCount() - li.dwTime) / 1000.0 if u32.GetLastInputInfo(ctypes.byref(li)) else 0.0
+    hwnd = u32.GetForegroundWindow()
+    if not hwnd:
+        return "", "", "", idle
+    pid = wintypes.DWORD(); u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    prog = ""
+    h = k32.OpenProcess(0x1000, False, pid.value)
+    if h:
+        buf = ctypes.create_unicode_buffer(1024); n = wintypes.DWORD(1024)
+        if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+            prog = os.path.splitext(os.path.basename(buf.value))[0]
+        k32.CloseHandle(h)
+    n = u32.GetWindowTextLengthW(hwnd); tb = ctypes.create_unicode_buffer(n + 1); u32.GetWindowTextW(hwnd, tb, n + 1)
+    return prog, tb.value, hex(int(hwnd)), idle
+
+
+def main(a):
+    until = time.time() + float(a[a.index("--seconds") + 1]) if "--seconds" in a else None
+    prune()
+    write("daemon_start", idle_secs=IDLE_SECS)
+    focus = None; focus_title = None; idle = False
+    while until is None or time.time() < until:
+        try:
+            prog, title, addr, quiet = front()
+        except Exception as e:
+            print("jarvis-self-timeline:", e, file=sys.stderr, flush=True); prog = ""; addr = ""; title = ""; quiet = 0.0
+        locked = prog.lower() == "lockapp" or prog.lower() == "logonui"
+        now = time.time()
+        if not idle and (quiet >= IDLE_SECS or locked):
+            idle = True; write("idle_start", ts=now - (quiet if not locked else 0), detected=round(now, 3))
+        elif idle and quiet < IDLE_SECS and not locked:
+            idle = False; write("idle_end", ts=now)
+        if prog and not locked:
+            t = clean_title(prog, title)
+            if addr != focus:
+                focus, focus_title = addr, t
+                write("focus", cls=prog, title=t, ws=1, addr=addr)
+            elif t != focus_title:
+                focus_title = t
+                write("title", cls=prog, title=t, ws=1, addr=addr)
+        time.sleep(POLL)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,7 +1,7 @@
 # jarvis-kit
 
 > **Setting up Jarvis for the first time? Go to [docs/START-HERE.md](docs/START-HERE.md)** (Omarchy) **or
-> [docs/MAC.md](docs/MAC.md)** (a Mac). Each step says what you should see. Then [docs/FIRST-10-MINUTES.md](docs/FIRST-10-MINUTES.md) ([on a Mac](docs/FIRST-10-MINUTES-MAC.md)) for what to say on day one. The rest
+> [docs/MAC.md](docs/MAC.md)** (a Mac). Each step says what you should see. Then [docs/FIRST-10-MINUTES.md](docs/FIRST-10-MINUTES.md) ([on a Mac](docs/FIRST-10-MINUTES-MAC.md), [on Windows](docs/FIRST-10-MINUTES-WINDOWS.md)) for what to say on day one. The rest
 > of this page is reference.
 
 Jarvis is a voice and keyboard assistant for an [Omarchy](https://omarchy.org) laptop (Arch + Hyprland), built
@@ -20,7 +20,9 @@ box vs the Jarvis chat, agents, `jarvis doctor`, voice, when stuck).
 
 **Three versions:** the **laptop** kit (Omarchy; modules below, `./install.sh`), **Jarvis for Mac** (macOS 13+,
 `./install-mac.sh`, see [docs/MAC.md](docs/MAC.md): the same modules, with Hammerspoon in place of Hyprland and the
-Omarchy shell, plus a "Needs you" tray and routines) and the **team server** (Ubuntu 24.04, headless,
+Omarchy shell, plus a "Needs you" tray and routines), **Jarvis for Windows** (the `windows` branch, in progress:
+`.\install-windows.ps1`, see [docs/WINDOWS.md](docs/WINDOWS.md): core, agents, work and self in Git Bash, with Task Scheduler
+in place of systemd, and hold Win+Alt+V to talk) and the **team server** (Ubuntu 24.04, headless,
 `./install.sh --profile server`, see [docs/server-setup.md](docs/server-setup.md)).
 
 ## Modules
@@ -211,10 +213,13 @@ modules/<m>/home/       files as they land in $HOME (*.tmpl are filled from kit.
 modules/<m>/hypr/       keybinding fragments combined into ~/.config/hypr/jarvis-kit.lua
 modules/desktop/apps/   switcher, swipes and jarvis-chat sources (bin/build, bin/test, bin/install)
 modules/mac/            Jarvis for Mac: home/ (always), home-<module>/ (with that module), skip (left out on a Mac), PARITY.tsv (every script: shared, ported or skipped)
+modules/windows/        Jarvis for Windows: home/ (stand-ins, Task Scheduler runner, the talk key, jarvis-win, Windows say/mdview), skip, PARITY.tsv
 profiles/server/        the RP team-server preset (products, PDM and PGOU first)
 docs/MAC.md             Jarvis for Mac: install, first-run checklist, keys, Needs you, routines, jarvis-mac
+docs/WINDOWS.md         Jarvis for Windows: install, what it changes, how schedules become Task Scheduler tasks, tests
+docs/WINDOWS-CAPABILITIES.md  what runs on Windows, what has a Windows version, what's left out, later slices
 docs/START-HERE.md      start here: seven setup steps, each with what you should see
-docs/FIRST-10-MINUTES.md what to say on day one (partner/sales and developer examples); FIRST-10-MINUTES-MAC.md is the same for a Mac
+docs/FIRST-10-MINUTES.md what to say on day one (partner/sales and developer examples); FIRST-10-MINUTES-MAC.md is the same for a Mac; FIRST-10-MINUTES-WINDOWS.md for Windows (with a throwaway-Windows install test first)
 docs/USABILITY-AUDIT-*  where first-time users got stuck, what was fixed, what's left
 docs/start-here-mac.md  coming from a Mac: new users (from macOS/Windows), OS-level control, customising, running agents
 docs/GETTING-STARTED.md one-page day-one tutorial: quick box vs Jarvis terminal, agents, doctor/take, voice, when stuck

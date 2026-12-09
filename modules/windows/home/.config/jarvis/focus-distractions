@@ -1,0 +1,6 @@
+# Programs to minimize during focus: one program name per line, as Task Manager shows it without .exe, any case.
+# Each line is a pattern too: ^ms-teams$ or Discord(PTB)? work.
+Discord
+Slack
+WhatsApp
+Telegram

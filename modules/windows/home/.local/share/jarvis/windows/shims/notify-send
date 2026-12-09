@@ -1,0 +1,3 @@
+#!/bin/bash
+# notify-send for Windows: see ../notify.py (a Windows notification; with buttons, also on the Needs-you list)
+d=$(dirname "$0"); exec "$d/python3" "$(cygpath -w "$d/../notify.py")" "$@"
