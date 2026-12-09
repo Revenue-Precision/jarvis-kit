@@ -900,6 +900,7 @@ private slots:
         context->setContextProperty("activity", &activity);
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         engine.load(QUrl("qrc:/Main.qml"));
         QCOMPARE(engine.rootObjects().size(), 1);
@@ -3008,6 +3009,7 @@ private slots:
             context->setContextProperty("theme", &theme);
             context->setContextProperty("backend", &backend);
             context->setContextProperty("isMac", mac);
+            context->setContextProperty("isWindows", false);
             context->setContextProperty("mod", mac ? QStringLiteral("⌘") : QStringLiteral("Ctrl+"));
             engine.loadData(R"(
 import QtQuick
@@ -3069,6 +3071,7 @@ ApplicationWindow {
         addActivity(context);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         // Main.qml as it ships; on a Qt older than 6.5 (this test machine's 6.4) without the
@@ -5179,6 +5182,7 @@ ApplicationWindow {
         context->setContextProperty("kit", &kit);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -5300,6 +5304,7 @@ ApplicationWindow {
             context->setContextProperty("kit", &kit);
             context->setContextProperty("mod", mac ? QStringLiteral("⌘") : QStringLiteral("Ctrl+"));
             context->setContextProperty("isMac", mac);
+            context->setContextProperty("isWindows", false);
             context->setContextProperty("macUnifiedTitleBar", mac);
             context->setContextProperty("monoFont", QStringLiteral("monospace"));
             addActivity(context);
@@ -5529,6 +5534,7 @@ ApplicationWindow {
         context->setContextProperty("kit", &kit);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -5724,6 +5730,7 @@ ApplicationWindow {
         addActivity(context);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         QFile mainFile(":/Main.qml");
@@ -6319,6 +6326,7 @@ ApplicationWindow {
         context->setContextProperty("theme", &theme);
         context->setContextProperty("backend", &backend);
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
         QQmlComponent component(&engine);
@@ -6658,6 +6666,7 @@ ApplicationWindow {
             engine.rootContext()->setContextProperty("translator", &translator);
             engine.rootContext()->setContextProperty("backend", &backend);
             engine.rootContext()->setContextProperty("isMac", mac);
+            engine.rootContext()->setContextProperty("isWindows", false);
             QQmlComponent component(&engine);
             component.setData(QString("import QtQuick\nimport \"qrc:/\"\nItem {\n"
                                       "    AttachmentChip { objectName: \"picture\"; path: \"%1\"; sent: true }\n"
@@ -7067,6 +7076,7 @@ ApplicationWindow {
         context->setContextProperty("kit", &kit);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -7572,6 +7582,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         // Main.qml as it ships; on a Qt older than 6.5 without what needs 6.5 (as macShellEscClosesPopupsFirst)
@@ -7849,6 +7860,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         context->setContextProperty("kit", &kit);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -7969,6 +7981,7 @@ ApplicationWindow {
         context->setContextProperty("kit", &kit);
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
         engine.loadData(R"(
@@ -8030,6 +8043,7 @@ ApplicationWindow {
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         QObject *window = loadMacSettingsShell(engine);
@@ -8157,6 +8171,7 @@ ApplicationWindow {
         addActivity(context);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         QObject *window = loadMacSettingsShell(engine);
@@ -9409,6 +9424,7 @@ ApplicationWindow {
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
         engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\n"
@@ -9448,6 +9464,7 @@ ApplicationWindow {
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -9486,6 +9503,7 @@ ApplicationWindow {
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -9734,6 +9752,7 @@ ApplicationWindow {
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -9811,6 +9830,7 @@ ApplicationWindow {
         addActivity(context);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\nimport \"qrc:/settings\"\n"
@@ -10532,6 +10552,7 @@ private:
         context->setContextProperty("kit", rig->kit.get());
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
         rig->engine->loadData(QStringLiteral(
@@ -10672,6 +10693,7 @@ private:
         context->setContextProperty("kit", rig->kit.get());
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -11147,6 +11169,7 @@ private:
             addActivity(context);
             context->setContextProperty("mod", QStringLiteral("⌘"));
             context->setContextProperty("isMac", true);
+            context->setContextProperty("isWindows", false);
             context->setContextProperty("macUnifiedTitleBar", true);
             context->setContextProperty("monoFont", QStringLiteral("monospace"));
             QFile mainFile(":/Main.qml");
@@ -11250,6 +11273,7 @@ ApplicationWindow {
         addActivity(context);
         context->setContextProperty("mod", mac ? QStringLiteral("⌘") : QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", mac);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", mac);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         QFile mainFile(":/Main.qml");
