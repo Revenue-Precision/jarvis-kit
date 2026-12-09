@@ -3,6 +3,7 @@
 ## [Unreleased] - 2026-11-16
 
 ### Fixed
+- The morning brief no longer saves an empty brief and reads Claude's error out loud when the sign-in has expired: it says the brief failed.
 - **Mac: some chats no longer freeze Jarvis Chat the moment you open them.** The chat list only built the messages near the screen. In some chats, depending on the window size, a message at the edge of that area was built, its real height pushed it out, it was removed, and then it came back in, so the list never settled and the window froze until it was force-quit (four of one person's 37 chats did this, including a long landing-page chat). On a Mac the list now builds every row of the chat once (finished steps stay folded, so there are few rows). It uses no extra memory in the biggest chats tried. Linux is unchanged.
 - **Mac: Jarvis Chat gives memory back after a long reply.** A reply where Jarvis read screenshots or other images sends lines of several megabytes through the app, and the memory they used stayed reserved: 60 images left the window holding about 1 GB until it was quit, which adds to swapping when the Mac is short of memory. When a reply ends, the app now hands that memory back to macOS (in a test, 970 MB went back down to 258 MB). Nothing changes on Linux.
 - **The calendar refresh no longer blames Google Calendar when Claude was out of reach.** When the call to Claude failed (no network, for instance), the log line still asked whether Google Calendar was connected. It now says Claude couldn't be reached.
