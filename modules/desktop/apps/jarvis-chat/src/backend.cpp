@@ -20,6 +20,9 @@
 #include <QTextList>
 #include <QUrl>
 #include <utility>
+#ifdef Q_OS_MACOS
+#include <malloc/malloc.h>
+#endif
 
 #include "filepicker.h"
 
@@ -893,6 +896,11 @@ void Backend::finishRun(ChatSession *chat) {
         handleEvent(chat, event);
     chat->errorOutput += process->readAllStandardError();
     process->deleteLater();
+#ifdef Q_OS_MACOS
+    // A reply that read images passes lines of many megabytes through here; once they are gone,
+    // hand the memory back so a long-running window doesn't keep it (and the Mac doesn't swap it).
+    QTimer::singleShot(1000, this, [] { malloc_zone_pressure_relief(nullptr, 0); });
+#endif
 
     EntryModel &entries = chat->entries;
     const bool agy = chat->agy();
