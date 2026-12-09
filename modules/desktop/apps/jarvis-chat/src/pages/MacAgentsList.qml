@@ -21,7 +21,7 @@ Item {
         const at = new Date(job.finished || job.started).toLocaleString(Qt.locale(translator.language), "ddd d MMM, HH:mm")
         return (job.status === "running" ? qsTr("Running since %1") : job.status === "done" ? qsTr("Done %1") : qsTr("Stopped %1")).arg(at)
     }
-    function readJob(job) { if (job.hasReport) tab.readRequested(job.task, kit.jobReport(job.id)) }
+    function readJob(job) { if (job.hasReport) tab.readRequested(job.task, kit.jobReport(job.id), kit.jobReportPath(job.id)) }
 
     Column {
         id: content

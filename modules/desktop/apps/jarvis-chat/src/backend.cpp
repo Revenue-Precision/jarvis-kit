@@ -203,7 +203,8 @@ void Backend::setSearchQuery(const QString &query) {
 
 QString Backend::currentFolder() const {
     const Conversation &c = m_cur->conversation;
-    return c.id.isEmpty() || c.folder.isEmpty() ? m_workingFolder : c.folder;
+    // a new chat has no folder of its own, unless newChatIn gave it one
+    return c.folder.isEmpty() ? m_workingFolder : c.folder;
 }
 
 QString Backend::displayFolder() const {
@@ -233,6 +234,15 @@ void Backend::newChat() {
     m_attachments.clear();
     emit attachmentsChanged();
     show(new ChatSession(this));
+}
+
+void Backend::newChatIn(const QString &folder) {
+    newChat();
+    if (folder.isEmpty() || !QDir(folder).exists())
+        return;
+    // this chat only: the working folder for new chats stays as it is
+    m_cur->conversation.folder = QDir::cleanPath(folder);
+    emit currentChanged();
 }
 
 void Backend::openConversation(const QString &id) {
@@ -625,7 +635,8 @@ bool Backend::send(const QString &rawText) {
     if (c.id.isEmpty()) {
         c.id = ConversationStore::newId();
         c.title = ConversationStore::titleFrom(text.isEmpty() ? fileName(m_attachments.first()) : text);
-        c.folder = m_workingFolder;
+        if (c.folder.isEmpty())   // newChatIn may have given the new chat a folder of its own
+            c.folder = m_workingFolder;
         c.created = QDateTime::currentMSecsSinceEpoch();
         c.model = m_model;
         c.effort = m_effort;
@@ -1056,6 +1067,8 @@ void Backend::setWorkingFolder(const QString &folder) {
         return;
     }
     m_workingFolder = QDir::cleanPath(folder);
+    if (m_cur->conversation.id.isEmpty())   // picked for the new chat on screen: it goes there too
+        m_cur->conversation.folder.clear();
     saveSettings();
     emit settingsChanged();
     emit currentChanged();
@@ -1759,7 +1772,8 @@ QString Backend::markdownHtml(const QString &markdown, const QString &linkColor,
             bool changed = false;
             if (chars.isAnchor()) {
                 chars.setForeground(QColor(linkColor));
-                chars.setFontUnderline(true);
+                // a brief's task checkbox (Kit::briefWithTasks) is a box to click, not a link to read
+                chars.setFontUnderline(!chars.anchorHref().startsWith("jtask:"));
                 changed = true;
             } else if (chars.fontFixedPitch() || chars.fontFamilies().toStringList().contains("monospace")) {
                 chars.setBackground(QColor(codeBackground));

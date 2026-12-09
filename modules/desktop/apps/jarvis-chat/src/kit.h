@@ -53,6 +53,9 @@ class Kit : public QObject {
     Q_PROPERTY(QVariantList night READ night NOTIFY nightChanged)
     Q_PROPERTY(QString nightReport READ nightReport NOTIFY nightChanged)
     Q_PROPERTY(QVariantList briefs READ briefs NOTIFY briefsChanged)
+    // Your own tasks (jtask): "id" -> true when it is done, false while open.
+    // The brief's checkboxes show and change these.
+    Q_PROPERTY(QVariantMap tasks READ tasks NOTIFY tasksChanged)
     // The agents view, from jarvis-agents; hasAgentsView is false without it
     // (no kit, or a kit from before it), and the Agents tab shows the list.
     Q_PROPERTY(bool hasAgentsView READ hasAgentsView NOTIFY agentsViewChanged)
@@ -105,6 +108,7 @@ public:
     QVariantList agents() const { return m_agents; }
     QVariantList jobs() const { return m_jobs; }
     QVariantList night() const { return m_night; }
+    QVariantMap tasks() const { return m_tasks; }
     QString nightReport() const { return m_nightReport; }
     QVariantList briefs() const { return m_briefs; }
     bool hasAgentsView() const { return available() && isProgram("jarvis-agents"); }
@@ -138,6 +142,7 @@ public:
     Q_INVOKABLE void loadAgents();       // agents.json and the jobs folder
     Q_INVOKABLE void loadNight();        // jtask json (Claude's list) and the latest night report
     Q_INVOKABLE void loadBriefs();       // the briefs folder
+    Q_INVOKABLE void loadTasks();        // jtask json: which of your tasks are done
 
     // ---- the agents view: jarvis-agents, always with fixed argument lists ----
     Q_INVOKABLE void loadAgentsView();                         // list --json and suggestions --json
@@ -202,6 +207,20 @@ public:
     // A Markdown file the views show in the reader: a brief, a job's report.
     Q_INVOKABLE QString readFile(const QString &path) const;
     Q_INVOKABLE QString jobReport(const QString &id) const;
+    // The file a job's report is in (for Continue in Chat), empty when there is none.
+    Q_INVOKABLE QString jobReportPath(const QString &id) const;
+    // The folder to carry on a report in: a job report's own working folder
+    // (its job.json "cwd"), else empty.
+    Q_INVOKABLE QString reportFolder(const QString &path) const;
+    // Ticks a task off (jtask done <id>) or opens it again (jtask undo <id>), then reads the list again.
+    Q_INVOKABLE void setTaskDone(int id, bool done);
+    // A brief's Markdown with each "- [ ] #12 ..." task line made a checkbox
+    // link ("jtask:12") that shows whether task 12 is done now. Lines for tasks
+    // not in `tasks` are left as they are.
+    static QString briefWithTasks(const QString &markdown, const QVariantMap &tasks);
+    Q_INVOKABLE QString markTasks(const QString &markdown, const QVariantMap &tasks) const {
+        return briefWithTasks(markdown, tasks);
+    }
 
     // Custom slash commands and skills Claude Code has here: ~/.claude and the
     // working folder's .claude, each {name, description, kind}. Works without the kit.
@@ -210,6 +229,7 @@ public:
     // Parsing, exposed for tests.
     static QVariantList parseAgents(const QByteArray &json);
     static QVariantList parseNight(const QByteArray &json);
+    static QVariantMap parseTasks(const QByteArray &json);
     static QVariantMap parseJob(const QByteArray &json);
     static QString frontMatterValue(const QString &text, const QString &key);
     // jarvis-agents' JSON, checked and filled in: list --json (with "ok" false
@@ -227,6 +247,7 @@ signals:
     void agentsChanged();
     void nightChanged();
     void briefsChanged();
+    void tasksChanged();
     void agentsViewChanged();
     void agentChatsChanged();
     void agentTemplatesChanged();
@@ -277,6 +298,7 @@ private:
     QVariantList m_agents;
     QVariantList m_jobs;
     QVariantList m_night;
+    QVariantMap m_tasks;
     QString m_nightReport;
     QVariantList m_briefs;
     bool m_statusLoading = false;

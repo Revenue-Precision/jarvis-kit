@@ -643,6 +643,76 @@ QString Kit::jobReport(const QString &id) const {
     return QString::fromUtf8(readAll(m_paths.share + "/jobs/" + id + "/result.md"));
 }
 
+QString Kit::jobReportPath(const QString &id) const {
+    static const QRegularExpression safe("^[A-Za-z0-9_.-]{1,80}$");
+    if (!safe.match(id).hasMatch() || id.startsWith('.'))
+        return {};
+    const QString path = m_paths.share + "/jobs/" + id + "/result.md";
+    return QFileInfo(path).size() > 0 ? path : QString();
+}
+
+QString Kit::reportFolder(const QString &path) const {
+    const QFileInfo report(path);
+    if (report.fileName() != "result.md")
+        return {};
+    const QString cwd = QJsonDocument::fromJson(readAll(report.dir().filePath("job.json"))).object().value("cwd").toString();
+    return !cwd.isEmpty() && QFileInfo(cwd).isDir() ? cwd : QString();
+}
+
+// ---- your tasks (the brief's checkboxes) ----
+
+QVariantMap Kit::parseTasks(const QByteArray &json) {
+    QVariantMap tasks;
+    for (const auto &value : QJsonDocument::fromJson(json).object().value("tasks").toArray()) {
+        const QJsonObject t = value.toObject();
+        if (t.value("owner").toString() == "claude" || !t.value("id").isDouble())
+            continue;
+        const QJsonValue done = t.value("done");
+        tasks.insert(QString::number(t.value("id").toInt()),
+                     done.isString() ? !done.toString().isEmpty() : done.toBool());
+    }
+    return tasks;
+}
+
+void Kit::loadTasks() {
+    if (!hasNight())
+        return;
+    run("jtask", {"json"}, 15000, [this](const QByteArray &out, bool ok) {
+        if (!ok)
+            return;
+        m_tasks = parseTasks(out);
+        emit tasksChanged();
+    });
+}
+
+void Kit::setTaskDone(int id, bool done) {
+    if (!hasNight() || id <= 0)
+        return;
+    // Show it at once; the list read afterwards says how it really is.
+    m_tasks.insert(QString::number(id), done);
+    emit tasksChanged();
+    run("jtask", {done ? "done" : "undo", QString::number(id)}, 15000, [this, done](const QByteArray &, bool ok) {
+        if (!ok)
+            emit problem(done ? tr("Couldn't tick that task off.") : tr("Couldn't open that task again."));
+        loadTasks();
+    });
+}
+
+QString Kit::briefWithTasks(const QString &markdown, const QVariantMap &tasks) {
+    static const QRegularExpression line("^(\\s*)[-*] \\[([ xX])\\] (#(\\d+)\\b.*)$");
+    QStringList lines = markdown.split('\n');
+    for (QString &l : lines) {
+        const auto m = line.match(l);
+        if (!m.hasMatch() || !tasks.contains(m.captured(4)))
+            continue;
+        const bool done = tasks.value(m.captured(4)).toBool();
+        const QString text = m.captured(3).trimmed();
+        l = m.captured(1) + QStringLiteral("- [%1](jtask:%2) ").arg(done ? QStringLiteral("☑") : QStringLiteral("☐"), m.captured(4))
+            + (done ? QStringLiteral("~~%1~~").arg(text) : text);
+    }
+    return lines.join('\n');
+}
+
 // ---- night list ----
 
 QVariantList Kit::parseNight(const QByteArray &json) {

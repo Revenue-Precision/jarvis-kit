@@ -21,7 +21,7 @@ import "pages"
 // the right instead of a pop-up. The HUD look stays as it is on every computer.
 FocusScope {
     id: tab
-    signal readRequested(string title, string markdown)
+    signal readRequested(string title, string markdown, string path)
     // The window's theme; inside the tab, `theme` is the tab's look (below).
     property var appTheme
 
@@ -430,7 +430,7 @@ FocusScope {
         active: !kit.hasAgentsView
         sourceComponent: AgentsList {
             note: qsTr("The agents view (your scheduled agents on a map, with their reports and questions) needs a newer kit. Update the kit to get it.")
-            onReadRequested: (title, markdown) => tab.readRequested(title, markdown)
+            onReadRequested: (title, markdown, path) => tab.readRequested(title, markdown, path)
         }
     }
 
@@ -633,7 +633,7 @@ FocusScope {
                 active: kit.hasAgentsView && tab.mode === "list" && !tab.macPlain
                 sourceComponent: AgentsList {
                     showHeader: false
-                    onReadRequested: (title, markdown) => tab.readRequested(title, markdown)
+                    onReadRequested: (title, markdown, path) => tab.readRequested(title, markdown, path)
                 }
             }
         }

@@ -41,12 +41,14 @@ int main(int argc, char *argv[]) {
             return 0;
         }
         if (arg == "--help" || arg == "-h") {
-            std::printf("Usage: jarvis-chat [--view VIEW] [--agent-chat KIND:AGENT]\nA chat window over Jarvis (Claude "
+            std::printf("Usage: jarvis-chat [--view VIEW] [--agent-chat KIND:AGENT] [--continue-report FILE]\nA chat window over Jarvis (Claude "
                         "Code). Settings shows where conversations are kept.\n  --view VIEW  open on one of the views "
                         "(%s); when the window is already open, it comes forward on that view\n"
                         "  --agent-chat KIND:AGENT  open a chat with one of the kit's agents (talk:<id>, resume:<id> "
                         "for a scheduled agent, session:<name> for a product agent); jarvis-agents and jarvis-agent "
-                        "use it\n",
+                        "use it\n"
+                        "  --continue-report FILE  open a new chat that carries on from a report (a job's result, a "
+                        "brief): the report is attached, in the job's folder\n",
                         qPrintable(ViewRequests::views().join(", ")));
             return 0;
         }
@@ -57,6 +59,7 @@ int main(int argc, char *argv[]) {
     QString viewError;
     const QString initialView = ViewRequests::parse(arguments, &viewError);
     const QString initialAgent = viewError.isEmpty() ? ViewRequests::parseAgent(arguments, &viewError) : QString();
+    const QString initialReport = viewError.isEmpty() ? ViewRequests::parseReport(arguments, &viewError) : QString();
     if (!viewError.isEmpty()) {
         std::fprintf(stderr, "jarvis-chat: %s\n", qPrintable(viewError));
         return 2;
@@ -69,6 +72,7 @@ int main(int argc, char *argv[]) {
     // it starts is handed over instead of opening a second window.
     ViewRequests viewRequests(initialView);
     viewRequests.setInitialAgent(initialAgent);
+    viewRequests.setInitialReport(initialReport);
     if (viewRequests.start() == ViewRequests::HandedOver)
         return 0;
 

@@ -1266,5 +1266,13 @@
   "Nothing approved yet": "Ainda nada aprovado",
   "What you approve in Needs you, and pull requests merged for you, show up here.": "O que aprovas em Precisa de ti, e os pull requests integrados por ti, aparecem aqui.",
   "Pull request merged": "Pull request integrado",
-  "You approved": "Aprovaste"
+  "You approved": "Aprovaste",
+  "Open It Again": "Reabrir",
+  "Mark as Done": "Marcar como Feita",
+  "Continue in Chat": "Continuar no Chat",
+  "Continue in chat": "Continuar no chat",
+  "A new chat with this report attached, to answer it or carry on": "Um chat novo com este relatório anexado, para lhe responder ou continuar",
+  "About the attached report:": "Sobre o relatório anexado:",
+  "Couldn't tick that task off.": "Não foi possível marcar essa tarefa como feita.",
+  "Couldn't open that task again.": "Não foi possível reabrir essa tarefa."
 }

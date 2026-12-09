@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QLocalSocket>
 #include <QLockFile>
 #include <QRegularExpression>
@@ -75,6 +76,38 @@ QString ViewRequests::parseAgent(const QStringList &args, QString *error) {
     return request;
 }
 
+bool ViewRequests::isReport(const QString &path) {
+    const QFileInfo info(path);
+    static const QStringList kinds{"md", "markdown", "txt"};
+    return info.isAbsolute() && info.isFile() && info.isReadable() && kinds.contains(info.suffix().toLower())
+           && info.size() < 4 * 1024 * 1024 && !path.contains('\n');
+}
+
+QString ViewRequests::parseReport(const QStringList &args, QString *error) {
+    QString path;
+    bool asked = false;
+    for (int i = 1; i < args.size(); ++i) {
+        const QString &arg = args.at(i);
+        if (arg == "--continue-report") {
+            asked = true;
+            path = args.value(i + 1);
+            ++i;
+        } else if (arg.startsWith("--continue-report=")) {
+            asked = true;
+            path = arg.mid(18);
+        }
+    }
+    if (!asked)
+        return {};
+    path = path.isEmpty() ? path : QFileInfo(path).absoluteFilePath();
+    if (!isReport(path)) {
+        if (error)
+            *error = QStringLiteral("--continue-report needs a Markdown or text file that is there to read.");
+        return {};
+    }
+    return path;
+}
+
 #ifdef Q_OS_UNIX
 namespace {
 // A real folder (not a link), owned by this user, that nobody else can write to.
@@ -125,6 +158,10 @@ bool ViewRequests::forward(const QString &view, const QString &name, int timeout
 
 bool ViewRequests::forwardAgent(const QString &request, const QString &name, int timeoutMs) {
     return isAgentRequest(request) && send(QByteArray("agent ") + request.toUtf8() + "\n", name, timeoutMs);
+}
+
+bool ViewRequests::forwardReport(const QString &path, const QString &name, int timeoutMs) {
+    return isReport(path) && send(QByteArray("report ") + path.toUtf8() + "\n", name, timeoutMs);
 }
 
 bool ViewRequests::send(const QByteArray &line, const QString &name, int timeoutMs) {
@@ -185,18 +222,28 @@ ViewRequests::Start ViewRequests::start(const QString &name) {
     lock.tryLock(20000);
     if (!m_initialAgent.isEmpty() && forwardAgent(m_initialAgent, name))
         return HandedOver;
-    if (m_initialAgent.isEmpty() && !m_initialView.isEmpty() && forward(m_initialView, name))
+    if (!m_initialReport.isEmpty() && forwardReport(m_initialReport, name))
+        return HandedOver;
+    if (m_initialAgent.isEmpty() && m_initialReport.isEmpty() && !m_initialView.isEmpty() && forward(m_initialView, name))
         return HandedOver;
     return listen(name) ? Listening : Alone;
 }
 
 void ViewRequests::readFrom(QLocalSocket *socket) {
     if (!socket->canReadLine()) {
-        if (socket->bytesAvailable() > 256)
+        if (socket->bytesAvailable() > 4096)
             socket->abort();
         return;
     }
-    const QString line = QString::fromUtf8(socket->readLine(256)).trimmed();
+    const QString line = QString::fromUtf8(socket->readLine(4096)).trimmed();
+    const QString report = line.startsWith("report ") ? line.mid(7) : QString();
+    if (isReport(report)) {
+        socket->write("ok\n");
+        socket->flush();
+        socket->disconnectFromServer();
+        emit reportRequested(report);
+        return;
+    }
     const QString agent = line.startsWith("agent ") ? line.mid(6).trimmed() : QString();
     if (isAgentRequest(agent)) {
         socket->write("ok\n");

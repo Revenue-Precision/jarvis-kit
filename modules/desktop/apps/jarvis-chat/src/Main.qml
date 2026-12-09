@@ -104,6 +104,15 @@ ApplicationWindow {
     // One of the kit's agents as a chat (kind: talk, resume or session). The
     // chat opens once the kit has said what the agent is (kit.agentChatReady).
     function openAgentChat(kind, id) { kit.agentChat(kind, id) }
+    // A new chat that carries on from a report (a job's result, a brief): the
+    // report attached, in the job's own folder when it had one, ready to type.
+    function continueFromReport(path) {
+        startNewChat()
+        backend.newChatIn(kit.reportFolder(path))
+        backend.attachUrls(["file://" + path])
+        composer.setText(qsTr("About the attached report:") + " ")
+        focusComposer()
+    }
     function openPalette() { if (paletteLoader.item) paletteLoader.item.open() }
     function openSettings(tab) {
         if (isMac) {
@@ -269,6 +278,13 @@ ApplicationWindow {
         // "jarvis-chat --agent-chat talk:eod" (the kit's jarvis-agents talk): a chat with that agent.
         function onAgentRequested(kind, id) {
             win.openAgentChat(kind, id)
+            if (win.visibility === Window.Minimized || win.visibility === Window.Hidden) win.showNormal()
+            win.raise()
+            win.requestActivate()
+        }
+        // "jarvis-chat --continue-report FILE" (the reading window's Continue in Chat).
+        function onReportRequested(path) {
+            win.continueFromReport(path)
             if (win.visibility === Window.Minimized || win.visibility === Window.Hidden) win.showNormal()
             win.raise()
             win.requestActivate()
@@ -499,7 +515,7 @@ ApplicationWindow {
     }
 
     SettingsPanel { id: settings; objectName: "settings"; onClosed: win.focusComposer() }
-    ReaderPopup { id: reader; objectName: "reader" }
+    ReaderPopup { id: reader; objectName: "reader"; onContinueRequested: (path) => win.continueFromReport(path) }
 
     Component { id: todayView; TodayView {} }
     Component { id: workView; WorkView {} }
@@ -511,10 +527,10 @@ ApplicationWindow {
             appTheme: theme
             mode: win.agentsMode
             onModeChanged: win.agentsMode = mode
-            onReadRequested: (title, markdown) => reader.show(title, markdown)
+            onReadRequested: (title, markdown, path) => reader.show(title, markdown, path)
         }
     }
-    Component { id: nightView; NightView { onReadRequested: (title, markdown) => reader.show(title, markdown) } }
+    Component { id: nightView; NightView { onReadRequested: (title, markdown, path) => reader.show(title, markdown, path) } }
     Component { id: usageView; UsageView {} }
     Component { id: commandsView; CommandsView { onPromptChosen: (text) => win.usePrompt(text) } }
     Component { id: controlsView; ControlsView {} }
@@ -538,7 +554,9 @@ ApplicationWindow {
         if (isMac) macPalette = win.palette
         const asked = typeof viewRequests !== "undefined" ? viewRequests.initialView : ""
         const agent = typeof viewRequests !== "undefined" && viewRequests.initialAgent ? viewRequests.initialAgent : ""
+        const report = typeof viewRequests !== "undefined" && viewRequests.initialReport ? viewRequests.initialReport : ""
         if (agent) openAgentChat(agent.split(":")[0], agent.split(":").slice(1).join(":"))
+        else if (report) continueFromReport(report)
         else if (asked) showView(asked)
         else focusComposer()
     }

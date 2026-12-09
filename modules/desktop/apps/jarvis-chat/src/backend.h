@@ -199,6 +199,9 @@ public:
     Q_INVOKABLE void reloadModels();
     Q_INVOKABLE void pickFolder();
     Q_INVOKABLE void setWorkingFolder(const QString &folder);
+    // A new chat that works in `folder` (a job's folder, for Continue in Chat),
+    // without changing the working folder new chats start in.
+    Q_INVOKABLE void newChatIn(const QString &folder);
     Q_INVOKABLE void pickAttachments();
     Q_INVOKABLE void attachUrls(const QVariantList &urls);
     Q_INVOKABLE void removeAttachment(int index);

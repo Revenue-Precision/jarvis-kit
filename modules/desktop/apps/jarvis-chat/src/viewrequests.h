@@ -16,6 +16,10 @@
 // agent's own session). The kit's jarvis-agents and jarvis-agent launch that
 // in place of a terminal.
 //
+// "jarvis-chat --continue-report FILE" opens a new chat that carries on from a
+// report (a job's result, a brief): the report is attached and the chat works
+// in the job's folder. The Mac reading window's Continue in Chat uses it.
+//
 // The socket lives in a folder only this user can write to: $XDG_RUNTIME_DIR
 // on Linux, the per-user temporary folder on a Mac, else a folder of its own
 // (mode 700) under the temporary folder. Never a guessable name in a shared
@@ -25,6 +29,8 @@ class ViewRequests : public QObject {
     Q_PROPERTY(QString initialView READ initialView CONSTANT)
     // "talk:eod" when the window was started with --agent-chat, else empty.
     Q_PROPERTY(QString initialAgent READ initialAgent CONSTANT)
+    // The report given with --continue-report, else empty.
+    Q_PROPERTY(QString initialReport READ initialReport CONSTANT)
 
 public:
     // The views --view can name.
@@ -38,6 +44,11 @@ public:
     static QString parseAgent(const QStringList &args, QString *error = nullptr);
     // "talk:eod" is a kind (talk, resume, session) and a plain id.
     static bool isAgentRequest(const QString &request);
+    // The report asked for ("--continue-report FILE" or "--continue-report=FILE"),
+    // as an absolute path; empty when none, with `error` set when it is no
+    // readable Markdown or text file.
+    static QString parseReport(const QStringList &args, QString *error = nullptr);
+    static bool isReport(const QString &path);
     // The socket's full path, in a folder only this user can write to; empty
     // when there is no such folder (then each launch opens its own window).
     static QString defaultName();
@@ -49,12 +60,16 @@ public:
     static bool forward(const QString &view, const QString &name = defaultName(), int timeoutMs = 15000);
     // The same for an agent ("talk:eod").
     static bool forwardAgent(const QString &request, const QString &name = defaultName(), int timeoutMs = 15000);
+    // The same for a report to continue from.
+    static bool forwardReport(const QString &path, const QString &name = defaultName(), int timeoutMs = 15000);
 
     enum Start { Listening, HandedOver, Alone };
 
     explicit ViewRequests(const QString &initialView = {}, QObject *parent = nullptr);
     void setInitialAgent(const QString &request) { m_initialAgent = request; }
     QString initialAgent() const { return m_initialAgent; }
+    void setInitialReport(const QString &path) { m_initialReport = path; }
+    QString initialReport() const { return m_initialReport; }
     // Starts listening for later launches; false when another window already
     // listens (this one is then a second window, as before).
     bool listen(const QString &name = defaultName());
@@ -70,6 +85,7 @@ public:
 signals:
     void viewRequested(const QString &view);
     void agentRequested(const QString &kind, const QString &id);
+    void reportRequested(const QString &path);
 
 private:
     void readFrom(class QLocalSocket *socket);
@@ -77,5 +93,6 @@ private:
 
     QString m_initialView;
     QString m_initialAgent;
+    QString m_initialReport;
     QLocalServer m_server;
 };

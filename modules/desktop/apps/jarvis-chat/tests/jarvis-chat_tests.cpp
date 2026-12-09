@@ -1291,6 +1291,77 @@ private slots:
         QVERIFY(ViewRequests::defaultName().endsWith("/jarvis-chat.sock"));
     }
 
+    void aReportToContinueIsReadAndHandedOver()
+    {
+        QTemporaryDir dir;
+        const QString report = dir.filePath("result.md");
+        write(report, "# Offer\n\n1. Answer the open questions\n");
+        QString error;
+        QCOMPARE(ViewRequests::parseReport({"jarvis-chat"}, &error), QString());
+        QVERIFY(error.isEmpty());
+        QCOMPARE(ViewRequests::parseReport({"jarvis-chat", "--continue-report", report}, &error), report);
+        QCOMPARE(ViewRequests::parseReport({"jarvis-chat", "--continue-report=" + report}, &error), report);
+        // only a Markdown or text file that is there
+        QCOMPARE(ViewRequests::parseReport({"jarvis-chat", "--continue-report", dir.filePath("gone.md")}, &error), QString());
+        QVERIFY(error.contains("--continue-report"));
+        write(dir.filePath("app.sh"), "#!/bin/sh\n");
+        QCOMPARE(ViewRequests::parseReport({"jarvis-chat", "--continue-report", dir.filePath("app.sh")}), QString());
+
+        // a second launch hands the report to the open window
+        const QString name = dir.filePath("report.sock");
+        ViewRequests first;
+        QCOMPARE(first.start(name), ViewRequests::Listening);
+        QSignalSpy asked(&first, &ViewRequests::reportRequested);
+        bool handed = false;
+        std::thread launch([&] { handed = ViewRequests::forwardReport(report, name, 3000); });
+        QTRY_COMPARE(asked.size(), 1);
+        launch.join();
+        QVERIFY(handed);
+        QCOMPARE(asked.first().first().toString(), report);
+        QVERIFY(!ViewRequests::forwardReport(dir.filePath("gone.md"), name, 300));
+        QCOMPARE(asked.size(), 1);
+    }
+
+    void theBriefsTasksAreCheckboxes()
+    {
+        const QVariantMap tasks = Kit::parseTasks(
+            R"({"tasks":[{"id":1,"text":"Pay","owner":"me"},{"id":2,"text":"Tidy","owner":"claude"},{"id":5,"text":"Withdraw","owner":"me","done":"2026-12-09 10:00"}]})");
+        QCOMPARE(tasks, QVariantMap({{"1", false}, {"5", true}}));   // Claude's night list isn't yours
+        const QString md = Kit::briefWithTasks(
+            "## Open tasks\n- [ ] #1 Pay the fee\n- [ ] #5 Withdraw the payout\n- [ ] #9 Gone from the list\n- plain line #1\n", tasks);
+        QVERIFY(md.contains("- [☐](jtask:1) #1 Pay the fee"));
+        QVERIFY(md.contains("- [☑](jtask:5) ~~#5 Withdraw the payout~~"));
+        QVERIFY(md.contains("- [ ] #9 Gone from the list"));   // not on the list: left as it was
+        QVERIFY(md.contains("- plain line #1"));
+
+        // ticking one runs jtask done <id> (unticking: undo), then reads the list again
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        const QString log = dir.filePath("jtask.log");
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        script(paths.bin + "/jtask", QString("#!/bin/sh\necho \"$*\" >> '%1'\n"
+                                             "echo '{\"tasks\":[{\"id\":1,\"text\":\"Pay\",\"owner\":\"me\",\"done\":\"x\"}]}'\n").arg(log));
+        Kit kit(paths);
+        QSignalSpy changed(&kit, &Kit::tasksChanged);
+        kit.setTaskDone(1, true);
+        QCOMPARE(kit.tasks().value("1").toBool(), true);   // shown at once
+        QTRY_VERIFY(readFile(log).contains("done 1"));
+        QTRY_VERIFY(readFile(log).contains("json"));
+        kit.setTaskDone(1, false);
+        QTRY_VERIFY(readFile(log).contains("undo 1"));
+        kit.setTaskDone(-3, true);
+        QVERIFY(!readFile(log).contains("-3"));
+
+        // a job's report: its file, and the folder the job worked in
+        QDir(paths.share).mkpath("jobs/1209-1");
+        write(paths.share + "/jobs/1209-1/result.md", "# Report");
+        write(paths.share + "/jobs/1209-1/job.json", QString(R"({"id":"1209-1","cwd":"%1"})").arg(dir.path()).toUtf8());
+        QCOMPARE(kit.jobReportPath("1209-1"), paths.share + "/jobs/1209-1/result.md");
+        QVERIFY(kit.jobReportPath("../x").isEmpty());
+        QCOMPARE(kit.reportFolder(kit.jobReportPath("1209-1")), dir.path());
+        QVERIFY(kit.reportFolder(dir.filePath("notes.md")).isEmpty());
+    }
+
     void aSecondLaunchHandsItsViewToTheOpenWindow()
     {
         const QString name = QStringLiteral("jarvis-chat-test-%1").arg(QCoreApplication::applicationPid());
@@ -5755,6 +5826,22 @@ ApplicationWindow {
 
         // an agent chat can start while another chat is answering
         QVERIFY(backend.model().isEmpty());
+
+        // Continue in Chat: a new chat in the job's folder, sent from there; the folder new chats start in stays
+        backend.newChat();
+        const QString startsIn = backend.currentFolder();
+        backend.newChatIn(repo);
+        QCOMPARE(backend.currentFolder(), repo);
+        QVERIFY(backend.send("about the report"));
+        QVERIFY(finished.wait(5000));
+        const QByteArray cont = readFile(argsLog).trimmed().split('\n').last();
+        QVERIFY2(cont.startsWith(QFileInfo(repo).canonicalFilePath().toUtf8() + " "), cont.constData());
+        backend.newChat();
+        QCOMPARE(backend.currentFolder(), startsIn);
+        // picking a folder for such a new chat still works
+        backend.newChatIn(repo);
+        backend.setWorkingFolder(dir.path());
+        QCOMPARE(backend.currentFolder(), dir.path());
     }
 
     void agentChatsAreAskedForOnTheCommandLineAndFromTheKit()
