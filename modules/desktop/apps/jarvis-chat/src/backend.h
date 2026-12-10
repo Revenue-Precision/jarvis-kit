@@ -67,6 +67,7 @@ public:
     QString runModel;           // --model for this run ("" = the CLI's own default)
     QString runEffort;
     QVariantMap runEnv;         // extra environment (a local model's address)
+    bool runPlain = false;      // a local model that only answers (no tools, a short system prompt)
     QString resultText;
     bool stopped = false;
     bool retried = false;
@@ -268,8 +269,10 @@ public:
     static QVariantList splitMarkdown(const QString &markdown);
     // A reply as plain sentences for reading aloud.
     static QString speakable(const QString &markdown);
+    // plain: a small model on this computer that only answers (models.json "chat": "plain"): no tools, no
+    // connectors or commands, and a short system prompt in place of Claude Code's own.
     static QStringList claudeArguments(const QString &sessionId, const QString &model = {},
-                                       const QString &effort = {});
+                                       const QString &effort = {}, bool plain = false);
     // Claude's models, plus Gemini 4 Neon through the Antigravity CLI when it's there.
     static QVariantList modelChoices(bool withGemini);
     static bool isAgyModel(const QString &model) { return model.startsWith("gemini"); }

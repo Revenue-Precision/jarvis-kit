@@ -388,9 +388,15 @@ QString Backend::promptFor(const QString &text, const QStringList &attachments) 
     return prompt;
 }
 
-QStringList Backend::claudeArguments(const QString &sessionId, const QString &model, const QString &effort) {
+QStringList Backend::claudeArguments(const QString &sessionId, const QString &model, const QString &effort,
+                                     bool plain) {
     QStringList args{"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                      "--permission-mode", "auto"};
+    if (plain)
+        args << "--tools" << "" << "--strict-mcp-config" << "--disable-slash-commands" << "--system-prompt"
+             << "You are Jarvis, a helpful assistant running on this computer. Answer directly and briefly, in "
+                "the language of the message. You have no tools here: you can't run commands, read files or "
+                "browse, so never say you will.";
     if (!model.isEmpty())
         args << "--model" << model;
     if (!effort.isEmpty())
@@ -729,6 +735,7 @@ void Backend::startRun(ChatSession *chat, const QString &prompt) {
     chat->runEngine = directEngine(chat->askedModel);
     chat->runModel = chat->runEngine != "claude" || isRoutedModel(chat->askedModel) ? QString() : chat->askedModel;
     chat->runEnv.clear();
+    chat->runPlain = false;
     launch(chat);
 }
 
@@ -772,6 +779,7 @@ void Backend::route(ChatSession *chat) {
             chat->runEngine = "claude";
             chat->runModel.clear();
             chat->runEnv.clear();
+            chat->runPlain = false;
             // said once, not under every message while it stays that way
             if (c.lastPick != kNoPick)
                 chat->entries.append({{"kind", "notice"},
@@ -785,6 +793,7 @@ void Backend::route(ChatSession *chat) {
                                                 || engine == "gemini" ? "claude" : "local";
             chat->runModel = pick.value("model").toString();
             chat->runEnv = pick.value("env").toObject().toVariantMap();
+            chat->runPlain = chat->runEngine == "local" && pick.value("plain").toBool();
             const QString label = pick.value("label").toString(pick.value("name").toString());
             const QString why = pick.value("why").toString().simplified();
             // Said when the pick changes, not under every message.
@@ -881,7 +890,8 @@ void Backend::launch(ChatSession *chat) {
     else if (engine == "gemini")
         process->start(m_paths.gemini, geminiArguments(c.geminiSessionId, chat->runPrompt, chat->runFiles));
     else
-        process->start(m_paths.claude, claudeArguments(sessionOf(chat), chat->runModel, chat->runEffort));
+        process->start(m_paths.claude, claudeArguments(sessionOf(chat), chat->runModel, chat->runEffort,
+                                                       chat->runEngine == "local" && chat->runPlain));
     if (chat->process != process)
         return;  // it failed to start and finishRun() already said so
     if (!agy && engine != "gemini")

@@ -322,6 +322,14 @@ private slots:
         QCOMPARE(picked.at(picked.indexOf("--model") + 1), QString("claude-haiku-5-5"));
         QCOMPARE(picked.at(picked.indexOf("--effort") + 1), QString("low"));
         QCOMPARE(picked.at(picked.indexOf("--resume") + 1), QString("abc"));
+        // a small local model that only answers: no tools, and a short system prompt of the app's own
+        QVERIFY(!picked.contains("--tools"));
+        const QStringList lean = Backend::claudeArguments("abc", "small", "low", true);
+        QCOMPARE(lean.at(lean.indexOf("--tools") + 1), QString());
+        QVERIFY(lean.contains("--strict-mcp-config"));
+        QVERIFY(lean.contains("--disable-slash-commands"));
+        QVERIFY(lean.at(lean.indexOf("--system-prompt") + 1).contains("no tools"));
+        QCOMPARE(lean.at(lean.indexOf("--resume") + 1), QString("abc"));
 
         const QStringList gemini = Backend::agyArguments({}, {}, "-hi");
         QCOMPARE(gemini.at(gemini.indexOf("--model") + 1), QString("gemini-4-neon-high"));
