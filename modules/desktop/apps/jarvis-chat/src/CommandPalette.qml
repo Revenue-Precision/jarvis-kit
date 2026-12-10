@@ -1,502 +1,215 @@
 import QtQuick
 import QtQuick.Controls
-import "mac"
+import QtQuick.Controls.Material
+import QtQuick.Layouts
 
-// The command palette, ⌘K on a Mac (SPEC 4.11, the `palette` picture): one
-// field that reaches every view, the agents' actions, the window's commands,
-// your slash commands and skills, the chats (titles and what was said) and
-// every Settings tab. ↑ ↓ choose, ↩ opens or runs, ⌘↩ runs the selected
-// agent now, esc closes; ⌘1–⌘5 still go straight to the views.
-//
-// It talks to the window only through `shell` (Main.qml), whose functions are:
-//   shell.showView(name)        "chat", "today", "work", "agents", "night", "usage", "guide"
-//   shell.openChat(id)          a saved chat
-//   shell.startNewChat()
-//   shell.openSettings(tab)     "general", "voice", "island", "connections", "models", "agents", "shortcuts", "advanced"
-//   shell.usePrompt(text)       text into the message box
-//   shell.toggleSidebar()       on a Mac the one sidebar (Main.qml)
-//   shell.showShortcuts()
+// Ctrl+P: type a few letters of anything (a view, a chat, a model, a switch,
+// an agent) and press Enter. Entries come from the window when it opens:
+// [{label, hint, icon, section, group, home, run}].
+// With nothing typed it's a start page: the entries marked `home`, under
+// their group's header (suggested, recent activity, recent chats, go to…).
+// Typing ranks everything; the last row always offers to ask Jarvis the text.
 Popup {
     id: root
-    property var shell
-    property int selected: 0
-    // what was typed, trimmed and in lower case; its words
-    readonly property string query: field.text.trim().toLowerCase()
-    readonly property var words: query.length > 0 ? query.split(/\s+/) : []
-    // read when the palette opens
-    property var slashCommands: []
-    // the chats: all of them, and those the words find (in the title or in what was said)
-    property var allChats: []
-    property var foundChats: []
+    objectName: isMac ? "" : "palette"   // the Mac look has its own (MacCommandPalette.qml)
+    property var entries: []
+    property alias shownCount: shownModel.count
+    readonly property bool browsing: field.text.trim().length === 0
+    signal askRequested(string text)
+    signal addStepRequested(string text)
+
+    function openWith(list) {
+        entries = list.map((e, i) => Object.assign({}, e, { index: i }))
+        field.text = ""
+        refresh()
+        open()
+    }
+    function refresh() {
+        // C++ ranks (fuzzy); the functions stay here, found again by ref.
+        const query = field.text.trim()
+        const plain = entries.filter(e => query.length > 0 || e.home)
+                             .map(e => ({ label: e.label, hint: e.hint || "", icon: e.icon || "", section: e.section || "",
+                                          group: e.group || "", ref: e.index }))
+        const ranked = activity.rank(plain, query, 40)
+        shownModel.clear()
+        for (const r of ranked) shownModel.append(r)
+        if (query.length > 0)
+            shownModel.append({ label: qsTr("Ask Jarvis: “%1”").arg(query), hint: mod + "Enter", icon: "chat",
+                                section: "", group: "", ref: -1 })
+        if (query.length > 0 && kit.hasHuman)
+            shownModel.append({ label: qsTr("Add to For you: “%1”").arg(query), hint: "", icon: "inbox",
+                                section: "", group: "", ref: -2 })
+        results.currentIndex = shownModel.count > 0 ? 0 : -1
+        results.positionViewAtBeginning()
+    }
+    function ask() {
+        const text = field.text.trim()
+        if (text.length === 0) return
+        close()
+        Qt.callLater(() => root.askRequested(text))
+    }
+    function runCurrent() {
+        if (results.currentIndex < 0 || results.currentIndex >= shownModel.count) return
+        const ref = shownModel.get(results.currentIndex).ref
+        if (ref === -2) {
+            const text = field.text.trim()
+            close()
+            Qt.callLater(() => root.addStepRequested(text))
+            return
+        }
+        if (ref < 0) { ask(); return }
+        const entry = entries[ref]
+        close()
+        if (entry && entry.run) Qt.callLater(entry.run)
+    }
+    ListModel { id: shownModel }
 
     parent: Overlay.overlay
-    width: Math.min(640, (parent ? parent.width : 640) - 48)
-    x: parent ? Math.round((parent.width - width) / 2) : 0
-    // 150 from the top; in a short window just under the toolbar, and the list
-    // never runs past the window's bottom
-    y: parent && parent.height < 640 ? Mac.size.toolbar + 12 : 150
-    readonly property real listRoom: (parent ? parent.height : 800) - y - 52 - 34 - 24
+    x: (parent.width - width) / 2
+    y: Math.max(48, parent.height * 0.12)
+    width: Math.min(560, parent.width - 48)
+    height: Math.min(Math.max(150, header.implicitHeight + results.contentHeight + theme.sp(40)), parent.height * 0.7)
     padding: 0
-    modal: false
+    modal: true
     focus: true
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    onAboutToShow: {
-        slashCommands = kit.slashCommands(backend.currentFolder)
-        if (kit.hasAgentsView && !kit.agentsViewLoaded) kit.loadAgentsView()
-        field.text = ""
-        allChats = searchChats("")
-        foundChats = allChats
-    }
-    onOpened: { field.forceActiveFocus(); selected = firstSelectable(0, 1) }
-    onQueryChanged: if (opened) chatSearch.restart()
-
-    // The chat search is the backend's (it looks inside the chats too), asked for these
-    // words alone: the sidebar's own filter is not touched, and the answer is the
-    // palette's to keep (the sidebar's list would change under it).
-    function searchChats(words) { return backend.findChats(words) }
-    Timer {
-        id: chatSearch
-        interval: 120
-        onTriggered: root.foundChats = root.query.length > 0 ? root.searchChats(root.query) : root.allChats
-    }
+    closePolicy: Popup.CloseOnPressOutside
+    Material.roundedScale: theme.radius
+    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, theme.dark ? 0.45 : 0.18) }
+    onOpened: field.forceActiveFocus()
 
     enter: Transition {
         ParallelAnimation {
-            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 150; easing.type: Easing.OutCubic }
-            NumberAnimation { property: "scale"; from: Mac.motion.move > 0 ? 0.98 : 1; to: 1; duration: 150; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 90 }
+            NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: 110; easing.type: Easing.OutCubic }
         }
     }
-    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Mac.motion.exit } }
+    exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 70 } }
 
-    background: Item {
-        MacShadow { anchors.fill: parent; radius: Mac.radius.popover; shadow: Mac.shadow.palette }
-        Rectangle {
-            anchors.fill: parent
-            radius: Mac.radius.popover
-            color: theme.popover
-            border.width: 0.5
-            border.color: Mac.shadow.hairline
-        }
+    background: Rectangle {
+        color: theme.elevated
+        radius: theme.radiusLg
+        border.color: theme.borderStrong
+        Shadow { radius: parent.radius; spread: 24; offset: 12 }
     }
 
-    // ⌘1–⌘5 (Main.qml) change the view while the palette is open: it closes.
-    Connections {
-        target: root.shell || null
-        ignoreUnknownSignals: true
-        function onViewChanged() { if (root.opened) root.close() }
-    }
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
 
-    // ---- helpers ----
-    // Where a typed word starts a word of the text ("day" finds "End-of-day", not "today"), or -1.
-    function wordAt(lower, w) {
-        for (let at = lower.indexOf(w); at >= 0; at = lower.indexOf(w, at + 1))
-            if (at === 0 || !/[a-z0-9\u00c0-\u024f]/.test(lower.charAt(at - 1)))
-                return at
-        return -1
-    }
-    function hasWords(text) {
-        const lower = String(text || "").toLowerCase()
-        return words.every(w => wordAt(lower, w) >= 0)
-    }
-    function matches(item) {
-        return words.length === 0 || hasWords(item.title + " " + (item.subtitle || "") + " " + (item.keywords || ""))
-    }
-    function escaped(text) {
-        return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    }
-    // The text with each typed word in Semibold (StyledText).
-    function highlighted(text) {
-        text = String(text || "")
-        if (words.length === 0) return escaped(text)
-        const lower = text.toLowerCase()
-        const marks = []
-        for (const w of words) {
-            const at = wordAt(lower, w)
-            if (at >= 0) marks.push([at, at + w.length])
-        }
-        marks.sort((a, b) => a[0] - b[0])
-        let out = "", from = 0
-        for (const m of marks) {
-            if (m[0] < from) continue
-            out += escaped(text.slice(from, m[0])) + "<b>" + escaped(text.slice(m[0], m[1])) + "</b>"
-            from = m[1]
-        }
-        return out + escaped(text.slice(from))
-    }
-    function ago(ms) {
-        if (!ms) return qsTr("Hasn't run yet")
-        const minutes = Math.max(0, Math.round((Date.now() - ms) / 60000))
-        if (minutes < 1) return qsTr("Ran just now")
-        if (minutes < 60) return qsTr("Ran %1 min ago").arg(minutes)
-        if (minutes < 60 * 24) return qsTr("Ran %1 h ago").arg(Math.round(minutes / 60))
-        return qsTr("Ran %1 d ago").arg(Math.round(minutes / 1440))
-    }
-    function count(n, one, many) { return n === 1 ? one : many.arg(n) }
-    // Type into the field (the tests and the renderer's pictures).
-    function search(text) { field.text = text }
-
-    // ---- what it can reach ----
-    readonly property var goTo: [
-        { title: qsTr("Today"), icon: "sun", keys: "⌘1", run: () => shell.showView("today"), show: kit.available,
-          subtitle: qsTr("Your day, the morning brief and what agents did"), keywords: "home brief" },
-        { title: qsTr("Work"), icon: "work", keys: "⌘2", run: () => shell.showView("work"), show: kit.hasWork,
-          subtitle: kit.prs.length > 0 ? count(kit.prs.length, qsTr("1 pull request to review"), qsTr("%1 pull requests to review"))
-                                       : qsTr("Pull requests and the backlog"), keywords: "pull request pr backlog review" },
-        { title: qsTr("Agents"), icon: "agents", keys: "⌘3", run: () => shell.showView("agents"), show: kit.available,
-          subtitle: kit.agentsView && kit.agentsView.waiting > 0 ? qsTr("%1 need you").arg(kit.agentsView.waiting)
-                                                                 : qsTr("Every agent and background job"), keywords: "jobs map" },
-        { title: qsTr("Night"), icon: "moon", keys: "⌘4", run: () => shell.showView("night"), show: kit.hasNight,
-          subtitle: kit.night.length > 0 ? count(kit.night.length, qsTr("1 task on tonight's list"), qsTr("%1 tasks on tonight's list"))
-                                         : qsTr("Work for tonight"), keywords: "tonight overnight" },
-        { title: qsTr("Usage"), icon: "chart", keys: "⌘5", run: () => shell.showView("usage"), show: kit.available,
-          subtitle: qsTr("What Jarvis was used for, and what it cost"), keywords: "cost stats" },
-        { title: qsTr("Chat"), icon: "bubble", run: () => shell.showView("chat"), show: true,
-          subtitle: backend.currentTitle.length > 0 ? backend.currentTitle : qsTr("The message box"), keywords: "message" },
-        { title: qsTr("Jarvis Guide"), icon: "book", run: () => shell.showView("guide"), show: true,
-          subtitle: qsTr("How to use Jarvis"), keywords: "help" },
-    ]
-    readonly property var windowCommands: [
-        { title: qsTr("New Chat"), icon: "compose", keys: "⌘N", run: () => shell.startNewChat() },
-        { title: qsTr("Show or Hide the Sidebar"), icon: "sidebar", keys: "⌃⌘S", run: () => shell.toggleSidebar(), show: true },
-        { title: qsTr("Change Working Folder…"), icon: "folder", run: () => backend.pickFolder(), show: true,
-          subtitle: backend.displayFolder, keywords: "directory project" },
-        { title: qsTr("Continue in Terminal"), icon: "terminal", run: () => backend.openInTerminal(),
-          show: backend.canOpenTerminal && backend.currentId.length > 0 && !backend.busy, subtitle: qsTr("This chat, in a terminal") },
-        { title: backend.readAloud ? qsTr("Stop Reading Replies Aloud") : qsTr("Read Replies Aloud"), icon: "speaker",
-          run: () => backend.readAloud = !backend.readAloud, show: backend.canReadAloud, keywords: "voice speak" },
-        { title: qsTr("Stop Talking"), icon: "stop", keys: "⌃⌥.", run: () => kit.stopSpeaking(),
-          show: kit.available && !!kit.status.speaking, keywords: "quiet" },
-        { title: qsTr("Look at This Window"), icon: "eye", keys: "⌃⌥L", run: () => kit.look(), show: kit.available,
-          keywords: "window screenshot" },
-        { title: qsTr("Where Was I?"), icon: "retry", run: () => kit.whereWasI(), show: kit.available, keywords: "resume context" },
-        { title: qsTr("Keyboard Shortcuts"), icon: "keyboard", keys: "⌘/", run: () => shell.showShortcuts(), show: true, keywords: "keys help" },
-    ]
-    readonly property var settingsTabs: [
-        { title: qsTr("General Settings"), icon: "gear", keys: "⌘,", tab: "general",
-          subtitle: qsTr("Working folder, language, reading aloud") },
-        { title: qsTr("Voice Settings"), icon: "wave", tab: "voice", subtitle: qsTr("Voice replies, wake word, task nudges"),
-          keywords: "controls mic" },
-        { title: qsTr("Island Settings"), icon: "capsule", tab: "island", subtitle: qsTr("The island, the rings, animation"),
-          keywords: "controls hud motion" },
-        { title: qsTr("Connections Settings"), icon: "plug", tab: "connections",
-          subtitle: qsTr("Gmail, Calendar, GitHub, Vercel, the Hub, MCP servers"), keywords: "connect sign in" },
-        { title: qsTr("Models Settings"), icon: "sparkle", tab: "models",
-          subtitle: qsTr("ChatGPT, Gemini, Grok, a model on this computer"), keywords: "connect api key ollama routing local llm" },
-        { title: qsTr("Agents Settings"), icon: "agents", tab: "agents", subtitle: qsTr("Notes, improvements, which agents run here") },
-        { title: qsTr("Shortcuts Settings"), icon: "keyboard", tab: "shortcuts", subtitle: qsTr("Keys, slash commands, things to ask"),
-          keywords: "commands" },
-        { title: qsTr("Advanced Settings"), icon: "adv", tab: "advanced", subtitle: qsTr("Hand gestures, battery saver, help"),
-          keywords: "camera" },
-    ]
-
-    // An agent's actions; Run Now on ⌘↩ from any of them.
-    function agentRows() {
-        const v = kit.agentsView
-        if (!kit.hasAgentsView || words.length === 0 || !v || !v.agents) return []
-        const out = []
-        for (const a of v.agents) {
-            const name = a.name
-            const nameLower = name.toLowerCase()
-            // the agent's other actions only when the words go beyond its name ("talk", "report", "off")
-            const beyondName = words.some(w => wordAt(nameLower, w) < 0)
-            const run = () => kit.agentRun(a.id)
-            const status = a.state === "running" ? qsTr("Running now") : a.state === "off" ? qsTr("Off on this Mac") : ago(a.lastMs)
-            const rows = [
-                { title: qsTr("Run %1 Now").arg(name), subtitle: status, icon: "play", keys: "⌘↩", run: run, alt: run,
-                  verb: qsTr("Run"), keywords: "agent", show: a.state !== "running" },
-                { title: qsTr("Talk to %1").arg(name), subtitle: qsTr("A chat with a Claude that knows this agent"), icon: "compose",
-                  run: () => kit.agentChat("talk", a.id), alt: run, keywords: "agent chat", secondary: true },
-                { title: qsTr("Read %1’s Report").arg(name), subtitle: qsTr("The last run's full report"), icon: "doc",
-                  run: () => kit.agentOpen(a.id), alt: run, keywords: "agent open", secondary: true, show: !!a.report },
-                a.state === "off"
-                    ? { title: qsTr("Switch %1 On").arg(name), subtitle: qsTr("Runs on its schedule on this Mac"), icon: "power",
-                        run: () => kit.agentEnable(a.id), alt: run, keywords: "agent enable", secondary: true }
-                    : { title: qsTr("Switch %1 Off").arg(name), subtitle: qsTr("Stops it running on this Mac"), icon: "power",
-                        run: () => kit.agentDisable(a.id), alt: run, keywords: "agent disable", secondary: true },
-            ]
-            for (const r of rows)
-                if (r.show !== false && (!r.secondary || beyondName) && matches(r)) out.push(r)
-        }
-        const suggest = { title: qsTr("Get Suggestions"), subtitle: qsTr("A review of every agent, a few minutes"), icon: "sparkle",
-                          run: () => kit.agentsReview(""), keywords: "agents improve", show: !kit.reviewRunning }
-        if (suggest.show && matches(suggest)) out.push(suggest)
-        return out.slice(0, 8)
-    }
-    function commandRows() {
-        if (words.length === 0) return []
-        const slash = query.startsWith("/")
-        return slashCommands
-            .map(c => ({ title: "/" + c.name, subtitle: c.description || "", icon: "slash", mono: true,
-                         run: () => shell.usePrompt("/" + c.name + " ") }))
-            .filter(c => slash ? c.title.toLowerCase().startsWith(query.split(/\s+/)[0]) : matches(c))
-            .slice(0, slash ? 12 : 6)
-    }
-    function chatRows() {
-        // found by the backend's search (titles and what was said)
-        if (words.length === 0)
-            return foundChats.slice(0, 5).map(c => ({ title: c.title || qsTr("Untitled chat"), icon: "bubble",
-                                                      run: () => shell.openChat(c.id) }))
-        // titles that match first; then at most three where the words are only in what was said
-        const inTitle = [], inText = []
-        for (const c of foundChats) {
-            const title = c.title || qsTr("Untitled chat")
-            if (hasWords(title)) inTitle.push({ title: title, icon: "bubble", run: () => shell.openChat(c.id) })
-            else inText.push({ title: title, icon: "bubble", run: () => shell.openChat(c.id), subtitle: qsTr("Mentioned in the chat") })
-        }
-        return inTitle.slice(0, 6).concat(inText.slice(0, 3))
-    }
-
-    readonly property var rows: {
-        const out = []
-        // (the chats come from the backend's search, which matched them already, inside the chat too)
-        function group(name, items, matched) {
-            const shown = items.filter(i => i.show !== false && (matched || matches(i)))
-            if (shown.length === 0) return
-            out.push({ header: name })
-            for (const i of shown) out.push(i)
-        }
-        group(qsTr("Go to"), goTo)
-        group(qsTr("Agents"), agentRows())
-        group(qsTr("Commands"), windowCommands.concat(commandRows()))
-        group(qsTr("Chats"), chatRows(), true)
-        group(qsTr("Settings"), words.length === 0
-              ? [{ title: qsTr("Settings"), subtitle: qsTr("Every setting, in its own window"), icon: "gear", keys: "⌘,",
-                   run: () => shell.openSettings("general") }]
-              : settingsTabs.map(t => Object.assign({ run: () => shell.openSettings(t.tab) }, t)))
-        return out
-    }
-    onRowsChanged: selected = firstSelectable(0, 1)
-
-    function firstSelectable(from, step) {
-        for (let i = from; i >= 0 && i < rows.length; i += step)
-            if (!rows[i].header) return i
-        return -1
-    }
-    function move(step) {
-        const next = firstSelectable(selected + step, step)
-        if (next >= 0) { selected = next; list.positionViewAtIndex(next, ListView.Contain) }
-    }
-    // Return: the row's own action; ⌘Return: its other one (an agent's Run Now).
-    function activate(index) { perform(index, false) }
-    function activateAlternate(index) { perform(index, true) }
-    function perform(index, alternate) {
-        const row = rows[index]
-        if (!row || row.header) return
-        const action = alternate ? row.alt : row.run
-        if (!action) return
-        close()
-        action()
-    }
-    readonly property var current: selected >= 0 && selected < rows.length ? rows[selected] : null
-
-    contentItem: Column {
-        // the field
-        Item {
-            width: parent.width
-            height: 52
-            IconGlyph {
-                id: magnifier
-                x: 16
-                anchors.verticalCenter: parent.verticalCenter
-                name: "search"
-                size: 18
-                color: theme.text2
-            }
+        RowLayout {
+            id: header
+            Layout.fillWidth: true
+            Layout.margins: theme.sp(12)
+            Layout.topMargin: theme.sp(12)
+            Layout.bottomMargin: theme.sp(12)
+            spacing: theme.sp(8)
+            IconGlyph { name: "search"; size: 14; color: theme.subtle }
             TextInput {
                 id: field
-                objectName: "paletteField"
-                anchors.left: magnifier.right
-                anchors.leftMargin: 12
-                anchors.right: parent.right
-                anchors.rightMargin: 16
-                anchors.verticalCenter: parent.verticalCenter
-                color: theme.text
-                font.pixelSize: Mac.font.paletteInput.pixelSize
-                font.letterSpacing: -0.29
-                selectionColor: theme.accentSubtle
-                selectedTextColor: theme.text
-                cursorDelegate: Rectangle { width: 1.5; color: theme.accent }
+                Layout.fillWidth: true
+                color: theme.strong
+                font.pixelSize: theme.textReading
                 clip: true
-                Accessible.role: Accessible.EditableText
-                Accessible.name: qsTr("Search or type a command")
-                Accessible.searchEdit: true
-                Keys.onUpPressed: root.move(-1)
-                Keys.onDownPressed: root.move(1)
+                selectionColor: Qt.alpha(theme.accent, 0.35)
+                onTextChanged: root.refresh()
+                Keys.onDownPressed: results.currentIndex = Math.min(results.currentIndex + 1, shownModel.count - 1)
+                Keys.onUpPressed: results.currentIndex = Math.max(results.currentIndex - 1, 0)
+                Keys.onTabPressed: results.currentIndex = (results.currentIndex + 1) % Math.max(1, shownModel.count)
+                Keys.onReturnPressed: (event) => event.modifiers & Qt.ControlModifier ? root.ask() : root.runCurrent()
+                Keys.onEnterPressed: (event) => event.modifiers & Qt.ControlModifier ? root.ask() : root.runCurrent()
                 Keys.onPressed: (event) => {
-                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                        root.perform(root.selected, (event.modifiers & Qt.ControlModifier) !== 0)
-                        event.accepted = true
-                    } else if (event.key === Qt.Key_PageDown) {
-                        root.move(6); event.accepted = true
-                    } else if (event.key === Qt.Key_PageUp) {
-                        root.move(-6); event.accepted = true
+                    if (event.key === Qt.Key_PageDown) { results.currentIndex = Math.min(results.currentIndex + 8, shownModel.count - 1); event.accepted = true }
+                    else if (event.key === Qt.Key_PageUp) { results.currentIndex = Math.max(results.currentIndex - 8, 0); event.accepted = true }
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: field.text.length === 0
+                    text: qsTr("Search, jump anywhere, or ask Jarvis…")
+                    color: theme.subtle
+                    font.pixelSize: theme.textReading
+                }
+            }
+            Keycap { text: "Esc" }
+        }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.border }
+
+        ListView {
+            id: results
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.topMargin: theme.sp(4)
+            Layout.bottomMargin: theme.sp(4)
+            clip: true
+            model: shownModel
+            highlightMoveDuration: 0
+            section.property: root.browsing ? "group" : ""
+            section.delegate: Item {
+                required property string section
+                width: ListView.view.width
+                height: section.length > 0 ? theme.sp(26) : 0
+                Text {
+                    x: theme.sp(14)
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: theme.sp(4)
+                    text: parent.section
+                    color: theme.subtle
+                    font.pixelSize: theme.textXs
+                    font.weight: Font.Medium
+                }
+            }
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: QuietScrollBar {}
+
+            delegate: Rectangle {
+                id: row
+                required property string label
+                required property string hint
+                required property string icon
+                required property string section
+                required property int ref
+                required property int index
+                readonly property bool current: ListView.isCurrentItem
+                width: ListView.view.width - 12
+                x: 6
+                height: theme.rowHeight
+                radius: theme.radius
+                color: current ? theme.selection : hover.hovered ? theme.hover : "transparent"
+                readonly property bool isKey: hint.indexOf("+") > 0 || hint.indexOf("⌘") === 0
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: theme.sp(8)
+                    anchors.rightMargin: theme.sp(8)
+                    spacing: theme.sp(8)
+                    IconGlyph {
+                        name: row.icon || "right"
+                        size: 15
+                        color: row.current ? theme.strong : theme.muted
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: row.label
+                        color: row.ref < 0 ? (row.current ? theme.accent : theme.foreground) : row.current ? theme.strong : theme.foreground
+                        font.pixelSize: theme.textMd + 1
+                        elide: Text.ElideRight
+                    }
+                    Keycap { visible: row.isKey; text: row.hint }
+                    Text {
+                        visible: !row.isKey
+                        text: row.hint || row.section
+                        color: theme.subtle
+                        font.pixelSize: theme.textSm
                     }
                 }
-                Text {
-                    anchors.fill: parent
-                    verticalAlignment: Text.AlignVCenter
-                    visible: field.text.length === 0 && !field.preeditText
-                    text: qsTr("Search or type a command")
-                    color: theme.text3
-                    font: field.font
-                }
+                HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: { results.currentIndex = row.index; root.runCurrent() } }
             }
-        }
-        Rectangle { width: parent.width; height: 1; color: theme.separator }
 
-        // The list in a clipping box of its own: the symbols draw with Shape's
-        // curve renderer, which a ListView's own clip doesn't hold back, so the
-        // next row's symbol would show over the footer.
-        Item {
-            width: parent.width
-            height: list.height
-            clip: true
-        ListView {
-            id: list
-            objectName: "paletteList"
-            width: parent.width
-            height: root.rows.length === 0 ? 72 : Math.max(108, Math.min(contentHeight + 12, 432, root.listRoom))
-            Accessible.role: Accessible.List
-            topMargin: 6
-            bottomMargin: 6
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            model: root.rows
-            ScrollBar.vertical: ScrollBar { policy: list.contentHeight + 12 > list.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
-            delegate: Item {
-                id: entry
-                required property var modelData
-                required property int index
-                readonly property bool isHeader: !!modelData.header
-                readonly property bool lit: index === root.selected
-                readonly property color ink: lit ? theme.onAccent : theme.text
-                readonly property color soft: lit ? Qt.alpha(theme.onAccent, 0.85) : theme.text2
-                width: list.width
-                height: isHeader ? (index === 0 ? 26 : 30) : 36
-                Accessible.role: isHeader ? Accessible.StaticText : Accessible.ListItem
-                Accessible.name: isHeader ? (modelData.header || "") : (modelData.title || "")
-                Accessible.description: isHeader ? "" : [modelData.subtitle || "", modelData.keys || ""].filter(s => s.length > 0).join(", ")
-                Accessible.selected: lit
-                Accessible.onPressAction: if (!isHeader) root.activate(index)
-                Text {
-                    visible: entry.isHeader
-                    x: 16
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 5
-                    text: entry.modelData.header || ""
-                    color: theme.text2
-                    font: Mac.font.sectionLabel
-                }
-                Rectangle {
-                    visible: !entry.isHeader && entry.lit
-                    x: 6
-                    width: parent.width - 12
-                    height: parent.height
-                    radius: Mac.radius.row
-                    color: theme.accent
-                }
-                IconGlyph {
-                    id: rowIcon
-                    visible: !entry.isHeader
-                    x: 16 + 3
-                    anchors.verticalCenter: parent.verticalCenter
-                    name: entry.modelData.icon || "doc"
-                    size: 16
-                    color: entry.soft
-                }
-                // the title (the match in Semibold), then its subtitle in callout text2
-                Text {
-                    id: rowTitle
-                    visible: !entry.isHeader
-                    x: 16 + 32
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, keys.x - x - 16)
-                    text: root.highlighted(entry.modelData.title)
-                    textFormat: Text.StyledText
-                    color: entry.ink
-                    font: entry.modelData.mono ? Mac.font.code : Mac.font.body
-                    elide: Text.ElideRight
-                }
-                Text {
-                    visible: !entry.isHeader && !!entry.modelData.subtitle
-                    anchors.left: rowTitle.right
-                    anchors.leftMargin: 10
-                    anchors.right: keys.left
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.highlighted(entry.modelData.subtitle)
-                    textFormat: Text.StyledText
-                    color: entry.soft
-                    font: Mac.font.callout
-                    elide: Text.ElideRight
-                }
-                Text {
-                    id: keys
-                    visible: !entry.isHeader
-                    anchors.right: parent.right
-                    anchors.rightMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: entry.modelData.keys || ""
-                    color: entry.lit ? Qt.alpha(theme.onAccent, 0.8) : theme.text2
-                    font.pixelSize: 12
-                    font.letterSpacing: 0.5
-                }
-                HoverHandler { enabled: !entry.isHeader; onHoveredChanged: if (hovered) root.selected = entry.index }
-                TapHandler { enabled: !entry.isHeader; onTapped: root.activate(entry.index) }
-            }
             Text {
                 anchors.centerIn: parent
-                visible: root.rows.length === 0
-                text: qsTr("No results for “%1”").arg(field.text.trim())
-                color: theme.text2
-                font: Mac.font.body
-            }
-        }
-        }
-
-        // the footer: keycaps live here only, with the selected row's actions
-        Rectangle { width: parent.width; height: 1; color: theme.separator }
-        Item {
-            width: parent.width
-            height: 32
-            z: 1
-            // an opaque fill (square at the top, the popover's corners at the
-            // bottom), so nothing from the list can show through
-            Rectangle { anchors.fill: parent; anchors.margins: 0.5; anchors.topMargin: 0; color: theme.popover; radius: Mac.radius.popover - 0.5 }
-            Rectangle { width: parent.width - 1; x: 0.5; height: parent.height / 2; color: theme.popover }
-            Row {
-                x: 14
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 16
-                Row {
-                    spacing: 3
-                    MacKeycap { text: "↑"; small: true }
-                    MacKeycap { text: "↓"; small: true }
-                    Text { leftPadding: 3; text: qsTr("Choose"); color: theme.text2; font: Mac.font.callout; anchors.verticalCenter: parent.verticalCenter }
-                }
-                Row {
-                    spacing: 6
-                    MacKeycap { text: "↩"; small: true }
-                    Text {
-                        text: root.current && root.current.verb ? root.current.verb : qsTr("Open")
-                        color: theme.text2; font: Mac.font.callout; anchors.verticalCenter: parent.verticalCenter
-                    }
-                }
-                Row {
-                    visible: !!(root.current && root.current.alt && root.current.alt !== root.current.run)
-                    spacing: 3
-                    MacKeycap { text: "⌘"; small: true }
-                    MacKeycap { text: "↩"; small: true }
-                    Text { leftPadding: 3; text: qsTr("Run Now"); color: theme.text2; font: Mac.font.callout; anchors.verticalCenter: parent.verticalCenter }
-                }
-            }
-            Row {
-                anchors.right: parent.right
-                anchors.rightMargin: 14
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 6
-                MacKeycap { text: "esc"; small: true }
-                Text { text: qsTr("Close"); color: theme.text2; font: Mac.font.callout; anchors.verticalCenter: parent.verticalCenter }
+                visible: results.count === 0
+                text: qsTr("Nothing matches. Press Esc to close.")
+                color: theme.muted
+                font.pixelSize: theme.textMd
             }
         }
     }

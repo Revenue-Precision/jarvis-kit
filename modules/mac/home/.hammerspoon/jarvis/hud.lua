@@ -8,7 +8,8 @@
 --               is fainter, with a caret)
 --   Working     a spinner, a stop button (the same as ⌃⌥. Stop Talking), what Jarvis is doing, with a slow shimmer
 --   Answer      a waveform while Jarvis speaks and a tick when it is done; the answer in up to two balanced lines
---   Quiet       at most two chips: what needs you (orange, the only colour) and the next meeting, focus time or jobs.
+--   Quiet       at most two chips: what needs you (orange, the only colour) and the next meeting, focus time, jobs,
+--               For you or cards the agent loop is building.
 --               It hides when nothing needs you and no meeting is near, and in a full-screen app. On a notch the chips
 --               sit in the menu bar, either side of the notch; when the menu bar has something there already (the
 --               menus of the app in front, or a menu bar icon, Jarvis's own included) the island keeps to the notch's
@@ -59,6 +60,8 @@ local SYMBOLS = {
   timer = {{closed=true,{10.00,4.80},{16.20,11.00,13.42,4.80,16.20,7.58},{10.00,17.20,16.20,14.42,13.42,17.20},{3.80,11.00,6.58,17.20,3.80,14.42},{10.00,4.80,3.80,7.58,6.58,4.80}},{{10.00,11.00},{10.00,7.80}},{{8.00,2.80},{12.00,2.80}},{{15.00,5.60},{16.20,4.40}}},
   mic = {{closed=true,{10.00,2.60},{12.60,5.20,11.44,2.60,12.60,3.76},{12.60,9.20},{10.00,11.80,12.60,10.64,11.44,11.80},{7.40,9.20,8.56,11.80,7.40,10.64},{7.40,5.20},{10.00,2.60,7.40,3.76,8.56,2.60}},{{4.80,9.60},{10.00,14.80,4.80,12.47,7.13,14.80},{15.20,9.60,12.87,14.80,15.20,12.47}},{{10.00,14.80},{10.00,17.40}}},
   check = {{{4.60,10.40},{8.20,14.00},{15.40,6.20}}},
+  tray = {{closed=true,{3.00,11.40},{5.20,4.00},{14.80,4.00},{17.00,11.40},{17.00,16.00},{3.00,16.00}},
+          {{3.20,11.40},{6.80,11.40},{7.80,13.20},{12.20,13.20},{13.20,11.40},{16.80,11.40}}},
   muted = {{closed=true,{3.60,8.00},{6.20,8.00},{9.80,4.90},{9.80,15.10},{6.20,12.00},{3.60,12.00}},{{12.60,8.00},{16.60,12.00}},{{16.60,8.00},{12.60,12.00}}},
 }
 
@@ -116,6 +119,13 @@ local function chips()
   if (tonumber(i.focus) or 0) > 0 then out[#out + 1] = { sym = "timer", text = i.focus .. " min", color = CHIP, word = "Focus " .. i.focus .. " min", focus = true } end
   if (tonumber(i.agents) or 0) > 0 then out[#out + 1] = { sym = "bolt", text = tostring(i.agents), color = CHIP,
     word = i.agents .. (i.agents == 1 and " job running" or " jobs running") } end
+  -- For you (jarvis-human: steps only you can do) and cards the agent loop is building. Like jobs, neither wakes the
+  -- island on its own: they show when it is out anyway.
+  if (tonumber(i.forYou) or 0) > 0 then out[#out + 1] = { sym = "tray", text = tostring(i.forYou), color = CHIP,
+    word = i.forYou .. " for you" } end
+  local lp = type(i.loop) == "table" and i.loop or {}
+  if (tonumber(lp.building) or 0) > 0 then out[#out + 1] = { sym = "bolt", text = tostring(lp.building), color = CHIP,
+    word = lp.building .. (lp.building == 1 and " card building" or " cards building") } end
   if i.muted == true then out[#out + 1] = { sym = "muted", text = "", color = CHIP, word = "Muted" } end
   return out
 end

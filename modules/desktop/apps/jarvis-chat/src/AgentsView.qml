@@ -93,6 +93,41 @@ FocusScope {
         readonly property bool dark: tab.dark
         readonly property int radius: tab.radius
         readonly property string font: tab.font
+        // The rest the shared pieces (Card, KitPage, ActionButton, SectionTitle...) read:
+        // the window's own sizes and type, and colours that follow the HUD when it is on.
+        // Without these the List's cards had no height and stacked on top of each other.
+        function sp(px) { return tab.appTheme.sp(px) }
+        readonly property bool mac: !tab.hud && tab.appTheme.mac === true
+        readonly property color canvas: tab.hud ? tab.bg : tab.appTheme.canvas
+        readonly property color surface2: tab.hud ? tab.plateHover : tab.appTheme.surface2
+        readonly property color surfaceRaised: tab.hud ? tab.plateHover : tab.appTheme.surfaceRaised
+        readonly property color hover: tab.hud ? tab.plateHover : tab.appTheme.hover
+        readonly property color fillHover: tab.hud ? tab.plateHover : tab.appTheme.fillHover
+        readonly property color fillSelected: tab.hud ? tab.plateHover : tab.appTheme.fillSelected
+        readonly property color border: tab.hud ? tab.line : tab.appTheme.border
+        readonly property color borderStrong: tab.hud ? tab.accent : tab.appTheme.borderStrong
+        readonly property color separator: tab.hud ? tab.line : tab.appTheme.separator
+        readonly property color text: tab.ink
+        readonly property color text2: tab.dim
+        readonly property color text3: tab.dim
+        readonly property color subtle: tab.hud ? tab.dim : tab.appTheme.subtle
+        readonly property color good: tab.hud ? tab.ok : tab.appTheme.good
+        readonly property color accentText: tab.hud ? tab.accent : tab.appTheme.accentText
+        readonly property color onAccent: tab.onAccent
+        readonly property color dangerText: tab.hud ? tab.danger : tab.appTheme.dangerText
+        readonly property color warningText: tab.hud ? tab.danger : tab.appTheme.warningText
+        readonly property int radiusSm: tab.hud ? 2 : tab.appTheme.radiusSm
+        readonly property int radiusLg: tab.hud ? 6 : tab.appTheme.radiusLg
+        readonly property int barHeight: tab.appTheme.barHeight
+        readonly property int controlHeight: tab.appTheme.controlHeight
+        readonly property int controlHeightSm: tab.appTheme.controlHeightSm
+        readonly property int rowHeight: tab.appTheme.rowHeight
+        readonly property int textXs: tab.appTheme.textXs
+        readonly property int textSm: tab.appTheme.textSm
+        readonly property int textMd: tab.appTheme.textMd
+        readonly property int textBase: tab.appTheme.textBase
+        readonly property int textReading: tab.appTheme.textReading
+        readonly property bool compact: tab.appTheme.compact
     }
 
     // ---- the Mac page (Plain look on a Mac) ----
@@ -106,7 +141,7 @@ FocusScope {
     readonly property string macTitle: ""
     readonly property var macBackground: macPlain ? (mode === "list" ? appTheme.background : appTheme.canvas) : undefined
     readonly property bool macScrolled: macPlain && !!macLoader.item && macLoader.item.scrolled
-    property Component macToolbar: macPlain ? macAgentsToolbar : null
+    property Component macToolbar: macPlain && kit.hasAgentsView ? macAgentsToolbar : null
     // The agent's panel or the suggestions, wherever they show (the pop-ups, or the Mac inspector).
     readonly property bool panelShown: macPlain ? macInspector === "agent" && current !== null : panel.opened
     readonly property bool suggestionsShown: macPlain ? macInspector === "suggestions" : suggestions.opened

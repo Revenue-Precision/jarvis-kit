@@ -79,7 +79,8 @@ var paths = {
 var aliases = {
     "chat": "bubble", "git": "work", "bot": "agents", "send": "up", "right": "chevR", "down": "chevD",
     "left": "chevL", "close": "x", "external": "out", "refresh": "retry", "history": "retry",
-    "toggle": "sliders", "volume": "speaker", "file": "doc", "settings": "gear", "new": "compose"
+    "toggle": "sliders", "volume": "speaker", "file": "doc", "settings": "gear", "new": "compose",
+    "inbox": "tray", "timeline": "list"
 };
 
 function lookup(name) {

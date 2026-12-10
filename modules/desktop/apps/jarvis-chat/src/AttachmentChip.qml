@@ -25,11 +25,11 @@ Rectangle {
     readonly property bool picture: fit > 0 && thumb.status !== Image.Error
     function open() { if (sent) backend.openFile(path) }
 
-    implicitWidth: picture ? thumb.width : chipRow.implicitWidth + (isMac ? 16 : 18)
-    implicitHeight: picture ? thumb.height : 28
-    radius: isMac ? 6 : Math.min(6, theme.radius)
+    implicitWidth: picture ? thumb.width : chipRow.implicitWidth + (isMac ? 16 : theme.sp(12))
+    implicitHeight: picture ? thumb.height : isMac ? 28 : theme.controlHeightSm
+    radius: isMac ? 6 : theme.radiusSm
     color: picture && thumb.status === Image.Ready ? "transparent" : isMac ? theme.fillSubtle : theme.surface
-    border.color: isMac ? "transparent" : theme.selection
+    border.color: isMac ? "transparent" : theme.border
     border.width: isMac || picture ? 0 : 1
     opacity: there ? 1 : 0.55
 
@@ -54,7 +54,7 @@ Rectangle {
             anchors.fill: parent
             color: "transparent"
             border.width: 1
-            border.color: isMac ? theme.separator : theme.selection
+            border.color: isMac ? theme.separator : theme.border
         }
     }
 
@@ -62,12 +62,12 @@ Rectangle {
         id: chipRow
         visible: !chip.picture
         anchors.centerIn: parent
-        spacing: 6
+        spacing: isMac ? 6 : theme.sp(4)
         IconGlyph { name: isMac ? "doc" : "file"; size: 13; color: isMac ? theme.text2 : theme.muted }
         Text {
             text: chip.name
             color: isMac ? theme.text : theme.foreground
-            font.pixelSize: 12
+            font.pixelSize: isMac ? 12 : theme.textSm
             font.strikeout: !chip.there
             elide: Text.ElideMiddle
             Layout.maximumWidth: 220

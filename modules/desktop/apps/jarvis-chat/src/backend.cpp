@@ -1,5 +1,6 @@
 #include "backend.h"
 
+#include <algorithm>
 #include <QClipboard>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -58,6 +59,8 @@ BackendPaths BackendPaths::defaults() {
     paths.gemini = findProgram("gemini");
     const QString models = QDir::homePath() + "/.local/bin/jarvis-models";
     paths.models = QFileInfo(models).isExecutable() ? models : QString();
+    paths.agyModelsCache = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
+                           + "/jarvis-chat/agy-models.tsv";
     paths.kitConfig = QDir::homePath() + "/.config/jarvis/kit.env";
     // A kit installed before kit.env existed still has its control script.
     const QString ctl = QDir::homePath() + "/.local/bin/jarvis-ctl";
@@ -113,8 +116,16 @@ QString BackendPaths::findProgram(const QString &name) {
 Backend::Backend(const BackendPaths &paths, FilePicker *picker, QObject *parent)
     : QObject(parent), m_paths(paths), m_store(paths.dataDirectory + "/conversations"), m_picker(picker),
       m_cur(new ChatSession(this)) {
+    loadAgyModels();
     loadSettings();
     reloadModels();
+    if (!m_paths.agy.isEmpty()) {
+        // Once now (in the background), then a few times a day.
+        QTimer::singleShot(0, this, &Backend::refreshAgyModels);
+        m_agyModelsRefresh.setInterval(6 * 60 * 60 * 1000);
+        connect(&m_agyModelsRefresh, &QTimer::timeout, this, &Backend::refreshAgyModels);
+        m_agyModelsRefresh.start();
+    }
     if (m_picker) {
         connect(m_picker, &FilePicker::folderSelected, this,
                 [this](const QUrl &url) { setWorkingFolder(url.toLocalFile()); });
@@ -150,7 +161,8 @@ Backend::~Backend() {
         m_sayProcess->kill();
         m_sayProcess->waitForFinished(500);
     }
-    for (QProcess *process : {m_statusProcess.data(), m_loginProcess.data(), m_installProcess.data()}) {
+    for (QProcess *process : {m_statusProcess.data(), m_loginProcess.data(), m_installProcess.data(),
+                              m_agyModelsProcess.data()}) {
         if (process) {
             process->disconnect(this);
             process->kill();
@@ -408,11 +420,8 @@ QStringList Backend::claudeArguments(const QString &sessionId, const QString &mo
     return args;
 }
 
-QStringList Backend::agyArguments(const QString &conversationId, const QString &effort, const QString &prompt) {
-    QString level = effort.isEmpty() ? QStringLiteral("high") : effort;
-    if (level == "max")
-        level = "xhigh";
-    QStringList args{"--model", "gemini-4-neon-" + level, "--output-format", "stream-json"};
+QStringList Backend::agyArguments(const QString &conversationId, const QString &agyModel, const QString &prompt) {
+    QStringList args{"--model", agyModel, "--output-format", "stream-json"};
     if (!conversationId.isEmpty())
         args << "--conversation" << conversationId;
     // One argument, so a message starting with "-" is never read as a flag.
@@ -466,17 +475,50 @@ QString Backend::directEngine(const QString &model) const {
     return isAgyModel(model) && !m_paths.agy.isEmpty() ? "agy" : "claude";
 }
 
-QVariantList Backend::modelChoices(bool withGemini) {
-    QVariantList list{
-        QVariantMap{{"id", ""}, {"label", tr("Default")}, {"engine", "claude"}},
-        QVariantMap{{"id", "claude-opus-5-5"}, {"label", "Opus 5.5"}, {"engine", "claude"}},
-        QVariantMap{{"id", "claude-sonnet-5-5"}, {"label", "Sonnet 5.5"}, {"engine", "claude"}},
-        QVariantMap{{"id", "claude-haiku-5-5"}, {"label", "Haiku 5.5"}, {"engine", "claude"}},
-        QVariantMap{{"id", "claude-fable-5-2"}, {"label", "Fable 5.2"}, {"engine", "claude"}},
+QVariantList Backend::modelChoices(const QList<AgyFamily> &gemini) {
+    const QStringList all{"low", "medium", "high", "xhigh", "max"};
+    auto claude = [&all](const QString &id, const QString &label) {
+        return QVariantMap{{"id", id}, {"label", label}, {"engine", "claude"}, {"group", "Claude"}, {"efforts", all}};
     };
-    if (withGemini)
-        list.append(QVariantMap{{"id", "gemini-4-neon"}, {"label", "Gemini 4 Neon"}, {"engine", "agy"}});
+    QVariantList list{
+        claude("", tr("Default")),
+        claude("claude-opus-5-5", "Opus 5.5"),
+        claude("claude-sonnet-5-5", "Sonnet 5.5"),
+        claude("claude-haiku-5-5", "Haiku 5.5"),
+        claude("claude-fable-5-2", "Fable 5.2"),
+    };
+    for (const AgyFamily &family : gemini)
+        list.append(QVariantMap{{"id", family.id},
+                                {"label", family.label},
+                                {"engine", "agy"},
+                                {"group", "Antigravity"},
+                                {"efforts", family.efforts}});
     return list;
+}
+
+const AgyFamily *Backend::agyFamily(const QString &model) const {
+    if (m_paths.agy.isEmpty())
+        return nullptr;
+    for (const AgyFamily &family : m_agyFamilies)
+        if (family.id == model)
+            return &family;
+    return nullptr;
+}
+
+QString Backend::agyModelFor(const QString &model, const QString &effort) const {
+    if (const AgyFamily *family = agyFamily(model))
+        return AgyModels::modelFor(*family, effort);
+    if (!model.isEmpty())
+        return model;   // a full id (the kit's router names one)
+    if (!m_agyFamilies.isEmpty())
+        return AgyModels::modelFor(m_agyFamilies.first(), effort);
+    return QStringLiteral("gemini-4-neon-high");
+}
+
+QString Backend::effortFor(const QString &model, const QString &effort) const {
+    if (const AgyFamily *family = agyFamily(model))
+        return AgyModels::effortFor(*family, effort);
+    return effort;
 }
 
 QString Backend::modelLabel() const {
@@ -484,7 +526,54 @@ QString Backend::modelLabel() const {
     for (const auto &choice : models())
         if (choice.toMap().value("id").toString() == m_model)
             label = choice.toMap().value("label").toString();
-    return m_effort.isEmpty() ? label : label + " · " + m_effort;
+    // Gemini shows the level it will really run at (Carbon has no xhigh).
+    const QString effort = agyFamily(m_model) ? effortFor(m_model, m_effort) : m_effort;
+    return effort.isEmpty() ? label : label + " · " + effort;
+}
+
+void Backend::loadAgyModels() {
+    QFile cache(m_paths.agyModelsCache);
+    QList<AgyFamily> families;
+    if (!m_paths.agyModelsCache.isEmpty() && cache.open(QIODevice::ReadOnly))
+        families = AgyModels::parse(cache.readAll());
+    m_agyFamilies = families.isEmpty() ? AgyModels::parse(AgyModels::builtIn()) : families;
+}
+
+void Backend::refreshAgyModels() {
+    if (m_paths.agy.isEmpty() || m_agyModelsProcess)
+        return;
+    auto *process = new QProcess(this);
+    process->setProcessEnvironment(environment());
+    m_agyModelsProcess = process;
+    connect(process, &QProcess::finished, this, [this, process](int code, QProcess::ExitStatus status) {
+        process->deleteLater();
+        const QByteArray output = process->readAllStandardOutput();
+        const QList<AgyFamily> families = AgyModels::parse(output);
+        // A failed or empty listing keeps what there is (the cache or the built-in list).
+        if (status != QProcess::NormalExit || code != 0 || families.isEmpty())
+            return;
+        if (!m_paths.agyModelsCache.isEmpty()) {
+            QDir().mkpath(QFileInfo(m_paths.agyModelsCache).absolutePath());
+            QSaveFile cache(m_paths.agyModelsCache);
+            if (cache.open(QIODevice::WriteOnly) && cache.write(output) >= 0)
+                cache.commit();
+        }
+        if (families == m_agyFamilies)
+            return;
+        m_agyFamilies = families;
+        emit modelsChanged();
+        emit modelChanged();  // the label's effort may now differ
+    });
+    connect(process, &QProcess::errorOccurred, this, [process](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            process->deleteLater();
+    });
+    // agy is normally quick (about a second); a slow one is given up on.
+    QTimer::singleShot(15000, process, [process] {
+        if (process->state() != QProcess::NotRunning)
+            process->kill();
+    });
+    process->start(m_paths.agy, {"models"});
 }
 
 void Backend::adoptModel() {
@@ -554,7 +643,7 @@ QVariantList Backend::kitModelChoices(const QByteArray &listJson) {
     const QJsonArray models = registry.value("models").toArray();
     if (models.isEmpty())
         return {};
-    QVariantList list{QVariantMap{{"id", "auto"}, {"label", tr("Auto")}, {"engine", "auto"}}};
+    QVariantList list{QVariantMap{{"id", "auto"}, {"label", tr("Auto")}, {"engine", "auto"}, {"group", "Jarvis"}}};
     for (const auto &value : models) {
         const QJsonObject model = value.toObject();
         const QString name = model.value("name").toString();
@@ -567,6 +656,7 @@ QVariantList Backend::kitModelChoices(const QByteArray &listJson) {
         list.append(QVariantMap{{"id", "kit:" + name},
                                 {"label", model.value("label").toString(name)},
                                 {"engine", "local"},
+                                {"group", "Jarvis"},
                                 {"available", model.value("available").toBool(true)}});
     }
     return list;
@@ -718,6 +808,24 @@ void Backend::deliver(ChatSession *chat, const QString &text, const QStringList 
     chat->runEffort = effort;
     chat->runFiles = files;
     startRun(chat, prompt);
+}
+
+bool Backend::retry() {
+    if (m_cur->busy())
+        return false;
+    for (int row = m_cur->entries.count() - 1; row >= 0; --row) {
+        const QJsonObject entry = m_cur->entries.at(row);
+        if (entry.value("kind").toString() != "user")
+            continue;
+        QStringList files;
+        for (const auto &value : entry.value("attachments").toArray())
+            if (QFileInfo::exists(value.toString()))
+                files.append(value.toString());
+        m_attachments = files;
+        emit attachmentsChanged();
+        return send(entry.value("text").toString());
+    }
+    return false;
 }
 
 void Backend::startRun(ChatSession *chat, const QString &prompt) {
@@ -886,7 +994,8 @@ void Backend::launch(ChatSession *chat) {
 
     chat->process = process;
     if (agy)
-        process->start(m_paths.agy, agyArguments(c.agySessionId, chat->runEffort, chat->runPrompt));
+        process->start(m_paths.agy, agyArguments(c.agySessionId, agyModelFor(chat->runModel, chat->runEffort),
+                                                 chat->runPrompt));
     else if (engine == "codex")
         process->start(m_paths.codex, codexArguments(c.codexSessionId, chat->runEffort));
     else if (engine == "gemini")
@@ -1825,6 +1934,19 @@ QString Backend::markdownHtml(const QString &markdown, const QString &linkColor,
         if (format.headingLevel() > 0) {
             format.setTopMargin(block == document.begin() ? 0 : 12);
             format.setBottomMargin(6);
+            // A calm heading scale: a step or two above body text, not a poster.
+            static const int sizes[] = {0, 17, 15, 14, 14, 14, 14};
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                const QTextFragment fragment = it.fragment();
+                QTextCharFormat heading = fragment.charFormat();
+                heading.clearProperty(QTextFormat::FontSizeAdjustment);
+                heading.setProperty(QTextFormat::FontPixelSize, sizes[std::min(format.headingLevel(), 6)]);
+                heading.setFontWeight(QFont::DemiBold);
+                QTextCursor range(&document);
+                range.setPosition(fragment.position());
+                range.setPosition(fragment.position() + fragment.length(), QTextCursor::KeepAnchor);
+                range.setCharFormat(heading);
+            }
         } else if (block.textList()) {
             format.setTopMargin(1);
             format.setBottomMargin(block.next().isValid() && block.next().textList() ? 1 : 10);

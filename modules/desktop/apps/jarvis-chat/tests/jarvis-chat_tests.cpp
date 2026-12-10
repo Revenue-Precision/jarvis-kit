@@ -22,7 +22,16 @@
 #include <QTemporaryDir>
 #include <QtEndian>
 #include <QtTest>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQmlComponent>
+#include <QQuickStyle>
+#include <memory>
+#include <QQuickWindow>
 
+#include "activity.h"
+#include "agymodels.h"
+#include "agyusage.h"
 #include "backend.h"
 #include "conversationstore.h"
 #include "kit.h"
@@ -50,6 +59,25 @@
 // The fixtures are real `claude -p --output-format stream-json --verbose
 // --include-partial-messages` runs, with personal details scrubbed.
 static const QString kHiSession = "fc9084c7-5961-44d3-be91-f1b6dcb9c393";
+
+// The timeline and Antigravity's usage, empty, for a test window that doesn't set its own (the Mac shell's rigs):
+// the window's HUD, For you and Timeline read them. They live as long as the context.
+static void addActivity(QQmlContext *context) {
+    if (context->contextProperty("activity").isValid() && !context->contextProperty("activity").isNull())
+        return;
+    auto *dir = new QTemporaryDir;
+    ActivityPaths paths;
+    paths.state = dir->filePath("state");
+    paths.share = dir->filePath("share");
+    paths.briefs = dir->filePath("briefs");
+    paths.conversations = dir->filePath("conversations");
+    paths.seenFile = dir->filePath("seen.json");
+    auto *activity = new Activity(paths, context);
+    auto *agyUsage = new AgyUsage(QString(), context);
+    QObject::connect(context, &QObject::destroyed, [dir] { delete dir; });
+    context->setContextProperty("activity", activity);
+    context->setContextProperty("agyUsage", agyUsage);
+}
 
 class JarvisChatTests : public QObject {
     Q_OBJECT
@@ -251,6 +279,735 @@ private slots:
         QCOMPARE(describeTool("run_command", {{"CommandLine", "ls"}}, "/srv/w"), QString("Running a command: ls"));
     }
 
+    // ---- Timeline, notifications, palette ----
+
+    void timelineReadsWhatJarvisTold()
+    {
+        const QByteArray tsv =
+            "2026-12-01 13:00\tmerged:acme/consultaelpgou#113\tconsultaelpgou #113 merged: llms.txt follows the real change.\n"
+            "2026-12-01 12:56\tagent-done:1201-125558-pgou\tConsulta el PGOU agent finished: PR #116 is live.\n"
+            "2026-11-30 12:42\tconflict:acme/emily#542:1de5d8c8\temily #542 has conflicts; the emily agent is fixing them.\n"
+            "2026-11-30 08:52\trecheck:https://github.com/o/r/pull/155:7\t7-day check on Paywall started (pdm agent).\n"
+            "2026-12-01 08:02\tdisk:high\tDisk was 85% full. I cleared caches (0.4 GB); 8 GB free now.\n"
+            "2026-11-23 08:34\tautonomy-fail:2026-11-23\tThe weekly report didn't get written; see /srv/x/report.md for why.\n"
+            "garbage line\n";
+        const QList<QVariantMap> told = Activity::parseTold(tsv);
+        QCOMPARE(told.size(), 6);
+        QCOMPARE(told[0].value("kind").toString(), QString("merged"));
+        QCOMPARE(told[0].value("group").toString(), QString("prs"));
+        QCOMPARE(told[0].value("title").toString(), QString("consultaelpgou #113 merged"));
+        QCOMPARE(told[0].value("detail").toString(), QString("llms.txt follows the real change."));
+        QCOMPARE(told[0].value("action").toMap().value("target").toString(),
+                 QString("https://github.com/acme/consultaelpgou/pull/113"));
+        QCOMPARE(told[1].value("kind").toString(), QString("run"));
+        QCOMPARE(told[1].value("job").toString(), QString("1201-125558-pgou"));
+        QCOMPARE(told[2].value("status").toString(), QString("warn"));
+        QCOMPARE(told[2].value("action").toMap().value("target").toString(), QString("https://github.com/acme/emily/pull/542"));
+        QCOMPARE(told[3].value("action").toMap().value("target").toString(), QString("https://github.com/o/r/pull/155"));
+        QCOMPARE(told[4].value("group").toString(), QString("alerts"));
+        QCOMPARE(told[4].value("title").toString(), QString("Disk was 85% full."));
+        QCOMPARE(told[5].value("status").toString(), QString("bad"));
+        QCOMPARE(told[5].value("action").toMap().value("type").toString(), QString("file"));
+        QCOMPARE(told[5].value("action").toMap().value("target").toString(), QString("/srv/x/report.md"));
+    }
+
+    void timelineReadsJobs()
+    {
+        const QJsonObject job{
+            {"id", "1201-1"}, {"status", "done"}, {"source", "agent"},
+            {"task", "Consulta el PGOU: Your PR https://github.com/o/consultaelpgou/pull/116 (Province pages: searcher title, "
+                     "capital first) was merged. Once live, run its steps."},
+            {"spoken", "PR #116 is live."}, {"started", "2026-12-01T12:55:58Z"}, {"finished", "2026-12-01T12:56:10Z"}};
+        const QVariantMap done = Activity::jobEntry(QJsonDocument(job).toJson(), true);
+        QCOMPARE(done.value("status").toString(), QString("good"));
+        QCOMPARE(done.value("meta").toString(), QString("Consulta el PGOU"));
+        // The whole first sentence, colon in brackets and all, with the PR link shortened.
+        QCOMPARE(done.value("title").toString(),
+                 QString("Your PR consultaelpgou #116 (Province pages: searcher title, capital first) was merged."));
+        QCOMPARE(done.value("detail").toString(), QString("PR #116 is live."));
+        QCOMPARE(done.value("time").toLongLong(), QDateTime::fromString("2026-12-01T12:56:10Z", Qt::ISODate).toMSecsSinceEpoch());
+        QCOMPARE(done.value("action").toMap().value("type").toString(), QString("job"));
+
+        const QVariantMap running = Activity::jobEntry(R"({"id":"1201-2","status":"running","source":"voice","task":"look into the logs","started":"2026-12-01T13:00:00Z"})", false);
+        QCOMPARE(running.value("status").toString(), QString("running"));
+        QCOMPARE(running.value("meta").toString(), QString("voice"));
+        QVERIFY(!running.value("detail").toString().isEmpty());
+        QCOMPARE(Activity::jobEntry(R"({"id":"x","status":"lost"})", false).value("status").toString(), QString("bad"));
+        QCOMPARE(Activity::jobEntry(R"({"id":"x","status":"cancelled"})", false).value("status").toString(), QString("info"));
+        QVERIFY(Activity::jobEntry("{}", false).isEmpty());
+        // Titles drop markdown marks and the launcher's preamble.
+        const QVariantMap marked = Activity::jobEntry(
+            R"({"id":"1202-1","status":"done","task":"Hub: Backlog item from /srv/a/BACKLOG.md (The Hub), started by Kim with one click: **Fix the `repo_pulls` sync for every org.** Then open a PR."})", false);
+        QCOMPARE(marked.value("title").toString(), QString("Fix the repo_pulls sync for every org."));
+        QCOMPARE(marked.value("meta").toString(), QString("Hub"));
+    }
+
+    void timelineGroupsByDayAndFilters()
+    {
+        auto at = [](const QString &when) { return QDateTime::fromString(when, "yyyy-MM-dd HH:mm").toMSecsSinceEpoch(); };
+        const QList<QVariantMap> entries{
+            {{"id", "a"}, {"group", "runs"}, {"time", at("2026-12-01 09:00")}, {"title", "Fix the login"}, {"detail", ""}},
+            {{"id", "b"}, {"group", "prs"}, {"time", at("2026-12-01 12:00")}, {"title", "emily #5 merged"}, {"detail", "login page"}},
+            {{"id", "c"}, {"group", "alerts"}, {"time", at("2026-11-30 18:00")}, {"title", "Disk full"}, {"detail", ""}},
+        };
+        const QVariantList all = Activity::grouped(entries, "all", "");
+        QStringList ids;
+        for (const auto &v : all)
+            ids << v.toMap().value("id").toString();
+        QCOMPARE(ids, QStringList({"day:2026-12-01", "b", "a", "day:2026-11-30", "c"}));
+        QVERIFY(all.first().toMap().value("header").toBool());
+
+        const QVariantList prs = Activity::grouped(entries, "prs", "");
+        QCOMPARE(prs.size(), 2);
+        QCOMPARE(prs.last().toMap().value("id").toString(), QString("b"));
+
+        // Every word must match, in the title or the detail, any case.
+        const QVariantList login = Activity::grouped(entries, "all", "LOGIN");
+        QCOMPARE(login.size(), 3);
+        QCOMPARE(Activity::grouped(entries, "all", "login page").size(), 2);
+        QCOMPARE(Activity::grouped(entries, "runs", "disk").size(), 0);
+    }
+
+    void notificationsAreWorthIt()
+    {
+        QVariantMap run{{"id", "job:1"}, {"kind", "run"}, {"status", "running"}, {"title", "Fix it"}, {"meta", "pdm"}};
+        QVariantMap started = Activity::notificationFor(run, {});
+        QCOMPARE(started.value("kicker").toString(), QString("Run started"));
+        QVERIFY(started.value("quiet").toBool());
+        run["status"] = "good";
+        QVariantMap complete = Activity::notificationFor(run, "running");
+        QCOMPARE(complete.value("kicker").toString(), QString("Run complete"));
+        QCOMPARE(complete.value("tone").toString(), QString("good"));
+        QCOMPARE(complete.value("title").toString(), QString("pdm · Fix it"));
+        QVERIFY(!complete.value("quiet").toBool());
+        run["status"] = "bad";
+        QCOMPARE(Activity::notificationFor(run, "running").value("tone").toString(), QString("bad"));
+        QCOMPARE(Activity::notificationFor({{"kind", "merged"}, {"status", "good"}}, {}).value("kicker").toString(), QString("PR merged"));
+        QCOMPARE(Activity::notificationFor({{"kind", "alert"}, {"status", "warn"}}, {}).value("tone").toString(), QString("warn"));
+        QVERIFY(Activity::notificationFor({{"kind", "rollup"}, {"status", "info"}}, {}).isEmpty());
+        QVERIFY(Activity::notificationFor({{"kind", "chat"}, {"status", "info"}}, {}).isEmpty());
+    }
+
+    void activityAnnouncesWhatHappensLive()
+    {
+        QTemporaryDir dir;
+        ActivityPaths paths;
+        paths.state = dir.filePath("state");
+        paths.share = dir.filePath("share");
+        paths.briefs = dir.filePath("briefs");
+        paths.conversations = dir.filePath("conversations");
+        paths.seenFile = dir.filePath("seen.json");
+        QDir().mkpath(paths.state);
+        QDir().mkpath(paths.share + "/jobs/1201-a");
+        const QString now = QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm");
+        const QString iso = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+        write(paths.state + "/told.tsv", QString("%1\tdisk:high\tDisk was 85%% full.\n").arg(now).toUtf8());
+        write(paths.share + "/jobs/1201-a/job.json",
+              QString(R"({"id":"1201-a","status":"running","task":"pdm: Fix the login.","started":"%1"})").arg(iso).toUtf8());
+
+        Activity activity(paths);
+        QSignalSpy toasts(&activity, &Activity::notify);
+        QVERIFY(activity.available());
+        QCOMPARE(activity.running(), 1);
+        // What was there at start is in the centre, but nothing is toasted and
+        // (the first time) nothing is unread.
+        QVERIFY(!activity.notifications().isEmpty());
+        QCOMPARE(activity.unread(), 0);
+        QCOMPARE(toasts.count(), 0);
+
+        // The run finishes and Jarvis tells about a merge.
+        QTest::qWait(1100);  // a new mtime for job.json
+        write(paths.share + "/jobs/1201-a/job.json",
+              QString(R"({"id":"1201-a","status":"done","task":"pdm: Fix the login.","spoken":"Fixed.","started":"%1","finished":"%1"})")
+                  .arg(iso).toUtf8());
+        write(paths.share + "/jobs/1201-a/result.md", "# Report\n\nAll good.");
+        QFile told(paths.state + "/told.tsv");
+        QVERIFY(told.open(QIODevice::Append));
+        told.write(QString("%1\tmerged:o/r#7\tr #7 merged: the login fix.\n%1\tagent-done:1201-a\tpdm agent finished: Fixed.\n")
+                       .arg(now).toUtf8());
+        told.close();
+        activity.poll();
+
+        QStringList kickers;
+        for (const auto &args : toasts)
+            kickers << args.first().toMap().value("kicker").toString();
+        // The finished run is announced once (from its job, not again from the told line).
+        QCOMPARE(kickers, QStringList({"Run complete", "PR merged"}));
+        QCOMPARE(activity.unread(), 2);
+        QCOMPARE(activity.running(), 0);
+        QCOMPARE(activity.doneToday(), 1);
+        QCOMPARE(activity.jobReport("1201-a"), QString("# Report\n\nAll good."));
+        QVERIFY(activity.jobReport("../escape").isEmpty());
+        // The timeline has the run (once), the merge and the disk alert.
+        QCOMPARE(activity.counts().value("runs").toInt(), 1);
+        QCOMPARE(activity.counts().value("prs").toInt(), 1);
+        QCOMPARE(activity.counts().value("alerts").toInt(), 1);
+        activity.setFilter("prs");
+        QCOMPARE(activity.items().size(), 2);  // a day header and the merge
+
+        // Reading them sticks, across a restart.
+        activity.markAllRead();
+        QCOMPARE(activity.unread(), 0);
+        Activity again(paths);
+        QCOMPARE(again.unread(), 0);
+        QVERIFY(QFile::exists(paths.seenFile));
+    }
+
+    void runTitlesSkipTheLaunchersPreamble()
+    {
+        QCOMPARE(Activity::cleanTask("Backlog item from /srv/a/Work/BACKLOG.md (Atilia), started by Kim with one click: "
+                                     "Give the technology pages a descriptive title. Do it end to end."),
+                 QString("Give the technology pages a descriptive title. Do it end to end."));
+        QCOMPARE(Activity::cleanTask("Daily SEO review (Wednesday 2 December), started automatically by Jarvis. The goal is traffic."),
+                 QString("Daily SEO review (Wednesday 2 December). The goal is traffic."));
+        QCOMPARE(Activity::cleanTask("Night item, started automatically at 07:00: check the pages"),
+                 QString("Night item. check the pages"));
+        QCOMPARE(Activity::cleanTask("Fix the login bug, then open a PR."), QString("Fix the login bug, then open a PR."));
+    }
+
+    void recapSaysWhatHappenedWhileAway()
+    {
+        auto e = [](const QString &id, const QString &kind, const QString &status, qint64 time) {
+            return QVariantMap{{"id", id}, {"kind", kind}, {"status", status}, {"time", time}, {"title", id}};
+        };
+        const qint64 since = 1000000;
+        const QList<QVariantMap> entries{
+            e("old-run", "run", "good", since - 1),        // before: not news
+            e("run-ok", "run", "good", since + 10),
+            e("run-bad", "run", "bad", since + 5),
+            e("merge", "merged", "good", since + 20),
+            e("disk", "alert", "warn", since + 30),
+            e("chat", "chat", "info", since + 40),         // chats aren't news
+            e("rollup", "rollup", "info", since + 50),     // nor roll-ups
+            e("going", "run", "running", since - 500),     // running: listed whenever it started
+        };
+        const QVariantMap r = Activity::recapFor(entries, since, 3);
+        QCOMPARE(r.value("total").toInt(), 4);
+        QCOMPARE(r.value("done").toInt(), 1);
+        QCOMPARE(r.value("failed").toInt(), 1);
+        QCOMPARE(r.value("merged").toInt(), 1);
+        QCOMPARE(r.value("attention").toInt(), 1);
+        QCOMPARE(r.value("running").toList().size(), 1);
+        // Failures and warnings first (newest first among them), then the rest, up to the limit.
+        const QVariantList items = r.value("items").toList();
+        QCOMPARE(items.size(), 3);
+        QCOMPARE(items[0].toMap().value("id").toString(), QString("disk"));
+        QCOMPARE(items[1].toMap().value("id").toString(), QString("run-bad"));
+        QCOMPARE(items[2].toMap().value("id").toString(), QString("merge"));
+    }
+
+    void recapGroupsByProject()
+    {
+        auto e = [](const QString &id, const QString &meta, const QString &kind, const QString &status, qint64 time) {
+            return QVariantMap{{"id", id}, {"meta", meta}, {"kind", kind}, {"status", status}, {"time", time}, {"title", id}};
+        };
+        const qint64 since = 1000;
+        const QList<QVariantMap> entries{
+            e("hub-1", "The Hub", "run", "good", since + 1),
+            e("hub-2", "The Hub", "run", "good", since + 2),
+            e("hub-3", "The Hub", "run", "bad", since + 3),
+            e("atilia-1", "Atilia", "run", "good", since + 9),
+            e("atilia-go", "Atilia", "run", "running", since - 50),
+            e("disk", "", "alert", "warn", since + 4),
+            e("seen", "Argus", "run", "bad", since + 8),
+        };
+        const QVariantMap r = Activity::recapFor(entries, since, 6, {"seen"});
+        const QVariantList rows = r.value("rows").toList();
+        QCOMPARE(rows.size(), 3);  // The Hub, the disk alert, Atilia; Argus was reviewed
+        const QVariantMap hub = rows[0].toMap();
+        QCOMPARE(hub.value("project").toString(), QString("The Hub"));
+        QCOMPARE(hub.value("count").toInt(), 3);
+        QCOMPARE(hub.value("done").toInt(), 2);
+        QCOMPARE(hub.value("failed").toInt(), 1);
+        QCOMPARE(hub.value("status").toString(), QString("bad"));
+        QCOMPARE(hub.value("entry").toMap().value("id").toString(), QString("hub-3"));
+        QCOMPARE(rows[1].toMap().value("entry").toMap().value("id").toString(), QString("disk"));
+        const QVariantMap atilia = rows[2].toMap();
+        QCOMPARE(atilia.value("running").toInt(), 1);
+        QCOMPARE(atilia.value("done").toInt(), 1);
+        QCOMPARE(atilia.value("status").toString(), QString("running"));
+        QCOMPARE(r.value("failed").toInt(), 1);  // the reviewed failure doesn't count
+    }
+
+    void reviewedIsRemembered()
+    {
+        QTemporaryDir dir;
+        ActivityPaths paths;
+        paths.state = dir.filePath("state");
+        paths.share = dir.filePath("share");
+        paths.briefs = dir.filePath("briefs");
+        paths.conversations = dir.filePath("conversations");
+        paths.seenFile = dir.filePath("seen.json");
+        QDir().mkpath(paths.share + "/jobs/1202-1");
+        QFile job(paths.share + "/jobs/1202-1/job.json");
+        QVERIFY(job.open(QIODevice::WriteOnly));
+        job.write(QString(R"({"id":"1202-1","status":"failed","task":"Fix the thing properly please.","started":"%1","finished":"%1"})")
+                      .arg(QDateTime::currentDateTimeUtc().toString(Qt::ISODate)).toUtf8());
+        job.close();
+        {
+            Activity a(paths);
+            a.poll();
+            QTRY_COMPARE(a.recap().value("failed").toInt(), 1);
+            a.setReviewed("job:1202-1", true);
+            QCOMPARE(a.recap().value("failed").toInt(), 0);
+            QCOMPARE(a.reviewedList(), QStringList({"job:1202-1"}));
+        }
+        Activity b(paths);
+        b.poll();
+        QCOMPARE(b.reviewedList(), QStringList({"job:1202-1"}));
+        QCOMPARE(b.recap().value("failed").toInt(), 0);
+        b.setReviewed("job:1202-1", false);
+        QCOMPARE(b.recap().value("failed").toInt(), 1);
+    }
+
+    void loopStatusIsSummedUp()
+    {
+        QVERIFY(Kit::parseLoop("not json").isEmpty());
+        QVERIFY(Kit::parseLoop("{}").isEmpty());
+        // Off with no cards: nothing to show.
+        const QVariantMap off = Kit::parseLoop(R"({"lane":"loop:alex","enabled":false,"not_now":"","products":{"pgou":{"stages":{},"active":[]}}})");
+        QVERIFY(!off.value("shown").toBool());
+        QCOMPARE(off.value("state").toString(), QString("off"));
+        const QVariantMap on = Kit::parseLoop(
+            R"({"lane":"loop:alex","enabled":true,"not_now":"paused: holiday","at":"2026-12-02 15:10",)"
+            R"("budget":{"builds":[3,8],"reviews":[5,16]},"running":[{"card":"T26-1"}],)"
+            R"("products":{"pgou":{"active":[{"code":"T26-1","title":"Fix","stage":"Building","blocked":false,"pr":""},)"
+            R"({"code":"T26-2","title":"Ask","stage":"Building","blocked":true,"pr":"javascript:void"},)"
+            R"({"code":"","stage":"Checking"}]},"pdm":{"error":"unreadable"}}})");
+        QVERIFY(on.value("shown").toBool());
+        QCOMPARE(on.value("state").toString(), QString("paused"));
+        QCOMPARE(on.value("builds").toString(), QString("3/8"));
+        QCOMPARE(on.value("reviews").toString(), QString("5/16"));
+        QCOMPARE(on.value("running").toInt(), 1);
+        QCOMPARE(on.value("waiting").toInt(), 1);
+        QCOMPARE(on.value("cards").toList().size(), 2);
+        QCOMPARE(on.value("counts").toMap().value("Building").toInt(), 2);
+        QVERIFY(on.value("cards").toList().at(1).toMap().value("pr").toString().isEmpty());
+        QCOMPARE(on.value("hubError").toString(), QString("pdm: unreadable"));
+
+        // Stale, Hub errors, what it did lately and the per-card details.
+        const QDateTime later = QDateTime::fromString("2026-12-02 16:00", "yyyy-MM-dd HH:mm");
+        const QVariantMap full = Kit::parseLoop(
+            R"({"lane":"loop:alex","enabled":true,"not_now":"","at":"2026-12-02 15:10",)"
+            R"("last_tick":{"hub_errors":["pgou: timed out"]},)"
+            R"("recent":[{"ts":"2026-12-02T14:00:00","card":"T26-1","event":"build_started"},)"
+            R"({"ts":"2026-12-02T14:40:00","card":"T26-1","event":"build_finished","outcome":"pr"},)"
+            R"({"ts":"2026-12-02T14:41:00","event":"mystery"},)"
+            R"({"ts":"2026-12-02T15:05:00","card":"T26-1","event":"stage","to":"PR review"}],)"
+            R"("products":{"pgou":{"active":[{"code":"T26-1","title":"Fix","stage":"PR review","blocked":false,)"
+            R"("pr":"https://github.com/o/r/pull/1","preview":"http://evil","waiting_on":"fil@example.com","since":"2026-12-02 15:05",)"
+            R"("attempts":1,"mine":true},{"code":"T26-3","title":"Big","stage":"Approved","blocked":true,"why":"size","mine":false}]}}})",
+            later);
+        QVERIFY(full.value("stale").toBool());
+        QCOMPARE(full.value("ago").toInt(), 50);
+        QCOMPARE(full.value("hubError").toString(), QString("pgou: timed out"));
+        const QVariantList recent = full.value("recent").toList();
+        QCOMPARE(recent.size(), 3);   // the unknown event is left out
+        QCOMPARE(recent.at(0).toMap().value("text").toString(), QString("moved to PR review"));
+        QCOMPARE(recent.at(0).toMap().value("time").toString(), QString("15:05"));
+        QCOMPARE(recent.at(1).toMap().value("text").toString(), QString("build finished with a pull request"));
+        const QVariantMap first = full.value("cards").toList().at(0).toMap();
+        QCOMPARE(first.value("waitingOn").toString(), QString("fil"));
+        QVERIFY(first.value("preview").toString().isEmpty());
+        QCOMPARE(first.value("pr").toString(), QString("https://github.com/o/r/pull/1"));
+        QCOMPARE(first.value("since").toString(), QString("2026-12-02 15:05"));
+        const QVariantMap second = full.value("cards").toList().at(1).toMap();
+        QCOMPARE(second.value("why").toString(), QString("size"));
+        QVERIFY(!second.value("mine").toBool());
+        QVERIFY(!Kit::parseLoop(R"({"lane":"x","enabled":false,"at":"2020-01-01 00:00"})", later).value("stale").toBool());
+    }
+
+    void forYouStepsAreCheckedAndActedOn()
+    {
+        // Only well-formed ids reach jarvis-human.
+        QVERIFY(Kit::validHumanId("t:12"));
+        QVERIFY(Kit::validHumanId("r:1202-100000-shop:0a1b2c3d"));
+        QVERIFY(Kit::validHumanId("hub:T26-553"));
+        QVERIFY(Kit::validHumanId("hub:T26-553:0a1b2c3d"));   // a step copied from a loop card
+        QVERIFY(!Kit::validHumanId("hub:T26-553:../x y"));
+        QVERIFY(!Kit::validHumanId("r:../x:0a1b2c3d"));
+        QVERIFY(!Kit::validHumanId("t:1; rm -rf ~"));
+        QVERIFY(!Kit::validHumanId("--all"));
+        const QVariantMap parsed = Kit::parseHuman(
+            R"({"me":"Sam","hub":"weird","items":[{"uid":"t:1","text":"Buy an adapter","open":true},)"
+            R"({"uid":"bad id","text":"x","open":true},{"uid":"hub:T26-7","text":"Sign it","open":false,"done":"2026-12-02 10:00"}]})");
+        QCOMPARE(parsed.value("items").toList().size(), 2);
+        QCOMPARE(parsed.value("open").toInt(), 1);
+        QCOMPARE(parsed.value("hub").toString(), QString("off"));
+        QCOMPARE(parsed.value("me").toString(), QString("Sam"));
+        QVERIFY(Kit::parseHuman("not json").isEmpty());
+
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        const QString log = dir.filePath("human.log");
+        script(paths.bin + "/jarvis-human", QString(
+            "#!/bin/sh\nprintf '%s|' \"$@\" >> '%1'\necho >> '%1'\n"
+            "[ \"$1\" = list ] && echo '{\"me\":\"Sam\",\"hub\":\"ok\",\"items\":[{\"uid\":\"t:1\",\"text\":\"Buy an adapter\",\"open\":true}]}'\n"
+            "exit 0\n").arg(log));
+        Kit kit(paths);
+        QVERIFY(kit.hasHuman());
+        kit.loadHuman(true);
+        QTRY_COMPARE(kit.humanOpen(), 1);
+        QCOMPARE(kit.humanHub(), QString("ok"));
+        QCOMPARE(kit.humanName(), QString("Sam"));
+        QVERIFY(kit.humanAction("snooze", "t:1", "7"));
+        QVERIFY(!kit.humanAction("snooze", "t:1", "soon"));
+        QVERIFY(!kit.humanAction("delete", "t:1"));
+        QVERIFY(!kit.humanAction("done", "../etc"));
+        // An answer goes with done only for a loop card, as one argument, squeezed and capped.
+        QVERIFY(!kit.humanAction("done", "t:1", "an answer"));
+        QVERIFY(kit.humanAction("done", "hub:T26-5", "  --all\n  use   the  old one "));
+        QTRY_VERIFY(readFile(log).contains("done|hub:T26-5|--all use the old one|"));
+        QVERIFY(kit.addHuman("  Book   the dentist "));
+        QVERIFY(!kit.addHuman("   "));
+        QTRY_VERIFY(readFile(log).contains("snooze|t:1|7|"));
+        QTRY_VERIFY(readFile(log).contains("add|Book the dentist|"));
+        QVERIFY(readFile(log).contains("list|--json|--refresh|"));
+        QVERIFY(!readFile(log).contains("soon"));
+    }
+
+    void dailyQuestionIsAnsweredSkippedOrPutOff()
+    {
+        const QString today = QDate::currentDate().toString(Qt::ISODate);
+        // Only today's, unfinished set is waiting.
+        const QByteArray two = QString(R"({"date":"%1","topic":"hobbies","questions":["What do you build?","Where?"],"i":1,"tries":1})").arg(today).toUtf8();
+        QVariantMap q = Kit::parseInterview(two, today);
+        QVERIFY(q.value("waiting").toBool());
+        QCOMPARE(q.value("text").toString(), QString("Where?"));
+        QCOMPARE(q.value("number").toInt(), 2);
+        QCOMPARE(q.value("count").toInt(), 2);
+        QCOMPARE(q.value("topic").toString(), QString("hobbies"));
+        QVERIFY(!Kit::parseInterview(two, "2020-01-01").value("asked").toBool());
+        q = Kit::parseInterview(QString(R"({"date":"%1","questions":["A?"],"i":0,"closed":true})").arg(today).toUtf8(), today);
+        QVERIFY(q.value("asked").toBool());
+        QVERIFY(!q.value("waiting").toBool());
+        QVERIFY(!Kit::parseInterview(QString(R"({"date":"%1","questions":["A?"],"i":1})").arg(today).toUtf8(), today).value("waiting").toBool());
+        QVERIFY(!Kit::parseInterview("nope", today).value("waiting").toBool());
+
+        // The same first words jarvis-personal takes as skip / not now.
+        QCOMPARE(Kit::answerIntent("Later this year, a marathon"), QString("stop"));
+        QCOMPARE(Kit::answerIntent("  not now"), QString("stop"));
+        QCOMPARE(Kit::answerIntent("Don't know"), QString("skip"));
+        QCOMPARE(Kit::answerIntent("Next spring"), QString("skip"));
+        QCOMPARE(Kit::answerIntent("Nextcloud, mostly"), QString());
+        QCOMPARE(Kit::answerIntent("Woodwork in the garage"), QString());
+
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        const QString log = dir.filePath("personal.log");
+        script(paths.bin + "/jarvis-personal", QString(
+            "#!/bin/sh\nprintf '%s|' \"$@\" >> '%1'\necho >> '%1'\necho 'Noted.'\nexit 0\n").arg(log));
+        Kit off(paths);
+        QVERIFY(!off.hasInterview());   // installed, but not switched on
+        QDir().mkpath(paths.config + "/personal");
+        write(paths.config + "/personal/settings.env", "JARVIS_PERSONAL=\"dates interview\"  # on\n");
+        QDir().mkpath(paths.personal);
+        write(paths.personal + "/interview.json", two);
+
+        Kit kit(paths);
+        QVERIFY(kit.hasInterview());
+        kit.loadQuestion();
+        QVERIFY(kit.question().value("waiting").toBool());
+        QVERIFY(!kit.askQuestionNow());                         // already asked today
+        QVERIFY(!kit.answerQuestion("   "));
+        QVERIFY(!kit.answerQuestion("Later, maybe a shed"));    // would be read as Not now
+        QSignalSpy answered(&kit, &Kit::questionAnswered);
+        QVERIFY(kit.answerQuestion("  In the   garage "));
+        QVERIFY(!kit.skipQuestion());                           // one at a time
+        QTRY_COMPARE(answered.size(), 1);
+        QCOMPARE(answered.first().first().toString(), QString("Noted."));
+        QVERIFY(kit.skipQuestion());
+        QTRY_VERIFY(!kit.questionBusy());
+        QVERIFY(kit.notNowQuestion());
+        QTRY_VERIFY(!kit.questionBusy());
+        const QString calls = QString::fromUtf8(readFile(log));
+        QVERIFY(calls.contains("answer|In the garage|"));
+        QVERIFY(calls.contains("answer|skip|"));
+        QVERIFY(calls.contains("answer|not now|"));
+        QVERIFY(!calls.contains("Later"));
+
+        // Nothing asked yet: Ask now runs the interview and reads it back.
+        QFile::remove(paths.personal + "/interview.json");
+        script(paths.bin + "/jarvis-personal", QString(
+            "#!/bin/sh\nprintf '%s|' \"$@\" >> '%1'\necho >> '%1'\n"
+            "[ \"$1\" = interview ] && printf '{\"date\":\"%2\",\"topic\":\"food\",\"questions\":[\"Favourite soup?\"],\"i\":0}' > '%3'\n"
+            "exit 0\n").arg(log, today, paths.personal + "/interview.json"));
+        kit.loadQuestion();
+        QVERIFY(!kit.question().value("asked").toBool());
+        QVERIFY(kit.askQuestionNow());
+        QTRY_VERIFY(kit.question().value("waiting").toBool());
+        QCOMPARE(kit.question().value("text").toString(), QString("Favourite soup?"));
+        QVERIFY(readFile(log).contains("interview|\n"));
+    }
+
+    void failedRunsRestartTheWayTheyStarted()
+    {
+        const QVariantList agents = Kit::parseAgents(R"({"atilia":{"title":"Atilia","repo":"~/Work/atilia","session":"s"}})");
+        const QString jobs = "/srv/a/.local/share/jarvis/jobs";
+        // An agent's run goes back to the agent, without the "Title: " jarvis-agent added.
+        QVariantMap plan = Kit::retryPlan(
+            R"({"id":"1202-122518-atilia","status":"failed","source":"agent","cwd":"/srv/a/Work/atilia","task":"Atilia: Give the pages titles."})",
+            agents, jobs);
+        QCOMPARE(plan.value("program").toString(), QString("jarvis-agent"));
+        QCOMPARE(plan.value("args").toStringList(), QStringList({"run", "atilia", "Give the pages titles."}));
+        // A code job keeps its folder; a research job that ran in its own job folder doesn't need one.
+        plan = Kit::retryPlan(R"({"id":"1202-1-77","status":"done","source":"voice","cwd":"/srv/a/Work/shop","task":"fix it"})", agents, jobs);
+        QCOMPARE(plan.value("program").toString(), QString("jarvis-do"));
+        QCOMPARE(plan.value("args").toStringList(), QStringList({"--cwd", "/srv/a/Work/shop", "--source", "retry", "fix it"}));
+        plan = Kit::retryPlan(QString(R"({"id":"1202-1-78","status":"failed","cwd":"%1/1202-1-78","task":"look it up"})").arg(jobs).toUtf8(), agents, jobs);
+        QCOMPARE(plan.value("args").toStringList(), QStringList({"--source", "retry", "look it up"}));
+        // Still running, an unknown agent, or nothing to run: no plan.
+        QVERIFY(Kit::retryPlan(R"({"id":"1","status":"running","task":"x"})", agents, jobs).isEmpty());
+        QVERIFY(Kit::retryPlan(R"({"id":"1202-1-ghost","status":"failed","source":"agent","task":"Ghost: x"})", agents, jobs).isEmpty());
+        QVERIFY(Kit::retryPlan("{}", agents, jobs).isEmpty());
+
+        QCOMPARE(Kit::findPrUrl("Opened https://github.com/Org/rp-builder/pull/502 (stacked on #501)."),
+                 QString("https://github.com/Org/rp-builder/pull/502"));
+        QVERIFY(Kit::findPrUrl("See https://github.com/Org/repo/issues/4").isEmpty());
+
+        // retryJob runs the plan with the real script, once.
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        const QString log = dir.filePath("agent.log");
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        script(paths.bin + "/jarvis-agent", QString("#!/bin/sh\nprintf '%s|' \"$@\" >> '%1'\necho >> '%1'\n").arg(log));
+        QDir().mkpath(paths.config);
+        QFile cfg(paths.config + "/agents.json");
+        QVERIFY(cfg.open(QIODevice::WriteOnly));
+        cfg.write(R"({"atilia":{"title":"Atilia","repo":"~/Work/atilia","session":"s"}})");
+        cfg.close();
+        QDir().mkpath(paths.share + "/jobs/1202-122518-atilia");
+        QFile jobFile(paths.share + "/jobs/1202-122518-atilia/job.json");
+        QVERIFY(jobFile.open(QIODevice::WriteOnly));
+        jobFile.write("{\"id\":\"1202-122518-atilia\",\"status\":\"failed\",\"source\":\"agent\",\"task\":\"Atilia: Give the pages titles; it's \\\"fine\\\".\"}");
+        jobFile.close();
+        QFile report(paths.share + "/jobs/1202-122518-atilia/result.md");
+        QVERIFY(report.open(QIODevice::WriteOnly));
+        report.write("Opened https://github.com/Org/atilia/pull/23 for review.\n");
+        report.close();
+        Kit kit(paths);
+        QCOMPARE(kit.jobPrUrl("1202-122518-atilia"), QString("https://github.com/Org/atilia/pull/23"));
+        QVERIFY(kit.jobPrUrl("../etc").isEmpty());
+        QVERIFY(kit.retryJob("1202-122518-atilia"));
+        QVERIFY(!kit.retryJob("1202-122518-atilia"));  // once per session
+        QVERIFY(!kit.retryJob("../x"));
+        QCOMPARE(kit.retried(), QStringList({"1202-122518-atilia"}));
+        QTRY_COMPARE(QString::fromUtf8(readFile(log)).trimmed(), QString("run|atilia|Give the pages titles; it's \"fine\".|"));
+    }
+
+    void recapStartsWhereTheLastVisitEnded()
+    {
+        QTemporaryDir dir;
+        ActivityPaths paths;
+        paths.state = dir.filePath("state");
+        paths.share = dir.filePath("share");
+        paths.briefs = dir.filePath("briefs");
+        paths.conversations = dir.filePath("conversations");
+        paths.seenFile = dir.filePath("seen.json");
+        const qint64 before = QDateTime::currentMSecsSinceEpoch();
+        {
+            // The first time: the last day.
+            Activity first(paths);
+            const qint64 since = first.recap().value("since").toLongLong();
+            QVERIFY(qAbs(before - 24 * 3600 * 1000LL - since) < 5000);
+            first.markVisited();
+        }
+        // The next start picks up where the last visit ended, and "Got it" resets it.
+        Activity second(paths);
+        const qint64 since = second.recap().value("since").toLongLong();
+        QVERIFY(since >= before);
+        QTest::qWait(5);
+        second.dismissRecap();
+        QVERIFY(second.recap().value("since").toLongLong() > since);
+    }
+
+    void paletteMatchesLoosely()
+    {
+        QVERIFY(Activity::fuzzyScore("tl", "Go to Timeline") >= 0);
+        QCOMPARE(Activity::fuzzyScore("xyz", "Go to Timeline"), -1);
+        QCOMPARE(Activity::fuzzyScore("", "anything"), 0);
+        // Word starts and whole words beat scattered letters.
+        QVERIFY(Activity::fuzzyScore("time", "Go to Timeline") > Activity::fuzzyScore("time", "Turn off the wake word"));
+        QVERIFY(Activity::fuzzyScore("opus", "Model: Opus 5.5") > Activity::fuzzyScore("opus", "Open agent: Consulta o PDM (via Uber Sync)"));
+
+        Activity activity(ActivityPaths{});
+        const QVariantList entries{
+            QVariantMap{{"label", "Go to Timeline"}, {"index", 0}},
+            QVariantMap{{"label", "Model: Opus 5.5"}, {"index", 1}},
+            QVariantMap{{"label", "Settings"}, {"hint", "Ctrl+,"}, {"index", 2}},
+        };
+        QCOMPARE(activity.rank(entries, "", 10).size(), 3);
+        const QVariantList found = activity.rank(entries, "opus", 10);
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found.first().toMap().value("index").toInt(), 1);
+        QCOMPARE(activity.rank(entries, "set", 10).first().toMap().value("index").toInt(), 2);
+    }
+
+    void snippetsArePlainText()
+    {
+        QCOMPARE(Activity::plainSnippet("# Title\n\n- **Bold** and `code` with [a link](https://x)\n"),
+                 QString("Bold and code with a link"));
+        const QString longText = Activity::plainSnippet(QString("word ").repeated(100), 40);
+        QVERIFY(longText.size() <= 41);
+        QVERIFY(longText.endsWith("…"));
+    }
+
+    // The whole window, driven from the keyboard alone: views by number, the
+    // timeline's Enter, Esc backing out one step at a time, the palette and
+    // the notification centre.
+    void keyboardFlowWorksWithoutTheMouse()
+    {
+        QTemporaryDir dir;
+        QQuickStyle::setStyle("JarvisStyle");  // the app's: Material plus its own tooltips
+        const BackendPaths backendPaths = fakePaths(dir, "#!/bin/sh\ncat > /dev/null\n");
+        ActivityPaths activityPaths;
+        activityPaths.state = dir.filePath("state");
+        activityPaths.share = dir.filePath("share");
+        activityPaths.briefs = dir.filePath("briefs");
+        activityPaths.conversations = backendPaths.dataDirectory + "/conversations";
+        activityPaths.seenFile = dir.filePath("seen.json");
+        QDir().mkpath(activityPaths.share + "/jobs/1201-a");
+        const QString iso = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+        write(activityPaths.share + "/jobs/1201-a/job.json",
+              QString(R"({"id":"1201-a","status":"done","task":"pdm: Fix the login.","spoken":"Fixed.","started":"%1","finished":"%1"})")
+                  .arg(iso).toUtf8());
+        write(activityPaths.share + "/jobs/1201-a/result.md", "# Report\n\nAll good.");
+
+        Translator translator(dir.filePath("no-language"));
+        Theme theme(dir.filePath("no-theme"));
+        Backend backend(backendPaths);
+        const KitPaths keyboardKit = kitPaths(dir);
+        const QString humanLog = dir.filePath("human.log");
+        script(keyboardKit.bin + "/jarvis-human", QString(
+            "#!/bin/sh\necho \"$*\" >> '%1'\n"
+            "[ \"$1\" = list ] && echo '{\"me\":\"Sam\",\"hub\":\"off\",\"open\":1,\"items\":["
+            "{\"uid\":\"r:1201-a:0123abcd\",\"text\":\"Merge release PR #46\",\"source\":\"report\",\"kind\":\"step\","
+            "\"project\":\"pdm\",\"ref\":\"1201-a\",\"url\":\"\",\"report\":\"\",\"added\":\"2026-12-02 10:00\",\"done\":\"\","
+            "\"snooze\":\"\",\"open\":true}]}'\nexit 0\n").arg(humanLog));
+        Kit kit(keyboardKit);
+        Connections connections(connectionPaths(dir));
+        Activity activity(activityPaths);
+        AgyUsage agyUsage{QString()};  // no agy: no Usage view without the kit
+        QQmlApplicationEngine engine;
+        engine.addImportPath("qrc:/");
+        auto *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("kit", &kit);
+        context->setContextProperty("agyUsage", &agyUsage);
+        context->setContextProperty("connections", &connections);
+        context->setContextProperty("activity", &activity);
+        context->setContextProperty("mod", QStringLiteral("Ctrl+"));
+        context->setContextProperty("isMac", false);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        engine.load(QUrl("qrc:/Main.qml"));
+        QCOMPARE(engine.rootObjects().size(), 1);
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->show();
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QObject *inspector = window->findChild<QObject *>("inspector");
+        QObject *palette = window->findChild<QObject *>("palette");
+        QObject *notifications = window->findChild<QObject *>("notifications");
+        QVERIFY(inspector && palette && notifications);
+        auto view = [&] { return window->property("view").toString(); };
+        // Without the kit the rail is: chat, timeline, commands, connections, guide;
+        // with jarvis-human, For you comes third, with its open count.
+        QCOMPARE(window->property("viewOrder").toStringList(),
+                 QStringList({"chat", "timeline", "foryou", "commands", "connections", "guide"}));
+        QTRY_COMPARE(kit.humanOpen(), 1);
+
+        // Ctrl+2: the timeline, with the newest entry ready; Enter opens its report
+        // in the inspector beside the list.
+        QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier);
+        QTRY_COMPARE(view(), QString("timeline"));
+        QTest::qWait(50);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(inspector->property("opened").toBool());
+        QVERIFY(inspector->property("markdown").toString().contains("All good."));
+        // Esc closes the inspector, then goes back to the chat.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!inspector->property("opened").toBool());
+        QCOMPARE(view(), QString("timeline"));
+        // Not typing: a plain digit switches views too.
+        QTest::keyClick(window, Qt::Key_5);
+        QTRY_COMPARE(view(), QString("connections"));
+        // For you lists the step; done goes to jarvis-human with its id.
+        QTest::keyClick(window, Qt::Key_3);
+        QTRY_COMPARE(view(), QString("foryou"));
+        QVERIFY(kit.humanAction("done", "r:1201-a:0123abcd"));
+        QCOMPARE(kit.humanOpen(), 0);  // straight away, before the list is read again
+        QTRY_VERIFY(readFile(humanLog).contains("done r:1201-a:0123abcd"));
+        QTRY_COMPARE(kit.humanOpen(), 1);  // the fake list still says open: the list read back has the final word
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(view(), QString("chat"));
+        // Typing in the message box, a digit is just text.
+        QTest::keyClick(window, Qt::Key_3);
+        QTest::qWait(50);
+        QCOMPARE(view(), QString("chat"));
+
+        // Ctrl+P opens on a start page (grouped, not every command).
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+        QTRY_VERIFY(palette->property("opened").toBool());
+        QVERIFY(palette->property("browsing").toBool());
+        QVERIFY(palette->property("shownCount").toInt() > 3);
+        // Text nothing matches still offers rows: ask Jarvis, add it to For you.
+        for (const char c : QByteArray("zqxjv"))
+            QTest::keyClick(window, c);
+        QTRY_COMPARE(palette->property("shownCount").toInt(), 2);  // ask Jarvis, or add it to For you
+        QVERIFY(!palette->property("browsing").toBool());
+        for (int i = 0; i < 5; ++i)
+            QTest::keyClick(window, Qt::Key_Backspace);
+        QTRY_VERIFY(palette->property("browsing").toBool());
+
+        // A few letters, Enter.
+        for (const char c : QByteArray("guide"))
+            QTest::keyClick(window, c);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(view(), QString("guide"));
+        QTRY_VERIFY(!palette->property("opened").toBool());
+
+        // Ctrl+J opens the notifications; Esc closes them first, then leaves the view.
+        QTest::keyClick(window, Qt::Key_J, Qt::ControlModifier);
+        QTRY_VERIFY(notifications->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!notifications->property("opened").toBool());
+        QCOMPARE(view(), QString("guide"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(view(), QString("chat"));
+
+        // Tooltips come from the app's style (quiet, elevated), not Material's.
+        QQmlComponent tip(&engine);
+        tip.setData("import QtQuick.Controls\nToolTip { text: \"Hi\" }", QUrl());
+        std::unique_ptr<QObject> tooltip(tip.create(engine.rootContext()));
+        QVERIFY2(tooltip, qPrintable(tip.errorString()));
+        QCOMPARE(tooltip->property("maxWidth").toReal(), 320.0);
+
+        // The inspector marks a run reviewed, and the recap forgets it.
+        QMetaObject::invokeMethod(window, "openEntry", Q_ARG(QVariant, QVariant(activity.entry("job:1201-a"))));
+        QTRY_VERIFY(inspector->property("opened").toBool());
+        QVERIFY(inspector->property("canReview").toBool());
+        QVERIFY(!inspector->property("canRestart").toBool());  // it finished fine
+        QMetaObject::invokeMethod(inspector, "toggleReviewed");
+        QCOMPARE(activity.reviewedList(), QStringList({"job:1201-a"}));
+        QVERIFY(inspector->property("reviewed").toBool());
+        QMetaObject::invokeMethod(inspector, "close");
+
+        // A narrow window folds the chat list away (Ctrl+B still shows it)
+        // and floats the inspector over the content.
+        window->resize(1200, 800);
+        QTRY_VERIFY(!window->property("compact").toBool());
+        QVERIFY(window->property("sidebarVisible").toBool());
+        window->resize(800, 700);
+        QTRY_VERIFY(window->property("compact").toBool());
+        QVERIFY(!window->property("sidebarVisible").toBool());
+        QVERIFY(inspector->property("floating").toBool());
+        QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
+        QTRY_VERIFY(window->property("sidebarVisible").toBool());
+    }
+
     // ---- Session ids ----
 
     void argumentsResumeTheSession()
@@ -313,6 +1070,26 @@ private slots:
         QCOMPARE(reopened.entries()->count(), 4);
     }
 
+    void retryAsksTheLastMessageAgain()
+    {
+        QTemporaryDir dir;
+        const QString stdinLog = dir.filePath("stdin.log");
+        const BackendPaths paths = fakePaths(dir, QString("#!/bin/sh\ncat >> '%1'\necho >> '%1'\ncat '%2'\n")
+                                                     .arg(stdinLog, QString(FIXTURES "/say-hi.ndjson")));
+        Backend backend(paths);
+        QVERIFY(!backend.retry());  // nothing to retry yet
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QVERIFY(backend.send("say hi"));
+        QVERIFY(finished.wait(5000));
+        QVERIFY(backend.retry());
+        QVERIFY(!backend.retry());  // busy
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(backend.entries()->count(), 4);
+        QCOMPARE(backend.entries()->at(2).value("kind").toString(), QString("user"));
+        QCOMPARE(backend.entries()->at(2).value("text").toString(), QString("say hi"));
+        QCOMPARE(QString::fromUtf8(readFile(stdinLog)).trimmed().split('\n'), QStringList({"say hi", "say hi"}));
+    }
+
     void argumentsCarryTheModel()
     {
         const QStringList plain = Backend::claudeArguments({});
@@ -333,17 +1110,22 @@ private slots:
         QVERIFY(lean.at(lean.indexOf("--system-prompt") + 1).contains("no tools"));
         QCOMPARE(lean.at(lean.indexOf("--resume") + 1), QString("abc"));
 
-        const QStringList gemini = Backend::agyArguments({}, {}, "-hi");
+        const QStringList gemini = Backend::agyArguments({}, "gemini-4-neon-high", "-hi");
         QCOMPARE(gemini.at(gemini.indexOf("--model") + 1), QString("gemini-4-neon-high"));
         QCOMPARE(gemini.at(gemini.indexOf("--output-format") + 1), QString("stream-json"));
         QCOMPARE(gemini.last(), QString("--print=-hi"));
         QVERIFY(!gemini.contains("--conversation"));
-        const QStringList resumed = Backend::agyArguments("conv-1", "max", "hi");
-        QCOMPARE(resumed.at(resumed.indexOf("--model") + 1), QString("gemini-4-neon-xhigh"));
+        const QStringList resumed = Backend::agyArguments("conv-1", "gemini-pro-orchestrator", "hi");
+        QCOMPARE(resumed.at(resumed.indexOf("--model") + 1), QString("gemini-pro-orchestrator"));
         QCOMPARE(resumed.at(resumed.indexOf("--conversation") + 1), QString("conv-1"));
 
-        QCOMPARE(Backend::modelChoices(false).size(), 5);
-        QCOMPARE(Backend::modelChoices(true).last().toMap().value("id").toString(), QString("gemini-4-neon"));
+        QCOMPARE(Backend::modelChoices({}).size(), 5);
+        const QVariantList all = Backend::modelChoices(AgyModels::parse(AgyModels::builtIn()));
+        QCOMPARE(all.size(), 5 + 6);
+        QCOMPARE(all.at(4).toMap().value("group").toString(), QString("Claude"));
+        QCOMPARE(all.at(5).toMap().value("id").toString(), QString("gemini-4-neon"));
+        QCOMPARE(all.last().toMap().value("group").toString(), QString("Antigravity"));
+        QCOMPARE(all.last().toMap().value("id").toString(), QString("gemini-pro-orchestrator-argon"));
     }
 
     void backendRemembersTheModelPerChat()
@@ -403,8 +1185,9 @@ private slots:
         BackendPaths paths = fakePaths(dir, QString("#!/bin/sh\necho \"$*\" >> '%1'\ncat > /dev/null\ncat '%2'\n")
             .arg(claudeLog, QString(FIXTURES "/say-hi.ndjson")));
         paths.agy = dir.filePath("agy");
-        script(paths.agy, QString("#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done >> '%1'\necho --- >> '%1'\ncat '%2'\n")
-            .arg(agyLog, QString(FIXTURES "/agy-tool-use.ndjson")));
+        script(paths.agy, QString("#!/bin/sh\n[ \"$1\" = models ] && exec cat '%3'\n"
+                                  "for a in \"$@\"; do echo \"$a\"; done >> '%1'\necho --- >> '%1'\ncat '%2'\n")
+            .arg(agyLog, QString(FIXTURES "/agy-tool-use.ndjson"), QString(FIXTURES "/agy-models.txt")));
 
         Backend backend(paths);
         QSignalSpy finished(&backend, &Backend::replyFinished);
@@ -611,6 +1394,107 @@ private slots:
         QCOMPARE(mac.last(), QString("tell application \"Terminal\" to do script \"cd '/Users/me/My Work' && '/usr/local/bin/gemini' '--resume' '8f14'\""));
     }
 
+    void geminiModelsComeFromAgyByFamily()
+    {
+        QFile file(FIXTURES "/agy-models.txt");  // a real `agy models` listing
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QList<AgyFamily> families = AgyModels::parse(file.readAll());
+        QStringList ids, labels;
+        for (const auto &f : families) {
+            ids << f.id;
+            labels << f.label;
+        }
+        // Claude through agy is left out: Claude has its own entries.
+        QCOMPARE(ids, QStringList({"gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-pro-orchestrator-neon",
+                                   "gemini-pro-orchestrator", "gemini-pro-orchestrator-argon"}));
+        QCOMPARE(labels, QStringList({"Gemini 4 Neon", "Gemini 4 Carbon", "Gemini 4 Hydrogen", "Orchestrator (Neon)",
+                                      "Orchestrator (Carbon)", "Orchestrator (Argon)"}));
+        // Listed high, xhigh, medium, low; kept in order.
+        QCOMPARE(families[0].efforts, QStringList({"low", "medium", "high", "xhigh"}));
+        QCOMPARE(families[1].efforts, QStringList({"low", "medium", "high"}));
+        QVERIFY(families[3].efforts.isEmpty());
+        QCOMPARE(families, AgyModels::parse(AgyModels::builtIn()));
+
+        const AgyFamily &neon = families[0], &carbon = families[1], &orchestrator = families[4];
+        QCOMPARE(AgyModels::modelFor(neon, ""), QString("gemini-4-neon-high"));
+        QCOMPARE(AgyModels::modelFor(neon, "max"), QString("gemini-4-neon-xhigh"));
+        QCOMPARE(AgyModels::modelFor(neon, "low"), QString("gemini-4-neon-low"));
+        QCOMPARE(AgyModels::modelFor(carbon, "xhigh"), QString("gemini-4-carbon-high"));  // nearest
+        QCOMPARE(AgyModels::modelFor(carbon, "max"), QString("gemini-4-carbon-high"));
+        QCOMPARE(AgyModels::modelFor(carbon, "medium"), QString("gemini-4-carbon-medium"));
+        QCOMPARE(AgyModels::effortFor(orchestrator, "high"), QString());
+        QCOMPARE(AgyModels::modelFor(orchestrator, "high"), QString("gemini-pro-orchestrator"));
+
+        // A family with gaps: a tie goes to the higher level.
+        const auto gappy = AgyModels::parse("gemini-x-low\tX (Low)\ngemini-x-high\tX (High)\n");
+        QCOMPARE(AgyModels::effortFor(gappy.first(), "medium"), QString("high"));
+        QVERIFY(AgyModels::parse("Fetching available models...\nnot a listing\n").isEmpty());
+    }
+
+    void geminiListIsCachedAndRefreshed()
+    {
+        QTemporaryDir dir;
+        BackendPaths paths = fakePaths(dir, "#!/bin/sh\nexit 0\n");
+        paths.agy = dir.filePath("agy");
+        // A slow agy: the built-in list is there at once, the new one when it answers.
+        script(paths.agy, "#!/bin/sh\nsleep 1\nprintf 'gemini-5-zinc-low\\tGemini 5 Zinc (Low)\\ngemini-5-zinc-high\\tGemini 5 Zinc (High)\\n'\n");
+        {
+            Backend backend(paths);
+            QCOMPARE(backend.models().size(), 5 + 6);
+            QSignalSpy changed(&backend, &Backend::modelsChanged);
+            QVERIFY(changed.wait(5000));
+            QCOMPARE(backend.models().size(), 5 + 1);
+            QCOMPARE(backend.models().last().toMap().value("label").toString(), QString("Gemini 5 Zinc"));
+            QVERIFY(QFile::exists(paths.agyModelsCache));
+            backend.setModel("gemini-5-zinc");
+            backend.setEffort("medium");
+            QCOMPARE(backend.effortFor("gemini-5-zinc", "medium"), QString("high"));
+            QCOMPARE(backend.modelLabel(), QString("Gemini 5 Zinc · high"));
+            QCOMPARE(backend.effortFor("claude-opus-5-5", "medium"), QString("medium"));
+        }
+        // agy failing now: the cached list stays, so the pick still holds.
+        script(paths.agy, "#!/bin/sh\nexit 1\n");
+        {
+            Backend backend(paths);
+            QCOMPARE(backend.models().size(), 5 + 1);
+            QCOMPARE(backend.model(), QString("gemini-5-zinc"));
+            QTest::qWait(300);
+            QCOMPARE(backend.models().size(), 5 + 1);
+        }
+        // No cache and a failing agy: the built-in list.
+        QFile::remove(paths.agyModelsCache);
+        Backend fallback(paths);
+        QCOMPARE(fallback.models().size(), 5 + 6);
+        QCOMPARE(fallback.model(), QString());  // Zinc isn't offered any more
+    }
+
+    void eachGeminiFamilyRunsWithItsModelId()
+    {
+        QTemporaryDir dir;
+        const QString agyLog = dir.filePath("agy.log");
+        BackendPaths paths = fakePaths(dir, "#!/bin/sh\nexit 0\n");
+        paths.agy = dir.filePath("agy");
+        script(paths.agy, QString("#!/bin/sh\n[ \"$1\" = models ] && exec cat '%3'\n"
+                                  "echo \"$2\" >> '%1'\ncat '%2'\n")
+            .arg(agyLog, QString(FIXTURES "/agy-tool-use.ndjson"), QString(FIXTURES "/agy-models.txt")));
+        Backend backend(paths);
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        const QList<QPair<QString, QString>> picks{{"gemini-4-neon", "max"},       {"gemini-4-carbon", "xhigh"},
+                                                   {"gemini-4-hydrogen", "low"},   {"gemini-pro-orchestrator-neon", "high"},
+                                                   {"gemini-pro-orchestrator", ""}, {"gemini-pro-orchestrator-argon", "max"}};
+        for (const auto &pick : picks) {
+            backend.newChat();
+            backend.setModel(pick.first);
+            backend.setEffort(pick.second);
+            QCOMPARE(backend.model(), pick.first);
+            QVERIFY(backend.send("hi"));
+            QVERIFY(finished.wait(5000));
+        }
+        QCOMPARE(QString::fromUtf8(readFile(agyLog)).trimmed().split('\n'),
+                 QStringList({"gemini-4-neon-xhigh", "gemini-4-carbon-high", "gemini-4-hydrogen-low",
+                              "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator", "gemini-pro-orchestrator-argon"}));
+    }
+
     void backendStartsFreshWhenTheSessionIsGone()
     {
         QTemporaryDir dir;
@@ -744,6 +1628,16 @@ private slots:
         QVERIFY(html.contains("https://example.com"));
     }
 
+    void markdownHeadingsStayCalm()
+    {
+        Backend backend(BackendPaths{});
+        const QString html = backend.markdownHtml("# Morning brief\n\n## Email\n\nBody", "#7aa2f7", "#24283b");
+        // A step above the 14px reading text, not a poster.
+        QVERIFY(html.contains("font-size:17px"));
+        QVERIFY(html.contains("font-size:15px"));
+        QVERIFY(!html.contains("xx-large") && !html.contains("x-large"));
+    }
+
     void portugueseCoversEveryString()
     {
         QFile catalog(":/i18n/pt.json");
@@ -779,6 +1673,76 @@ private slots:
         QVERIFY(!spoken.contains("https"));
         QVERIFY(spoken.contains("Standup at 10:00"));
         QVERIFY(!spoken.contains("code\n"));
+    }
+
+    // ---- Antigravity usage ----
+
+    void agyUsageIsParsed()
+    {
+        QFile fixture(QStringLiteral(FIXTURES) + "/agy-usage.json");
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        const QVariantList groups = AgyUsage::parse(fixture.readAll());
+        QCOMPARE(groups.size(), 2);
+        const QVariantMap gemini = groups.at(0).toMap();
+        QCOMPARE(gemini.value("name").toString(), QString("Gemini Models"));
+        QVERIFY(!gemini.value("models").toString().startsWith("Models within"));
+        const QVariantList buckets = gemini.value("buckets").toList();
+        QCOMPARE(buckets.size(), 2);
+        // The 5-hour window comes first; used is 1 - remaining_fraction.
+        QCOMPARE(buckets.at(0).toMap().value("window").toString(), QString("5h"));
+        QVERIFY(qAbs(buckets.at(0).toMap().value("used").toDouble() - (1 - 0.9663993716239929)) < 1e-9);
+        QCOMPARE(buckets.at(0).toMap().value("reset").toLongLong(),
+                 QDateTime::fromString("2026-12-02T18:34:05Z", Qt::ISODate).toMSecsSinceEpoch());
+        QCOMPARE(buckets.at(1).toMap().value("window").toString(), QString("weekly"));
+        QVERIFY(qAbs(buckets.at(1).toMap().value("used").toDouble() - (1 - 0.9774772524833679)) < 1e-9);
+        // Untouched limits report 1970: 0% used, no countdown.
+        const QVariantMap other = groups.at(1).toMap();
+        QCOMPARE(other.value("name").toString(), QString("Claude and GPT models"));
+        for (const auto &b : other.value("buckets").toList()) {
+            QCOMPARE(b.toMap().value("used").toDouble(), 0.0);
+            QCOMPARE(b.toMap().value("reset").toLongLong(), qint64(0));
+        }
+        // An unused bucket that still says something was used shows 0% too.
+        const QVariantList stale = AgyUsage::parse(R"({"command":{"data":{"groups":[{"name":"G","buckets":[
+            {"window":"5h","remaining_fraction":0.5,"reset_time":"1970-01-01T00:00:00Z"}]}]}}})");
+        QCOMPARE(stale.value(0).toMap().value("buckets").toList().value(0).toMap().value("used").toDouble(), 0.0);
+        QVERIFY(AgyUsage::parse("not json").isEmpty());
+        QVERIFY(AgyUsage::parse(R"({"status":"ERROR","response":"Not signed in"})").isEmpty());
+        // A line of chatter before the JSON is fine.
+        fixture.seek(0);
+        QCOMPARE(AgyUsage::parse("Updating...\n" + fixture.readAll()).size(), 2);
+    }
+
+    void agyUsageRunsAgyAndSaysWhenItIsOff()
+    {
+        QTemporaryDir dir;
+        AgyUsage missing{QString()};
+        QVERIFY(!missing.installed());
+        QCOMPARE(missing.state(), QString("off"));
+        missing.refresh();
+        QCOMPARE(missing.state(), QString("off"));
+
+        const QString args = dir.filePath("args");
+        const QString good = dir.filePath("agy");
+        script(good, QString("#!/bin/sh\necho \"$*\" > '%1'\ncat '%2'\n").arg(args, QStringLiteral(FIXTURES) + "/agy-usage.json"));
+        AgyUsage usage(good);
+        QCOMPARE(usage.state(), QString("checking"));
+        usage.refresh();
+        QTRY_COMPARE(usage.state(), QString("ok"));
+        QCOMPARE(QString::fromUtf8(readFile(args)).trimmed(), QString("usage --json"));
+        QCOMPARE(usage.groups().size(), 2);
+        QCOMPARE(usage.peakGroup(), QString("Gemini Models"));
+        QCOMPARE(usage.peakWindow(), QString("5h"));
+        QVERIFY(qAbs(usage.peak() - (1 - 0.9663993716239929)) < 1e-9);
+
+        // Signed out: agy fails, and the card goes quiet.
+        const QString signedOut = dir.filePath("agy-out");
+        script(signedOut, "#!/bin/sh\necho 'Please sign in' >&2\nexit 1\n");
+        AgyUsage off(signedOut);
+        off.refresh();
+        QTRY_COMPARE(off.state(), QString("off"));
+        QVERIFY(off.groups().isEmpty());
+        QCOMPARE(off.peak(), 0.0);
     }
 
     // ---- Jarvis kit views ----
@@ -1850,7 +2814,10 @@ private slots:
     {
         QTemporaryDir dir;
         Theme theme(dir.path());
-        QCOMPARE(theme.accent(), QString("#FFD60A"));
+        // Jarvis yellow, toned down, with dark text on it.
+        const auto accent = Theme::oklch(theme.accent());
+        QVERIFY(qAbs(accent[2] - Theme::oklch("#FFD60A")[2]) < 3);
+        QVERIFY(accent[1] <= .121);
         QCOMPARE(theme.accentForeground(), QString("black"));
         QVERIFY(theme.dark());
     }
@@ -1861,11 +2828,64 @@ private slots:
         QDir(dir.path()).mkpath("theme");
         write(dir.path() + "/theme/colors.toml", "accent = \"#112233\"\nbackground = \"#fafafa\"\nforeground = '#222222'\n");
         Theme theme(dir.path());
-        QCOMPARE(theme.accent(), QString("#112233"));
+        // The theme's accent hue, lifted to read on a light canvas.
+        QVERIFY(qAbs(Theme::oklch(theme.accent())[2] - Theme::oklch("#112233")[2]) < 3);
         QCOMPARE(theme.accentForeground(), QString("white"));
-        QCOMPARE(theme.background(), QString("#fafafa"));
-        QCOMPARE(theme.foreground(), QString("#222222"));
+        QVERIFY(qAbs(Theme::oklch(theme.background())[0] - Theme::oklch("#fafafa")[0]) < .01);
+        QVERIFY(Theme::oklch(theme.foreground())[0] < .4);
         QVERIFY(!theme.dark());
+    }
+
+    void themeDerivesACalmPalette()
+    {
+        // Tokyo Night and Catppuccin Latte: loud themes, quiet app.
+        const QHash<QString, QString> night{{"background", "#1a1b26"}, {"foreground", "#a9b1d6"},
+                                            {"accent", "#7aa2f7"}, {"red", "#f7768e"}, {"green", "#9ece6a"}};
+        const QHash<QString, QString> latte{{"background", "#eff1f5"}, {"foreground", "#4c4f69"},
+                                            {"accent", "#1e66f5"}, {"red", "#d20f39"}, {"green", "#40a02b"}};
+        for (const bool dark : {true, false}) {
+            const auto t = Theme::derive(dark ? night : latte, dark);
+            // Surfaces: near-neutral, in small even steps from the chrome up.
+            double previous = -1;
+            for (const char *key : {"sidebar", "background", "surface"}) {
+                const auto c = Theme::oklch(t.value(key));
+                QVERIFY2(c[1] < .01, key);
+                QVERIFY2(c[0] > previous && (previous < 0 || c[0] - previous < .03), key);
+                previous = c[0];
+            }
+            // Hairlines and fills are translucent, so they work on any layer.
+            for (const char *key : {"border", "borderStrong", "hover", "selection", "accentSoft"})
+                QVERIFY2(QColor(t.value(key)).alphaF() < .5, key);
+            // Three text levels, each further from the canvas than the next.
+            const double canvas = Theme::oklch(t.value("background"))[0];
+            const double strong = qAbs(Theme::oklch(t.value("strong"))[0] - canvas);
+            const double body = qAbs(Theme::oklch(t.value("foreground"))[0] - canvas);
+            const double muted = qAbs(Theme::oklch(t.value("muted"))[0] - canvas);
+            const double subtle = qAbs(Theme::oklch(t.value("subtle"))[0] - canvas);
+            QVERIFY(strong > body && body > muted && muted > subtle && subtle > .28);
+            // One restrained accent and quieter status colours, same hues.
+            const auto accent = Theme::oklch(t.value("accent"));
+            QVERIFY(accent[1] <= .151);
+            QVERIFY(qAbs(accent[2] - Theme::oklch(dark ? "#7aa2f7" : "#1e66f5")[2]) < 3);
+            const auto danger = Theme::oklch(t.value("danger")), red = Theme::oklch(dark ? "#f7768e" : "#d20f39");
+            QVERIFY(danger[1] < red[1]);
+            QVERIFY(qAbs(danger[2] - red[2]) < 3);
+        }
+    }
+
+    void themeHasStatusColours()
+    {
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("theme");
+        write(dir.path() + "/theme/colors.toml", "background = \"#1a1b26\"\ngreen = \"#9ece6a\"\nyellow = '#e0af68'\n");
+        Theme theme(dir.path());
+        // The theme's green and yellow, a little quieter.
+        QVERIFY(qAbs(Theme::oklch(theme.good())[2] - Theme::oklch("#9ece6a")[2]) < 3);
+        QVERIFY(qAbs(Theme::oklch(theme.warn())[2] - Theme::oklch("#e0af68")[2]) < 3);
+        QVERIFY(Theme::oklch(theme.good())[1] < Theme::oklch("#9ece6a")[1]);
+        QVERIFY(!theme.info().isEmpty());  // no cyan in the file: the fallback
+        QVERIFY(!Theme::fallbackColors(false).value("green").isEmpty());
+        QVERIFY(Theme::fallbackColors(false).value("green") != Theme::fallbackColors(true).value("green"));
     }
 
     void themeFollowsHyprlandRounding()
@@ -1876,9 +2896,9 @@ private slots:
         QVERIFY(QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         write(response, "{\"int\":0}");
         Theme theme(dir.path(), nullptr, command);
-        QCOMPARE(theme.radius(), 0);
+        QCOMPARE(theme.windowRadius(), 0);
         write(response, "{\"int\":6}");
-        QTRY_COMPARE(theme.radius(), 6);
+        QTRY_COMPARE(theme.windowRadius(), 6);
     }
 
     void translatorFallsBackToEnglish()
@@ -2001,14 +3021,18 @@ private slots:
         QVERIFY(!theme.reduceMotion());
         QVERIFY(!theme.highContrast());
         QCOMPARE(theme.accentForeground(), QString("black"));
-        QCOMPARE(theme.background(), QString("#1a1b26"));
-        QCOMPARE(theme.canvas(), QString("#1a1b26"));
-        QCOMPARE(theme.text(), QString("#c0caf5"));
-        QCOMPARE(theme.text2(), QString("#9aa5ce"));
-        QCOMPARE(theme.separator(), QString("#33467c"));
-        QCOMPARE(theme.fillHover(), QString("#33467c"));
-        QCOMPARE(theme.popover(), QString("#24283b"));
-        QCOMPARE(theme.accentText(), QString("#7aa2f7"));
+        // On Linux the Mac shell's tokens are the derived palette's colours (theme.h).
+        QCOMPARE(theme.canvas(), theme.background());
+        QCOMPARE(theme.text(), theme.foreground());
+        QCOMPARE(theme.text2(), theme.muted());
+        QCOMPARE(theme.text3(), theme.subtle());
+        QCOMPARE(theme.separator(), theme.border());
+        QCOMPARE(theme.fillHover(), theme.hover());
+        QCOMPARE(theme.fillSelected(), theme.selection());
+        QCOMPARE(theme.popover(), theme.elevated());
+        QCOMPARE(theme.accentText(), theme.accent());
+        QCOMPARE(theme.success(), theme.good());
+        QCOMPARE(theme.warning(), theme.warn());
         QCOMPARE(theme.onAccent(), theme.accentForeground());
         for (const auto &name : Theme::tokenNames())
             QVERIFY2(!theme.token(name).isEmpty(), qPrintable(name));
@@ -2040,9 +3064,9 @@ private slots:
         QVERIFY(main.mid(settingsAt, 300).contains("settings.open()"));
         // the Mac shell only on a Mac; the rail, the chat list and the header only elsewhere
         QVERIFY(main.contains("id: macSidebarLoader\n                active: isMac"));
-        QVERIFY(main.contains("KitRail {\n                visible: !isMac"));
+        QVERIFY(main.contains("KitRail {\n                id: rail\n                visible: !isMac"));
         QVERIFY(main.contains("visible: !isMac && win.sidebarVisible && win.view === \"chat\""));
-        QVERIFY(main.contains("ChatHeader {\n                        visible: !isMac"));
+        QVERIFY(main.contains("ChatHeader {\n                                    visible: !isMac"));
         QVERIFY(main.contains("id: paletteLoader\n        active: isMac"));
     }
 
@@ -2123,6 +3147,7 @@ ApplicationWindow {
         context->setContextProperty("backend", &backend);
         context->setContextProperty("kit", &kit);
         context->setContextProperty("connections", &connections);
+        addActivity(context);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
         context->setContextProperty("macUnifiedTitleBar", true);
@@ -4189,9 +5214,9 @@ ApplicationWindow {
     void linuxShellIsUnchanged()
     {
         const QHash<QString, QByteArray> expected{
-            {"KitRail.qml", "5daeb39fe7bcbd4d5ea3970578f54f751f5505384188928de166e49cf7d71d72"},
-            {"ConversationSidebar.qml", "b5d3e945b3dac913204ba5a3cb6fdbdb27fb0979f50839b6eeb896c029b74586"},
-            {"ChatHeader.qml", "1b581101b1ac6cf6b6b799b1eb0b3dc44d237438249c7dcefff7dd40125ac235"},
+            {"KitRail.qml", "ea2a2d1f865c9d6c0ab36eb9352d7f3cc6970df4ca40e089eb569c87bd69146f"},
+            {"ConversationSidebar.qml", "37dd85306a810b76785a2ed29a2434b9cfc409f2e91c8877b3a22db818a1f331"},
+            {"ChatHeader.qml", "0674c9a7889e1ad89289f0b15adad53095f34a48dee26f7f45466e6ee890f648"},
         };
         for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
             QFile file(":/" + it.key());
@@ -4237,6 +5262,7 @@ ApplicationWindow {
         context->setContextProperty("isMac", true);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        addActivity(context);
         engine.loadData(R"(
 import QtQuick
 import QtQuick.Controls
@@ -4257,7 +5283,7 @@ ApplicationWindow {
     function showShortcuts() { note("shortcuts") }
     MacSidebar { objectName: "sidebar"; width: 240; height: parent.height; current: shell.view
                  onViewChosen: (v) => shell.showView(v); onSettingsRequested: shell.openSettings("general") }
-    CommandPalette { objectName: "palette"; shell: shell }
+    MacCommandPalette { objectName: "palette"; shell: shell }
     Loader { objectName: "gallery"; x: 240; width: 860; height: 760; source: "qrc:/mac/MacGallery.qml" }
     MacToolbar { objectName: "toolbar"; x: 240; width: 860; title: "Title"; trailing: Component { MacChatToolbar {} } }
     MacSheet { objectName: "sheet"; width: 300; Item { implicitHeight: 40 } }
@@ -4357,6 +5383,7 @@ ApplicationWindow {
             context->setContextProperty("isMac", mac);
             context->setContextProperty("macUnifiedTitleBar", mac);
             context->setContextProperty("monoFont", QStringLiteral("monospace"));
+            addActivity(context);
             engine.loadData(fixture("mac-chat.qml"), QUrl("qrc:/ChatTest.qml"));
             QVERIFY(!engine.rootObjects().isEmpty());
             auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -4585,6 +5612,7 @@ ApplicationWindow {
         context->setContextProperty("isMac", true);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        addActivity(context);
         engine.loadData(fixture("mac-chat.qml"), QUrl("qrc:/ChatTest.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -4850,6 +5878,7 @@ ApplicationWindow {
         context->setContextProperty("backend", &backend);
         context->setContextProperty("kit", &kit);
         context->setContextProperty("connections", &connections);
+        addActivity(context);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
         context->setContextProperty("macUnifiedTitleBar", true);
@@ -5248,13 +6277,15 @@ ApplicationWindow {
                                 " && Qt.colorEqual(win.palette.highlight, theme.accent) && Qt.colorEqual(win.palette.highlightedText, theme.onAccent)"
                                 " && Qt.colorEqual(win.palette.buttonText, theme.text) && Qt.colorEqual(win.palette.placeholderText, theme.text3)";
         QTRY_VERIFY(shell.eval(follows).toBool());
-        QVERIFY(shell.eval("Qt.colorEqual(win.palette.window, '#fafafa') && Qt.colorEqual(win.palette.highlight, '#112233')").toBool());
+        // (the theme derives its colours from Omarchy's: a light canvas from #fafafa)
+        QVERIFY(!shell.theme->dark());
+        const QString lightWindow = shell.theme->background();
 
         // another theme: the palette follows
         write(shell.dir.path() + "/theme/colors.toml", "accent = \"#445566\"\nbackground = \"#101010\"\nforeground = '#eeeeee'\n");
-        QTRY_COMPARE_WITH_TIMEOUT(shell.theme->background(), QString("#101010"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(shell.theme->dark(), 10000);
+        QVERIFY(shell.theme->background() != lightWindow);
         QTRY_VERIFY(shell.eval(follows).toBool());
-        QVERIFY(shell.eval("Qt.colorEqual(win.palette.window, '#101010') && Qt.colorEqual(win.palette.highlight, '#445566')").toBool());
 
         QVERIFY2(!shell.problems.join("\n").contains("Binding loop"), qPrintable(shell.problems.join("\n")));
         QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
@@ -5446,6 +6477,7 @@ ApplicationWindow {
         context->setContextProperty("backend", &backend);
         context->setContextProperty("isMac", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        addActivity(context);
         QQmlComponent component(&engine);
         component.setData("import QtQuick\nimport \"qrc:/chat\"\nMacReply { width: 600 }\n", QUrl("qrc:/ReplyGrowsTest.qml"));
         QScopedPointer<QObject> object(component.create());
@@ -5801,7 +6833,7 @@ ApplicationWindow {
             QTRY_COMPARE(picture->property("implicitWidth").toReal(), 64.0);   // the picture, not its name
             QCOMPARE(picture->property("implicitHeight").toReal(), 32.0);
             QVERIFY(!file->property("picture").toBool());
-            QCOMPARE(file->property("implicitHeight").toReal(), 28.0);
+            QCOMPARE(file->property("implicitHeight").toReal(), mac ? 28.0 : qreal(theme.controlHeightSm()));
             QVERIFY(!gone->property("there").toBool());
             QVERIFY(!gone->property("picture").toBool());
             QVERIFY(!draft->property("picture").toBool());   // in the message box it is still a name
@@ -6210,6 +7242,7 @@ ApplicationWindow {
         context->setContextProperty("isMac", true);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        addActivity(context);
         // The window stands in for Main.qml: a page per view, and its toolbar items under MacToolbar.
         engine.loadData(R"(
 import QtQuick
@@ -6708,6 +7741,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         context->setContextProperty("backend", &backend);
         context->setContextProperty("kit", &kit);
         context->setContextProperty("connections", &connections);
+        addActivity(context);
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
@@ -6990,6 +8024,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         context->setContextProperty("isMac", true);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        addActivity(context);
         engine.loadData(R"(
 import QtQuick
 import QtQuick.Controls
@@ -7108,6 +8143,7 @@ ApplicationWindow {
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        addActivity(context);
         engine.loadData(R"(
 import QtQuick
 import QtQuick.Controls
@@ -7163,6 +8199,7 @@ ApplicationWindow {
         context->setContextProperty("backend", &backend);
         context->setContextProperty("kit", &kit);
         context->setContextProperty("connections", &connections);
+        addActivity(context);
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
@@ -7232,7 +8269,13 @@ ApplicationWindow {
         QVERIFY(itemTitled(pane(), "title", "Voice replies"));
         QVERIFY(itemTitled(pane(), "title", "Task nudges"));
         QVERIFY(open("island"));
+#ifdef Q_OS_MACOS
         QTRY_VERIFY(pane() && itemTitled(pane(), "title", "Rings behind the windows"));
+#else
+        // the Mac look on Linux: the HUD's live background, and the kit's animation setting
+        QTRY_VERIFY(pane() && itemTitled(pane(), "title", "Theme mode"));
+        QVERIFY(pane()->findChild<QObject *>("motionControl"));
+#endif
         QVERIFY(open("advanced"));
         QTRY_VERIFY(pane() && itemTitled(pane(), "title", "Hand gestures"));
         QVERIFY(QMetaObject::invokeMethod(itemTitled(pane(), "title", "Battery saver"), "toggled", Q_ARG(bool, false)));
@@ -7284,6 +8327,7 @@ ApplicationWindow {
         context->setContextProperty("backend", &backend);
         context->setContextProperty("kit", &kit);
         context->setContextProperty("connections", &connections);
+        addActivity(context);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
         context->setContextProperty("macUnifiedTitleBar", true);
@@ -7354,7 +8398,12 @@ ApplicationWindow {
 
         // every Settings tab by name
         for (const auto &[words, title, call] : std::vector<std::tuple<QString, QString, QString>>{
-                 {"island", "Island Settings", "settings:island"}, {"agents settings", "Agents Settings", "settings:agents"},
+#ifdef Q_OS_MACOS
+                 {"island", "Island Settings", "settings:island"},
+#else
+                 {"hud", "HUD and Animation Settings", "settings:island"},   // the Mac look on Linux: no island
+#endif
+                 {"agents settings", "Agents Settings", "settings:agents"},
                  {"grok", "Models Settings", "settings:models"}, {"ollama", "Models Settings", "settings:models"},
                  {"advanced", "Advanced Settings", "settings:advanced"}, {"language", "General Settings", "settings:general"}}) {
             search(words);
@@ -7364,8 +8413,10 @@ ApplicationWindow {
             QCOMPARE(window->property("calls").toStringList().last(), call);
         }
 
+        // nothing matches: only the last rows, the words as a question for Jarvis (as in the default look)
         search("zzqx nothing");
-        QCOMPARE(palette->property("rows").toList().size(), 0);
+        QCOMPARE(headers(), QStringList({"Ask"}));
+        QVERIFY(rowIndex("Ask Jarvis: “zzqx nothing”") >= 0);
 
         qInstallMessageHandler(previous);
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
@@ -8513,6 +9564,79 @@ ApplicationWindow {
                  QString("That didn't work: jarvis-models: There's no model called nope (jarvis-models list shows yours)."));
     }
 
+    void modelSwitcherOpensSettingsModels()
+    {
+        // One model feature on both looks: the Linux model menu ends with "Connect other
+        // models…", which opens the same Settings › Models screen the Mac has.
+        QTemporaryDir dir;
+        const ModelsKit mk = modelsKit(dir, modelsState({}));
+        Models models(mk.paths);
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("models", &models);
+        context->setContextProperty("mod", QStringLiteral("Ctrl+"));
+        context->setContextProperty("isMac", false);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        addActivity(context);
+        engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\n"
+                        "ApplicationWindow {\n width: 600; height: 700; visible: true\n property string asked: \"\"\n"
+                        " function openSettings(tab) { asked = tab }\n"
+                        " ModelSwitcher { objectName: \"switcher\"; x: 400; y: 600 }\n}\n", QUrl("qrc:/SwitcherTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        clickOn(window, itemsNamed(window, "switcher").value(0));
+        QTRY_VERIFY(itemsNamed(window, "connectModels").value(0) && itemsNamed(window, "connectModels").value(0)->isVisible());
+        QTRY_VERIFY(itemsNamed(window, "connectModels").value(0)->height() > 0);
+        QTest::qWait(150);
+        QQuickItem *link = itemsNamed(window, "connectModels").value(0);
+        clickOn(window, link);
+        QTRY_COMPARE(window->property("asked").toString(), QString("models"));
+    }
+
+    void modelsPaneWorksInTheLinuxLook()
+    {
+        // Settings › Models opens on Linux too (from the model menu and the palette):
+        // the same pane, drawn with the Linux tokens, without a QML problem.
+        QTemporaryDir dir;
+        const ModelsKit mk = modelsKit(dir, modelsState({}));
+        Models models(mk.paths);
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("models", &models);
+        context->setContextProperty("mod", QStringLiteral("Ctrl+"));
+        context->setContextProperty("isMac", false);
+        context->setContextProperty("macUnifiedTitleBar", false);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        addActivity(context);
+        engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\nimport \"qrc:/settings\"\n"
+                        "ApplicationWindow {\n width: 700; height: 1400; visible: true; color: theme.canvas\n"
+                        " ModelsPane { objectName: \"pane\"; x: 40; y: 20; width: 620 }\n}\n", QUrl("qrc:/LinuxModelsTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(models.loaded() && !models.working() && !models.checking());
+        QTest::qWait(200);
+        if (!qEnvironmentVariableIsEmpty("JARVIS_TEST_SHOT"))
+            window->grabWindow().save(qEnvironmentVariable("JARVIS_TEST_SHOT"));
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
     void macModelsPaneConnectsEachKind()
     {
         // Settings › Models: a tool you are signed in to connects in one click, a model on
@@ -8537,6 +9661,7 @@ ApplicationWindow {
         context->setContextProperty("isMac", true);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        addActivity(context);
         engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\nimport \"qrc:/settings\"\n"
                         "ApplicationWindow {\n width: 700; height: 1700; visible: true; color: theme.canvas\n"
                         " ModelsPane { objectName: \"pane\"; x: 40; y: 20; width: 620 }\n}\n", QUrl("qrc:/MacModelsTest.qml"));
@@ -8784,6 +9909,7 @@ ApplicationWindow {
         context->setContextProperty("isMac", true);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        addActivity(context);
         engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\nimport \"qrc:/settings\"\n"
                         "ApplicationWindow {\n width: 700; height: 500; visible: true; color: theme.canvas\n"
                         " ModelsPane { objectName: \"pane\"; x: 40; y: 20; width: 620 }\n}\n", QUrl("qrc:/MacModelsTest.qml"));
@@ -8855,6 +9981,7 @@ ApplicationWindow {
         context->setContextProperty("theme", &theme);
         context->setContextProperty("backend", &backend);
         context->setContextProperty("connections", &connections);
+        addActivity(context);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
         context->setContextProperty("macUnifiedTitleBar", true);
@@ -9579,6 +10706,7 @@ private:
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        addActivity(context);
         rig->engine->loadData(QStringLiteral(
             "import QtQuick\nimport QtQuick.Controls\nimport QtQuick.Controls.Material\nimport \"qrc:/\"\n"
             "ApplicationWindow {\n width: %1; height: %2; visible: true; color: theme.background\n"
@@ -9719,6 +10847,7 @@ private:
         context->setContextProperty("isMac", true);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        addActivity(context);
         rig->engine->loadData(QStringLiteral(
             "import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\n"
             "ApplicationWindow {\n width: %1; height: %2; visible: true; color: theme.canvas\n"
@@ -10084,6 +11213,7 @@ private:
         shell.connections = new Connections(paths, engine);
         engine->rootContext()->setContextProperty("win", shell.win);
         engine->rootContext()->setContextProperty("connections", shell.connections);
+        addActivity(engine->rootContext());
         return shell;
     }
 
@@ -10187,6 +11317,7 @@ private:
             context->setContextProperty("backend", backend.get());
             context->setContextProperty("kit", kit.get());
             context->setContextProperty("connections", connections.get());
+            addActivity(context);
             context->setContextProperty("mod", QStringLiteral("⌘"));
             context->setContextProperty("isMac", true);
             context->setContextProperty("macUnifiedTitleBar", true);
@@ -10271,7 +11402,7 @@ ApplicationWindow {
     function usePrompt(text) { note("prompt:" + text) }
     function toggleSidebar() { note("sidebar") }
     function showShortcuts() { note("shortcuts") }
-    CommandPalette { objectName: "palette"; shell: shell }
+    MacCommandPalette { objectName: "palette"; shell: shell }
     SettingsWindow { objectName: "settingsWindow"; shell: shell }
 }
 )", QUrl("qrc:/MacSettingsTest.qml"));
@@ -10289,6 +11420,7 @@ ApplicationWindow {
         context->setContextProperty("backend", &backend);
         context->setContextProperty("kit", &kit);
         context->setContextProperty("connections", &connections);
+        addActivity(context);
         context->setContextProperty("mod", mac ? QStringLiteral("⌘") : QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", mac);
         context->setContextProperty("macUnifiedTitleBar", mac);
@@ -10349,6 +11481,7 @@ ApplicationWindow {
         paths.share = dir.filePath("share");
         paths.briefs = dir.filePath("briefs");
         paths.claudeHome = dir.filePath("claude-home");
+        paths.personal = dir.filePath("personal-state");
         QDir().mkpath(paths.share);
         return paths;
     }
@@ -10361,6 +11494,7 @@ ApplicationWindow {
         paths.settingsFile = dir.filePath("settings.json");
         paths.claude = dir.filePath("claude");
         paths.defaultFolder = dir.path();
+        paths.agyModelsCache = dir.filePath("cache/agy-models.tsv");
         write(paths.claude, script.toUtf8());
         QFile::setPermissions(paths.claude, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
         return paths;

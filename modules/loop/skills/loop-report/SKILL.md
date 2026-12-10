@@ -1,0 +1,46 @@
+---
+name: loop-report
+description: The agent loop's run folder and REPORT.md convention. Use when you are a step in the agent loop, to know which files to read and write in the run folder and how to write your section of REPORT.md.
+---
+
+# The run folder and REPORT.md
+
+Every job in the agent loop has one **run folder** (`RUN`). The dispatcher gives you its path. Everything a step makes goes there, under these exact names:
+
+| File | Written by |
+|---|---|
+| `JOB.md` | the dispatcher: the request as it came in, who asked, where from |
+| `SPEC.md` | planner |
+| `BUILD.md` | builder (one `## Part n` per part when builders run in parallel) |
+| `SEO.md`, `COPY.md`, `UX.md`, `GROWTH.md`, `LEGAL.md`, `DATA.md`, `SECURITY.md` | the specialists (review-only: your final message, saved by the dispatcher) |
+| `CHECK.md` | checker |
+| `REVIEW.md` | reviewer (final message, saved by the dispatcher) |
+| `QA.md` | qa |
+| `REPORT.md` | every step appends a section; the reporter writes the summary at the top |
+| `evidence/` | logs, command output, HTTP headers, test results (`<role>-<what>.txt`) |
+| `screens/` | screenshots (`<role>-<page>-<width>.png`, e.g. `qa-pricing-390.png`) |
+
+A later round (sent back by the reviewer) adds `-r2`, `-r3` to new files (`BUILD-r2.md`), never overwrites the first round.
+
+## Your section of REPORT.md
+
+End your final message with your section. It starts with the exact line `<!-- report -->`. The dispatcher saves everything before that line as your own file (if you can't write files), appends the section to `REPORT.md`, and fills in the times and tokens it measured. Use this shape (copy from `TEMPLATE.md` next to this file):
+
+```
+## <n>. <Role> (<mode>): <one line of what happened>
+- **Started / ended:** (dispatcher fills in)
+- **Input:** the files, branch and commit, URLs you were given
+- **What I did:** 2 to 5 plain lines
+- **Evidence:** links, relative to RUN (`evidence/seo-head.txt`, `screens/qa-home-390.png`), `path/to/file.ts:42`, PR or preview URLs
+- **Verdict:** PASS | PASS WITH NOTES | BLOCK | ASK A PERSON
+- **Problems:** each one with where, what breaks, and the fix you suggest. "None" if none.
+- **Tokens / cost:** (dispatcher fills in; "unknown" if not measured)
+```
+
+- Plain English, short sentences. No praise, no filler.
+- A BLOCK or ASK A PERSON names exactly what must change or what must be decided, with your recommendation.
+- Never paste a secret, a token, a customer's personal data or a full log into the report. Link the evidence file instead.
+
+## The summary (reporter only)
+
+The reporter puts a one-page summary at the top, between `<!-- summary:start -->` and `<!-- summary:end -->`, above the step sections. See `TEMPLATE.md` and the filled-in `EXAMPLE.md`.

@@ -13,6 +13,7 @@
 #   - Concurrency: with JARVIS_MAX_AGENTS=N in kit.env (the server uses 3), at most N Claude runs at once; the rest
 #     wait for a free slot (up to JARVIS_SLOT_WAIT_MIN minutes, default 180). Unset on laptops = no limit.
 # Exit 75 means "not now" (paused / limited / no slot): callers treat it as skipped, not failed.
+# JARVIS_CLAUDE_JSON=<file> also writes Claude's raw JSON answer there (num_turns, subtype, session_id).
 #
 # Model routing (jarvis-models, ~/.config/jarvis/models.json; docs/MODELS.md). With "routing": "off" (as shipped), no
 # models.json, no jarvis-models, or anything going wrong there, claude runs exactly as asked. "suggest": the same, and
@@ -233,6 +234,8 @@ if [ "$RENGINE" = local ] && [ ${#RENV[@]} -gt 0 ] && { [ $rc -ne 0 ] || jq -e '
     else out=$(cl "$@" --output-format json); rc=$?; fi
   fi
 fi
+# JARVIS_CLAUDE_JSON=<file>: keep Claude's raw JSON answer (turns, stop reason, session) for the caller (jarvis-loop)
+[ -n "${JARVIS_CLAUDE_JSON:-}" ] && printf '%s\n' "$out" > "$JARVIS_CLAUDE_JSON" 2>/dev/null
 
 # usage / rate limit → pause every Jarvis Claude call until the reset time
 limit_text=$(jq -r 'select(.is_error == true or .subtype != "success") | (.result // .error // "" | tostring)' <<<"$out" 2>/dev/null)

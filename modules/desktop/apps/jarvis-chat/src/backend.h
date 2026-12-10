@@ -12,6 +12,7 @@
 #include <QTimer>
 #include <QVariantList>
 
+#include "agymodels.h"
 #include "conversationstore.h"
 #include "entrymodel.h"
 #include "streamparser.h"
@@ -32,6 +33,7 @@ struct BackendPaths {
     QString defaultFolder;  // the working folder until one is picked
     QString kitConfig;      // ~/.config/jarvis/kit.env, there when the Jarvis kit is installed
     QString models;         // the kit's jarvis-models (which model answers what); empty without it
+    QString agyModelsCache; // the last `agy models` output, so the list is there at once
 
     static BackendPaths defaults();
     // A program on PATH or in the places a desktop launch leaves off PATH
@@ -178,9 +180,17 @@ public:
     QVariantList queued() const;
     const Conversation &current() const { return m_cur->conversation; }
     QVariantList models() const {
-        return modelChoices(!m_paths.agy.isEmpty()) + toolChoices(!m_paths.codex.isEmpty(), !m_paths.gemini.isEmpty())
+        return modelChoices(m_paths.agy.isEmpty() ? QList<AgyFamily>() : m_agyFamilies)
+               + toolChoices(!m_paths.codex.isEmpty(), !m_paths.gemini.isEmpty())
                + m_kitModels;
     }
+    // The effort a model really runs at: for Gemini, the nearest level its
+    // family has ("" when it has none); for Claude, the effort as picked.
+    Q_INVOKABLE QString effortFor(const QString &model, const QString &effort) const;
+    // Runs `agy models` in the background and updates the list (and the cache).
+    Q_INVOKABLE void refreshAgyModels();
+    // Ask the last message again (with its files, where they still exist).
+    Q_INVOKABLE bool retry();
     QStringList efforts() const { return {"", "low", "medium", "high", "xhigh", "max"}; }
     QString model() const { return m_model; }
     void setModel(const QString &model);
@@ -274,7 +284,8 @@ public:
     static QStringList claudeArguments(const QString &sessionId, const QString &model = {},
                                        const QString &effort = {}, bool plain = false);
     // Claude's models, plus Gemini 4 Neon through the Antigravity CLI when it's there.
-    static QVariantList modelChoices(bool withGemini);
+    // Claude's models, then the Gemini families agy offers (the "Antigravity" group).
+    static QVariantList modelChoices(const QList<AgyFamily> &gemini);
     static bool isAgyModel(const QString &model) { return model.startsWith("gemini"); }
     // ChatGPT through codex ("tool:codex") and Gemini through its own command line
     // ("tool:gemini"), when they are installed: a whole chat can run on either.
@@ -301,7 +312,8 @@ public:
     static bool isTemporaryPath(const QString &path);
     // `agy -p` for a Gemini chat. Gemini's effort is part of the model name
     // (gemini-4-neon-high); max maps to xhigh, its top level.
-    static QStringList agyArguments(const QString &conversationId, const QString &effort, const QString &prompt);
+    static QStringList agyArguments(const QString &conversationId, const QString &agyModel, const QString &prompt);
+    const QList<AgyFamily> &agyFamilies() const { return m_agyFamilies; }
     static QProcessEnvironment claudeEnvironment(const QProcessEnvironment &base);
     // The prompt Claude gets: the message plus the paths of attached files.
     static QString promptFor(const QString &text, const QStringList &attachments);
@@ -379,6 +391,11 @@ private:
     QString directEngine(const QString &model) const;
     // A tool's thread in a chat (each engine resumes only what it wrote itself).
     static QString &threadOf(Conversation &c, const QString &engine);
+    void loadAgyModels();
+    const AgyFamily *agyFamily(const QString &model) const;
+    // The full `agy --model` id for a chat's model and effort (a family, a full id, or none).
+    QString agyModelFor(const QString &model, const QString &effort) const;
+    bool usesAgy() const { return isAgyModel(m_model) && !m_paths.agy.isEmpty(); }
     virtual void openLocalFile(const QString &path);
 
     BackendPaths m_paths;
@@ -401,6 +418,9 @@ private:
     QString m_lastModel;    // the last choice, for new chats
     QString m_lastEffort;
     QStringList m_attachments;
+    QList<AgyFamily> m_agyFamilies;
+    QPointer<QProcess> m_agyModelsProcess;
+    QTimer m_agyModelsRefresh;
     QVariantList m_kitModels;   // Auto and the local models, from jarvis-models
 
     void setAuthState(const QString &state, const QString &account = {});

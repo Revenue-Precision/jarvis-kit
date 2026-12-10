@@ -1,0 +1,711 @@
+#!/usr/bin/env python3
+"""jarvis-human — "For you": the things only you can do, in one list.
+
+  jarvis-human [list] [--json] [--refresh] [--no-scan]   your open steps (Hub cached 5 min; --refresh reads it now)
+  jarvis-human add "Buy a USB-C adapter"                  a step of your own
+  jarvis-human done ID [answer] | undo ID                 tick off / reopen (a Hub task moves to Done / back;
+                                                          an agent-loop card: see below)
+  jarvis-human snooze ID [DAYS|YYYY-MM-DD]                hide it until then (default: tomorrow)
+  jarvis-human unsnooze ID
+  jarvis-human count                                      open steps (not done, not snoozed)
+  jarvis-human scan                                       read new agent reports now
+  jarvis-human whoami                                     the name your steps are matched by
+
+Where the steps come from:
+  - your own: `jarvis-human add` or `jtask add` (the same list, ~/.local/share/jarvis/tasks.json);
+  - agent reports (~/.local/share/jarvis/jobs/*/result.md, night/*.md): the items under a heading such as
+    "For <your name>", "For you", "For <you> and <someone>", "Decisions (for you)", "DB steps", "Manual steps" or
+    "Needs you". In a section for several people, "Name: …" items go to that person. Each item gets a stable id
+    (report + text); once seen it is never added again, so done stays done. The first scan looks back
+    JARVIS_HUMAN_LOOKBACK_DAYS (default 7) days;
+  - the Hub: open tasks (Sprint, In progress, Review) assigned to you, read through the Hub MCP server in
+    ~/.claude.json (JARVIS_HUB_SERVER, default "hub"). You are JARVIS_HUB_EMAIL when set, else the assignee whose
+    address starts with your first name. Done moves the task to Done on the Hub, as you.
+
+  - agent-loop cards (Hub cards with a stage) are shown by what they need from you, not by their title:
+    a blocked card → "Unblock T26-5: …" with what the agent asked; ticking it off unblocks the card on the Hub
+    (with your answer if you give one: `done hub:T26-5 "Go with Ver plano"`), and the loop builds again.
+    A card in PR review → "Review and merge: …" with the PR; ticking it off is only for this list (merging the PR
+    is what moves the card). Cards the loop is still working on don't show. The agent's steps for you on a card
+    (DB steps, decisions) are copied into your list once, so they stay after the card is done.
+
+Ids: t:<n> your own, r:<report>:<hash> from a report, hub:<code> from the Hub, hub:<code>:<hash> a loop step.
+You are JARVIS_USER_NAME (kit.env). Nothing here deletes anything.
+"""
+import fcntl, hashlib, json, os, re, sys, time, urllib.request
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+HOME = Path.home()
+SHARE = HOME / ".local/share/jarvis"
+DB = SHARE / "tasks.json"
+CACHE = HOME / ".cache/jarvis/hub-tasks.json"
+CFG = HOME / ".config/jarvis"
+HUB_OPEN = ("sprint", "in_progress", "review")
+STOP = set("the a an to my me for and or of on in at with from this that it is be do get go pay up out off "
+           "remind about some need needs please just make sure check".split())
+
+
+def env():
+    vals = {}
+    for f in (CFG / "kit.env", CFG / "personal/settings.env"):
+        try:
+            for line in f.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    vals.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+        except OSError:
+            pass
+    for k, v in os.environ.items():
+        if k.startswith("JARVIS_"):
+            vals[k] = v
+    return vals
+
+
+ENV = env()
+
+
+def me():
+    name = ENV.get("JARVIS_USER_NAME", "").strip()
+    if not name:
+        try:
+            name = json.loads((CFG / "backlog.json").read_text()).get("me", "")
+        except (OSError, ValueError):
+            name = ""
+    return name.split()[0] if name.strip() else ""
+
+
+def same_person(a, b):
+    """Sam and Samantha, Rob and Robin: one starts the other (at least three letters)."""
+    a, b = a.lower().strip(), b.lower().strip()
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    short, long_ = sorted((a, b), key=len)
+    return len(short) >= 3 and long_.startswith(short)
+
+
+# ---------------------------------------------------------------- store (shared with jtask)
+def load():
+    try:
+        d = json.loads(DB.read_text())
+    except (OSError, ValueError):
+        d = {}
+    d.setdefault("next", 1)
+    d.setdefault("tasks", [])
+    d.setdefault("scanned", [])
+    d.setdefault("hub", {})
+    return d
+
+
+def save(d):
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    d["scanned"] = d["scanned"][-5000:]
+    tmp = DB.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, indent=1))
+    tmp.replace(DB)
+
+
+def words(s):
+    return [w for w in re.findall(r"[a-z0-9]+", s.lower()) if len(w) >= 4 and w not in STOP]
+
+
+def uid_of(t):
+    return t.get("uid") or f"t:{t['id']}"
+
+
+def now_str():
+    return time.strftime("%F %H:%M")
+
+
+# ---------------------------------------------------------------- reports
+HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+BOLD_HEAD = re.compile(r"^\*\*([^*]{2,80})\*\*:?\s*$")
+BULLET = re.compile(r"^(\s*)(?:[-*+]|\d{1,2}[.)])\s+(.*)$")
+URL = re.compile(r"https?://[^\s)>\]]+")
+PR_URL = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
+
+
+ME_TOKEN = "@me"
+
+
+def people(text):
+    """The names a heading is for ("Sam and Robin", "you", "Sam or Robin"); "you" is ME_TOKEN."""
+    names = []
+    for w in re.split(r"[\s,/&+]+|\band\b|\bor\b", text):
+        w = re.sub(r"[^\w'-]", "", w)
+        if not w:
+            continue
+        if w.lower() in ("you", "your", "yours", "me"):
+            names.append(ME_TOKEN)
+        elif w[0].isupper() and w.lower() not in ("the", "a", "an", "in", "on", "to", "from", "with", "app", "store",
+                                                     "connect", "also", "added", "backlog", "this", "these", "do"):
+            names.append(w)
+    return names
+
+
+def is_me(name, who):
+    return name == ME_TOKEN or same_person(name, who)
+
+
+def section_for(title):
+    """None when a heading isn't a human-steps section; else (kind, [names]) where [] means "you"."""
+    t = re.sub(r"[*_`]", "", title).strip()
+    t = re.sub(r"^\d+[.)]\s*", "", t)
+    t = re.sub(r"\s*\([^)]*\)\s*$", "", t).strip(" :,")
+    low = t.lower()
+    m = re.match(r"^(?:decisions?|questions?)(?:\s+for\s+(.+))?$", low)
+    if m:
+        return ("decision", people(t[m.start(1):]) if m.group(1) else [])
+    m = re.match(r"^(db|database|supabase|sql|migration|manual|human)\s+(?:steps?|tasks?|actions?)\b", low)
+    if m:
+        return ("db" if m.group(1) in ("db", "database", "supabase", "sql", "migration") else "step", [])
+    if low in ("your turn", "for you to do", "to do for you", "you need to", "over to you"):
+        return ("step", [])
+    m = re.match(r"^(?:for|waiting on|needs)\s+(.+?)(?:\s+to\s+do)?$", low)
+    if m:
+        names = people(t[m.start(1):m.end(1)])
+        return ("step", names) if names else None
+    return None
+
+
+def clean(text):
+    url = ""
+    m = PR_URL.search(text) or URL.search(text)
+    if m:
+        url = m.group(0).rstrip(".,;")
+    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1", text)
+    text = re.sub(r"^\[[ xX]\]\s*", "", text)
+    text = text.replace("**", "").replace("__", "").replace("`", "")
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > 240:
+        cut = text.rfind(" ", 0, 236)
+        text = text[:cut if cut > 120 else 236] + "…"
+    return text, url
+
+
+def steps_in(markdown, who):
+    """[(kind, text, url, heading)] for who, from one report: the bullets under a human-steps heading (or its
+    paragraphs, when it has no bullets), up to the next heading at the same level or above."""
+    raw = []            # [kind, names, heading, text]
+    sect = None         # (kind, names, level, heading)
+    item = None
+    para = []
+
+    def close_item():
+        nonlocal item
+        if item:
+            raw.append(item)
+        item = None
+
+    def close_para():
+        nonlocal para
+        if sect and para and not any(r[2] == sect[3] for r in raw):
+            raw.append([sect[0], sect[1], sect[3], " ".join(para)])
+        para = []
+
+    fence = False
+    for line in markdown.splitlines() + ["# end"]:
+        if re.match(r"^\s*(```|~~~)", line):   # a code block: its "# comments" aren't headings, its lines aren't steps
+            fence = not fence
+            continue
+        if fence:
+            continue
+        h = HEADING.match(line)
+        b = None if h else BOLD_HEAD.match(line.strip())
+        if h or b:
+            level = len(h.group(1)) if h else 7
+            title = (h.group(2) if h else b.group(1)).strip()
+            found = section_for(title)
+            if sect and (found or level <= sect[2] or (b and sect[2] == 7)):
+                close_item()
+                close_para()
+                sect = None
+            if found:
+                sect = (found[0], found[1], level, title.strip("*: "))
+            continue
+        if not sect:
+            continue
+        bm = BULLET.match(line)
+        if bm and len(bm.group(1)) <= 1:
+            close_item()
+            para = []
+            item = [sect[0], sect[1], sect[3], bm.group(2)]
+        elif line.strip() and item:
+            item[3] += " " + line.strip()
+        elif line.strip():
+            para.append(line.strip())
+        elif para:
+            close_para()
+    close_item()
+
+    out = []
+    for kind, names, heading, text in raw:
+        owners = names
+        # "Name: …" in a section for several people belongs to that person.
+        m = re.match(r"^\**([A-Z][\w'-]{1,20})\**\s*:\**\s+(.*)$", text)
+        if m and len(names) > 1 and any(same_person(m.group(1), n) or (n == ME_TOKEN and same_person(m.group(1), who))
+                                        for n in names):
+            owners, text = [m.group(1)], m.group(2)
+        if owners and not any(is_me(n, who) for n in owners):
+            continue
+        t, url = clean(text)
+        # "Still open from before: …" repeats steps an earlier report already gave.
+        if len(t) >= 4 and not re.match(r"^(still (open|waiting|pending)|as before|reminder)\b", t, re.I):
+            out.append((kind, t, url, heading))
+    return out
+
+
+def job_project(job_dir):
+    try:
+        task = json.loads((job_dir / "job.json").read_text()).get("task", "")
+    except (OSError, ValueError):
+        return ""
+    head = task.split(": ", 1)[0]
+    return head if 0 < len(head) <= 40 and head != task else ""
+
+
+def pr_for(step, report):
+    """The pull request a step is about: "#45" matched to a PR link in the report, or the report's only PR."""
+    prs = list(dict.fromkeys(PR_URL.findall(report)))
+    for n in re.findall(r"#(\d+)", step):
+        hit = next((u for u in prs if u.endswith("/pull/" + n)), None)
+        if hit:
+            return hit
+    return prs[0] if len(prs) == 1 else ""
+
+
+def scan(d, who):
+    """Add new human steps from reports; returns how many."""
+    lookback = int(ENV.get("JARVIS_HUMAN_LOOKBACK_DAYS", "7") or 7)
+    if "scan_from" not in d:
+        d["scan_from"] = time.time() - lookback * 86400
+    seen = set(d["scanned"])
+    added = 0
+    sources = []
+    for f in sorted((SHARE / "jobs").glob("*/result.md")):
+        try:   # an agent-loop run: its steps come from the Hub card (loop_steps), not twice from here
+            if json.loads((f.parent / "job.json").read_text()).get("loop"):
+                continue
+        except (OSError, ValueError):
+            pass
+        sources.append((f, f.parent.name, job_project(f.parent)))
+    for f in sorted((SHARE / "night").glob("*.md")):
+        sources.append((f, "night-" + f.stem, ""))
+    for f, ref, project in sources:
+        try:
+            if f.stat().st_mtime < d["scan_from"]:
+                continue
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for kind, step, url, head in steps_in(text, who):
+            pr = pr_for(step, text)
+            norm = re.sub(r"[^a-z0-9]+", " ", step.lower()).strip()
+            uid = f"r:{ref}:{hashlib.sha1(norm.encode()).hexdigest()[:8]}"
+            if uid in seen:
+                continue
+            seen.add(uid)
+            d["scanned"].append(uid)
+            t = {"id": d["next"], "uid": uid, "text": step, "keys": words(step)[:4], "source": "report",
+                 "kind": kind, "owner": "me", "added": now_str(), "ref": ref, "report": str(f), "section": head}
+            if project:
+                t["project"] = project
+            if pr or url:
+                t["url"] = pr or url
+            d["next"] += 1
+            d["tasks"].append(t)
+            added += 1
+    return added
+
+
+# ---------------------------------------------------------------- Hub (MCP over HTTP, like jarvis-watchdog)
+def hub_call(tool, args):
+    fake = ENV.get("JARVIS_HUB_FAKE")
+    if fake:   # tests: rows from a file, writes logged next to it
+        if tool == "list_tasks":
+            rows = json.loads(Path(fake).read_text())
+            return json.dumps({"rows": [r for r in rows if r.get("status") == args.get("status")]})
+        with open(fake + ".log", "a") as log:
+            log.write(json.dumps({"tool": tool, **args}) + "\n")
+        return "ok"
+    server = ENV.get("JARVIS_HUB_SERVER", "hub")
+    conf = json.loads((HOME / ".claude.json").read_text())["mcpServers"][server]
+    req = urllib.request.Request(conf["url"], method="POST",
+        data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                         "params": {"name": tool, "arguments": args}}).encode(),
+        headers={**conf.get("headers", {}), "Content-Type": "application/json",
+                 "Accept": "application/json, text/event-stream"})
+    raw = urllib.request.urlopen(req, timeout=30).read().decode()
+    msg = {}
+    for f in reversed([l[5:].strip() for l in raw.splitlines() if l.startswith("data:")] or [raw]):
+        try:   # the frame with our answer (a stream may end with a notification or keep-alive)
+            m = json.loads(f)
+        except ValueError:
+            continue
+        if isinstance(m, dict) and ("result" in m or "error" in m):
+            msg = m
+            break
+    if not msg or "error" in msg or msg.get("result", {}).get("isError"):
+        raise RuntimeError(f"Hub {tool} failed")
+    return "".join(x.get("text", "") for x in msg["result"].get("content", []))
+
+
+def hub_available():
+    if ENV.get("JARVIS_HUB_FAKE"):
+        return True
+    if ENV.get("JARVIS_HUB_SERVER", "hub") == "":
+        return False
+    try:
+        return ENV.get("JARVIS_HUB_SERVER", "hub") in json.loads((HOME / ".claude.json").read_text()).get("mcpServers", {})
+    except (OSError, ValueError):
+        return False
+
+
+def mine(row, who):
+    email = (row.get("assigned_to") or "").lower()
+    if not email:
+        return False
+    mail = ENV.get("JARVIS_HUB_EMAIL", "").lower()
+    if mail:
+        return email == mail
+    local = re.split(r"[._+-]", email.split("@")[0])[0]
+    return bool(who) and same_person(local, who)
+
+
+def hub_tasks(who, refresh):
+    """(state, [rows]) — state ok | off | error. Cached for five minutes."""
+    if not hub_available():
+        return "off", []
+    try:
+        cached = json.loads(CACHE.read_text())
+        if not refresh and time.time() - cached.get("at", 0) < 300 and cached.get("who") == who:
+            return "ok", cached["rows"]
+    except (OSError, ValueError):
+        cached = None
+    try:
+        rows = []
+        mail = ENV.get("JARVIS_HUB_EMAIL", "")
+        for status in HUB_OPEN:
+            args = {"status": status, "limit": 500}
+            if mail:
+                args["assignee"] = mail
+            out = json.loads(hub_call("list_tasks", args) or "{}").get("rows", [])
+            rows += [{k: r.get(k) for k in ("id", "code", "title", "description", "status", "priority",
+                                              "assigned_to", "updated_at", "created_at", "stage", "blocked",
+                                              "pr_url", "qa", "product", "reviewer")}
+                     for r in out if mine(r, who)]
+    except Exception:
+        return ("error", cached["rows"]) if cached else ("error", [])
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    CACHE.write_text(json.dumps({"at": time.time(), "who": who, "rows": rows}))
+    return "ok", rows
+
+
+# ---------------------------------------------------------------- the list
+def snoozed(until):
+    return bool(until) and until > date.today().isoformat()
+
+
+def when(v):
+    """A done/snooze value as text; older lists stored done as true."""
+    if v is True:
+        return "0000-00-00"
+    return v if isinstance(v, str) else ""
+
+
+def qa_of(r):
+    """A card's qa as a dict (the Hub may hand it back as a JSON string)."""
+    qa = (r or {}).get("qa") or {}
+    if isinstance(qa, str):
+        try:
+            qa = json.loads(qa)
+        except ValueError:
+            qa = {}
+    return qa if isinstance(qa, dict) else {}
+
+
+def sig_of(*parts):
+    return hashlib.sha1("|".join(str(p) for p in parts).encode()).hexdigest()[:12]
+
+
+def loop_view(r):
+    """An agent-loop card as a step: (kind, text, url, detail, signature, extra), or None when it needs nothing from you.
+    The signature changes when the card needs you for something new (a new question, a new review round), so a step
+    you ticked off comes back then."""
+    code, title, qa = r.get("code") or r.get("id"), r.get("title") or "", qa_of(r)
+    asks = [h.get("text", "") for h in qa.get("human") or [] if isinstance(h, dict)]
+    review, preview = qa.get("review") or {}, qa.get("preview") or {}
+    extra = {"stage": r.get("stage") or "", "product": r.get("product") or "", "pr": r.get("pr_url") or "",
+             "attempts": r.get("loop_attempts") or 0, "why": qa.get("blocked_reason") or "",
+             "since": qa.get("waiting_since") or qa.get("at") or "", "verdict": review.get("verdict") or "",
+             "preview": preview.get("url") if preview.get("found") else "", "flags": qa.get("flags") or [],
+             "asks": asks, "feedback": (qa.get("feedback") or "")[:600]}
+    if r.get("blocked"):
+        why = {"person": "the agent needs your answer", "attempts": "the loop gave up after its attempts",
+               "size": "it's size L: split it, or unblock it to build it as it is"}.get(qa.get("blocked_reason"), "")
+        detail = "\n".join(f"- {a}" for a in asks) or (qa.get("feedback") or "The loop stopped: see the card's comments.")[:600]
+        return ("unblock", f"Unblock {code}: {title}", r.get("pr_url") or "", (why + "\n" if why else "") + detail,
+                "blocked|" + sig_of(qa.get("blocked_reason"), asks, qa.get("feedback", "")[:200], qa.get("waiting_since"),
+                                   r.get("loop_attempts")), extra)
+    if r.get("stage") == "PR review":
+        return ("review", f"Review and merge: {title}", r.get("pr_url") or "", review.get("summary", ""),
+                "review|" + sig_of(r.get("pr_url"), qa.get("sha")), extra)
+    return None
+
+
+def loop_steps(d, rows, who):
+    """Copy the agent's steps for you on loop cards (qa.human) into your list once. Returns how many."""
+    seen, added = set(d["scanned"]), 0
+    for r in rows:
+        qa = qa_of(r)
+        if not r.get("stage"):
+            continue
+        for h in qa.get("human") or []:
+            if not isinstance(h, dict) or not h.get("text"):
+                continue
+            if h.get("for") and who and not same_person(h["for"].split("@")[0], who):
+                continue
+            # A hold's questions belong to its Unblock item (answered there, and handed to the next build), also in the
+            # moments after it's unblocked and before the build runs; decisions likewise. DB steps are always yours.
+            if h.get("kind") != "db" and (r.get("blocked") or qa.get("waiting_since") or h.get("kind") == "decision"):
+                continue
+            uid = f"hub:{r.get('code')}:{h.get('id') or hashlib.sha1(h['text'].encode()).hexdigest()[:8]}"
+            if uid in seen:
+                continue
+            seen.add(uid)
+            d["scanned"].append(uid)
+            d["tasks"].append({"id": d["next"], "uid": uid, "text": h.get("text", ""), "keys": words(h.get("text", ""))[:4],
+                               "source": "loop", "kind": h.get("kind", "step"), "owner": "me", "added": now_str(),
+                               "ref": r.get("code"), "project": r.get("code"), "url": r.get("pr_url") or ""})
+            d["next"] += 1
+            added += 1
+    return added
+
+
+def items(d, rows):
+    out = []
+    for t in d["tasks"]:
+        if t.get("owner") == "claude":
+            continue
+        out.append({"uid": uid_of(t), "text": t["text"], "source": t.get("source", "manual"), "kind": t.get("kind", "step"),
+                    "project": t.get("project", ""), "ref": t.get("ref", ""), "url": t.get("url", ""),
+                    "report": t.get("report", ""), "section": t.get("section", ""), "added": t.get("added", ""),
+                    "done": when(t.get("done")), "snooze": when(t.get("snooze"))})
+    for r in rows:
+        code = r.get("code") or r.get("id")
+        st = d["hub"].get(code, {})
+        added = (r.get("created_at") or "")[:16].replace("T", " ")
+        if r.get("stage"):   # an agent-loop card: shown by what it needs from you, or not at all
+            v = loop_view(r)
+            if not v:
+                continue
+            kind, text, url, detail, sig, extra = v
+            done = st.get("done", "") if st.get("sig") == sig else ""   # a card that needs you again comes back
+            out.append({"uid": f"hub:{code}", "text": text, "source": "hub", "kind": kind, "project": code, "ref": code,
+                        "url": url, "report": "", "section": r.get("stage", ""), "added": added, "done": done,
+                        "snooze": st.get("snooze", "") if st.get("sig") == sig else "", "status": r.get("status", ""),
+                        "priority": r.get("priority", ""), "detail": detail, "loop": extra})
+            continue
+        out.append({"uid": f"hub:{code}", "text": r.get("title") or code, "source": "hub", "kind": "hub",
+                    "project": code, "ref": code, "url": "", "report": "", "section": r.get("status", ""),
+                    "added": added, "done": st.get("done", ""), "snooze": st.get("snooze", ""),
+                    "status": r.get("status", ""), "priority": r.get("priority", ""),
+                    "detail": (r.get("description") or "")[:600]})
+    # Hub tasks done here but not yet re-read stay done.
+    seen = {i["uid"] for i in out}
+    for code, st in d["hub"].items():
+        if st.get("done") and f"hub:{code}" not in seen and st.get("title"):
+            out.append({"uid": f"hub:{code}", "text": st["title"], "source": "hub", "kind": "hub", "project": code,
+                        "ref": code, "url": "", "report": "", "section": "done", "added": st.get("added", ""),
+                        "done": st["done"], "snooze": ""})
+    week = (datetime.now() - timedelta(days=7)).strftime("%F")
+    out = [i for i in out if not i["done"] or i["done"] >= week]
+    for i in out:
+        i["open"] = not i["done"] and not snoozed(i["snooze"])
+    out.sort(key=lambda i: (0 if i["open"] else 1 if not i["done"] else 2,
+                            "" if i["open"] else i["done"] or i["snooze"]), reverse=False)
+    opened = sorted([i for i in out if i["open"]], key=lambda i: i["added"], reverse=True)
+    later = sorted([i for i in out if not i["open"] and not i["done"]], key=lambda i: i["snooze"])
+    done = sorted([i for i in out if i["done"]], key=lambda i: i["done"], reverse=True)
+    return opened + later + done
+
+
+def find(d, uid):
+    for t in d["tasks"]:
+        if uid_of(t) == uid or str(t.get("id")) == uid:
+            return t
+    return None
+
+
+def main(a):
+    if a[:1] in (["-h"], ["--help"]):   # --help prints the usage above and starts nothing
+        print(__doc__.strip())
+        return 0
+    cmd = a[0] if a and not a[0].startswith("--") else "list"
+    rest = a[1:] if a and not a[0].startswith("--") else a
+    who = me()
+    if cmd == "whoami":
+        print(who or "you")
+        return 0
+    SHARE.mkdir(parents=True, exist_ok=True)
+    lock = open(str(DB) + ".lock", "a")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    d = load()
+    changed = False
+    if cmd in ("list", "count", "scan") and "--no-scan" not in rest:
+        changed = scan(d, who) > 0 or "scan_from" not in d
+    if cmd == "scan":
+        save(d)
+        print("scanned")
+        return 0
+    if cmd in ("list", "count"):
+        if changed:
+            save(d)
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        state, rows = hub_tasks(who, "--refresh" in rest)
+        if any(r.get("stage") for r in rows):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            d = load()
+            if loop_steps(d, rows, who):
+                save(d)
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        listed = items(d, rows)
+        opened = sum(1 for i in listed if i["open"])
+        if cmd == "count":
+            print(opened)
+        elif "--json" in rest:
+            print(json.dumps({"me": who, "hub": state, "open": opened, "items": listed}))
+        else:
+            for i in listed:
+                mark = "[x]" if i["done"] else "[z]" if not i["open"] else "[ ]"
+                src = {"hub": "Hub", "report": "report"}.get(i["source"], "")
+                print(f"{mark} {i['uid']}  {i['text']}" + (f"  ({src}{' ' + i['project'] if i['project'] else ''})" if src else ""))
+            if not listed:
+                print("nothing for you")
+            if state == "error":
+                print("(the Hub couldn't be read; showing what was read last)")
+        return 0
+    if cmd == "add":
+        text = " ".join(rest).strip()
+        if not text:
+            print("nothing to add", file=sys.stderr)
+            return 1
+        t = {"id": d["next"], "text": text, "keys": words(text)[:4], "source": "manual", "owner": "me", "added": now_str()}
+        d["next"] += 1
+        d["tasks"].append(t)
+        save(d)
+        print(f"added {uid_of(t)}: {text}")
+        return 0
+    if cmd in ("done", "undo", "snooze", "unsnooze"):
+        if not rest:
+            print(f"{cmd} what? (an id from jarvis-human list)", file=sys.stderr)
+            return 1
+        uid = rest[0]
+        if cmd == "snooze":
+            arg = rest[1] if len(rest) > 1 else "1"
+            until = arg if re.match(r"^\d{4}-\d{2}-\d{2}$", arg) else (date.today() + timedelta(days=max(1, int(arg) if arg.isdigit() else 1))).isoformat()
+        if uid.startswith("hub:") and uid.count(":") == 1:
+            code = uid[4:]
+            st = d["hub"].setdefault(code, {})
+            fresh = cmd in ("done", "undo")   # these may write to the Hub: read the card as it is now, not the cache
+            if fresh:
+                fcntl.flock(lock, fcntl.LOCK_UN)   # never hold the list while waiting on the Hub
+            state, rows = hub_tasks(who, fresh)
+            if fresh:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                d = load()
+                st = d["hub"].setdefault(code, {})
+            row = next((r for r in rows if (r.get("code") or r.get("id")) == code), None)
+            is_loop = bool(row and row.get("stage")) or (row is None and st.get("loop"))
+            if is_loop:   # an agent-loop card: never moved on the Hub from here; the loop and the PR move it
+                v = loop_view(row) if row else None
+                kind, sig = (v[0], v[4]) if v else ("", st.get("sig", ""))
+                if cmd == "done" and kind == "unblock":
+                    answer = " ".join(rest[1:]).strip()[:2000]
+                    qa = qa_of(row)
+                    qa = dict(qa, answers=(qa.get("answers") or []) + [{"by": who or "you", "text": answer, "at": now_str()}])
+                    args = {"taskId": code, "blocked": False, "qa": json.dumps(qa, ensure_ascii=False)}
+                    if ENV.get("JARVIS_HUB_EMAIL"):
+                        args["actor"] = ENV["JARVIS_HUB_EMAIL"]
+                    try:
+                        hub_call("update_task", args)
+                    except Exception as e:
+                        print(f"the Hub didn't take it: {e}", file=sys.stderr)
+                        return 1
+                    try:
+                        hub_call("add_task_comment", {"taskId": code, "content": f"✅ {who or 'Unblocked'} in For you"
+                                                      + (f": {answer}" if answer else ": done, carry on.")})
+                    except Exception:
+                        pass
+                    try:
+                        CACHE.unlink()
+                    except OSError:
+                        pass
+                if cmd == "done":
+                    st.update(done=now_str(), sig=sig, title=(v[1] if v else st.get("title", code)), loop=True)
+                elif cmd == "undo":
+                    st.pop("done", None)
+                elif cmd == "snooze":
+                    st.update(snooze=until, sig=sig, loop=True)
+                else:
+                    st.pop("snooze", None)
+                save(d)
+                note = ""
+                if cmd == "done" and kind == "review":
+                    note = " (only here: merging the PR is what moves the card)"
+                elif cmd == "done" and not v:
+                    note = " (the card doesn't need you right now; nothing changed on the Hub)"
+                print(f"{cmd} {uid}{note}")
+                return 0
+            if cmd in ("done", "undo"):
+                state, rows = hub_tasks(who, False)
+                row = next((r for r in rows if (r.get("code") or r.get("id")) == code), None)
+                args = {"taskId": code, "status": "done" if cmd == "done" else "sprint"}
+                actor = ENV.get("JARVIS_HUB_EMAIL") or (row or {}).get("assigned_to") or st.get("actor")
+                if actor:
+                    args["actor"] = actor
+                try:
+                    hub_call("move_task", args)
+                except Exception as e:
+                    print(f"the Hub didn't take it: {e}", file=sys.stderr)
+                    return 1
+                if cmd == "done":
+                    st.update(done=now_str(), title=(row or {}).get("title") or st.get("title", code), actor=actor or "",
+                              added=((row or {}).get("created_at") or "")[:16].replace("T", " "))
+                else:
+                    st.pop("done", None)
+                try:
+                    CACHE.unlink()
+                except OSError:
+                    pass
+            elif cmd == "snooze":
+                st["snooze"] = until
+            else:
+                st.pop("snooze", None)
+            save(d)
+            print(f"{cmd} {uid}")
+            return 0
+        t = find(d, uid)
+        if not t:
+            print(f"no step {uid}", file=sys.stderr)
+            return 1
+        if cmd == "done":
+            t["done"] = now_str()
+        elif cmd == "undo":
+            t.pop("done", None)
+        elif cmd == "snooze":
+            t["snooze"] = until
+        else:
+            t.pop("snooze", None)
+        save(d)
+        print(f"{cmd} {uid_of(t)}: {t['text']}")
+        return 0
+    print(__doc__)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

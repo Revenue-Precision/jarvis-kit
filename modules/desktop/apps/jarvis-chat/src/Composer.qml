@@ -45,23 +45,24 @@ Item {
     Rectangle {
         id: box
         visible: !isMac
-        width: Math.min(808, root.width - 32)
+        width: Math.min(760, root.width - 32)
         x: (root.width - width) / 2
         anchors.top: parent.top
-        anchors.topMargin: 6
-        height: column.implicitHeight + 16
-        radius: Math.max(theme.radius, 0)
+        anchors.topMargin: theme.sp(4)
+        height: column.implicitHeight + theme.sp(12)
+        radius: theme.radiusLg + 2
         color: theme.surface
-        border.color: input.activeFocus ? Qt.alpha(theme.accent, 0.55) : theme.selection
-        border.width: 1
+        border.color: input.activeFocus ? theme.borderStrong : theme.border
+        Behavior on border.color { ColorAnimation { duration: 120 } }
+        Shadow { radius: box.radius; spread: 10; offset: 4; strength: input.activeFocus ? 0.7 : 0.4 }
 
         ColumnLayout {
             id: column
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.margins: 8
-            spacing: 6
+            anchors.margins: theme.sp(6)
+            spacing: theme.sp(4)
 
             // messages waiting for the reply to finish
             Repeater {
@@ -100,10 +101,10 @@ Item {
 
             Flow {
                 Layout.fillWidth: true
-                Layout.leftMargin: 6
-                Layout.topMargin: 4
+                Layout.leftMargin: theme.sp(4)
+                Layout.topMargin: theme.sp(4)
                 visible: backend.attachments.length > 0
-                spacing: 6
+                spacing: theme.sp(4)
                 Repeater {
                     model: backend.attachments
                     AttachmentChip {
@@ -118,7 +119,7 @@ Item {
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 4
+                spacing: theme.sp(4)
 
                 RoundButtonIcon {
                     Layout.alignment: Qt.AlignBottom
@@ -132,19 +133,25 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(Math.max(input.implicitHeight, 40), 200)
                     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    ScrollBar.vertical: QuietScrollBar {
+                        parent: scroll
+                        x: scroll.width - width
+                        y: scroll.topPadding
+                        height: scroll.availableHeight
+                    }
 
                     TextArea {
                         id: input
                         background: Item {}
                         wrapMode: TextEdit.Wrap
                         color: theme.strong
-                        selectionColor: Qt.alpha(theme.accent, 0.4)
+                        selectionColor: Qt.alpha(theme.accent, 0.35)
                         selectedTextColor: theme.strong
-                        font.pixelSize: 14
-                        leftPadding: 6
-                        rightPadding: 6
-                        topPadding: 10
-                        bottomPadding: 10
+                        font.pixelSize: theme.textReading
+                        leftPadding: theme.sp(4)
+                        rightPadding: theme.sp(4)
+                        topPadding: theme.sp(8)
+                        bottomPadding: theme.sp(8)
                         // Material's filled field (Qt 6.5+); a Qt without it just skips the binding.
                         Binding { target: input.Material; property: "containerStyle"; value: Material.Filled }
 
@@ -156,7 +163,7 @@ Item {
                                 : backend.authState === "signedOut" ? qsTr("Sign in to Claude first")
                                 : backend.busy ? qsTr("Queue a message for when Jarvis is done…")
                                 : qsTr("Message Jarvis…")
-                            color: theme.muted
+                            color: theme.subtle
                             font: input.font
                         }
 
@@ -177,7 +184,7 @@ Item {
 
                 ModelSwitcher {
                     Layout.alignment: Qt.AlignBottom
-                    Layout.bottomMargin: 4
+                    Layout.bottomMargin: theme.sp(4)
                 }
 
                 RoundButtonIcon {
@@ -193,20 +200,22 @@ Item {
                 Rectangle {
                     id: sendButton
                     Layout.alignment: Qt.AlignBottom
-                    Layout.preferredWidth: 38
-                    Layout.preferredHeight: 38
-                    Layout.bottomMargin: 1
+                    Layout.preferredWidth: theme.controlHeight
+                    Layout.preferredHeight: theme.controlHeight
+                    Layout.bottomMargin: 3
+                    Layout.rightMargin: 1
                     readonly property bool canSend: input.text.trim().length > 0 || backend.attachments.length > 0
                     // Stop only while there is nothing to queue
                     readonly property bool stopShown: backend.busy && !canSend
                     radius: stopShown || theme.radius > 0 ? Math.min(19, Math.max(theme.radius, 6)) : 0
-                    color: stopShown ? theme.selection
-                         : canSend ? theme.accent : Qt.alpha(theme.accent, 0.25)
+                    color: stopShown ? (sendHover.hovered ? Qt.lighter(theme.selection, 1.05) : theme.selection)
+                         : canSend ? (sendHover.hovered ? Qt.lighter(theme.accent, theme.dark ? 1.08 : 1.1) : theme.accent) : theme.surface3
+                    Behavior on color { ColorAnimation { duration: 120 } }
                     IconGlyph {
                         anchors.centerIn: parent
                         name: sendButton.stopShown ? "stop" : "send"
-                        size: sendButton.stopShown ? 14 : 18
-                        color: sendButton.stopShown ? theme.strong : theme.accentForeground
+                        size: sendButton.stopShown ? 13 : 16
+                        color: sendButton.stopShown ? theme.strong : sendButton.canSend ? theme.accentForeground : theme.subtle
                     }
                     HoverHandler { id: sendHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: sendButton.stopShown ? backend.stop() : root.submit() }
@@ -222,12 +231,13 @@ Item {
     Text {
         visible: !isMac
         anchors.top: box.bottom
-        anchors.topMargin: 5
+        anchors.topMargin: theme.sp(4)
         anchors.horizontalCenter: parent.horizontalCenter
         text: qsTr("Enter to send · Shift+Enter for a new line")
-        color: theme.muted
-        font.pixelSize: 11
-        opacity: input.activeFocus ? 0.9 : 0
+        color: theme.subtle
+        font.pixelSize: theme.textXs
+        opacity: input.activeFocus ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 150 } }
     }
 
     component RoundButtonIcon: Rectangle {
@@ -236,14 +246,15 @@ Item {
         property string tip
         property bool active: false
         signal clicked()
-        Layout.preferredWidth: 38
-        Layout.preferredHeight: 38
-        radius: Math.min(19, Math.max(theme.radius, 6))
-        color: active ? Qt.alpha(theme.danger, 0.18) : hover.hovered ? theme.selection : "transparent"
+        Layout.preferredWidth: theme.controlHeight
+        Layout.preferredHeight: theme.controlHeight
+        Layout.bottomMargin: 3
+        radius: theme.radius + 1
+        color: active ? Qt.alpha(theme.danger, 0.14) : hover.hovered ? theme.hover : "transparent"
         IconGlyph {
             anchors.centerIn: parent
             name: button.icon
-            size: 18
+            size: 15
             color: button.active ? theme.danger : hover.hovered ? theme.strong : theme.muted
         }
         HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }

@@ -15,21 +15,21 @@ RowLayout {
     signal toggled(bool checked)
 
     Layout.fillWidth: true
-    spacing: 12
+    spacing: theme.sp(8)
     ColumnLayout {
         Layout.fillWidth: true
         spacing: 3
-        Text { text: root.title; color: root.mac ? theme.text : theme.strong; font.pixelSize: root.mac ? 13 : 14; font.weight: root.mac ? Font.Normal : Font.Medium }
+        Text { text: root.title; color: root.mac ? theme.text : theme.strong; font.pixelSize: root.mac ? 13 : theme.textBase; font.weight: root.mac ? Font.Normal : Font.Medium }
         Text {
             Layout.fillWidth: true
             visible: root.description.length > 0
             text: root.description
             color: root.mac ? theme.text2 : theme.muted
-            font.pixelSize: 12
+            font.pixelSize: root.mac ? 12 : theme.textSm
             wrapMode: Text.Wrap
         }
     }
-    Switch {
+    Toggle {
         id: control
         visible: !root.mac
         checked: root.value

@@ -1,0 +1,28 @@
+---
+name: loop-evidence
+description: What counts as evidence in the agent loop, and what doesn't. Use when you check, review or test a job and must back a PASS or a BLOCK.
+---
+
+# Evidence in the agent loop
+
+A claim without evidence is a note, not a finding. A PASS without evidence is not a PASS.
+
+## Counts as evidence
+- **A file and line** in the job's branch, with a short quote that is really there: `app/pricing/page.tsx:42 "Start for €0"`.
+- **Command output saved to a file** in `RUN/evidence/`, with the command at the top: tests, typecheck, build, lint, `curl -sI`, a sitemap fetch.
+- **A screenshot** in `RUN/screens/`, named for the role, page and width, taken from the real app (local build or preview), not a mock.
+- **A URL with what it returned:** status, the relevant header or the text found, and when.
+- **A test-mode result:** a Stripe test-mode payment id, an email in the test inbox, a row in a local or test database.
+- **A golden point** checked against a known answer, with the source and its as-of date.
+
+## Doesn't count
+- "Looks fine", "should work", "I believe", or the builder's own word for it.
+- A screenshot of a page you didn't load, or of a different commit.
+- Output you didn't run or read in this run.
+- Anything from a live payment, live customer data or a production write.
+
+## Rules
+- Tie each acceptance criterion in `SPEC.md` to at least one piece of evidence, or say plainly that it's missing.
+- Say which commit the evidence is for. Evidence for an older commit is stale after new commits.
+- A BLOCK needs: where (file:line or URL), the trigger, what breaks for whom, and the smallest fix.
+- Keep secrets out: cut tokens, keys, cookies and personal data from saved output before writing it.

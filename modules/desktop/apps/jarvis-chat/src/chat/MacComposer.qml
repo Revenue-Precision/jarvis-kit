@@ -197,7 +197,7 @@ Item {
             ScrollView {
                 id: scroll
                 width: parent.width
-                height: Math.min(Math.max(input.implicitHeight, root.centered ? 52 : 35), 220)
+                height: Math.min(Math.max(input.implicitHeight, root.centered ? Mac.d(52, 42) : Mac.d(35, 30)), 220)
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
                 TextArea {
@@ -208,9 +208,9 @@ Item {
                     selectionColor: Qt.alpha(theme.accent, 0.3)
                     selectedTextColor: theme.text
                     font: Mac.font.message
-                    leftPadding: 14
-                    rightPadding: 14
-                    topPadding: 12
+                    leftPadding: Mac.d(14, 12)
+                    rightPadding: Mac.d(14, 12)
+                    topPadding: Mac.d(12, 9)
                     bottomPadding: 2
                     placeholderText: ""
 
@@ -249,7 +249,7 @@ Item {
             // attach, dictate, commands, the model; send on the right
             Item {
                 width: parent.width
-                height: 40
+                height: Mac.d(40, 34)
                 Row {
                     x: 8
                     anchors.verticalCenter: parent.verticalCenter
@@ -258,7 +258,7 @@ Item {
                         small: true
                         icon: "clip"
                         toolTip: qsTr("Attach Files, or Paste or Drop Them Here")
-                        shortcut: "⌘O"
+                        shortcut: mod + "O"
                         onClicked: backend.pickAttachments()
                     }
                     MacIconButton {
@@ -266,7 +266,7 @@ Item {
                         icon: "mic"
                         active: backend.dictating
                         toolTip: backend.dictating ? qsTr("Listening… Click to Finish") : qsTr("Dictate")
-                        shortcut: backend.canDictate ? "⌘D" : ""
+                        shortcut: backend.canDictate ? mod + "D" : ""
                         onClicked: root.dictate()
                     }
                     MacIconButton {
@@ -286,8 +286,8 @@ Item {
                     anchors.right: parent.right
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 28
-                    height: 28
+                    width: Mac.d(28, 24)
+                    height: Mac.d(28, 24)
                     readonly property bool lit: backend.busy || root.canSend
                     Accessible.role: Accessible.Button
                     Accessible.name: root.stopShown ? qsTr("Stop") : backend.busy ? qsTr("Queue") : qsTr("Send")

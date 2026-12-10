@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""jarvis-loop-check — Claude Code Stop hook for agent-loop runs: the agent can't finish while the repo's checks fail.
+
+Set by jarvis-loop (through jarvis-agent's JARVIS_AGENT_SETTINGS). When the agent tries to stop, this runs the repo's
+checks in its working directory; if one fails it exits 2 with the failing output, so Claude keeps working on it.
+  - Which checks: as defined on origin/$JARVIS_LOOP_BASE (default dev), so a run can't weaken them by editing them:
+    the lines of .jarvis/checks (one shell command each), else the package.json scripts typecheck (or `tsc --noEmit`
+    when there's a tsconfig.json and no such script), lint and test, in that order. A repo whose base has neither
+    uses the working tree's. (jarvis-loop's guard flags a PR that changes these definitions.)
+  - Nothing to check: a clean tree with nothing ahead of origin/$base. If origin/$base can't be read, it checks anyway.
+  - On the base branch while the run's own branch ($JARVIS_LOOP_BRANCH) exists: it asks the agent to switch back to
+    its branch first, so the checks run on the change (jarvis-agent puts the checkout back afterwards).
+  - After 3 blocks in one run it lets the agent stop (says so on stderr): the dispatcher still won't move a card on
+    without a PR, a review and a preview check, and a run that loops on a check it can't fix only burns turns.
+Exit 0 = may stop, 2 = keep working (stderr goes back to Claude).
+"""
+import hashlib, json, os, re, signal, subprocess, sys
+if sys.argv[1:2] in (["-h"], ["--help"]):   # --help prints the usage above and starts nothing
+    print(__doc__.strip())
+    raise SystemExit(0)
+from pathlib import Path
+
+
+def env_int(name, default):
+    try:
+        return int(os.environ.get(name) or default)
+    except ValueError:
+        return default
+
+
+MAX_BLOCKS = env_int("JARVIS_LOOP_CHECK_MAX", 3)
+STATE = Path(os.environ.get("JARVIS_LOOP_STATE", Path.home() / ".local/state/jarvis/loop")) / "stop-hook"
+
+
+def git(repo, *a):
+    """(rc, stdout) of a git command; stderr kept apart so a warning never reads as output."""
+    try:
+        r = subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True, errors="replace", timeout=60)
+        return r.returncode, r.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+
+
+def sh(cmd, cwd, timeout=900):
+    """Run a check in its own process group, so a timeout stops everything it started (dev servers, browsers)."""
+    try:
+        p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             errors="replace", start_new_session=True)
+    except OSError as e:
+        return 127, str(e)
+    try:
+        out, _ = p.communicate(timeout=timeout)
+        return p.returncode, out
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        p.communicate()
+        return 124, f"timed out after {timeout}s"
+
+
+def base_file(repo, base, name):
+    """A file as it is on origin/<base>, else None."""
+    rc, out = git(repo, "show", f"origin/{base}:{name}")
+    return out if rc == 0 else None
+
+
+def checks(repo, base):
+    listed = base_file(repo, base, ".jarvis/checks")
+    if listed is None and base_file(repo, base, "package.json") is None and (repo / ".jarvis/checks").exists():
+        listed = (repo / ".jarvis/checks").read_text()   # a repo with nothing on its base yet
+    if listed is not None:
+        return [l.strip() for l in listed.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    pkg = base_file(repo, base, "package.json")
+    if pkg is None:
+        try:
+            pkg = (repo / "package.json").read_text()
+        except OSError:
+            return []
+    try:
+        scripts = json.loads(pkg).get("scripts", {}) or {}
+    except ValueError:
+        return []
+    pnpm = (repo / "pnpm-lock.yaml").exists()
+    runner = "pnpm" if pnpm else "npm"
+    out = []
+    tc = next((k for k in ("typecheck", "type-check", "tsc", "check-types") if k in scripts), None)
+    if tc:
+        out.append(f"{runner} run -s {tc}")
+    elif (repo / "tsconfig.json").exists() and (repo / "node_modules/.bin/tsc").exists():
+        out.append("node_modules/.bin/tsc --noEmit")
+    if "lint" in scripts:
+        out.append(f"{runner} run -s lint")
+    t = scripts.get("test", "")
+    if t and "no test specified" not in t and not re.search(r"(^|\s)--watch\b", t):
+        once = re.search(r"\bvitest\b(?!\s+run)", t)   # plain `vitest` watches; make it run once
+        out.append(f"{runner} run -s test" + ((" --run" if pnpm else " -- --run") if once else ""))
+    return out
+
+
+def main():
+    try:
+        hook = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        hook = {}
+    repo = Path(hook.get("cwd") or os.getcwd())
+    rc, top = git(repo, "rev-parse", "--show-toplevel")
+    if rc:
+        return 0
+    repo = Path(top.strip())
+    base = os.environ.get("JARVIS_LOOP_BASE", "dev")
+    run_id = os.environ.get("JARVIS_RESULT_FILE") or hook.get("session_id") or "none"   # one counter per run
+    STATE.mkdir(parents=True, exist_ok=True)
+    count_f = STATE / (hashlib.sha1(run_id.encode()).hexdigest()[:16] + ".count")
+    try:
+        blocks = int(count_f.read_text().strip() or 0)
+    except (OSError, ValueError):
+        blocks = 0
+
+    def block(msg):
+        if blocks >= MAX_BLOCKS:
+            count_f.unlink(missing_ok=True)
+            print(f"jarvis-loop-check: still not passing after {blocks} tries; letting you stop. Say in your report "
+                  f"what fails and why.\n{msg[:2000]}", file=sys.stderr)
+            return 0
+        count_f.write_text(str(blocks + 1))
+        print(msg, file=sys.stderr)
+        return 2
+
+    mine = os.environ.get("JARVIS_LOOP_BRANCH", "")
+    _rc, cur = git(repo, "branch", "--show-current")
+    cur = cur.strip()
+    if mine and cur != mine and git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{mine}")[0] == 0:
+        return block(f"You're on `{cur or 'a detached HEAD'}`, but your work is on `{mine}`. Check out `{mine}` before "
+                     f"you finish so the repo's checks run on your change (the checkout is put back for you afterwards).")
+    _rc, dirty = git(repo, "status", "--porcelain")
+    has_base = git(repo, "rev-parse", "--verify", "--quiet", f"origin/{base}")[0] == 0
+    ahead = git(repo, "rev-list", "--count", f"origin/{base}..HEAD")[1].strip() if has_base else ""
+    if not dirty.strip() and has_base and ahead == "0":
+        count_f.unlink(missing_ok=True)
+        return 0
+    for cmd in checks(repo, base):
+        rc, out = sh(cmd, repo)
+        if rc:
+            tail = "\n".join(out.strip().splitlines()[-60:])
+            return block(f"The repo's checks fail, so you can't finish yet. `{cmd}` exited {rc}:\n{tail}\n\n"
+                         f"Fix the cause (not the check), commit, push, then finish.")
+    count_f.unlink(missing_ok=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -18,19 +18,19 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 12
-        spacing: 10
+        anchors.margins: theme.sp(8)
+        spacing: theme.sp(8)
 
         RowLayout {
             Layout.fillWidth: true
-            Layout.topMargin: 4
-            Layout.leftMargin: 4
-            spacing: 10
-            JarvisMark { size: 26 }
+            Layout.topMargin: theme.sp(4)
+            Layout.leftMargin: theme.sp(4)
+            spacing: theme.sp(8)
+            JarvisMark { size: 22 }
             Text {
                 text: qsTr("Jarvis")
                 color: theme.strong
-                font.pixelSize: 17
+                font.pixelSize: theme.textLg
                 font.weight: Font.DemiBold
                 Layout.fillWidth: true
             }
@@ -39,25 +39,26 @@ Rectangle {
         // New chat
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 40
+            Layout.preferredHeight: theme.controlHeight + 2
             radius: theme.radius
-            color: newHover.hovered ? Qt.alpha(theme.accent, 0.16) : Qt.alpha(theme.accent, 0.10)
-            border.color: Qt.alpha(theme.accent, 0.45)
+            color: newHover.hovered ? theme.surface2 : theme.surface
+            border.color: newHover.hovered ? theme.borderStrong : theme.border
             opacity: backend.busy ? 0.5 : 1
+            Behavior on color { ColorAnimation { duration: 90 } }
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
-                spacing: 8
-                IconGlyph { name: "plus"; color: theme.accent; size: 16 }
+                anchors.leftMargin: theme.sp(8)
+                anchors.rightMargin: theme.sp(8)
+                spacing: theme.sp(6)
+                IconGlyph { name: "plus"; color: theme.strong; size: 15 }
                 Text {
                     text: qsTr("New chat")
                     color: theme.strong
-                    font.pixelSize: 14
+                    font.pixelSize: theme.textMd
                     font.weight: Font.Medium
                     Layout.fillWidth: true
                 }
-                Text { text: mod + "N"; color: theme.muted; font.pixelSize: 11 }
+                Keycap { text: mod + "N" }
             }
             HoverHandler { id: newHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { enabled: !backend.busy; onTapped: root.newChatRequested() }
@@ -66,16 +67,16 @@ Rectangle {
         // Search
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 36
+            Layout.preferredHeight: theme.controlHeight
             radius: theme.radius
-            color: theme.background
-            border.color: search.activeFocus ? Qt.alpha(theme.accent, 0.6) : theme.selection
+            color: search.activeFocus ? theme.surface : "transparent"
+            border.color: search.activeFocus ? theme.accentBorder : "transparent"
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                spacing: 8
-                IconGlyph { name: "search"; color: theme.muted; size: 15 }
+                anchors.leftMargin: theme.sp(8)
+                anchors.rightMargin: theme.sp(8)
+                spacing: theme.sp(6)
+                IconGlyph { name: "search"; color: theme.subtle; size: 14 }
                 Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -84,8 +85,8 @@ Rectangle {
                         anchors.fill: parent
                         verticalAlignment: TextInput.AlignVCenter
                         color: theme.strong
-                        selectionColor: Qt.alpha(theme.accent, 0.4)
-                        font.pixelSize: 13
+                        selectionColor: Qt.alpha(theme.accent, 0.35)
+                        font.pixelSize: theme.textMd
                         clip: true
                         onTextChanged: backend.searchQuery = text
                         Keys.onDownPressed: list.forceActiveFocus()
@@ -95,23 +96,21 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         visible: search.text.length === 0
                         text: qsTr("Search chats")
-                        color: theme.muted
-                        font.pixelSize: 13
+                        color: theme.subtle
+                        font.pixelSize: theme.textMd
                     }
                 }
-                Text { text: mod + "K"; color: theme.muted; font.pixelSize: 11; visible: !search.activeFocus }
+                Keycap { text: mod + "K"; visible: !search.activeFocus }
             }
         }
 
         Text {
-            Layout.leftMargin: 6
-            Layout.topMargin: 6
+            Layout.leftMargin: theme.sp(4)
+            Layout.topMargin: theme.sp(4)
             text: root.searching ? qsTr("Results") : qsTr("Recent")
-            color: theme.muted
-            font.pixelSize: 11
+            color: theme.subtle
+            font.pixelSize: theme.textXs
             font.weight: Font.DemiBold
-            font.capitalization: Font.AllUppercase
-            font.letterSpacing: 0.6
             visible: list.count > 0
         }
 
@@ -123,7 +122,7 @@ Rectangle {
             spacing: 2
             model: backend.conversations
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: QuietScrollBar {}
             keyNavigationEnabled: true
             Keys.onReturnPressed: if (currentIndex >= 0) root.open(model[currentIndex].id)
 
@@ -133,35 +132,35 @@ Rectangle {
                 required property int index
                 readonly property bool current: modelData.id === backend.currentId
                 width: ListView.view.width
-                height: 38
+                height: theme.rowHeight
                 radius: theme.radius
                 color: current ? theme.selection
-                     : hover.hovered || (list.activeFocus && list.currentIndex === index) ? Qt.alpha(theme.selection, 0.6)
+                     : hover.hovered || (list.activeFocus && list.currentIndex === index) ? theme.hover
                      : "transparent"
                 opacity: backend.busy && !current ? 0.55 : 1
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 6
-                    spacing: 6
+                    anchors.leftMargin: theme.sp(8)
+                    anchors.rightMargin: theme.sp(4)
+                    spacing: theme.sp(4)
                     Text {
                         Layout.fillWidth: true
                         text: item.modelData.title || qsTr("Untitled chat")
-                        color: item.current ? theme.strong : theme.foreground
-                        font.pixelSize: 13
+                        color: item.current ? theme.strong : hover.hovered ? theme.foreground : theme.muted
+                        font.pixelSize: theme.textMd
                         elide: Text.ElideRight
                     }
                     Rectangle {
-                        Layout.preferredWidth: 26
-                        Layout.preferredHeight: 26
-                        radius: Math.min(4, theme.radius)
+                        Layout.preferredWidth: theme.controlHeightSm - 2
+                        Layout.preferredHeight: theme.controlHeightSm - 2
+                        radius: theme.radiusSm
                         visible: hover.hovered && !(backend.busy && item.current)
-                        color: trashHover.hovered ? Qt.alpha(theme.danger, 0.18) : "transparent"
+                        color: trashHover.hovered ? Qt.alpha(theme.danger, 0.12) : "transparent"
                         IconGlyph {
                             anchors.centerIn: parent
                             name: "trash"; size: 14
-                            color: trashHover.hovered ? theme.danger : theme.muted
+                            color: trashHover.hovered ? theme.danger : theme.subtle
                         }
                         HoverHandler { id: trashHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: confirmDelete.ask(item.modelData.id, item.modelData.title) }
@@ -176,15 +175,15 @@ Rectangle {
 
             Text {
                 anchors.top: parent.top
-                anchors.topMargin: 8
+                anchors.topMargin: theme.sp(6)
                 anchors.left: parent.left
-                anchors.leftMargin: 6
+                anchors.leftMargin: theme.sp(4)
                 width: parent.width - 12
                 visible: list.count === 0
                 text: root.searching ? qsTr("No chats match “%1”.").arg(search.text)
                                      : qsTr("Your chats will appear here.")
                 color: theme.muted
-                font.pixelSize: 13
+                font.pixelSize: theme.textMd
                 wrapMode: Text.Wrap
             }
         }
@@ -192,22 +191,22 @@ Rectangle {
         // Settings and working folder
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 44
+            Layout.preferredHeight: theme.rowHeight
             radius: theme.radius
-            color: settingsHover.hovered ? theme.selection : "transparent"
+            color: settingsHover.hovered ? theme.hover : "transparent"
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                spacing: 10
-                IconGlyph { name: "sliders"; color: theme.muted; size: 16 }
+                anchors.leftMargin: theme.sp(8)
+                anchors.rightMargin: theme.sp(8)
+                spacing: theme.sp(8)
+                IconGlyph { name: "sliders"; color: theme.subtle; size: 15 }
                 Text {
                     text: qsTr("Settings")
-                    color: theme.foreground
-                    font.pixelSize: 13
+                    color: settingsHover.hovered ? theme.strong : theme.muted
+                    font.pixelSize: theme.textMd
                     Layout.fillWidth: true
                 }
-                Text { text: mod + ","; color: theme.muted; font.pixelSize: 11 }
+                Keycap { text: mod + ","; visible: settingsHover.hovered }
             }
             HoverHandler { id: settingsHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: root.settingsRequested() }

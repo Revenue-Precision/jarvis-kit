@@ -67,7 +67,7 @@ Column {
 
     SettingsGroup {
         visible: kit.hasAgentsView && (pane.agents.length > 0 || !kit.agentsViewLoaded)
-        title: qsTr("On this Mac")
+        title: (Qt.platform.os === "osx") ? qsTr("On this Mac") : qsTr("On this computer")
         footnote: qsTr("Switching one on runs it here. If it also runs on another computer, switch it off there first: anything that sends must run on one machine.")
         SettingsRow {
             visible: !kit.agentsViewLoaded

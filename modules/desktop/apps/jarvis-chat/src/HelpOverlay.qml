@@ -18,18 +18,23 @@ Item {
         id: linuxHelp
         Rectangle {
             id: linuxRoot
-            color: Qt.rgba(0, 0, 0, 0.55)
+            color: Qt.rgba(0, 0, 0, theme.dark ? 0.5 : 0.2)
 
             // Ctrl is Command on a Mac (mod says which); dictation only where there is one.
             readonly property var shortcuts: [
-                [isMac ? "Return" : "Enter", qsTr("Send the message")],
-                [isMac ? "Shift+Return" : "Shift+Enter", qsTr("New line in the message")],
-                ["Esc", qsTr("Stop Jarvis / close this")],
+                ["Enter", qsTr("Send the message")],
+                ["Shift+Enter", qsTr("New line in the message")],
+                ["Esc", qsTr("Back out: close, then back to the chat, then stop Jarvis")],
                 [mod + "N", qsTr("New chat")],
                 [mod + "K", qsTr("Search chats")],
                 [mod + "O", qsTr("Attach files")],
                 [mod + "V", qsTr("Paste text, an image, or files")],
             ].concat(backend.canDictate ? [[mod + "D", qsTr("Dictate with Superwhisper")]] : []).concat([
+                [mod + "P", qsTr("Command palette: do anything")],
+                [mod + "J", qsTr("Notifications")],
+                [mod + "1…9, 0", qsTr("Switch views (1…9 alone when not typing)")],
+                ["↑ ↓  ← →", qsTr("Timeline: move, change the filter; Enter opens")],
+                ["Tab", qsTr("Move between buttons; Enter or Space presses")],
                 [mod + "B", qsTr("Show or hide the chat list")],
                 [mod + ",", qsTr("Settings")],
                 ["? / F1", qsTr("Show these shortcuts")],
@@ -41,51 +46,38 @@ Item {
             Rectangle {
                 anchors.centerIn: parent
                 width: Math.min(460, parent.width - 48)
-                height: column.implicitHeight + 44
-                radius: theme.radius
-                color: theme.surface
-                border.color: theme.selection
+                height: column.implicitHeight + theme.sp(40)
+                radius: theme.radiusLg
+                color: theme.elevated
+                border.color: theme.borderStrong
+                Shadow { radius: parent.radius; spread: 24; offset: 12 }
                 TapHandler {}
 
                 ColumnLayout {
                     id: column
                     anchors.fill: parent
-                    anchors.margins: 22
-                    spacing: 10
+                    anchors.margins: theme.sp(20)
+                    spacing: theme.sp(6)
                     Text {
                         text: qsTr("Keyboard shortcuts")
                         color: theme.strong
-                        font.pixelSize: 18
+                        font.pixelSize: theme.textLg
                         font.weight: Font.DemiBold
-                        Layout.bottomMargin: 6
+                        Layout.bottomMargin: theme.sp(6)
                     }
                     Repeater {
                         model: linuxRoot.shortcuts
                         RowLayout {
                             required property var modelData
                             Layout.fillWidth: true
-                            spacing: 12
+                            spacing: theme.sp(8)
                             Text {
                                 Layout.fillWidth: true
                                 text: modelData[1]
                                 color: theme.foreground
-                                font.pixelSize: 13
+                                font.pixelSize: theme.textMd
                             }
-                            Rectangle {
-                                Layout.preferredHeight: 24
-                                Layout.preferredWidth: keyText.implicitWidth + 16
-                                radius: Math.min(4, theme.radius)
-                                color: theme.background
-                                border.color: theme.selection
-                                Text {
-                                    id: keyText
-                                    anchors.centerIn: parent
-                                    text: modelData[0]
-                                    color: theme.strong
-                                    font.pixelSize: 12
-                                    font.family: monoFont
-                                }
-                            }
+                            Keycap { text: modelData[0] }
                         }
                     }
                 }
@@ -98,6 +90,9 @@ Item {
         Rectangle {
             id: macRoot
             color: Qt.rgba(0, 0, 0, theme.dark ? 0.30 : 0.12)
+            // The Mac look on Linux: the keycaps say Ctrl, Super, Alt (MacKeycap); the views
+            // have Ctrl+1–0 and the desktop keys are the kit's Hyprland ones.
+            readonly property bool onMac: Qt.platform.os === "osx" || Qt.platform.os === "macos"
             // [group, [[keys, what], ...]]: keys are glyphs, one keycap each.
             readonly property var leftGroups: [
                 [qsTr("Chat"), [
@@ -112,6 +107,7 @@ Item {
                     [["⌃", "⌘", "S"], qsTr("Show or hide the sidebar")],
                     [["⌘", ","], qsTr("Settings")],
                     [["⌘", "/"], qsTr("Keyboard Shortcuts")],
+                    [["⌘", "P"], qsTr("Command palette")],
                     [["⌘", "Q"], qsTr("Quit")],
                 ]],
             ]
@@ -119,17 +115,24 @@ Item {
                 [qsTr("Navigation"), [
                     [["⌘", "K"], qsTr("Search or type a command")],
                     [["⌘", "F"], qsTr("Find a chat")],
-                ].concat(kit.available ? [[["⌘", "1–5"], qsTr("Today, Work, Agents, Night, Usage")]] : [])
+                    [["⌘", "J"], qsTr("Notifications")],
+                ].concat(kit.available ? (macRoot.onMac ? [[["⌘", "1–7"], qsTr("Today, Work, Agents, Night, Usage, For You, Timeline")]]
+                                                        : [[["⌘", "1–0"], qsTr("Today, Work, Agents, Night, Usage, For You, Timeline, Commands, Controls, Connections (the digit alone when not typing)")]])
+                                       : [])
                  .concat([[["esc"], qsTr("Back to the chat")]])],
             ].concat(kit.available ? [
                 [qsTr("Agents"), [
                     [["?"], qsTr("The Agents page's own keys")],
                     [["⌘", "R"], qsTr("Refresh")],
                 ]],
-                [qsTr("Voice"), [
+                [qsTr("Voice"), macRoot.onMac ? [
                     [["⌃", "⌥", "V"], qsTr("Hold to talk to Jarvis")],
                     [["⌃", "⌥", "L"], qsTr("Look at This Window")],
                     [["⌃", "⌥", "."], qsTr("Stop Talking")],
+                ] : [
+                    [["Super", "Alt", "V"], qsTr("Hold to talk to Jarvis")],
+                    [["Super", "Alt", "J"], qsTr("Type to Jarvis")],
+                    [["Super", "."], qsTr("Stop Talking")],
                 ]],
             ] : [])
 

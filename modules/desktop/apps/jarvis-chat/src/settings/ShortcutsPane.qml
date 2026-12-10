@@ -1,6 +1,7 @@
 import QtQuick
 import ".."
 import "../mac"
+import "../mac/Keys.js" as KeyNames
 
 // Settings › Shortcuts: the keys in Jarvis Chat, the Jarvis keys anywhere on
 // the Mac (Hammerspoon, the kit), then the one-click commands and things to
@@ -16,7 +17,10 @@ Column {
         [qsTr("New Chat"), "⌘N"],
         [qsTr("Search or Run a Command"), "⌘K"],
         [qsTr("Find a Chat"), "⌘F"],
-        [qsTr("Today, Work, Agents, Night, Usage"), "⌘1 – ⌘5"],
+        KeyNames.onMac() ? [qsTr("Today, Work, Agents, Night, Usage, For You, Timeline"), "⌘1 – ⌘7"]
+                     : [qsTr("Today, Work, Agents, Night, Usage, For You, Timeline, Commands, Controls, Connections"),
+                        "Ctrl+1 – Ctrl+0"],
+        [qsTr("Notifications"), "⌘J"],
         [qsTr("Show or Hide the Sidebar"), "⌃⌘S"],
         [qsTr("Refresh the View"), "⌘R"],
         [qsTr("Attach Files"), "⌘O"],
@@ -24,6 +28,14 @@ Column {
         [qsTr("Stop Jarvis"), "esc"],
         [qsTr("Settings"), "⌘,"],
         [qsTr("Keyboard Shortcuts"), "⌘/"],
+    ]
+    // Linux: the kit's desktop keys (Hyprland), as the Guide says them.
+    readonly property var linuxKeys: [
+        [qsTr("Hold to talk"), "Super+Alt+V"],
+        [qsTr("Type to Jarvis (the quick box)"), "Super+Alt+J"],
+        [qsTr("Stop talking"), "Super+."],
+        [qsTr("Keep it quiet"), "Super+Shift+H"],
+        [qsTr("Camera and mic listening off or on"), "Super+Shift+P"],
     ]
     readonly property var macKeys: [
         [qsTr("Hold to talk"), "⌃⌥V"],
@@ -40,7 +52,7 @@ Column {
         property string keys
         Text {
             anchors.verticalCenter: parent.verticalCenter
-            text: krow.keys
+            text: KeyNames.label(krow.keys)
             color: theme.text2
             font.pixelSize: 13
             font.letterSpacing: 0.5
@@ -59,10 +71,11 @@ Column {
 
     SettingsGroup {
         visible: kit.available
-        title: qsTr("Anywhere on your Mac")
-        footnote: qsTr("The Jarvis keys, from the kit. To change them, set mod in ~/.config/jarvis/mac.lua; a key that's already taken is left alone and listed in the Jarvis menu.")
+        title: KeyNames.onMac() ? qsTr("Anywhere on your Mac") : qsTr("Anywhere on the desktop")
+        footnote: KeyNames.onMac() ? qsTr("The Jarvis keys, from the kit. To change them, set mod in ~/.config/jarvis/mac.lua; a key that's already taken is left alone and listed in the Jarvis menu.")
+                               : qsTr("The Jarvis keys, from the kit's Hyprland bindings.")
         Repeater {
-            model: pane.macKeys
+            model: KeyNames.onMac() ? pane.macKeys : pane.linuxKeys
             delegate: KeyRow { required property var modelData; title: modelData[0]; keys: modelData[1] }
         }
     }

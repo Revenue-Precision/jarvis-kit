@@ -8,6 +8,7 @@ import "settings"
 // added by hand, for power users (claude mcp add / remove). On a Mac this is
 // Settings › Connections; reached here (--view connections) the page shows that pane.
 KitPage {
+    icon: "plug"
     id: page
     title: qsTr("Connections")
     subtitle: qsTr("What Jarvis can reach, and whether it's working. Connecting happens in your browser, with each service's own sign-in.")
@@ -32,7 +33,7 @@ KitPage {
         connections.fix(service.id)
     }
     function stateColor(state) {
-        return state === "ok" ? theme.accent : state === "attention" ? theme.danger : theme.muted
+        return state === "ok" ? theme.good : state === "attention" ? theme.danger : theme.subtle
     }
 
     // Back from the browser: look again (at most every 10 seconds).
@@ -49,13 +50,13 @@ KitPage {
         visible: !isMac && connections.loginFor.length > 0
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 8
+            spacing: theme.sp(6)
             Text {
                 Layout.fillWidth: true
                 text: connections.loginFor === "github" ? qsTr("Finish signing in to GitHub in your browser.")
                                                         : qsTr("Finish signing in to Vercel in your browser.")
                 color: theme.strong
-                font.pixelSize: 14
+                font.pixelSize: theme.textBase
                 font.weight: Font.Medium
                 wrapMode: Text.Wrap
             }
@@ -64,16 +65,16 @@ KitPage {
                 visible: connections.loginCode.length > 0
                 text: qsTr("If it asks for a code, enter this one:")
                 color: theme.muted
-                font.pixelSize: 12
+                font.pixelSize: theme.textSm
                 wrapMode: Text.Wrap
             }
             RowLayout {
                 visible: connections.loginCode.length > 0
-                spacing: 10
+                spacing: theme.sp(8)
                 Text {
                     text: connections.loginCode
                     color: theme.strong
-                    font.pixelSize: 22
+                    font.pixelSize: theme.textXl
                     font.family: monoFont
                     font.weight: Font.DemiBold
                 }
@@ -90,10 +91,10 @@ KitPage {
                 visible: connections.loginUrl.length === 0
                 text: qsTr("Starting…")
                 color: theme.muted
-                font.pixelSize: 12
+                font.pixelSize: theme.textSm
             }
             Row {
-                spacing: 8
+                spacing: theme.sp(6)
                 ActionButton {
                     visible: connections.loginUrl.length > 0
                     small: true
@@ -118,23 +119,23 @@ KitPage {
         visible: !isMac
         RowLayout {
             Layout.fillWidth: true
-            spacing: 12
+            spacing: theme.sp(8)
             Rectangle {
                 Layout.alignment: Qt.AlignTop
-                Layout.topMargin: 5
-                width: 10; height: 10; radius: 5
+                Layout.topMargin: theme.sp(4)
+                width: 8; height: 8; radius: 4
                 color: !backend.claudeFound || backend.authState === "signedOut" ? theme.danger
-                     : backend.authState === "checking" ? theme.muted : theme.accent
+                     : backend.authState === "checking" ? theme.subtle : theme.good
             }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 2
-                Text { text: "Claude"; color: theme.strong; font.pixelSize: 14; font.weight: Font.Medium }
+                Text { text: "Claude"; color: theme.strong; font.pixelSize: theme.textBase; font.weight: Font.Medium }
                 Text {
                     Layout.fillWidth: true
                     text: qsTr("Jarvis runs on your Claude account; the connectors below belong to it")
                     color: theme.muted
-                    font.pixelSize: 12
+                    font.pixelSize: theme.textSm
                     wrapMode: Text.Wrap
                 }
                 Text {
@@ -144,7 +145,7 @@ KitPage {
                         : backend.authState === "checking" ? qsTr("Checking…")
                         : backend.account.length > 0 ? qsTr("Signed in as %1").arg(backend.account) : qsTr("Signed in")
                     color: theme.foreground
-                    font.pixelSize: 12
+                    font.pixelSize: theme.textSm
                     wrapMode: Text.Wrap
                 }
             }
@@ -166,11 +167,11 @@ KitPage {
             required property var modelData
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 12
+                spacing: theme.sp(8)
                 Rectangle {
                     Layout.alignment: Qt.AlignTop
-                    Layout.topMargin: 5
-                    width: 10; height: 10; radius: 5
+                    Layout.topMargin: theme.sp(4)
+                    width: 8; height: 8; radius: 4
                     color: page.stateColor(service.modelData.state)
                     border.color: theme.muted
                     border.width: service.modelData.state === "off" || service.modelData.state === "missing" ? 1 : 0
@@ -182,21 +183,21 @@ KitPage {
                     Text {
                         text: service.modelData.name
                         color: theme.strong
-                        font.pixelSize: 14
+                        font.pixelSize: theme.textBase
                         font.weight: Font.Medium
                     }
                     Text {
                         Layout.fillWidth: true
                         text: service.modelData.what
                         color: theme.muted
-                        font.pixelSize: 12
+                        font.pixelSize: theme.textSm
                         wrapMode: Text.Wrap
                     }
                     Text {
                         Layout.fillWidth: true
                         text: service.modelData.detail
                         color: service.modelData.state === "attention" ? theme.danger : theme.foreground
-                        font.pixelSize: 12
+                        font.pixelSize: theme.textSm
                         wrapMode: Text.Wrap
                     }
                 }
@@ -226,42 +227,42 @@ KitPage {
         visible: !isMac && page.hubFormOpen
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 8
+            spacing: theme.sp(6)
             Text {
                 Layout.fillWidth: true
                 text: qsTr("Connect the Hub")
                 color: theme.strong
-                font.pixelSize: 14
+                font.pixelSize: theme.textBase
                 font.weight: Font.Medium
             }
             Text {
                 Layout.fillWidth: true
                 text: qsTr("Ask the Hub team for its MCP address and a token. The token is kept in ~/.config/jarvis/secrets.env (only you can read it) and in Claude Code's settings, and isn't shown again.")
                 color: theme.muted
-                font.pixelSize: 12
+                font.pixelSize: theme.textSm
                 wrapMode: Text.Wrap
             }
-            TextField {
+            Field {
                 id: hubUrl
                 Layout.fillWidth: true
                 placeholderText: qsTr("Hub address, e.g. https://hub.example.com/api/mcp")
                 text: connections.hubUrl
             }
-            TextField {
+            Field {
                 id: hubToken
                 Layout.fillWidth: true
                 echoMode: TextInput.Password
                 placeholderText: connections.hasHubToken ? qsTr("Token (leave empty to keep the current one)")
                                                          : qsTr("Token")
             }
-            TextField {
+            Field {
                 id: hubEmail
                 Layout.fillWidth: true
                 placeholderText: qsTr("Your work email (how the Hub knows you)")
                 text: connections.hubEmail
             }
             Row {
-                spacing: 8
+                spacing: theme.sp(6)
                 ActionButton {
                     text: qsTr("Connect")
                     enabled: hubUrl.text.trim().length > 0 && !connections.working
@@ -287,7 +288,7 @@ KitPage {
         Layout.fillWidth: true
         text: qsTr("For power users: other tools Claude can use, added the way claude mcp add does. A web address, or the command that starts the server.")
         color: theme.muted
-        font.pixelSize: 12
+        font.pixelSize: theme.textSm
         wrapMode: Text.Wrap
     }
     Text {
@@ -295,7 +296,7 @@ KitPage {
         visible: !isMac && connections.servers.length === 0
         text: connections.checking ? qsTr("Checking…") : qsTr("None added.")
         color: theme.muted
-        font.pixelSize: 13
+        font.pixelSize: theme.textMd
     }
     Repeater {
         model: connections.servers
@@ -305,12 +306,12 @@ KitPage {
             required property var modelData
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 12
+                spacing: theme.sp(8)
                 Rectangle {
                     Layout.alignment: Qt.AlignTop
-                    Layout.topMargin: 5
-                    width: 10; height: 10; radius: 5
-                    color: server.modelData.status === "ok" ? theme.accent : theme.danger
+                    Layout.topMargin: theme.sp(4)
+                    width: 8; height: 8; radius: 4
+                    color: server.modelData.status === "ok" ? theme.good : theme.danger
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -319,7 +320,7 @@ KitPage {
                         Layout.fillWidth: true
                         text: server.modelData.name
                         color: theme.strong
-                        font.pixelSize: 13
+                        font.pixelSize: theme.textMd
                         font.family: monoFont
                         elide: Text.ElideRight
                     }
@@ -327,7 +328,7 @@ KitPage {
                         Layout.fillWidth: true
                         text: server.modelData.target
                         color: theme.muted
-                        font.pixelSize: 11
+                        font.pixelSize: theme.textXs
                         font.family: monoFont
                         elide: Text.ElideMiddle
                     }
@@ -341,7 +342,7 @@ KitPage {
                                          : server.modelData.scope === "project" ? qsTr("the folder's .mcp.json")
                                          : qsTr("from a plugin"))
                         color: server.modelData.status === "ok" ? theme.foreground : theme.danger
-                        font.pixelSize: 12
+                        font.pixelSize: theme.textSm
                         wrapMode: Text.Wrap
                     }
                 }
@@ -369,17 +370,17 @@ KitPage {
         visible: !isMac
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 8
-            Text { text: qsTr("Add a server"); color: theme.strong; font.pixelSize: 14; font.weight: Font.Medium }
+            spacing: theme.sp(6)
+            Text { text: qsTr("Add a server"); color: theme.strong; font.pixelSize: theme.textBase; font.weight: Font.Medium }
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
-                TextField {
+                spacing: theme.sp(6)
+                Field {
                     id: serverName
                     Layout.preferredWidth: 180
                     placeholderText: qsTr("Name, e.g. docs")
                 }
-                TextField {
+                Field {
                     id: serverTarget
                     Layout.fillWidth: true
                     placeholderText: qsTr("https://… or a command, e.g. npx -y some-mcp-server")

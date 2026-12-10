@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis Ops watchdog: every check (read-only, no AI)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-watchdog
+TimeoutStartSec=600

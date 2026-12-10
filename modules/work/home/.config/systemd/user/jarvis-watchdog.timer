@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis Ops watchdog, weekday mornings at 09:30 (runs on next wake if asleep)
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09:30
+Persistent=true
+[Install]
+WantedBy=timers.target

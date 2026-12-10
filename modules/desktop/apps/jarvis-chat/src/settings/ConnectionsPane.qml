@@ -187,6 +187,20 @@ Column {
             delegate: ServiceRow { required property var modelData; service: modelData }
         }
     }
+    // Check every connection again now (it also checks when the pane opens).
+    Item {
+        width: parent.width
+        height: checkAgain.height
+        MacButton {
+            id: checkAgain
+            objectName: "checkConnectionsAgain"
+            anchors.right: parent.right
+            icon: "retry"
+            text: connections.checking ? qsTr("Checking…") : qsTr("Check Again")
+            enabled: !connections.checking
+            onClicked: pane.check()
+        }
+    }
 
     // The Hub's address, token and the person's email. The token field never
     // shows a kept token; empty keeps it.

@@ -12,6 +12,8 @@ import "chat"
 ListView {
     id: list
     property bool followEnd: true
+    // A message's Edit: put its text back in the message box.
+    signal editRequested(string text)
 
     readonly property bool macScrolled: isMac && !atYBeginning && count > 0
     // Opens or folds the run of steps that entry `row` (a row of
@@ -39,7 +41,7 @@ ListView {
     // few). With a 2000 pt buffer some chats froze the window as they opened: a row at the
     // buffer's edge came in, its real height pushed it out, it went, and it came back in, forever.
     cacheBuffer: isMac ? 1000000 : 2000
-    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+    ScrollBar.vertical: QuietScrollBar {}
 
     delegate: MessageRow {}
 

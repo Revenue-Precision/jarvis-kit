@@ -1,0 +1,88 @@
+# shellcheck shell=bash
+# tests/roles.sh: sourced by tests/run.sh. The agent-loop roles and skills (modules/loop): every role file has valid
+# frontmatter and the required sections, review-only roles have no edit tools, skills they name exist, and link.sh
+# links into a throwaway ~/.claude without overwriting a different file of yours.
+LR=$KIT/modules/loop
+out=$(python3 - "$LR" <<'PY'
+import os, re, sys
+root = sys.argv[1]
+ROLES = "planner builder seo copy ui-ux growth legal data security checker reviewer qa reporter".split()
+REVIEW_ONLY = "seo copy ui-ux growth legal data security reviewer".split()
+EDIT = {"Edit", "Write", "NotebookEdit", "Bash", "MultiEdit"}
+KNOWN = {"Read", "Grep", "Glob", "Edit", "Write", "Bash", "WebFetch", "WebSearch", "NotebookEdit"}
+SECTIONS = ["## Purpose", "## Inputs", "## Outputs", "## Checklist", "## Evidence", "## Never", "## Ask a person when"]
+skills = set(os.listdir(os.path.join(root, "skills")))
+bad = []
+def front(path):
+    text = open(path, encoding="utf-8").read()
+    m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    if not m: return None, text
+    fm = {}
+    for line in m.group(1).splitlines():
+        k, sep, v = line.partition(":")
+        if not sep or not re.fullmatch(r"[a-z-]+", k): bad.append(f"{path}: bad frontmatter line {line!r}"); continue
+        fm[k] = v.strip()
+    return fm, text[m.end():]
+files = sorted(f[:-3] for f in os.listdir(os.path.join(root, "agents")) if f.endswith(".md"))
+if files != sorted(ROLES): bad.append(f"roles: expected {sorted(ROLES)}, found {files}")
+for r in files:
+    p = os.path.join(root, "agents", r + ".md"); fm, body = front(p)
+    if fm is None: bad.append(f"{r}: no frontmatter"); continue
+    for k in ("name", "description", "tools", "model"):
+        if not fm.get(k): bad.append(f"{r}: frontmatter has no {k}")
+    if fm.get("name") != r: bad.append(f"{r}: name {fm.get('name')!r} != file name")
+    if fm.get("model") not in ("opus", "sonnet", "haiku", "inherit"): bad.append(f"{r}: model {fm.get('model')!r}")
+    if len(fm.get("description", "")) < 40: bad.append(f"{r}: description too short to pick the role")
+    tools = [t.strip() for t in fm.get("tools", "").split(",") if t.strip()]
+    for t in tools:
+        if t not in KNOWN and not t.startswith("mcp__"): bad.append(f"{r}: unknown tool {t!r}")
+    if r in REVIEW_ONLY and EDIT & set(tools): bad.append(f"{r}: review-only role has edit tools {sorted(EDIT & set(tools))}")
+    for s in [s.strip() for s in fm.get("skills", "").split(",") if s.strip()]:
+        if s not in skills: bad.append(f"{r}: names skill {s!r} that doesn't exist")
+    pos = [body.find(s) for s in SECTIONS]
+    for s, i in zip(SECTIONS, pos):
+        if i < 0: bad.append(f"{r}: missing section {s!r}")
+    if all(i >= 0 for i in pos) and pos != sorted(pos): bad.append(f"{r}: sections out of order")
+    if "- [ ]" not in body.split("## Checklist", 1)[-1].split("## Evidence")[0]: bad.append(f"{r}: checklist has no items")
+    n = open(p, encoding="utf-8").read().count("\n")
+    if n > 80: bad.append(f"{r}: {n} lines (keep it under 80)")
+for s in sorted(skills):
+    p = os.path.join(root, "skills", s, "SKILL.md")
+    if not os.path.isfile(p): bad.append(f"skill {s}: no SKILL.md"); continue
+    fm, _ = front(p)
+    if not fm or fm.get("name") != s or len(fm.get("description", "")) < 40: bad.append(f"skill {s}: frontmatter needs name={s} and a description")
+rep = os.path.join(root, "skills", "loop-report")
+for f in ("TEMPLATE.md", "EXAMPLE.md"):
+    t = open(os.path.join(rep, f), encoding="utf-8").read()
+    if not ("<!-- summary:start -->" in t and "<!-- summary:end -->" in t and "**Verdict:**" in t and "**Tokens / cost:**" in t):
+        bad.append(f"loop-report/{f}: missing the summary markers or section fields")
+print("\n".join(bad))
+PY
+)
+check "loop roles: 13 role files, valid frontmatter, required sections in order, under 80 lines, skills exist, review-only roles can't edit${out:+:
+$out}" "[ -z \"\$out\" ]"
+miss=""; for r in "$LR"/agents/*.md; do
+  n=$(basename "$r" .md); o=$(tr 'a-z-' 'A-Z_' <<<"$n")
+  case $n in planner) o=SPEC ;; builder) o=BUILD ;; checker) o=CHECK ;; reviewer) o=REVIEW ;; ui-ux) o=UX ;; reporter) o=REPORT ;; esac
+  grep -q "RUN/$o.md\|\`$o.md\`" "$r" || miss="$miss $n($o.md)"
+done
+check "loop roles: each names its exact output file in the run folder${miss:+:$miss}" "[ -z '$miss' ]"
+check "loop roles: every role says where its REPORT section goes" "! grep -L 'REPORT' '$LR'/agents/*.md | grep -q ."
+
+# link.sh into a throwaway ~/.claude: one of your own agents with the same name but different content is kept
+CL=$T/claude-roles; mkdir -p "$CL/agents" "$CL/skills/loop-seo"
+echo 'my own planner' > "$CL/agents/planner.md"; cp "$LR/skills/loop-seo/SKILL.md" "$CL/skills/loop-seo/"
+CLAUDE_DIR=$CL "$LR/link.sh" --dry-run > "$T/roles-dry.log" 2>&1
+check "link.sh --dry-run writes nothing" "[ ! -e '$CL/agents/builder.md' ] && grep -q 'would link' '$T/roles-dry.log'"
+CLAUDE_DIR=$CL "$LR/link.sh" > "$T/roles-link.log" 2>&1; rc=$?
+check "link.sh: links every role and skill, exit 3 because one of yours differs" "[ $rc = 3 ] && [ \"\$(readlink -f '$CL/agents/builder.md')\" = \"\$(readlink -f '$LR/agents/builder.md')\" ] && [ -L '$CL/skills/loop-report' ] && [ -f '$CL/skills/loop-report/TEMPLATE.md' ] && [ \"\$(find '$CL/agents' -type l | wc -l)\" = 12 ]"
+check "link.sh: your different planner.md is kept, untouched" "[ ! -L '$CL/agents/planner.md' ] && [ \"\$(cat '$CL/agents/planner.md')\" = 'my own planner' ] && grep -q 'KEPT .*agents/planner.md' '$T/roles-link.log'"
+check "link.sh: an identical copy becomes a link" "[ -L '$CL/skills/loop-seo' ]"
+CLAUDE_DIR=$CL "$LR/link.sh" > "$T/roles-link2.log" 2>&1
+check "link.sh again: nothing new, still keeps yours" "grep -q '0 linked, 22 already linked, 1 kept' '$T/roles-link2.log'"
+rm "$CL/agents/planner.md"; ln -s /old/checkout/modules/loop/agents/planner.md "$CL/agents/planner.md"
+CLAUDE_DIR=$CL "$LR/link.sh" > "$T/roles-link3.log" 2>&1
+check "link.sh relinks its own stale links; --check then passes" "grep -q 'relinked' '$T/roles-link3.log' && CLAUDE_DIR='$CL' '$LR/link.sh' --check >/dev/null"
+echo 'mine' > "$CL/agents/extra.md"
+CLAUDE_DIR=$CL "$LR/link.sh" --remove > /dev/null
+check "link.sh --remove takes away only its own links" "[ -z \"\$(find '$CL' -type l)\" ] && [ -f '$CL/agents/extra.md' ]"

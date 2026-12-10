@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+"""jarvis-watchdog [--critical] [--dry] [--json] | status — the Ops watchdog. No AI, read-only checks.
+
+  jarvis-watchdog              every check (timer: weekday mornings)
+  jarvis-watchdog --critical   only checks marked "critical" (timer: hourly, weekdays)
+  jarvis-watchdog --dry        run the checks and print them; no Hub task, no notification, no state written
+  jarvis-watchdog status       the failures it is tracking and their Hub tasks
+  jarvis-watchdog adopt <key> <task>   a Hub task that already covers this check (e.g. T26-552): use it instead of
+                               opening a new one. One task may cover several keys; it closes when all have recovered.
+
+On a failure: one Hub task (high priority, type bug, assigned to the check's owner), deduplicated by a stable key
+("watchdog-key: <key>" in the description, and remembered in ~/.local/state/jarvis/watchdog.json), plus a desktop
+notification. While it keeps failing nothing more is sent. On recovery: a "Recovered" line is added to the task, the
+task moves to done, and you get one notification. If the Hub can't be reached it notifies anyway and retries the
+task on the next run.
+
+Config ~/.config/jarvis/watchdog.json (no file → does nothing):
+  {"hub_server": "hub",            the Hub MCP server's name in ~/.claude.json (url + headers read there); "" = no tasks
+   "actor": "",                    optional Hub email the tasks are created as
+   "default_owner": "<name>",      Hub assignee when a check names none
+   "weekends": false,              run on Saturdays and Sundays too (JARVIS_WEEKEND=1 does the same for one run)
+   "checks": [
+     {"key": "site:shop", "kind": "http", "label": "Shop answers", "url": "https://example.com/", "critical": true},
+     {"key": "pay:shop", "kind": "json_flag", "url": "https://example.com/api/status", "path": "setup.payments",
+      "expect": true, "critical": true},                         (path missing from the answer → skipped, not failed)
+     {"key": "cron", "kind": "ssh_log", "host": "user@host", "ssh_key": "~/.ssh/key", "glob": "/var/log/x/digest-*.log",
+      "name_re": "digest-(.+)\\\\.log", "ok": "HTTP 200", "due_utc": "08:15", "owners": {"<name>": "<owner>"}},
+        one result per log file: its last line must be from today (UTC; yesterday's is fine before due_utc),
+        must not say FAILED and must match "ok"
+     {"key": "deploy:shop", "kind": "gh_deploy", "repo": "<org>/<repo>", "environment": "Production"},
+        the latest GitHub deployment's latest status (Vercel writes these) must be success; none → skipped
+     {"key": "gpu", "kind": "ollama_gpu", "url": "http://box:3001/api/health/ai"}
+        every loaded model must say "processor": "GPU"; unreachable from here → skipped
+   ]}
+  Every check may also have "label", "owner", "project" (Hub project name) and "critical".
+Output never includes secrets: details are cut to one line, and key-, token- and "name=value"-shaped text is masked.
+"""
+import datetime as dt, glob, json, os, re, shutil, socket, subprocess, sys, time, urllib.error, urllib.request
+from pathlib import Path
+
+HOME = Path.home()
+CFG = Path(os.environ.get("JARVIS_WATCHDOG_CONFIG", HOME / ".config/jarvis/watchdog.json"))
+STATE = Path(os.environ.get("JARVIS_WATCHDOG_STATE", HOME / ".local/state/jarvis/watchdog.json"))
+LAST = STATE.with_name("watchdog-last.json")
+BIN = HOME / ".local/bin"
+ARGS = sys.argv[1:]
+DRY, CRITICAL, AS_JSON = "--dry" in ARGS, "--critical" in ARGS, "--json" in ARGS
+UA = {"User-Agent": "jarvis-watchdog/1"}
+OPEN = ("backlog", "sprint", "in_progress", "review")
+
+
+def scrub(text, n=220):
+    """One line, no secrets: mask key/token-shaped strings and anything after '=' or 'Bearer'."""
+    t = " ".join(str(text).split())
+    t = re.sub(r"(?i)(bearer|authorization:?)\s+\S+", r"\1 ***", t)
+    t = re.sub(r"=\s*[^\s,;&\"']+", "=***", t)
+    t = re.sub(r"\b(?:sk|pk|rk|whsec|re|ghp|gho|ghs|xox[abpr])_[A-Za-z0-9_-]{6,}", "***", t)
+    t = re.sub(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9._-]+", "***", t)
+    t = re.sub(r"\b[A-Za-z0-9_-]*[0-9][A-Za-z0-9_-]*[A-Za-z][A-Za-z0-9_-]{22,}\b", "***", t)
+    return t[:n]
+
+
+def get(url, timeout=15):
+    req = urllib.request.Request(url, headers=UA)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read(200_000).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, ""
+
+
+# ---------------------------------------------------------------- checks: each returns [(key, ok, detail, check)]
+# ok: True = fine, False = failing, None = skipped (can't tell from here; never opens a task)
+def c_http(c):
+    for attempt in (1, 2):
+        try:
+            code, _ = get(c["url"])
+            if code == int(c.get("expect", 200)):
+                return [(c["key"], True, f"HTTP {code}", c)]
+            detail = f"HTTP {code} from {c['url']}"
+        except Exception as e:
+            detail = f"no answer from {c['url']}: {type(e).__name__} {scrub(e, 120)}"
+        if attempt == 1:
+            time.sleep(5)
+    return [(c["key"], False, detail, c)]
+
+
+def c_json_flag(c):
+    try:
+        code, body = get(c["url"])
+    except Exception as e:
+        return [(c["key"], False, f"no answer from {c['url']}: {type(e).__name__}", c)]
+    if code != 200:
+        return [(c["key"], False, f"HTTP {code} from {c['url']}", c)]
+    try:
+        v = json.loads(body)
+        for part in c["path"].split("."):
+            v = v[part]
+    except (ValueError, KeyError, TypeError):
+        return [(c["key"], None, f"{c['path']} not in the answer", c)]
+    want = c.get("expect", True)
+    return [(c["key"], v == want, f"{c['path']} is {json.dumps(v)}" + ("" if v == want else f", should be {json.dumps(want)}"), c)]
+
+
+def c_ssh_log(c):
+    opts = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+    if c.get("ssh_key"):
+        opts += ["-i", os.path.expanduser(c["ssh_key"])]
+    remote = ('for f in ' + c["glob"] + '; do [ -f "$f" ] && printf "%s\\t%s\\n" "$f" '
+              '"$(tail -n 20 "$f" | grep -v "^[[:space:]]*$" | tail -n 1)"; done')
+    try:
+        r = subprocess.run(["ssh", *opts, c["host"], remote], capture_output=True, text=True, timeout=40,
+                           stdin=subprocess.DEVNULL)
+    except Exception as e:
+        return [(c["key"], None, f"ssh didn't run: {type(e).__name__}", c)]
+    if r.returncode == 255:
+        return [(c["key"], None, "couldn't reach the server over ssh", c)]
+    lines = [l for l in r.stdout.splitlines() if "\t" in l]
+    if not lines:
+        return [(c["key"], False, f"no log files match {c['glob']}", c)]
+    now = dt.datetime.now(dt.timezone.utc)
+    hh, mm = (int(x) for x in c.get("due_utc", "00:00").split(":"))
+    before_due = (now.hour, now.minute) < (hh, mm)
+    ok_dates = {now.date().isoformat()} | ({(now.date() - dt.timedelta(days=1)).isoformat()} if before_due else set())
+    out = []
+    for l in lines:
+        path, last = l.split("\t", 1)
+        m = re.search(c.get("name_re", r"([^/]+?)(?:\.log)?$"), path)
+        name = m.group(1) if m else os.path.basename(path)
+        sub = dict(c, owner=c.get("owners", {}).get(name, c.get("owner")),
+                   label=f"{c.get('label', 'daily job')} ({name})")
+        stamp = re.match(r"\s*(\d{4}-\d{2}-\d{2})", last)
+        if not stamp or stamp.group(1) not in ok_dates:
+            out.append((f"{c['key']}:{name}", False, f"didn't run today; last line: {scrub(last, 160) or '(empty)'}", sub))
+        elif re.search(r"FAILED|ERROR|Traceback", last) or not re.search(c.get("ok", "."), last):
+            out.append((f"{c['key']}:{name}", False, f"last run failed: {scrub(last, 180)}", sub))
+        else:
+            out.append((f"{c['key']}:{name}", True, scrub(last, 60), sub))
+    return out
+
+
+def c_gh_deploy(c):
+    env = c.get("environment", "Production")
+    try:
+        deps = json.loads(subprocess.run(["gh", "api", f"repos/{c['repo']}/deployments?environment={env}&per_page=1"],
+                                         capture_output=True, text=True, timeout=30).stdout or "[]")
+        if not isinstance(deps, list):
+            return [(c["key"], None, "can't read deployments", c)]
+        if not deps:
+            return [(c["key"], None, f"no {env} deployments on GitHub", c)]
+        d = deps[0]
+        sts = json.loads(subprocess.run(["gh", "api", f"repos/{c['repo']}/deployments/{d['id']}/statuses?per_page=1"],
+                                        capture_output=True, text=True, timeout=30).stdout or "[]")
+    except Exception as e:
+        return [(c["key"], None, f"gh failed: {type(e).__name__}", c)]
+    state = (sts[0]["state"] if sts else "pending").lower()
+    when = d.get("created_at", "")[:16].replace("T", " ")
+    age = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(d["created_at"].replace("Z", "+00:00"))).total_seconds()
+    if state == "success":
+        return [(c["key"], True, f"{d.get('sha', '')[:8]} Ready ({when} UTC)", c)]
+    if state in ("pending", "queued", "in_progress") and age < 3600:
+        return [(c["key"], True, f"{d.get('sha', '')[:8]} building ({when} UTC)", c)]
+    return [(c["key"], False, f"latest {env} deploy {d.get('sha', '')[:8]} ({when} UTC) is {state}", c)]
+
+
+def c_ollama_gpu(c):
+    if not c.get("url"):
+        return [(c["key"], None, "no url configured", c)]
+    try:
+        code, body = get(c["url"], timeout=8)
+        data = json.loads(body)
+    except Exception:
+        return [(c["key"], None, "not reachable from here", c)]
+    if code != 200 or not data.get("reachable"):
+        return [(c["key"], False, f"the model server isn't running ({scrub(data.get('error', f'HTTP {code}'), 80)})", c)]
+    loaded = data.get("loaded") or []
+    bad = [f"{m.get('model')}: {m.get('processor')}" for m in loaded if m.get("processor") != "GPU"]
+    if bad:
+        return [(c["key"], False, "not on the GPU: " + "; ".join(bad), c)]
+    return [(c["key"], True, ", ".join(m.get("model", "?") for m in loaded) + " on GPU" if loaded else "nothing loaded yet", c)]
+
+
+KINDS = {"http": c_http, "json_flag": c_json_flag, "ssh_log": c_ssh_log, "gh_deploy": c_gh_deploy, "ollama_gpu": c_ollama_gpu}
+
+
+# ---------------------------------------------------------------- Hub (MCP over HTTP, same as jarvis-parity-daily)
+def hub(tool, args, server):
+    conf = json.loads((HOME / ".claude.json").read_text())["mcpServers"][server]
+    req = urllib.request.Request(conf["url"], method="POST",
+        data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                         "params": {"name": tool, "arguments": args}}).encode(),
+        headers={**conf.get("headers", {}), "Content-Type": "application/json",
+                 "Accept": "application/json, text/event-stream"})
+    raw = urllib.request.urlopen(req, timeout=60).read().decode()
+    data = [l[5:].strip() for l in raw.splitlines() if l.startswith("data:")] or [raw]
+    msg = json.loads(data[-1])
+    if "error" in msg or msg.get("result", {}).get("isError"):
+        raise RuntimeError(f"Hub {tool} failed: {scrub(msg.get('error') or msg['result'], 160)}")
+    return "".join(x.get("text", "") for x in msg["result"].get("content", []))
+
+
+def notify(title, msg, level):
+    jn = BIN / "jarvis-notify"
+    if jn.exists():
+        cmd = [str(jn), "--title", title, "--level", level, "--source", "watchdog", msg]
+    elif shutil.which("osascript"):                      # a Mac without the kit's notifier
+        cmd = ["osascript", "-e", f"display notification {json.dumps(msg)} with title {json.dumps(title)}"]
+    else:
+        print(f"[notify] {title}: {msg}", file=sys.stderr); return
+    subprocess.run(cmd, timeout=60, check=False, capture_output=True)
+
+
+def log(msg):
+    if (BIN / "jarvis-log").exists():
+        subprocess.run([str(BIN / "jarvis-log"), "watchdog", msg], check=False, capture_output=True)
+
+
+class Board:
+    """Open Hub tasks that carry a watchdog key, read once per run and only when needed."""
+    def __init__(self, cfg):
+        self.server, self.actor, self._open = cfg.get("hub_server", "hub"), cfg.get("actor"), None
+
+    def call(self, tool, args):
+        if self.actor:
+            args = dict(args, actor=self.actor)
+        return hub(tool, args, self.server)
+
+    def open_keys(self):
+        if self._open is None:
+            self._open = {}
+            for status in OPEN:
+                rows = json.loads(self.call("list_tasks", {"status": status, "limit": 500}) or "{}").get("rows", [])
+                for t in rows:
+                    m = re.search(r"watchdog-key: (\S+)", t.get("description") or "")
+                    if m:
+                        self._open[m.group(1)] = {"task": t.get("code") or t["id"], "description": t["description"]}
+        return self._open
+
+    def open_task(self, key, title, desc, c, owner):
+        args = {"title": title, "description": desc, "priority": "high", "type": "bug", "status": "sprint",
+                "sprint": "current"}
+        if owner:
+            args["assignee"] = owner
+        if c.get("project"):
+            args["project"] = c["project"]
+        out = self.call("create_task", args)
+        m = re.search(r"\bT\d{2}-\d+\b", out)
+        if m:
+            return m.group(0)
+        try:
+            j = json.loads(out)
+            return j.get("code") or j.get("id") or title
+        except ValueError:
+            return title
+
+    def description(self, task):
+        """A task's current description (for tasks the watchdog didn't write itself), or None if it isn't open."""
+        for status in OPEN:
+            rows = json.loads(self.call("list_tasks", {"status": status, "limit": 500}) or "{}").get("rows", [])
+            for t in rows:
+                if task in (t.get("code"), t.get("id")):
+                    return t.get("description") or ""
+        return None
+
+    def close_task(self, task, desc, line):
+        if desc is None:
+            desc = self.description(task)
+            if desc is None:
+                return                                    # already closed by someone
+        self.call("update_task", {"taskId": task, "description": f"{desc}\n\n{line}"})
+        self.call("move_task", {"taskId": task, "status": "done"})
+
+
+# ---------------------------------------------------------------- main
+def load_state():
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {"failing": {}}
+
+
+def show_status():
+    st = load_state()
+    if not st["failing"]:
+        print("watchdog: nothing failing")
+    for k, v in st["failing"].items():
+        print(f"{k}: failing since {v['since']} · task {v.get('task') or '(not created yet)'} · {v['detail']}")
+    try:
+        last = json.loads(LAST.read_text())
+        print(f"last run {last['at']}: {sum(1 for r in last['results'] if r['ok'] is False)} failing, "
+              f"{sum(1 for r in last['results'] if r['ok'] is None)} skipped, "
+              f"{sum(1 for r in last['results'] if r['ok'])} ok")
+    except (OSError, ValueError, KeyError):
+        pass
+
+
+def main():
+    if ARGS and ARGS[0] == "status":
+        return show_status()
+    if ARGS and ARGS[0] == "adopt":
+        if len(ARGS) != 3:
+            sys.exit("usage: jarvis-watchdog adopt <key> <task>")
+        st = load_state()
+        rec = st["failing"].setdefault(ARGS[1], {"since": time.strftime("%Y-%m-%d %H:%M"), "detail": "adopted", "label": ARGS[1]})
+        rec.update(task=ARGS[2], description=None)
+        STATE.parent.mkdir(parents=True, exist_ok=True)
+        STATE.write_text(json.dumps(st, indent=1, ensure_ascii=False))
+        print(f"{ARGS[1]} → {ARGS[2]}"); return
+    if ARGS and ARGS[0] in ("-h", "--help", "help"):
+        print(__doc__); return
+    if not CFG.exists():
+        print(f"jarvis-watchdog: no {CFG}; nothing to do"); return
+    cfg = json.loads(CFG.read_text())
+    weekend = dt.date.today().weekday() >= 5
+    if weekend and not cfg.get("weekends") and os.environ.get("JARVIS_WEEKEND") != "1" and not DRY:
+        return   # weekdays only, like every other Jarvis timer
+    results = []
+    for c in cfg.get("checks", []):
+        if CRITICAL and not c.get("critical"):
+            continue
+        c = dict(c, owner=c.get("owner") or cfg.get("default_owner"), label=c.get("label") or c["key"])
+        fn = KINDS.get(c.get("kind"))
+        try:
+            results += fn(c) if fn else [(c["key"], None, f"unknown kind {c.get('kind')}", c)]
+        except Exception as e:
+            results.append((c["key"], None, f"check crashed: {type(e).__name__} {scrub(e, 100)}", c))
+    rows = [{"key": k, "ok": ok, "detail": scrub(d), "label": c["label"], "owner": c.get("owner")} for k, ok, d, c in results]
+    if AS_JSON:
+        print(json.dumps(rows, indent=1, ensure_ascii=False))
+    else:
+        for r in rows:
+            print(f"{'ok  ' if r['ok'] else 'FAIL' if r['ok'] is False else 'skip'}  {r['key']:<24} {r['detail']}")
+    if DRY:
+        return
+    now = time.strftime("%Y-%m-%d %H:%M")
+    st = load_state()
+    board = Board(cfg) if cfg.get("hub_server", "hub") else None
+    host = socket.gethostname()
+    seen = set()
+    for (key, ok, detail, c), r in zip(results, rows):
+        seen.add(key)
+        rec = st["failing"].get(key)
+        if ok is False:
+            if rec and rec.get("task"):
+                continue                                  # already reported; stay quiet while it keeps failing
+            if not rec:
+                rec = st["failing"][key] = {"since": now, "detail": r["detail"], "label": c["label"]}
+                notify(f"⚠ {c['label']}", r["detail"], "error")
+                log(f"FAIL {key}: {r['detail']}")
+            if board:
+                desc = (f"{r['detail']}\n\nFirst seen {rec['since']} by jarvis-watchdog on {host} (read-only checks, "
+                        f"no AI). It moves this task to done by itself when the check passes again.\n\n"
+                        f"watchdog-key: {key}")
+                try:
+                    existing = board.open_keys().get(key)
+                    rec["task"] = existing["task"] if existing else board.open_task(key, f"Watchdog: {c['label']} failing",
+                                                                                   desc, c, c.get("owner"))
+                    rec["description"] = existing["description"] if existing else desc
+                except Exception as e:
+                    rec["hub_error"] = scrub(e, 160)      # retried next run
+        elif ok and rec:
+            msg = f"Recovered {now}: {c['label']}: {r['detail']}"
+            others = [k for k, v in st["failing"].items() if k != key and v.get("task") == rec.get("task")]
+            if board and rec.get("task") and not others:  # a shared task closes when its last key recovers
+                try:
+                    board.close_task(rec["task"], rec.get("description"), msg)
+                except Exception as e:
+                    rec["hub_error"] = scrub(e, 160)
+                    continue                              # keep it; close it next run
+            notify(f"✅ {rec.get('label', key)} recovered", r["detail"], "ok")
+            log(f"OK {key}: recovered")
+            del st["failing"][key]
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    STATE.write_text(json.dumps(st, indent=1, ensure_ascii=False))
+    LAST.write_text(json.dumps({"at": now, "critical_only": CRITICAL, "results": rows}, indent=1, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

@@ -2,18 +2,20 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// One of the Jarvis views beside the chat: a title, a line saying what it is,
-// and its content in a centred column that scrolls.
+// One of the Jarvis views beside the chat: the shared ViewHeader (icon,
+// title, refresh), then a centred column that scrolls, starting with a line
+// saying what the view is.
 //
 // On a Mac a page can give `macContent` (SPEC 4.4 to 4.9): then the title and
 // its line sit in the content as the page head (22 pt), the page starts 32 pt
 // from the sidebar (24 in a narrow window) and grows to `macWidth` on the
 // trailing side, and its toolbar items come from `macToolbar`. Without
 // macContent (and always on Linux) it is the page below, as before.
-Item {
+FocusScope {
     id: page
     property string title
     property string subtitle
+    property string icon
     property bool loading: false
     property bool canRefresh: false
     // (Its texts take theme.font when the Agents tab's HUD look sets one.)
@@ -21,6 +23,17 @@ Item {
     property bool showHeader: true
     signal refreshRequested()
     default property alias content: column.data
+    // Arrow keys and Page Up/Down scroll the page when nothing inside takes them.
+    focus: true
+    Keys.onPressed: (event) => {
+        if (page.macLayout) return
+        const step = event.key === Qt.Key_Down ? 60 : event.key === Qt.Key_Up ? -60
+                   : event.key === Qt.Key_PageDown ? flick.height * 0.9 : event.key === Qt.Key_PageUp ? -flick.height * 0.9
+                   : event.key === Qt.Key_Home ? -1e9 : event.key === Qt.Key_End ? 1e9 : 0
+        if (step === 0) return
+        flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, flick.contentY + step))
+        event.accepted = true
+    }
 
     // ---- the Mac page (read by Main.qml's toolbar: macTitle, macToolbar, macBackground, macScrolled) ----
     property Component macContent: null
@@ -45,69 +58,49 @@ Item {
         spacing: 0
         visible: !page.macLayout
 
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 56
+        ViewHeader {
             visible: page.showHeader
-            color: theme.background
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 20
-                anchors.rightMargin: 12
-                spacing: 10
-                Text {
-                    Layout.fillWidth: true
-                    text: page.title
-                    color: theme.strong
-                    font.family: theme.font || Qt.application.font.family; font.pixelSize: 15
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
-                }
-                Text {
-                    visible: page.loading
-                    text: qsTr("Loading…")
-                    color: theme.muted
-                    font.family: theme.font || Qt.application.font.family; font.pixelSize: 12
-                }
-                Rectangle {
-                    visible: page.canRefresh
-                    Layout.preferredWidth: 32
-                    Layout.preferredHeight: 32
-                    radius: Math.min(6, theme.radius)
-                    color: refreshHover.hovered ? theme.selection : "transparent"
-                    IconGlyph { anchors.centerIn: parent; name: "refresh"; size: 16; color: theme.foreground }
-                    HoverHandler { id: refreshHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: page.refreshRequested() }
-                    ToolTip.visible: refreshHover.hovered
-                    ToolTip.delay: 500
-                    ToolTip.text: qsTr("Refresh")
-                }
+            icon: page.icon
+            title: page.title
+            loading: page.loading
+            scrolled: flick.contentY > 2
+            IconButton {
+                visible: page.canRefresh
+                implicitWidth: theme.controlHeight
+                implicitHeight: theme.controlHeight
+                icon: "refresh"
+                tip: qsTr("Refresh")
+                activeFocusOnTab: true
+                Keys.onReturnPressed: page.refreshRequested()
+                Keys.onSpacePressed: page.refreshRequested()
+                onClicked: page.refreshRequested()
+                FocusRing {}
             }
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: theme.selection }
         }
 
         Flickable {
             id: flick
             Layout.fillWidth: true
             Layout.fillHeight: true
-            contentHeight: column.implicitHeight + 48
+            contentHeight: column.implicitHeight + theme.sp(40)
             boundsBehavior: Flickable.StopAtBounds
             clip: true
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: QuietScrollBar {}
 
             ColumnLayout {
                 id: column
-                width: Math.min(760, flick.width - 48)
+                width: Math.min(720, flick.width - 48)
                 x: (flick.width - width) / 2
-                y: 20
-                spacing: 12
-
+                y: theme.sp(16)
+                spacing: theme.sp(8)
                 Text {
                     Layout.fillWidth: true
+                    Layout.bottomMargin: theme.sp(8)
                     visible: page.subtitle.length > 0
                     text: page.subtitle
                     color: theme.muted
-                    font.family: theme.font || Qt.application.font.family; font.pixelSize: 13
+                    font.family: theme.font || Qt.application.font.family; font.pixelSize: theme.textMd
+                    lineHeight: 1.15
                     wrapMode: Text.Wrap
                 }
             }

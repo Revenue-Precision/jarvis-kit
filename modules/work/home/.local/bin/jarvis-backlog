@@ -6,6 +6,8 @@
   jarvis-backlog prs [--json]      open Jarvis PRs (branches jarvis/*) across the product repos, with check status
   jarvis-backlog release <id>      in progress → open again (the run ended without a PR)
   jarvis-backlog sync              update item states from their PRs (run automatically by list --sync and the panel)
+  jarvis-backlog export --hub [--product KEY]... [--stage Idea|Approved] [--dry]
+                                   put the items onto the Hub board as agent-loop cards, once (see jarvis-loop)
 
 Item states: "- [ ]" open · "- [>]" in progress (an agent is on it) · "- [~]" in review (has PR #N / pull URL, not merged) · "- [x]" done.
 An item's PRs are found as "PR #N" (repo from its section), "<repo or agent> PR #N" or "repo#N" (that repo, e.g.
@@ -16,9 +18,14 @@ Section → agent and section → GitHub repo come from ~/.config/jarvis/backlog
   {"sections": [{"match": "<regex on the ## heading>", "agent": "<name in agents.json>", "repo": "<org>/<repo>"}],
    "repos": {"<agent>": "<org>/<repo>"}}          (repos: where `prs` looks for open jarvis/* PRs)
 Items owned by you (e.g. "*Sam*" or "*Sam decides*") aren't startable; "*Jarvis*" and "*Jarvis drafts → Sam reviews*" are.
+
+Dated items: "re-check ~10 Dec", "compare about 10 Dec", "not before Wed 18 Nov", "on Mon 30 Nov" give the item a
+notBefore date, and "re-check …" / "a week after #175 is live" with no date marks it waiting. Either way the item is
+not "due": autopilot leaves it alone until the date (a person can still start it by hand). Optional "me" in
+backlog.json names you in agent prompts when there's no kit.env.
 """
 if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
-import hashlib, json, os, re, subprocess, sys
+import datetime as dt, hashlib, json, os, re, subprocess, sys
 
 H = os.path.expanduser("~")
 
@@ -38,18 +45,51 @@ def kit_env():
 
 
 KIT = kit_env()
-ME = KIT.get("JARVIS_USER_NAME") or "you"
 BACKLOG = KIT.get("JARVIS_BACKLOG") or f"{H}/Work/BACKLOG.md"
 try:
     CFG = json.load(open(f"{H}/.config/jarvis/backlog.json", encoding="utf-8"))
 except (OSError, ValueError):
     CFG = {}
+ME = KIT.get("JARVIS_USER_NAME") or CFG.get("me") or "you"
 SECTION_REPO = [(s["match"], s["repo"]) for s in CFG.get("sections", []) if s.get("match") and s.get("repo")]
 SECTION_AGENT = [(s["match"], s["agent"]) for s in CFG.get("sections", []) if s.get("match") and s.get("agent")]
 REPOS = CFG.get("repos", {})
 
 
-def items():
+MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+# A date only counts after a word that means "wait until": ~ / about / around / not before / after / from / on, or a
+# re-check / compare. "by 15 Dec" is a deadline and "to 24 Nov" a baseline, so they don't hold an item back.
+DATE_GATE = re.compile(r"(?:~|\babout|\baround|\bnot before|\bafter|\bfrom|\bon|\bre-?check|\bcompare|\bcheck)\s*\**\s*"
+                       r"(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+(" + "|".join(MONTHS) + r")[a-z]*\b",
+                       re.I)
+WAIT_WORDS = re.compile(r"^\W*(?:re-?check|compare|(?:a|one|two|three|\d+)\s+(?:days?|weeks?)\s+after)\b", re.I)
+
+
+def not_before(text, today=None):
+    """(the latest "wait until" date in an item, as YYYY-MM-DD or None, waiting-without-a-date reason or None).
+    Dates have no year: the one nearest today is meant (in December, "5 Jan" is next January)."""
+    today = today or dt.date.today()
+    dates = []
+    for d, mon in DATE_GATE.findall(text):
+        try:
+            c = dt.date(today.year, MONTHS.index(mon.lower()[:3]) + 1, int(d))
+        except ValueError:
+            continue
+        if (c - today).days > 182:
+            c = c.replace(year=c.year - 1)
+        elif (today - c).days > 182:
+            c = c.replace(year=c.year + 1)
+        dates.append(c)
+    if dates:
+        return max(dates).isoformat(), None
+    plain = re.sub(r"\*+", "", text)
+    if WAIT_WORDS.search(plain):
+        return None, "waits for an earlier change to go live (no date given)"
+    return None, None
+
+
+def items(marks=" "):
+    """Open items ("- [ ]"); marks=" ~>" also gives in-review and in-progress ones (with "mark")."""
     out, section, agent = [], "", None
     if not os.path.exists(BACKLOG):
         return out
@@ -58,10 +98,10 @@ def items():
             section = line[3:].strip()
             agent = next((a for rx, a in SECTION_AGENT if re.search(rx, section)), None)
             continue
-        m = re.match(r"^\s*- \[ \] (.+)$", line.rstrip())   # [~] in review and [x] done aren't listed
-        if not m:
+        m = re.match(r"^\s*- \[([ ~>x])\] (.+)$", line.rstrip())   # [~] in review and [x] done aren't listed by default
+        if not m or m.group(1) not in marks:
             continue
-        text = m.group(1)
+        mark, text = m.group(1), m.group(2)
         owner = (re.findall(r"\*([^*]+)\*\s*(?:\([^)]*\)[.\s]*)?$", text) or [""])[-1].strip()
         title = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
         title = re.sub(r"\s*\*[^*]+\*\s*$", "", title)
@@ -70,8 +110,11 @@ def items():
             short = re.split(r"(?<=[:(])\s", short, maxsplit=1)[0].rstrip(":( ")
         iid = hashlib.sha1(text.encode()).hexdigest()[:8]
         startable = bool(agent) and "jarvis" in owner.lower()
+        nb, waiting = not_before(text)
+        due = startable and not waiting and (not nb or nb <= dt.date.today().isoformat())
         out.append({"id": iid, "section": section.split(":")[0].split("(")[0].strip(), "agent": agent, "owner": owner,
-                    "title": short[:90], "text": text, "startable": startable})
+                    "title": short[:90], "text": text, "startable": startable, "notBefore": nb, "waiting": waiting,
+                    "due": due, "mark": mark})
     return out
 
 
@@ -191,6 +234,84 @@ def sync():
     return changed
 
 
+def export(a):
+    """jarvis-backlog export --hub [--product KEY]... [--stage Idea|Approved] [--dry [--json]]
+    Put the backlog onto the Hub board as agent-loop cards, once: each open item becomes a card (stage Idea unless
+    --stage, product = its section's agent, not_before from its date, source_key backlog:<id>, reviewer from
+    loop.json); items in review ("- [~]" with a PR) become PR review cards with the PR link. Done items stay here.
+    A card whose source_key (or "source: backlog:<id>" line) is already on the board is skipped, so re-running is safe.
+    --dry prints the cards and writes nothing; with --json, as the Hub rows they would be (owner included), for
+    `jarvis-loop rehearse`."""
+    if "--hub" not in a:
+        print(export.__doc__); return 2
+    products = [a[i + 1] for i, x in enumerate(a) if x == "--product" and i + 1 < len(a)]
+    stage = a[a.index("--stage") + 1] if "--stage" in a else "Idea"
+    if stage not in ("Idea", "Bet", "Approved"):
+        print("--stage is Idea, Bet or Approved"); return 2
+    dry = "--dry" in a
+    as_json = dry and "--json" in a
+    rows_out = []
+    # the Hub client (MCP or the test fake) is jarvis-loop's: one implementation
+    here = os.path.dirname(os.path.realpath(__file__))
+    lp = next((p for p in (f"{H}/.local/bin/jarvis-loop", os.path.join(here, "jarvis-loop")) if os.path.exists(p)), None)
+    if not lp:
+        print("jarvis-backlog export needs jarvis-loop (work module)"); return 1
+    import importlib.machinery, importlib.util
+    ld = importlib.machinery.SourceFileLoader("jarvis_loop", lp)
+    jl = importlib.util.module_from_spec(importlib.util.spec_from_loader("jarvis_loop", ld)); ld.exec_module(jl)
+    jl.DRY = dry
+    try:
+        loop_cfg = json.load(open(f"{H}/.config/jarvis/loop.json", encoding="utf-8"))
+    except (OSError, ValueError):
+        loop_cfg = {}
+    hub = jl.Hub(loop_cfg)
+    lprods = loop_cfg.get("products", {})
+    todo = [i for i in items(" ~>") if i["agent"] and (not products or i["agent"] in products)]
+    seen = {}
+    made = skipped = 0
+    for it in todo:
+        key = it["agent"]
+        if key not in seen:
+            try:
+                rows = hub.cards(key)
+            except Exception as e:
+                if not as_json:
+                    print(f"can't read {key} cards from the Hub: {e}"); return 1
+                rows = []   # a rehearsal works from the backlog alone
+            seen[key] = {r.get("source_key") for r in rows} | set(re.findall(r"source: (backlog:\w+)", "\n".join(r.get("description") or "" for r in rows)))
+        sk = f"backlog:{it['id']}"
+        if sk in seen[key]:
+            skipped += 1; continue
+        title = it["title"] if len(it["title"]) >= 15 else re.sub(r"[*`]", "", it["text"])[:90].rstrip(" .:")
+        args = {"title": title, "product": key, "source_key": sk, "type": "task", "priority": "medium",
+                "description": f"{it['text']}\n\nsource: {sk} (BACKLOG.md, {it['section']}; owner {it['owner'] or '?'})"}
+        prod = lprods.get(key, {})
+        if prod.get("reviewer"):
+            args["reviewer"] = prod["reviewer"]
+        if it["notBefore"]:
+            args["not_before"] = it["notBefore"]
+        refs = pr_refs(it["text"], REPOS.get(key)) if it["mark"] in "~>" else []
+        if it["mark"] == "~" and refs:
+            args.update(stage="PR review", status="review", pr_url=f"https://github.com/{refs[0][0]}/pull/{refs[0][1]}")
+        else:
+            args.update(stage=stage, status={"Idea": "backlog", "Bet": "backlog", "Approved": "sprint"}[stage])
+        if as_json:
+            rows_out.append(dict(args, owner=it["owner"] or "", section=it["section"], text=it["text"]))
+        elif dry:
+            print(f"{args['stage']:<10} {key:<7} {sk}  {title[:70]}" + (f"  [not before {it['notBefore']}]" if it["notBefore"] else "")
+                  + (f"  {args.get('pr_url')}" if args.get("pr_url") else ""))
+        else:
+            out = hub.call("create_task", args)
+            print(out.strip() or f"created {sk}")
+        made += 1
+        seen[key].add(sk)
+    if as_json:
+        print(json.dumps({"cards": rows_out, "skipped": skipped}, ensure_ascii=False))
+        return 0
+    print(f"{'would create' if dry else 'created'} {made} card(s), {skipped} already on the board")
+    return 0
+
+
 args = sys.argv[1:]
 cmd = args[0] if args else "list"
 if cmd == "sync":
@@ -202,7 +323,10 @@ if cmd == "list":
     if "--json" in args:
         print(json.dumps(its)); sys.exit(0)
     for i in its:
-        print(f"{i['id']}  {'▶' if i['startable'] else ' '} [{i['section']}] {i['title']}  ({i['owner']})")
+        mark = "▶" if i["due"] else "⏸" if i["startable"] else " "
+        when = f"  [not before {i['notBefore']}]" if i["startable"] and not i["due"] and i["notBefore"] else \
+               "  [waiting]" if i["startable"] and i["waiting"] else ""
+        print(f"{i['id']}  {mark} [{i['section']}] {i['title']}  ({i['owner']}){when}")
 elif cmd == "start":
     iid = args[1] if len(args) > 1 else ""
     it = next((i for i in items() if i["id"] == iid), None)
@@ -216,6 +340,8 @@ elif cmd == "start":
     subprocess.run([f"{H}/.local/bin/jarvis-agent", "run", it["agent"], task], check=False,
                    env=dict(os.environ, JARVIS_ITEM=iid))
     print(f"Started: {it['title']} → {it['agent']} agent")
+elif cmd == "export":
+    sys.exit(export(args[1:]))
 elif cmd == "release":
     print("released" if set_mark(args[1] if len(args) > 1 else "", ">", " ") else "not in progress")
 elif cmd == "prs":

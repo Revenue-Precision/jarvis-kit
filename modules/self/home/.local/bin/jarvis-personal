@@ -656,7 +656,7 @@ def tick():
     if on("interview"):
         after = S.get("JARVIS_INTERVIEW_AFTER", "18:30")
         now = datetime.now()
-        if now.hour * 60 + now.minute < hm(after) or locked() or quiet():
+        if now.hour * 60 + now.minute < hm(after) or locked():   # muted still asks, as a notification (2 Dec: mute had silently stopped it since 30 Nov)
             return
         p = pending_load()
         if p and (p.get("closed") or p.get("tries", 0) >= MAX_ASKS):

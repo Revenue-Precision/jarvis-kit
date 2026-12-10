@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis Ops watchdog, critical checks every hour on weekdays (08:05 to 21:05)
+[Timer]
+OnCalendar=Mon..Fri *-*-* 08..21:05
+[Install]
+WantedBy=timers.target
