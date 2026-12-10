@@ -3,6 +3,7 @@
 ## [Unreleased] - 2026-11-16
 
 ### Fixed
+- **Mac: the Mac doctor's 18:30 step no longer shows up as a second "Mac doctor" in Agents.** It is now called "Install the Mac doctor's fixes".
 - **Mac: Jarvis Chat no longer crashes at start when it runs without a window** (`QT_QPA_PLATFORM=offscreen`, as tests and screenshot runs do). It treated the offscreen window as a Mac window while setting up the title bar. The normal app is unchanged.
 - The morning brief no longer saves an empty brief and reads Claude's error out loud when the sign-in has expired: it says the brief failed.
 - **Mac: some chats no longer freeze Jarvis Chat the moment you open them.** The chat list only built the messages near the screen. In some chats, depending on the window size, a message at the edge of that area was built, its real height pushed it out, it was removed, and then it came back in, so the list never settled and the window froze until it was force-quit (four of one person's 37 chats did this, including a long landing-page chat). On a Mac the list now builds every row of the chat once (finished steps stay folded, so there are few rows). It uses no extra memory in the biggest chats tried. Linux is unchanged.
