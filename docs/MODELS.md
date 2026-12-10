@@ -5,11 +5,72 @@ job, and a model that runs on your own computer for small things that should nev
 other AI tools you pay for (ChatGPT, Gemini, an API key), put each where it fits, and carry on with them when Claude
 is at its limit. This page says how to set that up, how a task is judged, and how to see what was picked.
 
-**Status: new. Nothing changes until you switch it on.** The router and everything around it are tested
+**Status: nothing changes until you switch it on.** The router and everything around it are tested
 (`tests/run.sh` section 2f, `tests/mac.sh`) with stand-ins: a pretend `claude`, and a small local server in place of
-Ollama. It has **not** been run against a real Ollama or LM Studio yet. The settings a local model gets are the ones
-Ollama documents for Claude Code; if a step below doesn't do what it says on your Mac, tell Jarvis ("the local model
-doesn't answer, fix it") and the fix goes back into the kit.
+Ollama. The local model has also been run for real on one Mac (an M3 with 16 GB, Ollama 0.40, `qwen3.5:4b`, December
+2026): that is where "The quick way" below comes from. LM Studio and Linux have not been run for real yet; if a step
+doesn't do what it says, tell Jarvis ("the local model doesn't answer, fix it") and the fix goes back into the kit.
+
+## The quick way: a model on this computer, to save Claude usage
+
+One command installs it, connects it and measures it:
+
+```sh
+jarvis-kit setup-local              # Ollama, a model sized for this computer's memory, connected to Jarvis
+jarvis-kit setup-local --routing    # the same, and switch the router on (simple questions go to it)
+```
+
+What it does, in order:
+
+1. **Ollama.** On a Mac it installs Ollama with Homebrew if it isn't there and starts it now and at every login. (An
+   Intel build of Ollama on an Apple Silicon Mac is skipped: it runs without the GPU.) On Linux it uses the Ollama
+   you have; install it from [ollama.com/download](https://ollama.com/download) first.
+2. **A model that fits.** By this computer's memory: under 12 GB `qwen3.5:2b`, under 24 GB `qwen3.5:4b`, under 48 GB
+   `qwen3.5:9b`, otherwise `qwen3.5:35b`. Another one: `--model NAME` (the list is on ollama.com/library), or
+   `JARVIS_LOCAL_MODEL=NAME` in `~/.config/jarvis/kit.env`. It is a download of a few GB.
+3. **Room for a conversation.** It makes a copy called `jarvis-local` with a 32,768-token window (Ollama's default is
+   4,096).
+4. **Connected to Jarvis twice**, in `~/.config/jarvis/models.json`:
+   - `ollama`: spoken to directly, with thinking off. This is the one the router uses for **simple questions that
+     need nothing but an answer** (reword this, summarise that in a line). It answers in a few seconds.
+   - `local`: the same model in Jarvis Chat's model menu, marked `"chat": "plain"`: it only answers (no tools, no
+     files, a two-line instruction in place of Claude Code's own).
+5. **Measured.** It times one answer and says how many tokens a second you get. Under about 12, it tells you to try
+   a smaller model.
+
+Then, unless you passed `--routing`:
+
+```sh
+jarvis-models set routing on        # let the router use it (off again: jarvis-models set routing off)
+jarvis-models ask "Reword this politely: send me the report today."
+jarvis-models savings               # after a few days: how many calls never touched Claude
+```
+
+**What goes where once routing is on**
+
+| The call | Goes to |
+|---|---|
+| A simple question that needs nothing but an answer (no tools, nothing continued) | the model on this computer |
+| A chat in Jarvis Chat on Auto, a background job, an agent, anything with tools or files | Claude, as before |
+| A spoken question (`voice:*`) | Claude's fast model (`--routing` adds that rule, so speech never waits on a model that is loading) |
+| A simple question while Claude is at its usage limit | the model on this computer, instead of waiting |
+
+**What we learned running it for real** (so you don't have to):
+
+- **Memory decides everything.** A model that fits in *free* memory writes 25 tokens a second on a 16 GB M3; one
+  that doesn't fit writes 1 or 2. Bigger models "squeezed" to fit (flash-split builds that read from the SSD) were
+  unusable on that Mac. Pick the size that fits beside your open apps, not the biggest that loads.
+- **Thinking off.** A small model that thinks first took a minute to write one line; with thinking off, a second.
+  `setup-local` sets that (`"body": {"reasoning_effort": "none"}` for the direct one, `MAX_THINKING_TOKENS=0` for
+  the one in Jarvis Chat).
+- **Not through Claude Code's full prompt.** Claude Code sends about 20,000 tokens of instructions and tools with
+  every message. A small model takes a minute to read that and then tries to run a command to work out 2x5. That is
+  why the router's pick is the direct one, and why the Jarvis Chat entry is `"chat": "plain"`.
+- **It is a small model.** Good for rewording, translating, short summaries and quick questions. It gets facts wrong
+  more often than Claude and can't do agent work. Everything else stays on Claude.
+
+To stop using it: `jarvis-models local off && jarvis-models disconnect ollama`. To remove the download:
+`ollama rm jarvis-local` and `ollama rm <the model>`.
 
 ## The short version
 
@@ -21,7 +82,7 @@ jarvis-models log                           # ...and read it, after a day
 jarvis-models set routing on                # let it choose
 ```
 
-And for a model on your own Mac:
+And for a model on your own Mac, `jarvis-kit setup-local` (above) does all of this for you; by hand it is:
 
 ```sh
 brew install ollama                         # once

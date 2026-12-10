@@ -54,6 +54,25 @@ rm -f "$ST/limited"
 check "Claude at its limit on a Mac: a question goes to another model (ChatGPT) instead of waiting; a job with tools still waits" "[ $mmrc = 0 ] && [ \"\$mmout\" = 'codex: Explain what this function does: def f(x): return x*2' ] && [ $mmrc2 = 75 ] && [ \"\$(wc -l < '$MMF/claude.jsonl')\" = '$mmc0' ]"
 check "ask and savings on a Mac" "[ \"\$(MM '$B/jarvis-models' ask --model agy 'Olá' </dev/null 2>/dev/null)\" = 'agy: Olá' ] && MM '$B/jarvis-models' savings | grep -Eq '^  [0-9]+ never touched Claude:'"
 for n in codex gemini-flash gemini-pro agy; do MM "$B/jarvis-models" disconnect "$n" >/dev/null 2>&1; done
+# jarvis-kit setup-local: Ollama, a model, connected and measured, in one command (a stand-in ollama and server:
+# nothing is installed, downloaded or started on this machine)
+printf '#!/bin/sh\necho "$OLLAMA_HOST $*" >> "%s/ollama.log"\n' "$MMF" > "$MMF/bin/ollama-standin"; chmod +x "$MMF/bin/ollama-standin"
+LOCAL_SERVER_OLLAMA=1 python3 "$KIT/tests/models/local-server.py" "$MMF/port-ollama" & MMOLL=$!
+waitfor "[ -s '$MMF/port-ollama' ]"; MMOURL="http://127.0.0.1:$(cat "$MMF/port-ollama" 2>/dev/null)"
+cp "$MJM" "$T/models-mac-before-local.json"
+MM env JARVIS_OLLAMA="$MMF/bin/ollama-standin" "$B/jarvis-kit" setup-local --url "$MMOURL" --model small:1b --dry-run > "$T/setup-local-dry.out" 2>&1
+check "setup-local --dry-run says what it would do and changes nothing" "grep -q 'pull small:1b' '$T/setup-local-dry.out' && grep -q 'connect it to Jarvis' '$T/setup-local-dry.out' && cmp -s '$MJM' '$T/models-mac-before-local.json' && [ ! -e '$MMF/ollama.log' ]"
+MM "$B/jarvis-models" set routing off >/dev/null 2>&1
+MM env JARVIS_OLLAMA="$MMF/bin/ollama-standin" "$B/jarvis-kit" setup-local --url "$MMOURL" --model small:1b > "$T/setup-local.out" 2>&1
+check "setup-local downloads the model and makes jarvis-local from it, on the server it was given" "grep -qx '$MMOURL pull small:1b' '$MMF/ollama.log' && grep -q '^$MMOURL create jarvis-local -f ' '$MMF/ollama.log'"
+check "...connects it both ways: spoken to directly with thinking off, and answers-only in Jarvis Chat" "jq -e '.models.ollama.engine == \"api\" and .models.ollama.model == \"jarvis-local\" and .models.ollama.body.reasoning_effort == \"none\" and .models.local.model == \"jarvis-local\" and .models.local.enabled == true and .models.local.chat == \"plain\" and .models.local.env.MAX_THINKING_TOKENS == \"0\" and .local_rule.tiers == []' '$MJM' >/dev/null"
+check "...says how fast it is here, and leaves routing for you to switch on" "grep -q 'about 25 tokens a second' '$T/setup-local.out' && grep -q 'jarvis-models set routing on' '$T/setup-local.out' && jq -e '.routing == \"off\"' '$MJM' >/dev/null"
+check "...a chat that picks it is told it only answers (plain)" "echo 2x5 | MM '$B/jarvis-models' route --json --feature chat --tools some --asked local | jq -e '.name == \"local\" and .plain == true' >/dev/null"
+MM env JARVIS_OLLAMA="$MMF/bin/ollama-standin" "$B/jarvis-kit" setup-local --url "$MMOURL" --model small:1b --routing > "$T/setup-local-routing.out" 2>&1
+check "setup-local --routing switches the router on: a plain simple question goes to this computer, a spoken one stays on Claude" "jq -e '.routing == \"on\" and .features[\"voice:*\"] == \"fast\"' '$MJM' >/dev/null && echo 'What is churn?' | MM '$B/jarvis-models' route --json --feature ask --tools none --runs all | jq -e '.name == \"ollama\" and .run == \"direct\"' >/dev/null && echo 'What is churn?' | MM '$B/jarvis-models' route --json --feature voice:key --tools none --runs all | jq -e '.name == \"fast\"' >/dev/null"
+kill "$MMOLL" 2>/dev/null
+MM "$B/jarvis-models" disconnect ollama >/dev/null 2>&1; MM "$B/jarvis-models" rule 'voice:*' none >/dev/null 2>&1
+MM "$B/jarvis-models" local on --model tiny --url "$MMURL" >/dev/null 2>&1
 # your models.json is yours: installing again (an update does) leaves it alone
 MM "$B/jarvis-models" rule 'eod*' fast >/dev/null 2>&1
 cp "$MJM" "$T/models-mac-mine.json"

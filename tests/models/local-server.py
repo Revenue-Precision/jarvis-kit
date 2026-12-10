@@ -4,26 +4,34 @@
 # "<file>.mode" holding "fail" makes the chat answer with an error.
 import http.server, json, os, sys, threading
 LOG = sys.argv[2] if len(sys.argv) > 2 else None
+# LOCAL_SERVER_OLLAMA=1: also what `jarvis-kit setup-local` asks Ollama itself (its version, one timed answer) and
+# the model that command makes, jarvis-local
+OLLAMA = os.environ.get("LOCAL_SERVER_OLLAMA") == "1"
+NAMES = ("tiny", "tiny:latest") + (("jarvis-local", "jarvis-local:latest") if OLLAMA else ())
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def send(self, code, body):
         raw = json.dumps(body).encode(); self.send_response(code); self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
     def do_GET(self):
+        if OLLAMA and self.path == "/api/version": return self.send(200, {"version": "0.99.0"})
+        if OLLAMA and self.path == "/v1/models": return self.send(200, {"data": [{"id": "tiny:latest"}, {"id": "jarvis-local:latest"}]})
         self.send(200, {"data": [{"id": "tiny:latest"}]}) if self.path == "/v1/models" else self.send(404, {"error": "not found"})
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
+        if OLLAMA and self.path == "/api/generate":
+            return self.send(200, {"response": "ok", "eval_count": 50, "eval_duration": 2000000000})
         if self.path == "/v1/chat/completions":
             if LOG:
                 with open(LOG, "a") as f: f.write(json.dumps({"auth": self.headers.get("authorization"), "body": body}) + "\n")
                 if os.path.exists(LOG + ".mode") and open(LOG + ".mode").read().strip() == "fail":
                     return self.send(500, {"error": {"message": "the model crashed"}})
-            if body.get("model") not in ("tiny", "tiny:latest"): return self.send(404, {"error": {"message": f"model '{body.get('model')}' not found"}})
+            if body.get("model") not in NAMES: return self.send(404, {"error": {"message": f"model '{body.get('model')}' not found"}})
             said = [m.get("content") for m in body.get("messages", []) if m.get("role") == "user"][-1]
             return self.send(200, {"choices": [{"message": {"role": "assistant", "content": "<think>let me see</think>\nlocal: " + str(said)[:80]}}],
                                    "usage": {"prompt_tokens": 9, "completion_tokens": 3}})
         if self.path != "/v1/messages": return self.send(404, {"error": "not found"})
-        if body.get("model") != "tiny": return self.send(404, {"error": {"message": f"model '{body.get('model')}' not found"}})
+        if body.get("model") not in (("tiny", "jarvis-local") if OLLAMA else ("tiny",)): return self.send(404, {"error": {"message": f"model '{body.get('model')}' not found"}})
         self.send(200, {"type": "message", "role": "assistant", "model": "tiny", "content": [{"type": "text", "text": "ok"}]})
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 open(sys.argv[1], "w").write(str(s.server_address[1]))
