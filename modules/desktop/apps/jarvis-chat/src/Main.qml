@@ -357,7 +357,6 @@ ApplicationWindow {
         composer.setText(qsTr("About the attached report:") + " ")
         focusComposer()
     }
-    function openPalette() { if (paletteLoader.item) paletteLoader.item.open() }
     // Settings › Models is one screen on both looks (the Linux Settings panel has no models page).
     function openSettings(tab) {
         if (isMac || tab === "models") {
