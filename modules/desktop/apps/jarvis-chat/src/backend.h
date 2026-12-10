@@ -73,6 +73,9 @@ public:
     bool retryFresh = false;
     bool failed = false;
     bool needsPermission = false;
+    // Messages written while it was answering, sent one by one when it's done:
+    // {text, files, model, effort}.
+    QList<QVariantMap> queued;
 };
 
 // The app's one job: send a message to Jarvis (Claude Code) and show the
@@ -116,6 +119,8 @@ class Backend : public QObject {
     // When the chat on screen was last written to (ms since the epoch; 0 for a new one).
     Q_PROPERTY(qint64 currentUpdated READ currentUpdated NOTIFY conversationsChanged)
     Q_PROPERTY(QStringList attachments READ attachments NOTIFY attachmentsChanged)
+    // What waits to be sent in the chat on screen, after the reply it is giving: [{text, files}].
+    Q_PROPERTY(QVariantList queued READ queued NOTIFY queuedChanged)
     // The model switcher: [{id, label, engine}], "" being the CLI's own default.
     // With the kit's jarvis-models: "auto" (the kit picks per message) and the
     // models that run on this computer ("kit:<name>", engine "local").
@@ -169,6 +174,7 @@ public:
     // reading the list, however often, must not build it again).
     int listBuilds() const { return m_listBuilds; }
     QStringList attachments() const { return m_attachments; }
+    QVariantList queued() const;
     const Conversation &current() const { return m_cur->conversation; }
     QVariantList models() const {
         return modelChoices(!m_paths.agy.isEmpty()) + toolChoices(!m_paths.codex.isEmpty(), !m_paths.gemini.isEmpty())
@@ -184,7 +190,13 @@ public:
     Q_INVOKABLE void newChat();
     Q_INVOKABLE void openConversation(const QString &id);
     Q_INVOKABLE void deleteConversation(const QString &id);
+    // While the chat is answering, the message waits in its queue and goes out
+    // as soon as the reply is in.
     Q_INVOKABLE bool send(const QString &text);
+    Q_INVOKABLE void removeQueued(int index);
+    // Takes a waiting message out of the queue to edit it: its text (its files go
+    // back to the attachments).
+    Q_INVOKABLE QString takeQueued(int index);
     // Stops the chat on screen; stopConversation stops any chat by its id.
     Q_INVOKABLE void stop();
     Q_INVOKABLE void stopConversation(const QString &id);
@@ -327,6 +339,7 @@ signals:
     void settingsChanged();
     void busyChanged();
     void attachmentsChanged();
+    void queuedChanged();
     void modelChanged();
     void modelsChanged();
     void dictatingChanged();
@@ -339,6 +352,8 @@ signals:
 
 private:
     void startRun(ChatSession *chat, const QString &prompt);
+    void deliver(ChatSession *chat, const QString &text, const QStringList &files, const QString &model,
+                 const QString &effort);
     void route(ChatSession *chat);
     void launch(ChatSession *chat);
     // The run is over: saved, and said to whoever is looking (or the sidebar).

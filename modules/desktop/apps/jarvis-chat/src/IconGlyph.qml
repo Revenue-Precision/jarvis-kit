@@ -31,6 +31,7 @@ Item {
         "folder": "M3 6h6l2 2h10v11H3z",
         "trash": "M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6",
         "close": "M18 6L6 18M6 6l12 12",
+        "edit": "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4",
         "chat": "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
         "alert": "M12 3l10 18H2zM12 10v5M12 18v.5",
         "file": "M14 3H6v18h12V7zM14 3v4h4",

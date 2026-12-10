@@ -220,6 +220,7 @@ void Backend::show(ChatSession *chat) {
     const bool wasUnread = m_unread.remove(chat->conversation.id);
     adoptModel();
     emit currentChanged();
+    emit queuedChanged();
     if (wasBusy != chat->busy())
         emit busyChanged();
     if (wasUnread)
@@ -274,10 +275,13 @@ void Backend::deleteConversation(const QString &id) {
             chat->process = nullptr;
         }
         chat->running = false;
+        chat->queued.clear();
         chat->entries.settleRunning();
         chat->folded.setLive(false);
-        if (chat == m_cur)
+        if (chat == m_cur) {
             emit busyChanged();
+            emit queuedChanged();
+        }
         else
             chat->deleteLater();
     }
@@ -628,42 +632,84 @@ void Backend::noteEngine(ChatSession *chat, const QString &engine) {
 bool Backend::send(const QString &rawText) {
     ChatSession *chat = m_cur;
     const QString text = rawText.trimmed();
-    if (chat->busy() || (text.isEmpty() && m_attachments.isEmpty()))
+    if (text.isEmpty() && m_attachments.isEmpty())
         return false;
+    if (chat->busy()) {
+        chat->queued.append({{"text", text}, {"files", m_attachments}, {"model", m_model}, {"effort", m_effort}});
+        m_attachments.clear();
+        emit attachmentsChanged();
+        emit queuedChanged();
+        return true;
+    }
+    const QStringList files = m_attachments;
+    m_attachments.clear();
+    emit attachmentsChanged();
+    deliver(chat, text, files, m_model, m_effort);
+    return true;
+}
 
+QVariantList Backend::queued() const {
+    QVariantList out;
+    for (const QVariantMap &item : m_cur->queued)
+        out.append(QVariantMap{{"text", item.value("text")}, {"files", item.value("files")}});
+    return out;
+}
+
+void Backend::removeQueued(int index) {
+    if (index < 0 || index >= m_cur->queued.size())
+        return;
+    m_cur->queued.removeAt(index);
+    emit queuedChanged();
+}
+
+QString Backend::takeQueued(int index) {
+    if (index < 0 || index >= m_cur->queued.size())
+        return QString();
+    const QVariantMap item = m_cur->queued.takeAt(index);
+    emit queuedChanged();
+    const QStringList files = item.value("files").toStringList();
+    if (!files.isEmpty()) {
+        for (const QString &f : files)
+            if (!m_attachments.contains(f))
+                m_attachments.append(f);
+        emit attachmentsChanged();
+    }
+    return item.value("text").toString();
+}
+
+void Backend::deliver(ChatSession *chat, const QString &text, const QStringList &files, const QString &model,
+                      const QString &effort) {
     Conversation &c = chat->conversation;
     if (c.id.isEmpty()) {
         c.id = ConversationStore::newId();
-        c.title = ConversationStore::titleFrom(text.isEmpty() ? fileName(m_attachments.first()) : text);
+        c.title = ConversationStore::titleFrom(text.isEmpty() ? fileName(files.first()) : text);
         if (c.folder.isEmpty())   // newChatIn may have given the new chat a folder of its own
             c.folder = m_workingFolder;
         c.created = QDateTime::currentMSecsSinceEpoch();
-        c.model = m_model;
-        c.effort = m_effort;
+        c.model = model;
+        c.effort = effort;
         c.hasModel = true;
-        emit currentChanged();
+        if (chat == m_cur)
+            emit currentChanged();
     }
 
     // With Auto the engine is only known once the kit has picked (route()).
-    const bool routed = isRoutedModel(m_model) && !m_paths.models.isEmpty();
+    const bool routed = isRoutedModel(model) && !m_paths.models.isEmpty();
     if (!routed)
-        noteEngine(chat, directEngine(m_model));
+        noteEngine(chat, directEngine(model));
 
     QJsonObject entry{{"kind", "user"}, {"text", text}};
-    if (!m_attachments.isEmpty())
-        entry.insert("attachments", QJsonArray::fromStringList(m_attachments));
+    if (!files.isEmpty())
+        entry.insert("attachments", QJsonArray::fromStringList(files));
     chat->entries.append(entry);
-    const QString prompt = promptFor(text, m_attachments);
-    m_attachments.clear();
-    emit attachmentsChanged();
+    const QString prompt = promptFor(text, files);
     save(chat);
 
     chat->retried = false;
-    chat->askedModel = m_model;
-    chat->runEffort = m_effort;
-    chat->runFiles = entry.value("attachments").toVariant().toStringList();
+    chat->askedModel = model;
+    chat->runEffort = effort;
+    chat->runFiles = files;
     startRun(chat, prompt);
-    return true;
 }
 
 void Backend::startRun(ChatSession *chat, const QString &prompt) {
@@ -989,6 +1035,18 @@ void Backend::conclude(ChatSession *chat, bool ok) {
     chat->folded.setLive(false);
     m_running.remove(id);
     const bool onScreen = chat == m_cur;
+    // A message written while it answered goes out now (after a Stop too: it is
+    // usually what the person wanted instead).
+    if (!chat->queued.isEmpty()) {
+        const QVariantMap next = chat->queued.takeFirst();
+        if (onScreen)
+            emit queuedChanged();
+        save(chat);
+        emit replyFinished(ok);
+        deliver(chat, next.value("text").toString(), next.value("files").toStringList(),
+                next.value("model").toString(), next.value("effort").toString());
+        return;
+    }
     if (!onScreen)
         m_unread.insert(id);
     save(chat);   // also tells the sidebar

@@ -4624,6 +4624,77 @@ ApplicationWindow {
         QVERIFY2(rowsMade() < 250, qPrintable(QString::number(rowsMade())));
     }
 
+    // Messages written while Jarvis answers wait in the chat's queue and go out
+    // one by one once the reply is in, in the background too; one can be taken
+    // back out to edit, files and all.
+    void messagesQueueWhileAnswering()
+    {
+        QTemporaryDir dir;
+        const QString gate = dir.filePath("go");
+        const QString prompts = dir.filePath("prompts");
+        // "slow" messages wait for a file; every prompt is noted
+        const BackendPaths paths = fakePaths(dir, QString(
+            "#!/bin/sh\nprompt=$(cat)\necho \"$prompt\" >> '%3'\n"
+            "case \"$prompt\" in *slow*) while [ ! -e '%1' ]; do sleep 0.05; done;; esac\n"
+            "cat '%2'\n").arg(gate, QString(FIXTURES "/say-hi.ndjson"), prompts));
+        auto read = [](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+        };
+        Backend backend(paths);
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QSignalSpy queuedChanged(&backend, &Backend::queuedChanged);
+
+        QVERIFY(backend.send("a slow one"));
+        QVERIFY(backend.busy());
+        QVERIFY(!backend.send("   "));   // nothing to queue
+        QVERIFY(backend.send("second"));
+        QVERIFY(backend.send("third"));
+        QCOMPARE(backend.queued().size(), 2);
+        QCOMPARE(backend.queued().at(0).toMap().value("text").toString(), QString("second"));
+        QVERIFY(queuedChanged.count() >= 2);
+        QCOMPARE(backend.entries()->count(), 1);   // not in the chat until sent
+
+        // one taken back out to edit: its text, and its files back as attachments
+        const QString file = dir.filePath("notes.txt");
+        write(file, "x");
+        backend.attachUrls({QUrl::fromLocalFile(file)});
+        const QStringList attached = backend.attachments();
+        QCOMPARE(attached.size(), 1);
+        QVERIFY(backend.send("with a file"));
+        QVERIFY(backend.attachments().isEmpty());
+        QCOMPARE(backend.queued().size(), 3);
+        QCOMPARE(backend.takeQueued(2), QString("with a file"));
+        QCOMPARE(backend.attachments(), attached);
+        QCOMPARE(backend.queued().size(), 2);
+
+        // the reply comes in, then the queued ones go out in order
+        write(gate, "go");
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 3, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.busy(), 5000);
+        QCOMPARE(backend.queued().size(), 0);
+        QCOMPARE(backend.entries()->count(), 6);
+        const QString said = read(prompts);
+        QVERIFY2(said.indexOf("a slow one") < said.indexOf("second"), qPrintable(said));
+        QVERIFY(said.indexOf("second") < said.indexOf("third"));
+        QVERIFY(!said.contains("with a file"));
+
+        // in the background: the queued message still goes out, then the toast
+        QFile::remove(gate);
+        QSignalSpy elsewhere(&backend, &Backend::finishedElsewhere);
+        QVERIFY(backend.send("slow again"));
+        const QString first = backend.currentId();
+        QVERIFY(backend.send("after the slow one"));
+        backend.newChat();
+        QCOMPARE(backend.queued().size(), 0);   // the new chat has its own (empty) queue
+        write(gate, "go");
+        QVERIFY(elsewhere.wait(10000));
+        QCOMPARE(elsewhere.count(), 1);
+        QVERIFY(read(prompts).contains("after the slow one"));
+        backend.openConversation(first);
+        QCOMPARE(backend.entries()->count(), 10);
+    }
+
     // ---- More than one chat at a time ----
 
     // A chat that is answering keeps going while another is opened and written
@@ -4676,7 +4747,12 @@ ApplicationWindow {
         QVERIFY(backend.busy());
         QCOMPARE(backend.entries(), firstEntries);
         QCOMPARE(backend.entries()->count(), 1);
-        QVERIFY(!backend.send("not while it answers"));
+        // a message written now waits for the reply (taken back out here)
+        QVERIFY(backend.send("after it answers"));
+        QCOMPARE(backend.queued().size(), 1);
+        QCOMPARE(backend.entries()->count(), 1);
+        backend.removeQueued(0);
+        QCOMPARE(backend.queued().size(), 0);
         backend.openConversation(second);
         QVERIFY(!backend.busy());
         QCOMPARE(backend.entries()->count(), 2);
