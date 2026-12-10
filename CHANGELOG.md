@@ -3,6 +3,7 @@
 ## [Unreleased] - 2026-11-16
 
 ### Fixed
+- **Jarvis waits for the network and Claude after boot.** Right after the computer starts, a job that calls Claude waits up to 5 minutes for the `claude` command and the network instead of failing at once.
 - **Mac: the Mac doctor's 18:30 step no longer shows up as a second "Mac doctor" in Agents.** It is now called "Install the Mac doctor's fixes".
 - **Mac: Jarvis Chat no longer crashes at start when it runs without a window** (`QT_QPA_PLATFORM=offscreen`, as tests and screenshot runs do). It treated the offscreen window as a Mac window while setting up the title bar. The normal app is unchanged.
 - The morning brief no longer saves an empty brief and reads Claude's error out loud when the sign-in has expired: it says the brief failed.
