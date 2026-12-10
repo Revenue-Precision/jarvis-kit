@@ -242,13 +242,17 @@ fi
 # usage / rate limit → pause every Jarvis Claude call until the reset time
 limit_text=$(jq -r 'select(.is_error == true or .subtype != "success") | (.result // .error // "" | tostring)' <<<"$out" 2>/dev/null)
 [ -z "$limit_text" ] && ! jq -e . >/dev/null 2>&1 <<<"$out" && limit_text=$out
-if [ "$RENGINE" != local ] && grep -qiE 'usage limit|rate[ _-]?limit|limit reached|hit your limit|too many requests' <<<"$limit_text"; then
+if [ "$RENGINE" != local ] && grep -qiE 'usage limit|rate[ _-]?limit|limit reached|hit your ([[:alnum:]-]+ )?limit|too many requests' <<<"$limit_text"; then
+  # (also "You've hit your 5-hour limit" and "...your weekly limit", the words Claude uses now)
   hit_limit=1; now=$(date +%s); until_=""
   ep=$(grep -oE '\|[0-9]{10}' <<<"$limit_text" | head -1 | tr -d '|')                       # "...limit reached|1767000000"
   [ -n "$ep" ] && until_=$ep
-  if [ -z "$until_" ]; then                                                                   # "... resets 3pm (Europe/Lisbon)" / "resets at 15:00"
-    rs=$(grep -oiE 'resets?( at)? [0-9]{1,2}(:[0-9]{2})? ?(am|pm)?' <<<"$limit_text" | head -1 | sed -E 's/resets?( at)? //I')
-    if [ -n "$rs" ] && t=$(date -d "$rs" +%s 2>/dev/null); then [ "$t" -le "$now" ] && t=$((t + 86400)); until_=$t; fi
+  if [ -z "$until_" ]; then                       # "... resets 3pm (Europe/Lisbon)" / "resets at 15:00" / "resets Dec 5 at 7pm"
+    rs=$(grep -oiE 'resets?( at)? ([a-z]{3} [0-9]{1,2},? (at )?)?[0-9]{1,2}(:[0-9]{2})? ?(am|pm)?' <<<"$limit_text" | head -1 \
+         | sed -E 's/^resets?( at)? //I; s/ at / /I; s/,//')
+    if [ -n "$rs" ] && t=$(date -d "$rs" +%s 2>/dev/null); then
+      if [ "$t" -gt "$now" ]; then until_=$t; elif [[ $rs != [A-Za-z]* ]]; then until_=$((t + 86400)); fi   # a bare time already past: tomorrow
+    fi
   fi
   [ -n "$until_" ] || until_=$(( now + ${JARVIS_LIMIT_BACKOFF_MIN:-60} * 60 ))
   until_=$(( until_ + 120 ))   # a little slack after the reset
