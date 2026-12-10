@@ -327,6 +327,8 @@ private slots:
         const QStringList lean = Backend::claudeArguments("abc", "small", "low", true);
         QCOMPARE(lean.at(lean.indexOf("--tools") + 1), QString());
         QVERIFY(lean.contains("--strict-mcp-config"));
+        QVERIFY(lean.contains("--bare"));
+        QVERIFY(!picked.contains("--bare"));
         QVERIFY(lean.contains("--disable-slash-commands"));
         QVERIFY(lean.at(lean.indexOf("--system-prompt") + 1).contains("no tools"));
         QCOMPARE(lean.at(lean.indexOf("--resume") + 1), QString("abc"));

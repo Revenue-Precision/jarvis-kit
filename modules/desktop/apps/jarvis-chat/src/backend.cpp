@@ -393,7 +393,9 @@ QStringList Backend::claudeArguments(const QString &sessionId, const QString &mo
     QStringList args{"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                      "--permission-mode", "auto"};
     if (plain)
-        args << "--tools" << "" << "--strict-mcp-config" << "--disable-slash-commands" << "--system-prompt"
+        // --bare: none of the person's CLAUDE.md, memory or hooks either (thousands of tokens a small model
+        // reads slowly and is confused by)
+        args << "--bare" << "--tools" << "" << "--strict-mcp-config" << "--disable-slash-commands" << "--system-prompt"
              << "You are Jarvis, a helpful assistant running on this computer. Answer directly and briefly, in "
                 "the language of the message. You have no tools here: you can't run commands, read files or "
                 "browse, so never say you will.";
