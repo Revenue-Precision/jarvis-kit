@@ -8,6 +8,7 @@ The "usual stuff" every RP product has before it goes live (from Consulta o PDM 
 - [ ] Logo (SVG + PNG), favicon.ico, icon.png, apple-icon.png, maskable PWA icons, theme colour
 - [ ] Web manifest (`manifest.webmanifest`) with name, icons, colours
 - [ ] Brand used the same in header, footer, emails, PDFs, OG images
+- [ ] Design passes the taste bar in the loop-design skill (Alex's words: unique, modern, clean, premium, nothing standard; the generic-AI tells absent; DESIGN.md, refs and a mock exist)
 
 ## Pages
 - [ ] Landing page per language, clear offer, one main call to action, screenshots/visuals of the real product

@@ -79,7 +79,8 @@ check "link.sh: links every role and skill, exit 3 because one of yours differs"
 check "link.sh: your different planner.md is kept, untouched" "[ ! -L '$CL/agents/planner.md' ] && [ \"\$(cat '$CL/agents/planner.md')\" = 'my own planner' ] && grep -q 'KEPT .*agents/planner.md' '$T/roles-link.log'"
 check "link.sh: an identical copy becomes a link" "[ -L '$CL/skills/loop-seo' ]"
 CLAUDE_DIR=$CL "$LR/link.sh" > "$T/roles-link2.log" 2>&1
-check "link.sh again: nothing new, still keeps yours" "grep -q '0 linked, 24 already linked, 1 kept' '$T/roles-link2.log'"
+nlinks=$(grep -c '^  linked ' "$T/roles-link.log")   # whatever the first run linked (roles, skills, loop-bin) is now "already linked"
+check "link.sh again: nothing new, still keeps yours" "grep -q \"0 linked, $nlinks already linked, 1 kept\" '$T/roles-link2.log'"
 rm "$CL/agents/planner.md"; ln -s /old/checkout/modules/loop/agents/planner.md "$CL/agents/planner.md"
 CLAUDE_DIR=$CL "$LR/link.sh" > "$T/roles-link3.log" 2>&1
 check "link.sh relinks its own stale links; --check then passes" "grep -q 'relinked' '$T/roles-link3.log' && CLAUDE_DIR='$CL' '$LR/link.sh' --check >/dev/null"

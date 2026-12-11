@@ -25,7 +25,12 @@ M env HOME="$HQ" "$KIT/bin/jarvis-kit" doctor > "$T/doctor-path.log" 2>&1
 check "...doctor is content: a new Terminal finds Jarvis's commands" "! grep -q \"wouldn't find Jarvis's commands\" '$T/doctor-path.log'"
 sed -i '/# added by jarvis-kit$/d' "$HQ/.profile"
 M env HOME="$HQ" "$KIT/bin/jarvis-kit" doctor > "$T/doctor-path2.log" 2>&1
+if env -i HOME="$HQ" PATH=/usr/bin:/bin bash -lc 'echo "$PATH"' 2>/dev/null | tr : '\n' | grep -qx "$HQ/.local/bin"; then
+  # this computer's own login files (Omarchy's /etc/profile) put ~/.local/bin on PATH, so a new terminal does find them
+  check "...doctor is still content: this system's own login files put ~/.local/bin on PATH" "! grep -q \"wouldn't find Jarvis's commands\" '$T/doctor-path2.log'"
+else
 check "...and says so, with the file to fix, when the line is gone" "grep -q \"a new Terminal window running bash wouldn't find Jarvis's commands (jarvis-agents, systemctl): run ./install.sh again from ~/Work/jarvis-kit (it adds one line to ~/.profile), or add this line to ~/.profile yourself: export PATH=\" '$T/doctor-path2.log'"
+fi
 M env HOME="$HQ" "$HQ/.local/share/jarvis-kit/kit/bin/jarvis-kit" uninstall --yes > /dev/null 2>&1
 check "...uninstall leaves your ~/.profile as it was, and takes out the ~/.zprofile it made" "grep -q 'my profile' '$HQ/.profile' && grep -q 'PAGER=less' '$HQ/.profile' && [ ! -e '$HQ/.zprofile' ]"
 HR=$T/home-path-bp; mkdir -p "$HR"; printf '# mine\n' > "$HR/.bash_profile"; printf '# not read by a bash login\n' > "$HR/.profile"

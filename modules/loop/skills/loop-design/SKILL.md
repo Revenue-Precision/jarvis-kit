@@ -35,7 +35,9 @@ or more on a screen is a BLOCK, whatever else scores well:
     it avoids and how.
   - **Feel** in one line (e.g. "calm, confident, like Apple Wallet with ClearScore's friendly scores").
   - **Layout:** the first screen, what the eye lands on first, second, third; density; what is NOT on it.
-  - **Type:** font (a real one: Inter, Geist, SF-like system stack), the scale (sizes and weights for display,
+  - **Type:** a characterful sans for display and figures (e.g. Bricolage Grotesque) plus a mono for labels
+    and numbers; Inter or Geist only as a quiet UI face, never everywhere; serif is fine for the team
+    (Alex personally dislikes it, so not for his own apps). The scale (sizes and weights for display,
     title, body, caption), tabular numbers for money.
   - **Colour:** neutrals, one accent, semantic colours (up, down, warning) in light AND dark; no default
     shadcn grey-on-grey; no gradient blobs or decorative glows.
@@ -48,7 +50,29 @@ or more on a screen is a BLOCK, whatever else scores well:
     them as ideas.
   - **Settings page and a dark-mode switch (light / dark / system)** in every app. Settings hold the app's
     preferences (currency, start of month or week, AI provider, data export).
+- **Mock before building:** sketch the first screen as a static mock, screenshot it at 1440 and 390 (light and
+  dark), and put it next to `RUN/refs/` honestly. If it could be mistaken for a template, change the direction
+  before any app code. This step is what lifted the finances v3 builds.
 - No request is too small for this: a small app gets a short DESIGN.md, not none.
+
+## 1b. Alex's taste (finances, 9-10 Dec 2026)
+- The bar in his words: **unique, modern, clean, premium, macOS-level; nothing standard.** A designer seeing it
+  should ask who made it. Put these words in every brief that has a screen.
+- **Research step (always):** a simple search on Dribbble and Behance for the product's space (e.g.
+  dribbble.com/search/finance-app, behance.net/search/projects?search=finance+app); they block plain fetches, so
+  screenshot them in the browser. Plus any component/inspiration links Alex adds to this list. Domain leaders
+  as extra references where they fit (ClearScore for finance).
+- **Component and inspiration links** (pull good components from these): _(Alex to add)_
+- **Worked examples:** the finances v3 builds (9-10 Dec), DESIGN.md + screenshots in `~/Work/briefs/finances-v3-*/`
+  and `loop-run-9-finances-v3-opus-loop/` (Alex's laptop). All were good; the team and our own scoring rated the
+  Gemini ("neon") build highest, Alex personally preferred "Margin" (`finances-v3-opus-direct`). What they share:
+  - one huge statement or number per screen with a single instrument around it;
+  - a custom chart language built from small repeated marks (ticks, hairlines, a needle, hatching), used
+    for every chart; no default area fills, donuts or rounded bars; the axis is part of the design;
+  - a colour story: a material, ink, and ONE signal colour with one meaning; dark mode is a colour, not grey;
+  - few or no icons: typographic glyphs (↗ ↘ + × →); deltas written as words, not pills;
+  - rhythm: tight clusters inside groups, big gaps between sections, the hero breaking the grid;
+  - commit to the one idea everywhere, including empty and loading states.
 
 ## 2. While building (builder)
 - Build to DESIGN.md. Where it is silent, copy what the best reference does, not the framework default.
