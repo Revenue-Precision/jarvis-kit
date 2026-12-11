@@ -207,7 +207,10 @@ if [ "$RMODE" = on ] || [ "$RMODE" = suggest ]; then
   else RENGINE=""; [ -n "$LIMITED" ] && refuse "$LIMITED"; fi
   [ -n "$RIN" ] && exec < "$RIN"
 fi
-cl() { if [ ${#RENV[@]} -gt 0 ]; then env "${RENV[@]}" claude "$@"; else claude "$@"; fi; }
+# The mise command wrapper can hand background (systemd) runs a different, expired login (11 Dec 2026):
+# call the installed binary directly when it's there.
+CLAUDE_BIN=${CLAUDE_BIN:-$HOME/.local/share/mise/installs/claude/latest/claude}; [ -x "$CLAUDE_BIN" ] || CLAUDE_BIN=claude
+cl() { if [ ${#RENV[@]} -gt 0 ]; then env "${RENV[@]}" "$CLAUDE_BIN" "$@"; else "$CLAUDE_BIN" "$@"; fi; }
 
 if [ -n "$slotfd" ]; then out=$(cl "$@" --output-format json {slotfd}>&-); rc=$?
 else out=$(cl "$@" --output-format json); rc=$?; fi
