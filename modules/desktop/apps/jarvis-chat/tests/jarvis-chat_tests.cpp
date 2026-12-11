@@ -658,6 +658,9 @@ private slots:
         QVERIFY(!kit.humanAction("done", "t:1", "an answer"));
         QVERIFY(kit.humanAction("done", "hub:T26-5", "  --all\n  use   the  old one "));
         QTRY_VERIFY(readFile(log).contains("done|hub:T26-5|--all use the old one|"));
+        // A step from an agent's report takes an answer too: that agent reads it on its next run.
+        QVERIFY(kit.humanAction("done", "r:1201-a:0123abcd", " Yes,  both are\ncompany costs "));
+        QTRY_VERIFY(readFile(log).contains("done|r:1201-a:0123abcd|Yes, both are company costs|"));
         QVERIFY(kit.addHuman("  Book   the dentist "));
         QVERIFY(!kit.addHuman("   "));
         QTRY_VERIFY(readFile(log).contains("snooze|t:1|7|"));

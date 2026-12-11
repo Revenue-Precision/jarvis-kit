@@ -906,8 +906,9 @@ bool Kit::humanAction(const QString &action, const QString &uid, const QString &
             return false;
         args << arg;
     } else if (action == "done" && !arg.trimmed().isEmpty()) {
-        // An answer for a loop card on hold: one argument, never an option, at most 2000 characters.
-        if (!uid.startsWith("hub:"))
+        // An answer for a loop card on hold, or for a step an agent left in its report: one argument, never an
+        // option (jarvis-human takes everything after the id as the answer), at most 2000 characters.
+        if (!uid.startsWith("hub:") && !uid.startsWith("r:"))
             return false;
         args << arg.simplified().left(2000);
     }
@@ -917,8 +918,11 @@ bool Kit::humanAction(const QString &action, const QString &uid, const QString &
         if (item.value("uid").toString() != uid)
             continue;
         const QString now = QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm");
-        if (action == "done") item.insert("done", now);
-        else if (action == "undo") item.insert("done", QString());
+        if (action == "done") {
+            item.insert("done", now);
+            if (uid.startsWith("r:") && !arg.trimmed().isEmpty())
+                item.insert("answer", arg.simplified().left(2000));
+        } else if (action == "undo") item.insert("done", QString());
         else if (action == "snooze") item.insert("snooze", QStringLiteral("later"));
         else item.insert("snooze", QString());
         const bool wasOpen = item.value("open").toBool();

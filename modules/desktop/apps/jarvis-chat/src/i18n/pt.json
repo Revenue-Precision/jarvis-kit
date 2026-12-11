@@ -1630,5 +1630,7 @@
   "The Jarvis keys, from the kit's Hyprland bindings.": "As teclas do Jarvis, dos atalhos Hyprland do kit.",
   "Jarvis talks back. SUPER+. stops it.": "O Jarvis responde em voz alta. SUPER+. para-o.",
   "Listen for “Hey Jarvis” on the mic.": "Ouvir “Hey Jarvis” no microfone.",
-  "Current": "Atual"
+  "Current": "Atual",
+  "You answered: %1": "Respondeu: %1",
+  "Answer the agent (A)": "Responder ao agente (A)"
 }
