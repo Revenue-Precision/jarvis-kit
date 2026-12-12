@@ -70,8 +70,11 @@ jarvis-models savings               # after a few days: how many calls never tou
 - **From inside a sandbox it looks switched off.** A tool that runs sandboxed (codex in Jarvis Chat, by default) has
   no network, so `localhost:11434` "isn't running" for it. See `JARVIS_CHAT_CODEX_ACCESS` in Jarvis Chat's README.
 - **Thinking off.** A small model that thinks first took a minute to write one line; with thinking off, a second.
-  `setup-local` sets that (`"body": {"reasoning_effort": "none"}` for the direct one, `MAX_THINKING_TOKENS=0` for
-  the one in Jarvis Chat).
+  `setup-local` sets that (`"body": {"reasoning_effort": "none"}` for the direct one; for the one in Jarvis Chat,
+  `MAX_THINKING_TOKENS=0` and `CLAUDE_CODE_EXTRA_BODY={"thinking":{"type":"disabled"}}` in its `"env"`). It takes
+  both: with only the first, Claude Code leaves "thinking" out of what it sends, Ollama then thinks by default, and
+  a two-line answer took 60 to 85 seconds where it takes 4 with the second one. A local model you set up before
+  this: run `jarvis-kit setup-local` again, or add that line to its `"env"` in `~/.config/jarvis/models.json`.
 - **Not through Claude Code's full prompt.** Claude Code sends about 20,000 tokens of instructions and tools with
   every message. A small model takes a minute to read that and then tries to run a command to work out 2x5. That is
   why the router's pick is the direct one, and why the Jarvis Chat entry is `"chat": "plain"`.

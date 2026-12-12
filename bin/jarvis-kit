@@ -555,6 +555,9 @@ if "ollama" in m:   # a small model that "thinks" first takes a minute to say on
 if "local" in m:    # in Jarvis Chat it only answers: no tools, a short system prompt (seconds, not a minute)
     m["local"]["chat"] = "plain"
     m["local"].setdefault("env", {})["MAX_THINKING_TOKENS"] = "0"
+    # that alone only leaves "thinking" out of the request, and Ollama then thinks by default (a minute for one
+    # line, measured); this says "off" in the request itself
+    m["local"]["env"].setdefault("CLAUDE_CODE_EXTRA_BODY", '{"thinking":{"type":"disabled"}}')
     m["local"]["label"] = f"Local: {model} (answers only, no tools)"
 # the router's own pick goes to the direct one; the Claude Code route is only for when the person picks it in a chat
 rule = d.get("local_rule") if isinstance(d.get("local_rule"), dict) else {}
