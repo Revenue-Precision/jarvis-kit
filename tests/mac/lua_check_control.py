@@ -286,6 +286,7 @@ check("browser url asks Safari for the current tab's address", r["ok"] and 'tell
 r = cli("browser", "open", "https://example.com/a\"b")
 src = calls("applescript")[-1][0]
 check("browser open quotes the address for AppleScript", r["ok"] and 'URL:"https://example.com/a\\"b"' in src, src)
+check("browser open opens a window when the browser has none (instead of failing on front window)", "if (count of windows) = 0 then" in src and "make new document" in src, src)
 check("browser open refuses something that isn't a web address", not cli("browser", "open", "file:///etc/passwd")["ok"])
 
 print(f"RESULT: {passed} passed, {failed} failed")
