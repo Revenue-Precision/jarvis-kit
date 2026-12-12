@@ -310,16 +310,19 @@ del toggled[:]
 hud("idle")
 J.hud.setNeeds(0); J.cfg.hud.notch = None
 
-# On a notch the quiet island's wings are in the menu bar. It leaves the menu bar to whatever is there already.
+# On a notch the quiet island's wings are in the menu bar. With hud.wings = "auto" it leaves the menu bar to whatever
+# is there already (the default, on, always spreads there: checked after these).
 J.hud.setNeeds(2)
+J.cfg.hud.wings = "auto"
 wings = lambda: pill._shown and J.hud.kind == "quiet" and pill[1].type == "segments" and frame(hit) == (609, 0, 294, BAR)
-capsule = lambda: (pill._shown and J.hud.kind == "quiet" and pill[1].type == "rectangle" and over_bar() == []
-                   and frame(hit) == (672, BAR + 6, 168, 32) and "2 need you" in words())
+# the drop: the notch's own width, grown down out of it by a row for the chips (it used to be a capsule under the bar)
+capsule = lambda: (pill._shown and J.hud.kind == "quiet" and pill[1].type == "segments" and pill._frame.y == 0
+                   and frame(hit) == (661, 0, 190, BAR + 26) and "2 need you" in words())
 icon = lambda x, w=30: to_lua({"x": x, "y": 0, "w": w, "h": BAR})
 check("on a notch with the menu bar clear either side: the wings", wings() and click(880, 19) == ("hit", "island"), f"{frame(pill)} {frame(hit)}")
 del toggled[:]
 MOCK.menubarFrame = icon(880); J.hud.render()
-check("Jarvis's own menu bar icon is where the right wing would be: the quiet island drops under the notch as a capsule, still saying what needs you",
+check("Jarvis's own menu bar icon is where the right wing would be: the quiet island keeps to the notch and grows down out of it, still saying what needs you",
       capsule() and [str(e.text) for e in kinds("text") if str(e.text)] == ["2"], f"{J.hud.kind} {frame(pill)} {frame(hit)} {words()}")
 check("...and the icon can be clicked", all(click(x, 19) == (None, None) for x in (881, 895, 909)) and toggled == [])
 MOCK.menubarFrame = icon(912); J.hud.render()
@@ -341,7 +344,7 @@ MOCK.menubarFrame = icon(1290)
 # other apps' icons: the window server's list of windows (one call, kept for ten seconds)
 item = lambda x, y=0, w=28, h=24, layer=25, owner="Dropbox": {"kCGWindowLayer": layer, "kCGWindowOwnerName": owner, "kCGWindowBounds": {"X": x, "Y": y, "Width": w, "Height": h}}
 MOCK.cgWindows = to_lua([item(1400), item(870)]); J.hud.icons = None; J.hud.render()
-check("another app's menu bar icon under the right wing: the capsule too", capsule() and click(884, 12) == (None, None), f"{J.hud.kind} {frame(hit)}")
+check("another app's menu bar icon under the right wing: the drop too", capsule() and click(884, 12) == (None, None), f"{J.hud.kind} {frame(hit)}")
 MOCK.cgWindows = to_lua([item(1000), item(860, layer=0, owner="Safari"), item(0, w=1512, h=BAR, owner="Window Server"), item(870, y=300), item(880, h=200), item(700, layer=24)])
 J.hud.icons = None; J.hud.render()
 check("...but not an icon clear of the wing, a window that isn't an icon's, the menu bar itself or something further down the screen", wings())
@@ -354,9 +357,17 @@ menus = lua.eval("""function(edge) return { attributeValue = function(_, name) i
   { attributeValue = function(_, n) if n == "AXFrame" then return { x = 10, y = 0, w = 40, h = 24 } end end },
   { attributeValue = function(_, n) if n == "AXFrame" then return { x = edge - 60, y = 0, w = 60, h = 24 } end end } } end end } end""")
 tree.attrs.AXMenuBar = menus(640); J.hud.checkMenus()
-check("the app in front has menus that reach the left wing: the same capsule (the island used to hide, and say nothing)", capsule(), f"{J.hud.kind} {frame(hit)}")
+check("the app in front has menus that reach the left wing: the same drop (the island used to hide, and say nothing)", capsule(), f"{J.hud.kind} {frame(hit)}")
 tree.attrs.AXMenuBar = menus(599); n0 = len(calls("windowList")); J.hud.checkMenus()
 check("...menus that stop short of it: the wings again", wings())
+J.cfg.hud.wings = False; J.hud.render()
+check("hud.wings off: the drop under the notch even with the menu bar clear, so it never moves", capsule(), f"{J.hud.kind} {frame(hit)}")
+tree.attrs.AXMenuBar = menus(640); J.hud.checkMenus()
+J.cfg.hud.wings = True; J.hud.render()
+check("hud.wings on (the default): the wings across the menu bar even when the app's menus reach them", wings(), f"{J.hud.kind} {frame(hit)}")
+MOCK.menubarFrame = icon(880); J.hud.render()
+check("...and with a menu bar icon under the right wing too, so it never moves", wings(), f"{J.hud.kind} {frame(hit)}")
+MOCK.menubarFrame = icon(1290)
 check("...and the icons on the right are looked at afresh when the app in front changes", len(calls("windowList")) == n0 + 1)
 tree.attrs.AXMenuBar = None; J.hud.checkMenus()
 J.hud.setNeeds(0)
@@ -487,7 +498,7 @@ class Ev:
     def __init__(self, kind, code=0, raw=0): self.kind, self.code, self.raw = kind, code, raw
     def getType(self, *a): return self.kind
     def getKeyCode(self, *a): return self.code
-    def getFlags(self, *a): return to_lua({"alt": bool(self.raw & (RIGHT_OPT | LEFT_OPT))})
+    def getFlags(self, *a): return to_lua({"alt": bool(self.raw & (RIGHT_OPT | LEFT_OPT)), "ctrl": bool(self.raw & 0x2000)})
     def rawFlags(self, *a): return self.raw
 
 
@@ -512,6 +523,31 @@ hud("idle")
 d = rebind(holdKey="capslock")
 check("a holdKey Jarvis doesn't know is listed, not silently ignored", any(x["name"] == "hold" and "can't be the hold key" in x["why"] for x in d["skipped"]), str(d["skipped"]))
 rebind(holdKey=False)
+
+# push-to-talk (⌃⌥V) key release detection: Carbon drop recovery and self-healing
+rebind()
+talk_hk = [h for h in MOCK.hotkeys if getattr(h, "key", None) == "v"][-1]
+n0 = len(calls("task"))
+talk_hk.pressed()
+check("talk keydown starts voice-command and arms eventtap", any(c[0].endswith("/voice-command") and c[1] == "start" for c in calls("task")[n0:]) and K.talkTap is not None)
+K.talkTap.fn(Ev(12, 59, 0))
+ran = [c[1] for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
+check("releasing modifiers triggers talkStop even if Carbon dropped releasedfn", ran == ["start", "stop"] and K.talkTap is None, str(ran))
+hud("idle")
+
+n0 = len(calls("task"))
+talk_hk.pressed()
+talk_hk.released()
+ran = [c[1] for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
+check("standard key release triggers talkStop cleanly", ran == ["start", "stop"] and K.talkTap is None, str(ran))
+hud("idle")
+
+n0 = len(calls("task"))
+talk_hk.pressed()
+talk_hk.pressed()
+ran = [c[1] for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
+check("duplicate press while talking self-heals and stops previous recording", ran == ["start", "stop"], str(ran))
+hud("idle")
 
 print("Lua: menu bar")
 menu = from_lua(J.menubar.menu())

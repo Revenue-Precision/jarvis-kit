@@ -5,6 +5,8 @@
   jarvis-human add "Buy a USB-C adapter"                  a step of your own
   jarvis-human done ID [answer] | undo ID                 tick off / reopen (a Hub task moves to Done / back;
                                                           an agent-loop card: see below)
+  jarvis-human done r:… "Yes, both are company costs"     answer a step an agent left in its report: it is ticked
+                                                          off and the agent reads your answer on its next run
   jarvis-human snooze ID [DAYS|YYYY-MM-DD]                hide it until then (default: tomorrow)
   jarvis-human unsnooze ID
   jarvis-human count                                      open steps (not done, not snoozed)
@@ -28,6 +30,10 @@ Where the steps come from:
     A card in PR review → "Review and merge: …" with the PR; ticking it off is only for this list (merging the PR
     is what moves the card). Cards the loop is still working on don't show. The agent's steps for you on a card
     (DB steps, decisions) are copied into your list once, so they stay after the card is done.
+
+Answers to report steps are kept with the step and in ~/.local/share/jarvis/answers/<agent>.md (the agent is the
+job's source, e.g. "costs"); jarvis-do shows the latest ones to that agent's next job. In --json, "asks" marks a
+report step that reads like a question or a decision (the app opens the answer box on those).
 
 Ids: t:<n> your own, r:<report>:<hash> from a report, hub:<code> from the Hub, hub:<code>:<hash> a loop step.
 You are JARVIS_USER_NAME (kit.env). Nothing here deletes anything.
@@ -493,7 +499,8 @@ def items(d, rows):
         out.append({"uid": uid_of(t), "text": t["text"], "source": t.get("source", "manual"), "kind": t.get("kind", "step"),
                     "project": t.get("project", ""), "ref": t.get("ref", ""), "url": t.get("url", ""),
                     "report": t.get("report", ""), "section": t.get("section", ""), "added": t.get("added", ""),
-                    "done": when(t.get("done")), "snooze": when(t.get("snooze"))})
+                    "done": when(t.get("done")), "snooze": when(t.get("snooze")), "answer": t.get("answer", ""),
+                    "asks": asks(t)})
     for r in rows:
         code = r.get("code") or r.get("id")
         st = d["hub"].get(code, {})
@@ -531,6 +538,40 @@ def items(d, rows):
     later = sorted([i for i in out if not i["open"] and not i["done"]], key=lambda i: i["snooze"])
     done = sorted([i for i in out if i["done"]], key=lambda i: i["done"], reverse=True)
     return opened + later + done
+
+
+ASKS = re.compile(r"^(tell me|let me know|say|confirm|decide|choose|pick|answer|which|should)\b"
+                  r"|^(diz|diga|confirma|decide|escolhe|responde|indica)\b", re.I)
+
+
+def asks(t):
+    """A report step that wants words back, not a chore: a decision, a question, "Tell me whether…"."""
+    text = t.get("text", "")
+    return t.get("source") == "report" and (t.get("kind") == "decision" or "?" in text or bool(ASKS.match(text.strip())))
+
+
+def agent_of(t):
+    """The agent whose report left this step: its job's source ("costs"), or "" (a night report, a job by hand)."""
+    try:
+        src = json.loads((SHARE / "jobs" / t.get("ref", "") / "job.json").read_text()).get("source", "")
+    except (OSError, ValueError):
+        return ""
+    src = re.sub(r"[^A-Za-z0-9_-]", "", str(src))
+    return "" if src in ("", "manual", "voice") else src
+
+
+def keep_answer(t, answer):
+    """Remember the answer on the step, and leave it where the agent's next job reads it."""
+    t["answer"] = answer
+    agent = agent_of(t)
+    if not agent:
+        return ""
+    folder = SHARE / "answers"
+    folder.mkdir(parents=True, exist_ok=True)
+    asked = " ".join(t.get("text", "").split())
+    with open(folder / (agent + ".md"), "a", encoding="utf-8") as f:
+        f.write(f"- {now_str()}, asked: {asked} Answer: {answer}\n")
+    return agent
 
 
 def find(d, uid):
@@ -692,8 +733,13 @@ def main(a):
         if not t:
             print(f"no step {uid}", file=sys.stderr)
             return 1
+        note = ""
         if cmd == "done":
             t["done"] = now_str()
+            answer = " ".join(" ".join(rest[1:]).split())[:2000]
+            if answer and t.get("source") == "report":
+                agent = keep_answer(t, answer)
+                note = f" (answered; {agent} reads it on its next run)" if agent else " (answered)"
         elif cmd == "undo":
             t.pop("done", None)
         elif cmd == "snooze":
@@ -701,7 +747,7 @@ def main(a):
         else:
             t.pop("snooze", None)
         save(d)
-        print(f"{cmd} {uid_of(t)}: {t['text']}")
+        print(f"{cmd} {uid_of(t)}: {t['text']}{note}")
         return 0
     print(__doc__)
     return 1

@@ -31,6 +31,8 @@ add({ name = "hud.island", kind = "bool", apply = "hud", store = "cfg", label = 
   what = "The island under the notch (listening, thinking, speaking)" })
 add({ name = "hud.chips", kind = "bool", apply = "hud", store = "cfg", label = "Island Details",
   what = "The quiet line in the island: jobs running, next meeting, focus time" })
+add({ name = "hud.wings", kind = "tri", apply = "hud", store = "cfg", label = "Island Beside the Notch",
+  what = "On a notch, the quiet island spreads across the menu bar either side of it: on (always), auto (only while no menu or icon is there) or off (always under the notch)" })
 add({ name = "hud.width", kind = "number", min = 300, max = 1200, apply = "hud", store = "cfg", label = "Island Width",
   what = "The island's widest size, in points (300 to 1200)" })
 add({ name = "ghostCursor", kind = "bool", apply = "now", store = "cfg", label = "Show Where Jarvis Clicks",

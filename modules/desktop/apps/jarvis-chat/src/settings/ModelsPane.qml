@@ -572,7 +572,7 @@ Column {
         objectName: "planGroup"
         visible: models.installed && models.loaded && pane.planIds.length > 0
         title: qsTr("Tools you are signed in to")
-        footnote: qsTr("Each uses that plan's own allowance. It is given a prompt and gives back an answer: no files, none of your connections.")
+        footnote: qsTr("Each uses that plan's own allowance. Jarvis hands it small tasks that need only an answer, and you can pick ChatGPT or Gemini in a chat's model menu to talk to it there. Your connections (Gmail, Calendar and the rest) stay with Claude.")
         Repeater {
             model: pane.planIds
             ToolBlock { required property string modelData; toolId: modelData }

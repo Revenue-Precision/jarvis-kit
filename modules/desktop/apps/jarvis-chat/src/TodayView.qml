@@ -76,7 +76,7 @@ KitPage {
         return b.eod ? qsTr("Day wrap · %1").arg(day) : qsTr("Morning brief · %1").arg(day)
     }
 
-    Component.onCompleted: { kit.refresh(); kit.loadBriefs() }
+    Component.onCompleted: { kit.refresh(); kit.loadBriefs(); kit.loadTasks() }
 
     Card {
         RowLayout {
@@ -164,7 +164,12 @@ KitPage {
 
     Card {
         visible: page.briefText.length > 0
-        ReplyContent { Layout.fillWidth: true; markdown: page.briefText }
+        // its "- [ ] #12" task lines are checkboxes that tick the task off (Kit::briefWithTasks)
+        ReplyContent {
+            Layout.fillWidth: true
+            markdown: kit.markTasks(page.briefText, kit.tasks)
+            onTaskClicked: (id) => kit.setTaskDone(id, !kit.tasks[String(id)])
+        }
     }
 
     Timer { interval: 3000; running: page.visible; repeat: true; onTriggered: kit.refresh() }

@@ -126,10 +126,10 @@ Item {
             height: Mac.size.row
             first: true
             clickable: true
-            onClicked: page.readRequested(qsTr("Night shift"), kit.readFile(kit.nightReport))
+            onClicked: page.readRequested(qsTr("Night shift"), kit.readFile(kit.nightReport), kit.nightReport)
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Night report") + ", " + night.reportDay
-            Accessible.onPressAction: page.readRequested(qsTr("Night shift"), kit.readFile(kit.nightReport))
+            Accessible.onPressAction: page.readRequested(qsTr("Night shift"), kit.readFile(kit.nightReport), kit.nightReport)
             title: ""
             lead: [ IconGlyph { anchors.centerIn: parent; name: "doc"; size: 16; color: theme.accentText } ]
             Row {

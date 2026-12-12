@@ -33,12 +33,12 @@ Rectangle {
         { id: "guide", icon: "book", label: qsTr("Guide"), show: true },
     ].filter(v => v.show)
 
-    // The search field is in the list's header (the list makes the header; null until it has).
+    // The search field is in the list's header, always there under "Chats" (the list makes the header; null until it
+    // has). ⌘F puts the cursor in it. The list is filtered while there is something to look for.
     readonly property var filterField: flick.headerItem ? flick.headerItem.filter : null
-    readonly property bool filtering: filterField !== null && filterField.visible
+    readonly property bool filtering: backend.searchQuery.length > 0
     function showFilter() {
         if (!filterField) return
-        filterField.visible = true
         filterField.forceActiveFocus()
         filterField.selectAll()
     }
@@ -51,7 +51,7 @@ Rectangle {
     function hideFilter() {
         if (filterField) {
             filterField.clear()
-            filterField.visible = false
+            filterField.focus = false
         }
         backend.searchQuery = ""
     }
@@ -352,7 +352,6 @@ Rectangle {
                 }
                 MacSearchField {
                     id: filter
-                    visible: false
                     width: parent.width
                     placeholderText: qsTr("Find a Chat")
                     onTextChanged: backend.searchQuery = text
@@ -362,7 +361,7 @@ Rectangle {
                         if (first) root.chatChosen(first.chatId)
                     }
                 }
-                Item { width: 1; height: filter.visible ? 6 : 0 }
+                Item { width: 1; height: 6 }
             }
         }
 

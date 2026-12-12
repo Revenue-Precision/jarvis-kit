@@ -127,3 +127,12 @@ check "a new review round on the same PR brings Review and merge back" \
 printf '## DB steps\n- Run the backfill:\n```sh\n# back up first\npg_dump x\n```\n- Then check the counts\n' > "$HH/fence.md"
 check "a code block's # comment doesn't end a DB steps section" \
   "HOME=$HH python3 -c 'import importlib.machinery as m, importlib.util as u, sys; l=m.SourceFileLoader(\"jh\", sys.argv[1]); mod=u.module_from_spec(u.spec_from_loader(\"jh\", l)); l.exec_module(mod); s=[t for _k, t, _u, _h in mod.steps_in(open(sys.argv[2]).read(), \"Sam\")]; sys.exit(not (len(s)==2 and s[1].startswith(\"Then check\")))' '$JH' '$HH/fence.md'"
+# answering a step an agent left in its report: ticked off, kept with the step, and left for that agent's next job
+echo '{"id":"1202-110000-shop","task":"Shop: refunds","source":"shop","status":"done"}' > "$HH/.local/share/jarvis/jobs/1202-110000-shop/job.json"
+ask=$(H list --json | jq -r '.items[] | select(.text | startswith("Approve the refund")) | .uid')
+H done "$ask" "Yes,  use the
+short wording" >/dev/null
+check "an answer to a report step: done, kept with the step, and written for that agent (one line)" \
+  "H list --json | jq -e --arg u '$ask' '.items[] | select(.uid==\$u) | .done != \"\" and .answer == \"Yes, use the short wording\"' >/dev/null && [ \"\$(wc -l < '$HH/.local/share/jarvis/answers/shop.md')\" -eq 1 ] && grep -q 'asked: Approve the refund wording in the email template. Answer: Yes, use the short wording' '$HH/.local/share/jarvis/answers/shop.md'"
+check "asks: a decision or a question opens the answer box, a chore doesn't; your own steps take no answer" \
+  "H list --json | jq -e '([.items[] | select(.text | startswith(\"Decide the Tailscale\")) | .asks] == [true]) and ([.items[] | select(.text | startswith(\"merge release\")) | .asks] == [false])' >/dev/null && H done '$own' 'a note' >/dev/null && ! ls '$HH/.local/share/jarvis/answers' | grep -qv '^shop.md$' && H list --json | jq -e --arg u '$own' '.items[] | select(.uid==\$u) | .answer == \"\"' >/dev/null"

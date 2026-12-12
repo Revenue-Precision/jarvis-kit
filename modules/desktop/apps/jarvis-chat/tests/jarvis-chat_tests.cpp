@@ -658,6 +658,9 @@ private slots:
         QVERIFY(!kit.humanAction("done", "t:1", "an answer"));
         QVERIFY(kit.humanAction("done", "hub:T26-5", "  --all\n  use   the  old one "));
         QTRY_VERIFY(readFile(log).contains("done|hub:T26-5|--all use the old one|"));
+        // A step from an agent's report takes an answer too: that agent reads it on its next run.
+        QVERIFY(kit.humanAction("done", "r:1201-a:0123abcd", " Yes,  both are\ncompany costs "));
+        QTRY_VERIFY(readFile(log).contains("done|r:1201-a:0123abcd|Yes, both are company costs|"));
         QVERIFY(kit.addHuman("  Book   the dentist "));
         QVERIFY(!kit.addHuman("   "));
         QTRY_VERIFY(readFile(log).contains("snooze|t:1|7|"));
@@ -1099,6 +1102,45 @@ private slots:
         QCOMPARE(picked.at(picked.indexOf("--model") + 1), QString("claude-haiku-5-5"));
         QCOMPARE(picked.at(picked.indexOf("--effort") + 1), QString("low"));
         QCOMPARE(picked.at(picked.indexOf("--resume") + 1), QString("abc"));
+        // a small local model that only answers: no tools, and a short system prompt of the app's own
+        QVERIFY(!picked.contains("--tools"));
+        const QStringList lean = Backend::claudeArguments("abc", "small", "low", true);
+        QCOMPARE(lean.at(lean.indexOf("--tools") + 1), QString());
+        QVERIFY(lean.contains("--strict-mcp-config"));
+        QVERIFY(lean.contains("--bare"));
+        QVERIFY(!picked.contains("--bare"));
+        QVERIFY(lean.contains("--disable-slash-commands"));
+        QVERIFY(lean.at(lean.indexOf("--system-prompt") + 1).contains("no tools"));
+        QCOMPARE(lean.at(lean.indexOf("--resume") + 1), QString("abc"));
+
+        // ChatGPT (codex) stays in the chat's folder unless kit.env says otherwise
+        QCOMPARE(Backend::codexArguments({}, {}).mid(3, 2), QStringList({"--sandbox", "workspace-write"}));
+        QVERIFY(!Backend::codexArguments({}, {}, {}, "/rules.md").join(' ').contains("developer_instructions"));
+        const QStringList net = Backend::codexArguments({}, {}, "network", "/rules.md");
+        QCOMPARE(net.mid(3, 4), QStringList({"--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"}));
+        QVERIFY(!net.join(' ').contains("developer_instructions"));
+        const QStringList whole = Backend::codexArguments("t1", "low", "full", "/rules.md");
+        QCOMPARE(whole.mid(3, 2), QStringList({"--sandbox", "danger-full-access"}));
+        QVERIFY(whole.at(6).startsWith("developer_instructions=\"") && whole.at(6).contains("read /rules.md") && whole.at(6).endsWith("\""));
+        QCOMPARE(whole.mid(whole.size() - 3), QStringList({"resume", "t1", "-"}));
+        QTemporaryDir kit;
+        const auto access = [&kit](const QByteArray &text) {
+            QFile f(kit.filePath("kit.env"));
+            f.open(QIODevice::WriteOnly | QIODevice::Truncate);
+            f.write(text);
+            f.close();
+            return Backend::codexAccess(f.fileName());
+        };
+        qunsetenv("JARVIS_CHAT_CODEX_ACCESS");
+        QCOMPARE(Backend::codexAccess(kit.filePath("missing")), QString());
+        QCOMPARE(access("JARVIS_NAME=x\n"), QString());
+        QCOMPARE(access("# JARVIS_CHAT_CODEX_ACCESS=full\n"), QString());
+        QCOMPARE(access("JARVIS_CHAT_CODEX_ACCESS=everything\n"), QString());
+        QCOMPARE(access("JARVIS_CHAT_CODEX_ACCESS=\"full\"   # drive the computer\n"), QString("full"));
+        QCOMPARE(access("JARVIS_CHAT_CODEX_ACCESS=full\nJARVIS_CHAT_CODEX_ACCESS=network\n"), QString("network"));
+        qputenv("JARVIS_CHAT_CODEX_ACCESS", "FULL");
+        QCOMPARE(access(""), QString("full"));
+        qunsetenv("JARVIS_CHAT_CODEX_ACCESS");
 
         const QStringList gemini = Backend::agyArguments({}, "gemini-4-neon-high", "-hi");
         QCOMPARE(gemini.at(gemini.indexOf("--model") + 1), QString("gemini-4-neon-high"));
@@ -1213,6 +1255,175 @@ private slots:
         QCOMPARE(without.models().size(), 5);
         without.openConversation(backend.currentId());
         QCOMPARE(without.model(), QString());
+    }
+
+    void parsesCodexAndGeminiStreams()
+    {
+        // Each step reads as the tool Claude would have used for it, so the chat shows it the same way.
+        const auto lines = [](const QList<ChatEvent> &events) {
+            static const char *kinds[] = {"session", "start", "delta", "text", "tool", "result", "done"};
+            QStringList out;
+            for (const ChatEvent &e : events) {
+                QString line = kinds[e.kind];
+                if (e.kind == ChatEvent::ToolStart)
+                    line += " " + e.name + " " + QString::fromUtf8(QJsonDocument(e.input).toJson(QJsonDocument::Compact));
+                else if (!e.text.trimmed().isEmpty())
+                    line += " " + e.text.trimmed();
+                out << line + (e.failed ? " (failed)" : "");
+            }
+            return out;
+        };
+        StreamParser codex(StreamParser::Codex);
+        QCOMPARE(lines(codex.feed(readFile(FIXTURES "/codex-tool-use.ndjson"))),
+                 QStringList({"session 0199a213-81c0-7800-8aa1-bbab2a035a53",
+                              R"(tool Bash {"command":"cat a.txt"})", "result hello",
+                              R"(tool Edit {"file_path":"notes.md"})", "result update notes.md",
+                              R"(tool Bash {"command":"ls missing"})", "result ls: missing: No such file or directory (failed)",
+                              "text a.txt says `hello`.", "done a.txt says `hello`."}));
+        QVERIFY(codex.sawResult());
+        StreamParser codexFails(StreamParser::Codex);
+        QCOMPARE(lines(codexFails.feed(readFile(FIXTURES "/codex-failed.ndjson"))),
+                 QStringList({"session 0199a213-81c0-7800-8aa1-bbab2a035a53",
+                              "done You've hit your usage limit. Try again later. (failed)"}));
+
+        StreamParser gemini(StreamParser::Gemini);
+        QCOMPARE(lines(gemini.feed(readFile(FIXTURES "/gemini-tool-use.ndjson"))),
+                 QStringList({"session 8f14e45f-ceea-467a-9a36-dedd6ad5b7f2",
+                              R"(tool Read {"file_path":"a.txt"})", "result hello",
+                              R"(tool Bash {"command":"rm -rf build","description":"Remove the build folder"})",
+                              R"(result Tool "run_shell_command" not found in registry. (failed))",
+                              "start", "delta a.txt says", "delta `hello`.", "done a.txt says `hello`."}));
+        StreamParser geminiFails(StreamParser::Gemini);
+        QCOMPARE(lines(geminiFails.feed(readFile(FIXTURES "/gemini-failed.ndjson"))),
+                 QStringList({"session 8f14e45f-ceea-467a-9a36-dedd6ad5b7f2",
+                              "done Quota exceeded for quota metric 'Gemini Pro Requests'. (failed)"}));
+    }
+
+    void backendRunsChatGptAndGeminiCommandLines()
+    {
+        // ChatGPT (through codex) and Gemini (through its own command line) in the chat's model
+        // menu: a whole chat runs on either, each on a thread of its own.
+        QTemporaryDir dir;
+        const QString claudeLog = dir.filePath("claude.log");
+        BackendPaths paths = fakePaths(dir, QString("#!/bin/sh\necho \"$*\" >> '%1'\ncat > /dev/null\ncat '%2'\n")
+            .arg(claudeLog, QString(FIXTURES "/say-hi.ndjson")));
+        paths.codex = dir.filePath("codex");
+        paths.gemini = dir.filePath("gemini");
+        const QString codexLog = dir.filePath("codex.log"), geminiLog = dir.filePath("gemini.log");
+        // each logs its arguments and what came on stdin, then says what <tool>.out names (a fixture by default)
+        for (const auto &[program, log, out] : {std::tuple{paths.codex, codexLog, QString(FIXTURES "/codex-tool-use.ndjson")},
+                                                std::tuple{paths.gemini, geminiLog, QString(FIXTURES "/gemini-tool-use.ndjson")}})
+            script(program, QString("#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done >> '%1'\necho \"stdin: $(cat)\" >> '%1'\n"
+                                    "echo --- >> '%1'\nF='%2'\n[ -f '%3.out' ] && F=$(cat '%3.out')\ncat \"$F\"\n"
+                                    "[ -f '%3.err' ] && { cat '%3.err' >&2; exit 1; }\nexit 0\n").arg(log, out, program));
+        const auto runs = [](const QString &log) { return QString::fromUtf8(readFile(log)).split("---\n", Qt::SkipEmptyParts); };
+
+        Backend backend(paths);
+        QStringList menu;
+        for (const QVariant &m : backend.models())
+            menu << m.toMap().value("id").toString() + "=" + m.toMap().value("label").toString() + "/" + m.toMap().value("engine").toString();
+        QCOMPARE(menu.mid(5), QStringList({"tool:codex=ChatGPT/codex", "tool:gemini=Gemini/gemini"}));
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+
+        // ChatGPT: the message on stdin, the reply and its steps in the chat, its thread kept.
+        backend.setModel("tool:codex");
+        QVERIFY(backend.send("hello chatgpt"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.last().first().toBool(), true);
+        QCOMPARE(backend.entries()->lastReply(), QString("a.txt says `hello`."));
+        QCOMPARE(backend.current().codexSessionId, QString("0199a213-81c0-7800-8aa1-bbab2a035a53"));
+        QCOMPARE(backend.current().lastEngine, QString("codex"));
+        QStringList steps;
+        for (int i = 0; i < backend.entries()->count(); ++i)
+            if (backend.entries()->at(i).value("kind").toString() == "tool")
+                steps << backend.entries()->at(i).value("name").toString() + (backend.entries()->at(i).value("failed").toBool() ? "!" : "");
+        QCOMPARE(steps, QStringList({"Bash", "Edit", "Bash!"}));
+        // the next message carries on its thread; the effort is codex's own (max: high); a message
+        // that starts with "-" is still the message
+        backend.setEffort("max");
+        QVERIFY(backend.send("-v means verbose?"));
+        QVERIFY(finished.wait(5000));
+        QStringList codexRuns = runs(codexLog);
+        QCOMPARE(codexRuns.size(), 2);
+        QCOMPARE(codexRuns[0], QString("exec\n--json\n--skip-git-repo-check\n--sandbox\nworkspace-write\n-\nstdin: hello chatgpt\n"));
+        QCOMPARE(codexRuns[1], QString("exec\n--json\n--skip-git-repo-check\n--sandbox\nworkspace-write\n-c\nmodel_reasoning_effort=\"high\"\n"
+                                       "resume\n0199a213-81c0-7800-8aa1-bbab2a035a53\n-\nstdin: -v means verbose?\n"));
+
+        // Gemini in the same chat: it starts fresh (and says so), with the message as one argument.
+        backend.setModel("tool:gemini");
+        backend.setEffort("");
+        QVERIFY(backend.send("hello gemini"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.last().first().toBool(), true);
+        QCOMPARE(backend.current().geminiSessionId, QString("8f14e45f-ceea-467a-9a36-dedd6ad5b7f2"));
+        QCOMPARE(backend.current().codexSessionId, QString("0199a213-81c0-7800-8aa1-bbab2a035a53"));   // ChatGPT's is kept
+        QCOMPARE(backend.entries()->lastReply(), QString("a.txt says `hello`."));
+        bool fresh = false;
+        for (int i = 0; i < backend.entries()->count(); ++i)
+            fresh = fresh || backend.entries()->at(i).value("text").toString().startsWith("Gemini starts fresh");
+        QVERIFY(fresh);
+        // a file sent with a message: Gemini may read the folder it is in
+        const QString picture = dir.filePath("pictures/plan.png");
+        QDir().mkpath(dir.filePath("pictures"));
+        write(picture, "png");
+        backend.attachUrls({QUrl::fromLocalFile(picture)});
+        QVERIFY(backend.send("what's in it?"));
+        QVERIFY(finished.wait(5000));
+        const auto lastOf = [&](const QString &kind) {
+            for (int i = backend.entries()->count() - 1; i >= 0; --i)
+                if (backend.entries()->at(i).value("kind").toString() == kind)
+                    return backend.entries()->at(i);
+            return QJsonObject();
+        };
+        const QJsonArray sent = lastOf("user").value("attachments").toArray();
+        QVERIFY2(!sent.isEmpty(), "the message kept its file");
+        QStringList geminiRuns = runs(geminiLog);
+        QCOMPARE(geminiRuns.size(), 2);
+        QCOMPARE(geminiRuns[0], QString("--output-format\nstream-json\n--approval-mode\nauto_edit\n--prompt=hello gemini\nstdin: \n"));
+        QVERIFY2(geminiRuns[1].startsWith("--output-format\nstream-json\n--approval-mode\nauto_edit\n--resume\n8f14e45f-ceea-467a-9a36-dedd6ad5b7f2\n"
+                                          "--include-directories=" + QFileInfo(sent.first().toString()).absolutePath() + "\n--prompt=what's in it?"),
+                 qPrintable(geminiRuns[1]));
+        QVERIFY(!QFileInfo::exists(claudeLog));   // Claude was never asked
+
+        // A thread the tool no longer has: started again, once, and the chat says so.
+        write(paths.gemini + ".err", "Invalid session identifier \"8f14e45f\".\n  Use --list-sessions to see available sessions\n");
+        script(paths.gemini, QString("#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done >> '%1'\necho --- >> '%1'\n"
+                                     "case \"$*\" in *--resume*) cat '%2.err' >&2; exit 42;; esac\ncat '%3'\n")
+                                 .arg(geminiLog, paths.gemini, QString(FIXTURES "/gemini-tool-use.ndjson")));
+        QVERIFY(backend.send("still there?"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.last().first().toBool(), true);
+        geminiRuns = runs(geminiLog);
+        QCOMPARE(geminiRuns.size(), 4);
+        QVERIFY(geminiRuns[2].contains("--resume\n"));
+        QVERIFY(!geminiRuns[3].contains("--resume"));
+        QCOMPARE(lastOf("notice").value("text").toString(), QString("The earlier session couldn't be found, so Jarvis is starting fresh."));
+
+        // What the tool says when it can't is the chat's error.
+        script(paths.codex, QString("#!/bin/sh\ncat > /dev/null\ncat '%1'\nexit 1\n").arg(QString(FIXTURES "/codex-failed.ndjson")));
+        backend.setModel("tool:codex");
+        QVERIFY(backend.send("once more"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.last().first().toBool(), false);
+        const QJsonObject last = backend.entries()->at(backend.entries()->count() - 1);
+        QCOMPARE(last.value("kind").toString(), QString("error"));
+        QCOMPARE(last.value("text").toString(), QString("You've hit your usage limit. Try again later."));
+
+        // Without them, they aren't offered, and a chat that was on one goes back to the default.
+        BackendPaths neither = paths;
+        neither.codex.clear();
+        neither.gemini.clear();
+        Backend without(neither);
+        QCOMPARE(without.models().size(), 5);
+        without.openConversation(backend.currentId());
+        QCOMPARE(without.model(), QString());
+
+        // Continue in Terminal: that tool, on its thread, in the chat's folder.
+        QCOMPARE(Backend::toolTerminalCommand("/usr/local/bin/codex", {"resume", "0199a213"}, "/Users/me/Work", false),
+                 QStringList({"xdg-terminal-exec", "--dir=/Users/me/Work", "--", "/usr/local/bin/codex", "resume", "0199a213"}));
+        const QStringList mac = Backend::toolTerminalCommand("/usr/local/bin/gemini", {"--resume", "8f14"}, "/Users/me/My Work", true);
+        QCOMPARE(mac.first(), QString("/usr/bin/osascript"));
+        QCOMPARE(mac.last(), QString("tell application \"Terminal\" to do script \"cd '/Users/me/My Work' && '/usr/local/bin/gemini' '--resume' '8f14'\""));
     }
 
     void geminiModelsComeFromAgyByFamily()
@@ -2084,6 +2295,77 @@ private slots:
         // The Mac's `open -a "Jarvis Chat" --args --view agents` adds a -psn argument on older systems.
         QCOMPARE(ViewRequests::parse({"Jarvis Chat", "-psn_0_12345", "--view", "agents"}), QString("agents"));
         QVERIFY(ViewRequests::defaultName().endsWith("/jarvis-chat.sock"));
+    }
+
+    void aReportToContinueIsReadAndHandedOver()
+    {
+        QTemporaryDir dir;
+        const QString report = dir.filePath("result.md");
+        write(report, "# Offer\n\n1. Answer the open questions\n");
+        QString error;
+        QCOMPARE(ViewRequests::parseReport({"jarvis-chat"}, &error), QString());
+        QVERIFY(error.isEmpty());
+        QCOMPARE(ViewRequests::parseReport({"jarvis-chat", "--continue-report", report}, &error), report);
+        QCOMPARE(ViewRequests::parseReport({"jarvis-chat", "--continue-report=" + report}, &error), report);
+        // only a Markdown or text file that is there
+        QCOMPARE(ViewRequests::parseReport({"jarvis-chat", "--continue-report", dir.filePath("gone.md")}, &error), QString());
+        QVERIFY(error.contains("--continue-report"));
+        write(dir.filePath("app.sh"), "#!/bin/sh\n");
+        QCOMPARE(ViewRequests::parseReport({"jarvis-chat", "--continue-report", dir.filePath("app.sh")}), QString());
+
+        // a second launch hands the report to the open window
+        const QString name = dir.filePath("report.sock");
+        ViewRequests first;
+        QCOMPARE(first.start(name), ViewRequests::Listening);
+        QSignalSpy asked(&first, &ViewRequests::reportRequested);
+        bool handed = false;
+        std::thread launch([&] { handed = ViewRequests::forwardReport(report, name, 3000); });
+        QTRY_COMPARE(asked.size(), 1);
+        launch.join();
+        QVERIFY(handed);
+        QCOMPARE(asked.first().first().toString(), report);
+        QVERIFY(!ViewRequests::forwardReport(dir.filePath("gone.md"), name, 300));
+        QCOMPARE(asked.size(), 1);
+    }
+
+    void theBriefsTasksAreCheckboxes()
+    {
+        const QVariantMap tasks = Kit::parseTasks(
+            R"({"tasks":[{"id":1,"text":"Pay","owner":"me"},{"id":2,"text":"Tidy","owner":"claude"},{"id":5,"text":"Withdraw","owner":"me","done":"2026-12-09 10:00"}]})");
+        QCOMPARE(tasks, QVariantMap({{"1", false}, {"5", true}}));   // Claude's night list isn't yours
+        const QString md = Kit::briefWithTasks(
+            "## Open tasks\n- [ ] #1 Pay the fee\n- [ ] #5 Withdraw the payout\n- [ ] #9 Gone from the list\n- plain line #1\n", tasks);
+        QVERIFY(md.contains("- [☐](jtask:1) #1 Pay the fee"));
+        QVERIFY(md.contains("- [☑](jtask:5) ~~#5 Withdraw the payout~~"));
+        QVERIFY(md.contains("- [ ] #9 Gone from the list"));   // not on the list: left as it was
+        QVERIFY(md.contains("- plain line #1"));
+
+        // ticking one runs jtask done <id> (unticking: undo), then reads the list again
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        const QString log = dir.filePath("jtask.log");
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        script(paths.bin + "/jtask", QString("#!/bin/sh\necho \"$*\" >> '%1'\n"
+                                             "echo '{\"tasks\":[{\"id\":1,\"text\":\"Pay\",\"owner\":\"me\",\"done\":\"x\"}]}'\n").arg(log));
+        Kit kit(paths);
+        QSignalSpy changed(&kit, &Kit::tasksChanged);
+        kit.setTaskDone(1, true);
+        QCOMPARE(kit.tasks().value("1").toBool(), true);   // shown at once
+        QTRY_VERIFY(readFile(log).contains("done 1"));
+        QTRY_VERIFY(readFile(log).contains("json"));
+        kit.setTaskDone(1, false);
+        QTRY_VERIFY(readFile(log).contains("undo 1"));
+        kit.setTaskDone(-3, true);
+        QVERIFY(!readFile(log).contains("-3"));
+
+        // a job's report: its file, and the folder the job worked in
+        QDir(paths.share).mkpath("jobs/1209-1");
+        write(paths.share + "/jobs/1209-1/result.md", "# Report");
+        write(paths.share + "/jobs/1209-1/job.json", QString(R"({"id":"1209-1","cwd":"%1"})").arg(dir.path()).toUtf8());
+        QCOMPARE(kit.jobReportPath("1209-1"), paths.share + "/jobs/1209-1/result.md");
+        QVERIFY(kit.jobReportPath("../x").isEmpty());
+        QCOMPARE(kit.reportFolder(kit.jobReportPath("1209-1")), dir.path());
+        QVERIFY(kit.reportFolder(dir.filePath("notes.md")).isEmpty());
     }
 
     void aSecondLaunchHandsItsViewToTheOpenWindow()
@@ -5412,6 +5694,77 @@ ApplicationWindow {
         QVERIFY2(rowsMade() < 250, qPrintable(QString::number(rowsMade())));
     }
 
+    // Messages written while Jarvis answers wait in the chat's queue and go out
+    // one by one once the reply is in, in the background too; one can be taken
+    // back out to edit, files and all.
+    void messagesQueueWhileAnswering()
+    {
+        QTemporaryDir dir;
+        const QString gate = dir.filePath("go");
+        const QString prompts = dir.filePath("prompts");
+        // "slow" messages wait for a file; every prompt is noted
+        const BackendPaths paths = fakePaths(dir, QString(
+            "#!/bin/sh\nprompt=$(cat)\necho \"$prompt\" >> '%3'\n"
+            "case \"$prompt\" in *slow*) while [ ! -e '%1' ]; do sleep 0.05; done;; esac\n"
+            "cat '%2'\n").arg(gate, QString(FIXTURES "/say-hi.ndjson"), prompts));
+        auto read = [](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+        };
+        Backend backend(paths);
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QSignalSpy queuedChanged(&backend, &Backend::queuedChanged);
+
+        QVERIFY(backend.send("a slow one"));
+        QVERIFY(backend.busy());
+        QVERIFY(!backend.send("   "));   // nothing to queue
+        QVERIFY(backend.send("second"));
+        QVERIFY(backend.send("third"));
+        QCOMPARE(backend.queued().size(), 2);
+        QCOMPARE(backend.queued().at(0).toMap().value("text").toString(), QString("second"));
+        QVERIFY(queuedChanged.count() >= 2);
+        QCOMPARE(backend.entries()->count(), 1);   // not in the chat until sent
+
+        // one taken back out to edit: its text, and its files back as attachments
+        const QString file = dir.filePath("notes.txt");
+        write(file, "x");
+        backend.attachUrls({QUrl::fromLocalFile(file)});
+        const QStringList attached = backend.attachments();
+        QCOMPARE(attached.size(), 1);
+        QVERIFY(backend.send("with a file"));
+        QVERIFY(backend.attachments().isEmpty());
+        QCOMPARE(backend.queued().size(), 3);
+        QCOMPARE(backend.takeQueued(2), QString("with a file"));
+        QCOMPARE(backend.attachments(), attached);
+        QCOMPARE(backend.queued().size(), 2);
+
+        // the reply comes in, then the queued ones go out in order
+        write(gate, "go");
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 3, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.busy(), 5000);
+        QCOMPARE(backend.queued().size(), 0);
+        QCOMPARE(backend.entries()->count(), 6);
+        const QString said = read(prompts);
+        QVERIFY2(said.indexOf("a slow one") < said.indexOf("second"), qPrintable(said));
+        QVERIFY(said.indexOf("second") < said.indexOf("third"));
+        QVERIFY(!said.contains("with a file"));
+
+        // in the background: the queued message still goes out, then the toast
+        QFile::remove(gate);
+        QSignalSpy elsewhere(&backend, &Backend::finishedElsewhere);
+        QVERIFY(backend.send("slow again"));
+        const QString first = backend.currentId();
+        QVERIFY(backend.send("after the slow one"));
+        backend.newChat();
+        QCOMPARE(backend.queued().size(), 0);   // the new chat has its own (empty) queue
+        write(gate, "go");
+        QVERIFY(elsewhere.wait(10000));
+        QCOMPARE(elsewhere.count(), 1);
+        QVERIFY(read(prompts).contains("after the slow one"));
+        backend.openConversation(first);
+        QCOMPARE(backend.entries()->count(), 10);
+    }
+
     // ---- More than one chat at a time ----
 
     // A chat that is answering keeps going while another is opened and written
@@ -5464,7 +5817,12 @@ ApplicationWindow {
         QVERIFY(backend.busy());
         QCOMPARE(backend.entries(), firstEntries);
         QCOMPARE(backend.entries()->count(), 1);
-        QVERIFY(!backend.send("not while it answers"));
+        // a message written now waits for the reply (taken back out here)
+        QVERIFY(backend.send("after it answers"));
+        QCOMPARE(backend.queued().size(), 1);
+        QCOMPARE(backend.entries()->count(), 1);
+        backend.removeQueued(0);
+        QCOMPARE(backend.queued().size(), 0);
         backend.openConversation(second);
         QVERIFY(!backend.busy());
         QCOMPARE(backend.entries()->count(), 2);
@@ -6618,6 +6976,22 @@ ApplicationWindow {
 
         // an agent chat can start while another chat is answering
         QVERIFY(backend.model().isEmpty());
+
+        // Continue in Chat: a new chat in the job's folder, sent from there; the folder new chats start in stays
+        backend.newChat();
+        const QString startsIn = backend.currentFolder();
+        backend.newChatIn(repo);
+        QCOMPARE(backend.currentFolder(), repo);
+        QVERIFY(backend.send("about the report"));
+        QVERIFY(finished.wait(5000));
+        const QByteArray cont = readFile(argsLog).trimmed().split('\n').last();
+        QVERIFY2(cont.startsWith(QFileInfo(repo).canonicalFilePath().toUtf8() + " "), cont.constData());
+        backend.newChat();
+        QCOMPARE(backend.currentFolder(), startsIn);
+        // picking a folder for such a new chat still works
+        backend.newChatIn(repo);
+        backend.setWorkingFolder(dir.path());
+        QCOMPARE(backend.currentFolder(), dir.path());
     }
 
     void agentChatsAreAskedForOnTheCommandLineAndFromTheKit()
@@ -7560,6 +7934,59 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
             return p.contains("Binding loop detected for property \"target\"") || p.contains("containerStyle");
         });
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // Work › Approved: what you approved and the PRs merged for you, newest first, from the audit log;
+    // everything else in the log (notifications, asks, failures) left out, and a broken line skipped.
+    void workApprovedHistoryFromTheAuditLog()
+    {
+        const QByteArray log =
+            R"({"ts":"2026-12-08T13:31:08Z","event":"approve-asked","detail":"Send the invoice?"})" "\n"
+            R"({"ts":"2026-12-08T13:31:13Z","event":"approve-yes","detail":"Schedule this LinkedIn post for Tue 15 Dec 12:30?"})" "\n"
+            "not json\n"
+            R"({"ts":"2026-12-08T13:40:00Z","event":"notify","detail":"approve-yes in a message"})" "\n"
+            R"({"ts":"2026-12-08T13:47:15Z","event":"release-merge","detail":"Example-Org/site#514 merged into master as a merge commit 2d8a by sam, dev"})" "\n"
+            R"({"ts":"2026-12-08T13:50:00Z","event":"approve-no","detail":"Delete the folder?"})" "\n";
+        const QVariantList rows = Kit::parseApproved(log);
+        QCOMPARE(rows.size(), 2);
+        const QVariantMap merged = rows[0].toMap(), approved = rows[1].toMap();
+        QCOMPARE(merged["kind"].toString(), QString("merged"));
+        QCOMPARE(merged["title"].toString(), QString("site #514 merged into master"));
+        QCOMPARE(merged["url"].toString(), QString("https://github.com/Example-Org/site/pull/514"));
+        QCOMPARE(approved["kind"].toString(), QString("approved"));
+        QCOMPARE(approved["title"].toString(), QString("Schedule this LinkedIn post for Tue 15 Dec 12:30?"));
+        QCOMPARE(approved["ts"].toString(), QString("2026-12-08T13:31:13Z"));
+        QCOMPARE(Kit::parseApproved(log, 1).size(), 1);
+    }
+
+    // A Markdown table in a reply on a Mac is a table: its header, alignments and rows,
+    // a pipe inside code or escaped stays in its cell, and the rows don't run into one paragraph.
+    void macReplyTablesAreTables()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import "qrc:/chat/ChatText.js" as T
+            QtObject {
+                readonly property var b: T.blocks("How it works:\n\n| | Jessica | Filipe |\n|---|:---:|---:|\n| **Topics** | New `a|b` | Same " + String.fromCharCode(92) + "| now |\n| Voice | x\n\nAfter.")
+                property var types: b.map(x => x.type)
+                property string json: b[1].text
+                property string html: T.tableHtml(b[1].text, { mono: "Menlo", codeSize: 12, codeBackground: "silver", link: "blue", line: "gray", headFill: "white" })
+                property var notTable: T.blocks("a | b\nc | d").map(x => x.type)
+            })", QUrl("qrc:/TableTest.qml"));
+        QScopedPointer<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        QCOMPARE(object->property("types").toStringList(), QStringList({"p", "table", "p"}));
+        const QJsonObject t = QJsonDocument::fromJson(object->property("json").toString().toUtf8()).object();
+        QCOMPARE(t["head"].toVariant().toStringList(), QStringList({"", "Jessica", "Filipe"}));
+        QCOMPARE(t["align"].toVariant().toStringList(), QStringList({"left", "center", "right"}));
+        QCOMPARE(t["rows"].toArray().size(), 2);
+        QCOMPARE(t["rows"][0].toVariant().toStringList(), QStringList({"**Topics**", "New `a|b`", "Same | now"}));
+        QCOMPARE(t["rows"][1].toVariant().toStringList(), QStringList({"Voice", "x", ""}));
+        const QString html = object->property("html").toString();
+        QVERIFY(html.startsWith("<table") && html.count("<tr>") == 3 && html.contains("font-weight:600\">Topics"));
+        QCOMPARE(object->property("notTable").toStringList(), QStringList({"p"}));
     }
 
     // A step saved before steps had their object (older chats): an English label still

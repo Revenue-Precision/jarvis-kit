@@ -19,7 +19,10 @@ Column {
         codeSize: 12.5,
         // fillSubtle laid over the canvas: rich text wants an opaque colour
         codeBackground: Qt.tint(theme.background, theme.fillSubtle).toString(),
-        link: Qt.color(theme.accentText).toString()
+        link: Qt.color(theme.accentText).toString(),
+        // a table's hairlines and its header's fill, laid over the canvas (rich text wants opaque colours)
+        line: Qt.tint(theme.background, theme.separator).toString(),
+        headFill: Qt.tint(theme.background, theme.fillSubtle).toString()
     })
 
     // [{type: p|h|li|quote|rule|code, text, ..., gap}]: the blocks with the space above each.
@@ -27,7 +30,7 @@ Column {
     readonly property var pieces: {
         const list = []
         const space = {
-            p: [0, 12], h: [20, 8], li: [4, 4], quote: [0, 12], rule: [8, 8], code: [4, 14]
+            p: [0, 12], h: [20, 8], li: [4, 4], quote: [0, 12], rule: [8, 8], code: [4, 14], table: [4, 14]
         }
         let after = 0
         const add = (block) => {
@@ -90,6 +93,7 @@ Column {
                                : piece.modelData.type === "li" ? listItem
                                : piece.modelData.type === "quote" ? quote
                                : piece.modelData.type === "rule" ? rule
+                               : piece.modelData.type === "table" ? tableBlock
                                : prose
             }
 
@@ -174,6 +178,13 @@ Column {
                 Item {
                     implicitHeight: 9
                     Rectangle { y: 4; width: parent.width; height: 1; color: theme.separator }
+                }
+            }
+            Component {
+                id: tableBlock
+                Prose {
+                    width: parent ? parent.width : 0
+                    text: ChatText.tableHtml(piece.modelData.text, root.inlineStyle)
                 }
             }
             Component {

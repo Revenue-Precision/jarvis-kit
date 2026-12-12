@@ -125,6 +125,9 @@ JOB: $TASK
 Working directory: $WORKDIR
 EOF
   [[ -n "$IMG" ]] && echo "A screenshot of what $ME was looking at is at $J/screen.png. Read it first."
+  # what the person answered in For you to this agent's earlier questions (jarvis-human done r:… "answer")
+  ANSWERS=~/.local/share/jarvis/answers/$(printf %s "$SOURCE" | tr -cd 'A-Za-z0-9_-').md
+  [[ -s "$ANSWERS" ]] && { echo "$ME answered questions from this agent's earlier reports (newest last). Take them as decided: act on them where they still apply, keep them in your own notes if you have any, and don't ask them again."; tail -n 15 "$ANSWERS"; }
   [[ -n "$BRANCH" ]] && echo "This is $REPO, switched to a fresh branch '$BRANCH' based on the last commit (any uncommitted work there was set aside and comes back when you finish). Make the change, build and run the tests (bin/build, bin/test, make, npm test etc.), and COMMIT on this branch. Never push, merge, deploy, switch branches, stash, or create git worktrees or clones."
   cat <<EOF
 Rules: send emails or messages only when $ME's request explicitly asks you to send them; that request is the approval, so don't ask again or read drafts back first. Otherwise never send. Never buy anything, never delete user data, never deploy.$APPROVE_RULE $SUDO_RULE If the real fix needs something you are not allowed to do (sudo, a package install, a purchase, a decision), do everything up to that point and say exactly what $ME needs to do.

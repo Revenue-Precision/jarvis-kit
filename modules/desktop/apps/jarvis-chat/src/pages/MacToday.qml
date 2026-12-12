@@ -36,7 +36,7 @@ Item {
     // The clock for the schedule, and the agents' questions (the other lists refresh with ⌘R).
     Timer {
         interval: 30000; running: today.visible; repeat: true
-        onTriggered: { today.now = Date.now(); if (kit.hasAgentsView) kit.loadAgentsView() }
+        onTriggered: { today.now = Date.now(); if (kit.hasAgentsView) kit.loadAgentsView(); kit.loadTasks() }
     }
 
     function nameOf(id) {
@@ -98,6 +98,9 @@ Item {
                     continue
                 }
             }
+            // "- [ ] #12 Pay the invoice": one of your tasks (jtask), a checkbox that ticks it off
+            const task = bullet && bullet[1].match(/^\[([ xX])\]\s+#(\d+)\b\s*(.*)$/)
+            if (task) { blocks.push({ kind: "task", id: parseInt(task[2]), text: task[3], ticked: task[1] !== " " }); continue }
             if (bullet) { blocks.push({ kind: "li", text: bullet[1] }); continue }
             const last = blocks.length ? blocks[blocks.length - 1] : null
             if (last && last.kind === "p") last.text += " " + line
@@ -297,24 +300,62 @@ Item {
                             required property var modelData
                             required property int index
                             width: briefCard.width - 32
-                            height: modelData.kind === "gap" ? 8 : line.y + line.height + (modelData.kind === "lead" ? 4 : 0)
+                            height: modelData.kind === "gap" ? 8 : line.y + line.height + (modelData.kind === "lead" ? 4 : modelData.kind === "task" ? 2 : 0)
                             readonly property bool first: index === 0
+                            readonly property bool isTask: modelData.kind === "task"
+                            // done now (the task list), else as the brief wrote it
+                            readonly property bool ticked: isTask && (kit.tasks[String(modelData.id)] !== undefined
+                                                                      ? kit.tasks[String(modelData.id)] === true : !!modelData.ticked)
                             Text {
                                 id: line
                                 visible: block.modelData.kind !== "gap"
-                                y: block.modelData.kind === "h" && !block.first ? 14 : block.modelData.kind === "lead" ? 2 : block.modelData.kind === "li" ? 2 : 0
-                                x: block.modelData.kind === "li" ? 18 : 0
+                                y: block.modelData.kind === "h" && !block.first ? 14 : block.modelData.kind === "lead" ? 2 : block.modelData.kind === "li" || block.isTask ? 2 : 0
+                                x: block.modelData.kind === "li" ? 18 : block.isTask ? 26 : 0
                                 width: parent.width - x
-                                text: today.inline(block.modelData.text || "")
+                                text: block.isTask && block.ticked ? "<s>" + today.inline(block.modelData.text || "") + "</s>"
+                                      : today.inline(block.modelData.text || "")
                                 textFormat: Text.StyledText
                                 wrapMode: Text.Wrap
-                                color: theme.text
+                                color: block.ticked ? theme.text3 : theme.text
                                 font.pixelSize: block.modelData.kind === "lead" ? 17 : block.modelData.kind === "h" ? 13 : 14
                                 font.weight: block.modelData.kind === "lead" || block.modelData.kind === "h" ? Font.DemiBold : Font.Normal
                                 font.letterSpacing: block.modelData.kind === "lead" ? -0.29 : block.modelData.kind === "h" ? 0 : -0.14
                                 lineHeight: block.modelData.kind === "lead" ? 22 : block.modelData.kind === "h" ? 22 : 22
                                 lineHeightMode: Text.FixedHeight
                                 onLinkActivated: (link) => Qt.openUrlExternally(link)
+                            }
+                            // the task's checkbox: a ring, filled with a tick once it's done
+                            Rectangle {
+                                id: box
+                                visible: block.isTask
+                                x: 2
+                                y: line.y + 3
+                                width: 16
+                                height: 16
+                                radius: 8
+                                color: block.ticked ? theme.accent : "transparent"
+                                border.width: block.ticked ? 0 : 1.5
+                                border.color: boxMouse.containsMouse ? theme.text2 : theme.text4
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: block.ticked
+                                    text: "✓"
+                                    color: "white"
+                                    font.pixelSize: 11
+                                    font.weight: Font.Bold
+                                }
+                                Accessible.role: Accessible.CheckBox
+                                Accessible.name: block.modelData.text || ""
+                                Accessible.checked: block.ticked
+                                MouseArea {
+                                    id: boxMouse
+                                    anchors.fill: parent
+                                    anchors.margins: -4
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: kit.setTaskDone(block.modelData.id, !block.ticked)
+                                }
+                                MacToolTip { visible: boxMouse.containsMouse; text: block.ticked ? qsTr("Open It Again") : qsTr("Mark as Done") }
                             }
                             Rectangle {
                                 visible: block.modelData.kind === "li"

@@ -16,7 +16,7 @@ KitPage {
     onRefreshRequested: { kit.loadAgents(); kit.refresh() }
     Component.onCompleted: { kit.loadAgents(); kit.refresh() }
 
-    signal readRequested(string title, string markdown)
+    signal readRequested(string title, string markdown, string path)
 
     Text {
         Layout.fillWidth: true
@@ -112,7 +112,7 @@ KitPage {
             required property var modelData
             readonly property bool running: modelData.status === "running"
             clickable: modelData.hasReport
-            onClicked: page.readRequested(modelData.task, kit.jobReport(modelData.id))
+            onClicked: page.readRequested(modelData.task, kit.jobReport(modelData.id), kit.jobReportPath(modelData.id))
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10

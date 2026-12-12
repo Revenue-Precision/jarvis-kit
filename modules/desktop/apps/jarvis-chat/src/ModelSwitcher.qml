@@ -118,6 +118,8 @@ Rectangle {
                                 Layout.fillWidth: true
                                 label: modelData.id === "" ? qsTr("Default (Claude Code's setting)") : modelData.label
                                 note: modelData.engine === "agy" && (modelData.efforts || []).length === 0 ? qsTr("no effort levels")
+                                    : modelData.engine === "codex" ? qsTr("via Codex")
+                                    : modelData.engine === "gemini" ? qsTr("via Gemini CLI")
                                     : modelData.engine === "auto" ? qsTr("picks per message")
                                     : modelData.engine === "local" && modelData.available === false ? qsTr("not answering") : ""
                                 chosen: backend.model === modelData.id

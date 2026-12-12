@@ -5,6 +5,8 @@ import QtQuick.Layouts
 ColumnLayout {
     id: root
     property string markdown
+    // A brief's task checkbox was clicked (a "jtask:<id>" link, Kit::briefWithTasks).
+    signal taskClicked(int id)
     spacing: theme.sp(8)
 
     Repeater {
@@ -24,8 +26,11 @@ ColumnLayout {
                     wrapMode: TextEdit.Wrap
                     color: theme.foreground
                     selectionColor: Qt.alpha(theme.accent, 0.35)
-                    font.pixelSize: theme.textReading
-                    onLinkActivated: (link) => Qt.openUrlExternally(link)
+                    font.pixelSize: isMac ? 14 : theme.textReading
+                    onLinkActivated: (link) => {
+                        if (link.startsWith("jtask:")) root.taskClicked(parseInt(link.slice(6)))
+                        else Qt.openUrlExternally(link)
+                    }
                     HoverHandler { cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor }
                 }
             }

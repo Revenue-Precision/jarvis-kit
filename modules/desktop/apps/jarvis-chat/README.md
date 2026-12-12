@@ -360,6 +360,35 @@ Orchestrators have no levels, so their id is passed as is. agy keeps its own con
 session, so switching between Claude and Gemini in one chat shows a note that the other model hasn't seen those
 messages. The terminal button resumes whichever one answered last.
 
+**ChatGPT (via Codex)** and **Gemini (via Gemini CLI)** appear in the list when `codex` or `gemini` is installed
+(the app looks for them on your login shell's PATH when it starts). A chat on one of them runs that tool in the chat's
+folder, with your own plan:
+
+```sh
+codex exec --json --skip-git-repo-check --sandbox workspace-write [-c model_reasoning_effort="<effort>"] [resume <id>] -
+gemini --output-format stream-json --approval-mode auto_edit [--resume <id>] [--include-directories=<folders>] --prompt=<message>
+```
+
+(codex reads the message on its standard input; its effort is low, medium or high, and xhigh and max ask for high.)
+Each keeps its own thread beside Claude's, with the same note when the chat moves between them, and one whose thread
+is gone starts fresh by itself. Their steps (commands, file edits, searches) show like Claude's. They don't have
+Jarvis's connections (Gmail, Calendar and the rest): those stay with Claude. codex may change files only inside the
+chat's folder; Gemini edits files but skips shell steps that would need your OK. Continue in Terminal resumes the one
+that answered last. A tool that isn't signed in says how to sign in (run it once in Terminal).
+
+Inside that sandbox codex has no network and can't talk to other programs, and what fails there doesn't look like a
+refusal: a model on this computer "isn't running", the desktop "didn't answer". `JARVIS_CHAT_CODEX_ACCESS` in
+`~/.config/jarvis/kit.env` (read at each message, no restart) widens it:
+
+| Value | What ChatGPT can do |
+|---|---|
+| unset, or `folder` | Change files in the chat's folder. No network. The default. |
+| `network` | The same sandbox, with the network: a model on this computer, local servers, the web. |
+| `full` | No sandbox: it runs commands as you, anywhere, without asking. With Jarvis for Mac it is told to read `~/.config/jarvis/mac-rules.md` first, so it can look at and drive the Mac with `jarvis-mac`. |
+
+`full` is the only one that can drive the computer, and nothing reviews what it runs: switch it on only if you would
+hand that ChatGPT session your keyboard.
+
 **Auto and a model on this computer** appear in the list when the kit's `jarvis-models` is installed (see
 `docs/MODELS.md` in the kit). With **Auto**, each message is shown to `jarvis-models route --feature chat --tools some`,
 which answers with the model for it (a quick one for a short question, the strong one for heavy work) and why; the

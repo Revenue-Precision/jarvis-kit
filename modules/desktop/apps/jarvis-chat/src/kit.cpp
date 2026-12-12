@@ -514,9 +514,50 @@ void Kit::newTips() {
 
 // ---- work ----
 
+QVariantList Kit::parseApproved(const QByteArray &auditJsonl, int limit) {
+    // "Org/repo#514 merged into master as a merge commit 2d8a884b47 by someone (...)"
+    static const QRegularExpression merge("^([\\w.-]+)/([\\w.-]+)#(\\d+) merged into ([\\w./-]+)");
+    QVariantList out;
+    const QList<QByteArray> lines = auditJsonl.split('\n');
+    for (auto it = lines.crbegin(); it != lines.crend() && out.size() < limit; ++it) {
+        if (!it->contains("\"approve-yes\"") && !it->contains("\"release-merge\""))
+            continue;   // most lines: skipped without parsing
+        const QJsonObject e = QJsonDocument::fromJson(*it).object();
+        const QString event = e.value("event").toString(), detail = e.value("detail").toString().trimmed();
+        if (detail.isEmpty())
+            continue;
+        QVariantMap row{{"ts", e.value("ts").toString()}};
+        if (event == "approve-yes") {
+            row["kind"] = "approved";
+            row["title"] = detail;
+            row["url"] = QString();
+        } else if (event == "release-merge") {
+            const auto m = merge.match(detail);
+            if (!m.hasMatch())
+                continue;
+            row["kind"] = "merged";
+            row["title"] = QString("%1 #%2 merged into %3").arg(m.captured(2), m.captured(3), m.captured(4));
+            row["url"] = QString("https://github.com/%1/%2/pull/%3").arg(m.captured(1), m.captured(2), m.captured(3));
+        } else {
+            continue;
+        }
+        out.append(row);
+    }
+    return out;
+}
+
 void Kit::loadWork() {
     if (!hasWork())
         return;
+    if (!m_paths.state.isEmpty()) {   // the tail of the log is enough for the last few dozen
+        QFile f(m_paths.state + "/jarvis/audit.jsonl");
+        if (f.open(QIODevice::ReadOnly)) {
+            const qint64 keep = 4 * 1024 * 1024;
+            if (f.size() > keep)
+                f.seek(f.size() - keep);
+            m_approved = parseApproved(f.readAll());
+        }
+    }
     if (!m_prsLoading) {
         m_prsLoading = true;
         run("jarvis-backlog", {"prs", "--json"}, 180000, [this](const QByteArray &out, bool) {
@@ -618,6 +659,76 @@ QString Kit::jobReport(const QString &id) const {
     if (!safe.match(id).hasMatch() || id.startsWith('.'))
         return {};
     return QString::fromUtf8(readAll(m_paths.share + "/jobs/" + id + "/result.md"));
+}
+
+QString Kit::jobReportPath(const QString &id) const {
+    static const QRegularExpression safe("^[A-Za-z0-9_.-]{1,80}$");
+    if (!safe.match(id).hasMatch() || id.startsWith('.'))
+        return {};
+    const QString path = m_paths.share + "/jobs/" + id + "/result.md";
+    return QFileInfo(path).size() > 0 ? path : QString();
+}
+
+QString Kit::reportFolder(const QString &path) const {
+    const QFileInfo report(path);
+    if (report.fileName() != "result.md")
+        return {};
+    const QString cwd = QJsonDocument::fromJson(readAll(report.dir().filePath("job.json"))).object().value("cwd").toString();
+    return !cwd.isEmpty() && QFileInfo(cwd).isDir() ? cwd : QString();
+}
+
+// ---- your tasks (the brief's checkboxes) ----
+
+QVariantMap Kit::parseTasks(const QByteArray &json) {
+    QVariantMap tasks;
+    for (const auto &value : QJsonDocument::fromJson(json).object().value("tasks").toArray()) {
+        const QJsonObject t = value.toObject();
+        if (t.value("owner").toString() == "claude" || !t.value("id").isDouble())
+            continue;
+        const QJsonValue done = t.value("done");
+        tasks.insert(QString::number(t.value("id").toInt()),
+                     done.isString() ? !done.toString().isEmpty() : done.toBool());
+    }
+    return tasks;
+}
+
+void Kit::loadTasks() {
+    if (!hasNight())
+        return;
+    run("jtask", {"json"}, 15000, [this](const QByteArray &out, bool ok) {
+        if (!ok)
+            return;
+        m_tasks = parseTasks(out);
+        emit tasksChanged();
+    });
+}
+
+void Kit::setTaskDone(int id, bool done) {
+    if (!hasNight() || id <= 0)
+        return;
+    // Show it at once; the list read afterwards says how it really is.
+    m_tasks.insert(QString::number(id), done);
+    emit tasksChanged();
+    run("jtask", {done ? "done" : "undo", QString::number(id)}, 15000, [this, done](const QByteArray &, bool ok) {
+        if (!ok)
+            emit problem(done ? tr("Couldn't tick that task off.") : tr("Couldn't open that task again."));
+        loadTasks();
+    });
+}
+
+QString Kit::briefWithTasks(const QString &markdown, const QVariantMap &tasks) {
+    static const QRegularExpression line("^(\\s*)[-*] \\[([ xX])\\] (#(\\d+)\\b.*)$");
+    QStringList lines = markdown.split('\n');
+    for (QString &l : lines) {
+        const auto m = line.match(l);
+        if (!m.hasMatch() || !tasks.contains(m.captured(4)))
+            continue;
+        const bool done = tasks.value(m.captured(4)).toBool();
+        const QString text = m.captured(3).trimmed();
+        l = m.captured(1) + QStringLiteral("- [%1](jtask:%2) ").arg(done ? QStringLiteral("☑") : QStringLiteral("☐"), m.captured(4))
+            + (done ? QStringLiteral("~~%1~~").arg(text) : text);
+    }
+    return lines.join('\n');
 }
 
 QVariantMap Kit::retryPlan(const QByteArray &jobJson, const QVariantList &agents, const QString &jobsDir) {
@@ -795,8 +906,9 @@ bool Kit::humanAction(const QString &action, const QString &uid, const QString &
             return false;
         args << arg;
     } else if (action == "done" && !arg.trimmed().isEmpty()) {
-        // An answer for a loop card on hold: one argument, never an option, at most 2000 characters.
-        if (!uid.startsWith("hub:"))
+        // An answer for a loop card on hold, or for a step an agent left in its report: one argument, never an
+        // option (jarvis-human takes everything after the id as the answer), at most 2000 characters.
+        if (!uid.startsWith("hub:") && !uid.startsWith("r:"))
             return false;
         args << arg.simplified().left(2000);
     }
@@ -806,8 +918,11 @@ bool Kit::humanAction(const QString &action, const QString &uid, const QString &
         if (item.value("uid").toString() != uid)
             continue;
         const QString now = QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm");
-        if (action == "done") item.insert("done", now);
-        else if (action == "undo") item.insert("done", QString());
+        if (action == "done") {
+            item.insert("done", now);
+            if (uid.startsWith("r:") && !arg.trimmed().isEmpty())
+                item.insert("answer", arg.simplified().left(2000));
+        } else if (action == "undo") item.insert("done", QString());
         else if (action == "snooze") item.insert("snooze", QStringLiteral("later"));
         else item.insert("snooze", QString());
         const bool wasOpen = item.value("open").toBool();

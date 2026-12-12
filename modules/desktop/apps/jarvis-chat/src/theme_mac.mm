@@ -2,6 +2,7 @@
 // (Reduce Motion, Increase Contrast), and the window's unified title bar.
 #import <AppKit/AppKit.h>
 
+#include <QGuiApplication>
 #include <QObject>
 #include <QPointer>
 #include <QWindow>
@@ -34,7 +35,10 @@ void jarvisMacWatchAccessibility(QObject *receiver, void (*changed)(QObject *)) 
 // traffic lights centred in it. The QML draws the sidebar and the toolbar row
 // there. Returns false (and changes nothing) when the window isn't there yet.
 bool jarvisMacUnifyTitleBar(QWindow *window) {
-    if (!window)
+    // Only a real Mac window has an NSView behind winId(). Run with
+    // QT_QPA_PLATFORM=offscreen (tests, snapshots) it is a plain number, and
+    // treating it as an NSView crashed the app at start.
+    if (!window || QGuiApplication::platformName() != QLatin1String("cocoa"))
         return false;
     NSView *view = reinterpret_cast<NSView *>(window->winId());
     NSWindow *nsWindow = view ? view.window : nil;

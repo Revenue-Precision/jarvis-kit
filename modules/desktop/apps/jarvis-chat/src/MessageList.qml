@@ -37,7 +37,10 @@ ListView {
     topMargin: 20
     bottomMargin: isMac ? ChatLayout.composerHeight + 32 : 12
     reuseItems: false
-    cacheBuffer: 2000
+    // On a Mac every row is made, not only those near the screen (folded steps keep the rows
+    // few). With a 2000 pt buffer some chats froze the window as they opened: a row at the
+    // buffer's edge came in, its real height pushed it out, it went, and it came back in, forever.
+    cacheBuffer: isMac ? 1000000 : 2000
     ScrollBar.vertical: QuietScrollBar {}
 
     delegate: MessageRow {}

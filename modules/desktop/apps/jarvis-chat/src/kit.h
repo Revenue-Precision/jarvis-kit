@@ -47,6 +47,8 @@ class Kit : public QObject {
     Q_PROPERTY(bool tipsLoading READ tipsLoading NOTIFY statsChanged)
     Q_PROPERTY(QVariantList prs READ prs NOTIFY workChanged)
     Q_PROPERTY(QVariantList backlog READ backlog NOTIFY workChanged)
+    // what you approved (jarvis-approve) and the PRs merged for you, newest first, from jarvis/audit.jsonl
+    Q_PROPERTY(QVariantList approved READ approved NOTIFY workChanged)
     Q_PROPERTY(bool workLoading READ workLoading NOTIFY workChanged)
     Q_PROPERTY(QStringList started READ started NOTIFY workChanged)
     // Runs restarted from the inspector this session (their old ids).
@@ -56,6 +58,9 @@ class Kit : public QObject {
     Q_PROPERTY(QVariantList night READ night NOTIFY nightChanged)
     Q_PROPERTY(QString nightReport READ nightReport NOTIFY nightChanged)
     Q_PROPERTY(QVariantList briefs READ briefs NOTIFY briefsChanged)
+    // Your own tasks (jtask): "id" -> true when it is done, false while open.
+    // The brief's checkboxes show and change these.
+    Q_PROPERTY(QVariantMap tasks READ tasks NOTIFY tasksChanged)
     // "For you" (jarvis-human): the steps only the person can do, from agent
     // reports, their Hub tasks and their own list.
     Q_PROPERTY(bool hasHuman READ hasHuman CONSTANT)
@@ -144,12 +149,16 @@ public:
     bool tipsLoading() const { return m_tipsLoading; }
     QVariantList prs() const { return m_prs; }
     QVariantList backlog() const { return m_backlog; }
+    QVariantList approved() const { return m_approved; }
+    // the approvals history from an audit log's text: [{kind: approved|merged, title, ts, url}], newest first
+    static QVariantList parseApproved(const QByteArray &auditJsonl, int limit = 60);
     bool workLoading() const { return m_prsLoading || m_backlogLoading; }
     QStringList started() const { return m_started; }
     QStringList retried() const { return m_retried; }
     QVariantList agents() const { return m_agents; }
     QVariantList jobs() const { return m_jobs; }
     QVariantList night() const { return m_night; }
+    QVariantMap tasks() const { return m_tasks; }
     QString nightReport() const { return m_nightReport; }
     QVariantList briefs() const { return m_briefs; }
     bool hasAgentsView() const { return available() && isProgram("jarvis-agents"); }
@@ -184,6 +193,7 @@ public:
     Q_INVOKABLE void loadAgents();       // agents.json and the jobs folder
     Q_INVOKABLE void loadNight();        // jtask json (Claude's list) and the latest night report
     Q_INVOKABLE void loadBriefs();       // the briefs folder
+    Q_INVOKABLE void loadTasks();        // jtask json: which of your tasks are done
 
     // ---- the agents view: jarvis-agents, always with fixed argument lists ----
     Q_INVOKABLE void loadAgentsView();                         // list --json and suggestions --json
@@ -255,6 +265,20 @@ public:
     // A Markdown file the views show in the reader: a brief, a job's report.
     Q_INVOKABLE QString readFile(const QString &path) const;
     Q_INVOKABLE QString jobReport(const QString &id) const;
+    // The file a job's report is in (for Continue in Chat), empty when there is none.
+    Q_INVOKABLE QString jobReportPath(const QString &id) const;
+    // The folder to carry on a report in: a job report's own working folder
+    // (its job.json "cwd"), else empty.
+    Q_INVOKABLE QString reportFolder(const QString &path) const;
+    // Ticks a task off (jtask done <id>) or opens it again (jtask undo <id>), then reads the list again.
+    Q_INVOKABLE void setTaskDone(int id, bool done);
+    // A brief's Markdown with each "- [ ] #12 ..." task line made a checkbox
+    // link ("jtask:12") that shows whether task 12 is done now. Lines for tasks
+    // not in `tasks` are left as they are.
+    static QString briefWithTasks(const QString &markdown, const QVariantMap &tasks);
+    Q_INVOKABLE QString markTasks(const QString &markdown, const QVariantMap &tasks) const {
+        return briefWithTasks(markdown, tasks);
+    }
     // Run a finished or failed job again, the way it was first started: an
     // agent's run through `jarvis-agent run <name> <task>`, anything else
     // through `jarvis-do [--cwd DIR] --source retry <task>`. False when the
@@ -283,6 +307,7 @@ public:
     static QVariantMap parseLoop(const QByteArray &json, const QDateTime &now = QDateTime::currentDateTime());
     static QString loopEventText(const QVariantMap &event);
     static QVariantList parseNight(const QByteArray &json);
+    static QVariantMap parseTasks(const QByteArray &json);
     static QVariantMap parseJob(const QByteArray &json);
     static QString frontMatterValue(const QString &text, const QString &key);
     // jarvis-agents' JSON, checked and filled in: list --json (with "ok" false
@@ -301,6 +326,7 @@ signals:
     void agentsChanged();
     void nightChanged();
     void briefsChanged();
+    void tasksChanged();
     void humanChanged();
     void loopChanged();
     void questionChanged();
@@ -351,6 +377,7 @@ private:
     bool m_tipsLoading = false;
     QVariantList m_prs;
     QVariantList m_backlog;
+    QVariantList m_approved;
     bool m_prsLoading = false;
     bool m_backlogLoading = false;
     QStringList m_started;
@@ -368,6 +395,7 @@ private:
     QVariantList m_agents;
     QVariantList m_jobs;
     QVariantList m_night;
+    QVariantMap m_tasks;
     QString m_nightReport;
     QVariantList m_briefs;
     bool m_statusLoading = false;

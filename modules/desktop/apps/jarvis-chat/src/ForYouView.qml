@@ -5,7 +5,9 @@ import QtQuick.Layouts
 // For you: the steps only the person can do (jarvis-human). Items agents
 // left for you in their reports, Hub tasks assigned to you, and your own
 // list, in one place. Tick one off, snooze it, or open where it came from.
-// Keys on a focused step: Space done, S snooze a day, Enter open, U undo.
+// A step an agent left as a question has an answer box: what you type ticks it
+// off and reaches that agent on its next run.
+// Keys on a focused step: Space done, S snooze a day, Enter open, U undo, A answer.
 KitPage {
     id: page
     icon: "inbox"
@@ -301,6 +303,10 @@ KitPage {
         property bool ticking: false
         readonly property var loop: item.loop || ({})
         readonly property bool isLoop: !!item.loop
+        // A step from an agent's report can be answered in words; one that reads like a question starts open.
+        readonly property bool canAnswer: item.source === "report" && !isLoop && !isDone && !snoozed
+        property bool answering: false
+        readonly property bool answerShown: canAnswer && (!!item.asks || answering)
 
         Layout.fillWidth: true
         implicitHeight: content.implicitHeight + theme.sp(16)
@@ -316,6 +322,7 @@ KitPage {
         Keys.onPressed: (event) => {
             if (event.key === Qt.Key_S && !isDone) { kit.humanAction("snooze", item.uid, "1"); event.accepted = true }
             else if (event.key === Qt.Key_U) { kit.humanAction(isDone ? "undo" : "unsnooze", item.uid); event.accepted = true }
+            else if (event.key === Qt.Key_A && canAnswer) { openAnswer(); event.accepted = true }
         }
 
         function toggle() {
@@ -326,6 +333,16 @@ KitPage {
         // Unblock a loop card, with the answer for its next build when there is one.
         function unblock() {
             if (kit.humanAction("done", item.uid, answer.text.trim())) answer.text = ""
+        }
+        function openAnswer() {
+            answering = true
+            Qt.callLater(reply.forceActiveFocus)
+        }
+        // Answer the agent: the step is done, and its next run reads what you said.
+        function sendAnswer() {
+            const text = reply.text.trim()
+            if (text.length === 0) return
+            if (kit.humanAction("done", item.uid, text)) { reply.text = ""; answering = false }
         }
         Timer { id: tick; interval: 220; onTriggered: { row.ticking = false; if (row.isLoop && row.item.kind === "unblock") row.unblock(); else kit.humanAction("done", row.item.uid) } }
 
@@ -407,6 +424,37 @@ KitPage {
                         small: true
                         onClicked: row.unblock()
                     }
+                }
+                // A question from an agent's report: answer it here.
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: row.answerShown
+                    spacing: theme.sp(6)
+                    Field {
+                        id: reply
+                        Layout.fillWidth: true
+                        maximumLength: 2000
+                        placeholderText: qsTr("Your answer for the agent")
+                        onAccepted: row.sendAnswer()
+                    }
+                    ActionButton {
+                        text: qsTr("Answer")
+                        icon: "send"
+                        small: true
+                        enabled: reply.text.trim().length > 0
+                        onClicked: row.sendAnswer()
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: (row.item.answer || "").length > 0
+                    text: qsTr("You answered: %1").arg(row.item.answer || "")
+                    color: theme.muted
+                    font.pixelSize: theme.textSm
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 4
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
                 }
                 RowLayout {
                     visible: row.isLoop && row.item.kind === "review" && !row.isDone
@@ -511,6 +559,12 @@ KitPage {
                     icon: "git"
                     tip: qsTr("Open the pull request")
                     onClicked: Qt.openUrlExternally(row.item.url)
+                }
+                IconButton {
+                    visible: row.canAnswer && !row.item.asks
+                    icon: "chat"
+                    tip: qsTr("Answer the agent (A)")
+                    onClicked: row.answering ? row.answering = false : row.openAnswer()
                 }
                 IconButton {
                     visible: (row.item.report || "").length > 0 || row.item.source === "hub"

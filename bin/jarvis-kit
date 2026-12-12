@@ -13,6 +13,11 @@
 #   jarvis-kit setup-voice         Kokoro text-to-speech: venv + model (~340 MB download) in ~/.local/share/kokoro
 #   jarvis-kit setup-wake          "Hey Jarvis" wake word: venv with openWakeWord in ~/.local/share/jarvis-wake
 #   jarvis-kit setup-gestures      hand gestures: venv with MediaPipe + model in ~/.local/share/jarvis-gestures
+#   jarvis-kit setup-local [--model M] [--routing] [--dry-run]
+#                                  a model on this computer, through Ollama, to save Claude usage: installs and starts
+#                                  Ollama (Mac: Homebrew), downloads a model sized for this computer's memory, connects
+#                                  it to Jarvis and measures it. --routing also switches the router on, so simple
+#                                  questions go to it and the rest stays on Claude (docs/MODELS.md)
 #   jarvis-kit status              modules, profile and manifest summary
 #   jarvis-kit take <name>         replace your edited copy of a kit file (e.g. jarvis-do, persona.md) with the kit's own
 #   jarvis-kit update [--check]    pull the latest kit from GitHub and apply it. Files you edited yourself are kept
@@ -457,13 +462,132 @@ setup-wake)
   W=$HOME/.local/share/jarvis-wake
   info "openWakeWord in $W"
   venv_setup "$W" --py-max 14 openwakeword==0.4.0 numpy onnxruntime   # 0.4.0 bundles hey_jarvis_v0.1.onnx and the wakeword_model_paths API wake.py uses
-  say_ "  enable it: systemctl --user enable --now jarvis-wake.service" ;;
+  if [ "$MAC" = 1 ]; then   # a Mac: running this is the ask, so the wake word starts now and at every login
+    # (it used to stop at the Linux hint above, and "Hey Jarvis" did nothing until the service was switched on by hand)
+    if systemctl --user enable --now jarvis-wake.service >/dev/null 2>&1; then
+      ok "Wake word on: say \"Hey Jarvis\" (off again: systemctl --user disable --now jarvis-wake.service)"
+    else warn "Couldn't switch the wake word on: systemctl --user enable --now jarvis-wake.service"; fi
+  else
+    say_ "  enable it: systemctl --user enable --now jarvis-wake.service"
+  fi ;;
 setup-gestures)
   G=$HOME/.local/share/jarvis-gestures
   info "MediaPipe gestures in $G"
   venv_setup "$G" --py-max 12 mediapipe==0.10.14 opencv-python-headless
   fetch https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task "$G/gesture_recognizer.task"
   say_ "  enable it: systemctl --user enable --now jarvis-gestures.service" ;;
+
+setup-local)
+  # A model on this computer, the way that was measured to work on a 16 GB Mac (docs/MODELS.md, "The quick way"):
+  # Ollama's native build, a small model with room for a conversation, thinking off, spoken to directly for plain
+  # questions and "answers only" in Jarvis Chat. Opt-in: nothing here runs unless the person runs this command.
+  LMODEL=""; LROUTE=0; LURL=${JARVIS_OLLAMA_URL:-http://localhost:11434}; prev=""
+  for a in "$@"; do
+    case $prev in --model) LMODEL=$a ;; --url) LURL=$a ;; esac
+    case $a in --routing) LROUTE=1 ;; --model=*) LMODEL=${a#--model=} ;; --url=*) LURL=${a#--url=} ;; esac
+    prev=$a
+  done
+  [ -f "$KIT_ENV" ] && . "$KIT_ENV"
+  JM=$HOME/.local/bin/jarvis-models; [ -x "$JM" ] || die "jarvis-models isn't installed: run ./install.sh first"
+  if [ "$MAC" = 1 ]; then memb=$(sysctl -n hw.memsize 2>/dev/null || echo 0)
+  else memb=$(awk '/^MemTotal:/ {print $2 * 1024}' /proc/meminfo 2>/dev/null || echo 0); fi
+  memgb=$(( (${memb:-0} + 536870912) / 1073741824 ))
+  if [ -z "$LMODEL" ]; then
+    LMODEL=${JARVIS_LOCAL_MODEL:-}
+    if [ -z "$LMODEL" ]; then   # what fits beside everything else that is open, not what fits in an empty machine
+      # 16 GB takes the 9B: measured on a 16 GB M3 with the usual apps open, it got 16 of 16 short questions
+      # right where the 4B got 12, at 19 tokens a second against 23 (docs/MODELS.md). --model picks another.
+      if [ "$memgb" -lt 12 ]; then LMODEL=qwen3.5:2b; elif [ "$memgb" -lt 16 ]; then LMODEL=qwen3.5:4b
+      elif [ "$memgb" -lt 48 ]; then LMODEL=qwen3.5:9b; else LMODEL=qwen3.5:35b; fi
+    fi
+  fi
+  info "A model on this computer: $LMODEL through Ollama (this computer has $memgb GB of memory)"
+  # -- Ollama itself
+  OLL=${JARVIS_OLLAMA:-}
+  if [ -z "$OLL" ] && [ "$MAC" = 1 ] && [ "$NOSYS" != 1 ] && command -v brew >/dev/null; then
+    bp=$(brew --prefix 2>/dev/null)/bin/ollama
+    if [ ! -x "$bp" ]; then
+      found=$(command -v ollama 2>/dev/null || true)
+      # an Intel build on an Apple Silicon Mac runs under Rosetta, without the GPU: far too slow
+      if [ -n "$found" ] && { [ "$(uname -m)" != arm64 ] || file -L "$found" 2>/dev/null | grep -q arm64; }; then bp=$found
+      else say_ "  Installing Ollama (Homebrew)"; run brew install ollama >/dev/null 2>&1 || die "couldn't install Ollama: brew install ollama"; fi
+    fi
+    OLL=$bp
+  fi
+  [ -n "$OLL" ] || OLL=$(command -v ollama 2>/dev/null || true)
+  if [ -z "$OLL" ] && [ "$DRY" != 1 ]; then
+    die "Ollama isn't installed. Install it from https://ollama.com/download, then run: jarvis-kit setup-local"
+  fi
+  answers() { curl -fs -m 3 "$LURL/api/version" >/dev/null 2>&1; }
+  if [ "$DRY" != 1 ] && ! answers; then
+    if [ "$NOSYS" = 1 ]; then :   # a test HOME: never start a service on the real machine
+    elif [ "$MAC" = 1 ] && command -v brew >/dev/null && [ -z "${JARVIS_OLLAMA:-}" ]; then
+      say_ "  Starting Ollama (now and at every login)"; brew services start ollama >/dev/null 2>&1 || true
+    elif command -v systemctl >/dev/null && systemctl list-unit-files ollama.service >/dev/null 2>&1; then
+      say_ "  Starting Ollama"; systemctl start ollama.service >/dev/null 2>&1 || sudo -n systemctl start ollama.service >/dev/null 2>&1 || true
+    fi
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do answers && break; sleep 1; done
+    answers || die "Ollama isn't answering at $LURL. Start it (ollama serve, or open the Ollama app), then run this again"
+  fi
+  # -- the model, with room for a conversation (Ollama's default window is 4,096 tokens)
+  say_ "  Downloading $LMODEL (a few GB: this is the slow part)"
+  run env OLLAMA_HOST="$LURL" "$OLL" pull "$LMODEL" || die "couldn't download $LMODEL (another one: jarvis-kit setup-local --model NAME; the list is on ollama.com/library)"
+  mfile=$(mktemp "${TMPDIR:-/tmp}/jarvis-local.XXXXXX"); printf 'FROM %s\nPARAMETER num_ctx 32768\n' "$LMODEL" > "$mfile"
+  run env OLLAMA_HOST="$LURL" "$OLL" create jarvis-local -f "$mfile" >/dev/null 2>&1 || { rm -f "$mfile"; die "couldn't prepare the model (ollama create jarvis-local)"; }
+  rm -f "$mfile"
+  # -- Jarvis: spoken to directly for plain questions (fast), and "answers only" in Jarvis Chat's model menu
+  if [ "$DRY" = 1 ]; then
+    say_ "  [dry-run] connect it to Jarvis (jarvis-models connect ollama, local on), thinking off, answers only in Jarvis Chat"
+    [ "$LROUTE" = 1 ] && say_ "  [dry-run] jarvis-models set routing on"
+    exit 0
+  fi
+  "$JM" connect ollama --model jarvis-local --name ollama --url "$LURL/v1" >/dev/null 2>&1 || die "couldn't connect it: jarvis-models connect ollama --model jarvis-local"
+  "$JM" local on --model jarvis-local --url "$LURL" >/dev/null 2>&1 || warn "couldn't put it in Jarvis Chat's model menu: jarvis-models local on --model jarvis-local"
+  python3 -I - "$HOME/.config/jarvis/models.json" "$LMODEL" <<'PY' || warn "couldn't finish the settings in ~/.config/jarvis/models.json"
+import json, sys
+path, model = sys.argv[1], sys.argv[2]
+with open(path, encoding="utf-8") as f:
+    d = json.load(f)
+m = d.setdefault("models", {})
+if "ollama" in m:   # a small model that "thinks" first takes a minute to say one line
+    m["ollama"].setdefault("body", {})["reasoning_effort"] = "none"
+    m["ollama"]["label"] = f"{model} (on this computer)"
+if "local" in m:    # in Jarvis Chat it only answers: no tools, a short system prompt (seconds, not a minute)
+    m["local"]["chat"] = "plain"
+    m["local"].setdefault("env", {})["MAX_THINKING_TOKENS"] = "0"
+    # that alone only leaves "thinking" out of the request, and Ollama then thinks by default (a minute for one
+    # line, measured); this says "off" in the request itself
+    m["local"]["env"].setdefault("CLAUDE_CODE_EXTRA_BODY", '{"thinking":{"type":"disabled"}}')
+    m["local"]["label"] = f"Local: {model} (answers only, no tools)"
+# the router's own pick goes to the direct one; the Claude Code route is only for when the person picks it in a chat
+rule = d.get("local_rule") if isinstance(d.get("local_rule"), dict) else {}
+rule.update({"tiers": []}); rule.setdefault("types", ["*"]); rule.setdefault("tools", "none")
+d["local_rule"] = rule
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(d, f, indent=2, ensure_ascii=False); f.write("\n")
+PY
+  ok "Connected: simple questions that need nothing but an answer can go to it"
+  # -- how fast is it here? (the number that decides whether it is any use)
+  speed=$(curl -s -m 300 "$LURL/api/generate" -d '{"model":"jarvis-local","prompt":"Write three sentences about why follow-up emails matter.","stream":false,"think":false}' 2>/dev/null |
+          python3 -I -c 'import json,sys
+try:
+    d=json.load(sys.stdin); print(round(d["eval_count"]/(d["eval_duration"]/1e9)))
+except Exception: print("")' 2>/dev/null)
+  if [ -n "$speed" ]; then
+    if [ "$speed" -ge 12 ]; then ok "It writes about $speed tokens a second here: a short answer takes a few seconds"
+    else warn "It writes only about $speed tokens a second here, which is slow. A smaller one: jarvis-kit setup-local --model qwen3.5:4b, or qwen3.5:2b (and close heavy apps: a model needs free memory)"; fi
+  fi
+  if [ "$LROUTE" = 1 ]; then
+    "$JM" set routing on >/dev/null 2>&1 && ok "Routing is on: simple questions go to this computer, everything else stays on Claude"
+    # a spoken answer shouldn't wait on a model that may be loading
+    "$JM" rule 2>/dev/null | grep -q '^ *voice:' || "$JM" rule 'voice:*' fast >/dev/null 2>&1 || true
+  else
+    say_ "  Next: let the router use it:   jarvis-models set routing on   (off again: jarvis-models set routing off)"
+  fi
+  say_ "  Try it:                        jarvis-models ask \"Reword this politely: send me the report today.\""
+  say_ "  What went where, last 7 days:  jarvis-models savings"
+  say_ "  In Jarvis Chat: reopen it and pick \"Local: $LMODEL\" in the model menu (it only answers: no tools, no files)"
+  say_ "  Stop using it:                 jarvis-models local off && jarvis-models disconnect ollama" ;;
 
 take)
   # jarvis-kit take <name> — replace your edited copy of a kit file with the kit's own (yours is backed up first).
@@ -552,6 +676,8 @@ apps)
     REPO=$(app_repo); A=$REPO/modules/desktop/apps/jarvis-chat; mkdir -p "$APPST"; LOG=$APPST/build.log; RESULT=$APPST/last-run.md
     DEST=/Applications; { [ -w "$DEST" ] && [ -z "${JARVIS_KIT_APPS_TEST:-}" ]; } || DEST=$HOME/Applications   # (a test never touches the real one)
     tree=$(app_tree "$REPO" jarvis-chat)
+    # a copy an older kit left in its build folder shows in Spotlight as a second Jarvis Chat: gone once yours is installed
+    [ -d "$DEST/Jarvis Chat.app" ] && rm -rf "$A/build/mac/Jarvis Chat.app"
     : > "$RESULT"
     if [ "$AUTO" = 1 ]; then   # updates: only rebuild an app you already have, and only when its sources changed
       [ -d "$DEST/Jarvis Chat.app" ] && [ -n "$tree" ] && [ "$tree" != "$(cat "$APPST/jarvis-chat.built" 2>/dev/null)" ] || exit 0
@@ -580,7 +706,9 @@ apps)
     info "Building Jarvis Chat"
     if (cd "$A" && bin/build-mac) >> "$LOG" 2>&1 && [ -d "$A/build/mac/Jarvis Chat.app" ]; then
       mkdir -p "$DEST"; rm -rf "$DEST/Jarvis Chat.app.new"
-      if cp -R "$A/build/mac/Jarvis Chat.app" "$DEST/Jarvis Chat.app.new" && rm -rf "$DEST/Jarvis Chat.app" && mv "$DEST/Jarvis Chat.app.new" "$DEST/Jarvis Chat.app"; then
+      # moved, not copied: a second "Jarvis Chat" left in the kit's build folder shows up in Spotlight beside the real one
+      # (the next build starts by emptying build/mac anyway; the .dmg stays there)
+      if mv "$A/build/mac/Jarvis Chat.app" "$DEST/Jarvis Chat.app.new" && rm -rf "$DEST/Jarvis Chat.app" && mv "$DEST/Jarvis Chat.app.new" "$DEST/Jarvis Chat.app"; then
         [ -n "$tree" ] && echo "$tree" > "$APPST/jarvis-chat.built"
         ok "Jarvis Chat is in $DEST (open it from Spotlight, or run: jarvis)"
         if pgrep -x jarvis-chat >/dev/null 2>&1; then

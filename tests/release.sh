@@ -73,7 +73,7 @@ check "always --merge with --match-head-commit; never squash, rebase, delete-bra
 log=$HR/.local/state/jarvis/release.log
 check "skips drafts, held (hold / WIP), non-dev heads, non-collaborators, conflicts, and logs why" "grep -q 'shop#2 waits: draft' '$log' && grep -q 'shop#3 waits: labelled hold' '$log' && grep -q 'shop#8 waits: labelled wip' '$log' && grep -q 'shop#4 waits: head jarvis/feature is not dev' '$log' && grep -q 'shop#6 waits: author stranger is not a collaborator' '$log' && grep -q 'shop#9 waits: GitHub says CONFLICTING' '$log'"
 check "every merge is in the audit log and notified" "[ \$(grep -c '^release-merge ' '$FR/audit.log') = 3 ] && grep -q 'Merged shop #1' '$FR/notify.log'"
-check "watches the Vercel deploy of the merge commit with the team scope" "grep -q 'VC:ls shop-web --meta githubCommitSha=merge1a* --json -n 5 --scope acme-team' '$FR/vercel.log' && jq -e '.watch | length == 3' '$HR/.local/state/jarvis/release-state.json' >/dev/null"
+check "watches the Vercel deploy of the merge commit with the team scope" "grep -q 'VC:ls shop-web --meta githubCommitSha=merge1a* --json --limit 5 --scope acme-team' '$FR/vercel.log' && jq -e '.watch | length == 3' '$HR/.local/state/jarvis/release-state.json' >/dev/null"
 
 n=$(wc -l < "$log"); : > "$FR/gh.log"
 echo READY > "$FR/vercel-state"; out=$(R run)

@@ -34,6 +34,7 @@ PROMPT=${PROMPT//__WORK__/${WORK:-nothing changed}}
 PROMPT=${PROMPT//__GIT__/${GIT:-none}}
 PROMPT=${PROMPT//__NIGHT__/$(cat ~/.local/share/jarvis/night/"$(date +%F)".md 2>/dev/null || echo nothing)}
 PROMPT=${PROMPT//__TASKS__/$(~/.local/bin/jtask list)}
+PROMPT=${PROMPT//__DONE__/$(~/.local/bin/jtask recent 2>/dev/null || echo none)}
 PROMPT=${PROMPT//__WORKCTX__/$(cat "$WORKCTX" 2>/dev/null || echo none)}
 PROMPT=${PROMPT//__BACKLOG__/$(cat "$BACKLOG" 2>/dev/null || echo none)}
 PROMPT=${PROMPT//__BACKLOG_IDS__/$(~/.local/bin/jarvis-backlog list 2>/dev/null || echo none)}
@@ -65,6 +66,9 @@ if [ "$PF" = ~/.local/share/brief/prompt-work.txt ]; then
 fi
 cd ~ && RES=$(timeout 480 ~/.local/bin/jarvis-claude brief -p --model sonnet "${TOOLS[@]}" <<<"$PROMPT" 2>>"$LOG")
 [ -z "$RES" ] && { notify-send -a Jarvis "Morning brief failed" "See $LOG"; exit 1; }
+# An answer without the brief's markers is an error from Claude (an expired sign-in, a usage limit), not a brief:
+# say it failed instead of saving an empty brief and reading the error out loud.
+grep -qx '===MD===' <<<"$RES" || { printf '%s\n' "$RES" >> "$LOG"; notify-send -a Jarvis "Morning brief failed" "$(head -c 200 <<<"$RES")"; exit 1; }
 SPOKEN=$(printf '%s' "$RES" | sed '/^===MD===$/,$d')
 printf '%s\n' "$RES" | sed '1,/^===MD===$/d' | sed '/^===TASKS===$/,$d' > "$OUT"
 [ $DRY = 1 ] && { printf '%s\n\n--- spoken ---\n' "$(cat "$OUT")"; printf '%s\n' "$SPOKEN"; printf -- '--- tasks ---\n%s\n' "$(sed '1,/^===TASKS===$/d' <<<"$RES")"; exit 0; }

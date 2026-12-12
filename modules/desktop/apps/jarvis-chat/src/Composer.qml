@@ -21,8 +21,12 @@ Item {
     }
     function submit() {
         if (isMac) { macComposer.item.submit(); return }
-        if (backend.busy) return
+        // while Jarvis is answering, the message waits in the queue
         if (backend.send(input.text)) input.text = ""
+    }
+    function editQueued(index) {
+        const text = backend.takeQueued(index)
+        setText(input.text.length > 0 ? text + "\n" + input.text : text)
     }
     // Superwhisper types where the cursor is, so the message box gets focus first.
     function dictate() {
@@ -59,6 +63,41 @@ Item {
             anchors.top: parent.top
             anchors.margins: theme.sp(6)
             spacing: theme.sp(4)
+
+            // messages waiting for the reply to finish
+            Repeater {
+                model: backend.queued
+                RowLayout {
+                    id: queuedRow
+                    required property var modelData
+                    required property int index
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 8
+                    spacing: 4
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("Queued:") + " " + (queuedRow.modelData.text || "").replace(/\s+/g, " ")
+                              + ((queuedRow.modelData.files || []).length > 0 ? "  📎" + queuedRow.modelData.files.length : "")
+                        color: theme.muted
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                    }
+                    RoundButtonIcon {
+                        Layout.preferredWidth: 26
+                        Layout.preferredHeight: 26
+                        icon: "edit"
+                        tip: qsTr("Edit queued message")
+                        onClicked: root.editQueued(queuedRow.index)
+                    }
+                    RoundButtonIcon {
+                        Layout.preferredWidth: 26
+                        Layout.preferredHeight: 26
+                        icon: "close"
+                        tip: qsTr("Remove from queue")
+                        onClicked: backend.removeQueued(queuedRow.index)
+                    }
+                }
+            }
 
             Flow {
                 Layout.fillWidth: true
@@ -122,6 +161,7 @@ Item {
                             visible: input.text.length === 0 && !input.preeditText
                             text: !backend.claudeFound ? qsTr("Claude Code isn't installed")
                                 : backend.authState === "signedOut" ? qsTr("Sign in to Claude first")
+                                : backend.busy ? qsTr("Queue a message for when Jarvis is done…")
                                 : qsTr("Message Jarvis…")
                             color: theme.subtle
                             font: input.font
@@ -165,21 +205,24 @@ Item {
                     Layout.bottomMargin: 3
                     Layout.rightMargin: 1
                     readonly property bool canSend: input.text.trim().length > 0 || backend.attachments.length > 0
-                    radius: theme.radius + 1
-                    color: backend.busy ? theme.surface3
+                    // Stop only while there is nothing to queue
+                    readonly property bool stopShown: backend.busy && !canSend
+                    radius: stopShown || theme.radius > 0 ? Math.min(19, Math.max(theme.radius, 6)) : 0
+                    color: stopShown ? (sendHover.hovered ? Qt.lighter(theme.selection, 1.05) : theme.selection)
                          : canSend ? (sendHover.hovered ? Qt.lighter(theme.accent, theme.dark ? 1.08 : 1.1) : theme.accent) : theme.surface3
                     Behavior on color { ColorAnimation { duration: 120 } }
                     IconGlyph {
                         anchors.centerIn: parent
-                        name: backend.busy ? "stop" : "send"
-                        size: backend.busy ? 13 : 16
-                        color: backend.busy ? theme.strong : sendButton.canSend ? theme.accentForeground : theme.subtle
+                        name: sendButton.stopShown ? "stop" : "send"
+                        size: sendButton.stopShown ? 13 : 16
+                        color: sendButton.stopShown ? theme.strong : sendButton.canSend ? theme.accentForeground : theme.subtle
                     }
                     HoverHandler { id: sendHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: backend.busy ? backend.stop() : root.submit() }
+                    TapHandler { onTapped: sendButton.stopShown ? backend.stop() : root.submit() }
                     ToolTip.visible: sendHover.hovered
                     ToolTip.delay: 500
-                    ToolTip.text: backend.busy ? qsTr("Stop (Esc)") : qsTr("Send (Enter)")
+                    ToolTip.text: sendButton.stopShown ? qsTr("Stop (Esc)")
+                                : backend.busy ? qsTr("Queue (Enter)") : qsTr("Send (Enter)")
                 }
             }
         }

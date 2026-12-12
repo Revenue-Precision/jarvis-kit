@@ -22,7 +22,7 @@ KitPage {
     macWidth: 880
     Component { id: macNight; MacNight {} }
 
-    signal readRequested(string title, string markdown)
+    signal readRequested(string title, string markdown, string path)
 
     RowLayout {
         Layout.fillWidth: true
@@ -77,6 +77,6 @@ KitPage {
         primary: false
         icon: "file"
         text: qsTr("Read the night report from %1").arg(kit.nightReport.split("/").pop().replace(".md", ""))
-        onClicked: page.readRequested(qsTr("Night shift"), kit.readFile(kit.nightReport))
+        onClicked: page.readRequested(qsTr("Night shift"), kit.readFile(kit.nightReport), kit.nightReport)
     }
 }

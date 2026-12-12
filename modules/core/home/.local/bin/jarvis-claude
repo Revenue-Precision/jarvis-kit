@@ -83,6 +83,18 @@ if [[ ${JARVIS_MAX_AGENTS:-} =~ ^[1-9][0-9]*$ ]]; then
   trap 'rm -f "$S/slots/$slot.info"' EXIT
 fi
 
+# right after boot the network and the claude command (mise's shim) can lag behind: wait up to 5 minutes for them
+# (the name lookup only where `host` is there to ask)
+ready() { command -v claude >/dev/null 2>&1 && { ! command -v host >/dev/null 2>&1 || host api.anthropic.com >/dev/null 2>&1; }; }
+if ! ready; then
+  command -v claude >/dev/null 2>&1 || PATH="$HOME/.local/share/mise/shims:$HOME/.local/share/mise/command-wrappers/bin:$PATH"
+  ready_by=$(( $(date +%s) + 300 ))
+  until ready; do
+    [ "$(date +%s)" -ge "$ready_by" ] && refuse "not ready after boot (no claude command or no network)"
+    sleep 15
+  done
+fi
+
 # trust the folder and every --add-dir first, so Claude never stops at "Do you trust this folder?" (jarvis-trust)
 tdirs=(); [ "$PWD" != "$HOME" ] && tdirs+=("$PWD"); prev=""
 for a in "$@"; do [ "$prev" = --add-dir ] && tdirs+=("$a"); prev=$a; done

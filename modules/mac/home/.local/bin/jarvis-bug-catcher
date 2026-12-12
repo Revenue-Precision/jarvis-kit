@@ -94,9 +94,23 @@ first = not state
 seen, offsets = state.get("seen", {}), state.get("offsets", {})
 since = state.get("last_run", now - 3 * 86400)
 seen = {k: v for k, v in seen.items() if now - v < forget_days * 86400}   # forgotten: handed over again if still there
-ERR = re.compile(r"Traceback|\b[Ee]rror\b|ERROR|\b[Ff]atal\b|\b[Ff]ail(ed|ure)?\b|[Ee]xception|command not found|"
-                 r"No such file|[Pp]ermission denied|not permitted|syntax error|unbound variable|timed out|"
-                 r"[Cc]rash|[Pp]anic|stack traceback|attempt to (index|call|compare|perform)")
+# What an error line looks like. The sure signs count anywhere in a line. The plain words (failed, error, crash, timed
+# out...) count only where error messages put them: near the start, after any timestamp or "name:" prefixes, or right
+# before a colon ("Failed: no answer", "jq: error (at", "fatal: not a git repository"). A sentence Claude wrote for a
+# report or a nudge that merely mentions a failed payment or a crash later on is not an error.
+SURE = re.compile(r"Traceback|stack traceback|\bERROR\b|\bFATAL\b|command not found|No such file|[Pp]ermission denied|"
+                  r"not permitted|syntax error|unbound variable|attempt to (index|call|compare|perform)|\b\w+(Error|Exception)\b")
+WORD = re.compile(r"\b([Ee]rrors?|[Ff]atal|[Ff]ail(s|ed|ure|ing)?|[Ee]xception|[Cc]rash(ed|es)?|[Pp]anic|timed out)\b")
+PREFIX = re.compile(r"^\s*(\[[^\]]*\]\s*|\d[\d:.T+-]*Z?\s+|[^\s:]+:\s+)*")
+
+class _Err:
+    def search(self, line):
+        if SURE.search(line):
+            return True
+        rest = line[PREFIX.match(line).end():]
+        head = " ".join(line.split()[:2] + ["|"] + rest.split()[:4])
+        return bool(WORD.search(head) or re.search(WORD.pattern + r":", line))
+ERR = _Err()
 sections, new = {}, 0
 
 def sig(kind, text):
