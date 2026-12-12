@@ -25,8 +25,9 @@ What it does, in order:
 1. **Ollama.** On a Mac it installs Ollama with Homebrew if it isn't there and starts it now and at every login. (An
    Intel build of Ollama on an Apple Silicon Mac is skipped: it runs without the GPU.) On Linux it uses the Ollama
    you have; install it from [ollama.com/download](https://ollama.com/download) first.
-2. **A model that fits.** By this computer's memory: under 12 GB `qwen3.5:2b`, under 24 GB `qwen3.5:4b`, under 48 GB
-   `qwen3.5:9b`, otherwise `qwen3.5:35b`. Another one: `--model NAME` (the list is on ollama.com/library), or
+2. **A model that fits.** By this computer's memory: under 12 GB `qwen3.5:2b`, under 16 GB `qwen3.5:4b`, under 48 GB
+   `qwen3.5:9b`, otherwise `qwen3.5:35b`. On 16 GB that is the stronger 9B (see what we measured, below); when it is
+   slow beside your apps, take the smaller one. Another one: `--model NAME` (the list is on ollama.com/library), or
    `JARVIS_LOCAL_MODEL=NAME` in `~/.config/jarvis/kit.env`. It is a download of a few GB.
 3. **Room for a conversation.** It makes a copy called `jarvis-local` with a 32,768-token window (Ollama's default is
    4,096).
@@ -57,12 +58,23 @@ jarvis-models savings               # after a few days: how many calls never tou
 
 **What we learned running it for real** (so you don't have to):
 
-- **Memory decides everything.** A model that fits in *free* memory writes 25 tokens a second on a 16 GB M3; one
-  that doesn't fit writes 1 or 2. Bigger models "squeezed" to fit (flash-split builds that read from the SSD) were
+- **Memory decides everything.** A model that fits in *free* memory writes 20 tokens a second or more on a 16 GB M3;
+  one that doesn't fit writes 1 or 2. Bigger models "squeezed" to fit (flash-split builds that read from the SSD) were
   unusable on that Mac. Pick the size that fits beside your open apps, not the biggest that loads.
+- **On 16 GB the 9B earns its place.** On that M3, with the usual apps open, `qwen3.5:9b` got 16 of 16 short
+  checkable questions right (sums, dates, extraction, translation) where `qwen3.5:4b` got 12, at 19 tokens a second
+  against 23, using 7.9 GB against 4.9 GB. That is why 16 GB gets the 9B. `setup-local` tells you the speed it
+  measured; if it is slow on yours, `--model qwen3.5:4b`.
+- **The window costs nothing here.** With Ollama's MLX runner, a 32,768-token window and an 8,192-token one used the
+  same memory and wrote at the same speed, so a smaller window buys nothing.
+- **From inside a sandbox it looks switched off.** A tool that runs sandboxed (codex in Jarvis Chat, by default) has
+  no network, so `localhost:11434` "isn't running" for it. See `JARVIS_CHAT_CODEX_ACCESS` in Jarvis Chat's README.
 - **Thinking off.** A small model that thinks first took a minute to write one line; with thinking off, a second.
-  `setup-local` sets that (`"body": {"reasoning_effort": "none"}` for the direct one, `MAX_THINKING_TOKENS=0` for
-  the one in Jarvis Chat).
+  `setup-local` sets that (`"body": {"reasoning_effort": "none"}` for the direct one; for the one in Jarvis Chat,
+  `MAX_THINKING_TOKENS=0` and `CLAUDE_CODE_EXTRA_BODY={"thinking":{"type":"disabled"}}` in its `"env"`). It takes
+  both: with only the first, Claude Code leaves "thinking" out of what it sends, Ollama then thinks by default, and
+  a two-line answer took 60 to 85 seconds where it takes 4 with the second one. A local model you set up before
+  this: run `jarvis-kit setup-local` again, or add that line to its `"env"` in `~/.config/jarvis/models.json`.
 - **Not through Claude Code's full prompt.** Claude Code sends about 20,000 tokens of instructions and tools with
   every message. A small model takes a minute to read that and then tries to run a command to work out 2x5. That is
   why the router's pick is the direct one, and why the Jarvis Chat entry is `"chat": "plain"`.

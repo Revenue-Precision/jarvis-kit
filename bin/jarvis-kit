@@ -495,7 +495,9 @@ setup-local)
   if [ -z "$LMODEL" ]; then
     LMODEL=${JARVIS_LOCAL_MODEL:-}
     if [ -z "$LMODEL" ]; then   # what fits beside everything else that is open, not what fits in an empty machine
-      if [ "$memgb" -lt 12 ]; then LMODEL=qwen3.5:2b; elif [ "$memgb" -lt 24 ]; then LMODEL=qwen3.5:4b
+      # 16 GB takes the 9B: measured on a 16 GB M3 with the usual apps open, it got 16 of 16 short questions
+      # right where the 4B got 12, at 19 tokens a second against 23 (docs/MODELS.md). --model picks another.
+      if [ "$memgb" -lt 12 ]; then LMODEL=qwen3.5:2b; elif [ "$memgb" -lt 16 ]; then LMODEL=qwen3.5:4b
       elif [ "$memgb" -lt 48 ]; then LMODEL=qwen3.5:9b; else LMODEL=qwen3.5:35b; fi
     fi
   fi
@@ -553,6 +555,9 @@ if "ollama" in m:   # a small model that "thinks" first takes a minute to say on
 if "local" in m:    # in Jarvis Chat it only answers: no tools, a short system prompt (seconds, not a minute)
     m["local"]["chat"] = "plain"
     m["local"].setdefault("env", {})["MAX_THINKING_TOKENS"] = "0"
+    # that alone only leaves "thinking" out of the request, and Ollama then thinks by default (a minute for one
+    # line, measured); this says "off" in the request itself
+    m["local"]["env"].setdefault("CLAUDE_CODE_EXTRA_BODY", '{"thinking":{"type":"disabled"}}')
     m["local"]["label"] = f"Local: {model} (answers only, no tools)"
 # the router's own pick goes to the direct one; the Claude Code route is only for when the person picks it in a chat
 rule = d.get("local_rule") if isinstance(d.get("local_rule"), dict) else {}
@@ -570,7 +575,7 @@ try:
 except Exception: print("")' 2>/dev/null)
   if [ -n "$speed" ]; then
     if [ "$speed" -ge 12 ]; then ok "It writes about $speed tokens a second here: a short answer takes a few seconds"
-    else warn "It writes only about $speed tokens a second here, which is slow. A smaller one: jarvis-kit setup-local --model qwen3.5:2b (and close heavy apps: a model needs free memory)"; fi
+    else warn "It writes only about $speed tokens a second here, which is slow. A smaller one: jarvis-kit setup-local --model qwen3.5:4b, or qwen3.5:2b (and close heavy apps: a model needs free memory)"; fi
   fi
   if [ "$LROUTE" = 1 ]; then
     "$JM" set routing on >/dev/null 2>&1 && ok "Routing is on: simple questions go to this computer, everything else stays on Claude"

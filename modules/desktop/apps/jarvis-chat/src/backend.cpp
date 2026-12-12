@@ -10,6 +10,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QImageReader>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QMimeData>
 #include <QRegularExpression>
@@ -429,8 +430,42 @@ QStringList Backend::agyArguments(const QString &conversationId, const QString &
     return args;
 }
 
-QStringList Backend::codexArguments(const QString &threadId, const QString &effort) {
-    QStringList args{"exec", "--json", "--skip-git-repo-check", "--sandbox", "workspace-write"};
+QString Backend::codexAccess(const QString &kitConfig) {
+    // JARVIS_CHAT_CODEX_ACCESS in kit.env (or the environment): "network" or "full"; anything else is the folder.
+    QString value = qEnvironmentVariable("JARVIS_CHAT_CODEX_ACCESS");
+    QFile file(kitConfig);
+    if (value.isEmpty() && file.open(QIODevice::ReadOnly)) {
+        static const QRegularExpression line(R"(^\s*(?:export\s+)?JARVIS_CHAT_CODEX_ACCESS=["']?([A-Za-z]+)["']?\s*(?:#.*)?$)");
+        for (const QString &text : QString::fromUtf8(file.readAll()).split('\n')) {
+            const auto match = line.match(text);
+            if (match.hasMatch())
+                value = match.captured(1);   // the last one wins, as in a shell
+        }
+    }
+    value = value.toLower();
+    return value == "network" || value == "full" ? value : QString();
+}
+
+QString Backend::codexRulesFile() {
+    const QString rules = QDir::homePath() + "/.config/jarvis/mac-rules.md";
+    return QFileInfo::exists(rules) ? rules : QString();
+}
+
+QStringList Backend::codexArguments(const QString &threadId, const QString &effort, const QString &access,
+                                    const QString &rules) {
+    // In its sandbox codex can't reach the network or other programs, and what fails there looks like
+    // "the server isn't running", not like a refusal. "network" keeps the sandbox and opens the network
+    // (a model on this computer, the web); "full" runs it with no sandbox, as you, so it can drive the computer.
+    QStringList args{"exec", "--json", "--skip-git-repo-check", "--sandbox",
+                     access == "full" ? "danger-full-access" : "workspace-write"};
+    if (access == "network")
+        args << "-c" << "sandbox_workspace_write.network_access=true";
+    if (access == "full" && !rules.isEmpty())
+        args << "-c" << "developer_instructions=" + QString::fromUtf8(QJsonDocument(QJsonArray{
+                            "You are running with no sandbox on the person's own computer, and may drive it for "
+                            "them. Before you do, read " + rules + " and follow it: it lists the commands for "
+                            "looking at and acting on this computer, and what needs the person's OK first."})
+                            .toJson(QJsonDocument::Compact)).mid(1).chopped(1);
     if (!effort.isEmpty()) {
         const QString level = effort == "low" || effort == "medium" ? effort : QStringLiteral("high");
         args << "-c" << "model_reasoning_effort=\"" + level + "\"";
@@ -997,7 +1032,8 @@ void Backend::launch(ChatSession *chat) {
         process->start(m_paths.agy, agyArguments(c.agySessionId, agyModelFor(chat->runModel, chat->runEffort),
                                                  chat->runPrompt));
     else if (engine == "codex")
-        process->start(m_paths.codex, codexArguments(c.codexSessionId, chat->runEffort));
+        process->start(m_paths.codex, codexArguments(c.codexSessionId, chat->runEffort, codexAccess(m_paths.kitConfig),
+                                                     codexRulesFile()));
     else if (engine == "gemini")
         process->start(m_paths.gemini, geminiArguments(c.geminiSessionId, chat->runPrompt, chat->runFiles));
     else
