@@ -1113,6 +1113,35 @@ private slots:
         QVERIFY(lean.at(lean.indexOf("--system-prompt") + 1).contains("no tools"));
         QCOMPARE(lean.at(lean.indexOf("--resume") + 1), QString("abc"));
 
+        // ChatGPT (codex) stays in the chat's folder unless kit.env says otherwise
+        QCOMPARE(Backend::codexArguments({}, {}).mid(3, 2), QStringList({"--sandbox", "workspace-write"}));
+        QVERIFY(!Backend::codexArguments({}, {}, {}, "/rules.md").join(' ').contains("developer_instructions"));
+        const QStringList net = Backend::codexArguments({}, {}, "network", "/rules.md");
+        QCOMPARE(net.mid(3, 4), QStringList({"--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"}));
+        QVERIFY(!net.join(' ').contains("developer_instructions"));
+        const QStringList whole = Backend::codexArguments("t1", "low", "full", "/rules.md");
+        QCOMPARE(whole.mid(3, 2), QStringList({"--sandbox", "danger-full-access"}));
+        QVERIFY(whole.at(6).startsWith("developer_instructions=\"") && whole.at(6).contains("read /rules.md") && whole.at(6).endsWith("\""));
+        QCOMPARE(whole.mid(whole.size() - 3), QStringList({"resume", "t1", "-"}));
+        QTemporaryDir kit;
+        const auto access = [&kit](const QByteArray &text) {
+            QFile f(kit.filePath("kit.env"));
+            f.open(QIODevice::WriteOnly | QIODevice::Truncate);
+            f.write(text);
+            f.close();
+            return Backend::codexAccess(f.fileName());
+        };
+        qunsetenv("JARVIS_CHAT_CODEX_ACCESS");
+        QCOMPARE(Backend::codexAccess(kit.filePath("missing")), QString());
+        QCOMPARE(access("JARVIS_NAME=x\n"), QString());
+        QCOMPARE(access("# JARVIS_CHAT_CODEX_ACCESS=full\n"), QString());
+        QCOMPARE(access("JARVIS_CHAT_CODEX_ACCESS=everything\n"), QString());
+        QCOMPARE(access("JARVIS_CHAT_CODEX_ACCESS=\"full\"   # drive the computer\n"), QString("full"));
+        QCOMPARE(access("JARVIS_CHAT_CODEX_ACCESS=full\nJARVIS_CHAT_CODEX_ACCESS=network\n"), QString("network"));
+        qputenv("JARVIS_CHAT_CODEX_ACCESS", "FULL");
+        QCOMPARE(access(""), QString("full"));
+        qunsetenv("JARVIS_CHAT_CODEX_ACCESS");
+
         const QStringList gemini = Backend::agyArguments({}, "gemini-4-neon-high", "-hi");
         QCOMPARE(gemini.at(gemini.indexOf("--model") + 1), QString("gemini-4-neon-high"));
         QCOMPARE(gemini.at(gemini.indexOf("--output-format") + 1), QString("stream-json"));

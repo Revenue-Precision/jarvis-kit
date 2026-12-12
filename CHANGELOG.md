@@ -2,6 +2,9 @@
 
 ## [Unreleased] - 2026-11-16
 
+### Added
+- **Jarvis Chat: ChatGPT (codex) can be given the network, or the whole computer** (opt-in). By default it still only changes files in the chat's folder, inside a sandbox with no network, where a model on this computer or the desktop looks "not running" to it. `JARVIS_CHAT_CODEX_ACCESS=network` in kit.env keeps the sandbox and opens the network (local model, local servers, the web). `JARVIS_CHAT_CODEX_ACCESS=full` runs it with no sandbox and, on a Mac, tells it to read the Jarvis for Mac rules first so it can drive the Mac with `jarvis-mac`; nothing reviews what it runs, so switch it on only if you mean it. Unset: unchanged.
+
 ### Fixed
 - **Release: deploy checks work again, and no more false "deploy failed" comments.** The Vercel CLI dropped the `-n` option, so every deploy lookup failed and, after about 90 minutes, each merged release PR got a "not Ready" comment. It now uses `--limit`; when Vercel can't be read at all it tells you and stops watching, without commenting on the PR. A merge GitHub reports as "already in progress" is counted as merged once it finishes. PRs named in `release_prs` in release.json are released as if labelled `release`, in list order, and a short GitHub outage is only logged if it lasts 30 minutes.
 - **Jarvis waits for the network and Claude after boot.** Right after the computer starts, a job that calls Claude waits up to 5 minutes for the `claude` command and the network instead of failing at once.

@@ -294,7 +294,14 @@ public:
     // `codex exec --json` for a ChatGPT chat; the message goes in on stdin ("-").
     // It may change files in the chat's folder (its workspace-write sandbox) and
     // never stops to ask. Effort is codex's reasoning effort (xhigh and max: high).
-    static QStringList codexArguments(const QString &threadId, const QString &effort);
+    // access: "" (the folder only, the default), "network" (the sandbox, with the
+    // network) or "full" (no sandbox; rules is the file it is told to read first).
+    static QStringList codexArguments(const QString &threadId, const QString &effort, const QString &access = {},
+                                      const QString &rules = {});
+    // JARVIS_CHAT_CODEX_ACCESS, from the environment or the kit's settings file.
+    static QString codexAccess(const QString &kitConfig);
+    // What a codex with the run of the computer reads first: the kit's rules for this computer, if any.
+    static QString codexRulesFile();
     // `gemini --output-format stream-json` for a Gemini chat. Edits are allowed
     // (auto_edit); a step that would need asking is left out. files: what was
     // attached, whose folders it may read.
