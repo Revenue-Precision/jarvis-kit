@@ -1,8 +1,52 @@
 # jarvis-kit
 
-> **Setting up Jarvis for the first time? Go to [docs/START-HERE.md](docs/START-HERE.md)** (Omarchy) **or
-> [docs/MAC.md](docs/MAC.md)** (a Mac). Each step says what you should see. Then [docs/FIRST-10-MINUTES.md](docs/FIRST-10-MINUTES.md) ([on a Mac](docs/FIRST-10-MINUTES-MAC.md)) for what to say on day one. The rest
-> of this page is reference.
+Jarvis is a voice and keyboard assistant built around Claude Code. It runs on a Mac and on an
+[Omarchy](https://omarchy.org) laptop. Windows is being tested and is not handed out yet.
+
+## Install
+
+Every install needs a paid Claude account (Pro, Max or Team). Pick your computer:
+
+| | Mac | Linux | Windows |
+|---|---|---|---|
+| **Works on** | macOS 13 or later, Apple Silicon (M1 or newer) | Omarchy (Arch with Hyprland). On any other distribution the installer stops and says so | Not yet. It lives on the `windows` branch until it has been installed on real PCs from start to finish |
+| **Also needs** | Homebrew (the installer shows the line that installs it) | Nothing else | |
+| **Full guide** | [docs/MAC.md](docs/MAC.md) | [docs/START-HERE.md](docs/START-HERE.md) | |
+
+### Mac
+
+1. Open Terminal (press `⌘ Space`, type Terminal, press Enter) and run this. It takes about half an hour, most of it downloads:
+   ```sh
+   git clone https://github.com/Revenue-Precision/jarvis-kit && cd jarvis-kit && ./install-mac.sh
+   ```
+   If Homebrew is missing, the installer prints the line that installs it. Run that, then run `./install-mac.sh` again.
+2. Answer two questions: your name and, in one line, what you do.
+3. A window called Jarvis opens. Allow the three things macOS asks for (Accessibility, Microphone, Screen Recording)
+   and sign in to Claude, one button for each.
+4. Hold `⌃⌥V` and speak, or press `⌃⌥H` and type. `jarvis doctor` checks everything at any time.
+
+### Linux (Omarchy)
+
+1. Open a terminal and run:
+   ```sh
+   git clone https://github.com/Revenue-Precision/jarvis-kit && cd jarvis-kit && ./install.sh
+   ```
+   `./install.sh --dry-run` first shows exactly what it would do.
+2. Answer two questions: your name and, in one line, what you do.
+3. Run `claude` and sign in with your Claude account, then `jarvis` to open Jarvis.
+4. Hold `SUPER+ALT+V` and speak, or press `SUPER+ALT+J` and type. `jarvis doctor` checks everything at any time.
+
+### After installing
+
+- What to say on day one: [docs/FIRST-10-MINUTES.md](docs/FIRST-10-MINUTES.md) ([on a Mac](docs/FIRST-10-MINUTES-MAC.md)), or run `jarvis tips`.
+- A first install is an *outside install*: nothing is pushed anywhere, nothing updates by itself, and background jobs
+  can't send email. [docs/OUTSIDE-INSTALL.md](docs/OUTSIDE-INSTALL.md) says how to switch each thing on. Update with
+  `jarvis-kit update`; remove with `jarvis-kit uninstall`.
+- On the team that makes Jarvis? Install with `./install-mac.sh --team` or `./install.sh --team`.
+
+The rest of this page is reference.
+
+## What it is
 
 Jarvis is a voice and keyboard assistant for an [Omarchy](https://omarchy.org) laptop (Arch + Hyprland), built
 around Claude Code. You hold a key and talk (or type), and it drives the desktop, runs background jobs that report
@@ -40,9 +84,9 @@ Omarchy shell, plus a "Needs you" tray and routines) and the **team server** (Ub
 | **mac** | by itself on macOS | *Jarvis for Mac: added automatically when the installer runs on a Mac; it can't be picked on Linux.* Hammerspoon Lua for the keys (hold `⌃⌥V` to talk, `⌃⌥H` to type, `⌃⌥L` look at this; none clashes with macOS, Rectangle or Magnet), the **island** under the notch, the **Needs you** tray (`⌃⌥N`: approvals, agent decisions, Claude Code sessions waiting on you, finished jobs, PRs to review), the **Jarvis menu** in the menu bar and a **set-up window** with a button for each thing macOS has to allow; all of it follows light and dark mode and the Accessibility display switches; **`jarvis-mac`** (windows, apps, and buttons, fields and menus inside apps through Accessibility, without taking over your pointer); `jarvis-needs`, `jarvis-approve` (nothing irreversible without your yes), `jarvis-sessions` (every Claude Code session and what it's doing, from hooks), `jarvis-routine` (a recurring job in one sentence, or a ready-made agent switched on from a template: Slack to tasks, Email replier, Call report after a meeting and ten more, also under **New Agent…** in Jarvis Chat); launchd agents made from the kit's own unit files (`systemctl --user` works as on Linux); Mac versions of the desktop-bound scripts. The desktop module isn't installed on a Mac. See **[docs/MAC.md](docs/MAC.md)**. |
 | **your own profile** | `--profile <folder>` | Optional private preset kept **outside** this repo: `profile.env` (kit.env values), `home/` (your config files) and `hypr/*.lua` (exact keybindings). Alex's lives in `~/Work/jarvis-profile-alex`. Everyone else starts from the empty templates. |
 
-## Install
+## The installer in detail
 
-Step by step, for anyone: [docs/START-HERE.md](docs/START-HERE.md). The short version:
+The steps are at the top of this page. On Omarchy:
 
 ```sh
 git clone https://github.com/Revenue-Precision/jarvis-kit && cd jarvis-kit   # the team: gh repo clone Revenue-Precision/jarvis-kit ~/Work/jarvis-kit

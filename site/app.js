@@ -234,6 +234,8 @@ function RouterBlock() {
 /* ---------- Installer ---------- */
 /* The install lines come from /api/subscribe once the visitor gives an email address (see site/api/subscribe.js). */
 const REQ = {mac:'macOS 13 ou posterior · Apple Silicon (M1 ou mais recente) · Homebrew', linux:'Omarchy (Arch com Hyprland)', win:'em breve', cloud:'em breve'};
+/* What each install needs and its steps, shown under the form and under the line: the same facts as README.md. */
+const HOW = {"mac": {"need": "macOS 13 ou posterior, num Mac com Apple Silicon (M1 ou mais recente), e uma conta Claude paga (Pro, Max ou Team). Cerca de meia hora, quase toda à espera de descargas.", "steps": ["Abra o Terminal: prima ⌘ Espaço, escreva Terminal e prima Enter.", "Cole a linha de instalação e prima Enter. Se o Homebrew faltar, o instalador mostra a linha para o instalar: corra-a e repita.", "Responda a duas perguntas: o seu nome e, numa linha, o que faz.", "Abre-se uma janela chamada Jarvis. Permita as três coisas que o macOS pede e entre no Claude, um botão para cada."]}, "linux": {"need": "Omarchy (Arch com Hyprland) e uma conta Claude paga (Pro, Max ou Team). Noutras distribuições de Linux o instalador pára e avisa: ainda não são suportadas.", "steps": ["Abra um terminal.", "Cole a linha de instalação e prima Enter.", "Responda a duas perguntas: o seu nome e, numa linha, o que faz.", "Corra claude e entre com a sua conta Claude. Depois corra jarvis para abrir o Jarvis."]}};
 const GATE_KEY = 'jv-install';
 const GATE_ERR = {invalid:'Esse endereço não parece válido. Confirme e tente outra vez.', later:'Não foi possível agora. Tente outra vez daqui a pouco.'};
 function Installer() {
@@ -267,6 +269,15 @@ function Installer() {
       h('button', {type:'button', onClick:copy, style:{flex:'none', display:'flex', alignItems:'center', gap:'8px', font:'500 13px/1 Geist', color:copied ? 'var(--on-accent)' : 'var(--ink)', background:copied ? 'var(--accent)' : 'rgba(226,240,233,.06)', border:'1px solid ' + (copied ? 'var(--accent)' : 'var(--line-strong)'), borderRadius:'999px', padding:'11px 16px', cursor:'pointer', transition:'all .2s'}}, copied ? '✓ Copiado' : 'Copiar')),
     os === 'win' ? h('span', {style:{font:'400 13px/1.5 Geist', color:'var(--dim)'}}, 'No PowerShell. A primeira versão para Windows traz os agentes, as rotinas, a voz e o Jarvis Chat.') : null,
     fresh ? h('span', {role:'status', style:{font:'400 13px/1.5 Geist', color:'var(--accent)'}}, 'Obrigado. Enviámos esta linha para o seu email.') : null) : null;
+  const how = HOW[os] ? h('div', {style:{display:'flex', flexWrap:'wrap', gap:'20px 40px', padding:'22px 24px 26px', borderTop:'1px solid var(--line)'}},
+    h('div', {style:{flex:'1 1 240px', display:'flex', flexDirection:'column', gap:'8px'}},
+      h('span', {style:{font:'500 12px/1 ' + MF, color:'var(--dim)'}}, 'O que precisa'),
+      h('span', {style:{font:'400 15px/1.55 Geist', color:'var(--muted)'}}, HOW[os].need)),
+    h('div', {style:{flex:'2 1 380px', display:'flex', flexDirection:'column', gap:'8px'}},
+      h('span', {style:{font:'500 12px/1 ' + MF, color:'var(--dim)'}}, 'Como instalar'),
+      h('ol', {style:{margin:0, padding:0, listStyle:'none', display:'flex', flexDirection:'column', gap:'8px'}},
+        ...HOW[os].steps.map((t, i) => h('li', {key:os + i, style:{display:'flex', gap:'12px', font:'400 15px/1.55 Geist', color:'var(--muted)'}},
+          h('span', {'aria-hidden':'true', style:{flex:'none', width:'18px', font:'500 12px/1.9 ' + MF, color:'var(--accent)'}}, String(i + 1)), h('span', null, t)))))) : null;
   return h('div', {style:{borderRadius:'6px', padding:'1px', background:'var(--line-strong)'}},
     h('div', {style:{borderRadius:'6px', background:'#050908', overflow:'hidden'}},
       h('div', {style:{display:'flex', flexWrap:'wrap', alignItems:'center', gap:'12px', padding:'12px 14px', borderBottom:'1px solid var(--line)'}},
@@ -275,11 +286,11 @@ function Installer() {
         h('span', {style:{flex:1}}),
         h('span', {style:{font:'400 11px/1 ' + MF, color:'var(--dim)'}}, REQ[os])),
       os === 'cloud'
-        ? h('div', {role:'tabpanel', style:{padding:'32px 24px', display:'flex', flexWrap:'wrap', alignItems:'center', gap:'16px 24px'}}, h('span', {style:{flex:'1 1 360px', display:'flex', flexDirection:'column', gap:'8px'}}, h('span', {style:{font:'500 18px/1.3 Geist'}}, 'A nuvem Jarvis está a caminho.'), h('span', {style:{font:'400 15px/1.5 Geist', color:'var(--muted)'}}, 'Sem nada para instalar: cada agente tem o seu próprio computador na nuvem e continua a trabalhar com o seu portátil fechado.')), h('a', {href:'https://github.com/Revenue-Precision/jarvis-kit', className:'jv-ghost', style:{flex:'none', font:'500 13px/1 Geist', color:'var(--ink)', textDecoration:'none', border:'1px solid var(--line-strong)', borderRadius:'999px', padding:'11px 16px'}}, 'Acompanhar no GitHub ↗'))
+        ? h('div', {role:'tabpanel', style:{padding:'32px 24px', display:'flex', flexWrap:'wrap', alignItems:'center', gap:'16px 24px'}}, h('span', {style:{flex:'1 1 360px', display:'flex', flexDirection:'column', gap:'8px'}}, h('span', {style:{font:'500 18px/1.3 Geist'}}, 'A nuvem Jarvis está a caminho.'), h('span', {style:{font:'400 15px/1.5 Geist', color:'var(--muted)'}}, 'Sem nada para instalar: cada agente tem o seu próprio computador na nuvem e continua a trabalhar com o seu portátil fechado.')))
         : os === 'win'
         /* Windows: not handed out until it has been installed on a real PC from start to finish (docs/WINDOWS.md on the windows branch) */
         ? h('div', {role:'tabpanel', style:{padding:'32px 24px', display:'flex', flexDirection:'column', gap:'8px'}}, h('span', {style:{font:'500 18px/1.3 Geist'}}, 'O Jarvis para Windows está a caminho.'), h('span', {style:{font:'400 15px/1.5 Geist', color:'var(--muted)'}}, 'Estamos a testá-lo em computadores a sério antes de o entregar. Hoje, o Jarvis instala-se em Mac e em Linux.'))
-        : cmds ? line : gate));
+        : h('div', null, cmds ? line : gate, how)));
 }
 
 /* ---------- Onde corre: portátil fechado ---------- */
