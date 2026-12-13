@@ -1,7 +1,7 @@
 # jarvis-kit
 
-Jarvis is a voice and keyboard assistant built around Claude Code. It runs on a Mac and on an
-[Omarchy](https://omarchy.org) laptop. Windows is being tested and is not handed out yet.
+Jarvis is a voice and keyboard assistant built around Claude Code. It runs on a Mac, on an
+[Omarchy](https://omarchy.org) laptop and on Windows.
 
 ## Install
 
@@ -9,9 +9,9 @@ Every install needs a paid Claude account (Pro, Max or Team). Pick your computer
 
 | | Mac | Linux | Windows |
 |---|---|---|---|
-| **Works on** | macOS 13 or later, Apple Silicon (M1 or newer) | Omarchy (Arch with Hyprland). On any other distribution the installer stops and says so | Not yet. It lives on the `windows` branch until it has been installed on real PCs from start to finish |
-| **Also needs** | Homebrew (the installer shows the line that installs it) | Nothing else | |
-| **Full guide** | [docs/MAC.md](docs/MAC.md) | [docs/START-HERE.md](docs/START-HERE.md) | |
+| **Works on** | macOS 13 or later, Apple Silicon (M1 or newer) | Omarchy (Arch with Hyprland). On any other distribution the installer stops and says so | Windows 10 (1809) or later, or Windows 11. Installs from the `windows` branch |
+| **Also needs** | Homebrew (the installer shows the line that installs it) | Nothing else | Git for Windows. No administrator rights |
+| **Full guide** | [docs/MAC.md](docs/MAC.md) | [docs/START-HERE.md](docs/START-HERE.md) | `docs/WINDOWS.md` on the `windows` branch |
 
 ### Mac
 
@@ -35,6 +35,22 @@ Every install needs a paid Claude account (Pro, Max or Team). Pick your computer
 2. Answer two questions: your name and, in one line, what you do.
 3. Run `claude` and sign in with your Claude account, then `jarvis` to open Jarvis.
 4. Hold `SUPER+ALT+V` and speak, or press `SUPER+ALT+J` and type. `jarvis doctor` checks everything at any time.
+
+### Windows
+
+1. Open PowerShell (press the Windows key, type PowerShell, press Enter) and run:
+   ```powershell
+   git clone -b windows https://github.com/Revenue-Precision/jarvis-kit; cd jarvis-kit; powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
+   ```
+   It adds Python and jq if they are missing, then asks a few questions. Say yes to Jarvis Chat: the window comes
+   ready-made, a 40 MB download.
+2. Install Claude Code and sign in: `irm https://claude.ai/install.ps1 | iex`, then `claude` once.
+3. Open **Jarvis Chat** from the Start menu. The first start may show SmartScreen (the app isn't signed yet):
+   More info, then Run anyway.
+4. `jarvis-kit doctor` in Git Bash checks everything at any time.
+
+Windows has the agents, the scheduled jobs, the voice and Jarvis Chat. What it doesn't do yet is listed in
+`docs/WINDOWS-CAPABILITIES.md` on the `windows` branch.
 
 ### After installing
 
