@@ -32,6 +32,13 @@
 #   --build-apps         also build and install the switcher, swipes and jarvis-chat apps (desktop; makepkg asks for sudo)
 #   --notifier MODE      where Jarvis's messages go: desktop (laptop default), file (server default), dryrun, none
 #   --no-claude-hooks    (Mac) don't add the Claude Code hooks that let Jarvis see which sessions are waiting for you
+#   --team               a team install: you work on the kit with the people who make it. Adds the work module, the rule
+#                        that tells Claude to push Jarvis changes back to the kit, automatic kit updates, trust for every
+#                        folder under your work folder, and background jobs that may send email. Without it (the
+#                        default for a first install) none of those are on; each can be switched on by itself later
+#                        (docs/OUTSIDE-INSTALL.md). An install from before this choice existed stays a team install.
+#   --no-team            make this an outside install (JARVIS_TEAM=0 in kit.env)
+#   --any-linux          (Linux) install even though this isn't Omarchy (most of Jarvis's desktop side won't work)
 #
 # Everything it replaces is backed up under ~/.local/share/jarvis-kit/backups/<time>/ and listed in
 # ~/.local/share/jarvis-kit/manifest, which `jarvis-kit uninstall` uses to remove and restore.
@@ -47,7 +54,7 @@ VERSION=$(sed -n 's/^## \[\([0-9.]*\)\].*/\1/p' "$KIT_SRC/CHANGELOG.md" 2>/dev/n
 
 YES=0; DRY=0; DO_SYSTEMD=1; DO_HYPR=1; DO_PLUGINS=1; OVERWRITE_CONFIG=0; SETUP_VOICE=0; BUILD_APPS=0; LIVE_BG=; CUSTOM=0
 PROFILE=""; ARG_MODULES=""; ARG_NAME=""; ARG_VOICE=""; ARG_VOICE_NAME=""; ARG_WITH=""; BIND_CLASH=""; ARG_NOTIFIER=""
-DO_CLAUDE_HOOKS=1
+DO_CLAUDE_HOOKS=1; ARG_TEAM=""; ANY_LINUX=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --modules) ARG_MODULES=$2; shift 2 ;;     --modules=*) ARG_MODULES=${1#*=}; shift ;;
@@ -70,6 +77,9 @@ while [ $# -gt 0 ]; do
     --custom) CUSTOM=1; shift ;;
     --build-apps) BUILD_APPS=1; shift ;;
     --no-claude-hooks) DO_CLAUDE_HOOKS=0; shift ;;
+    --team) ARG_TEAM=1; shift ;;
+    --no-team) ARG_TEAM=0; shift ;;
+    --any-linux) ANY_LINUX=1; shift ;;
     -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
@@ -140,8 +150,20 @@ load_env_file() {
 set_default() { [ -n "${CFG[$1]+x}" ] || CFG[$1]=$2; }
 cap() { local s=$1; printf '%s' "${s^}"; }
 
+HAD_ENV=0; [ -f "$KIT_ENV" ] && HAD_ENV=1
 load_env_file "$KIT_ENV"
 [ -n "$PROFILE" ] && load_env_file "$PROFILE_DIR/profile.env"
+# A team install or an outside one (JARVIS_TEAM in kit.env; see --team above). The flag decides, then what kit.env or
+# the profile already says, then JARVIS_TEAM in the environment (the tests). With none of those: an install that is
+# already here, a profile and the team server stay team installs, as they always were; a first install is an outside one.
+if [ -n "$ARG_TEAM" ]; then CFG[JARVIS_TEAM]=$ARG_TEAM
+elif [ -z "${CFG[JARVIS_TEAM]+x}" ]; then
+  if [[ ${JARVIS_TEAM:-} =~ ^[01]$ ]]; then CFG[JARVIS_TEAM]=$JARVIS_TEAM
+  elif [ "$HAD_ENV" = 1 ] || [ -n "$PROFILE" ] || [ "$SERVER" = 1 ]; then CFG[JARVIS_TEAM]=1
+  else CFG[JARVIS_TEAM]=0; fi
+fi
+[ "${CFG[JARVIS_TEAM]}" = 1 ] || CFG[JARVIS_TEAM]=0
+TEAM=${CFG[JARVIS_TEAM]}
 set_default JARVIS_USER_NAME "$(cap "$(id -un)")"
 set_default JARVIS_VOICE af_heart
 set_default JARVIS_USER_CONTEXT "not told yet (edit JARVIS_USER_CONTEXT in ~/.config/jarvis/kit.env, then run jarvis-kit render)."
@@ -210,6 +232,7 @@ else CFG[JARVIS_VOICE_NAME]=Jarvis; fi
 
 # ---------------------------------------------------------------- modules
 default_modules="core agents work desktop"
+[ "$TEAM" = 1 ] || default_modules="core agents desktop"   # the work module is built around one company's way of working: yours to add
 [ -n "${CFG[JARVIS_MODULES]:-}" ] && [ -z "$PROFILE" ] && default_modules=${CFG[JARVIS_MODULES]}
 [ -n "$PROFILE_MODULES" ] && default_modules=$PROFILE_MODULES
 if [ "$MAC" = 1 ]; then   # the desktop module is Hyprland's window management: macOS has its own
@@ -218,7 +241,7 @@ fi
 if [ -z "$ARG_MODULES" ] && [ "$YES" != 1 ] && [ -t 0 ] && [ "$SIMPLE" != 1 ]; then
   say_ ""; say_ "  Modules (core is always installed):"
   for m in $ALL_MODULES; do printf '    %-8s %s\n' "$m" "$(module_conf "$m" DESC)"; done
-  say_ "    (work is Revenue Precision–specific by origin; self is opt-in self-tracking; server is headless and installs alone)"
+  say_ "    (work is built around one company's way of working: a Gmail and Calendar brief, a backlog, a night shift; self is opt-in self-tracking; server is headless and installs alone)"
   ask ARG_MODULES "Modules" "$default_modules"
 fi
 MODULES=" core "
@@ -249,6 +272,13 @@ if has_module work && [ "$YES" != 1 ] && [ -t 0 ] && [ -z "$PROFILE" ] && [ "$SI
 fi
 
 # ---------------------------------------------------------------- dependencies
+# Jarvis for Linux is made for Omarchy (Arch with Hyprland): its keys, HUD, bar panel and voice all lean on it. On
+# another Linux a real install stops here instead of leaving half of itself behind (--any-linux installs regardless;
+# the team server, a dry run, an install into a throwaway HOME and an install that is already here are not asked).
+if [ "$MAC" != 1 ] && [ "$SERVER" != 1 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$ANY_LINUX" != 1 ] && [ "$HAD_ENV" != 1 ] \
+   && ! command -v omarchy >/dev/null 2>&1 && ! command -v hyprctl >/dev/null 2>&1; then
+  die "this doesn't look like Omarchy (no omarchy or hyprctl command). Jarvis for Linux needs Omarchy: https://omarchy.org. Nothing was installed. To install anyway: ./install.sh --any-linux"
+fi
 info "Checking dependencies"
 missing=(); optmissing=()
 for m in $MODULES; do
@@ -273,7 +303,8 @@ else ok "all required commands found"; fi
 # ---------------------------------------------------------------- optional units
 declare -a OPT_UNITS=()
 for m in $MODULES; do
-  for u in $(module_conf "$m" UNITS_OPTIONAL); do
+  # (a module's UNITS_TEAM are on by themselves in a team install; in an outside one they are asked like the optional ones)
+  for u in $(module_conf "$m" UNITS_OPTIONAL) $([ "$TEAM" = 1 ] || module_conf "$m" UNITS_TEAM); do
     [ "$MAC" = 1 ] && mac_skipped ".config/systemd/user/$u" && continue
     if [[ ",$ARG_WITH," == *",$u,"* ]]; then OPT_UNITS+=("$u")
     elif [ -z "$ARG_WITH" ] && [ "$YES" != 1 ] && [ -t 0 ] && [ "$SIMPLE" != 1 ]; then
@@ -294,6 +325,8 @@ for m in $MODULES; do
         jarvis-display.service|jarvis-novnc.service) q="$u: virtual display + noVNC to watch the agents' browser (apt: xvfb x11vnc novnc websockify)" ;;
         jarvis-night.timer) q='Night shift (jtask --for claude) at 02:00' ;;
         jarvis-discord.service) q='Discord DM alerts (reads new Discord DMs aloud; off unless you use Discord)' ;;
+        jarvis-kit-update.timer) q='Automatic kit updates at 09:00 and 14:00: fetches the kit and installs what is new without asking (otherwise: run jarvis-kit update when you want)' ;;
+        jarvis-trust.path|jarvis-trust.timer) q="$u: every folder under your work folder is marked trusted for Claude Code, so it never asks \"Do you trust this folder?\" there" ;;
         jarvis-personal.timer) q='Personal features timer (wind-down line, daily question; nothing happens until you switch them on in ~/.config/jarvis/personal/settings.env)' ;;
         *) q=$u ;;
       esac
@@ -443,8 +476,20 @@ fi
 # ---------------------------------------------------------------- kit rules for Claude (keep everyone in sync)
 # Every Jarvis reads ~/.config/jarvis/kit-rules.md through one import line in ~/.claude/CLAUDE.md, so changes made
 # on any machine get pushed back to the kit. Adds the line once; never touches the rest of the file.
+# Only in a team install: the rules tell Claude to commit and push Jarvis changes to the kit, which is for the people
+# who can. An outside install doesn't get the line (and one that is made an outside install loses it again).
 RULES_IMPORT="@~/.config/jarvis/kit-rules.md"
-if [ "$DRY" = 1 ]; then say_ "  [dry-run] add $RULES_IMPORT to ~/.claude/CLAUDE.md"
+if [ "$TEAM" != 1 ]; then
+  if grep -qxF "$RULES_IMPORT" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
+    if [ "$DRY" = 1 ]; then say_ "  [dry-run] take $RULES_IMPORT out of ~/.claude/CLAUDE.md"
+    else
+      cp -p "$HOME/.claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md.bak.$(date +%s)"
+      grep -vxF -e "$RULES_IMPORT" -e '# Jarvis kit rules (added by jarvis-kit)' "$HOME/.claude/CLAUDE.md" > "$HOME/.claude/CLAUDE.md.jk" || true
+      cat "$HOME/.claude/CLAUDE.md.jk" > "$HOME/.claude/CLAUDE.md"; rm -f "$HOME/.claude/CLAUDE.md.jk"
+      ok "kit rules taken out of ~/.claude/CLAUDE.md (an outside install doesn't push to the kit)"
+    fi
+  fi
+elif [ "$DRY" = 1 ]; then say_ "  [dry-run] add $RULES_IMPORT to ~/.claude/CLAUDE.md"
 elif ! grep -qxF "$RULES_IMPORT" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
   mkdir -p "$HOME/.claude"; [ -f "$HOME/.claude/CLAUDE.md" ] && cp -p "$HOME/.claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md.bak.$(date +%s)"
   printf '\n# Jarvis kit rules (added by jarvis-kit)\n%s\n' "$RULES_IMPORT" >> "$HOME/.claude/CLAUDE.md" && ok "kit rules linked in ~/.claude/CLAUDE.md"
@@ -731,7 +776,7 @@ fi
 unset group lead new rest members st here keep switched others with rel f u n
 
 # ---------------------------------------------------------------- systemd units
-UNITS=(); for m in $MODULES; do for u in $(module_conf "$m" UNITS_ENABLE); do
+UNITS=(); for m in $MODULES; do for u in $(module_conf "$m" UNITS_ENABLE) $([ "$TEAM" = 1 ] && module_conf "$m" UNITS_TEAM); do
   [ "$MAC" = 1 ] && mac_skipped ".config/systemd/user/$u" && continue
   UNITS+=("$u"); done; done
 UNITS+=("${OPT_UNITS[@]}")
@@ -869,4 +914,8 @@ elif [ "$DRY" != 1 ]; then
   if [ "$MAC" = 1 ]; then say_ "    - What to say on day one: jarvis tips   (opens docs/FIRST-10-MINUTES-MAC.md)"
   else say_ "    - What to say on day one: jarvis tips   (opens docs/FIRST-10-MINUTES.md)"; fi
   say_ "    - Anything wrong later: jarvis doctor"
+  if [ "$TEAM" != 1 ] && [ "$UPDATING" = 0 ]; then
+    say_ "    - Updates: run jarvis-kit update when you want the newest Jarvis (nothing updates by itself)"
+    say_ "    - Off until you switch them on: automatic updates, trust for every folder under your work folder, the work module, email sent by background jobs. How: docs/OUTSIDE-INSTALL.md"
+  fi
 fi

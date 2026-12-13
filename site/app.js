@@ -233,7 +233,7 @@ function RouterBlock() {
 
 /* ---------- Installer ---------- */
 /* The install lines come from /api/subscribe once the visitor gives an email address (see site/api/subscribe.js). */
-const REQ = {mac:'macOS 13 ou posterior · Apple Silicon (M1 ou mais recente) · Homebrew', linux:'Omarchy (Arch com Hyprland)', win:'Windows 10 (1809) ou 11 · PowerShell', cloud:'em breve'};
+const REQ = {mac:'macOS 13 ou posterior · Apple Silicon (M1 ou mais recente) · Homebrew', linux:'Omarchy (Arch com Hyprland)', win:'em breve', cloud:'em breve'};
 const GATE_KEY = 'jv-install';
 const GATE_ERR = {invalid:'Esse endereço não parece válido. Confirme e tente outra vez.', later:'Não foi possível agora. Tente outra vez daqui a pouco.'};
 function Installer() {
@@ -276,6 +276,9 @@ function Installer() {
         h('span', {style:{font:'400 11px/1 ' + MF, color:'var(--dim)'}}, REQ[os])),
       os === 'cloud'
         ? h('div', {role:'tabpanel', style:{padding:'32px 24px', display:'flex', flexWrap:'wrap', alignItems:'center', gap:'16px 24px'}}, h('span', {style:{flex:'1 1 360px', display:'flex', flexDirection:'column', gap:'8px'}}, h('span', {style:{font:'500 18px/1.3 Geist'}}, 'A nuvem Jarvis está a caminho.'), h('span', {style:{font:'400 15px/1.5 Geist', color:'var(--muted)'}}, 'Sem nada para instalar: cada agente tem o seu próprio computador na nuvem e continua a trabalhar com o seu portátil fechado.')), h('a', {href:'https://github.com/Revenue-Precision/jarvis-kit', className:'jv-ghost', style:{flex:'none', font:'500 13px/1 Geist', color:'var(--ink)', textDecoration:'none', border:'1px solid var(--line-strong)', borderRadius:'999px', padding:'11px 16px'}}, 'Acompanhar no GitHub ↗'))
+        : os === 'win'
+        /* Windows: not handed out until it has been installed on a real PC from start to finish (docs/WINDOWS.md on the windows branch) */
+        ? h('div', {role:'tabpanel', style:{padding:'32px 24px', display:'flex', flexDirection:'column', gap:'8px'}}, h('span', {style:{font:'500 18px/1.3 Geist'}}, 'O Jarvis para Windows está a caminho.'), h('span', {style:{font:'400 15px/1.5 Geist', color:'var(--muted)'}}, 'Estamos a testá-lo em computadores a sério antes de o entregar. Hoje, o Jarvis instala-se em Mac e em Linux.'))
         : cmds ? line : gate));
 }
 

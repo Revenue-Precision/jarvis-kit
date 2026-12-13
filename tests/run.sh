@@ -11,6 +11,9 @@ export PYTHONDONTWRITEBYTECODE=1   # tests import kit scripts (jarvis-human, jar
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 KIT=$PWD; ME_HOME=$HOME; pass=0; failn=0
+# The installs below are team installs (work module, kit rules for Claude, automatic updates, folder trust), as every
+# install was before the choice existed (install.sh --team). An outside install is checked in tests/mac/checks_outside.sh.
+export JARVIS_TEAM=1
 T=${TEST_TMP:-$(mktemp -d)}
 # On a Mac these tests run beside your real desktop: nothing they start may speak aloud or open an app there (a
 # "resume leads-acme" reaching your real Jarvis Chat, a test approval read out by the Mac's voice). macOS's say, open,

@@ -400,6 +400,8 @@ window.JV_EN = {
 "Apple Silicon (M1 ou mais recente)": "Apple Silicon (M1 or newer)",
 "Omarchy (Arch com Hyprland)": "Omarchy (Arch with Hyprland)",
 "Windows 10 (1809) ou 11": "Windows 10 (1809) or 11",
+"O Jarvis para Windows está a caminho.": "Jarvis for Windows is on its way.",
+"Estamos a testá-lo em computadores a sério antes de o entregar. Hoje, o Jarvis instala-se em Mac e em Linux.": "We are testing it on real computers before handing it out. Today, Jarvis installs on Mac and on Linux.",
 "A nuvem Jarvis está a caminho.": "The Jarvis cloud is on its way.",
 "Sem nada para instalar: cada agente tem o seu próprio computador na nuvem e continua a trabalhar com o seu portátil fechado.": "Nothing to install: each agent has its own computer in the cloud and keeps working with your laptop closed.",
 "Acompanhar no GitHub ↗": "Follow on GitHub ↗",

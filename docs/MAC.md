@@ -11,10 +11,10 @@ with who may use each thing and how it is checked, is in [MAC-CAPABILITIES.md](M
 
 ![The island under the notch, showing what needs you, a job running and the next meeting](img/mac/island.png)
 
-**Status: new, and built without a Mac to hand.** Everything that can be checked off a Mac is tested
-(`tests/mac.sh`: the installer, every script, the schedule, the hooks, and the Hammerspoon code against a mock and
-against the source of Hammerspoon 1.1.1, the version Homebrew installs). What a real Mac draws and allows has not been tried yet; the pictures on this page
-are drawn from the code, not photographed. The first-run checklist below is that test:
+**Status: new.** It is in daily use on a real Mac (Apple Silicon), and everything that can be checked off a Mac is
+tested too (`tests/mac.sh`: the installer, every script, the schedule, the hooks, and the Hammerspoon code against a
+mock and against the source of Hammerspoon 1.1.1, the version Homebrew installs). It has not been tried on many
+different Macs yet, and the pictures on this page are drawn from the code, not photographed. The first-run checklist below is that test:
 if a step doesn't do what it says, tell Jarvis ("the island didn't appear, fix it") or paste the line into a Jarvis
 chat. Fixes go back into the kit for everyone.
 
@@ -87,6 +87,11 @@ gh repo clone Revenue-Precision/jarvis-kit ~/Work/jarvis-kit && cd ~/Work/jarvis
 ```sh
 ./install-mac.sh
 ```
+
+Not on the team that makes Jarvis? You don't need `gh` or a GitHub account: download it with
+`git clone https://github.com/Revenue-Precision/jarvis-kit && cd jarvis-kit`, then run `./install-mac.sh` the same way.
+Yours is an *outside install*: nothing is pushed anywhere and nothing updates by itself
+([OUTSIDE-INSTALL.md](OUTSIDE-INSTALL.md)). On the team, run `./install-mac.sh --team`.
 
 `install-mac.sh` installs what is missing with Homebrew (bash 5, GNU tools and a current python3 for the kit's scripts, jq, sox,
 whisper.cpp, cmark-gfm, glow, and the Hammerspoon app), then runs the normal installer: it asks your name and one
