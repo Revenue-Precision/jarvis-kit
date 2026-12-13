@@ -43,6 +43,7 @@ window.JV_EN = {
 "Por dentro": "Inside",
 "Instalar": "Install",
 "Código no GitHub ↗": "Code on GitHub ↗",
+"Código aberto": "Open source",
 "Fazer muito mais com os mesmos recursos.": "Do much more with the same resources.",
 "O Jarvis é uma equipa de agentes de IA, gratuita e de código aberto, para todo o Portugal.": "Jarvis is a team of AI agents, free and open source, for all of Portugal.",
 "Põe agentes a tratar do trabalho repetitivo de cada área e usa as subscrições de IA que já paga.": "It puts agents on the repetitive work of each area and uses the AI subscriptions you already pay for.",

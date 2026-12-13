@@ -918,4 +918,8 @@ elif [ "$DRY" != 1 ]; then
     say_ "    - Updates: run jarvis-kit update when you want the newest Jarvis (nothing updates by itself)"
     say_ "    - Off until you switch them on: automatic updates, trust for every folder under your work folder, the work module, email sent by background jobs. How: docs/OUTSIDE-INSTALL.md"
   fi
+  # an outside install is asked once, here, whether its person wants news about Jarvis (Enter skips; see jarvis-hello)
+  if [ "$TEAM" != 1 ] && [ "$UPDATING" = 0 ] && [ "$INTERACTIVE" = 1 ] && [ "$LIVE" = 1 ] && [ -x "$HOME/.local/bin/jarvis-hello" ]; then
+    "$HOME/.local/bin/jarvis-hello" ask || true
+  fi
 fi
