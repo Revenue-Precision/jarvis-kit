@@ -222,7 +222,7 @@ have_dep() {
 }
 
 module_conf() {   # module_conf <module> <VAR>
-  ( DESC=""; DEPS=""; OPTDEPS=""; UNITS_ENABLE=""; UNITS_OPTIONAL=""; PLUGINS=""; BORROW=""; DEPS_MAC=""; OPTDEPS_MAC=""; DEPS_WIN=""; OPTDEPS_WIN=""
+  ( DESC=""; DEPS=""; OPTDEPS=""; UNITS_ENABLE=""; UNITS_OPTIONAL=""; UNITS_TEAM=""; PLUGINS=""; BORROW=""; DEPS_MAC=""; OPTDEPS_MAC=""; DEPS_WIN=""; OPTDEPS_WIN=""
     # shellcheck disable=SC1090
     . "$KIT_SRC/modules/$1/module.conf"; eval "printf '%s' \"\${$2}\"" )
 }

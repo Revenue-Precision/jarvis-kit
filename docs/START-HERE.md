@@ -5,8 +5,14 @@ team uses day to day. Step 0 gets Omarchy onto the laptop, then seven steps take
 order. Each step says what you should see. If you don't see it, stop there and run `jarvis doctor` (after step 5), or
 send a screenshot to whoever set you up.
 
-**You need:** a laptop for Omarchy, a USB stick (8 GB or more), a paid Claude account, and a GitHub account that's in
-the company's GitHub org.
+**You need:** a laptop for Omarchy, a USB stick (8 GB or more) and a paid Claude account. On the team that makes
+Jarvis you also need a GitHub account that's in the company's GitHub org.
+
+**Not on the team?** These steps work for you too, with two differences: in step 4 download the kit with
+`git clone https://github.com/Revenue-Precision/jarvis-kit ~/Work/jarvis-kit` (no GitHub account needed, so skip step
+3), and in step 5 run `./install.sh` as written. Yours is then an *outside install*: nothing is pushed anywhere and
+nothing updates by itself ([OUTSIDE-INSTALL.md](OUTSIDE-INSTALL.md)). On the team, add `--team` in step 5:
+`./install.sh --team`.
 
 ## 0. Install Omarchy
 
@@ -66,8 +72,8 @@ it in the browser.
 gh repo clone Revenue-Precision/jarvis-kit ~/Work/jarvis-kit
 ```
 
-**You should see:** `Cloning into '/home/<you>/Work/jarvis-kit'...` and then the prompt again. If it says "not found",
-ask to be added to the GitHub org.
+**You should see:** `Cloning into '/home/<you>/Work/jarvis-kit'...` and then the prompt again. If it says "not found"
+and you are on the team, ask to be added to the GitHub org.
 
 ## 5. Install
 

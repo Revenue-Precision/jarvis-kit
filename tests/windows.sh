@@ -16,6 +16,8 @@
 #   JARVIS_TEST_KEEP=1 ...      keep the throwaway folder (its path is printed)
 #   JQ_DIR=<folder with jq.exe> use that jq (the job tests are skipped when there is none)
 set -uo pipefail
+# Everything here is a team install, as every install was before the choice existed (see docs/OUTSIDE-INSTALL.md).
+export JARVIS_TEAM=1
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) echo "tests/windows.sh runs on Windows, in Git Bash"; exit 0 ;; esac
 KIT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-win-test.XXXXXX"); H=$T/home; FAKE=$T/fake; mkdir -p "$H" "$FAKE"

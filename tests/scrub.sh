@@ -51,6 +51,7 @@ allowed() {   # path → 0 if personal data is intentional there
     profiles/server/*) return 0 ;;                                 # the RP team-server preset (company repos, no secrets)
     README.md|CHANGELOG.md|docs/*) return 0 ;;                     # say where it came from / what's RP-specific
     modules/desktop/apps/*/LICENSE) return 0 ;;                    # copyright line of Alex's own apps
+    LICENSE) return 0 ;;                                           # the kit's own copyright line
     tests/scrub.sh) return 0 ;;                                    # the names it looks for
   esac; return 1
 }
