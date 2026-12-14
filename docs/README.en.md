@@ -6,7 +6,7 @@ Jarvis is a coordinator for AI agents. It runs on your own computer, connects to
 several agents to work at the same time. It is what we use every day at
 [Revenue Precision](https://revenueprecision.com): email, meetings, tasks, costs, marketing, grant applications.
 
-It is open source ([MIT](../LICENSE) licence), for any person or company to use.
+It is open source ([MIT](../LICENSE) licence), for any person or company to use. The desktop apps under `modules/desktop/apps/` carry their own LICENSE files.
 
 - **On your computer.** The agents run on your machine, with your Claude account.
 - **With your tools.** Email, calendar, Slack, GitHub and whatever else you have connected to Claude.
