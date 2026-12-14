@@ -1153,6 +1153,7 @@ elif [ "$DRY" != 1 ]; then
   if [ "$TEAM" != 1 ] && [ "$UPDATING" = 0 ]; then
     say_ "    - Updates: run jarvis-kit update when you want the newest Jarvis (nothing updates by itself)"
     say_ "    - Off until you switch them on: automatic updates, trust for every folder under your work folder, the work module, email sent by background jobs. How: docs/OUTSIDE-INSTALL.md"
+    say_ "    - Improved something? jarvis-contribute send \"What it does\" sends it to the project as a pull request from your fork (it asks first)"
   elif [ "$UPDATING" = 0 ] && [ "$HAD_ENV" = 0 ]; then
     say_ "    - On, each with its own switch (Jarvis Chat › Settings › Advanced › Team, or jarvis-ctl set <name> off): the work module (work), automatic updates (updates), trust for every folder under your work folder (trust), email sent by background jobs (send), Claude pushing Jarvis changes to the kit (pushrule)"
   fi

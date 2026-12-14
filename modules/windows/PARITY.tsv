@@ -16,6 +16,7 @@ core	jarvis-claude	shared	the slot lock goes through the flock stand-in (tested)
 core	jarvis-clip-hook	later	clipboard watcher: needs a Windows clipboard listener
 core	jarvis-crashfix	skipped	reads systemd's journal and core dumps
 core	jarvis-agents	shared	installed, not yet checked on Windows: schedules come from the systemctl stand-in (Task Scheduler)
+core	jarvis-contribute	shared	sends a change to the project as a pull request from the person's fork (git and gh from Git Bash); asks first; not run on Windows yet
 core	jarvis-ctl	shared	wake and gestures switches do nothing (not on Windows); pause/resume: test written (tests/windows.sh part 7), not run yet: this PC has no jq
 core	jarvis-dismiss	ported	the stop key: stops the voice, throws away a recording in progress (tested)
 core	jarvis-do	shared	a background job, its record, report, notification and spoken line; the checkout lock through the flock stand-in; test written (tests/windows.sh part 7), not run yet: this PC has no jq

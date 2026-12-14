@@ -4,6 +4,8 @@
 #   HARD  (fail anywhere, profiles included): key-shaped strings, any /home/<user>/ path, the RP e-mail domain, phone numbers,
 #         .env / key files
 #   SOFT  (fail outside the allowlist): names, company, ids, e-mail addresses. Allowlisted hits are printed as "intentional".
+#   --hard  only the hard checks decide the result (jarvis-contribute uses it: nothing secret may leave a computer;
+#           names are for the maintainers' review).
 # Exit 0 = clean.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
@@ -37,7 +39,7 @@ HARD=(
 )
 echo "== hard checks (anywhere)"
 for ((i = 0; i < ${#HARD[@]}; i += 2)); do
-  hits=$(files | xargs -d '\n' grep -nIE -- "${HARD[i+1]}" 2>/dev/null || true)
+  hits=$(files | tr '\n' '\0' | xargs -0 grep -nIE -- "${HARD[i+1]}" 2>/dev/null || true)   # (-0, not GNU's -d: macOS's xargs has no -d, and the checks then found nothing)
   if [ -n "$hits" ]; then echo "   FAIL ${HARD[i]}:"; echo "$hits" | sed 's/^/      /' | cut -c1-200; fail=1; fi
 done
 [ $fail = 0 ] && echo "   clean"
@@ -52,6 +54,7 @@ allowed() {   # path → 0 if personal data is intentional there
     README.md|CHANGELOG.md|docs/*) return 0 ;;                     # say where it came from / what's RP-specific
     site/*) return 0 ;;                                            # the public landing page names its publisher and repo
     modules/desktop/apps/*/LICENSE) return 0 ;;                    # copyright line of Alex's own apps
+    CONTRIBUTING.md|SECURITY.md|.github/*) return 0 ;;             # the project's own pages name its repository and maintainers
     LICENSE) return 0 ;;                                           # the kit's own copyright line
     tests/scrub.sh) return 0 ;;                                    # the names it looks for
   esac; return 1
@@ -65,7 +68,7 @@ while IFS= read -r f; do
   else echo "   FAIL $f:"; echo "$hits" | sed 's/^/      /' | cut -c1-200; soft_fail=1; fi
 done < <(files)
 [ $soft_fail = 0 ] && echo "   clean outside the allowlist ($intentional intentional line(s) in profiles/alex, docs and app licences)"
-[ $soft_fail = 1 ] && fail=1
+[ $soft_fail = 1 ] && [ "${1:-}" != --hard ] && fail=1
 
 echo "== intentional personal data, by file"
 while IFS= read -r f; do

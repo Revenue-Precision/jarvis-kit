@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Perguntas e ideias / Questions and ideas
+    url: https://github.com/Revenue-Precision/jarvis-kit/discussions
+    about: Dúvidas de instalação, mostrar o que construiu, conversar sobre ideias. / Installation questions, show what you built, talk about ideas.
+  - name: Falha de segurança / Security problem
+    url: https://github.com/Revenue-Precision/jarvis-kit/security/advisories/new
+    about: Comunique em privado, não num issue público. / Report it privately, not in a public issue.

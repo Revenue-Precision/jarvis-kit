@@ -1,0 +1,19 @@
+# Who is asked to review a pull request, by area. The last matching line wins.
+*                               @filipebrigas @AlexThomas-Graft0
+
+# Jarvis for Mac
+/modules/mac/                   @filipebrigas
+/install-mac.sh                 @filipebrigas
+/lib/mac-boot.sh                @filipebrigas
+/docs/MAC.md                    @filipebrigas
+/tests/mac.sh                   @filipebrigas
+/tests/mac/                     @filipebrigas
+
+# Jarvis for Windows
+/modules/windows/               @redactedscript
+/install-windows.ps1            @redactedscript
+/docs/WINDOWS.md                @redactedscript
+/tests/windows.sh               @redactedscript
+
+# The landing page
+/site/                          @filipebrigas

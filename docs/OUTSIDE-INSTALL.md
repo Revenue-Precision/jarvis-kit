@@ -18,7 +18,7 @@ where you put it.
 
 | Off in an outside install | What it would do | Switch it on |
 |---|---|---|
-| Pushing to the kit | A line in `~/.claude/CLAUDE.md` tells every Claude session to commit and push its Jarvis changes to the kit's repo. You can't push there, so the line isn't added. | Not for outside installs. To share a change, open a pull request. |
+| Pushing to the kit | A line in `~/.claude/CLAUDE.md` tells every Claude session to commit and push its Jarvis changes to the kit's repo. You can't push there, so the line isn't added. | Not for outside installs. To share a change, send it as a pull request from your own fork: `jarvis-contribute send "What it does"` (it shows the change and asks first). `jarvis-ctl set contribute on` has Claude offer that whenever it improves Jarvis; off until you switch it on. See [CONTRIBUTING](CONTRIBUTING.en.md). |
 | Automatic updates | Twice a day (09:00 and 14:00) the kit fetches what is new and installs it without asking. | `systemctl --user enable --now jarvis-kit-update.timer` |
 | Trust for your work folder | Every folder under your work folder (`~/Work` unless you changed `JARVIS_WORK_DIR`) is marked as trusted for Claude Code, so it never asks "Do you trust this folder?" there. | `systemctl --user enable --now jarvis-trust.path jarvis-trust.timer` |
 | The work module | A Gmail and Calendar morning brief, a meeting reminder, a backlog and a night shift at 02:00 that does tasks you gave to Claude. It uses your Claude plan every hour on weekdays and expects the Gmail and Google Calendar connectors. | `./install.sh --modules core,agents,work,desktop` (on a Mac: `./install-mac.sh --modules core,agents,work`) |
