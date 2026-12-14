@@ -18,6 +18,17 @@
 #   dryrun   like file, plus a "[notify:dry-run]" line on stderr (tests)
 #   none     drop it (still audited)
 # JARVIS_NOTIFY_DRYRUN=1 forces dryrun. Every call is also written to the audit log (jarvis-log).
+#
+# Quiet mode (JARVIS_NOTIFY_MODE="quiet" in kit.env, or jarvis-ctl set quiet on; off unless you switch it on): only
+# what needs you interrupts you.
+#   - warn, error and decision are shown as before.
+#   - ok and info from an agent or a scheduled job ("it ran, here is what it did") are kept, not shown and not spoken:
+#     the report stays with the agent, and jarvis-notify --recent lists them. Work you started yourself still tells
+#     you when it is done: the sources in JARVIS_NOTIFY_KEEP (default "manual voice ask chat look tell brief") and
+#     anything sent without a source.
+#   - what is shown is grouped: a second message from the same source within JARVIS_NOTIFY_GROUP_MIN minutes
+#     (default 15) takes the place of the first, as one notification that lists them, and one item on the Needs you list.
+#   jarvis-notify --recent [N]   the last N messages (default 20), shown or kept quiet
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
 ST=~/.local/state/jarvis; mkdir -p "$ST"
@@ -25,17 +36,40 @@ TITLE=Jarvis; LEVEL=info; FILE=""; ACTION=reader; SPEAK=0; SAYTEXT=""; TIMEOUT="
 while [ $# -gt 0 ]; do case $1 in
   --title) TITLE=$2; shift 2 ;; --level) LEVEL=$2; shift 2 ;; --file) FILE=$2; shift 2 ;; --action) ACTION=$2; shift 2 ;;
   --speak) SPEAK=1; shift ;; --say) SAYTEXT=$2; SPEAK=1; shift 2 ;; --timeout) TIMEOUT=$2; shift 2 ;;
-  --source) SOURCE=$2; shift 2 ;; --) shift; break ;; -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  --source) SOURCE=$2; shift 2 ;; --) shift; break ;; -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0 ;;
+  --recent) jq -r 'select(.event == "notify") | (.ts | fromdateiso8601 | strflocaltime("%d %b %H:%M")) + "  " + (.detail | sub("^quiet "; "(quiet) ") | sub("^(desktop|file|dryrun|none) "; ""))' "$ST/audit.jsonl" 2>/dev/null | tail -n "${2:-20}"; exit 0 ;;
   *) break ;; esac; done
 MSG="$*"
 SINK=${JARVIS_NOTIFIER:-desktop}
 [ -n "${JARVIS_NOTIFY_DRYRUN:-}" ] && [ "$JARVIS_NOTIFY_DRYRUN" != 0 ] && SINK=dryrun
+# Quiet mode: an agent's or a scheduled job's "done" is kept, not shown (see the top of this file).
+QUIET=0; [ "${JARVIS_NOTIFY_MODE:-all}" = quiet ] && [ "$SINK" = desktop ] && QUIET=1
+who=${SOURCE#do:}; who=${who#retry:}
+if [ $QUIET = 1 ] && [ -n "$who" ] && { [ "$LEVEL" = ok ] || [ "$LEVEL" = info ]; } && [[ " ${JARVIS_NOTIFY_KEEP:-manual voice ask chat look tell brief} " != *" $who "* ]]; then
+  ~/.local/bin/jarvis-log notify "quiet $LEVEL [$SOURCE] $TITLE: ${MSG:0:200}" 2>/dev/null || true
+  exit 0
+fi
 ~/.local/bin/jarvis-log notify "$SINK $LEVEL ${SOURCE:+[$SOURCE] }$TITLE: ${MSG:0:200}" 2>/dev/null || true
+
+# ...and what is shown is grouped by who sent it: a second message soon after the first takes its place and lists both.
+RID=""; NEW=$MSG
+if [ $QUIET = 1 ] && [ -n "$who" ]; then
+  G=$ST/notify-groups.json; [ -s "$G" ] || echo '{}' > "$G"
+  exec 8>"$G.lock"; flock 8
+  now=$(date +%s); win=$(( ${JARVIS_NOTIFY_GROUP_MIN:-15} * 60 ))
+  if jq --arg s "$who" --arg m "$MSG" --argjson t "$now" --argjson w "$win" '
+        (if ((.[$s].ts // 0) > ($t - $w)) then (.[$s].lines // []) else [] end) as $old
+        | .[$s] = {ts: $t, lines: (($old + [$m]) | .[-8:])} | with_entries(select(.value.ts > ($t - 86400)))' "$G" > "$G.tmp" 2>/dev/null; then mv "$G.tmp" "$G"; fi
+  n=$(jq -r --arg s "$who" '.[$s].lines | length' "$G" 2>/dev/null || echo 1)
+  [ "${n:-1}" -gt 1 ] 2>/dev/null && MSG=$(jq -r --arg s "$who" '.[$s].lines | "\(length) updates:\n" + (map("• " + .[0:300]) | join("\n"))' "$G")
+  flock -u 8
+  RID=$(( 810000 + $(printf '%s' "$who" | cksum | cut -d' ' -f1) % 80000 ))   # the same notification each time, replaced in place
+fi
 
 # A decision stays on the "Needs you" list until it's dealt with (jarvis-needs; installed with Jarvis for Mac).
 if [ "$LEVEL" = decision ] && [ -x ~/.local/bin/jarvis-needs ] && [ "$SINK" != none ]; then
   ag=""; [ -n "$SOURCE" ] && [ -n "$(jq -r --arg n "$SOURCE" '.[$n] // empty' ~/.config/jarvis/agents.json 2>/dev/null)" ] && ag=$SOURCE
-  ~/.local/bin/jarvis-needs add --kind decision --title "$TITLE" --detail "$MSG" ${SOURCE:+--source "$SOURCE"} ${ag:+--agent "$ag"} ${FILE:+--file "$FILE"} >/dev/null 2>&1 || true
+  ~/.local/bin/jarvis-needs add --kind decision --title "$TITLE" --detail "$MSG" ${RID:+--id "from-${who//[^A-Za-z0-9_.-]/-}"} ${SOURCE:+--source "$SOURCE"} ${ag:+--agent "$ag"} ${FILE:+--file "$FILE"} >/dev/null 2>&1 || true
 fi
 
 to_files() {
@@ -56,13 +90,13 @@ desktop)
   [ -n "$FILE" ] && FILE=$(readlink -f "$FILE" 2>/dev/null || echo "$FILE")
   cd / || exit 1
   if [ -n "$FILE" ] && [ "$ACTION" = reader ]; then
-    systemd-run --user --quiet --collect ~/.local/bin/jarvis-brief notify-file "$FILE" "$TITLE" "$MSG"
+    systemd-run --user --quiet --collect ${RID:+--setenv=JARVIS_NOTIFY_REPLACE=$RID} ~/.local/bin/jarvis-brief notify-file "$FILE" "$TITLE" "$MSG"
   elif [ -n "$FILE" ]; then
-    ( cd / || exit 1; a=$(notify-send -a Jarvis -t "${TIMEOUT:-60000}" "${urg[@]}" -A open="Open report" "$TITLE" "$MSG") && [ "$a" = open ] && omarchy launch editor "$FILE" ) >/dev/null 2>&1 &
+    ( cd / || exit 1; a=$(notify-send -a Jarvis -t "${TIMEOUT:-60000}" ${RID:+-r "$RID"} "${urg[@]}" -A open="Open report" "$TITLE" "$MSG") && [ "$a" = open ] && omarchy launch editor "$FILE" ) >/dev/null 2>&1 &
   else
-    notify-send -a Jarvis ${TIMEOUT:+-t "$TIMEOUT"} "${urg[@]}" "$TITLE" "$MSG"
+    notify-send -a Jarvis ${TIMEOUT:+-t "$TIMEOUT"} ${RID:+-r "$RID"} "${urg[@]}" "$TITLE" "$MSG"
   fi
-  if [ "$SPEAK" = 1 ] && [ ! -e ~/.config/say/muted ]; then flock ~/.config/say/.lock ~/.local/bin/say "${SAYTEXT:-$MSG}"; fi ;;
+  if [ "$SPEAK" = 1 ] && [ ! -e ~/.config/say/muted ]; then flock ~/.config/say/.lock ~/.local/bin/say "${SAYTEXT:-$NEW}"; fi ;;
 *) echo "jarvis-notify: unknown JARVIS_NOTIFIER '$SINK' (desktop, file, dryrun, none)" >&2; exit 2 ;;
 esac
 exit 0
