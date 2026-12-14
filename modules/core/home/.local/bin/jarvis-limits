@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# jarvis-limits — how much of your Claude plan is used: the 5-hour limit and the weekly limit, as Claude Code reports them.
+#   jarvis-limits on          let Claude Code tell Jarvis (sets Claude Code's status line; yours keeps running underneath)
+#   jarvis-limits off         put Claude Code's status line back as it was
+#   jarvis-limits status      JSON: {on, five_hour: {used, resets}, seven_day: {used, resets}, model, at}
+#   jarvis-limits say         one sentence
+#   jarvis-limits statusline  what Claude Code runs: reads the session's state on stdin, keeps the two limits, then runs
+#                             the status line you had before (or prints the two percentages when you had none)
+# Where the numbers come from: Claude Code hands its status line command the session's state as JSON after each reply,
+# and for Pro, Max and Team accounts that includes rate_limits (the 5-hour and the 7-day window, each with the
+# percentage used and when it resets). Jarvis keeps only those two windows and the model's name, in
+# ~/.local/state/jarvis/claude-limits.json. Nothing is sent anywhere, and no sign-in or key is read.
+# The numbers are as fresh as your last Claude Code reply in a terminal: Claude Code doesn't report them for jobs that
+# run without a window. Off until you switch it on: it changes ~/.claude/settings.json (a copy is kept beside it), and
+# the status line you had is remembered in ~/.config/jarvis/statusline-before.json for "off".
+case "${1:-}" in -h|--help|"") awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; [ -n "${1:-}" ]; exit ;; esac
+set -u
+ST=~/.local/state/jarvis; F=$ST/claude-limits.json
+CS=${CLAUDE_SETTINGS:-$HOME/.claude/settings.json}
+BEFORE=~/.config/jarvis/statusline-before.json
+MINE='~/.local/bin/jarvis-limits statusline'
+
+is_on() { jq -e --arg m "jarvis-limits statusline" '(.statusLine.command // "") | contains($m)' "$CS" >/dev/null 2>&1; }
+
+# the two windows as fractions, dropping one whose reset time has passed (Claude Code drops it then too)
+status() {
+  local on=false; is_on && on=true
+  jq -n --argjson on "$on" --argjson now "$(date +%s)" --slurpfile f <(cat "$F" 2>/dev/null || echo null) '
+    def win(w): if (w | type) == "object" and ((w.resets_at // 0) > $now) and ((w.used_percentage | type) == "number")
+                then {used: ([[(w.used_percentage * 10 | round) / 1000, 0] | max, 1] | min), resets: w.resets_at} else null end;
+    ($f[0] // {}) as $d
+    | {on: $on, five_hour: win($d.five_hour), seven_day: win($d.seven_day), model: ($d.model // ""), at: ($d.at // 0)}'
+}
+
+case "$1" in
+statusline)
+  in=$(cat)
+  mkdir -p "$ST"
+  # keep the limits only when this session reported them (a session's first reply, and API-key accounts, have none)
+  if out=$(printf '%s' "$in" | jq -ce --argjson now "$(date +%s)" 'select(.rate_limits | type == "object")
+        | {five_hour: (.rate_limits.five_hour // null), seven_day: (.rate_limits.seven_day // null),
+           model: (.model.display_name // ""), at: $now}' 2>/dev/null); then
+    printf '%s\n' "$out" > "$F.$$" && mv -f "$F.$$" "$F"
+  fi
+  prev=$(jq -r '.command // empty' "$BEFORE" 2>/dev/null)
+  if [ -n "$prev" ]; then printf '%s' "$in" | sh -c "$prev"
+  else
+    printf '%s' "$in" | jq -r '[(.model.display_name // empty),
+        (.rate_limits.five_hour.used_percentage // empty | "5h \(. | floor)%"),
+        (.rate_limits.seven_day.used_percentage // empty | "week \(. | floor)%")] | join(" · ")' 2>/dev/null
+  fi ;;
+on)
+  command -v jq >/dev/null || { echo "jarvis-limits: jq is needed" >&2; exit 1; }
+  if is_on; then echo "Already on."; exit 0; fi
+  mkdir -p "$(dirname "$CS")" "$(dirname "$BEFORE")"
+  [ -f "$CS" ] || echo '{}' > "$CS"
+  jq -e . "$CS" >/dev/null 2>&1 || { echo "jarvis-limits: $CS isn't valid JSON; nothing changed" >&2; exit 1; }
+  cp -p "$CS" "$CS.bak.$(date +%s)"
+  jq -c '.statusLine // null' "$CS" > "$BEFORE"
+  jq --arg c "$MINE" '.statusLine = {type: "command", command: $c}' "$CS" > "$CS.jk" && cat "$CS.jk" > "$CS"; rm -f "$CS.jk"
+  if [ "$(cat "$BEFORE")" = null ]; then echo "On. Claude Code's status line now shows the model and the two limits."
+  else echo "On. Your own status line keeps running as before."; fi
+  echo "The numbers arrive after your next Claude Code reply in a terminal." ;;
+off)
+  if ! is_on; then echo "Already off."; exit 0; fi
+  cp -p "$CS" "$CS.bak.$(date +%s)"
+  if [ -f "$BEFORE" ] && [ "$(cat "$BEFORE")" != null ] && jq -e . "$BEFORE" >/dev/null 2>&1; then
+    jq --slurpfile b "$BEFORE" '.statusLine = $b[0]' "$CS" > "$CS.jk"
+  else jq 'del(.statusLine)' "$CS" > "$CS.jk"; fi
+  cat "$CS.jk" > "$CS"; rm -f "$CS.jk" "$BEFORE" "$F"
+  echo "Off. Claude Code's status line is as it was." ;;
+status) status ;;
+say)
+  s=$(status)
+  if [ "$(jq -r .on <<<"$s")" != true ]; then echo "Claude's limits aren't switched on. Run jarvis-limits on."; exit 0; fi
+  jq -r 'def pct(w): if w then "\(w.used * 100 | floor) percent" else null end;
+    [(pct(.five_hour) | select(.) | "\(.) of the 5-hour limit"), (pct(.seven_day) | select(.) | "\(.) of the weekly limit")]
+    | if length == 0 then "No numbers yet: they arrive after your next Claude Code reply in a terminal."
+      else "You have used " + join(" and ") + "." end' <<<"$s" ;;
+*) echo "usage: jarvis-limits on|off|status|say|statusline" >&2; exit 2 ;;
+esac

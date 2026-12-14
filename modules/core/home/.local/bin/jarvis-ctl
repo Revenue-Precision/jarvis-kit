@@ -84,11 +84,12 @@ status)
     --argjson trayPermissions "$(b test "${JARVIS_TRAY_PERMISSIONS:-on}" != off)" \
     --argjson trayPermissionsJobs "$(b test "${JARVIS_TRAY_PERMISSIONS_JOBS:-off}" = on)" \
     --argjson antigravity "$(b has_antigravity)" \
+    --argjson limits "$(l=$(~/.local/bin/jarvis-limits status 2>/dev/null) && [ -n "$l" ] && echo "$l" || echo null)" \
     --argjson work "$(b has_work)" --argjson pushrule "$(b team_on JARVIS_KIT_RULES)" --argjson updates "$(b team_on JARVIS_AUTO_UPDATE)" \
     --argjson trust "$(b team_on JARVIS_TRUST_ALL)" --argjson send "$(b team_on JARVIS_DO_SEND)" \
     '{work:$work, pushrule:$pushrule, updates:$updates, trust:$trust, send:$send} + {voice:$voice, wake:$wake, gestures:$gestures, saver:$saver, saverHolding:$saverHolding, onBattery:$onBattery,
       theme:$theme, motion:$motion, nudges:$nudges, speaking:$speaking, focus:$focus, agents:$agents,
-      trayPermissions:$trayPermissions, trayPermissionsJobs:$trayPermissionsJobs, antigravity:$antigravity}' ;;
+      trayPermissions:$trayPermissions, trayPermissionsJobs:$trayPermissionsJobs, antigravity:$antigravity, claudeLimits:$limits}' ;;
 set)
   k=${2:-}; v=${3:-}; [[ "$v" =~ ^(on|off)$ ]] || { echo "usage: jarvis-ctl set <key> on|off" >&2; exit 2; }
   case "$k" in
@@ -103,6 +104,7 @@ set)
     tray-permissions|tray-permissions-jobs)   # read by jarvis-permission-hook (Jarvis for Mac) from kit.env at each request
       kk=JARVIS_TRAY_PERMISSIONS; [ "$k" = tray-permissions-jobs ] && kk=JARVIS_TRAY_PERMISSIONS_JOBS
       touch "$C/kit.env"; { grep -v "^$kk=" "$C/kit.env"; echo "$kk=\"$v\""; } > "$C/kit.env.tmp" && mv "$C/kit.env.tmp" "$C/kit.env" ;;
+    limits)   ~/.local/bin/jarvis-limits "$v" >/dev/null ;;   # Claude's 5-hour and weekly limits on the Usage page
     send)     env_set JARVIS_DO_SEND "$([ "$v" = on ] && echo 1 || echo 0)" ;;   # jarvis-do reads it at each job
     updates|trust)
       units="jarvis-kit-update.timer"; kk=JARVIS_AUTO_UPDATE; [ "$k" = trust ] && { units="jarvis-trust.path jarvis-trust.timer"; kk=JARVIS_TRUST_ALL; }
