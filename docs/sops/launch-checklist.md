@@ -81,6 +81,7 @@ The "usual stuff" every RP product has before it goes live (from Consulta o PDM 
 - [ ] Social profiles created and linked (sameAs); launch post copy ready
 
 ## Marketing
+- [ ] **Admin → Marketing hub** (standard in every site and app, Alex 14 Dec 2026): Studio (on-brand pictures, picture → clip, longer video, ideas, library, spend tagged `marketing`) + Calendar and posts (calendar, ready posts with images, posted ticks) + Kit. Spec: `docs/sops/marketing-hub.md`; references: Emily (studio), PlotRender (calendar/posts)
 - [ ] `docs/MARKETING.md` guide: positioning in one sentence, who it's for (per country), the problem and the promise, proof points, competitors and how we differ, pricing story, tone of voice, words to use and avoid
 - [ ] Launch plan: first 30 days, week by week, channel by channel, with the metric each step should move
 - [ ] Content calendar for 8 weeks after launch
