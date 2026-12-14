@@ -27,8 +27,14 @@ ChatQuietButton {
             if (m.id === backend.model) return m.id === "" ? qsTr("Default") : m.label
         return qsTr("Default")
     }
+    readonly property var current: {
+        for (const m of backend.models)
+            if (m.id === backend.model) return m
+        return null
+    }
+    readonly property bool hasEfforts: !current || (current.efforts || []).length > 0
 
-    text: backend.effort === "" ? modelName : qsTr("%1 · %2").arg(modelName).arg(effortName(backend.effort))
+    text: !hasEfforts || backend.effort === "" ? modelName : qsTr("%1 · %2").arg(modelName).arg(effortName(backend.effort))
     trailingIcon: "chevD"
     down: menu.opened
     toolTip: qsTr("Model and Effort for This Chat")
@@ -64,8 +70,20 @@ ChatQuietButton {
         list.push({ text: qsTr("Connect Other Models…"), connect: true })
         list.push({ separator: true })
         list.push({ header: true, text: qsTr("Effort") })
-        for (const e of backend.efforts)
-            list.push({ text: root.effortName(e), checked: backend.effort === e, effort: e })
+        if (!root.hasEfforts) {
+            list.push({ text: qsTr("No effort levels for this model"), enabled: false })
+        } else {
+            for (const e of backend.efforts) {
+                const runsAt = backend.effortFor(backend.model, e)
+                const exact = e === "" || runsAt === e
+                list.push({
+                    text: exact ? root.effortName(e)
+                                : qsTr("%1 (runs at %2)").arg(root.effortName(e), root.effortName(runsAt).toLowerCase()),
+                    checked: backend.effort === e,
+                    effort: e
+                })
+            }
+        }
         return list
     }
 

@@ -1418,6 +1418,8 @@
   "no effort levels": "sem níveis de esforço",
   "This model has no effort levels.": "Este modelo não tem níveis de esforço.",
   "This model has no %1 level; it runs at %2.": "Este modelo não tem o nível %1; corre em %2.",
+  "No effort levels for this model": "Sem níveis de esforço para este modelo",
+  "%1 (runs at %2)": "%1 (corre em %2)",
   "Ask Jarvis: “%1”": "Perguntar ao Jarvis: “%1”",
   "Search, jump anywhere, or ask Jarvis…": "Pesquise, salte para qualquer sítio ou pergunte ao Jarvis…",
   "Close (Esc)": "Fechar (Esc)",

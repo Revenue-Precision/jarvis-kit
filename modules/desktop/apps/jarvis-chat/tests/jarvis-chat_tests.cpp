@@ -10698,6 +10698,109 @@ ApplicationWindow {
         }
     }
 
+    void macModelSwitcherRespectsEffortLevels()
+    {
+        QTemporaryDir dir;
+        BackendPaths paths = fakePaths(dir, "#!/bin/sh\nexit 0\n");
+        paths.agy = dir.filePath("agy");
+        script(paths.agy, QString("#!/bin/sh\n[ \"$1\" = models ] && exec cat '%1'\nexit 0\n")
+                              .arg(QString(FIXTURES "/agy-models.txt")));
+        Backend backend(paths);
+        Theme theme(dir.path());
+        theme.setMacLook(true);
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        addActivity(context);
+        engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\nimport \"qrc:/chat\"\n"
+                        "ApplicationWindow {\n width: 600; height: 700; visible: true\n"
+                        " MacModelSwitcher { id: sw; objectName: \"switcher\"; x: 100; y: 500 }\n"
+                        " property alias items: sw.items\n"
+                        " property alias buttonText: sw.text\n"
+                        "}\n",
+                        QUrl("qrc:/MacSwitcherTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        QObject *window = engine.rootObjects().first();
+
+        // A model with no effort levels omits the effort suffix and disables the effort list.
+        backend.setEffort("high");
+        backend.setModel("gemini-pro-orchestrator");
+        QCOMPARE(window->property("buttonText").toString(), QString("Orchestrator (Carbon)"));
+        const QVariantList noEffortItems = window->property("items").toList();
+        bool foundDisabled = false;
+        for (const QVariant &entry : noEffortItems) {
+            const QVariantMap map = entry.toMap();
+            if (map.value("text").toString() == "No effort levels for this model" && !map.value("enabled", true).toBool())
+                foundDisabled = true;
+        }
+        QVERIFY(foundDisabled);
+
+        // A model with partial effort levels shows where unsupported levels fall back.
+        backend.setModel("gemini-4-carbon");
+        const QVariantList partialItems = window->property("items").toList();
+        bool foundFallback = false;
+        for (const QVariant &entry : partialItems) {
+            const QVariantMap map = entry.toMap();
+            if (map.value("effort").toString() == "max" && map.value("text").toString() == "Max (runs at high)")
+                foundFallback = true;
+        }
+        QVERIFY(foundFallback);
+    }
+
+    void readReportPreservesPath()
+    {
+        for (const bool mac : {true, false}) {
+            auto rig = kitPagesRig();
+            Backend backend(fakePaths(rig->dir, "#!/bin/sh\nexit 0\n"));
+            Kit kit(rig->paths);
+            Connections connections(connectionPaths(rig->dir));
+            const ModelsKit modelsStandIn = modelsKit(rig->dir, modelsState({}));
+            Models models(modelsStandIn.paths);
+            Theme theme(rig->dir.path());
+            theme.setMacLook(mac);
+            Translator translator(rig->dir.path() + "/language", ":/i18n");
+
+            QQmlApplicationEngine engine;
+            QQmlContext *context = engine.rootContext();
+            context->setContextProperty("translator", &translator);
+            context->setContextProperty("theme", &theme);
+            context->setContextProperty("backend", &backend);
+            context->setContextProperty("kit", &kit);
+            context->setContextProperty("connections", &connections);
+            addActivity(context);
+            context->setContextProperty("models", &models);
+            context->setContextProperty("mod", mac ? QStringLiteral("⌘") : QStringLiteral("Ctrl+"));
+            context->setContextProperty("isMac", mac);
+            context->setContextProperty("isWindows", false);
+            context->setContextProperty("macUnifiedTitleBar", mac);
+            context->setContextProperty("monoFont", QStringLiteral("monospace"));
+            engine.load(QUrl("qrc:/Main.qml"));
+            QVERIFY(!engine.rootObjects().isEmpty());
+            QObject *window = engine.rootObjects().first();
+            const QString reportPath = rig->dir.filePath("night.md");
+            QVERIFY(QMetaObject::invokeMethod(window, "readReport",
+                                              Q_ARG(QVariant, QString("Night shift")),
+                                              Q_ARG(QVariant, QString("# Done")),
+                                              Q_ARG(QVariant, reportPath)));
+            if (mac) {
+                QObject *reader = window->findChild<QObject *>("reader");
+                QVERIFY(reader);
+                QCOMPARE(reader->property("path").toString(), reportPath);
+            } else {
+                QObject *inspector = window->findChild<QObject *>("inspector");
+                QVERIFY(inspector);
+                QCOMPARE(inspector->property("filePath").toString(), reportPath);
+            }
+        }
+    }
+
     void shippedCatalogsAreValid()
     {
         for (const auto &name : QDir(":/i18n").entryList({"*.json"})) {

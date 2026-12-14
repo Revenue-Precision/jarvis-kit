@@ -9,4 +9,4 @@ cd "$ROOT/build/tests"
 
 "$QMAKE" "$ROOT/tests/jarvis-chat_tests.pro"
 make -j"$JOBS"
-QT_QPA_PLATFORM=offscreen ./jarvis-chat_tests
+QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME= ./jarvis-chat_tests

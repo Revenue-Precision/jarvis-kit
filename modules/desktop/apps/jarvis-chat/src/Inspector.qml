@@ -78,10 +78,10 @@ Rectangle {
         flick.contentY = 0
     }
     // Plain text with a title (a view's "read" button).
-    function showText(t, text) {
+    function showText(t, text, path) {
         entry = ({})
         url = ""
-        filePath = ""
+        filePath = path || ""
         jobId = ""
         prUrl = ""
         title = t

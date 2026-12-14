@@ -952,7 +952,7 @@ ApplicationWindow {
     // The Agents tab remembers Map, Cards or List while the window is open.
     property string agentsMode: "map"
     // A report to read: the Mac reader sheet, or the inspector beside the view.
-    function readReport(title, markdown) { if (isMac) reader.show(title, markdown); else inspector.showText(title, markdown) }
+    function readReport(title, markdown, path) { if (isMac) reader.show(title, markdown, path); else inspector.showText(title, markdown, path) }
     Component {
         id: agentsView
         AgentsView {
