@@ -98,14 +98,29 @@ payload["expires"] = int(time.time() + wait); payload["pid"] = os.getpid()
 f.write_text(json.dumps(payload))
 show()
 deadline = time.time() + wait
-key = ""
+key = ""; mine = True; n = 0
+
+
+def still_mine():   # a later notification with the same id (-r) has taken this one's place: it answers, this one leaves
+    try:
+        return json.loads(f.read_text()).get("pid") == os.getpid()
+    except (OSError, ValueError):
+        return True
+
+
 try:
     while time.time() < deadline:
+        n += 1
+        if replace and n % 4 == 0 and not still_mine():
+            mine = False; break
         if res.exists():
+            if replace and not still_mine():
+                mine = False; break
             key = res.read_text().strip(); break
         time.sleep(0.25)
 finally:
-    f.unlink(missing_ok=True); res.unlink(missing_ok=True)
+    if mine:
+        f.unlink(missing_ok=True); res.unlink(missing_ok=True)
 if key:
     print(key)
 sys.exit(0)

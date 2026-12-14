@@ -58,10 +58,10 @@ if [ "${1:-}" = notify-file ]; then
   agent=$(sed -nE 's#.*/jarvis/agents/([^/]+)/runs/.*#\1#p' <<<"$2")
   [ "$agent" = "${JARVIS_FIXER_ID:-report-fixer}" ] && agent=${JARVIS_FIXER_AGENT:-$agent}
   if [ -n "$agent" ]; then
-    a=$(notify-send -a Jarvis -t 0 -A default="Open session" -A open="Open session" -A report="Read report" "$3" "$4")
+    a=$(notify-send -a Jarvis -t 0 ${JARVIS_NOTIFY_REPLACE:+-r "$JARVIS_NOTIFY_REPLACE"} -A default="Open session" -A open="Open session" -A report="Read report" "$3" "$4")
     case "$a" in default|open) exec ~/.local/bin/jarvis-agent open "$agent" ;; report) exec "$0" file "$2" ;; esac; exit 0
   fi
-  a=$(notify-send -a Jarvis -t 0 -A open="Open" "$3" "$4"); [ "$a" = open ] && exec "$0" file "$2"; exit 0
+  a=$(notify-send -a Jarvis -t 0 ${JARVIS_NOTIFY_REPLACE:+-r "$JARVIS_NOTIFY_REPLACE"} -A open="Open" "$3" "$4"); [ "$a" = open ] && exec "$0" file "$2"; exit 0
 fi
 if [ "${1:-}" = file ]; then
   open_reader "$2" "$(reader_title "$2")"; exit 0

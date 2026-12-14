@@ -267,8 +267,23 @@ def from_sessions(sn, asking=()):
     return out
 
 
+def quiet_keep():
+    """Quiet mode (JARVIS_NOTIFY_MODE="quiet" in kit.env): a finished job of an agent or a scheduled job isn't listed;
+    its report stays with the agent. Returns the sources whose finished jobs are still listed, or None when not quiet."""
+    try:
+        env = (HOME / ".config/jarvis/kit.env").read_text()
+    except OSError:
+        return None
+    m = re.search(r'^JARVIS_NOTIFY_MODE="?([^"\n]*)"?', env, re.M)
+    if not m or m.group(1) != "quiet":
+        return None
+    k = re.search(r'^JARVIS_NOTIFY_KEEP="?([^"\n]*)"?', env, re.M)
+    return set((k.group(1) if k else "manual voice ask chat look tell brief").split())
+
+
 def from_jobs(sn):
     out = []
+    keep = quiet_keep()
     if not JOBS.is_dir():
         return out
     if os.access(BIN / "jarvis-jobs", os.X_OK):   # jobs whose process has gone (a crash, a restart) are stopped, not running
@@ -290,6 +305,9 @@ def from_jobs(sn):
         if key in sn:
             continue
         failed = j["status"] != "done"
+        who = re.sub(r"^(do|retry):", "", str(j.get("source", "")))
+        if keep is not None and not failed and who and who not in keep:
+            continue   # it ran and it is done: nothing here needs you
         acts = [{"key": "read", "label": "Read Report", "primary": True, "hide": True}, {"key": "dismiss", "label": "Dismiss"}]
         if failed:
             if not (d / "result.md").exists():
