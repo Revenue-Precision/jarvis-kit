@@ -412,7 +412,7 @@ uninstall)
   if grep -qE '^@~/\.config/jarvis/(kit|mac)-rules\.md$' "$CM" 2>/dev/null; then
     if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove Jarvis's lines from $CM"
     else
-      grep -vE '^@~/\.config/jarvis/(kit|mac)-rules\.md$|^# Jarvis (kit|for Mac) rules \(added by jarvis-kit\)$' "$CM" > "$CM.jk" || true
+      grep -vE '^@~/\.config/jarvis/(kit|mac|contribute)-rules\.md$|^# Jarvis (kit|for Mac|contribute) rules \(added by jarvis-kit\)$' "$CM" > "$CM.jk" || true
       cat "$CM.jk" > "$CM"; rm -f "$CM.jk"; sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$CM"; ok "removed Jarvis's lines from $CM"
     fi
   fi

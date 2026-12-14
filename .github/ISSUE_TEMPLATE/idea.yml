@@ -1,0 +1,16 @@
+name: Ideia ou pedido / Idea or request
+description: Algo que o Jarvis devia fazer. / Something Jarvis should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: O que quer conseguir fazer / What you want to be able to do
+      description: Conte o caso concreto: quem é, o que estava a tentar fazer. / Tell the real case: who you are and what you were trying to do.
+    validations:
+      required: true
+  - type: dropdown
+    id: help
+    attributes:
+      label: Quer construir isto? / Do you want to build this?
+      options: ["Sim, com ajuda / Yes, with some help", "Sim / Yes", "Não / No"]

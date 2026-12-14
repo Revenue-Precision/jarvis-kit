@@ -1,0 +1,24 @@
+name: Algo não funciona / Something doesn't work
+description: Um erro na instalação ou no uso do Jarvis. / An error installing or using Jarvis.
+labels: [bug]
+body:
+  - type: dropdown
+    id: os
+    attributes:
+      label: Computador / Computer
+      options: [Mac, Windows, Linux (Omarchy), Linux (outro / other)]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: O que aconteceu / What happened
+      description: O que fez, o que esperava e o que viu. / What you did, what you expected and what you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Resultado de `jarvis doctor` / Output of `jarvis doctor`
+      description: Apague primeiro tudo o que for pessoal (nomes, emails, caminhos). / Remove anything personal first (names, emails, paths).
+      render: text

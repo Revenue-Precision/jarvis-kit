@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# jarvis-contribute — send a change you made to Jarvis back to the project, as a pull request from your own fork.
+#   jarvis-contribute status                    what would be sent: the files you changed in your copy of the kit
+#   jarvis-contribute send "Title" [--body FILE] [--yes]
+#                                               checks the change for secrets, shows it, asks, then: makes your fork on
+#                                               GitHub if you have none, pushes the change there on its own branch and
+#                                               opens the pull request. Your copy of the kit goes back to how the
+#                                               project has it, so updates keep arriving; the change stays on its branch.
+# For anyone who can't push to the project's repository (an outside install). Nothing leaves your computer before you
+# say yes: with a terminal it asks; without one (Claude running it for you) it stops with exit 4 until it is run with
+# --yes, which Claude may add only after you agreed. It needs git and GitHub's `gh`, signed in (gh auth login).
+# The maintainers review every pull request; nothing is merged by this command.
+case "${1:-}" in -h|--help|"") awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; [ -n "${1:-}" ]; exit ;; esac
+set -u
+die() { echo "jarvis-contribute: $*" >&2; exit 1; }
+SRC=~/.local/share/jarvis-kit/source
+KIT=${JARVIS_KIT_REPO:-$(sed -n 's/^KIT_REPO=//p' "$SRC" 2>/dev/null | tr -d '"' | head -1)}
+[ -n "$KIT" ] && [ -d "$KIT/.git" ] || [ -f "$KIT/.git" ] || die "can't find your copy of the kit (no git clone at '${KIT:-?}')"
+g() { git -C "$KIT" "$@"; }
+BASE=$(g rev-parse --abbrev-ref HEAD 2>/dev/null) || die "$KIT isn't a git repository"
+[ "$BASE" != HEAD ] || die "$KIT isn't on a branch"
+g rev-parse -q --verify "origin/$BASE" >/dev/null || die "the project has no branch '$BASE' (your copy is on a branch of its own: switch back first)"
+url=$(g remote get-url origin 2>/dev/null) || die "$KIT has no 'origin' remote"
+UP=${JARVIS_CONTRIBUTE_UPSTREAM:-$(sed -E 's#^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)##; s#\.git$##; s#/$##' <<<"$url")}
+changed() { { g status --porcelain | sed 's/^...//'; g diff --name-only "origin/$BASE...HEAD"; } | sort -u; }
+
+case "$1" in
+status)
+  n=$(changed | grep -c .)
+  if [ "$n" = 0 ]; then echo "Nothing to send: your copy of the kit is as the project has it."; exit 0; fi
+  echo "$n file(s) differ from the project ($UP, branch $BASE):"; changed | sed 's/^/  /'
+  echo "Send them with: jarvis-contribute send \"What the change does\"" ;;
+send)
+  shift; title=""; body=""; yes=0
+  while [ $# -gt 0 ]; do case $1 in --yes) yes=1 ;; --body) body=${2:-}; shift ;; -*) die "unknown option $1" ;; *) [ -z "$title" ] && title=$1 || die "one title, in quotes" ;; esac; shift; done
+  [ -n "$title" ] || die "give the pull request a title: jarvis-contribute send \"What the change does\""
+  [ -z "$body" ] || [ -f "$body" ] || die "no such file: $body"
+  [[ $UP =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the kit's origin ($url) isn't a GitHub repository"
+  command -v gh >/dev/null || die "GitHub's command line (gh) is needed: install it, then run 'gh auth login'"
+  [ "$(changed | grep -c .)" -gt 0 ] || { echo "Nothing to send: your copy of the kit is as the project has it."; exit 0; }
+  # nothing with a key, a home path or a phone number in it leaves this computer
+  if [ -f "$KIT/tests/scrub.sh" ] && ! (cd "$KIT" && bash tests/scrub.sh --hard) > "${TMPDIR:-/tmp}/jarvis-contribute-scrub.$$" 2>&1; then
+    grep -A6 'FAIL' "${TMPDIR:-/tmp}/jarvis-contribute-scrub.$$" | head -30 >&2; rm -f "${TMPDIR:-/tmp}/jarvis-contribute-scrub.$$"
+    die "the change has something personal or secret in it (above). Take it out and send again; nothing was sent."
+  fi
+  rm -f "${TMPDIR:-/tmp}/jarvis-contribute-scrub.$$"
+  echo "To $UP (branch $BASE), as a pull request titled \"$title\":"; changed | sed 's/^/  /'
+  if [ $yes = 0 ]; then
+    if [ -t 0 ]; then read -r -p "Send it? [y/N] " a; [[ $a =~ ^[yYsS] ]] || { echo "Not sent."; exit 1; }
+    else echo "Not sent yet: this needs the person's yes. Ask them, then run the same command with --yes."; exit 4; fi
+  fi
+  me=$(gh api user -q .login 2>/dev/null) || die "gh isn't signed in: run 'gh auth login'"
+  [ -n "$me" ] || die "gh isn't signed in: run 'gh auth login'"
+  name=${UP#*/}
+  gh repo fork "$UP" --clone=false >/dev/null 2>&1 || gh repo view "$me/$name" >/dev/null 2>&1 || die "couldn't make your fork of $UP on GitHub"
+  GH=github.com; case $url in git@*|ssh://*) furl="git@$GH:$me/$name.git" ;; *) furl="https://$GH/$me/$name.git" ;; esac
+  furl=${JARVIS_CONTRIBUTE_FORK_URL:-$furl}
+  slug=$(tr '[:upper:]' '[:lower:]' <<<"$title" | tr -cs 'a-z0-9' '-' | sed 's/^-//; s/-$//' | cut -c1-40)
+  br="contrib/${slug:-change}-$(date +%m%d-%H%M)"
+  g checkout -q -b "$br" || die "couldn't make the branch $br"
+  if [ -n "$(g status --porcelain)" ]; then
+    g add -A
+    if g config user.email >/dev/null; then g commit -q -m "$title"
+    else at=@; g -c user.name="$me" -c user.email="$me${at}users.noreply.$GH" commit -q -m "$title"; fi || { g checkout -q "$BASE"; die "couldn't commit the change"; }
+  fi
+  # the kit's own branch goes back to the project's, so updates keep arriving; your commits stay on $br
+  back() { g branch -q -f "$BASE" "origin/$BASE" 2>/dev/null; g checkout -q "$BASE"; }
+  if ! g push -q "$furl" "$br" 2>"${TMPDIR:-/tmp}/jarvis-contribute-push.$$"; then
+    head -3 "${TMPDIR:-/tmp}/jarvis-contribute-push.$$" >&2; rm -f "${TMPDIR:-/tmp}/jarvis-contribute-push.$$"; back
+    die "couldn't push to your fork. The change is kept in $KIT on the branch $br; nothing was sent."
+  fi
+  rm -f "${TMPDIR:-/tmp}/jarvis-contribute-push.$$"
+  B=$(mktemp)
+  { if [ -n "$body" ]; then cat "$body"; else g log --reverse --format='- %s' "origin/$BASE..$br"; fi
+    printf '\n---\nSent with jarvis-contribute from a Jarvis install.\n'
+  } | sed -E -e "s#$HOME#~#g" -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+/<email>/g' > "$B"   # nothing personal leaves in the text
+  pr=$(gh pr create --repo "$UP" --base "$BASE" --head "$me:$br" --title "$title" --body-file "$B" 2>&1); rc=$?
+  pr=$(tail -1 <<<"$pr"); rm -f "$B"; back
+  if [ $rc != 0 ] || [ -z "$pr" ]; then
+    echo "$pr" >&2; die "pushed $br to your fork, but couldn't open the pull request. Open it on GitHub: https://github.com/$UP/compare/$BASE...$me:$br"
+  fi
+  echo "Pull request opened: $pr"
+  echo "The maintainers will review it. Your change is kept in $KIT on the branch $br." ;;
+*) echo "usage: jarvis-contribute status | send \"Title\" [--body FILE] [--yes]" >&2; exit 2 ;;
+esac

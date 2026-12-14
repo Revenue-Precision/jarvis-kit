@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # jarvis-ctl — one place to read and flip Jarvis settings (used by the bar panel).
 #   jarvis-ctl status                 JSON of every switch
-#   jarvis-ctl set <key> on|off       keys: voice wake gestures saver theme nudges work pushrule updates trust send;
+#   jarvis-ctl set <key> on|off       keys: voice wake gestures saver theme nudges work pushrule updates trust send
+#                                     contribute (Claude offers a pull request from your fork; off unless you switch it on);
 #                                     on a Mac also tray-permissions
 #                                     (answer Claude Code permission requests from the Needs-you list; default on) and
 #                                     tray-permissions-jobs (the same for background jobs and agent runs; default off)
@@ -85,9 +86,9 @@ status)
     --argjson trayPermissionsJobs "$(b test "${JARVIS_TRAY_PERMISSIONS_JOBS:-off}" = on)" \
     --argjson antigravity "$(b has_antigravity)" \
     --argjson limits "$(l=$(~/.local/bin/jarvis-limits status 2>/dev/null) && [ -n "$l" ] && echo "$l" || echo null)" \
-    --argjson work "$(b has_work)" --argjson pushrule "$(b team_on JARVIS_KIT_RULES)" --argjson updates "$(b team_on JARVIS_AUTO_UPDATE)" \
+    --argjson contribute "$(b test "${JARVIS_CONTRIBUTE:-0}" = 1)" --argjson work "$(b has_work)" --argjson pushrule "$(b team_on JARVIS_KIT_RULES)" --argjson updates "$(b team_on JARVIS_AUTO_UPDATE)" \
     --argjson trust "$(b team_on JARVIS_TRUST_ALL)" --argjson send "$(b team_on JARVIS_DO_SEND)" \
-    '{work:$work, pushrule:$pushrule, updates:$updates, trust:$trust, send:$send} + {voice:$voice, wake:$wake, gestures:$gestures, saver:$saver, saverHolding:$saverHolding, onBattery:$onBattery,
+    '{work:$work, pushrule:$pushrule, updates:$updates, trust:$trust, send:$send} + {contribute: $contribute} + {voice:$voice, wake:$wake, gestures:$gestures, saver:$saver, saverHolding:$saverHolding, onBattery:$onBattery,
       theme:$theme, motion:$motion, nudges:$nudges, speaking:$speaking, focus:$focus, agents:$agents,
       trayPermissions:$trayPermissions, trayPermissionsJobs:$trayPermissionsJobs, antigravity:$antigravity, claudeLimits:$limits}' ;;
 set)
@@ -111,6 +112,16 @@ set)
       env_set "$kk" "$([ "$v" = on ] && echo 1 || echo 0)"
       # shellcheck disable=SC2086
       if [ "$v" = on ]; then systemctl --user enable --now $units 2>/dev/null; else systemctl --user disable --now $units 2>/dev/null; fi ;;
+    contribute)   # opt-in, for installs that can't push to the kit: one line in ~/.claude/CLAUDE.md tells Claude to offer a pull request from your fork (jarvis-contribute)
+      env_set JARVIS_CONTRIBUTE "$([ "$v" = on ] && echo 1 || echo 0)"
+      M=~/.claude/CLAUDE.md; CI="@~/.config/jarvis/contribute-rules.md"; CH="# Jarvis contribute rules (added by jarvis-kit)"
+      if [ "$v" = on ]; then
+        tr -d '\r' < "$M" 2>/dev/null | grep -qxF "$CI" || { mkdir -p ~/.claude; [ -f "$M" ] && cp -p "$M" "$M.bak.$(date +%s)"; printf '\n%s\n%s\n' "$CH" "$CI" >> "$M"; }
+      elif tr -d '\r' < "$M" 2>/dev/null | grep -qxF "$CI"; then
+        cp -p "$M" "$M.bak.$(date +%s)"
+        awk -v BINMODE=3 -v want="$CI" -v head="$CH" '{ l = $0; sub(/\r$/, "", l) } l == want || l == head { next } { print }' "$M" > "$M.jk" || true
+        cat "$M.jk" > "$M"; rm -f "$M.jk"
+      fi ;;
     pushrule)   # one line in ~/.claude/CLAUDE.md; the rest of the file is never touched (a copy is kept first)
       env_set JARVIS_KIT_RULES "$([ "$v" = on ] && echo 1 || echo 0)"
       M=~/.claude/CLAUDE.md
