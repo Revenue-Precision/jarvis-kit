@@ -124,6 +124,79 @@ Item {
             }
         }
 
+        // Claude's own limits: the 5-hour and the weekly window, as Claude Code reports them to its status line
+        // (jarvis-limits). Off until switched on here: it sets Claude Code's status line, keeping the person's own.
+        PageCard {
+            id: claudeLimits
+            objectName: "claudeLimitsCard"
+            readonly property var l: kit.status.claudeLimits || ({})
+            readonly property bool on: l.on === true
+            readonly property var windows: [[qsTr("5-hour limit"), l.five_hour], [qsTr("Weekly limit"), l.seven_day]].filter(w => !!w[1])
+            visible: kit.available && kit.status.claudeLimits !== undefined && kit.status.claudeLimits !== null
+            width: parent.width
+            title: qsTr("Claude limits")
+            MacText {
+                visible: !claudeLimits.on || claudeLimits.windows.length === 0
+                width: parent.width
+                role: "callout"
+                secondary: true
+                wrapMode: Text.Wrap
+                text: !claudeLimits.on ? qsTr("See how much of your Claude plan is used: the 5-hour limit and the weekly limit. Jarvis reads them from Claude Code's status line; the one you have keeps working.")
+                                       : qsTr("No numbers yet. They arrive after your next Claude Code reply in a terminal.")
+            }
+            Item {
+                visible: !claudeLimits.on
+                width: parent.width
+                height: limitsOn.height + 8
+                MacButton {
+                    id: limitsOn
+                    objectName: "claudeLimitsOn"
+                    anchors.bottom: parent.bottom
+                    size: "small"
+                    text: qsTr("Show My Claude Limits")
+                    onClicked: { kit.setSwitch("limits", true); kit.refresh() }
+                }
+            }
+            Repeater {
+                model: claudeLimits.on ? claudeLimits.windows : []
+                delegate: Item {
+                    id: limitRow
+                    required property var modelData
+                    readonly property real used: Math.max(0, Math.min(1, Number(modelData[1].used) || 0))
+                    width: parent ? parent.width : 0
+                    height: 30
+                    MacText { role: "callout"; text: limitRow.modelData[0] }
+                    MacText {
+                        anchors.right: parent.right
+                        role: "callout"
+                        secondary: true
+                        tabular: true
+                        text: Math.round(limitRow.used * 100) + "%  ·  " + qsTr("resets %1").arg(Qt.formatDateTime(new Date(limitRow.modelData[1].resets * 1000), "ddd HH:mm"))
+                    }
+                    Rectangle {
+                        y: 20
+                        width: parent.width
+                        height: 4
+                        radius: 2
+                        color: theme.fillSubtle
+                        Rectangle {
+                            width: parent.width * limitRow.used
+                            height: parent.height
+                            radius: 2
+                            color: limitRow.used > 0.85 ? theme.dangerText : limitRow.used > 0.6 ? theme.warning : theme.accent
+                        }
+                    }
+                }
+            }
+            MacText {
+                visible: claudeLimits.on && claudeLimits.windows.length > 0 && (claudeLimits.l.at || 0) > 0
+                width: parent.width
+                role: "caption"
+                secondary: true
+                text: qsTr("As of %1, your last Claude Code reply in a terminal.").arg(Qt.formatDateTime(new Date((claudeLimits.l.at || 0) * 1000), "ddd HH:mm"))
+            }
+        }
+
         // Antigravity's limits beside Claude's (the default look's Usage has them), when agy is installed.
         PageCard {
             objectName: "agyUsageCard"

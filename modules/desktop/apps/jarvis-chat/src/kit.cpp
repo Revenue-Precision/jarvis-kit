@@ -216,7 +216,8 @@ void Kit::refresh() {
 
 void Kit::setSwitch(const QString &key, bool on) {
     static const QStringList keys{"voice", "wake", "gestures", "saver", "theme", "nudges",
-                                  "work", "pushrule", "updates", "trust", "send"};  // the last five: what a team install switches on
+                                  "work", "pushrule", "updates", "trust", "send",  // these five: what a team install switches on
+                                  "limits"};  // Claude's limits on the Usage page (jarvis-limits)
     if (!keys.contains(key))
         return;
     m_status.insert(key, on);  // flip it now, confirm on refresh

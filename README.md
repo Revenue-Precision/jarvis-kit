@@ -6,7 +6,7 @@ O Jarvis é um coordenador de agentes de IA. Corre no seu próprio computador, l
 põe vários agentes a trabalhar ao mesmo tempo. É o que usamos todos os dias na
 [Revenue Precision](https://revenueprecision.com): email, reuniões, tarefas, custos, marketing, candidaturas a apoios.
 
-É código aberto (licença [MIT](LICENSE)), para qualquer pessoa ou empresa usar.
+É código aberto (licença [MIT](LICENSE)), para qualquer pessoa ou empresa usar. As apps em `modules/desktop/apps/` trazem o seu próprio ficheiro LICENSE.
 
 - **No seu computador.** Os agentes correm na sua máquina, com a sua conta Claude.
 - **Com as suas ferramentas.** Email, calendário, Slack, GitHub e o que mais tiver ligado ao Claude.

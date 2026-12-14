@@ -35,6 +35,12 @@ case "${1:-}" in
     cw=$(jq -r '[.limits[]? | select(.label|test("^Weekly")) | .percent][0] // 0 | . * 100 | floor' "$cl" 2>/dev/null || echo 0)
     c5r=$(jq -r '[.limits[]? | select(.label|test("5-hour")) | .resetsAt][0] // ""' "$cl" 2>/dev/null)
     cwr=$(jq -r '[.limits[]? | select(.label|test("^Weekly")) | .resetsAt][0] // ""' "$cl" 2>/dev/null)
+    # no Omarchy cache (a Mac, Windows, another desktop): what Claude Code told jarvis-limits, when that is switched on
+    if [ -z "$cl" ] && [ -x ~/.local/bin/jarvis-limits ]; then
+      lj=$(~/.local/bin/jarvis-limits status 2>/dev/null)
+      c5=$(jq -r '(.five_hour.used // 0) * 100 | floor' <<<"$lj" 2>/dev/null || echo 0); cw=$(jq -r '(.seven_day.used // 0) * 100 | floor' <<<"$lj" 2>/dev/null || echo 0)
+      c5r=$(jq -r '.five_hour.resets // empty | "@\(.)"' <<<"$lj" 2>/dev/null); cwr=$(jq -r '.seven_day.resets // empty | "@\(.)"' <<<"$lj" 2>/dev/null)
+    fi
     c5r=$([ -n "$c5r" ] && date -d "$c5r" +%H:%M 2>/dev/null); cwr=$([ -n "$cwr" ] && date -d "$cwr" '+%a %H:%M' 2>/dev/null)
     [ -n "${chg:-}" ] || chg=$(cat /sys/class/power_supply/BAT*/status 2>/dev/null | head -1)
     [ -n "${temp:-}" ] || temp=$(awk '{printf "%d", $1/1000}' /sys/class/thermal/thermal_zone0/temp 2>/dev/null); temp=${temp:-0}
