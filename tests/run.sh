@@ -6,6 +6,9 @@ export JARVIS_WEEKEND=1   # agent-run tests must not depend on the day of the we
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 KIT=$PWD; ME_HOME=$HOME; pass=0; failn=0
+# The installs below are team installs (work module, kit rules for Claude, automatic updates, folder trust), as every
+# install was before the choice existed (install.sh --team). An outside install is checked in tests/mac/checks_outside.sh.
+export JARVIS_TEAM=1
 T=${TEST_TMP:-$(mktemp -d)}
 ok()   { echo "  PASS $*"; pass=$((pass+1)); }
 bad()  { echo "  FAIL $*"; failn=$((failn+1)); }

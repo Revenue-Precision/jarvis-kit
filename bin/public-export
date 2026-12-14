@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# public-export — write the copy of the kit that can be published, and check it.
+#
+#   bin/public-export DIR            the last commit, without what .gitattributes marks export-ignore (the team's server
+#                                    preset, deploy notes, internal audits, the agent-loop roles, the landing page)
+#   bin/public-export --check        the same into a temporary folder, removed afterwards: only the checks
+#
+# The git history of this repo holds things a public copy must not (names of clients' projects, internal notes), and
+# making the repo itself public would publish all of it. Publish this export as its own repo instead: no history comes
+# with it.
+#
+# Checks, after exporting: nothing export-ignored is there; every shell script parses; and no line has a word from your
+# own list of words that must never be published, ~/.config/jarvis/public-denylist (one word or phrase per line, for
+# example each client's name; the list itself is never in the repo). Exit 0: fit to publish as far as this can tell.
+set -euo pipefail
+case "${1:-}" in -h|--help|"") awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; [ -n "${1:-}" ]; exit ;; esac
+KIT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+git -C "$KIT" rev-parse --git-dir >/dev/null 2>&1 || { echo "public-export: $KIT is not a git clone" >&2; exit 2; }
+if [ "$1" = --check ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-public.XXXXXX"); trap 'rm -rf "${OUT:?}"' EXIT
+else
+  OUT=$1; mkdir -p "$OUT"
+  [ -z "$(ls -A "$OUT")" ] || { echo "public-export: $OUT is not empty" >&2; exit 2; }
+  OUT=$(cd "$OUT" && pwd)
+fi
+[ -z "$(git -C "$KIT" status --porcelain)" ] || echo "note: uncommitted changes are not in the export (it is the last commit)"
+git -C "$KIT" archive HEAD | tar -x -C "$OUT"
+fail=0
+echo "== left out"
+while read -r pat attr; do
+  [ "$attr" = export-ignore ] || continue
+  if [ -e "$OUT/${pat%/}" ]; then echo "   FAIL still there: $pat"; fail=1; else echo "   $pat"; fi
+done < <(grep -vE '^[[:space:]]*(#|$)' "$KIT/.gitattributes")
+echo "== scripts parse"
+bad=0
+while IFS= read -r -d '' f; do
+  case $(head -c 64 "$f" | head -1) in
+    '#!'*bash*) bash -n "$f" 2>/dev/null || { echo "   FAIL $f"; bad=1; } ;;
+  esac
+done < <(find "$OUT" -type f -not -path '*/.git/*' \( -name '*.sh' -o -path '*/bin/*' \) -print0)
+[ "$bad" = 0 ] && echo "   all" || fail=1
+echo "== your list of words that must not be published"
+LIST=${JARVIS_PUBLIC_DENYLIST:-$HOME/.config/jarvis/public-denylist}
+if [ -s "$LIST" ]; then
+  hits=$(grep -rnIiF -f <(grep -vE '^[[:space:]]*(#|$)' "$LIST") "$OUT" 2>/dev/null | sed "s|^$OUT/||" || true)
+  if [ -n "$hits" ]; then echo "$hits" | cut -c1-160 | sed 's/^/   FAIL /'; fail=1; else echo "   none found"; fi
+else echo "   no list at $LIST: not checked (make one, a word or phrase per line)"; fi
+echo
+if [ "$fail" = 0 ]; then echo "public-export: $(find "$OUT" -type f | wc -l | tr -d ' ') files$([ "$1" = --check ] || echo " in $OUT"), checks passed"
+else echo "public-export: checks FAILED"; exit 1; fi
