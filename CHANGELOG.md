@@ -17,6 +17,7 @@
 - **`jarvis-kit setup-local` picks the stronger model on 16 GB.** A computer with 16 to 23 GB now gets `qwen3.5:9b` where it got `qwen3.5:4b`: on a 16 GB M3 it answered 16 of 16 test questions right against 12, at 19 tokens a second against 23. This changes the default for a new `setup-local` run only; a model you already set up stays, and `--model qwen3.5:4b` (or `JARVIS_LOCAL_MODEL`) keeps the smaller one.
 
 ### Fixed
+- **The team's release list is back in the kit, beside the work module.** The template every install gets (`release.json`) stays empty, and the team's own list of projects is kept in `modules/work/extras/release.team.json.tmpl`, left out of the public copy. The release test that expected the list passes again. An install that already has `release.json` keeps it.
 - **The release list no longer ships filled in.** `~/.config/jarvis/release.json` came pre-filled with the company's own repos on every install with the work module. A new install now gets an empty list with an example; a release.json that is already on a computer is not touched. The owner of the releases keeps their own file.
 - **Mac: `install-mac.sh` stops when Hammerspoon can't be installed.** It said "run this again" and then carried on installing Jarvis without it.
 - **Landing page: Windows is shown as coming soon.** The page handed out the Windows install line although that installer has not yet been run on a real PC from start to finish. The Windows tab now says it is on its way; Mac and Linux are unchanged.
