@@ -38,7 +38,57 @@ function inline(text, style) {
     return s
 }
 
-// Prose as blocks: {type: "p"|"h"|"li"|"quote"|"rule", text, level, marker, indent}
+// A table row's cells: split on "|" (not one escaped as \| or inside `code`), without the outer pipes.
+function cells(line) {
+    let s = line.trim()
+    if (s.startsWith("|")) s = s.slice(1)
+    if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1)
+    const out = []
+    let cur = "", code = false
+    for (let i = 0; i < s.length; ++i) {
+        const c = s[i]
+        if (c === "\\" && s[i + 1] === "|") { cur += "|"; ++i; continue }
+        if (c === "`") code = !code
+        if (c === "|" && !code) { out.push(cur.trim()); cur = ""; continue }
+        cur += c
+    }
+    out.push(cur.trim())
+    return out
+}
+
+// The line under a table's header: | --- | :---: | ---: |
+function isTableRule(line) {
+    const t = line.trim()
+    return t.includes("-") && t.includes("|") || /^:?-{3,}:?$/.test(t)
+        ? cells(t).every(c => /^:?-+:?$/.test(c)) : false
+}
+
+// A table as { head: [cells], align: ["left"|"center"|"right"], rows: [[cells]] } (JSON in a block's text)
+function table(lines) {
+    const head = cells(lines[0])
+    const align = cells(lines[1]).map(c => c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : "left")
+    const rows = lines.slice(2).map(l => {
+        const r = cells(l)
+        while (r.length < head.length) r.push("")
+        return r.slice(0, head.length)
+    })
+    while (align.length < head.length) align.push("left")
+    return { head: head, align: align.slice(0, head.length), rows: rows }
+}
+
+// A table as Qt rich text: a header row in semibold on a faint fill, a hairline under each row, cells wrapping.
+//   style: inline()'s, plus { line, headFill }
+function tableHtml(json, style) {
+    const t = JSON.parse(json)
+    const cell = (text, a, head) => "<td align=\"" + a + "\" style=\"padding:6px 10px; border-bottom:1px solid " + style.line
+        + (head ? "; background-color:" + style.headFill + "; font-weight:600" : "") + "\">" + inline(text, style) + "</td>"
+    let s = "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse; line-height:20px\">"
+    s += "<tr>" + t.head.map((c, i) => cell(c, t.align[i], true)).join("") + "</tr>"
+    for (const r of t.rows) s += "<tr>" + r.map((c, i) => cell(c, t.align[i], false)).join("") + "</tr>"
+    return s + "</table>"
+}
+
+// Prose as blocks: {type: "p"|"h"|"li"|"quote"|"rule"|"table", text, level, marker, indent}
 function blocks(markdown) {
     const out = []
     const lines = markdown.replace(/\r/g, "").split("\n")
@@ -52,6 +102,17 @@ function blocks(markdown) {
         const trimmed = line.trim()
         let m
         if (trimmed.length === 0) { flush(); continue }
+        // a table: a row of cells, the rule under its header, then the rows (the text is the table as JSON)
+        if (trimmed.includes("|") && i + 1 < lines.length && isTableRule(lines[i + 1])
+            && cells(trimmed).length === cells(lines[i + 1]).length) {
+            flush()
+            const rows = [trimmed, lines[i + 1].trim()]
+            i += 2
+            while (i < lines.length && lines[i].trim().length && lines[i].includes("|")) rows.push(lines[i++].trim())
+            --i
+            out.push({ type: "table", text: JSON.stringify(table(rows)) })
+            continue
+        }
         if ((m = trimmed.match(/^(#{1,6})\s+(.*)$/))) {
             flush(); out.push({ type: "h", level: m[1].length, text: m[2].replace(/\s+#+$/, "") }); continue
         }
@@ -111,6 +172,25 @@ const KEYWORDS = ("if else elif for while do return function const let var class
     + "struct public private protected static void int float double bool char auto fn pub use mod match impl "
     + "lambda pass with as echo then fi done esac local readonly property signal import package func go defer").split(" ")
 
+const KEYWORD = Object.create(null)
+for (const word of KEYWORDS) KEYWORD[word] = true
+
+// What highlight() looks for, each tried at one place in the code (sticky: `y`), so a
+// block of n characters is read once, not copied once per word.
+const AT = {
+    blockComment: /\/\*[\s\S]*?(\*\/|$)/y, lineComment: /\/\/[^\n]*/y, hashComment: /#[^\n]*/y,
+    markupComment: /<!--[\s\S]*?(-->|$)/y,
+    string: /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)/y,
+    atRule: /@[\w-]+/y, property: /[\w-]+(?=\s*:)/y, selector: /[.#]?[A-Za-z_][\w-]*/y, colon: /\s*:/y,
+    nested: /[.#][A-Za-z_][\w-]*(?=[^;{}]*\{)/y,
+    number: /-?\d+(\.\d+)?(px|em|rem|%|fr|vh|vw|ms|s|pt|deg)?\b/y, word: /[A-Za-z_$][\w$]*/y
+}
+function at(pattern, code, i) {
+    pattern.lastIndex = i
+    const m = pattern.exec(code)
+    return m ? m[0] : ""
+}
+
 // Code as rich text with muted syntax colours.
 //   syn: { keyword, property, number, string, selector, comment }
 function highlight(code, language, syn) {
@@ -121,42 +201,51 @@ function highlight(code, language, syn) {
     let out = ""
     let i = 0
     let depth = 0   // CSS: inside a { } block
+    let open = 0    // CSS: the ( and ) so far (a name inside parentheses is not a selector)
+    let closed = 0
     const n = code.length
+    // moves past what was just read, counting its parentheses
+    const past = (text) => {
+        if (css)
+            for (let k = 0; k < text.length; ++k) {
+                const c = text.charCodeAt(k)
+                if (c === 40) ++open
+                else if (c === 41) ++closed
+            }
+        i += text.length
+    }
     while (i < n) {
-        const rest = code.slice(i)
         let m
-        if ((m = rest.match(/^\/\*[\s\S]*?(\*\/|$)/)) || (!css && (m = rest.match(/^\/\/[^\n]*/)))
-                || (hashComments && (m = rest.match(/^#[^\n]*/))) || (m = rest.match(/^<!--[\s\S]*?(-->|$)/))) {
-            out += span(syn.comment, m[0]); i += m[0].length; continue
+        if ((m = at(AT.blockComment, code, i)) || (!css && (m = at(AT.lineComment, code, i)))
+                || (hashComments && (m = at(AT.hashComment, code, i))) || (m = at(AT.markupComment, code, i))) {
+            out += span(syn.comment, m); past(m); continue
         }
-        if ((m = rest.match(/^("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)/))) {
-            out += span(syn.string, m[0]); i += m[0].length; continue
+        if ((m = at(AT.string, code, i))) {
+            out += span(syn.string, m); past(m); continue
         }
         if (css) {
-            if ((m = rest.match(/^@[\w-]+/))) { out += span(syn.keyword, m[0]); i += m[0].length; continue }
-            if (rest[0] === "{") { depth++; out += "{"; i++; continue }
-            if (rest[0] === "}") { depth = Math.max(0, depth - 1); out += "}"; i++; continue }
-            if ((m = rest.match(/^[\w-]+(?=\s*:)/)) && (depth > 0 || /^\s*\(/.test(code.slice(Math.max(0, i - 1), i)) || code[i - 1] === "(")) {
-                out += span(syn.property, m[0]); i += m[0].length; continue
+            if ((m = at(AT.atRule, code, i))) { out += span(syn.keyword, m); past(m); continue }
+            if (code[i] === "{") { depth++; out += "{"; i++; continue }
+            if (code[i] === "}") { depth = Math.max(0, depth - 1); out += "}"; i++; continue }
+            if ((m = at(AT.property, code, i)) && (depth > 0 || code[i - 1] === "(")) {
+                out += span(syn.property, m); past(m); continue
             }
-            if (depth === 0 && (m = rest.match(/^[.#]?[A-Za-z_][\w-]*/)) && !/^\s*:/.test(code.slice(i + m[0].length))) {
-                const before = code.slice(0, i)
-                const inParens = (before.match(/\(/g) || []).length > (before.match(/\)/g) || []).length
-                out += inParens ? escape(m[0]) : span(syn.selector, m[0]); i += m[0].length; continue
+            if (depth === 0 && (m = at(AT.selector, code, i)) && !at(AT.colon, code, i + m.length)) {
+                out += open > closed ? escape(m) : span(syn.selector, m); past(m); continue
             }
-            if (depth > 0 && (m = rest.match(/^[.#][A-Za-z_][\w-]*(?=[^;{}]*\{)/))) {
-                out += span(syn.selector, m[0]); i += m[0].length; continue
+            if (depth > 0 && (m = at(AT.nested, code, i))) {
+                out += span(syn.selector, m); past(m); continue
             }
         }
-        if ((m = rest.match(/^-?\d+(\.\d+)?(px|em|rem|%|fr|vh|vw|ms|s|pt|deg)?\b/)) && !/[\w$]/.test(code[i - 1] || "")) {
-            out += span(syn.number, m[0]); i += m[0].length; continue
+        if ((m = at(AT.number, code, i)) && !/[\w$]/.test(code[i - 1] || "")) {
+            out += span(syn.number, m); past(m); continue
         }
-        if ((m = rest.match(/^[A-Za-z_$][\w$]*/))) {
-            const word = m[0]
-            out += !css && KEYWORDS.indexOf(word) >= 0 ? span(syn.keyword, word) : escape(word)
-            i += word.length; continue
+        if ((m = at(AT.word, code, i))) {
+            out += !css && KEYWORD[m] === true ? span(syn.keyword, m) : escape(m)
+            past(m); continue
         }
-        out += escape(rest[0]); i++
+        const c = code[i]
+        out += escape(c); past(c)
     }
     return out
 }

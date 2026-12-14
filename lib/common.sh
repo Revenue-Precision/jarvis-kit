@@ -216,7 +216,7 @@ pkg_cmd() {   # how to install a package on this machine
 have_dep() {
   case $1 in
     pyyaml) (cd / && "${JARVIS_PYTHON:-python3}" -c 'import yaml') ;;
-    python3) if is_windows; then (cd / && python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'); else command -v python3; fi ;;   # Windows: not the Store placeholder
+    python3) if is_windows; then (cd / && python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 9))'); else command -v python3; fi ;;   # Windows: not the Store placeholder
     *) command -v "$1" ;;
   esac >/dev/null 2>&1
 }

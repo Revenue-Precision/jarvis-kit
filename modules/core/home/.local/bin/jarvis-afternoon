@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # 15:00 nudge: speak open tasks (if any).
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 n=$(~/.local/bin/jtask count); [ "$n" -gt 0 ] || exit 0
 list=$(~/.local/bin/jtask list | sed -E 's/^\[ \] #[0-9]+ //; s/  \(added.*//' | head -5 | paste -sd ';' - | sed 's/;/, and /g')

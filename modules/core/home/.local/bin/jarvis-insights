@@ -7,6 +7,7 @@
 Everything except the tips is counted locally for free. Tips are cached in
 ~/.local/state/jarvis/insights.json and refreshed in the background when over a day old.
 """
+if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
 import json, os, re, subprocess, sys, time
 from collections import Counter
 

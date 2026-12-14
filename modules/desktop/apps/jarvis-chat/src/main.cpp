@@ -1,6 +1,7 @@
 // jarvis-chat — a friendly chat window over Jarvis (Claude Code), for people
 // who would rather not use a terminal.
 
+#include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QIcon>
@@ -8,11 +9,14 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QQmlExpression>
+#include <QTimer>
 #include <QUrl>
 #include <cstdio>
 
 #include "backend.h"
 #include "connections.h"
+#include "models.h"
 #include "kit.h"
 #include "theme.h"
 #include "translator.h"
@@ -43,9 +47,14 @@ int main(int argc, char *argv[]) {
             return 0;
         }
         if (arg == "--help" || arg == "-h") {
-            std::printf("Usage: jarvis-chat [--view VIEW]\nA chat window over Jarvis (Claude Code). Settings shows "
-                        "where conversations are kept.\n  --view VIEW  open on one of the views (%s); when the "
-                        "window is already open, it comes forward on that view\n",
+            std::printf("Usage: jarvis-chat [--view VIEW] [--agent-chat KIND:AGENT] [--continue-report FILE]\nA chat window over Jarvis (Claude "
+                        "Code). Settings shows where conversations are kept.\n  --view VIEW  open on one of the views "
+                        "(%s); when the window is already open, it comes forward on that view\n"
+                        "  --agent-chat KIND:AGENT  open a chat with one of the kit's agents (talk:<id>, resume:<id> "
+                        "for a scheduled agent, session:<name> for a product agent); jarvis-agents and jarvis-agent "
+                        "use it\n"
+                        "  --continue-report FILE  open a new chat that carries on from a report (a job's result, a "
+                        "brief): the report is attached, in the job's folder\n",
                         qPrintable(ViewRequests::views().join(", ")));
             return 0;
         }
@@ -55,6 +64,8 @@ int main(int argc, char *argv[]) {
         arguments << QString::fromLocal8Bit(argv[i]);
     QString viewError;
     const QString initialView = ViewRequests::parse(arguments, &viewError);
+    const QString initialAgent = viewError.isEmpty() ? ViewRequests::parseAgent(arguments, &viewError) : QString();
+    const QString initialReport = viewError.isEmpty() ? ViewRequests::parseReport(arguments, &viewError) : QString();
     if (!viewError.isEmpty()) {
         std::fprintf(stderr, "jarvis-chat: %s\n", qPrintable(viewError));
         return 2;
@@ -66,6 +77,8 @@ int main(int argc, char *argv[]) {
     // login shell's PATH can take seconds on a Mac), so a launch made while
     // it starts is handed over instead of opening a second window.
     ViewRequests viewRequests(initialView);
+    viewRequests.setInitialAgent(initialAgent);
+    viewRequests.setInitialReport(initialReport);
     if (viewRequests.start() == ViewRequests::HandedOver)
         return 0;
 
@@ -82,12 +95,23 @@ int main(int argc, char *argv[]) {
     app.setDesktopFileName("jarvis-chat");
     app.setWindowIcon(QIcon::fromTheme("jarvis-chat"));
 
-    // On a Mac the controls are drawn by the app's own Mac components (src/mac),
-    // over the plain Basic style; Linux keeps Material.
-#ifdef Q_OS_MACOS
-    QQuickStyle::setStyle("Basic");
-#else
-    QQuickStyle::setStyle("Material");
+    // On a Mac and on Windows the controls are drawn by the app's own Mac
+    // components (src/mac), over the plain Basic style; Linux keeps Material
+    // (and so does Windows with JARVIS_CHAT_LOOK=classic).
+    const bool macLook = Theme::macLook();
+    QQuickStyle::setStyle(macLook ? "Basic" : "Material");
+#ifdef Q_OS_WIN
+    if (macLook) {
+        // Windows 11's own face has the Medium and Semibold weights the design uses; Windows 10 keeps Segoe UI.
+        for (const char *family : {"Segoe UI Variable Text", "Segoe UI Variable"}) {
+            if (QFontDatabase::hasFamily(family)) {
+                QFont font = app.font();
+                font.setFamily(QString::fromLatin1(family));
+                app.setFont(font);
+                break;
+            }
+        }
+    }
 #endif
 
     // Installed before anything is translated, and every qsTr() binding is
@@ -100,6 +124,7 @@ int main(int argc, char *argv[]) {
     Backend backend(BackendPaths::defaults(), &picker);
     Kit kit;
     Connections connections;
+    Models models;
     backend.setSpeechLanguage(translator.language());
     QObject::connect(&translator, &Translator::changed, &backend,
                      [&] { backend.setSpeechLanguage(translator.language()); });
@@ -111,28 +136,34 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("kit", &kit);
     engine.rootContext()->setContextProperty("connections", &connections);
+    engine.rootContext()->setContextProperty("models", &models);
     engine.rootContext()->setContextProperty("viewRequests", &viewRequests);
-    // Shortcut labels: Qt maps Ctrl to Command on a Mac, so say so.
+    // isMac says the Mac design is drawn: on a Mac, and on Windows (see
+    // Theme::macLook). What only macOS has (⌘ and the other key glyphs, the
+    // unified title bar, the island, the Jarvis menu) asks isWindows as well.
+    // JARVIS_CHAT_AS=windows on a Mac draws the window as Windows gets it
+    // (its keys, wording and standard title bar), for pictures and checks.
 #ifdef Q_OS_MACOS
-    engine.rootContext()->setContextProperty("mod", QStringLiteral("⌘"));
-    engine.rootContext()->setContextProperty("isMac", true);
+    const bool asWindows = qEnvironmentVariable("JARVIS_CHAT_AS") == "windows";
+    // Shortcut labels: Qt maps Ctrl to Command on a Mac, so say so.
+    engine.rootContext()->setContextProperty("mod", asWindows ? QStringLiteral("Ctrl+") : QStringLiteral("⌘"));
     // The content runs under a transparent, 52 pt unified title bar (theme_mac.mm);
     // JARVIS_NATIVE_TITLEBAR=1 keeps the standard title bar instead.
-    const bool unified = qEnvironmentVariable("JARVIS_NATIVE_TITLEBAR") != "1";
+    const bool unified = qEnvironmentVariable("JARVIS_NATIVE_TITLEBAR") != "1" && !asWindows;
+#else
+    const bool asWindows = false;
+    const bool unified = false;
+    Q_UNUSED(asWindows)
+    engine.rootContext()->setContextProperty("mod", QStringLiteral("Ctrl+"));
+#endif
+    engine.rootContext()->setContextProperty("isMac", macLook);
     engine.rootContext()->setContextProperty("macUnifiedTitleBar", unified);
     engine.rootContext()->setContextProperty("monoFont", theme.monoFamily());
-#else
-    engine.rootContext()->setContextProperty("mod", QStringLiteral("Ctrl+"));
-    engine.rootContext()->setContextProperty("isMac", false);
-    engine.rootContext()->setContextProperty("macUnifiedTitleBar", false);
-    engine.rootContext()->setContextProperty("monoFont",
-                                             QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
-#endif
     // Windows: the Omarchy-only switches (wake word, gestures, HUD, nudges) are left out, and its keys are Win+Alt.
 #ifdef Q_OS_WIN
     engine.rootContext()->setContextProperty("isWindows", true);
 #else
-    engine.rootContext()->setContextProperty("isWindows", false);
+    engine.rootContext()->setContextProperty("isWindows", asWindows);
 #endif
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
@@ -147,6 +178,34 @@ int main(int argc, char *argv[]) {
     }
 #endif
     backend.checkSignIn();
+
+    // Pictures of the app for the docs and the website (no effect unless set):
+    //   JARVIS_CHAT_SNAPSHOT=out.png       draw the window into out.png after a few seconds, then quit
+    //   JARVIS_CHAT_SNAPSHOT_SIZE=1280x800 the window's size first
+    //   JARVIS_CHAT_SNAPSHOT_QML='…'       QML run on the window first (e.g. win.openChat("<id>"))
+    // The window draws itself (QQuickWindow::grabWindow): no screen recording, nothing else on the screen.
+    const QString snapshot = qEnvironmentVariable("JARVIS_CHAT_SNAPSHOT");
+    if (!snapshot.isEmpty()) {
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        const QStringList size = qEnvironmentVariable("JARVIS_CHAT_SNAPSHOT_SIZE").split('x');
+        if (window && size.size() == 2 && size[0].toInt() > 0 && size[1].toInt() > 0)
+            window->resize(size[0].toInt(), size[1].toInt());
+        const QString code = qEnvironmentVariable("JARVIS_CHAT_SNAPSHOT_QML");
+        QTimer::singleShot(1500, &app, [&engine, code] {
+            if (code.isEmpty())
+                return;
+            QQmlExpression expression(engine.rootContext(), engine.rootObjects().first(), code);
+            expression.evaluate();
+            if (expression.hasError())
+                std::fprintf(stderr, "snapshot QML: %s\n", qPrintable(expression.error().toString()));
+        });
+        const int wait = qEnvironmentVariableIntValue("JARVIS_CHAT_SNAPSHOT_WAIT");
+        QTimer::singleShot(wait > 0 ? wait : 6000, &app, [window, snapshot] {
+            if (window && !window->grabWindow().save(snapshot))
+                std::fprintf(stderr, "snapshot: couldn't write %s\n", qPrintable(snapshot));
+            QCoreApplication::exit(0);
+        });
+    }
 
     return app.exec();
 }

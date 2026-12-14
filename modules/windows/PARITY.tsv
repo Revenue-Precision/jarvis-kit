@@ -28,6 +28,7 @@ core	jarvis-jobs	shared	process checks through the ps and pgrep stand-ins (teste
 core	jarvis-locked	ported	LogonUI.exe runs only while the session is locked
 core	jarvis-log	shared	tested (the task runner logs through it)
 core	jarvis-look	ported	the window in front as a PNG (winshot.py: Windows' own screen copy), then Claude looks at it read-only (tested with a pretend window and picture)
+core	jarvis-models	shared	which model does a job (docs/MODELS.md): plain Python, and routing is off as shipped, so Claude runs as before; came with the Mac branch and has not been run on a PC yet
 core	jarvis-notify	shared	a Windows toast (notify-send stand-in tested; the toast itself only shows on a real install); a decision also goes on the Needs-you list
 core	jarvis-nudge	later	follows window titles (Hyprland's socket on Omarchy)
 core	jarvis-privacy	ported	microphone off/on for Jarvis: nothing listens all the time on Windows, so off = the talk key does nothing (tested)

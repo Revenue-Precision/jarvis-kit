@@ -71,6 +71,12 @@ These are for one-liners. Anything longer goes in Jarvis Chat.
 Background work is in the Jarvis menu under **Jobs**, your agents under **Agents**, and every Claude Code session on
 this Mac under **Sessions**.
 
+**Things you do most days, done for you.** In Jarvis Chat open **Agents** and choose **Templates**: ready-made
+agents you switch on in one click. Slack to tasks, Email to tasks, Email replier (it drafts, you send), Call report
+after a meeting, Meeting prep, a weekly review, a watch on the topics you follow, and more. Each shows the services
+it works with, when it runs and what it needs; **Customise…** gives it your own name, times and notes. They read,
+draft and list; none sends, posts, pays or deletes without asking you. From Terminal: `jarvis-routine templates`.
+
 ## 5. Needs you
 
 **⌃⌥N** opens *Needs you*: one list of everything waiting for your yes. An agent that stopped on a question, a

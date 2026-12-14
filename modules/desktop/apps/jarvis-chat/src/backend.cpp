@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QImageReader>
 #include <QJsonDocument>
 #include <QMimeData>
 #include <QRegularExpression>
@@ -18,6 +19,10 @@
 #include <QTextDocument>
 #include <QTextList>
 #include <QUrl>
+#include <utility>
+#ifdef Q_OS_MACOS
+#include <malloc/malloc.h>
+#endif
 
 #include "filepicker.h"
 #include "platform.h"
@@ -30,9 +35,14 @@ constexpr int kSpeakLimit = 1200;
 
 BackendPaths BackendPaths::defaults() {
     BackendPaths paths;
-    paths.dataDirectory = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/jarvis-chat";
-    paths.settingsFile = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
-                         + "/jarvis-chat/settings.json";
+    // JARVIS_CHAT_DATA_DIR keeps chats and settings somewhere else (a demo or a snapshot run)
+    const QString own = qEnvironmentVariable("JARVIS_CHAT_DATA_DIR");
+    paths.dataDirectory = own.isEmpty()
+                              ? QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/jarvis-chat"
+                              : own;
+    paths.settingsFile = own.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                                             + "/jarvis-chat/settings.json"
+                                       : own + "/settings.json";
     paths.claude = findProgram("claude");
     const QString say = QDir::homePath() + "/.local/bin/say";
     paths.say = Platform::isProgram(say) ? say : QString();
@@ -45,6 +55,10 @@ BackendPaths BackendPaths::defaults() {
     paths.superwhisper = findProgram("superwhisper");
 #endif
     paths.agy = findProgram("agy");
+    paths.codex = findProgram("codex");
+    paths.gemini = findProgram("gemini");
+    const QString models = QDir::homePath() + "/.local/bin/jarvis-models";
+    paths.models = QFileInfo(models).isExecutable() ? models : QString();
     paths.kitConfig = QDir::homePath() + "/.config/jarvis/kit.env";
     // A kit installed before kit.env existed still has its control script.
     const QString ctl = QDir::homePath() + "/.local/bin/jarvis-ctl";
@@ -100,8 +114,10 @@ QString BackendPaths::findProgram(const QString &name) {
 }
 
 Backend::Backend(const BackendPaths &paths, FilePicker *picker, QObject *parent)
-    : QObject(parent), m_paths(paths), m_store(paths.dataDirectory + "/conversations"), m_picker(picker) {
+    : QObject(parent), m_paths(paths), m_store(paths.dataDirectory + "/conversations"), m_picker(picker),
+      m_cur(new ChatSession(this)) {
     loadSettings();
+    reloadModels();
     if (m_picker) {
         connect(m_picker, &FilePicker::folderSelected, this,
                 [this](const QUrl &url) { setWorkingFolder(url.toLocalFile()); });
@@ -126,10 +142,12 @@ Backend::Backend(const BackendPaths &paths, FilePicker *picker, QObject *parent)
 }
 
 Backend::~Backend() {
-    if (m_process) {
-        m_process->disconnect(this);
-        m_process->kill();
-        m_process->waitForFinished(1000);
+    for (ChatSession *chat : std::as_const(m_running)) {
+        if (chat->process) {
+            chat->process->disconnect(this);
+            chat->process->kill();
+            chat->process->waitForFinished(1000);
+        }
     }
     if (m_sayProcess) {
         m_sayProcess->kill();
@@ -146,71 +164,215 @@ Backend::~Backend() {
 
 // ---- Conversations ----
 
+// QML reads a list property afresh at every list[i], so a sidebar of n chats asks n times
+// or more each time it draws its rows. The list is therefore kept until something changes
+// it (listChanged(), or the folder itself: another program put a chat there), and is put
+// together once per change, not once per row read.
 QVariantList Backend::conversations() const {
+    const QDateTime folderChanged = QFileInfo(m_store.directory()).lastModified();
+    if (m_listKept && folderChanged == m_listFolderChanged)
+        return m_list;
+    m_list = findChats(m_searchQuery);
+    m_listKept = true;
+    m_listFolderChanged = folderChanged;
+    ++m_listBuilds;
+    return m_list;
+}
+
+QVariantList Backend::findChats(const QString &words) const {
     QVariantList list;
-    for (const auto &c : m_store.search(m_searchQuery))
-        list.append(QVariantMap{{"id", c.id}, {"title", c.title}, {"updated", c.updated}});
+    const bool searching = !words.trimmed().isEmpty();
+    for (const auto &c : searching ? m_store.search(words) : m_store.summaries())
+        list.append(QVariantMap{{"id", c.id},
+                                {"title", c.title},
+                                {"updated", c.updated},
+                                {"running", m_running.contains(c.id)},
+                                {"unread", m_unread.contains(c.id)},
+                                {"agent", !c.agentKey.isEmpty()}});
     return list;
+}
+
+void Backend::listChanged() {
+    m_listKept = false;
+    emit conversationsChanged();
 }
 
 void Backend::setSearchQuery(const QString &query) {
     if (query == m_searchQuery)
         return;
     m_searchQuery = query;
-    emit conversationsChanged();
+    listChanged();
 }
 
 QString Backend::currentFolder() const {
-    return m_current.id.isEmpty() || m_current.folder.isEmpty() ? m_workingFolder : m_current.folder;
+    const Conversation &c = m_cur->conversation;
+    // a new chat has no folder of its own, unless newChatIn gave it one
+    return c.folder.isEmpty() ? m_workingFolder : c.folder;
 }
 
 QString Backend::displayFolder() const {
     return tildePath(currentFolder());
 }
 
-void Backend::newChat() {
-    if (busy())
+void Backend::show(ChatSession *chat) {
+    if (chat == m_cur)
         return;
-    m_current = {};
-    m_entries.reset({});
-    m_attachments.clear();
+    ChatSession *before = m_cur;
+    const bool wasBusy = before->busy();
+    m_cur = chat;
+    const bool wasUnread = m_unread.remove(chat->conversation.id);
     adoptModel();
+    emit currentChanged();
+    if (wasBusy != chat->busy())
+        emit busyChanged();
+    if (wasUnread)
+        listChanged();
+    // A chat that is still answering stays alive (m_running has it) and is
+    // picked up again from the sidebar; any other is on disk already.
+    if (!wasBusy)
+        before->deleteLater();
+}
+
+void Backend::newChat() {
+    m_attachments.clear();
     emit attachmentsChanged();
+    show(new ChatSession(this));
+}
+
+void Backend::newChatIn(const QString &folder) {
+    newChat();
+    if (folder.isEmpty() || !QDir(folder).exists())
+        return;
+    // this chat only: the working folder for new chats stays as it is
+    m_cur->conversation.folder = QDir::cleanPath(folder);
     emit currentChanged();
 }
 
 void Backend::openConversation(const QString &id) {
-    if (busy() || id == m_current.id)
+    if (id == m_cur->conversation.id)
         return;
+    if (ChatSession *running = m_running.value(id)) {
+        show(running);
+        return;
+    }
     const Conversation c = m_store.load(id);
     if (c.id.isEmpty()) {
         emit problem(tr("That conversation couldn't be opened."));
         return;
     }
-    m_current = c;
-    m_entries.reset(c.entries);
-    adoptModel();
-    emit currentChanged();
+    auto *chat = new ChatSession(this);
+    chat->conversation = c;
+    chat->entries.reset(c.entries);
+    chat->conversation.entries = {};  // the model has them now
+    show(chat);
 }
 
 void Backend::deleteConversation(const QString &id) {
-    if (busy() && id == m_current.id)
-        return;
+    // A chat that is still answering is stopped first: nothing is left to write to.
+    if (ChatSession *chat = m_running.take(id)) {
+        if (chat->process) {
+            chat->process->disconnect(this);
+            chat->process->kill();
+            chat->process->deleteLater();
+            chat->process = nullptr;
+        }
+        chat->running = false;
+        chat->entries.settleRunning();
+        chat->folded.setLive(false);
+        if (chat == m_cur)
+            emit busyChanged();
+        else
+            chat->deleteLater();
+    }
+    m_unread.remove(id);
     m_store.remove(id);
-    if (id == m_current.id)
+    if (id == m_cur->conversation.id)
         newChat();
-    emit conversationsChanged();
+    listChanged();
 }
 
-void Backend::save() {
-    if (m_current.id.isEmpty())
+void Backend::save(ChatSession *chat) {
+    Conversation &c = chat->conversation;
+    if (c.id.isEmpty())
         return;
-    m_current.entries = m_entries.toJson();
-    m_current.updated = QDateTime::currentMSecsSinceEpoch();
+    c.updated = QDateTime::currentMSecsSinceEpoch();
+    Conversation onDisk = c;
+    onDisk.entries = chat->entries.toJson();
     QString error;
-    if (!m_store.save(m_current, &error))
+    if (!m_store.save(onDisk, &error))
         emit problem(tr("Couldn't save this conversation: %1").arg(error));
-    emit conversationsChanged();
+    listChanged();
+}
+
+// ---- Agents, in a chat ----
+
+bool Backend::startAgentChat(const QVariantMap &about) {
+    const QString mode = about.value("mode").toString();
+    const QString key = about.value("key").toString();
+    const QString name = about.value("name").toString().simplified().left(60);
+    const QString title = about.value("title").toString().simplified().left(80);
+    const QString session = about.value("sessionId").toString();
+    const QString prompt = about.value("prompt").toString();
+    QString folder = about.value("cwd").toString();
+    static const QRegularExpression sessionShape("^[0-9A-Fa-f-]{8,64}$");
+    if (!QStringList{"talk", "resume", "session"}.contains(mode) || key.isEmpty() || title.isEmpty()
+        || (!session.isEmpty() && !sessionShape.match(session).hasMatch()) || (mode == "resume" && session.isEmpty())
+        || (mode == "talk" && prompt.trimmed().isEmpty())) {
+        emit problem(tr("That agent couldn't be opened in a chat."));
+        return false;
+    }
+    if (folder.isEmpty() || !QDir(folder).exists())
+        folder = QDir::homePath();
+    folder = QDir::cleanPath(folder);
+
+    // One chat per agent conversation: the one already there comes back. A
+    // talk is a look at the agent as it is now, so only a recent one counts.
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (const Conversation &c : m_store.summaries()) {
+        if (c.agentKey != key)
+            continue;
+        if (mode == "talk" && now - c.updated > 12 * 60 * 60 * 1000)
+            continue;
+        if (mode != "talk" && !session.isEmpty() && c.agentSession != session)
+            continue;
+        openConversation(c.id);
+        return true;
+    }
+
+    auto *chat = new ChatSession(this);
+    Conversation &c = chat->conversation;
+    c.id = ConversationStore::newId();
+    c.title = title;
+    c.folder = folder;
+    c.created = now;
+    c.sessionId = session;
+    c.agentSession = session;
+    c.agentKey = key;
+    c.agentName = name.isEmpty() ? title : name;
+    // An agent is a Claude Code session: Gemini and the local models have no part in it.
+    c.model = isAgyModel(m_lastModel) || isRoutedModel(m_lastModel) || isToolModel(m_lastModel) ? QString() : m_lastModel;
+    c.effort = m_lastEffort;
+    c.hasModel = true;
+    if (!session.isEmpty())
+        c.lastEngine = "claude";
+    const QString hello =
+        mode == "talk" ? tr("A chat about your %1 agent. Jarvis is reading how it works; then say what you'd like to "
+                            "know or change.").arg(c.agentName)
+        : mode == "resume" ? tr("This carries on from the last run of %1. Ask what it did, or say what it should do next.")
+                                 .arg(c.agentName)
+                           : tr("Your %1 agent, working in %2.").arg(c.agentName, tildePath(folder));
+    chat->entries.append({{"kind", "notice"}, {"text", hello}});
+    m_attachments.clear();
+    emit attachmentsChanged();
+    show(chat);
+    save(chat);
+    if (mode == "talk") {
+        chat->retried = false;
+        chat->askedModel = m_model;
+        chat->runEffort = m_effort;
+        startRun(chat, prompt);
+    }
+    return true;
 }
 
 // ---- Sending ----
@@ -249,6 +411,52 @@ QStringList Backend::agyArguments(const QString &conversationId, const QString &
     return args;
 }
 
+QStringList Backend::codexArguments(const QString &threadId, const QString &effort) {
+    QStringList args{"exec", "--json", "--skip-git-repo-check", "--sandbox", "workspace-write"};
+    if (!effort.isEmpty()) {
+        const QString level = effort == "low" || effort == "medium" ? effort : QStringLiteral("high");
+        args << "-c" << "model_reasoning_effort=\"" + level + "\"";
+    }
+    if (!threadId.isEmpty())
+        args << "resume" << threadId;
+    args << "-";   // the message, on stdin
+    return args;
+}
+
+QStringList Backend::geminiArguments(const QString &sessionId, const QString &prompt, const QStringList &files) {
+    QStringList args{"--output-format", "stream-json", "--approval-mode", "auto_edit"};
+    if (!sessionId.isEmpty())
+        args << "--resume" << sessionId;
+    QStringList folders;
+    for (const QString &file : files) {
+        const QString folder = QFileInfo(file).absolutePath();
+        if (!folders.contains(folder))
+            folders << folder;
+    }
+    if (!folders.isEmpty())
+        args << "--include-directories=" + folders.join(',');
+    // One argument, so a message starting with "-" is never read as a flag.
+    args << "--prompt=" + prompt;
+    return args;
+}
+
+QVariantList Backend::toolChoices(bool codex, bool gemini) {
+    QVariantList list;
+    if (codex)
+        list.append(QVariantMap{{"id", "tool:codex"}, {"label", "ChatGPT"}, {"engine", "codex"}});
+    if (gemini)
+        list.append(QVariantMap{{"id", "tool:gemini"}, {"label", "Gemini"}, {"engine", "gemini"}});
+    return list;
+}
+
+QString Backend::directEngine(const QString &model) const {
+    if (model == "tool:codex" && !m_paths.codex.isEmpty())
+        return "codex";
+    if (model == "tool:gemini" && !m_paths.gemini.isEmpty())
+        return "gemini";
+    return isAgyModel(model) && !m_paths.agy.isEmpty() ? "agy" : "claude";
+}
+
 QVariantList Backend::modelChoices(bool withGemini) {
     QVariantList list{
         QVariantMap{{"id", ""}, {"label", tr("Default")}, {"engine", "claude"}},
@@ -271,12 +479,14 @@ QString Backend::modelLabel() const {
 }
 
 void Backend::adoptModel() {
-    const QString model = m_current.hasModel ? m_current.model : m_lastModel;
-    const QString effort = m_current.hasModel ? m_current.effort : m_lastEffort;
+    const Conversation &c = m_cur->conversation;
+    const QString model = c.hasModel ? c.model : m_lastModel;
+    const QString effort = c.hasModel ? c.effort : m_lastEffort;
     bool known = false;
     for (const auto &choice : models())
         known = known || choice.toMap().value("id").toString() == model;
-    // A chat that used Gemini on a machine without agy falls back to the default.
+    // A chat that used Gemini on a machine without agy (or a local model that
+    // is gone) falls back to the default.
     m_model = known ? model : QString();
     m_effort = efforts().contains(effort) ? effort : QString();
     emit modelChanged();
@@ -291,11 +501,11 @@ void Backend::setModel(const QString &model) {
     m_model = model;
     m_lastModel = model;
     saveSettings();
-    if (!m_current.id.isEmpty()) {
-        m_current.model = m_model;
-        m_current.effort = m_effort;
-        m_current.hasModel = true;
-        save();
+    if (!m_cur->conversation.id.isEmpty()) {
+        m_cur->conversation.model = m_model;
+        m_cur->conversation.effort = m_effort;
+        m_cur->conversation.hasModel = true;
+        save(m_cur);
     }
     emit modelChanged();
 }
@@ -306,11 +516,11 @@ void Backend::setEffort(const QString &effort) {
     m_effort = effort;
     m_lastEffort = effort;
     saveSettings();
-    if (!m_current.id.isEmpty()) {
-        m_current.model = m_model;
-        m_current.effort = m_effort;
-        m_current.hasModel = true;
-        save();
+    if (!m_cur->conversation.id.isEmpty()) {
+        m_cur->conversation.model = m_model;
+        m_cur->conversation.effort = m_effort;
+        m_cur->conversation.hasModel = true;
+        save(m_cur);
     }
     emit modelChanged();
 }
@@ -328,236 +538,492 @@ QProcessEnvironment Backend::claudeEnvironment(const QProcessEnvironment &base) 
     return env;
 }
 
+// ---- The kit's models: Auto and the ones that run on this computer ----
+
+QVariantList Backend::kitModelChoices(const QByteArray &listJson) {
+    const QJsonObject registry = QJsonDocument::fromJson(listJson).object();
+    const QJsonArray models = registry.value("models").toArray();
+    if (models.isEmpty())
+        return {};
+    QVariantList list{QVariantMap{{"id", "auto"}, {"label", tr("Auto")}, {"engine", "auto"}}};
+    for (const auto &value : models) {
+        const QJsonObject model = value.toObject();
+        const QString name = model.value("name").toString();
+        const QString engine = model.value("engine").toString();
+        // Only a model on this computer that Claude Code runs: Claude's and Gemini's have their own entries
+        // already, and the kit's other tools (ChatGPT, an API, ...) answer one prompt at a time, with no thread
+        // for a chat to stay on.
+        if (name.isEmpty() || engine != "local" || !model.value("enabled").toBool(true))
+            continue;
+        list.append(QVariantMap{{"id", "kit:" + name},
+                                {"label", model.value("label").toString(name)},
+                                {"engine", "local"},
+                                {"available", model.value("available").toBool(true)}});
+    }
+    return list;
+}
+
+QStringList Backend::routeArguments(const QString &asked, const QString &engine) {
+    // A chat may use tools, which decides whether a model that can't may take the message.
+    QStringList args{"route", "--feature", "chat", "--tools", "some", "--json"};
+    if (asked.startsWith("kit:"))
+        args << "--asked" << asked.mid(4);
+    else if (engine == "claude" || engine == "agy" || engine == "local")   // not ChatGPT's or Gemini's: the kit routes no chat there
+        args << "--engine" << engine;
+    return args;
+}
+
+void Backend::reloadModels() {
+    if (m_paths.models.isEmpty())
+        return;
+    auto *process = new QProcess(this);
+    process->setProcessEnvironment(environment());
+    connect(process, &QProcess::finished, this, [this, process] {
+        const QVariantList found = process->exitStatus() == QProcess::NormalExit && process->exitCode() == 0
+                                       ? kitModelChoices(process->readAllStandardOutput()) : QVariantList();
+        process->deleteLater();
+        if (found == m_kitModels)
+            return;
+        m_kitModels = found;
+        emit modelsChanged();
+        adoptModel();   // a chat on Auto or a local model shows it now
+    });
+    connect(process, &QProcess::errorOccurred, process, [process](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            process->deleteLater();
+    });
+    QTimer::singleShot(10000, process, [process] { process->kill(); });
+    process->start(m_paths.models, {"list", "--json"});
+    process->closeWriteChannel();
+}
+
+// ---- Sending ----
+
+QString &Backend::threadOf(Conversation &c, const QString &engine) {
+    return engine == "agy" ? c.agySessionId : engine == "local" ? c.localSessionId
+         : engine == "codex" ? c.codexSessionId : engine == "gemini" ? c.geminiSessionId : c.sessionId;
+}
+
+QString &Backend::sessionOf(ChatSession *chat) {
+    return threadOf(chat->conversation, chat->runEngine);
+}
+
+// Claude, Gemini, ChatGPT and a local model each keep their own thread; say so
+// when the chat moves from one to another.
+void Backend::noteEngine(ChatSession *chat, const QString &engine) {
+    Conversation &c = chat->conversation;
+    if (!c.lastEngine.isEmpty() && c.lastEngine != engine) {
+        const bool fresh = threadOf(c, engine).isEmpty();
+        QString text;
+        if (engine == "local")
+            text = fresh ? tr("The local model starts fresh here: it hasn't seen the earlier messages in this chat.")
+                         : tr("The local model hasn't seen what the other models wrote in this chat since its last "
+                              "reply.");
+        else
+            text = (fresh ? tr("%1 starts fresh here: it hasn't seen the earlier messages in this chat.")
+                          : tr("%1 hasn't seen what the other model wrote in this chat since its last reply."))
+                       .arg(engine == "agy" || engine == "gemini" ? "Gemini" : engine == "codex" ? "ChatGPT" : "Claude");
+        chat->entries.append({{"kind", "notice"}, {"text", text}});
+    }
+    c.lastEngine = engine;
+}
+
 bool Backend::send(const QString &rawText) {
+    ChatSession *chat = m_cur;
     const QString text = rawText.trimmed();
-    if (busy() || (text.isEmpty() && m_attachments.isEmpty()))
+    if (chat->busy() || (text.isEmpty() && m_attachments.isEmpty()))
         return false;
 
-    if (m_current.id.isEmpty()) {
-        m_current.id = ConversationStore::newId();
-        m_current.title = ConversationStore::titleFrom(text.isEmpty() ? fileName(m_attachments.first()) : text);
-        m_current.folder = m_workingFolder;
-        m_current.created = QDateTime::currentMSecsSinceEpoch();
-        m_current.model = m_model;
-        m_current.effort = m_effort;
-        m_current.hasModel = true;
+    Conversation &c = chat->conversation;
+    if (c.id.isEmpty()) {
+        c.id = ConversationStore::newId();
+        c.title = ConversationStore::titleFrom(text.isEmpty() ? fileName(m_attachments.first()) : text);
+        if (c.folder.isEmpty())   // newChatIn may have given the new chat a folder of its own
+            c.folder = m_workingFolder;
+        c.created = QDateTime::currentMSecsSinceEpoch();
+        c.model = m_model;
+        c.effort = m_effort;
+        c.hasModel = true;
         emit currentChanged();
     }
 
-    // Claude and Gemini each keep their own thread; say so when the chat
-    // moves from one to the other.
-    const QString engine = usesAgy() ? "agy" : "claude";
-    if (!m_current.lastEngine.isEmpty() && m_current.lastEngine != engine) {
-        const bool fresh = engine == "agy" ? m_current.agySessionId.isEmpty() : m_current.sessionId.isEmpty();
-        m_entries.append({{"kind", "notice"},
-                          {"text", fresh ? tr("%1 starts fresh here: it hasn't seen the earlier messages in this chat.")
-                                               .arg(engine == "agy" ? "Gemini" : "Claude")
-                                         : tr("%1 hasn't seen what the other model wrote in this chat since its last reply.")
-                                               .arg(engine == "agy" ? "Gemini" : "Claude")}});
-    }
-    m_current.lastEngine = engine;
+    // With Auto the engine is only known once the kit has picked (route()).
+    const bool routed = isRoutedModel(m_model) && !m_paths.models.isEmpty();
+    if (!routed)
+        noteEngine(chat, directEngine(m_model));
 
     QJsonObject entry{{"kind", "user"}, {"text", text}};
     if (!m_attachments.isEmpty())
         entry.insert("attachments", QJsonArray::fromStringList(m_attachments));
-    m_entries.append(entry);
+    chat->entries.append(entry);
     const QString prompt = promptFor(text, m_attachments);
     m_attachments.clear();
     emit attachmentsChanged();
-    save();
+    save(chat);
 
-    m_retried = false;
-    startRun(prompt);
+    chat->retried = false;
+    chat->askedModel = m_model;
+    chat->runEffort = m_effort;
+    chat->runFiles = entry.value("attachments").toVariant().toStringList();
+    startRun(chat, prompt);
     return true;
 }
 
-void Backend::startRun(const QString &prompt) {
-    m_runAgy = usesAgy();
-    if (m_paths.claude.isEmpty() && !m_runAgy) {
-        m_entries.append({{"kind", "error"},
-                          {"text", tr("Claude Code isn't installed, so Jarvis can't answer. "
-                                      "Use Install Claude Code on the welcome screen (start a new chat), "
-                                      "then try again.")}});
-        save();
-        emit replyFinished(false);
+void Backend::startRun(ChatSession *chat, const QString &prompt) {
+    chat->runPrompt = prompt;
+    chat->stopped = false;
+    chat->running = true;
+    chat->folded.setLive(true);
+    m_running.insert(chat->conversation.id, chat);
+    if (chat == m_cur)
+        emit busyChanged();
+    listChanged();
+
+    if (isRoutedModel(chat->askedModel) && !m_paths.models.isEmpty()) {
+        route(chat);
         return;
     }
-    if (!QDir(m_current.folder).exists()) {
-        m_entries.append({{"kind", "error"},
-                          {"text", tr("The working folder %1 doesn't exist any more. "
-                                      "Pick another one in Settings and start a new chat.").arg(m_current.folder)}});
-        save();
-        emit replyFinished(false);
-        return;
-    }
+    chat->runEngine = directEngine(chat->askedModel);
+    chat->runModel = chat->runEngine != "claude" || isRoutedModel(chat->askedModel) ? QString() : chat->askedModel;
+    chat->runEnv.clear();
+    launch(chat);
+}
 
-    m_runPrompt = prompt;
-    m_parser = StreamParser(m_runAgy ? StreamParser::Agy : StreamParser::Claude);
-    m_stderr.clear();
-    m_stopped = false;
-    m_retryFresh = false;
-    m_failed = false;
-    m_needsPermission = false;
-    m_resultText.clear();
+// What codex and the Gemini command line say when the session to resume isn't there.
+static bool threadGone(const QString &said) {
+    static const QRegularExpression gone(
+        "((session|thread|conversation|rollout)[^.\\n]*not found|invalid (resumed thread id|session identifier)|"
+        "no (previous |saved )?(sessions?|thread|conversation)[^.\\n]*found|no such (session|thread|conversation))",
+        QRegularExpression::CaseInsensitiveOption);
+    return gone.match(said).hasMatch();
+}
 
+// What a chat's lastPick holds after the kit gave no pick (never a model's label).
+static const QString kNoPick = QStringLiteral("-");
+
+// Auto (or a local model): the kit's jarvis-models says which model takes this
+// message and how to reach it. Without an answer the message goes to Claude's
+// default, and the chat says so.
+void Backend::route(ChatSession *chat) {
     auto *process = new QProcess(this);
-    process->setWorkingDirectory(m_current.folder);
     process->setProcessEnvironment(environment());
-    connect(process, &QProcess::readyReadStandardOutput, this, [this, process] {
-        for (const auto &event : m_parser.feed(process->readAllStandardOutput()))
-            handleEvent(event);
-    });
-    connect(process, &QProcess::readyReadStandardError, this,
-            [this, process] { m_stderr += process->readAllStandardError(); });
-    connect(process, &QProcess::finished, this, [this] { finishRun(); });
-    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
-        if (error != QProcess::FailedToStart)
+    process->setWorkingDirectory(QDir::homePath());
+    auto done = [this, chat, process] {
+        if (chat->process != process)
             return;
-        m_stderr = (m_runAgy ? tr("Couldn't start the Antigravity CLI (%1): %2").arg(m_paths.agy, process->errorString())
-                             : tr("Couldn't start Claude Code (%1): %2").arg(m_paths.claude, process->errorString()))
-                       .toUtf8();
-        finishRun();
+        chat->process = nullptr;
+        process->deleteLater();
+        if (chat->stopped) {
+            chat->entries.append({{"kind", "notice"}, {"text", tr("Stopped.")}});
+            conclude(chat, false);
+            return;
+        }
+        const bool ran = process->error() != QProcess::FailedToStart && process->exitStatus() == QProcess::NormalExit
+                         && process->exitCode() == 0;
+        const QJsonObject pick = ran ? QJsonDocument::fromJson(process->readAllStandardOutput().trimmed()).object()
+                                     : QJsonObject();
+        Conversation &c = chat->conversation;
+        // No answer, or one that names no model (the kit's models file can't be read): Claude's default.
+        if (!pick.contains("engine")
+            || (pick.value("model").toString().isEmpty() && pick.value("name").toString().isEmpty())) {
+            chat->runEngine = "claude";
+            chat->runModel.clear();
+            chat->runEnv.clear();
+            // said once, not under every message while it stays that way
+            if (c.lastPick != kNoPick)
+                chat->entries.append({{"kind", "notice"},
+                                      {"text", tr("The kit couldn't pick a model for this message, so it went to "
+                                                  "Claude's default.")}});
+            c.lastPick = kNoPick;
+        } else {
+            const QString engine = pick.value("engine").toString();
+            const bool agy = (engine == "agy" || engine == "gemini") && !m_paths.agy.isEmpty();
+            chat->runEngine = agy ? "agy" : engine == "claude" || engine == "anthropic" || engine == "agy"
+                                                || engine == "gemini" ? "claude" : "local";
+            chat->runModel = pick.value("model").toString();
+            chat->runEnv = pick.value("env").toObject().toVariantMap();
+            const QString label = pick.value("label").toString(pick.value("name").toString());
+            const QString why = pick.value("why").toString().simplified();
+            // Said when the pick changes, not under every message.
+            if (chat->askedModel == "auto" && label != c.lastPick && !label.isEmpty())
+                chat->entries.append({{"kind", "notice"},
+                                      {"text", why.isEmpty() ? tr("Auto: %1").arg(label)
+                                                             : tr("Auto: %1 (%2)").arg(label, why)}});
+            else if (chat->askedModel != "auto" && pick.value("name").toString() != chat->askedModel.mid(4)
+                     && !label.isEmpty())
+                chat->entries.append({{"kind", "notice"},
+                                      {"text", why.isEmpty() ? tr("Answered by %1 instead.").arg(label)
+                                                             : tr("Answered by %1 instead: %2").arg(label, why)}});
+            c.lastPick = label;
+        }
+        noteEngine(chat, chat->runEngine);
+        launch(chat);
+    };
+    connect(process, &QProcess::finished, this, done);
+    connect(process, &QProcess::errorOccurred, this, [done](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            done();
     });
-
-    m_process = process;
-    emit busyChanged();
-    if (m_runAgy)
-        process->start(m_paths.agy, agyArguments(m_current.agySessionId, m_effort, prompt));
-    else
-        process->start(m_paths.claude, claudeArguments(m_current.sessionId, m_model, m_effort));
-    if (m_process != process)
-        return;  // it failed to start and finishRun() already said so
-    if (!m_runAgy)
-        process->write(prompt.toUtf8());
+    QTimer::singleShot(15000, process, [process] { process->kill(); });
+    chat->process = process;
+    process->start(m_paths.models, routeArguments(chat->askedModel, chat->conversation.lastEngine));
+    if (chat->process != process)
+        return;
+    process->write(chat->runPrompt.toUtf8());
     process->closeWriteChannel();
 }
 
-void Backend::handleEvent(const ChatEvent &event) {
+void Backend::launch(ChatSession *chat) {
+    Conversation &c = chat->conversation;
+    const QString engine = chat->runEngine;
+    const bool agy = engine == "agy";
+    if (m_paths.claude.isEmpty() && (engine == "claude" || engine == "local")) {
+        chat->entries.append({{"kind", "error"},
+                              {"text", tr("Claude Code isn't installed, so Jarvis can't answer. "
+                                          "Use Install Claude Code on the welcome screen (start a new chat), "
+                                          "then try again.")}});
+        conclude(chat, false);
+        return;
+    }
+    if (!QDir(c.folder).exists()) {
+        chat->entries.append({{"kind", "error"},
+                              {"text", tr("The working folder %1 doesn't exist any more. "
+                                          "Pick another one in Settings and start a new chat.").arg(c.folder)}});
+        conclude(chat, false);
+        return;
+    }
+
+    chat->parser = StreamParser(agy ? StreamParser::Agy : engine == "codex" ? StreamParser::Codex
+                                : engine == "gemini" ? StreamParser::Gemini : StreamParser::Claude);
+    chat->errorOutput.clear();
+    chat->stopped = false;
+    chat->retryFresh = false;
+    chat->failed = false;
+    chat->needsPermission = false;
+    chat->resultText.clear();
+
+    auto *process = new QProcess(this);
+    process->setWorkingDirectory(c.folder);
+    QProcessEnvironment env = environment();
+    for (auto it = chat->runEnv.constBegin(); it != chat->runEnv.constEnd(); ++it)
+        env.insert(it.key(), it.value().toString());
+    process->setProcessEnvironment(env);
+    connect(process, &QProcess::readyReadStandardOutput, this, [this, chat, process] {
+        for (const auto &event : chat->parser.feed(process->readAllStandardOutput()))
+            handleEvent(chat, event);
+    });
+    connect(process, &QProcess::readyReadStandardError, this,
+            [chat, process] { chat->errorOutput += process->readAllStandardError(); });
+    connect(process, &QProcess::finished, this, [this, chat, process] {
+        if (chat->process == process)
+            finishRun(chat);
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, chat, process, engine](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart || chat->process != process)
+            return;
+        chat->errorOutput =
+            (engine == "agy" ? tr("Couldn't start the Antigravity CLI (%1): %2").arg(m_paths.agy, process->errorString())
+             : engine == "codex" ? tr("Couldn't start codex (%1): %2").arg(m_paths.codex, process->errorString())
+             : engine == "gemini" ? tr("Couldn't start the Gemini command line (%1): %2").arg(m_paths.gemini, process->errorString())
+                                  : tr("Couldn't start Claude Code (%1): %2").arg(m_paths.claude, process->errorString()))
+                .toUtf8();
+        finishRun(chat);
+    });
+
+    chat->process = process;
+    if (agy)
+        process->start(m_paths.agy, agyArguments(c.agySessionId, chat->runEffort, chat->runPrompt));
+    else if (engine == "codex")
+        process->start(m_paths.codex, codexArguments(c.codexSessionId, chat->runEffort));
+    else if (engine == "gemini")
+        process->start(m_paths.gemini, geminiArguments(c.geminiSessionId, chat->runPrompt, chat->runFiles));
+    else
+        process->start(m_paths.claude, claudeArguments(sessionOf(chat), chat->runModel, chat->runEffort));
+    if (chat->process != process)
+        return;  // it failed to start and finishRun() already said so
+    if (!agy && engine != "gemini")
+        process->write(chat->runPrompt.toUtf8());
+    process->closeWriteChannel();
+}
+
+void Backend::handleEvent(ChatSession *chat, const ChatEvent &event) {
+    EntryModel &entries = chat->entries;
     switch (event.kind) {
     case ChatEvent::Session: {
-        QString &session = m_runAgy ? m_current.agySessionId : m_current.sessionId;
+        QString &session = sessionOf(chat);
         if (event.text != session) {
             session = event.text;
-            save();
+            save(chat);
         }
         break;
     }
     case ChatEvent::TextStart:
-        m_entries.appendText({}, true);
+        entries.appendText({}, true);
         break;
     case ChatEvent::TextDelta:
-        m_entries.appendText(event.text, false);
+        entries.appendText(event.text, false);
         break;
     case ChatEvent::Text:
-        m_entries.appendText(event.text, true);
+        entries.appendText(event.text, true);
         break;
     case ChatEvent::ToolStart: {
         QString object;
-        const QString label = describeTool(event.name, event.input, m_current.folder, &object);
-        m_entries.append({{"kind", "tool"},
-                          {"toolId", event.id},
-                          {"name", event.name},
-                          {"label", label},
-                          {"object", object},
-                          {"detail", describeToolInput(event.name, event.input)},
-                          {"running", true}});
+        const QString label = describeTool(event.name, event.input, chat->conversation.folder, &object);
+        entries.append({{"kind", "tool"},
+                        {"toolId", event.id},
+                        {"name", event.name},
+                        {"label", label},
+                        {"object", object},
+                        {"detail", describeToolInput(event.name, event.input)},
+                        {"running", true}});
         break;
     }
     case ChatEvent::ToolResult: {
         QString result = event.text;
         if (result.size() > kResultLimit)
             result = result.left(kResultLimit) + "\n…";
-        m_entries.update(m_entries.findTool(event.id),
-                         {{"running", false}, {"failed", event.failed}, {"result", result}});
+        entries.update(entries.findTool(event.id), {{"running", false}, {"failed", event.failed}, {"result", result}});
         if (event.failed && needsPermission(event.text))
-            m_needsPermission = true;
+            chat->needsPermission = true;
         break;
     }
     case ChatEvent::Result:
-        m_failed = event.failed;
-        m_resultText = event.text;
+        chat->failed = event.failed;
+        chat->resultText = event.text;
         // A session Claude no longer has (its files were cleaned up) would
         // fail every message; start a fresh one instead, once.
-        if (event.failed && !m_runAgy && event.text.contains("No conversation found") && !m_retried)
-            m_retryFresh = true;
+        if (event.failed && (chat->runEngine == "claude" || chat->runEngine == "local")
+            && event.text.contains("No conversation found") && !chat->retried)
+            chat->retryFresh = true;
         break;
     }
 }
 
-void Backend::finishRun() {
-    if (!m_process)
+void Backend::finishRun(ChatSession *chat) {
+    if (!chat->process)
         return;
-    QProcess *process = m_process;
-    m_process = nullptr;
-    for (const auto &event : m_parser.feed(process->readAllStandardOutput()))
-        handleEvent(event);
-    for (const auto &event : m_parser.finish())
-        handleEvent(event);
-    m_stderr += process->readAllStandardError();
+    QProcess *process = chat->process;
+    chat->process = nullptr;
+    for (const auto &event : chat->parser.feed(process->readAllStandardOutput()))
+        handleEvent(chat, event);
+    for (const auto &event : chat->parser.finish())
+        handleEvent(chat, event);
+    chat->errorOutput += process->readAllStandardError();
     process->deleteLater();
+#ifdef Q_OS_MACOS
+    // A reply that read images passes lines of many megabytes through here; once they are gone,
+    // hand the memory back so a long-running window doesn't keep it (and the Mac doesn't swap it).
+    QTimer::singleShot(1000, this, [] { malloc_zone_pressure_relief(nullptr, 0); });
+#endif
 
-    m_entries.settleRunning();
+    EntryModel &entries = chat->entries;
+    const bool agy = chat->agy();
+    entries.settleRunning();
     bool ok = false;
-    if (m_stopped) {
-        m_entries.append({{"kind", "notice"}, {"text", tr("Stopped.")}});
-    } else if (m_retryFresh) {
-        m_retried = true;
-        m_current.sessionId.clear();
-        m_entries.append({{"kind", "notice"},
-                          {"text", tr("The earlier session couldn't be found, so Jarvis is starting fresh.")}});
-        save();
-        emit busyChanged();
-        startRun(m_runPrompt);
+    // ChatGPT's or Gemini's thread is gone (its files were cleaned up, or the folder moved):
+    // start a fresh one instead, once, as for Claude.
+    if ((chat->runEngine == "codex" || chat->runEngine == "gemini") && !chat->stopped && !chat->retried
+        && !sessionOf(chat).isEmpty() && (!chat->parser.sawResult() || chat->failed)
+        && threadGone(chat->resultText + "\n" + QString::fromUtf8(chat->errorOutput)))
+        chat->retryFresh = true;
+    if (chat->stopped) {
+        entries.append({{"kind", "notice"}, {"text", tr("Stopped.")}});
+    } else if (chat->retryFresh) {
+        chat->retried = true;
+        sessionOf(chat).clear();
+        entries.append({{"kind", "notice"},
+                        {"text", tr("The earlier session couldn't be found, so Jarvis is starting fresh.")}});
+        save(chat);
+        launch(chat);
         return;
-    } else if (!m_parser.sawResult() || m_failed) {
-        QString message = m_parser.sawResult() ? m_resultText.trimmed() : QString();
+    } else if (!chat->parser.sawResult() || chat->failed) {
+        QString message = chat->parser.sawResult() ? chat->resultText.trimmed() : QString();
         if (message.isEmpty())
-            message = QString::fromUtf8(m_stderr).trimmed();
+            message = QString::fromUtf8(chat->errorOutput).trimmed();
         if (message.isEmpty())
-            message = m_parser.sawResult() ? tr("Jarvis ran into a problem and couldn't finish.")
-                                           : m_runAgy ? tr("Gemini (agy) stopped unexpectedly (exit code %1).")
-                                                                         .arg(process->exitCode())
-                                           : tr("Claude Code stopped unexpectedly (exit code %1).")
-                                                 .arg(process->exitCode());
+            message = chat->parser.sawResult() ? tr("Jarvis ran into a problem and couldn't finish.")
+                      : agy ? tr("Gemini (agy) stopped unexpectedly (exit code %1).").arg(process->exitCode())
+                      : chat->runEngine == "codex" ? tr("ChatGPT (codex) stopped unexpectedly (exit code %1).").arg(process->exitCode())
+                      : chat->runEngine == "gemini" ? tr("Gemini stopped unexpectedly (exit code %1).").arg(process->exitCode())
+                            : tr("Claude Code stopped unexpectedly (exit code %1).").arg(process->exitCode());
         bool signedOut = false;
+        const QString raw = message;
         message = friendlyError(message, &signedOut);
-        if (signedOut && m_runAgy)
+        const bool otherTool = chat->runEngine == "codex" || chat->runEngine == "gemini";
+        if (otherTool && !signedOut && message != raw)   // offline: it was ChatGPT or Gemini that couldn't be reached
+            message = tr("Jarvis couldn't reach %1. Check your internet connection and send the message again.")
+                          .arg(chat->runEngine == "codex" ? "ChatGPT" : "Gemini") + "\n\n" + raw;
+        if (signedOut && agy)
             message = tr("The Antigravity CLI isn't signed in. Run agy in a terminal once to sign in, then send "
                          "your message again.");
-        else if (signedOut)
+        else if (signedOut && chat->runEngine == "codex")
+            message = tr("codex isn't signed in. Run codex in Terminal once and choose Sign in with ChatGPT, then "
+                         "send your message again.");
+        else if (signedOut && chat->runEngine == "gemini")
+            message = tr("The Gemini command line isn't signed in. Run gemini in Terminal once and choose Login "
+                         "with Google, then send your message again.");
+        else if (signedOut && chat->runEngine == "claude")
             setAuthState("signedOut");
-        m_entries.append({{"kind", "error"}, {"text", message}});
+        else if (chat->runEngine == "local")
+            message = tr("The local model didn't answer. Check that it is running (in a terminal: jarvis-models "
+                         "test), or pick another model for this message.") + "\n\n" + message;
+        entries.append({{"kind", "error"}, {"text", message}});
     } else {
         ok = true;
-        if (m_authState != "signedIn" && !m_runAgy)
+        if (m_authState != "signedIn" && chat->runEngine == "claude")
             setAuthState("signedIn", m_account);
         // Without streamed text (an older CLI), the final result is the reply.
-        if (m_entries.lastReply().isEmpty() && !m_resultText.trimmed().isEmpty())
-            m_entries.appendText(m_resultText, true);
-        if (m_readAloud)
-            speak(m_entries.lastReply());
+        if (entries.lastReply().isEmpty() && !chat->resultText.trimmed().isEmpty())
+            entries.appendText(chat->resultText, true);
+        if (m_readAloud && chat == m_cur)
+            speak(entries.lastReply());
     }
-    if (m_needsPermission && !m_stopped && !m_runAgy && !m_current.sessionId.isEmpty())
-        m_entries.append({{"kind", "permission"},
-                          {"text", tr("Jarvis needed your OK for a step and can't ask in a chat. "
-                                      "Continue this chat in the terminal to approve it there.")}});
-    save();
-    emit busyChanged();
+    if (chat->needsPermission && !chat->stopped && chat->runEngine == "claude" && !chat->conversation.sessionId.isEmpty())
+        entries.append({{"kind", "permission"},
+                        {"text", tr("Jarvis needed your OK for a step and can't ask in a chat. "
+                                    "Continue this chat in the terminal to approve it there.")}});
+    conclude(chat, ok);
+}
+
+void Backend::conclude(ChatSession *chat, bool ok) {
+    const QString id = chat->conversation.id;
+    chat->entries.settleRunning();
+    chat->running = false;
+    chat->folded.setLive(false);
+    m_running.remove(id);
+    const bool onScreen = chat == m_cur;
+    if (!onScreen)
+        m_unread.insert(id);
+    save(chat);   // also tells the sidebar
+    if (onScreen) {
+        emit busyChanged();
+    } else {
+        emit finishedElsewhere(id, chat->conversation.title, ok);
+        chat->deleteLater();   // it is on disk; opening it reads it back
+    }
     emit replyFinished(ok);
+}
+
+void Backend::stopRun(ChatSession *chat) {
+    if (!chat || !chat->process)
+        return;
+    chat->stopped = true;
+    chat->process->terminate();
+    QPointer<QProcess> process = chat->process;
+    QTimer::singleShot(2000, this, [process] {
+        if (process && process->state() != QProcess::NotRunning)
+            process->kill();
+    });
 }
 
 void Backend::stop() {
     if (m_sayProcess && m_sayProcess->state() != QProcess::NotRunning)
         m_sayProcess->kill();
-    if (!m_process)
-        return;
-    m_stopped = true;
-    m_process->terminate();
-    QPointer<QProcess> process = m_process;
-    QTimer::singleShot(2000, this, [process] {
-        if (process && process->state() != QProcess::NotRunning)
-            process->kill();
-    });
+    stopRun(m_cur);
+}
+
+void Backend::stopConversation(const QString &id) {
+    stopRun(m_running.value(id));
 }
 
 // ---- Settings ----
@@ -604,6 +1070,8 @@ void Backend::setWorkingFolder(const QString &folder) {
         return;
     }
     m_workingFolder = QDir::cleanPath(folder);
+    if (m_cur->conversation.id.isEmpty())   // picked for the new chat on screen: it goes there too
+        m_cur->conversation.folder.clear();
     saveSettings();
     emit settingsChanged();
     emit currentChanged();
@@ -626,11 +1094,12 @@ void Backend::attachUrls(const QVariantList &urls) {
     for (const auto &value : urls) {
         const QUrl url = value.toUrl().isValid() && !value.toUrl().isRelative() ? value.toUrl()
                                                                                  : QUrl::fromUserInput(value.toString());
-        const QString path = url.isLocalFile() ? url.toLocalFile() : value.toString();
-        if (!QFileInfo::exists(path)) {
+        const QString given = url.isLocalFile() ? url.toLocalFile() : value.toString();
+        if (!QFileInfo::exists(given)) {
             emit problem(tr("Only files on this computer can be attached."));
             continue;
         }
+        const QString path = keepAttachment(given);
         if (!m_attachments.contains(path)) {
             m_attachments.append(path);
             changed = true;
@@ -679,6 +1148,86 @@ bool Backend::pasteAttachment() {
 
 QString Backend::fileName(const QString &path) const {
     return QFileInfo(path).fileName();
+}
+
+bool Backend::isTemporaryPath(const QString &path) {
+    const QString clean = QDir::cleanPath(path);
+    QStringList roots{QDir::cleanPath(QDir::tempPath()), "/tmp", "/private/tmp", "/var/tmp", "/var/folders",
+                      "/private/var/folders"};
+    const QString canonical = QFileInfo(QDir::tempPath()).canonicalFilePath();
+    if (!canonical.isEmpty())
+        roots << canonical;
+    for (const QString &root : std::as_const(roots))
+        if (clean.startsWith(root + "/"))
+            return true;
+    return clean.contains("/TemporaryItems/");
+}
+
+// A file from a temporary folder is copied into the app's attachments folder,
+// so it can still be opened from the chat later; anything else is used where it is.
+QString Backend::keepAttachment(const QString &path) {
+    const QString directory = m_paths.dataDirectory + "/attachments";
+    const QFileInfo info(path);
+    if (!info.isFile() || !isTemporaryPath(path) || QDir::cleanPath(path).startsWith(QDir::cleanPath(directory) + "/")
+        || info.size() > 200ll * 1024 * 1024)
+        return path;
+    QDir().mkpath(directory);
+    const QString stamp = QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz");
+    const QString suffix = info.completeSuffix().isEmpty() ? QString() : "." + info.completeSuffix();
+    const QString kept = directory + "/" + info.baseName().left(80) + "-" + stamp + suffix;
+    return QFile::copy(path, kept) ? kept : path;
+}
+
+bool Backend::isImage(const QString &path) const {
+    static const QStringList kinds{"png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "svg"};
+    return kinds.contains(QFileInfo(path).suffix().toLower());
+}
+
+QSize Backend::imageSize(const QString &path) const {
+    if (!isImage(path))
+        return {0, 0};
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    QSize size = reader.size();
+    if (!size.isValid())
+        return {0, 0};
+    // a photo taken sideways is stored unrotated
+    if (reader.transformation() & QImageIOHandler::TransformationRotate90)
+        size.transpose();
+    return size;
+}
+
+bool Backend::fileExists(const QString &path) const {
+    return !path.isEmpty() && QFileInfo::exists(path);
+}
+
+QString Backend::fileUrl(const QString &path) const {
+    return QUrl::fromLocalFile(path).toString();
+}
+
+void Backend::openFile(const QString &path) {
+    if (!fileExists(path)) {
+        emit problem(tr("%1 isn't there any more: it was moved or deleted after you sent it.").arg(tildePath(path)));
+        return;
+    }
+    openLocalFile(path);
+}
+
+void Backend::openLocalFile(const QString &path) {
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+        emit problem(tr("Couldn't open %1.").arg(tildePath(path)));
+}
+
+void Backend::revealFile(const QString &path) {
+    if (!fileExists(path)) {
+        emit problem(tr("%1 isn't there any more: it was moved or deleted after you sent it.").arg(tildePath(path)));
+        return;
+    }
+#ifdef Q_OS_MACOS
+    QProcess::startDetached("/usr/bin/open", {"-R", path});
+#else
+    openLocalFile(QFileInfo(path).absolutePath());
+#endif
 }
 
 // ---- Voice ----
@@ -753,10 +1302,16 @@ void Backend::speak(const QString &markdown) {
     const QString text = speakable(markdown);
     if (text.isEmpty() || m_paths.say.isEmpty())
         return;
-    if (m_sayProcess) {
-        m_sayProcess->kill();
-        m_sayProcess->waitForFinished(300);
-        m_sayProcess->deleteLater();
+    if (QProcess *old = m_sayProcess) {
+        // Told to stop and let go when it has: the window doesn't stand still waiting for it.
+        old->disconnect(this);
+        if (old->state() == QProcess::NotRunning) {
+            old->deleteLater();
+        } else {
+            connect(old, &QProcess::finished, old, &QObject::deleteLater);
+            connect(old, &QProcess::errorOccurred, old, &QObject::deleteLater);
+            old->kill();
+        }
     }
     m_sayProcess = new QProcess(this);
     const QStringList arguments = sayArguments(m_paths.say, text, m_speechLanguage);
@@ -1008,6 +1563,20 @@ QStringList Backend::agyTerminalCommand(const QString &agy, const QString &conve
     return {"xdg-terminal-exec", "--dir=" + folder, "--", agy, "--conversation", conversationId};
 }
 
+QStringList Backend::toolTerminalCommand(const QString &program, const QStringList &args, const QString &folder,
+                                         bool mac) {
+    if (mac) {
+        auto quote = [](QString s) { return "'" + s.replace("'", "'\\''") + "'"; };
+        QString script = QString("cd %1 && %2").arg(quote(folder), quote(program));
+        for (const QString &arg : args)
+            script += " " + quote(arg);
+        script.replace("\\", "\\\\").replace("\"", "\\\"");
+        return {"/usr/bin/osascript", "-e", "tell application \"Terminal\" to activate", "-e",
+                "tell application \"Terminal\" to do script \"" + script + "\""};
+    }
+    return QStringList{"xdg-terminal-exec", "--dir=" + folder, "--", program} + args;
+}
+
 QStringList Backend::kitTerminalArguments(const QString &claude, const QString &sessionId, const QString &folder) {
     // jarvis-term run "<window title>" <folder> <command> [arguments...]
     return {"run", "Jarvis Chat", folder, "env", "-u", "CLAUDE_CONFIG_DIR", claude, "--resume", sessionId,
@@ -1066,12 +1635,33 @@ void Backend::signInInTerminal() {
 }
 
 void Backend::openInTerminal() {
+    // A chat ChatGPT or Gemini answered last carries on in that tool, on its own thread.
+    {
+        const Conversation &c = m_cur->conversation;
+        const bool codex = c.lastEngine == "codex" && !m_paths.codex.isEmpty() && !c.codexSessionId.isEmpty();
+        const bool gemini = c.lastEngine == "gemini" && !m_paths.gemini.isEmpty() && !c.geminiSessionId.isEmpty();
+        if (codex || gemini) {
+            if (busy() || !canOpenTerminal())
+                return;
+#ifdef Q_OS_MACOS
+            const bool onMac = true;
+#else
+            const bool onMac = false;
+#endif
+            QStringList command = codex ? toolTerminalCommand(m_paths.codex, {"resume", c.codexSessionId}, currentFolder(), onMac)
+                                        : toolTerminalCommand(m_paths.gemini, {"--resume", c.geminiSessionId}, currentFolder(), onMac);
+            const QString program = command.takeFirst();
+            if (!QProcess::startDetached(program, command, currentFolder()))
+                emit problem(tr("Couldn't open a terminal."));
+            return;
+        }
+    }
 #ifdef Q_OS_MACOS
     // With the kit, the same terminal app as the agents and the main session.
     const QString kitTerminal = QDir::homePath() + "/.local/bin/jarvis-term";
     if (QFileInfo(kitTerminal).isExecutable()
         && QProcess::startDetached(kitTerminal,
-                                   kitTerminalArguments(m_paths.claude, m_current.sessionId, currentFolder()),
+                                   kitTerminalArguments(m_paths.claude, m_cur->conversation.sessionId, currentFolder()),
                                    currentFolder()))
         return;
     const bool mac = true;
@@ -1079,14 +1669,15 @@ void Backend::openInTerminal() {
     const bool mac = false;
 #endif
     // The thread the chat is on now: Gemini's when it last answered.
-    const bool agy = m_current.lastEngine == "agy" && !m_paths.agy.isEmpty();
-    const QString session = agy ? m_current.agySessionId : m_current.sessionId;
+    const Conversation &c = m_cur->conversation;
+    const bool agy = c.lastEngine == "agy" && !m_paths.agy.isEmpty();
+    const QString session = agy ? c.agySessionId : c.sessionId;
     if (session.isEmpty() || busy() || !canOpenTerminal())
         return;
     QStringList extra;
-    if (!m_model.isEmpty() && !isAgyModel(m_model))
+    if (!m_model.isEmpty() && !isAgyModel(m_model) && !isRoutedModel(m_model) && !isToolModel(m_model))
         extra << "--model" << m_model;
-    if (!m_effort.isEmpty() && !isAgyModel(m_model))
+    if (!m_effort.isEmpty() && !isAgyModel(m_model) && !isToolModel(m_model))
         extra << "--effort" << m_effort;
 #ifdef Q_OS_WIN
     const QStringList run = agy ? QStringList{m_paths.agy, "--conversation", session}
@@ -1208,7 +1799,8 @@ QString Backend::markdownHtml(const QString &markdown, const QString &linkColor,
             bool changed = false;
             if (chars.isAnchor()) {
                 chars.setForeground(QColor(linkColor));
-                chars.setFontUnderline(true);
+                // a brief's task checkbox (Kit::briefWithTasks) is a box to click, not a link to read
+                chars.setFontUnderline(!chars.anchorHref().startsWith("jtask:"));
                 changed = true;
             } else if (chars.fontFixedPitch() || chars.fontFamilies().toStringList().contains("monospace")) {
                 chars.setBackground(QColor(codeBackground));

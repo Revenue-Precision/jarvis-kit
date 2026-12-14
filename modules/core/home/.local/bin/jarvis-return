@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Welcome back: after the screen has been locked for 20+ minutes, recap where you were.
 # (The first unlock of the day is the morning brief's job, so that one is skipped.)
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 locked_at=""
 while :; do
   if ~/.local/bin/jarvis-locked; then

@@ -16,7 +16,7 @@ Column {
     Component.onCompleted: if (kit.available) kit.refresh()
 
     SettingsGroup {
-        visible: kit.available
+        visible: kit.available && !isWindows   // no hand gestures on Windows
         title: qsTr("Camera")
         SettingsSwitchRow {
             title: qsTr("Hand gestures")
@@ -98,7 +98,8 @@ Column {
         SettingsRow {
             icon: "help"
             title: qsTr("Something off?")
-            description: qsTr("Ask Jarvis to check your setup, or choose Jarvis menu › Help › Check Jarvis.")
+            description: isWindows ? qsTr("Ask Jarvis to check your setup, or run jarvis-kit doctor in Git Bash.")
+                                   : qsTr("Ask Jarvis to check your setup, or choose Jarvis menu › Help › Check Jarvis.")
             MacButton {
                 anchors.verticalCenter: parent.verticalCenter
                 size: "small"
@@ -114,7 +115,8 @@ Column {
         SettingsRow {
             icon: "shield"
             title: qsTr("Sending and listening")
-            description: qsTr("Jarvis sends emails or messages only when you say “send”. ⌃⌥⇧P turns camera and mic listening off; Pause Jarvis in the Jarvis menu stops every Claude call until you resume.")
+            description: isWindows ? qsTr("Jarvis sends emails or messages only when you say “send”. Win+Alt+P turns Jarvis's microphone off; in Git Bash, jarvis-ctl pause stops every Claude call until jarvis-ctl resume.")
+                                   : qsTr("Jarvis sends emails or messages only when you say “send”. ⌃⌥⇧P turns camera and mic listening off; Pause Jarvis in the Jarvis menu stops every Claude call until you resume.")
         }
     }
 }

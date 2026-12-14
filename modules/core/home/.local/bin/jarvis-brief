@@ -2,6 +2,7 @@
 # jarvis-brief [today|eod|YYYY-MM-DD|list] — read a morning brief / day wrap in a floating reader.
 #   (briefs live in $JARVIS_BRIEFS_DIR, default ~/Work/briefs: YYYY-MM-DD.md = morning brief, YYYY-MM-DD-eod.md = end-of-day wrap)
 #   jarvis-brief notify today|eod "<title>" "<text>"   notification with an Open button (run via systemd-run)
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 D=${JARVIS_BRIEFS_DIR:-$HOME/Work/briefs}; ME=${JARVIS_USER_NAME:-}
 # jarvis-brief say [today|eod]   read the spoken version aloud ("read me my brief")

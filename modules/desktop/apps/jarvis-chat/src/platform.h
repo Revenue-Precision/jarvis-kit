@@ -45,5 +45,9 @@ bool processAlive(qint64 pid);
 bool openTerminal(const QString &title, const QString &folder, const QStringList &command);
 // Anthropic's installer for Windows: program, then its arguments.
 QStringList installClaudeCommand();
+// Settings > Accessibility > Visual effects > Animation effects switched off: moves become short fades.
+bool reduceMotion();
+// A contrast theme is on (Settings > Accessibility > Contrast themes): stronger borders and text.
+bool highContrast();
 }  // namespace WinPlatform
 #endif

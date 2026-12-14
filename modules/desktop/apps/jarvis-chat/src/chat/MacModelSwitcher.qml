@@ -33,7 +33,12 @@ ChatQuietButton {
         const list = [{ text: qsTr("Model"), enabled: false }]
         for (const m of backend.models)
             list.push({ text: m.id === "" ? qsTr("Default (Claude Code's Setting)")
-                                          : m.engine === "agy" ? qsTr("%1 (via Antigravity)").arg(m.label) : m.label,
+                                          : m.engine === "agy" ? qsTr("%1 (via Antigravity)").arg(m.label)
+                                          : m.engine === "codex" ? qsTr("%1 (via Codex)").arg(m.label)
+                                          : m.engine === "gemini" ? qsTr("%1 (via Gemini CLI)").arg(m.label)
+                                          : m.engine === "auto" ? qsTr("Auto (Picks a Model per Message)")
+                                          : m.engine === "local" && m.available === false
+                                            ? qsTr("%1 (Not Answering)").arg(m.label) : m.label,
                         checked: backend.model === m.id, model: m.id })
         list.push({ separator: true })
         list.push({ text: qsTr("Effort"), enabled: false })

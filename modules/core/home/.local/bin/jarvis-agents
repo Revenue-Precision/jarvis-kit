@@ -2,14 +2,20 @@
 """jarvis-agents — your scheduled Jarvis agents at a glance, and a review that helps them get better.
 
   jarvis-agents list [--json] [--fresh]   every scheduled agent: running, ok, failed, idle (never ran) or off
+                                          (--json also says what each works with, "tools": the services its job
+                                          may use and the ones its last run did use; Jarvis Chat shows their marks)
   jarvis-agents suggestions [--json]      what the review suggests, and the questions waiting for you
   jarvis-agents chat <id> [--json]        your quick chat with one agent
   jarvis-agents ask <id> "<message>"      a quick reply from that agent: on its own it may change only its own brief;
                                           anything else waits for your yes (a note for another agent goes ahead only
                                           when you let notes go ahead)
-  jarvis-agents talk <id>                 a terminal with a new Claude session that knows the agent (it asks you
-                                          before it changes or runs anything)
-  jarvis-agents resume <id>               the Claude session of the agent's last run, in a terminal (it asks you too)
+  jarvis-agents talk <id> [--terminal]    a chat in Jarvis Chat with a new Claude session that knows the agent (it
+                                          changes nothing until you ask). Without Jarvis Chat, or with --terminal, a
+                                          terminal instead (there it asks you before it changes or runs anything)
+  jarvis-agents resume <id> [--terminal]  the Claude session of the agent's last run, carried on in Jarvis Chat (or in
+                                          a terminal, as above)
+                                          JARVIS_AGENTS_OPEN=terminal in ~/.config/jarvis/kit.env keeps both in a
+                                          terminal; talk|resume <id> --json prints what Jarvis Chat opens
   jarvis-agents log <id> [lines]          what the agent printed: its journal, or on a Mac its log (only reads)
   jarvis-agents open <id>                 the agent's last report in the reading window
   jarvis-agents run <id>                  run the agent now
@@ -870,6 +876,129 @@ def merge(timer, show, job, journal, report=None, at=None):
             "jobDir": job["dir"] if job_latest else "", "jobCwd": job["cwd"] if job_latest else "", "result": result}
 
 
+# ---------------------------------------------------------------------------------------------------- what it works with
+# The services an agent works with, so the app can show their marks on its row: the ones its job may use (a routine's
+# extra tools and its task, the tool names and commands in its script, the services its brief names) and the ones its
+# latest run did use (the tool calls in that run's Claude session). Reading only: nothing here is run or asked.
+ROUTINES = HOME / ".config/jarvis/routines"
+# An MCP server as a tool name spells it (mcp__<server>__<tool>; "claude_ai_" taken off, lower case): the id the app
+# knows a mark for, and the name to read. A server that isn't here keeps its own name.
+TOOL_SERVERS = {
+    "gmail": ("gmail", "Gmail"), "google_calendar": ("calendar", "Google Calendar"), "google_drive": ("drive", "Google Drive"),
+    "slack": ("slack", "Slack"), "meetings": ("meetings", "Claude Meetings"), "hub": ("hub", "The Hub"),
+    "github": ("github", "GitHub"), "vercel": ("vercel", "Vercel"), "supabase": ("supabase", "Supabase"),
+    "notion": ("notion", "Notion"), "hubspot": ("hubspot", "HubSpot"), "stripe": ("stripe", "Stripe"),
+    "linear": ("linear", "Linear"), "browser": ("browser", "The browser"),
+}
+TOOL_COMMANDS = {"gh": ("github", "GitHub"), "vercel": ("vercel", "Vercel"), "supabase": ("supabase", "Supabase")}
+# A brief says "Gmail", not a tool name: the services a brief or a routine's task can name in its own words.
+TOOL_WORDS = [("gmail", "Gmail"), ("calendar", "Google Calendar"), ("drive", "Google Drive"), ("slack", "Slack"),
+              ("github", "GitHub"), ("vercel", "Vercel"), ("supabase", "Supabase"), ("discord", "Discord"),
+              ("notion", "Notion"), ("hubspot", "HubSpot"), ("stripe", "Stripe"), ("linear", "Linear")]
+MCP_TOOL = re.compile(r"mcp__([A-Za-z0-9][A-Za-z0-9_.-]*?)__[A-Za-z0-9_.-]+")
+CLI_TOOL = re.compile(r"(?:^|[\s;&|(`\"'$])(" + "|".join(TOOL_COMMANDS) + r")\s+[a-z]", re.M)
+WEB_TOOL = re.compile(r"\bWeb(?:Search|Fetch)\b")
+LAUNCHERS = ("jarvis-routine", "jarvis-do", "jarvis-claude")   # they name every tool there is, whatever the agent
+MAX_TOOLS = 8
+
+
+def service_of(server):
+    """(id, name) for an MCP server as a tool name spells it, or None."""
+    own = re.sub(r"(?i)^claude[_.]ai[_ ]", "", str(server))
+    key = own.lower()
+    if key in TOOL_SERVERS:
+        return TOOL_SERVERS[key]
+    ident = re.sub(r"[^a-z0-9]+", "-", key).strip("-")[:40]
+    return (ident, clip(own.replace("_", " ").strip(), 40)) if ident else None
+
+
+def tools_in(text, words=False):
+    """{id: name} of the services a text names: by a tool's name, by running gh, vercel or supabase, by the web
+    tools; with `words`, by the service's own name too."""
+    found = {}
+    for m in MCP_TOOL.finditer(text):
+        s = service_of(m.group(1))
+        if s:
+            found.setdefault(*s)
+    for m in CLI_TOOL.finditer(text):
+        found.setdefault(*TOOL_COMMANDS[m.group(1)])
+    if WEB_TOOL.search(text):
+        found.setdefault("web", "The web")
+    if words:
+        for ident, name in TOOL_WORDS:
+            if re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", text):
+                found.setdefault(ident, name)
+    return found
+
+
+def tools_declared(aid, script, brief):
+    """What the agent's job may use, as far as its files say."""
+    found = {}
+    if aid.startswith("routine-"):   # a routine: its own file (its script is jarvis-routine, the same for all)
+        r = read_json(ROUTINES / (aid[8:] + ".json"), {})
+        if isinstance(r, dict):
+            tools = r.get("tools") if isinstance(r.get("tools"), list) else []
+            found.update(tools_in(" ".join(str(t) for t in tools) + "\n" + str(r.get("task") or ""), words=True))
+            watch = r.get("watch") if isinstance(r.get("watch"), list) else []
+            if watch:
+                found.setdefault("folder", clip(re.sub(r"^" + re.escape(str(HOME)) + r"(?=/|$)", "~", str(watch[0])), 60))
+    elif script and os.path.basename(script) not in LAUNCHERS and os.path.isfile(script):
+        found.update(tools_in(head(script, 256 * 1024)))
+    if brief:
+        for ident, name in tools_in(head(brief, 256 * 1024), words=True).items():
+            found.setdefault(ident, name)
+    return found
+
+
+def tools_used(job, projects=HOME / ".claude/projects", limit=2 * 1024 * 1024):
+    """What the job's Claude session called a tool of (or ran gh, vercel or supabase for): {id: name}."""
+    found = {}
+    if not job or not UUID.match(str(job.get("session") or "")):
+        return found
+    f = claude_project_folder(projects, job.get("cwd") or "") / (job["session"] + ".jsonl")
+    try:
+        size = f.stat().st_size
+        with open(f, "rb") as fh:
+            if size > limit:   # a long run: its last stretch
+                fh.seek(size - limit)
+                fh.readline()
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return found
+    for line in lines:
+        if '"tool_use"' not in line:
+            continue
+        try:
+            content = json.loads(line)["message"]["content"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        for part in content if isinstance(content, list) else []:
+            if not isinstance(part, dict) or part.get("type") != "tool_use":
+                continue
+            name = str(part.get("name") or "")
+            if name == "Bash":
+                given = part.get("input")
+                for m in CLI_TOOL.finditer(str(given.get("command") or "") if isinstance(given, dict) else ""):
+                    found.setdefault(*TOOL_COMMANDS[m.group(1)])
+            elif WEB_TOOL.fullmatch(name):
+                found.setdefault("web", "The web")
+            else:
+                m = MCP_TOOL.fullmatch(name)
+                s = service_of(m.group(1)) if m else None
+                if s:
+                    found.setdefault(*s)
+    return found
+
+
+def agent_tools(aid, script, brief, job):
+    """[{id, name, used}]: what the latest run used first, then what else its job may use."""
+    used = tools_used(job)
+    declared = tools_declared(aid, script, brief)
+    out = [{"id": i, "name": n, "used": True} for i, n in used.items()]
+    out += [{"id": i, "name": n, "used": False} for i, n in declared.items() if i not in used]
+    return out[:MAX_TOOLS]
+
+
 # ---------------------------------------------------------------------------------------------------- collect
 def collect():
     """Every scheduled agent, from systemd (or its stand-in on a Mac), the job folders, reports and the journal."""
@@ -949,6 +1078,7 @@ def collect():
              "timer": t["timer"], "timerPath": tfile if os.path.isfile(tfile) else "",
              "servicePath": s.get("FragmentPath") or (str(UNITS / svc) if (UNITS / svc).is_file() else "")}
         a.update(m)
+        a["tools"] = agent_tools(aid, script, a["brief"], jobs.get(aid) if m["jobId"] else None)
         agents.append(a)
     # running first, then whatever runs soonest
     agents.sort(key=lambda a: (not a["running"], a["nextRun"] is None, a["nextRun"] or 0))
@@ -1440,7 +1570,7 @@ def list_json(agents):
                     "running": a["running"], "lastRun": a["lastRun"], "nextRun": a["nextRun"], "schedule": a["schedule"],
                     "summary": clip(a["summary"], 300), "detail": clip_text(a.get("detail", ""), 3000),
                     "report": a["report"], "jobId": a["jobId"], "sessionId": a["sessionId"], "script": a["script"],
-                    "brief": a["brief"],
+                    "brief": a["brief"], "tools": a.get("tools") or [],
                     "questions": sum(1 for o in pending if o.get("to") == a["id"] and o.get("kind") == "question"),
                     "suggestions": sum(1 for o in pending if o.get("to") == a["id"] and o.get("kind") != "question")})
     ids = {a["id"] for a in agents}
@@ -1759,11 +1889,61 @@ def slug(a):
     return re.sub(r"[^A-Za-z0-9_-]", "-", a["id"])
 
 
+CHAT_FLAG = b"--agent-chat"   # a Jarvis Chat that has this in it can open an agent as a chat
+
+
+def chat_app():
+    """The command that hands an agent to Jarvis Chat (--agent-chat is added to it), or None: the app isn't here, is
+    from before agents opened in a chat, there's no desktop, or you chose a terminal (JARVIS_AGENTS_OPEN=terminal)."""
+    if (os.environ.get("JARVIS_AGENTS_OPEN") or ENV.get("JARVIS_AGENTS_OPEN") or "chat") == "terminal":
+        return None
+    if os.environ.get("JARVIS_HEADLESS") == "1" or ENV.get("JARVIS_HEADLESS") == "1":
+        return None
+
+    def has(path):
+        try:
+            return os.path.isfile(path) and CHAT_FLAG in Path(path).read_bytes()
+        except OSError:
+            return False
+    if is_mac():
+        for app in ("/Applications/Jarvis Chat.app", str(HOME / "Applications/Jarvis Chat.app")):
+            try:
+                binaries = sorted(os.listdir(app + "/Contents/MacOS"))
+            except OSError:
+                continue
+            if any(has(f"{app}/Contents/MacOS/{b}") for b in binaries):
+                # -n: a second launch hands the request to the window that is open and ends
+                return ["open", "-n", "-a", app, "--args"]
+        return None
+    exe = shutil.which("jarvis-chat")
+    return [exe] if exe and has(exe) and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")) else None
+
+
+def open_in_chat(kind, aid):
+    """Opens the agent as a chat in Jarvis Chat (kind: talk or resume). False when that can't be done here."""
+    cmd = chat_app()
+    if not cmd:
+        return False
+    try:
+        subprocess.Popen([*cmd, "--agent-chat", f"{kind}:{aid}"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return False
+    return True
+
+
 def cmd_talk(argv):
     agent, _ = need_agent(argv[0] if argv else "")
     if not agent:
         return say_err(f"There's no agent called {argv[0] if argv else '(none given)'}.")
     title = f'{agent["name"]} agent'
+    if "--json" in argv[1:]:   # what Jarvis Chat opens as a chat: the same session, without a terminal
+        print(json.dumps({"mode": "talk", "key": f'agents:{agent["id"]}:talk', "id": agent["id"], "name": agent["name"],
+                          "title": title, "cwd": str(HOME), "prompt": talk_prompt(agent)}))
+        return 0
+    if "--terminal" not in argv[1:] and open_in_chat("talk", agent["id"]):
+        print(f"Opened a chat about {agent['name']} in Jarvis Chat.")
+        return 0
     # the default mode: the person is at the terminal and answers before anything is changed or run
     err = terminal(title, str(HOME), ["-n", title, "--permission-mode", "default", talk_prompt(agent)], f"org.omarchy.agents.{slug(agent)}")
     if err:
@@ -1784,6 +1964,13 @@ def cmd_resume(argv):
     if not os.path.isdir(cwd):
         cwd = agent.get("jobDir") or str(HOME)
     title = f'{agent["name"]}: last run'
+    if "--json" in argv[1:]:
+        print(json.dumps({"mode": "resume", "key": f'agents:{agent["id"]}:run', "id": agent["id"], "name": agent["name"],
+                          "title": title, "cwd": cwd, "sessionId": sid}))
+        return 0
+    if "--terminal" not in argv[1:] and open_in_chat("resume", agent["id"]):
+        print(f"Opened the last run of {agent['name']} in Jarvis Chat.")
+        return 0
     err = terminal(title, cwd, ["--resume", sid, "-n", title, "--permission-mode", "default"], f"org.omarchy.agents.run.{slug(agent)}")
     if err:
         return say_err(err)

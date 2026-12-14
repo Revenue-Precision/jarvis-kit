@@ -176,6 +176,9 @@ public:
     static QHash<QString, QString> readColors(const QString &path);
     // The palette used when there is no Omarchy theme.
     static QHash<QString, QString> fallbackColors(bool dark);
+    // Whether this system draws the Mac design (src/mac and the Mac* views, over the Basic style): a Mac, and
+    // Windows unless JARVIS_CHAT_LOOK=classic. Linux keeps Material and its Omarchy theme.
+    static bool macLook();
     // The Mac palette (tokens.css): every token above plus the legacy keys
     // (background, dark_background, ...), for light or dark, with Increase
     // Contrast, around the given system accent (macOS blue when invalid).

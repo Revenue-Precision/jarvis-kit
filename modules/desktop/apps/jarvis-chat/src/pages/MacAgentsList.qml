@@ -2,8 +2,8 @@ import QtQuick
 import ".."
 import "../mac"
 
-// Agents › List on a Mac, Plain look: the agent sessions (Claude Code in their
-// own terminals, jarvis-agent open) and the background jobs (jarvis-jobs), as
+// Agents › List on a Mac, Plain look: the agent sessions (each opens as a chat,
+// Jarvis itself in its terminal) and the background jobs (jarvis-jobs), as
 // list rows like Work's (SPEC 4.8). Sessions are 36 pt rows with a quiet Open
 // on hover; jobs are two-line rows with a status dot, when it ran and what it
 // found, and Read Report on hover. Made by MacAgents.qml; `tab` is the
@@ -21,7 +21,7 @@ Item {
         const at = new Date(job.finished || job.started).toLocaleString(Qt.locale(translator.language), "ddd d MMM, HH:mm")
         return (job.status === "running" ? qsTr("Running since %1") : job.status === "done" ? qsTr("Done %1") : qsTr("Stopped %1")).arg(at)
     }
-    function readJob(job) { if (job.hasReport) tab.readRequested(job.task, kit.jobReport(job.id)) }
+    function readJob(job) { if (job.hasReport) tab.readRequested(job.task, kit.jobReport(job.id), kit.jobReportPath(job.id)) }
 
     Column {
         id: content
@@ -33,7 +33,7 @@ Item {
             width: parent.width
             title: qsTr("Sessions")
             count: kit.agents.length + 1
-            hint: qsTr("Each one opens in its own terminal.")
+            hint: qsTr("Each one opens as a chat.")
 
             SessionRow {
                 id: jarvisRow
@@ -54,7 +54,7 @@ Item {
                     previousHovered: index === 0 ? jarvisRow.hovered : sessions.itemAt(index - 1) !== null && sessions.itemAt(index - 1).hovered
                     title: modelData.title
                     meta: modelData.seeded ? macAgents.shortPath(modelData.repo) : qsTr("%1 · no session yet").arg(macAgents.shortPath(modelData.repo))
-                    onOpen: kit.openAgent(modelData.name)
+                    onOpen: kit.agentChat("session", modelData.name)
                 }
             }
         }
@@ -184,7 +184,7 @@ Item {
             opacity: row.hovered || activeFocus ? 1 : 0
             kind: "quiet"
             size: "small"
-            icon: "terminal"
+            icon: row.jarvis ? "terminal" : "compose"
             text: qsTr("Open")
             onClicked: row.open()
         }

@@ -16,7 +16,8 @@ Column {
     function reload() { commands = kit.slashCommands(backend.currentFolder) }
 
     readonly property var examples: [
-        { title: qsTr("Your Mac"), say: [qsTr("Open Safari"), qsTr("Put this window on the left half"), qsTr("Turn the volume down"), qsTr("Lock the screen")] },
+        isWindows ? { title: Mac.pc(qsTr("Your Mac")), say: [qsTr("Open Notepad"), qsTr("Open Spotify"), qsTr("Lock the screen")] }
+                  : { title: qsTr("Your Mac"), say: [qsTr("Open Safari"), qsTr("Put this window on the left half"), qsTr("Turn the volume down"), qsTr("Lock the screen")] },
         { title: qsTr("Jobs"), note: qsTr("Go and · look into · research · find out. Runs in the background and reports back."),
           say: [qsTr("Go and find three CRM tools under £50 a month"), qsTr("Look into why the build fails in jarvis-kit"), qsTr("Any jobs running?")] },
         { title: qsTr("Night list"), note: qsTr("Worked through overnight; results land in the morning brief."),

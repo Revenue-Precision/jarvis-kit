@@ -5,14 +5,23 @@
   jtask add "Fix mobile menu" --for claude [--project ~/Work/my-app]   (night-shift list)
   jtask done "hetzner"        tick off the open task that best matches (or its id)
   jtask undo "hetzner"        reopen the most recently ticked match
+  jtask recent [--days 14]    your tasks ticked off lately (the brief doesn't add these again)
   jtask list [--all] [--for claude|all]   open tasks (default: yours)
   jtask count [--for claude]  number of open tasks
   jtask json                  raw data (for scripts)
 
 Data: ~/.local/share/jarvis/tasks.json. Keys are words the title-watcher
 (jarvis-nudge) looks for in window titles to ask "doing this now?".
+
+A task the brief adds (--source brief) that you ticked off in the last two weeks is
+not added again: the same words, or two of the same keywords.
+
+Hooks (optional): when one of your tasks is ticked off or opened again, an executable
+~/.config/jarvis/hooks/task-done (or task-undone) runs with the task's id and text,
+in the background. Not for Claude's night list, and not when JARVIS_TASK_HOOK=0
+(set that in an agent that ticks tasks off for its own reasons).
 """
-import json, os, re, sys, time, fcntl
+import json, os, re, subprocess, sys, time, fcntl
 from pathlib import Path
 
 DB = Path.home() / ".local/share/jarvis/tasks.json"
@@ -28,6 +37,24 @@ def save(d):
     tmp = DB.with_suffix(".tmp"); tmp.write_text(json.dumps(d, indent=1)); tmp.replace(DB)
 
 def words(s): return [w for w in re.findall(r"[a-z0-9]+", s.lower()) if len(w) >= 4 and w not in STOP]
+
+RECENT_DAYS = 14
+
+def done_since(days):
+    return time.strftime("%F %H:%M", time.localtime(time.time() - days * 86400))
+
+def hook(event, t):
+    """Your own script for a ticked or reopened task (see Hooks above); never waits for it, never fails for it."""
+    if t.get("owner") == "claude" or os.environ.get("JARVIS_TASK_HOOK") == "0":
+        return
+    h = Path.home() / ".config/jarvis/hooks" / event
+    if not (h.is_file() and os.access(h, os.X_OK)):
+        return
+    try:
+        subprocess.Popen([str(h), str(t["id"]), t["text"]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
 
 def match(tasks, q):
     if q.isdigit():
@@ -66,6 +93,11 @@ def main(a):
         keys = keys or words(text)[:4]
         dup = next((t for t in opened if t["text"].lower() == text.lower() or (keys and set(keys) & set(t.get("keys", [])) and source == "brief")), None)
         if dup: print(f"already on the list: #{dup['id']} {dup['text']}"); return
+        if source == "brief":   # ticked off lately: the email that asked for it may still be in the inbox
+            since = done_since(RECENT_DAYS)
+            gone = next((t for t in d["tasks"] if t.get("done") and t["done"] >= since and (
+                t["text"].lower() == text.lower() or len(set(keys) & set(t.get("keys", []))) >= 2)), None)
+            if gone: print(f"done on {gone['done'][:10]}: #{gone['id']} {gone['text']}"); return
         t = {"id": d["next"], "text": text, "keys": keys, "source": source, "owner": "claude" if who == "claude" else "me", "added": time.strftime("%F %H:%M")}
         if project: t["project"] = project
         d["next"] += 1; d["tasks"].append(t); save(d)
@@ -78,6 +110,7 @@ def main(a):
         if cmd == "done": t["done"] = time.strftime("%F %H:%M")
         else: t.pop("done", None)
         save(d); print(f"{'done' if cmd == 'done' else 'reopened'} #{t['id']}: {t['text']}")
+        hook("task-done" if cmd == "done" else "task-undone", t)
     elif cmd == "list":
         show = [t for t in d["tasks"] if mine(t)] if "--all" in rest else opened
         if not show: print("nothing on the list"); return
@@ -85,6 +118,12 @@ def main(a):
             extra = f" [{t['project']}]" if t.get("project") else ""
             tag = "🤖 " if t.get("owner") == "claude" and who == "all" else ""
             print(f"{'[x]' if t.get('done') else '[ ]'} #{t['id']} {tag}{t['text']}{extra}  (added {t['added']})")
+    elif cmd == "recent":
+        days = int(rest[rest.index("--days") + 1]) if "--days" in rest else RECENT_DAYS
+        since = done_since(days)
+        show = sorted([t for t in d["tasks"] if mine(t) and t.get("done") and t["done"] >= since], key=lambda t: t["done"])
+        if not show: print("nothing ticked off lately"); return
+        for t in show: print(f"[x] #{t['id']} {t['text']}  (done {t['done']})")
     elif cmd == "count": print(len(opened))
     elif cmd == "json": print(json.dumps(d))
     else: print(__doc__); sys.exit(1)

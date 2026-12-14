@@ -36,7 +36,7 @@ See what's going on:
 | Command | Shows |
 |---|---|
 | `jarvis-agent list` | every agent, its repo and session |
-| `jarvis-agent open pdm` | the agent's own terminal, to talk to it directly |
+| `jarvis-agent open pdm` | the agent's own session, as a chat in Jarvis Chat (add `--terminal` for a terminal), to talk to it directly |
 | `jarvis-jobs` | recent background jobs (⏳ running, ✅ done); `jarvis-jobs open <id>` opens a report |
 | The bar panel | jobs running (top line), **Sessions** (one button per agent), **Jobs**, and the work view (PRs to review, backlog items to start) |
 
@@ -65,6 +65,14 @@ Jarvis session knows the difference.
 | `jarvis-agents review` | a read-only review of your agents that suggests small improvements (**Get suggestions** in the tab). Approve or skip each in the tab; questions always wait for you, and only **Yes, go ahead** (or the answer you pick) lets one happen. An approved change runs no code and may edit only that agent's brief, and its own script only for an improvement you approved when nothing else runs that script. A change that leaves the brief asking for something risky (sending, spending, deleting, going live) is undone and asked about instead. Connector tools (Gmail, Calendar and any other) count by what they do. These jobs and the quick replies don't take on your own allow rules and get no connector tools |
 
 The review can run by itself on weekdays at 12:15: `systemctl --user enable --now jarvis-agents-review.timer`.
+
+**New Agent…** in the tab: on a Mac it opens a list of ready-made agents (Slack to tasks, Email replier, Call report
+after a meeting and others) that you switch on in one click, with **Describe Your Own…** for anything else; they
+read, draft and list, and never send or delete by themselves. **Templates**, next to Map, Cards and List, is the
+same list as a page: search it, and use **Customise…** to give one your own name, times and notes before it starts. From a terminal: `jarvis-routine templates` and
+`jarvis-routine add --template <key>` ([docs/MAC.md](MAC.md#ready-made-agents-templates)). Where `jarvis-routine`
+isn't installed (Omarchy without Jarvis for Mac), New Agent… puts "Make me a new scheduled agent that" in the chat
+for you to finish, as before.
 
 ## 3. Checking your install: `jarvis doctor` and `take`
 

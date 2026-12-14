@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # jarvis-said — read what Jarvis said recently (newest first), in the reading window. Opened by clicking the island.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 F=~/.local/state/jarvis/said.tsv; O=~/.local/state/jarvis/said.md
 { echo "# What Jarvis said"; echo
   if [ -s "$F" ]; then tac "$F" | head -40 | awk -F'\t' '{printf "**%s**  %s\n\n", $1, $2}'

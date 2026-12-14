@@ -3,7 +3,7 @@ import ".."
 import "../mac"
 
 // The Agents tab's toolbar items on a Mac, Plain look (SPEC 4.5): Map | Cards |
-// List, Suggestions with its count, New Agent, ⋯ (Get Suggestions, Plain or
+// List | Templates (the last where the kit has templates), Suggestions with its count, New Agent, ⋯ (Get Suggestions, Plain or
 // HUD look, Refresh, Keyboard Shortcuts) and the inspector toggle. Made by
 // AgentsView.qml (`tab`).
 Row {
@@ -17,10 +17,13 @@ Row {
         size: 14
     }
     MacSegmentedControl {
+        objectName: "agentsModes"
         anchors.verticalCenter: parent.verticalCenter
-        model: [qsTr("Map"), qsTr("Cards"), qsTr("List")]
-        currentIndex: Math.max(0, ["map", "cards", "list"].indexOf(tab.mode))
-        onActivated: (index) => { tab.mode = ["map", "cards", "list"][index]; tab.refresh(); tab.forceActiveFocus() }
+        readonly property var modes: kit.hasAgentTemplates ? ["map", "cards", "list", "templates"] : ["map", "cards", "list"]
+        model: kit.hasAgentTemplates ? [qsTr("Map"), qsTr("Cards"), qsTr("List"), qsTr("Templates")]
+                                     : [qsTr("Map"), qsTr("Cards"), qsTr("List")]
+        currentIndex: Math.max(0, modes.indexOf(tab.mode))
+        onActivated: (index) => { tab.mode = modes[index]; tab.refresh(); tab.forceActiveFocus() }
     }
     MacToolbarButton {
         anchors.verticalCenter: parent.verticalCenter

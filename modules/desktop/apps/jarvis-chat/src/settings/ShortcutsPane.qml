@@ -3,8 +3,9 @@ import ".."
 import "../mac"
 
 // Settings › Shortcuts: the keys in Jarvis Chat, the Jarvis keys anywhere on
-// the Mac (Hammerspoon, the kit), then the one-click commands and things to
-// ask (CommandsPane). Keys are glyph strings, as in menus.
+// the Mac (Hammerspoon, the kit) or in Windows (jarvis-talkkey), then the
+// one-click commands and things to ask (CommandsPane). Keys are glyph strings,
+// as in menus; Windows shows them written out (Mac.keys).
 Column {
     id: pane
     spacing: 18
@@ -25,7 +26,12 @@ Column {
         [qsTr("Settings"), "⌘,"],
         [qsTr("Keyboard Shortcuts"), "⌘/"],
     ]
-    readonly property var macKeys: [
+    readonly property var macKeys: isWindows ? [
+        [qsTr("Hold to talk"), "Win+Alt+V"],
+        [qsTr("Stop talking"), "Win+Alt+."],
+        [qsTr("Mute or unmute"), "Win+Alt+H"],
+        [qsTr("Microphone off or on"), "Win+Alt+P"],
+    ] : [
         [qsTr("Hold to talk"), "⌃⌥V"],
         [qsTr("Type to Jarvis"), "⌃⌥H"],
         [qsTr("Look at this window"), "⌃⌥L"],
@@ -40,7 +46,7 @@ Column {
         property string keys
         Text {
             anchors.verticalCenter: parent.verticalCenter
-            text: krow.keys
+            text: Mac.keys(krow.keys)
             color: theme.text2
             font.pixelSize: 13
             font.letterSpacing: 0.5
@@ -59,8 +65,9 @@ Column {
 
     SettingsGroup {
         visible: kit.available
-        title: qsTr("Anywhere on your Mac")
-        footnote: qsTr("The Jarvis keys, from the kit. To change them, set mod in ~/.config/jarvis/mac.lua; a key that's already taken is left alone and listed in the Jarvis menu.")
+        title: Mac.pc(qsTr("Anywhere on your Mac"))
+        footnote: isWindows ? qsTr("The Jarvis keys, from the kit. To change one, set it in ~/.config/jarvis/kit.env (for example JARVIS_WIN_KEY_TALK); a key another program already holds is left alone, and a notification says so.")
+                            : qsTr("The Jarvis keys, from the kit. To change them, set mod in ~/.config/jarvis/mac.lua; a key that's already taken is left alone and listed in the Jarvis menu.")
         Repeater {
             model: pane.macKeys
             delegate: KeyRow { required property var modelData; title: modelData[0]; keys: modelData[1] }

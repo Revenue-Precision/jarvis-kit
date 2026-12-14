@@ -8,6 +8,7 @@ SettingsGroup {
     SettingsRow {
         icon: "grid"
         title: qsTr("Needs the Jarvis kit")
-        description: qsTr("%1 come with the Jarvis kit. To add it, run ./install-mac.sh in the jarvis-kit folder.").arg(root.what)
+        description: (isWindows ? qsTr("%1 come with the Jarvis kit. To add it, run install-windows.ps1 in the jarvis-kit folder.")
+                                : qsTr("%1 come with the Jarvis kit. To add it, run ./install-mac.sh in the jarvis-kit folder.")).arg(root.what)
     }
 }

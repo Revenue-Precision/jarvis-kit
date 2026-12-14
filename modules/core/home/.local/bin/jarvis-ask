@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # jarvis-ask "text" — type to Jarvis (same brain as voice). Prints Jarvis's answer.
 # Used by the text box in the Jarvis bar panel and the SUPER+J prompt. Jarvis still speaks unless muted.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 S=~/.local/state/voice-command; text="$*"
 [ -n "${text// }" ] || exit 0
 rm -f "$S/last-reply.txt"

@@ -9,6 +9,7 @@ Sources: ~/.local/state/jarvis/usage.jsonl (every Claude call, via jarvis-claude
 the USB guardian's journal. "cost" is the API-equivalent price Claude reports;
 on the subscription nothing is billed per call, it counts toward usage limits.
 """
+if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
 import json, os, subprocess, sys, time
 from collections import Counter, defaultdict
 
@@ -73,6 +74,8 @@ data = {
     "period": period,
     "asks": asks_total, "byVia": asks, "instant": ev.get("fast", 0),
     "claudeCalls": tot["calls"], "outTokens": tot["out"], "tokens": tot["tokens"], "cost": round(tot["cost"], 3),
+    # of those calls, the ones another model answered instead of Claude (jarvis-models connect; docs/MODELS.md)
+    "elsewhereCalls": sum(1 for u in usage if u.get("ok") and u.get("engine") not in (None, "", "claude")),
     "costPartial": any(u.get("backfill") for u in usage),
     "features": sorted(({"name": k, **{x: (round(v[x], 3) if x == "cost" else v[x]) for x in v}} for k, v in feat.items()),
                        key=lambda d: -d["calls"]),

@@ -214,6 +214,7 @@ hud.show("listening")
 was = hud.visible is True
 r = setting(b, "set", "hud.island", "off")
 check("hud.island off hides the island at once", was and hud.visible is not True and b.J.cfg.hud.island is False, str(r))
+check("...the picture and the canvas that takes its clicks (left behind, it would go on taking them unseen)", hud.pill._shown is False and hud.hit._shown is False)
 check("...and Jarvis's short lines go to a banner instead", hud.flash("Muted.", 3) is False)
 setting(b, "reset", "hud.island")
 r = setting(b, "set", "timeline", "off")

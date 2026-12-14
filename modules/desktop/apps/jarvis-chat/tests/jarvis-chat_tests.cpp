@@ -2,10 +2,14 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QImage>
 #include <QJSValue>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QMap>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlExpression>
 #include <QQmlPropertyMap>
@@ -13,8 +17,10 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QScopeGuard>
+#include <QPointer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QtEndian>
 #include <QtTest>
 
 #include "backend.h"
@@ -27,12 +33,14 @@
 
 #include <chrono>
 #include <cmath>
+#include <ctime>
 #include <functional>
 #include <memory>
 #include <thread>
 #include <tuple>
 #include <vector>
 #include "connections.h"
+#include "models.h"
 
 #ifdef Q_OS_UNIX
 #include <sys/stat.h>
@@ -424,6 +432,175 @@ private slots:
         QCOMPARE(without.model(), QString());
     }
 
+    void parsesCodexAndGeminiStreams()
+    {
+        // Each step reads as the tool Claude would have used for it, so the chat shows it the same way.
+        const auto lines = [](const QList<ChatEvent> &events) {
+            static const char *kinds[] = {"session", "start", "delta", "text", "tool", "result", "done"};
+            QStringList out;
+            for (const ChatEvent &e : events) {
+                QString line = kinds[e.kind];
+                if (e.kind == ChatEvent::ToolStart)
+                    line += " " + e.name + " " + QString::fromUtf8(QJsonDocument(e.input).toJson(QJsonDocument::Compact));
+                else if (!e.text.trimmed().isEmpty())
+                    line += " " + e.text.trimmed();
+                out << line + (e.failed ? " (failed)" : "");
+            }
+            return out;
+        };
+        StreamParser codex(StreamParser::Codex);
+        QCOMPARE(lines(codex.feed(readFile(FIXTURES "/codex-tool-use.ndjson"))),
+                 QStringList({"session 0199a213-81c0-7800-8aa1-bbab2a035a53",
+                              R"(tool Bash {"command":"cat a.txt"})", "result hello",
+                              R"(tool Edit {"file_path":"notes.md"})", "result update notes.md",
+                              R"(tool Bash {"command":"ls missing"})", "result ls: missing: No such file or directory (failed)",
+                              "text a.txt says `hello`.", "done a.txt says `hello`."}));
+        QVERIFY(codex.sawResult());
+        StreamParser codexFails(StreamParser::Codex);
+        QCOMPARE(lines(codexFails.feed(readFile(FIXTURES "/codex-failed.ndjson"))),
+                 QStringList({"session 0199a213-81c0-7800-8aa1-bbab2a035a53",
+                              "done You've hit your usage limit. Try again later. (failed)"}));
+
+        StreamParser gemini(StreamParser::Gemini);
+        QCOMPARE(lines(gemini.feed(readFile(FIXTURES "/gemini-tool-use.ndjson"))),
+                 QStringList({"session 8f14e45f-ceea-467a-9a36-dedd6ad5b7f2",
+                              R"(tool Read {"file_path":"a.txt"})", "result hello",
+                              R"(tool Bash {"command":"rm -rf build","description":"Remove the build folder"})",
+                              R"(result Tool "run_shell_command" not found in registry. (failed))",
+                              "start", "delta a.txt says", "delta `hello`.", "done a.txt says `hello`."}));
+        StreamParser geminiFails(StreamParser::Gemini);
+        QCOMPARE(lines(geminiFails.feed(readFile(FIXTURES "/gemini-failed.ndjson"))),
+                 QStringList({"session 8f14e45f-ceea-467a-9a36-dedd6ad5b7f2",
+                              "done Quota exceeded for quota metric 'Gemini Pro Requests'. (failed)"}));
+    }
+
+    void backendRunsChatGptAndGeminiCommandLines()
+    {
+        // ChatGPT (through codex) and Gemini (through its own command line) in the chat's model
+        // menu: a whole chat runs on either, each on a thread of its own.
+        QTemporaryDir dir;
+        const QString claudeLog = dir.filePath("claude.log");
+        BackendPaths paths = fakePaths(dir, QString("#!/bin/sh\necho \"$*\" >> '%1'\ncat > /dev/null\ncat '%2'\n")
+            .arg(claudeLog, QString(FIXTURES "/say-hi.ndjson")));
+        paths.codex = dir.filePath("codex");
+        paths.gemini = dir.filePath("gemini");
+        const QString codexLog = dir.filePath("codex.log"), geminiLog = dir.filePath("gemini.log");
+        // each logs its arguments and what came on stdin, then says what <tool>.out names (a fixture by default)
+        for (const auto &[program, log, out] : {std::tuple{paths.codex, codexLog, QString(FIXTURES "/codex-tool-use.ndjson")},
+                                                std::tuple{paths.gemini, geminiLog, QString(FIXTURES "/gemini-tool-use.ndjson")}})
+            script(program, QString("#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done >> '%1'\necho \"stdin: $(cat)\" >> '%1'\n"
+                                    "echo --- >> '%1'\nF='%2'\n[ -f '%3.out' ] && F=$(cat '%3.out')\ncat \"$F\"\n"
+                                    "[ -f '%3.err' ] && { cat '%3.err' >&2; exit 1; }\nexit 0\n").arg(log, out, program));
+        const auto runs = [](const QString &log) { return QString::fromUtf8(readFile(log)).split("---\n", Qt::SkipEmptyParts); };
+
+        Backend backend(paths);
+        QStringList menu;
+        for (const QVariant &m : backend.models())
+            menu << m.toMap().value("id").toString() + "=" + m.toMap().value("label").toString() + "/" + m.toMap().value("engine").toString();
+        QCOMPARE(menu.mid(5), QStringList({"tool:codex=ChatGPT/codex", "tool:gemini=Gemini/gemini"}));
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+
+        // ChatGPT: the message on stdin, the reply and its steps in the chat, its thread kept.
+        backend.setModel("tool:codex");
+        QVERIFY(backend.send("hello chatgpt"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.last().first().toBool(), true);
+        QCOMPARE(backend.entries()->lastReply(), QString("a.txt says `hello`."));
+        QCOMPARE(backend.current().codexSessionId, QString("0199a213-81c0-7800-8aa1-bbab2a035a53"));
+        QCOMPARE(backend.current().lastEngine, QString("codex"));
+        QStringList steps;
+        for (int i = 0; i < backend.entries()->count(); ++i)
+            if (backend.entries()->at(i).value("kind").toString() == "tool")
+                steps << backend.entries()->at(i).value("name").toString() + (backend.entries()->at(i).value("failed").toBool() ? "!" : "");
+        QCOMPARE(steps, QStringList({"Bash", "Edit", "Bash!"}));
+        // the next message carries on its thread; the effort is codex's own (max: high); a message
+        // that starts with "-" is still the message
+        backend.setEffort("max");
+        QVERIFY(backend.send("-v means verbose?"));
+        QVERIFY(finished.wait(5000));
+        QStringList codexRuns = runs(codexLog);
+        QCOMPARE(codexRuns.size(), 2);
+        QCOMPARE(codexRuns[0], QString("exec\n--json\n--skip-git-repo-check\n--sandbox\nworkspace-write\n-\nstdin: hello chatgpt\n"));
+        QCOMPARE(codexRuns[1], QString("exec\n--json\n--skip-git-repo-check\n--sandbox\nworkspace-write\n-c\nmodel_reasoning_effort=\"high\"\n"
+                                       "resume\n0199a213-81c0-7800-8aa1-bbab2a035a53\n-\nstdin: -v means verbose?\n"));
+
+        // Gemini in the same chat: it starts fresh (and says so), with the message as one argument.
+        backend.setModel("tool:gemini");
+        backend.setEffort("");
+        QVERIFY(backend.send("hello gemini"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.last().first().toBool(), true);
+        QCOMPARE(backend.current().geminiSessionId, QString("8f14e45f-ceea-467a-9a36-dedd6ad5b7f2"));
+        QCOMPARE(backend.current().codexSessionId, QString("0199a213-81c0-7800-8aa1-bbab2a035a53"));   // ChatGPT's is kept
+        QCOMPARE(backend.entries()->lastReply(), QString("a.txt says `hello`."));
+        bool fresh = false;
+        for (int i = 0; i < backend.entries()->count(); ++i)
+            fresh = fresh || backend.entries()->at(i).value("text").toString().startsWith("Gemini starts fresh");
+        QVERIFY(fresh);
+        // a file sent with a message: Gemini may read the folder it is in
+        const QString picture = dir.filePath("pictures/plan.png");
+        QDir().mkpath(dir.filePath("pictures"));
+        write(picture, "png");
+        backend.attachUrls({QUrl::fromLocalFile(picture)});
+        QVERIFY(backend.send("what's in it?"));
+        QVERIFY(finished.wait(5000));
+        const auto lastOf = [&](const QString &kind) {
+            for (int i = backend.entries()->count() - 1; i >= 0; --i)
+                if (backend.entries()->at(i).value("kind").toString() == kind)
+                    return backend.entries()->at(i);
+            return QJsonObject();
+        };
+        const QJsonArray sent = lastOf("user").value("attachments").toArray();
+        QVERIFY2(!sent.isEmpty(), "the message kept its file");
+        QStringList geminiRuns = runs(geminiLog);
+        QCOMPARE(geminiRuns.size(), 2);
+        QCOMPARE(geminiRuns[0], QString("--output-format\nstream-json\n--approval-mode\nauto_edit\n--prompt=hello gemini\nstdin: \n"));
+        QVERIFY2(geminiRuns[1].startsWith("--output-format\nstream-json\n--approval-mode\nauto_edit\n--resume\n8f14e45f-ceea-467a-9a36-dedd6ad5b7f2\n"
+                                          "--include-directories=" + QFileInfo(sent.first().toString()).absolutePath() + "\n--prompt=what's in it?"),
+                 qPrintable(geminiRuns[1]));
+        QVERIFY(!QFileInfo::exists(claudeLog));   // Claude was never asked
+
+        // A thread the tool no longer has: started again, once, and the chat says so.
+        write(paths.gemini + ".err", "Invalid session identifier \"8f14e45f\".\n  Use --list-sessions to see available sessions\n");
+        script(paths.gemini, QString("#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done >> '%1'\necho --- >> '%1'\n"
+                                     "case \"$*\" in *--resume*) cat '%2.err' >&2; exit 42;; esac\ncat '%3'\n")
+                                 .arg(geminiLog, paths.gemini, QString(FIXTURES "/gemini-tool-use.ndjson")));
+        QVERIFY(backend.send("still there?"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.last().first().toBool(), true);
+        geminiRuns = runs(geminiLog);
+        QCOMPARE(geminiRuns.size(), 4);
+        QVERIFY(geminiRuns[2].contains("--resume\n"));
+        QVERIFY(!geminiRuns[3].contains("--resume"));
+        QCOMPARE(lastOf("notice").value("text").toString(), QString("The earlier session couldn't be found, so Jarvis is starting fresh."));
+
+        // What the tool says when it can't is the chat's error.
+        script(paths.codex, QString("#!/bin/sh\ncat > /dev/null\ncat '%1'\nexit 1\n").arg(QString(FIXTURES "/codex-failed.ndjson")));
+        backend.setModel("tool:codex");
+        QVERIFY(backend.send("once more"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(finished.last().first().toBool(), false);
+        const QJsonObject last = backend.entries()->at(backend.entries()->count() - 1);
+        QCOMPARE(last.value("kind").toString(), QString("error"));
+        QCOMPARE(last.value("text").toString(), QString("You've hit your usage limit. Try again later."));
+
+        // Without them, they aren't offered, and a chat that was on one goes back to the default.
+        BackendPaths neither = paths;
+        neither.codex.clear();
+        neither.gemini.clear();
+        Backend without(neither);
+        QCOMPARE(without.models().size(), 5);
+        without.openConversation(backend.currentId());
+        QCOMPARE(without.model(), QString());
+
+        // Continue in Terminal: that tool, on its thread, in the chat's folder.
+        QCOMPARE(Backend::toolTerminalCommand("/usr/local/bin/codex", {"resume", "0199a213"}, "/Users/me/Work", false),
+                 QStringList({"xdg-terminal-exec", "--dir=/Users/me/Work", "--", "/usr/local/bin/codex", "resume", "0199a213"}));
+        const QStringList mac = Backend::toolTerminalCommand("/usr/local/bin/gemini", {"--resume", "8f14"}, "/Users/me/My Work", true);
+        QCOMPARE(mac.first(), QString("/usr/bin/osascript"));
+        QCOMPARE(mac.last(), QString("tell application \"Terminal\" to do script \"cd '/Users/me/My Work' && '/usr/local/bin/gemini' '--resume' '8f14'\""));
+    }
+
     void backendStartsFreshWhenTheSessionIsGone()
     {
         QTemporaryDir dir;
@@ -788,6 +965,29 @@ private slots:
             "{\"agents\": [{\"id\": \"a\", \"group\": \"x\"}], \"groups\": [{\"key\": \"other\", \"title\": \"Misc\", \"side\": 1}]}");
         QCOMPARE(misc.value("groups").toList().last().toMap().value("title").toString(), QString("Misc"));
 
+        // What each agent works with: the page shows these services' marks. A thing that is
+        // no tool, an id that is no slug and a second "gmail" are dropped; a tool with no
+        // name goes by its id, and only `true` means its last run used it.
+        const auto toolLine = [](const QVariantMap &agent) {
+            QStringList line;
+            for (const auto &t : agent.value("tools").toList())
+                line << t.toMap().value("id").toString() + "=" + t.toMap().value("name").toString()
+                            + (t.toMap().value("used").toBool() ? "*" : "");
+            return line.join(", ");
+        };
+        QCOMPARE(toolLine(agents.at(0).toMap()), QString("calendar=Google Calendar*"));
+        QCOMPARE(toolLine(eod), QString("gmail=Gmail*, calendar=Google Calendar, acme-crm=Acme CRM, web=web"));
+        QCOMPARE(toolLine(report), QString());
+        QVERIFY(report.contains("tools"));
+        QVariantList many;
+        for (int i = 0; i < 12; ++i)
+            many << QVariantMap{{"id", QString("tool-%1").arg(i)}, {"name", QString("Tool %1").arg(i)}};
+        const QByteArray crowded = QJsonDocument(QJsonObject{{"agents", QJsonArray{QJsonObject{
+            {"id", "a"}, {"tools", QJsonArray::fromVariantList(many)}}}}}).toJson();
+        QCOMPARE(Kit::parseAgentsView(crowded).value("agents").toList().first().toMap().value("tools").toList().size(), 8);
+        QVERIFY(Kit::parseAgentsView("{\"agents\": [{\"id\": \"a\", \"tools\": \"gmail\"}]}")
+                    .value("agents").toList().first().toMap().value("tools").toList().isEmpty());
+
         QVERIFY(!Kit::parseAgentsView("not json").value("ok").toBool());
         QVERIFY(!Kit::parseAgentsView("[]").value("ok").toBool());
         QVERIFY(!Kit::parseAgentsView("{\"agents\": 3}").value("ok").toBool());
@@ -1089,6 +1289,77 @@ private slots:
         // The Mac's `open -a "Jarvis Chat" --args --view agents` adds a -psn argument on older systems.
         QCOMPARE(ViewRequests::parse({"Jarvis Chat", "-psn_0_12345", "--view", "agents"}), QString("agents"));
         QVERIFY(ViewRequests::defaultName().endsWith("/jarvis-chat.sock"));
+    }
+
+    void aReportToContinueIsReadAndHandedOver()
+    {
+        QTemporaryDir dir;
+        const QString report = dir.filePath("result.md");
+        write(report, "# Offer\n\n1. Answer the open questions\n");
+        QString error;
+        QCOMPARE(ViewRequests::parseReport({"jarvis-chat"}, &error), QString());
+        QVERIFY(error.isEmpty());
+        QCOMPARE(ViewRequests::parseReport({"jarvis-chat", "--continue-report", report}, &error), report);
+        QCOMPARE(ViewRequests::parseReport({"jarvis-chat", "--continue-report=" + report}, &error), report);
+        // only a Markdown or text file that is there
+        QCOMPARE(ViewRequests::parseReport({"jarvis-chat", "--continue-report", dir.filePath("gone.md")}, &error), QString());
+        QVERIFY(error.contains("--continue-report"));
+        write(dir.filePath("app.sh"), "#!/bin/sh\n");
+        QCOMPARE(ViewRequests::parseReport({"jarvis-chat", "--continue-report", dir.filePath("app.sh")}), QString());
+
+        // a second launch hands the report to the open window
+        const QString name = dir.filePath("report.sock");
+        ViewRequests first;
+        QCOMPARE(first.start(name), ViewRequests::Listening);
+        QSignalSpy asked(&first, &ViewRequests::reportRequested);
+        bool handed = false;
+        std::thread launch([&] { handed = ViewRequests::forwardReport(report, name, 3000); });
+        QTRY_COMPARE(asked.size(), 1);
+        launch.join();
+        QVERIFY(handed);
+        QCOMPARE(asked.first().first().toString(), report);
+        QVERIFY(!ViewRequests::forwardReport(dir.filePath("gone.md"), name, 300));
+        QCOMPARE(asked.size(), 1);
+    }
+
+    void theBriefsTasksAreCheckboxes()
+    {
+        const QVariantMap tasks = Kit::parseTasks(
+            R"({"tasks":[{"id":1,"text":"Pay","owner":"me"},{"id":2,"text":"Tidy","owner":"claude"},{"id":5,"text":"Withdraw","owner":"me","done":"2026-12-09 10:00"}]})");
+        QCOMPARE(tasks, QVariantMap({{"1", false}, {"5", true}}));   // Claude's night list isn't yours
+        const QString md = Kit::briefWithTasks(
+            "## Open tasks\n- [ ] #1 Pay the fee\n- [ ] #5 Withdraw the payout\n- [ ] #9 Gone from the list\n- plain line #1\n", tasks);
+        QVERIFY(md.contains("- [☐](jtask:1) #1 Pay the fee"));
+        QVERIFY(md.contains("- [☑](jtask:5) ~~#5 Withdraw the payout~~"));
+        QVERIFY(md.contains("- [ ] #9 Gone from the list"));   // not on the list: left as it was
+        QVERIFY(md.contains("- plain line #1"));
+
+        // ticking one runs jtask done <id> (unticking: undo), then reads the list again
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        const QString log = dir.filePath("jtask.log");
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        script(paths.bin + "/jtask", QString("#!/bin/sh\necho \"$*\" >> '%1'\n"
+                                             "echo '{\"tasks\":[{\"id\":1,\"text\":\"Pay\",\"owner\":\"me\",\"done\":\"x\"}]}'\n").arg(log));
+        Kit kit(paths);
+        QSignalSpy changed(&kit, &Kit::tasksChanged);
+        kit.setTaskDone(1, true);
+        QCOMPARE(kit.tasks().value("1").toBool(), true);   // shown at once
+        QTRY_VERIFY(readFile(log).contains("done 1"));
+        QTRY_VERIFY(readFile(log).contains("json"));
+        kit.setTaskDone(1, false);
+        QTRY_VERIFY(readFile(log).contains("undo 1"));
+        kit.setTaskDone(-3, true);
+        QVERIFY(!readFile(log).contains("-3"));
+
+        // a job's report: its file, and the folder the job worked in
+        QDir(paths.share).mkpath("jobs/1209-1");
+        write(paths.share + "/jobs/1209-1/result.md", "# Report");
+        write(paths.share + "/jobs/1209-1/job.json", QString(R"({"id":"1209-1","cwd":"%1"})").arg(dir.path()).toUtf8());
+        QCOMPARE(kit.jobReportPath("1209-1"), paths.share + "/jobs/1209-1/result.md");
+        QVERIFY(kit.jobReportPath("../x").isEmpty());
+        QCOMPARE(kit.reportFolder(kit.jobReportPath("1209-1")), dir.path());
+        QVERIFY(kit.reportFolder(dir.filePath("notes.md")).isEmpty());
     }
 
     void aSecondLaunchHandsItsViewToTheOpenWindow()
@@ -1784,6 +2055,7 @@ private slots:
             context->setContextProperty("theme", &theme);
             context->setContextProperty("backend", &backend);
             context->setContextProperty("isMac", mac);
+            context->setContextProperty("isWindows", false);
             context->setContextProperty("mod", mac ? QStringLiteral("⌘") : QStringLiteral("Ctrl+"));
             engine.loadData(R"(
 import QtQuick
@@ -1844,6 +2116,7 @@ ApplicationWindow {
         context->setContextProperty("connections", &connections);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         // Main.qml as it ships; on a Qt older than 6.5 (this test machine's 6.4) without the
@@ -3277,6 +3550,606 @@ ApplicationWindow {
         QVERIFY(wheelScrolls(strip));
     }
 
+    // Mac, Agents › Map (Plain) with 22 agents in five groups (agents-view.json puts Sales 2,
+    // Your day 5 and Other 11 on the left; Reports 1 and System 3 on the right). The Map keeps
+    // its picture (the Jarvis core, the groups around it, a line from the core's ring to every
+    // group) and shows every agent without scrolling. On a page of 1260 x 1040 (a 1500 x 1100
+    // window beside the sidebar) that is at three lines a row, in three columns: the core in
+    // the middle one with a group above it and one below. So it is with the inspector open.
+    // A shorter page takes lines off the rows (three, two, one), only when the roomier rows
+    // can't fit, and moves as few groups from their side as it takes. Columns further out
+    // come only when one line a row isn't enough, on a page wide enough for them. The arrow
+    // keys walk the agents in the order they read, a click still opens the agent, and at every
+    // density a row keeps its status dot, its question badge, its selected state and its
+    // accessible name.
+    void macAgentsMapFitsThePage()
+    {
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        auto rig = macAgentsRig(agentsListNow("agents/list-many.json"), QSize(1260, 1040));
+        QVERIFY(rig);
+        QQuickItem *tab = rig->tab;
+        QCOMPARE(rig->kit->agentsView().value("agents").toList().size(), 22);
+        QCOMPARE(tab->property("mode").toString(), QString("map"));
+        const auto typed = [&](QQuickItem *in, const char *type) { return rig->typed(type, in); };
+        const auto accessibleName = [](QQuickItem *item) {
+            for (QObject *child : item->children())
+                if (QByteArray(child->metaObject()->className()).startsWith("QQuickAccessibleAttached"))
+                    return child->property("name").toString();
+            return QString();
+        };
+        // what a row keeps at every density ("eod" has a question waiting)
+        const auto rowIsWhole = [&](const char *where) {
+            QQuickItem *eod = rig->row("eod");
+            QVERIFY2(eod, where);
+            QVERIFY2(typed(eod, "MacStatusDot_"), where);
+            QVERIFY2(typed(eod, "MacBadge_"), where);
+            QVERIFY2(accessibleName(eod).startsWith("End-of-day wrap, "), qPrintable(accessibleName(eod)));
+        };
+        // where the core's middle is, across the page
+        const auto coreMiddle = [&] {
+            return rig->body()->mapToScene(QPointF(rig->body()->property("cx").toReal(), 0)).x();
+        };
+        // the page's height that leaves the Map this much to fit in
+        const int chrome = 1040 - int(rig->body()->property("fitHeight").toReal());
+        QVERIFY2(chrome > 0 && chrome < 300, qPrintable(QString::number(chrome)));
+
+        AgentsLook look = lookAt(*rig, 22);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QVERIFY2(!look.scrolls, qPrintable(QString("content %1 in %2").arg(rig->flick()->property("contentHeight").toReal()).arg(look.viewHeight)));
+        QCOMPARE(look.density, 0);   // three lines: nothing was taken off the rows
+        QVERIFY(look.core);
+        QCOMPARE(look.links, 5);     // a line to every group
+        rowIsWhole("three lines");
+
+        // 816 to fit in (a 1444 x 950 window): still three lines a row, which two columns
+        // can't hold. The core takes the middle column of three, with Sales above it and
+        // Your day below; Other keeps the left, Reports and System the right.
+        QVERIFY(rig->resize(QSize(1260, chrome + 816)));
+        look = lookAt(*rig, 22);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QVERIFY(look.core && !look.scrolls);
+        QCOMPARE(look.links, 5);
+        QCOMPARE(look.density, 0);
+        QCOMPARE(look.arrangement, QString("hub"));
+        QCOMPARE(look.columns, 3);
+        {
+            QQuickItem *map = rig->body();
+            const QRectF core = map->mapRectToScene(QRectF(map->property("cx").toReal() - 88, map->property("cy").toReal() - 88, 176, 176));
+            const QRectF leads = MacAgentsRig::inScene(rig->row("leads")), eod = MacAgentsRig::inScene(rig->row("eod"));
+            QVERIFY(leads.bottom() < core.top() && leads.left() < core.left() && leads.right() > core.right());
+            QVERIFY(eod.top() > core.bottom() && eod.left() < core.left() && eod.right() > core.right());
+            QVERIFY(MacAgentsRig::inScene(rig->row("journal")).right() < core.left());
+            for (const char *id : {"self-report", "mac-doctor"})
+                QVERIFY2(MacAgentsRig::inScene(rig->row(id)).left() > core.right(), id);
+        }
+
+        // The arrow keys go through the agents as they read: down a column, then the next one.
+        QPointF before(-1, -1);
+        QStringList walked;
+        for (int i = 0; i < 22; ++i) {
+            QVERIFY(QMetaObject::invokeMethod(tab, "move", Q_ARG(QVariant, 1)));
+            const QString id = tab->property("currentId").toString();
+            QVERIFY2(!walked.contains(id), qPrintable(id));
+            walked << id;
+            QQuickItem *row = rig->row(id);
+            QVERIFY2(row, qPrintable(id));
+            const QPointF at = MacAgentsRig::inScene(row).topLeft();
+            QVERIFY2(at.x() > before.x() || (at.x() == before.x() && at.y() >= before.y()),
+                     qPrintable(QString("%1 at %2,%3 after %4,%5").arg(id).arg(at.x()).arg(at.y()).arg(before.x()).arg(before.y())));
+            before = at;
+        }
+        QVERIFY(QMetaObject::invokeMethod(tab, "move", Q_ARG(QVariant, 1)));
+        QCOMPARE(tab->property("currentId").toString(), walked.last());   // the last one: the keys stop there
+        QCOMPARE(walked, agentsMapOrder(rig->body()));
+
+        // The inspector open on an agent: the page is narrower, and still shows everyone.
+        QVERIFY(rig->resize(QSize(1260, 1040)));
+        QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
+        QTRY_VERIFY(tab->property("panelShown").toBool());
+        QQuickItem *page = rig->typed("MacAgents_");
+        QVERIFY(page);
+        QVERIFY(!page->property("inspectorFloats").toBool());
+        QTest::qWait(200);
+        look = lookAt(*rig, 22);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QVERIFY(!look.scrolls);
+        QCOMPARE(look.density, 0);
+        QVERIFY(look.core);
+        QCOMPARE(look.links, 5);
+        QVERIFY(MacAgentsRig::inScene(rig->flick()).right() <= 1260 - page->property("inspectorWidth").toReal() + 0.5);
+        QVERIFY(rig->row("eod")->property("selected").toBool());
+        QVERIFY(!rig->row("leads")->property("selected").toBool());
+        QVERIFY(QMetaObject::invokeMethod(tab, "closeTop"));
+        QTRY_VERIFY(!tab->property("panelShown").toBool());
+
+        // Shorter pages, with and without the inspector: lines come off the rows as the page
+        // gets shorter, never the other way; while the page doesn't scroll every agent is in
+        // view; it scrolls only at one line a row; and the core and its lines are always there.
+        for (const bool inspector : {false, true}) {
+            if (inspector) {
+                QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
+                QTRY_VERIFY(tab->property("panelShown").toBool());
+            }
+            // the tallest group (Other, 11 agents) at each density, as it was drawn
+            qreal tallest[3] = {0, 0, 0};
+            int density = 0;
+            QList<int> seen;
+            for (int height = 1040; height >= 300; height -= 20) {
+                QVERIFY(rig->resize(QSize(1260, height)));
+                look = lookAt(*rig, 22);
+                const QByteArray where = QString("1260 x %1%2").arg(height).arg(inspector ? " with the inspector" : "").toUtf8();
+                QVERIFY2(look.problems.isEmpty(), qPrintable(where + ": " + look.problems.join("\n")));
+                QVERIFY2(look.core && look.links == 5, where);
+                QVERIFY2(look.density >= density && look.density <= 2, where);
+                density = look.density;
+                if (!seen.contains(density))
+                    seen << density;
+                tallest[density] = look.tallestGroup;
+                if (look.scrolls)
+                    QVERIFY2(look.density == 2 && !look.legend, where);
+                // a line came off only because the roomier rows couldn't fit: the tallest group
+                // alone, drawn that way, would reach the page's bottom margin
+                if (density > 0) {
+                    QVERIFY2(tallest[density - 1] > 0, where);
+                    QVERIFY2(tallest[density - 1] + 40 > look.viewHeight,
+                             qPrintable(where + QString(": %1 would fit in %2").arg(tallest[density - 1]).arg(look.viewHeight)));
+                }
+                rowIsWhole(where.constData());
+                if (inspector)
+                    QVERIFY2(rig->row("eod")->property("selected").toBool(), where);
+            }
+            QCOMPARE(seen, (QList<int>{0, 1, 2}));   // this range of heights passes through all three
+            QVERIFY(look.scrolls);                    // 1260 x 300 can't hold 22 agents
+            if (inspector) {
+                QVERIFY(QMetaObject::invokeMethod(tab, "closeTop"));
+                QTRY_VERIFY(!tab->property("panelShown").toBool());
+            }
+        }
+
+        // 746 to fit in (a 1444 x 880 window): two lines a row, on the two sides of the core.
+        // Other, too tall beside its neighbours, crosses to the right, where only Reports fits
+        // with it, so System comes over: Sales and Your day stay where agents-view.json has
+        // them (the same columns the other way round would move three groups, not two).
+        QVERIFY(rig->resize(QSize(1260, chrome + 746)));
+        look = lookAt(*rig, 22);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QVERIFY(look.core && !look.scrolls);
+        QCOMPARE(look.links, 5);
+        QCOMPARE(look.density, 1);
+        QCOMPARE(look.arrangement, QString("sides"));
+        QCOMPARE(look.columns, 2);
+        for (const char *id : {"leads", "eod", "mac-doctor"})
+            QVERIFY2(MacAgentsRig::inScene(rig->row(id)).right() < coreMiddle(), id);
+        for (const char *id : {"journal", "self-report"})
+            QVERIFY2(MacAgentsRig::inScene(rig->row(id)).left() > coreMiddle(), id);
+
+        // 386 to fit in: one line a row, and three columns can't hold it. A wide page gets
+        // a fourth column, its lines from the core passing behind the column between; a
+        // page with no room for a fourth scrolls, the core still there.
+        QVERIFY(rig->resize(QSize(1800, chrome + 386)));
+        look = lookAt(*rig, 22);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QVERIFY(look.core && !look.scrolls);
+        QCOMPARE(look.links, 5);
+        QCOMPARE(look.density, 2);
+        QCOMPARE(look.columns, 4);
+        QVERIFY(rig->resize(QSize(1100, chrome + 386)));
+        look = lookAt(*rig, 22);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QVERIFY(look.core && look.scrolls && !look.legend);
+        QCOMPARE(look.links, 5);
+        QCOMPARE(look.density, 2);
+        QVERIFY(look.columns <= 3);
+
+        // One line a row (1260 x 560 holds everyone that way): a click on a row opens its agent.
+        QVERIFY(rig->resize(QSize(1260, 560)));
+        look = lookAt(*rig, 22);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QCOMPARE(look.density, 2);
+        QVERIFY(!look.scrolls);
+        QQuickItem *journal = rig->row("journal");
+        QVERIFY(journal);
+        QVERIFY(journal->height() >= 28);
+        QTest::mouseClick(rig->window, Qt::LeftButton, Qt::NoModifier, MacAgentsRig::inScene(journal).center().toPoint());
+        QTRY_COMPARE(tab->property("currentId").toString(), QString("journal"));
+        QTRY_VERIFY(tab->property("panelShown").toBool());
+        QTest::qWait(200);
+        look = lookAt(*rig, 22);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QVERIFY(!look.scrolls);
+        QVERIFY(rig->row("journal")->property("selected").toBool());
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // Mac, Agents › Map (Plain) with the few agents of a new kit (six, in four groups): there is
+    // room for the Map as it was drawn before, so nothing changes: two columns (Your day on the
+    // left, the rest on the right) around the Jarvis core, three lines a row, the legend under
+    // them. A shorter page gives up the legend when there is no room left under the columns
+    // (it can come back with shorter rows or with the groups put another way), and never the
+    // core or its lines.
+    void macAgentsMapKeepsItsCore()
+    {
+        auto rig = macAgentsRig(agentsListNow("agents/list.json"), QSize(1260, 1040));
+        QVERIFY(rig);
+        const int agents = rig->kit->agentsView().value("agents").toList().size();
+        const int groups = 4;
+        for (const QSize size : {QSize(1260, 1040), QSize(1120, 708), QSize(900, 600)}) {
+            QVERIFY(rig->resize(size));
+            const AgentsLook look = lookAt(*rig, agents);
+            const QByteArray where = QString("%1 x %2").arg(size.width()).arg(size.height()).toUtf8();
+            QVERIFY2(look.problems.isEmpty(), qPrintable(where + ": " + look.problems.join("\n")));
+            QVERIFY2(look.core && look.legend && !look.scrolls, where);
+            QCOMPARE(look.links, groups);
+            QCOMPARE(look.density, 0);
+            QCOMPARE(look.columns, 2);
+            QCOMPARE(look.arrangement, QString("sides"));
+            // the sides agents-view.json gives: Your day left of the core, Reports right of it
+            QQuickItem *core = MacAgentsRig::shown(rig->body(), [](QQuickItem *item) {
+                return item->inherits("QQuickText") && item->property("text").toString() == "Jarvis"; }).first();
+            const qreal middle = MacAgentsRig::inScene(core).center().x();
+            QVERIFY2(MacAgentsRig::inScene(rig->row("eod")).right() < middle, where);
+            QVERIFY2(MacAgentsRig::inScene(rig->row("self-report")).left() > middle, where);
+        }
+        // shorter and shorter: the core stays; the legend goes only when there is no room
+        // for it, and doesn't come back while the rows and the groups stay as they are
+        bool legend = true;
+        int density = 0;
+        QString places;
+        QSet<QString> arrangements;
+        for (int height = 600; height >= 300; height -= 10) {
+            QVERIFY(rig->resize(QSize(900, height)));
+            const AgentsLook look = lookAt(*rig, agents);
+            const QByteArray where = QString("900 x %1").arg(height).toUtf8();
+            QVERIFY2(look.problems.isEmpty(), qPrintable(where + ": " + look.problems.join("\n")));
+            QVERIFY2(look.core, where);
+            QVERIFY2(look.links == groups, where);
+            QVERIFY2(look.density >= density, where);
+            if (look.density == density && look.places == places)
+                QVERIFY2(legend || !look.legend, where);
+            if (look.scrolls)
+                QVERIFY2(look.density == 2 && !look.legend, where);
+            else if (!look.legend)   // (24 over the legend and its line of 16)
+                QVERIFY2(rig->body()->height() + 40 > rig->body()->property("fitHeight").toReal(), where);
+            legend = look.legend;
+            density = look.density;
+            places = look.places;
+            arrangements << look.arrangement;
+        }
+        QVERIFY(!legend);   // 900 x 300 has no room for it
+        // on the way the groups went from their two sides to three columns, the core in the middle one
+        QVERIFY(arrangements.contains("sides") && arrangements.contains("hub"));
+    }
+
+    // Mac, Agents › Map (Plain) in the smallest window (720 x 480, with the sidebar open and
+    // closed) with 22 agents: they can't all be in view, so the page scrolls, at one line a row.
+    // With the sidebar closed there is no room for a group each side of the core, so the core
+    // sits on top, its lines running down between two columns; with it open there is room for
+    // one column only, and the groups stack without the core. No row lies over another or is
+    // cut off at the side, and the arrow keys bring each agent into view.
+    void macAgentsMapScrollsWhenNothingFits()
+    {
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        auto rig = macAgentsRig(agentsListNow("agents/list-many.json"), QSize(480, 428));
+        QVERIFY(rig);
+        QQuickItem *tab = rig->tab;
+        for (const QSize size : {QSize(480, 428), QSize(720, 428)}) {
+            QVERIFY(rig->resize(size));
+            const AgentsLook look = lookAt(*rig, 22);
+            const QByteArray where = QString("%1 x %2").arg(size.width()).arg(size.height()).toUtf8();
+            QVERIFY2(look.problems.isEmpty(), qPrintable(where + ": " + look.problems.join("\n")));
+            QVERIFY2(look.scrolls, where);
+            QCOMPARE(look.density, 2);
+            QVERIFY2(!look.legend, where);
+            const bool wide = size.width() == 720;
+            QCOMPARE(look.core, wide);
+            QCOMPARE(look.links, wide ? 5 : 0);
+            QCOMPARE(look.arrangement, QString(wide ? "tree" : "stack"));
+            QQuickItem *flick = rig->flick();
+            const QRectF view = MacAgentsRig::inScene(flick);
+            tab->setProperty("currentId", "");
+            flick->setProperty("contentY", 0);
+            QStringList walked;
+            for (int i = 0; i < 22; ++i) {
+                QVERIFY(QMetaObject::invokeMethod(tab, "move", Q_ARG(QVariant, 1)));
+                const QString id = tab->property("currentId").toString();
+                walked << id;
+                QQuickItem *row = rig->row(id);
+                QVERIFY2(row, qPrintable(id));
+                const QRectF r = MacAgentsRig::inScene(row);
+                QVERIFY2(r.top() >= view.top() - 0.5 && r.bottom() <= view.bottom() + 0.5,
+                         qPrintable(where + QString(": %1 at %2 to %3, the view %4 to %5").arg(id).arg(r.top()).arg(r.bottom())
+                                                .arg(view.top()).arg(view.bottom())));
+            }
+            QCOMPARE(QSet<QString>(walked.begin(), walked.end()).size(), 22);
+            QCOMPARE(walked, agentsMapOrder(rig->body()));
+            QVERIFY(flick->property("contentY").toReal() > 0);
+            QCOMPARE(look.columns, wide ? 2 : 1);
+        }
+
+        // Still 720 x 428, in two columns. The inspector floats over a window this narrow; open
+        // on an agent in the second column, the page moves sideways: that column comes to the
+        // page's inset, the agent whole and left of the inspector, the first column out of sight.
+        QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "journal"), Q_ARG(QVariant, false)));
+        QTRY_VERIFY(tab->property("panelShown").toBool());
+        QQuickItem *page = rig->typed("MacAgents_"), *flick = rig->flick();
+        QVERIFY(page && flick);
+        QVERIFY(page->property("inspectorFloats").toBool());
+        QTRY_VERIFY(flick->property("sideways").toReal() > 0);
+        QTest::qWait(200);
+        const qreal inset = page->property("inset").toReal();
+        const qreal inspectorLeft = 720 - page->property("inspectorWidth").toReal();
+        const QRectF view = MacAgentsRig::inScene(flick);
+        const QRectF journal = MacAgentsRig::inScene(rig->row("journal"));
+        QVERIFY2(journal.left() >= inset && journal.right() <= inspectorLeft,
+                 qPrintable(QString("%1 to %2, the inspector from %3").arg(journal.left()).arg(journal.right()).arg(inspectorLeft)));
+        QVERIFY(journal.top() >= view.top() - 0.5 && journal.bottom() <= view.bottom() + 0.5);
+        QVERIFY(rig->row("journal")->property("selected").toBool());
+        QVERIFY2(MacAgentsRig::inScene(rig->row("leads")).right() <= inset - 8,   // under the strip at the page's edge
+                 qPrintable(QString::number(MacAgentsRig::inScene(rig->row("leads")).right())));
+        QVERIFY(QMetaObject::invokeMethod(tab, "closeTop"));
+        QTRY_VERIFY(!tab->property("panelShown").toBool());
+        QTRY_COMPARE(flick->property("sideways").toReal(), 0.0);
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // Mac, Agents › Map (Plain) on a page too narrow for a group on each side of the core
+    // (the Map needs 720 for that; this page gives it 596), with 22 agents. The core goes on
+    // top of two columns, its lines running between them: over both columns while that fits,
+    // and when it doesn't, over the second one, the first starting beside the core. Each is
+    // tried with the roomier rows first, so lines come off the rows only as the page gets
+    // shorter. When neither fits at one line a row the page scrolls, the core over both.
+    void macAgentsMapPutsItsCoreOnTopOfANarrowPage()
+    {
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        auto rig = macAgentsRig(agentsListNow("agents/list-many.json"), QSize(660, 1040));
+        QVERIFY(rig);
+        QQuickItem *tab = rig->tab;
+        QCOMPARE(rig->body()->width(), 596.0);
+        const int chrome = 1040 - int(rig->body()->property("fitHeight").toReal());
+        // (the room each takes with these agents: over both columns 1144, 928 and 664 at three,
+        // two and one line a row; over the second 1014, 816 and 574)
+        struct Case { int room; const char *arrangement; int density; bool scrolls; };
+        for (const Case &c : {Case{1150, "tree", 0, false}, Case{1020, "corner", 0, false}, Case{930, "tree", 1, false},
+                              Case{820, "corner", 1, false}, Case{670, "tree", 2, false}, Case{580, "corner", 2, false},
+                              Case{560, "tree", 2, true}}) {
+            QVERIFY(rig->resize(QSize(660, chrome + c.room)));
+            const AgentsLook look = lookAt(*rig, 22);
+            const QByteArray where = QString("%1 to fit in").arg(c.room).toUtf8();
+            QVERIFY2(look.problems.isEmpty(), qPrintable(where + ": " + look.problems.join("\n")));
+            QVERIFY2(look.core, where);
+            QVERIFY2(look.links == 5, where);
+            QVERIFY2(look.columns == 2, where);
+            QVERIFY2(look.arrangement == c.arrangement, qPrintable(where + ": " + look.arrangement));
+            QVERIFY2(look.density == c.density, qPrintable(where + ": " + QString::number(look.density)));
+            QVERIFY2(look.scrolls == c.scrolls, where);
+            // where the core is: nothing beside it when it is over both columns; over the
+            // second, the first column's agents begin beside it and nothing is to its right
+            QQuickItem *map = rig->body();
+            const QRectF core = map->mapRectToScene(QRectF(map->property("cx").toReal() - 88, map->property("cy").toReal() - 88, 176, 176));
+            int beside = 0;
+            for (QQuickItem *row : rig->rows()) {
+                const QRectF r = MacAgentsRig::inScene(row);
+                if (r.top() >= core.bottom())
+                    continue;
+                ++beside;
+                QVERIFY2(r.right() < core.left(), qPrintable(where + ": " + MacAgentsRig::idOf(row)));
+            }
+            QVERIFY2(look.arrangement == "tree" ? beside == 0 : beside > 0, qPrintable(where + ": " + QString::number(beside)));
+            // the arrow keys: down the first column, then the second
+            tab->setProperty("currentId", "");
+            QPointF before(-1, -1);
+            QStringList walked;
+            for (int i = 0; i < 22; ++i) {
+                QVERIFY(QMetaObject::invokeMethod(tab, "move", Q_ARG(QVariant, 1)));
+                const QString id = tab->property("currentId").toString();
+                walked << id;
+                QQuickItem *row = rig->row(id);
+                QVERIFY2(row, qPrintable(where + ": " + id));
+                const QRectF r = MacAgentsRig::inScene(row);
+                const QPointF at(r.left(), r.top() + rig->flick()->property("contentY").toReal());
+                QVERIFY2(at.x() > before.x() || (at.x() == before.x() && at.y() > before.y()), qPrintable(where + ": " + id));
+                before = at;
+            }
+            QCOMPARE(walked, agentsMapOrder(map));
+            rig->flick()->setProperty("contentY", 0);
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // Mac, Agents › Map in the window as it ships (the real Main.qml) with those 22 agents, at
+    // the sizes the window was kept at when the Map last didn't fit: 1145 x 880, 1444 x 950,
+    // 1444 x 880 and 1200 x 760, each with the sidebar open and closed. At every one the Map
+    // is its picture (the Jarvis core, inside the page, with a line to every group), every
+    // agent is in view without scrolling, nothing lies over anything else, and the arrow keys
+    // walk the agents as they read: down each column, the columns from the left. All of it
+    // holds with an agent's panel open beside the page.
+    void macAgentsMapKeepsItsPictureInTheRealWindow()
+    {
+        MacShell shell;
+        QDir root(shell.mk.dir.path());
+        write(root.filePath("list.json"), agentsListNow("agents/list-many.json"));
+        write(root.filePath("suggestions.json"), agentsTabSuggestions());
+        script(shell.mk.paths.bin + "/jarvis-agents", QString("#!/bin/sh\ncase \"$1\" in\nlist) cat '%1';;\nsuggestions) cat '%2';;\n"
+                                                              "chat) echo '{\"messages\": []}';;\n*) echo ok;;\nesac\n")
+                                                          .arg(root.filePath("list.json"), root.filePath("suggestions.json")));
+        QVERIFY(shell.open("#!/bin/sh\nexit 0\n", QSize(1444, 950)));
+        shell.eval("win.agentsMode = 'map'; win.showView('agents')");
+        Kit *kit = shell.kit.get();
+        QVERIFY(QTest::qWaitFor([kit] { return kit->agentsView().value("agents").toList().size() == 22; }, 5000));
+        QQuickItem *content = shell.window->contentItem();
+        const auto one = [&](const std::function<bool(QQuickItem *)> &fits) {
+            const QList<QQuickItem *> found = MacAgentsRig::shown(content, fits);
+            return found.isEmpty() ? nullptr : found.first();
+        };
+        const auto typed = [&](const char *type) {
+            return one([type](QQuickItem *item) { return QString::fromLatin1(item->metaObject()->className()).startsWith(QLatin1String(type)); });
+        };
+        QTRY_VERIFY(typed("MacAgentsMap_"));
+        QQuickItem *tab = typed("AgentsView_");
+        QVERIFY(tab);
+        QVERIFY(tab->property("macPlain").toBool());
+        QCOMPARE(tab->property("mode").toString(), QString("map"));
+
+        for (const QSize size : {QSize(1145, 880), QSize(1444, 950), QSize(1444, 880), QSize(1200, 760)}) {
+            for (const bool open : {true, false}) {
+                const QByteArray where = QString("%1 x %2, the sidebar %3").arg(size.width()).arg(size.height())
+                                             .arg(open ? "open" : "closed").toUtf8();
+                shell.window->resize(size);
+                shell.eval(QString("win.macSidebarOpen = %1").arg(open ? "true" : "false"));
+                QTRY_COMPARE(shell.window->size(), size);
+                QTRY_COMPARE(tab->width(), qreal(size.width() - (open ? shell.sidebar()->width() : 0)));
+                QTest::qWait(150);
+                QQuickItem *map = typed("MacAgentsMap_");
+                QQuickItem *flick = one([](QQuickItem *item) { return item->property("sideways").isValid(); });
+                QVERIFY2(map && flick, where);
+                // the page ends inside the window, so what is in view on it is on the screen
+                const QRectF view = MacAgentsRig::inScene(flick);
+                QVERIFY2(view.left() >= (open ? shell.sidebar()->width() : 0) && view.right() <= size.width() + 0.5
+                         && view.bottom() <= size.height() + 0.5, where);
+                const AgentsLook look = lookAt(map, flick, 22);
+                QVERIFY2(look.problems.isEmpty(), qPrintable(where + ": " + look.problems.join("\n")));
+                QVERIFY2(look.core, where);
+                QVERIFY2(look.links == 5, qPrintable(where + ": " + QString::number(look.links)));
+                QVERIFY2(!look.scrolls && flick->property("contentHeight").toReal() <= flick->height() + 0.5,
+                         qPrintable(where + QString(": %1 in %2").arg(flick->property("contentHeight").toReal()).arg(flick->height())));
+                QVERIFY2(look.density >= 0 && look.density <= 2, where);
+                // 1444 x 950 has the room for three lines a row; none of these needs one line
+                QVERIFY2(look.density <= 1, where);
+                if (size == QSize(1444, 950))
+                    QVERIFY2(look.density == 0, where);
+
+                // the arrow keys, from the first agent to the last
+                tab->setProperty("currentId", "");
+                tab->forceActiveFocus();
+                QPointF before(-1, -1);
+                QStringList walked;
+                for (int i = 0; i < 22; ++i) {
+                    QTest::keyClick(shell.window, Qt::Key_Down);
+                    const QString id = tab->property("currentId").toString();
+                    QVERIFY2(!id.isEmpty() && !walked.contains(id), qPrintable(where + ": " + id));
+                    walked << id;
+                    QQuickItem *row = nullptr;
+                    for (QQuickItem *item : MacAgentsRig::shown(map, [](QQuickItem *item) {
+                             return item->property("agent").isValid() && item->property("selected").isValid(); }))
+                        if (MacAgentsRig::idOf(item) == id)
+                            row = item;
+                    QVERIFY2(row, qPrintable(where + ": " + id));
+                    QVERIFY2(row->property("selected").toBool(), qPrintable(where + ": " + id));
+                    const QPointF at = MacAgentsRig::inScene(row).topLeft();
+                    QVERIFY2(at.x() > before.x() || (at.x() == before.x() && at.y() > before.y()),
+                             qPrintable(where + QString(": %1 at %2,%3 after %4,%5").arg(id).arg(at.x()).arg(at.y()).arg(before.x()).arg(before.y())));
+                    before = at;
+                }
+                QCOMPARE(walked, agentsMapOrder(map));
+                QCOMPARE(flick->property("contentY").toReal(), 0.0);   // nothing had to scroll into view
+
+                // an agent's panel open beside the page: narrower, and still the whole picture
+                QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
+                QTRY_VERIFY2(tab->property("panelShown").toBool(), where);
+                QQuickItem *page = typed("MacAgents_");
+                QVERIFY2(page && !page->property("inspectorFloats").toBool(), where);
+                QTRY_VERIFY2(MacAgentsRig::inScene(flick).right() <= size.width() - page->property("inspectorWidth").toReal() + 0.5, where);
+                QTest::qWait(200);
+                const AgentsLook beside = lookAt(map, flick, 22);
+                QVERIFY2(beside.problems.isEmpty(), qPrintable(where + ", a panel open: " + beside.problems.join("\n")));
+                QVERIFY2(beside.core && beside.links == 5, where);
+                QVERIFY2(!beside.scrolls, qPrintable(where + QString(", a panel open: %1 in %2 (%3, %4 lines off)")
+                                                                 .arg(flick->property("contentHeight").toReal()).arg(flick->height())
+                                                                 .arg(beside.arrangement).arg(beside.density)));
+                QVERIFY2(QMetaObject::invokeMethod(tab, "closeTop"), where);
+                QTRY_VERIFY2(!tab->property("panelShown").toBool(), where);
+            }
+        }
+        QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
+    }
+
+    // Mac, Agents › Cards (Plain) with 22 agents: on a page of 1260 x 1040 every card is in
+    // view without scrolling, with the inspector open too; the cards get more columns, then
+    // shorter, only as far as that takes. In the smallest window they scroll, none over another.
+    void macAgentCardsFitThePage()
+    {
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        auto rig = macAgentsRig(agentsListNow("agents/list-many.json"), QSize(1260, 1040));
+        QVERIFY(rig);
+        QQuickItem *tab = rig->tab;
+        tab->setProperty("mode", "cards");
+        QTRY_VERIFY(rig->typed("MacAgentCards_"));
+        QTest::qWait(200);
+        AgentsLook look = lookAt(*rig, 22);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QVERIFY2(!look.scrolls, qPrintable(QString("content %1 in %2").arg(rig->flick()->property("contentHeight").toReal()).arg(look.viewHeight)));
+        QVERIFY(look.columns >= 3);
+        QCOMPARE(tab->property("cardColumns").toInt(), look.columns);   // up and down move by a row of cards
+
+        QVERIFY(QMetaObject::invokeMethod(tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
+        QTRY_VERIFY(tab->property("panelShown").toBool());
+        QTest::qWait(200);
+        look = lookAt(*rig, 22);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QVERIFY(!look.scrolls);
+        QVERIFY(rig->row("eod")->property("selected").toBool());
+        QVERIFY(rig->typed("MacBadge_", rig->row("eod")));
+        QVERIFY(rig->typed("MacStatusDot_", rig->row("eod")));
+        QVERIFY(QMetaObject::invokeMethod(tab, "closeTop"));
+        QTRY_VERIFY(!tab->property("panelShown").toBool());
+
+        // shorter pages: the cards only get shorter, and scroll only at their shortest
+        int density = 0;
+        qreal cardHeight = 1e9;
+        for (int height = 1040; height >= 300; height -= 20) {
+            QVERIFY(rig->resize(QSize(1260, height)));
+            look = lookAt(*rig, 22);
+            const QByteArray where = QString("1260 x %1").arg(height).toUtf8();
+            QVERIFY2(look.problems.isEmpty(), qPrintable(where + ": " + look.problems.join("\n")));
+            QVERIFY2(look.density >= density, where);
+            const qreal h = rig->row("eod")->height();
+            QVERIFY2(h <= cardHeight, where);
+            if (look.scrolls)
+                QVERIFY2(rig->body()->property("densest").toBool(), where);
+            density = look.density;
+            cardHeight = h;
+        }
+        QVERIFY(look.scrolls);
+
+        // the smallest window, with the sidebar open and closed
+        for (const QSize size : {QSize(480, 428), QSize(720, 428)}) {
+            QVERIFY(rig->resize(size));
+            look = lookAt(*rig, 22);
+            const QByteArray where = QString("%1 x %2").arg(size.width()).arg(size.height()).toUtf8();
+            QVERIFY2(look.problems.isEmpty(), qPrintable(where + ": " + look.problems.join("\n")));
+            QVERIFY2(look.scrolls, where);
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // Mac, Agents › Cards (Plain) with a few agents: the cards as they were, three columns of
+    // cards 106 tall with two lines of what the agent did.
+    void macAgentCardsStayRoomyWhenThereIsRoom()
+    {
+        auto rig = macAgentsRig(agentsListNow("agents/list.json"), QSize(1260, 1040));
+        QVERIFY(rig);
+        const int agents = rig->kit->agentsView().value("agents").toList().size();
+        rig->tab->setProperty("mode", "cards");
+        QTRY_VERIFY(rig->typed("MacAgentCards_"));
+        for (const QSize size : {QSize(1260, 1040), QSize(1120, 708)}) {
+            QVERIFY(rig->resize(size));
+            const AgentsLook look = lookAt(*rig, agents);
+            QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+            QVERIFY(!look.scrolls);
+            QCOMPARE(look.density, 0);
+            QCOMPARE(look.columns, 3);
+            QCOMPARE(rig->row("eod")->height(), 106.0);
+        }
+    }
+
     // Every key is in the Portuguese catalog once: the JSON reader keeps only
     // one of two equal keys, so a second (merged) translation would be lost.
     void portugueseHasEachKeyOnce()
@@ -3354,6 +4227,7 @@ ApplicationWindow {
         context->setContextProperty("kit", &kit);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         engine.loadData(R"(
@@ -3474,6 +4348,7 @@ ApplicationWindow {
             context->setContextProperty("kit", &kit);
             context->setContextProperty("mod", mac ? QStringLiteral("⌘") : QStringLiteral("Ctrl+"));
             context->setContextProperty("isMac", mac);
+            context->setContextProperty("isWindows", false);
             context->setContextProperty("macUnifiedTitleBar", mac);
             context->setContextProperty("monoFont", QStringLiteral("monospace"));
             engine.loadData(fixture("mac-chat.qml"), QUrl("qrc:/ChatTest.qml"));
@@ -3494,8 +4369,10 @@ ApplicationWindow {
                 QVERIFY(composer->property("implicitHeight").toReal() > 40);
                 QCOMPARE(messages->property("bottomMargin").toReal(), 12.0);
                 QTRY_VERIFY(call("rowHeight", 2).toReal() > 0);
+                // every entry is a row; opening steps is a Mac thing
+                QCOMPARE(messages->property("count").toInt(), 6);
                 QVERIFY(QMetaObject::invokeMethod(messages, "setStepsOpen", Q_ARG(QVariant, 1), Q_ARG(QVariant, true)));
-                QVERIFY(messages->property("openSteps").toMap().isEmpty());
+                QVERIFY(!backend.foldedEntries()->runOpen(1));
                 qInstallMessageHandler(previous);
                 QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
                 continue;
@@ -3506,13 +4383,20 @@ ApplicationWindow {
             QTRY_VERIFY(window->property("composerHeight").toReal() >= 75);
             QCOMPARE(messages->property("bottomMargin").toReal(), window->property("composerHeight").toReal() + 32);
 
-            // the finished turn's two steps fold under "2 steps"; opening shows both
-            QTRY_VERIFY(call("rowHeight", 1).toReal() > 0);
-            QCOMPARE(call("rowHeight", 2).toReal(), 0.0);
+            // the finished turn's two steps fold under "2 steps": one row for the
+            // run (the second step isn't in the list); opening shows both
+            QTRY_VERIFY(call("rowHeight", 1).toReal() >= 26);
+            const qreal folded = call("rowHeight", 1).toReal();   // "2 steps" under the gap above it
+            QCOMPARE(messages->property("count").toInt(), 5);
+            QCOMPARE(call("rowHeight", 2).toReal(), -1.0);
             QVERIFY(QMetaObject::invokeMethod(messages, "setStepsOpen", Q_ARG(QVariant, 1), Q_ARG(QVariant, true)));
+            QCOMPARE(messages->property("count").toInt(), 6);
             QTRY_COMPARE(call("rowHeight", 2).toReal(), 26.0);
-            QVERIFY(QMetaObject::invokeMethod(messages, "setStepsOpen", Q_ARG(QVariant, 1), Q_ARG(QVariant, false)));
-            QTRY_COMPARE(call("rowHeight", 2).toReal(), 0.0);
+            QTRY_COMPARE(call("rowHeight", 1).toReal(), folded + 26);   // "2 steps" and the first step
+            QVERIFY(QMetaObject::invokeMethod(messages, "setStepsOpen", Q_ARG(QVariant, 2), Q_ARG(QVariant, false)));
+            QCOMPARE(messages->property("count").toInt(), 5);
+            QTRY_COMPARE(call("rowHeight", 2).toReal(), -1.0);
+            QTRY_COMPARE(call("rowHeight", 1).toReal(), folded);
 
             // the text helpers
             const QStringList helpers = window->property("helpers").toStringList();
@@ -3651,6 +4535,1568 @@ ApplicationWindow {
         QVERIFY(backend.metaObject()->indexOfMethod("signInInTerminal()") >= 0);
     }
 
+    // Stop while Jarvis is in the middle of a long run of steps: the window keeps
+    // answering, and so does opening that chat again. (With every step of a
+    // folded run as an empty row, a run of 150 hung the list for a minute.)
+    void macAStoppedChatStaysResponsive()
+    {
+        QTemporaryDir dir;
+        const int steps = 180;
+        const BackendPaths paths = fakePaths(dir, QString(
+            "#!/bin/sh\ncat > /dev/null\ni=0\nwhile [ $i -lt %1 ]; do\n"
+            "printf '{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\","
+            "\"id\":\"toolu_%s\",\"name\":\"Read\",\"input\":{\"file_path\":\"/srv/demo/a%s.txt\"}}]}}\\n' $i $i\n"
+            "printf '{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"tool_use_id\":\"toolu_%s\","
+            "\"type\":\"tool_result\",\"content\":\"ok\"}]}}\\n' $i\n"
+            "i=$((i+1))\ndone\nexec sleep 30\n").arg(steps));
+        // a long chat already: many turns of text and steps, taller than the window
+        QJsonArray earlier;
+        for (int turn = 0; turn < 40; ++turn) {
+            earlier.append(QJsonObject{{"kind", "user"}, {"text", QString("Question %1 about the events table").arg(turn)}});
+            earlier.append(QJsonObject{{"kind", "text"}, {"text", "Looking at it now.\n\n- one thing\n- another `thing`"}});
+            for (int step = 0; step < 3; ++step)
+                earlier.append(QJsonObject{{"kind", "tool"}, {"name", "mcp__supabase__execute_sql"},
+                                           {"label", "Using Supabase (execute sql)"}, {"object", "Supabase (execute sql)"},
+                                           {"detail", "select 1"}, {"result", QString(600, 'x')}});
+            earlier.append(QJsonObject{{"kind", "text"},
+                                       {"text", "Here is what I found:\n\n```sql\nselect pid from pg_stat_activity;\n```\n\nThat shows it."}});
+        }
+        ConversationStore store(paths.dataDirectory + "/conversations");
+        QVERIFY(store.save({"20260101-000000-eeeeeeee", "Events", "", dir.path(), 1, 2, earlier}));
+        Backend backend(paths);
+        backend.openConversation("20260101-000000-eeeeeeee");
+        const int before = backend.entries()->count();
+        Kit kit(kitPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("kit", &kit);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        engine.loadData(fixture("mac-chat.qml"), QUrl("qrc:/ChatTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QObject *messages = window->findChild<QObject *>("messages");
+        QVERIFY(messages);
+        auto rowsMade = [&] {
+            QVariant out;
+            QMetaObject::invokeMethod(window, "rowCount", Q_RETURN_ARG(QVariant, out));
+            return out.toInt();
+        };
+        // each earlier turn is four rows: the question, a line, "3 steps", the answer
+        QTRY_COMPARE(messages->property("count").toInt(), 40 * 4);
+
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QVERIFY(backend.send("what's here?"));
+        // while the turn is under way its steps show one per line
+        QTRY_VERIFY_WITH_TIMEOUT(backend.entries()->count() >= before + 1 + steps, 20000);
+        QTRY_COMPARE(messages->property("count").toInt(), 40 * 4 + 1 + steps);
+        QTest::qWait(200);
+        QElapsedTimer clock;
+        clock.start();
+        backend.stop();
+        QVERIFY(finished.wait(5000));
+        QVERIFY(!backend.busy());
+        // the run folds into one row, and the list only made the rows it shows
+        QCOMPARE(messages->property("count").toInt(), 40 * 4 + 3);
+        QTest::qWait(1000);
+        QVERIFY2(clock.elapsed() < 5000, qPrintable(QString::number(clock.elapsed())));
+        QVERIFY2(rowsMade() < 120, qPrintable(QString::number(rowsMade())));
+
+        // and the same chat, opened again
+        const QString id = backend.currentId();
+        backend.newChat();
+        QTest::qWait(200);
+        clock.restart();
+        backend.openConversation(id);
+        QCOMPARE(messages->property("count").toInt(), 40 * 4 + 3);
+        QTest::qWait(1000);
+        QVERIFY2(clock.elapsed() < 4000, qPrintable(QString::number(clock.elapsed())));
+        QVERIFY2(rowsMade() < 120, qPrintable(QString::number(rowsMade())));
+        QCOMPARE(backend.entries()->at(backend.entries()->count() - 1).value("kind").toString(), QString("notice"));
+        // opening the long run shows its steps; the list still makes only what fits
+        backend.foldedEntries()->setRunOpen(before + 1, true);
+        QCOMPARE(messages->property("count").toInt(), 40 * 4 + 2 + steps);
+        QTest::qWait(300);
+        QVERIFY2(rowsMade() < 250, qPrintable(QString::number(rowsMade())));
+    }
+
+    // ---- More than one chat at a time ----
+
+    // A chat that is answering keeps going while another is opened and written
+    // to; when it finishes in the background it says so and is marked in the list.
+    void chatsAnswerSideBySide()
+    {
+        QTemporaryDir dir;
+        const QString gate = dir.filePath("go");
+        // "slow" messages wait for a file; anything else answers at once
+        const BackendPaths paths = fakePaths(dir, QString(
+            "#!/bin/sh\nprompt=$(cat)\ncase \"$prompt\" in *slow*) while [ ! -e '%1' ]; do sleep 0.05; done;; esac\n"
+            "cat '%2'\n").arg(gate, QString(FIXTURES "/say-hi.ndjson")));
+        Backend backend(paths);
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QSignalSpy elsewhere(&backend, &Backend::finishedElsewhere);
+        auto row = [&](const QString &id) {
+            for (const auto &c : backend.conversations())
+                if (c.toMap().value("id").toString() == id)
+                    return c.toMap();
+            return QVariantMap();
+        };
+
+        QVERIFY(backend.send("a slow one"));
+        const QString first = backend.currentId();
+        QVERIFY(backend.busy());
+        EntryModel *firstEntries = backend.entries();
+
+        // a new chat while the first answers
+        backend.newChat();
+        QVERIFY(!backend.busy());
+        QCOMPARE(backend.currentId(), QString());
+        QCOMPARE(backend.entries()->count(), 0);
+        QVERIFY(backend.entries() != firstEntries);
+        QCOMPARE(backend.runningCount(), 1);
+        QVERIFY(backend.isRunning(first));
+        QVERIFY(backend.send("a quick one"));
+        const QString second = backend.currentId();
+        QVERIFY(second != first);
+        QCOMPARE(backend.runningCount(), 2);
+        QVERIFY(finished.wait(5000));
+        QVERIFY(!backend.busy());
+        QCOMPARE(backend.entries()->lastReply(), QString("Hi! What can I help you with today?"));
+        QCOMPARE(backend.runningCount(), 1);
+        QCOMPARE(elsewhere.count(), 0);
+        QCOMPARE(row(first).value("running").toBool(), true);
+        QCOMPARE(row(second).value("running").toBool(), false);
+
+        // back to the first: still answering, its question there; and away again
+        backend.openConversation(first);
+        QVERIFY(backend.busy());
+        QCOMPARE(backend.entries(), firstEntries);
+        QCOMPARE(backend.entries()->count(), 1);
+        QVERIFY(!backend.send("not while it answers"));
+        backend.openConversation(second);
+        QVERIFY(!backend.busy());
+        QCOMPARE(backend.entries()->count(), 2);
+
+        // it finishes in the background
+        write(gate, "go");
+        QVERIFY(elsewhere.wait(5000));
+        QCOMPARE(elsewhere.first().at(0).toString(), first);
+        QCOMPARE(elsewhere.first().at(1).toString(), QString("a slow one"));
+        QCOMPARE(elsewhere.first().at(2).toBool(), true);
+        QCOMPARE(backend.runningCount(), 0);
+        QCOMPARE(backend.currentId(), second);
+        QCOMPARE(row(first).value("unread").toBool(), true);
+        QCOMPARE(row(first).value("running").toBool(), false);
+        QCOMPARE(row(second).value("unread").toBool(), false);
+        // opening it shows the answer and clears the mark
+        backend.openConversation(first);
+        QCOMPARE(backend.entries()->count(), 2);
+        QCOMPARE(backend.entries()->lastReply(), QString("Hi! What can I help you with today?"));
+        QCOMPARE(backend.current().sessionId, kHiSession);
+        QCOMPARE(row(first).value("unread").toBool(), false);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    void aChatInTheBackgroundCanBeStoppedOrDeleted()
+    {
+        QTemporaryDir dir;
+        const BackendPaths paths = fakePaths(dir, "#!/bin/sh\ncat > /dev/null\nexec sleep 30\n");
+        ConversationStore store(paths.dataDirectory + "/conversations");
+        Backend backend(paths);
+        QSignalSpy elsewhere(&backend, &Backend::finishedElsewhere);
+        QVERIFY(backend.send("first"));
+        const QString first = backend.currentId();
+        backend.newChat();
+        QVERIFY(backend.send("second"));
+        const QString second = backend.currentId();
+        backend.newChat();
+        QCOMPARE(backend.runningCount(), 2);
+
+        backend.stopConversation(first);
+        QVERIFY(elsewhere.wait(5000));
+        QCOMPARE(elsewhere.first().at(0).toString(), first);
+        QCOMPARE(elsewhere.first().at(2).toBool(), false);
+        QCOMPARE(backend.runningCount(), 1);
+        const QJsonArray saved = store.load(first).entries;
+        QCOMPARE(saved.last().toObject().value("text").toString(), QString("Stopped."));
+
+        // deleting one that is answering stops it, and nothing writes it back
+        backend.deleteConversation(second);
+        QCOMPARE(backend.runningCount(), 0);
+        QVERIFY(store.load(second).id.isEmpty());
+        QTest::qWait(300);
+        QVERIFY(store.load(second).id.isEmpty());
+        QCOMPARE(elsewhere.count(), 1);
+
+        // the one on screen, deleted while it answers: a new chat takes its place
+        QVERIFY(backend.send("third"));
+        const QString third = backend.currentId();
+        QVERIFY(backend.busy());
+        backend.deleteConversation(third);
+        QVERIFY(!backend.busy());
+        QCOMPARE(backend.currentId(), QString());
+        QVERIFY(store.load(third).id.isEmpty());
+        QCOMPARE(backend.conversations().size(), 1);
+    }
+
+    // On a Mac the list's own menu stops a chat that is answering, without opening it.
+    void macSidebarStopsAChatFromItsMenu()
+    {
+        MacKit mk;
+        QTemporaryDir dir;
+        Backend backend(fakePaths(dir, "#!/bin/sh\ncat > /dev/null\nexec sleep 30\n"));
+        Kit kit(mk.paths);
+        Connections connections(connectionPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("kit", &kit);
+        context->setContextProperty("connections", &connections);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        QFile mainFile(":/Main.qml");
+        QVERIFY(mainFile.open(QIODevice::ReadOnly));
+        QString main = QString::fromUtf8(mainFile.readAll());
+        if (QLibraryInfo::version() < QVersionNumber(6, 5)) {   // as in macShellEscClosesPopupsFirst
+            for (const auto &[from, to] : std::vector<std::pair<QString, QString>>{
+                     {"    Material.roundedScale: theme.radius\n", ""},
+                     {"    SettingsPanel { id: settings;", "    Popup { id: settings;"},
+                     {"    ReaderPopup { id: reader;", "    Popup { function show(title, text) { open() } id: reader;"}}) {
+                QVERIFY2(main.contains(from), qPrintable(from));
+                main.replace(from, to);
+            }
+        }
+        engine.loadData(main.toUtf8(), QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto eval = [&](const QString &code) {
+            QQmlExpression expression(qmlContext(window), window, code);
+            const QVariant value = expression.evaluate();
+            if (expression.hasError())
+                qWarning() << "qrc:/ test expression:" << expression.error().toString();
+            return value;
+        };
+
+        // one chat answering in the background, a new one on screen
+        QVERIFY(backend.send("a long job"));
+        const QString answering = backend.currentId();
+        backend.newChat();
+        QVERIFY(backend.isRunning(answering));
+        auto *sidebar = eval("macSidebarLoader.item").value<QQuickItem *>();
+        QVERIFY(sidebar);
+
+        // its row in the list shows it is answering; the row of a quiet chat would not
+        const auto rowOf = [sidebar](const QString &title) {
+            QQuickItem *found = nullptr;
+            QList<QQuickItem *> todo{sidebar};
+            while (!todo.isEmpty() && !found) {
+                QQuickItem *item = todo.takeFirst();
+                if (item->property("unread").isValid() && item->property("running").isValid()
+                    && item->property("text").toString() == title)
+                    found = item;
+                todo += item->childItems();
+            }
+            return found;
+        };
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = rowOf("a long job")));
+        QCOMPARE(row->property("running").toBool(), true);
+
+        const auto texts = [](QObject *menu) {
+            QStringList found;
+            for (const QVariant &item : menu->property("model").toList())
+                if (!item.toMap().value("separator").toBool())
+                    found << item.toMap().value("text").toString();
+            return found;
+        };
+        QObject *menu = sidebar->findChild<QObject *>("chatMenu");
+        QVERIFY(menu);
+        QVERIFY(QMetaObject::invokeMethod(row, "contextMenu", Q_ARG(double, 10), Q_ARG(double, 10)));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(texts(menu), (QStringList{"Open", "Stop Answering", "Delete…"}));
+
+        // Stop Answering stops that chat; the one on screen is left alone
+        QSignalSpy elsewhere(&backend, &Backend::finishedElsewhere);
+        QVERIFY(QMetaObject::invokeMethod(menu, "activate", Q_ARG(QVariant, 1)));
+        QVERIFY(elsewhere.wait(5000));
+        QCOMPARE(elsewhere.first().at(0).toString(), answering);
+        QVERIFY(!backend.isRunning(answering));
+        QCOMPARE(backend.currentId(), QString());
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        // once it has stopped the menu has no Stop, and its Delete still asks first
+        QTRY_VERIFY((row = rowOf("a long job")) && !row->property("running").toBool());
+        QVERIFY(QMetaObject::invokeMethod(row, "contextMenu", Q_ARG(double, 10), Q_ARG(double, 10)));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(texts(menu), (QStringList{"Open", "Delete…"}));
+        QVERIFY(QMetaObject::invokeMethod(menu, "activate", Q_ARG(QVariant, 2)));
+        QObject *confirm = sidebar->findChild<QObject *>("confirmDelete");
+        QVERIFY(confirm);
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        QCOMPARE(backend.conversations().size(), 1);
+        // (this test machine's older Qt says these two about Main.qml; the shell's other tests leave them out too)
+        problems.removeIf([](const QString &p) {
+            return p.contains("Binding loop detected for property \"target\"") || p.contains("containerStyle");
+        });
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // New Chat is on every page of the Mac window: it always shows the new chat, from the
+    // Agents page too, and while another chat is still answering.
+    void macNewChatShowsTheChatFromAnyPage()
+    {
+        MacShell shell;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QVERIFY(shell.chat("20260102-000000-aaaaaaaa", "Plan the launch", now - 2000));
+        QVERIFY(shell.open());
+        Backend &backend = *shell.backend;
+
+        // on the Agents page, the sidebar's New Chat row, with the mouse
+        shell.eval("win.showView('agents')");
+        QCOMPARE(shell.view(), QString("agents"));
+        QQuickItem *newChat = nullptr;
+        QTRY_VERIFY((newChat = shell.row("New Chat")));
+        shell.click(newChat);
+        QCOMPARE(shell.view(), QString("chat"));
+        QCOMPARE(backend.currentId(), QString());
+
+        // with a saved chat open on another page: New Chat leaves it for a new one, on screen
+        shell.eval("win.openChat('20260102-000000-aaaaaaaa')");
+        QCOMPARE(backend.currentId(), QString("20260102-000000-aaaaaaaa"));
+        shell.eval("win.showView('usage')");
+        QTRY_VERIFY((newChat = shell.row("New Chat")));
+        shell.click(newChat);
+        QCOMPARE(shell.view(), QString("chat"));
+        QCOMPARE(backend.currentId(), QString());
+
+        // while a chat answers: ⌘N from the Agents page (the palette's New Chat is the same call)
+        QVERIFY(backend.send("a long job"));
+        const QString answering = backend.currentId();
+        shell.eval("win.showView('agents')");
+        shell.eval("win.startNewChat()");
+        QCOMPARE(shell.view(), QString("chat"));
+        QCOMPARE(backend.currentId(), QString());
+        QVERIFY(backend.isRunning(answering));
+        QVERIFY(!backend.busy());   // the chat on screen is free to type in
+
+        // and an old chat opens from any page, while that one is still answering
+        shell.eval("win.showView('agents')");
+        QQuickItem *old = nullptr;
+        QTRY_VERIFY((old = shell.row("Plan the launch")));
+        shell.click(old);
+        QCOMPARE(shell.view(), QString("chat"));
+        QCOMPARE(backend.currentId(), QString("20260102-000000-aaaaaaaa"));
+        QVERIFY(backend.isRunning(answering));
+        QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
+    }
+
+    // The chat list changes one row at a time. Opening a chat, starting a new one, or another
+    // chat stopping or answering leaves the other rows as they are: a row that is being clicked
+    // is still there when the button comes up, so the click isn't lost.
+    void macSidebarKeepsItsRowsWhileTheListChanges()
+    {
+        MacShell shell;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QVERIFY(shell.chat("20260102-000000-aaaaaaaa", "Plan the launch", now - 3000));
+        QVERIFY(shell.chat("20260102-000000-bbbbbbbb", "Invoices for March", now - 2000));
+        QVERIFY(shell.chat("20260102-000000-cccccccc", "Reply to the landlord", now - 1000));
+        QVERIFY(shell.open());
+        Backend &backend = *shell.backend;
+        QQuickItem *launch = nullptr, *invoices = nullptr, *landlord = nullptr;
+        QTRY_VERIFY((launch = shell.row("Plan the launch")) && (invoices = shell.row("Invoices for March"))
+                    && (landlord = shell.row("Reply to the landlord")));
+        const QPointer<QQuickItem> keptLaunch(launch), keptInvoices(invoices), keptLandlord(landlord);
+
+        // opening one chat, then another, then a new one: every row is the row it was
+        shell.click(invoices);
+        QCOMPARE(backend.currentId(), QString("20260102-000000-bbbbbbbb"));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(keptLaunch && keptInvoices && keptLandlord);
+        shell.click(landlord);
+        QCOMPARE(backend.currentId(), QString("20260102-000000-cccccccc"));
+        shell.eval("win.startNewChat()");
+        QTRY_VERIFY(shell.row("New Chat") != nullptr);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(keptLaunch && keptInvoices && keptLandlord);
+        QCOMPARE(shell.row("Plan the launch"), launch);
+        QCOMPARE(shell.row("Invoices for March"), invoices);
+        QCOMPARE(shell.row("Reply to the landlord"), landlord);
+        // each chat once, in the store's order, under the unsent one
+        const QVariantList rows = shell.sidebar()->property("rows").toList();
+        QStringList titles;
+        for (const QVariant &row : rows)
+            titles << row.toMap().value("kind").toString() + ":" + row.toMap().value("title").toString();
+        QCOMPARE(titles, (QStringList{"draft:", "chat:Reply to the landlord", "chat:Invoices for March", "chat:Plan the launch"}));
+
+        // a chat answering in the background gets its spinner, and loses it when it stops:
+        // the rows of the other chats are still the rows they were
+        QVERIFY(backend.send("a long job"));
+        const QString answering = backend.currentId();
+        backend.newChat();
+        QQuickItem *job = nullptr;
+        QTRY_VERIFY((job = shell.row("a long job")) && job->property("running").toBool());
+        QSignalSpy elsewhere(&backend, &Backend::finishedElsewhere);
+        backend.stopConversation(answering);
+        QVERIFY(elsewhere.count() > 0 || elsewhere.wait(5000));
+        QTRY_VERIFY(!job->property("running").toBool());
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(keptLaunch && keptInvoices && keptLandlord);
+        QCOMPARE(shell.row("a long job"), job);
+
+        // the button goes down on a chat's row, the list changes (a chat further down is
+        // deleted), the button comes up: the chat opens
+        QTRY_COMPARE(shell.row("Reply to the landlord"), landlord);
+        const QPoint at = shell.middleOf(landlord);
+        QTest::mousePress(shell.window, Qt::LeftButton, Qt::NoModifier, at);
+        backend.deleteConversation("20260102-000000-aaaaaaaa");
+        QTRY_VERIFY(shell.row("Plan the launch") == nullptr);
+        QTest::mouseRelease(shell.window, Qt::LeftButton, Qt::NoModifier, at);
+        QCOMPARE(backend.currentId(), QString("20260102-000000-cccccccc"));
+        QCOMPARE(shell.view(), QString("chat"));
+        QVERIFY(keptInvoices && keptLandlord);
+
+        // the chats that are left, each once
+        QCOMPARE(shell.row("Invoices for March"), invoices);
+        QCOMPARE(shell.sidebar()->property("rows").toList().size(), 3);   // the stopped job, the landlord, the invoices
+        QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
+    }
+
+    // The app icon (icon/make-icon.js makes it): the .icns holds every size a Mac asks for, each a
+    // PNG of that size, and the Linux icon is the same drawing.
+    void appIconHasEverySize()
+    {
+        const QString app = QString(FIXTURES) + "/../..";
+        QFile file(app + "/macos/jarvis-chat.icns");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray icns = file.readAll();
+        auto number = [&](qsizetype at) { return qFromBigEndian<quint32>(icns.constData() + at); };
+        QCOMPARE(icns.left(4), QByteArray("icns"));
+        QCOMPARE(qsizetype(number(4)), icns.size());
+        QMap<QString, int> found;
+        for (qsizetype at = 8; at + 8 <= icns.size();) {
+            const qsizetype length = number(at + 4);
+            QVERIFY(length > 8 && at + length <= icns.size());
+            QImage picture;
+            QVERIFY(picture.loadFromData(icns.mid(at + 8, length - 8), "PNG"));
+            QCOMPARE(picture.width(), picture.height());
+            QVERIFY(picture.hasAlphaChannel());
+            // room around the icon, and something drawn in the middle of it
+            QCOMPARE(qAlpha(picture.pixel(0, 0)), 0);
+            QCOMPARE(qAlpha(picture.pixel(picture.width() / 2, picture.height() / 2)), 255);
+            found.insert(QString::fromLatin1(icns.mid(at, 4)), picture.width());
+            at += length;
+        }
+        const QMap<QString, int> wanted{{"icp4", 16}, {"icp5", 32}, {"icp6", 64}, {"ic07", 128}, {"ic08", 256}, {"ic09", 512},
+                                        {"ic10", 1024}, {"ic11", 32}, {"ic12", 64}, {"ic13", 256}, {"ic14", 512}};
+        QCOMPARE(found, wanted);
+        // the core of the big one is the lit green of the drawing
+        QImage big;
+        const qsizetype last = icns.indexOf("ic10");
+        QVERIFY(last > 0 && big.loadFromData(icns.mid(last + 8, number(last + 4) - 8), "PNG"));
+        const QColor core = big.pixelColor(512, 512);
+        QVERIFY2(core.green() > 200 && core.green() > core.red() + 40 && core.green() > core.blue() + 40, qPrintable(core.name()));
+
+        const QString scalable = QString::fromUtf8(readFile(app + "/pkgbuild/jarvis-chat.svg"));
+        QVERIFY(scalable.startsWith("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\""));
+        QVERIFY(scalable.contains("id=\"jm-core\"") && scalable.contains("#22D98F"));
+        QCOMPARE(QString::fromUtf8(readFile(app + "/icon/jarvis-chat.svg")).section("role=", 1), scalable.section("role=", 1));
+        // the Mac build takes the .icns, the Linux package the .svg
+        QVERIFY(QString::fromUtf8(readFile(app + "/jarvis-chat.pro")).contains("ICON = $$PWD/macos/jarvis-chat.icns"));
+        QVERIFY(QString::fromUtf8(readFile(app + "/pkgbuild/PKGBUILD")).contains("jarvis-chat.svg"));
+    }
+
+    // A chat with an agent isn't among your own chats: it is under the Agents row, behind a
+    // chevron that is closed until you click it or open one of those chats.
+    void macSidebarKeepsAgentChatsUnderAgents()
+    {
+        MacShell shell;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        auto agentChat = [&](const QString &id, const QString &title, qint64 updated) {
+            ConversationStore store(shell.chatsFolder());
+            Conversation c{id, title, "", shell.dir.path(), updated, updated, {}};
+            c.agentKey = "agents:" + id + ":talk";
+            c.agentName = title;
+            return store.save(c);
+        };
+        QVERIFY(shell.chat("20260102-000000-aaaaaaaa", "Plan the launch", now - 3000));
+        QVERIFY(agentChat("20260102-000000-bbbbbbbb", "Outbound & meetings agent", now - 2000));
+        QVERIFY(agentChat("20260102-000000-cccccccc", "End-of-day wrap agent", now - 1000));
+        QVERIFY(shell.open());
+        Backend &backend = *shell.backend;
+        QQuickItem *sidebar = shell.sidebar();
+        QQuickItem *agents = nullptr, *launch = nullptr;
+        QTRY_VERIFY((agents = shell.row("Agents")) && (launch = shell.row("Plan the launch")));
+        auto titles = [&] {
+            QStringList out;
+            for (const QVariant &row : sidebar->property("rows").toList())
+                out << row.toMap().value("kind").toString() + ":" + row.toMap().value("title").toString();
+            return out;
+        };
+        auto chevron = [&] {   // the far end of the Agents row
+            const QPoint at = agents->mapToScene(QPointF(agents->width() - 16, agents->height() / 2)).toPoint();
+            QTest::mouseClick(shell.window, Qt::LeftButton, Qt::NoModifier, at);
+        };
+
+        // closed to begin with: your own chat is in Chats, the agents' are nowhere yet
+        QVERIFY(agents->property("expandable").toBool());
+        QVERIFY(!agents->property("expanded").toBool());
+        QCOMPARE(titles(), (QStringList{"draft:", "chat:Plan the launch"}));
+        QVERIFY(!shell.row("Outbound & meetings agent"));
+        QVERIFY(!shell.row("End-of-day wrap agent"));
+        QVERIFY(!agents->property("running").toBool() && !agents->property("unread").toBool());
+
+        // the chevron opens them, under Agents and above the next view, their titles under the word
+        // "Agents"; it doesn't open the Agents page
+        chevron();
+        QQuickItem *outbound = nullptr, *wrap = nullptr;
+        QTRY_VERIFY((outbound = shell.row("Outbound & meetings agent")) && (wrap = shell.row("End-of-day wrap agent")));
+        QVERIFY(agents->property("expanded").toBool());
+        QCOMPARE(shell.view(), QString("chat"));
+        QCOMPARE(titles(), (QStringList{"draft:", "chat:Plan the launch"}));
+        auto top = [&](QQuickItem *item) { return item->mapToItem(sidebar, QPointF(0, 0)).y(); };
+        QVERIFY(top(wrap) > top(agents) && top(outbound) > top(wrap) && top(launch) > top(outbound));   // newest first
+        QQuickItem *next = shell.row("Usage");
+        QVERIFY(next && top(next) > top(outbound));
+        QCOMPARE(outbound->property("indent").toInt(), 24);
+        QCOMPARE(outbound->property("icon").toString(), QString());
+
+        // one of them opens like any chat, and its row is the selected one; the rows stay the rows they were
+        const QPointer<QQuickItem> keptOutbound(outbound), keptWrap(wrap);
+        shell.click(outbound);
+        shot(shell.window, "sidebar-agent-chats");
+        QCOMPARE(backend.currentId(), QString("20260102-000000-bbbbbbbb"));
+        QCOMPARE(shell.view(), QString("chat"));
+        QTRY_VERIFY(outbound->property("selected").toBool());
+        QVERIFY(!launch->property("selected").toBool());
+
+        // answering, with the rows folded away again: the Agents row says so; open, its own row does
+        QVERIFY(backend.send("what did you do today?"));
+        QTRY_VERIFY(outbound->property("running").toBool());
+        QVERIFY(!agents->property("running").toBool());
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(keptOutbound && keptWrap);
+        QCOMPARE(shell.row("End-of-day wrap agent"), wrap);
+        chevron();
+        QTRY_VERIFY(!shell.row("Outbound & meetings agent"));
+        QVERIFY(!agents->property("expanded").toBool());
+        QTRY_VERIFY(agents->property("running").toBool());
+        QCOMPARE(backend.currentId(), QString("20260102-000000-bbbbbbbb"));   // still the chat on screen
+        QSignalSpy stopped(&backend, &Backend::busyChanged);
+        backend.stop();
+        QTRY_VERIFY(!agents->property("running").toBool());
+
+        // the row itself still opens the Agents page
+        shell.click(shell.row("Agents"));
+        QCOMPARE(shell.view(), QString("agents"));
+        QVERIFY(!agents->property("expanded").toBool());
+
+        // opening a chat with an agent from anywhere shows where it is
+        shell.eval("win.openChat('20260102-000000-cccccccc')");
+        QTRY_VERIFY(agents->property("expanded").toBool());
+        QTRY_VERIFY((wrap = shell.row("End-of-day wrap agent")) && wrap->property("selected").toBool());
+
+        // searching looks through every chat: an agent's is in the one list, with the Agents symbol
+        QVERIFY(QMetaObject::invokeMethod(sidebar, "showFilter"));
+        backend.setSearchQuery("agent");
+        // (the one that was just asked something is the newest)
+        QTRY_COMPARE(titles(), (QStringList{"chat:Outbound & meetings agent", "chat:End-of-day wrap agent"}));
+        QTRY_VERIFY((wrap = shell.row("End-of-day wrap agent")) && wrap->property("icon").toString() == "agents");
+        QVERIFY(!agents->property("expandable").toBool());
+        QVERIFY(QMetaObject::invokeMethod(sidebar, "hideFilter"));
+        QTRY_COMPARE(titles(), (QStringList{"chat:Plan the launch"}));
+        QTRY_VERIFY(agents->property("expandable").toBool());
+
+        // more than a few: the newest six, and a row for the rest
+        for (int i = 0; i < 6; ++i)
+            QVERIFY(agentChat(QString("20260103-00000%1-dddddddd").arg(i), QString("Agent number %1").arg(i), now + 1000 + i));
+        backend.setSearchQuery("x");   // the list is read again
+        backend.setSearchQuery("");
+        QQuickItem *more = nullptr;
+        QTRY_VERIFY((more = sidebar->findChild<QQuickItem *>("agentChatsMore")) && more->isVisible());
+        QCOMPARE(more->property("text").toString(), QString("Show All (8)"));
+        QTRY_VERIFY(shell.row("Agent number 5") && shell.row("Agent number 0"));
+        QTRY_VERIFY(!shell.row("End-of-day wrap agent"));   // the oldest two are behind Show All
+        QVERIFY(!shell.row("Outbound & meetings agent"));
+        shell.click(more);
+        QTRY_VERIFY(shell.row("End-of-day wrap agent") && shell.row("Outbound & meetings agent"));
+        QCOMPARE(more->property("text").toString(), QString("Show Fewer"));
+
+        // with no agent chat left there is nothing to open: no chevron
+        for (const QVariant &c : backend.conversations())
+            if (c.toMap().value("agent").toBool())
+                backend.deleteConversation(c.toMap().value("id").toString());
+        QTRY_VERIFY(!agents->property("expandable").toBool());
+        QVERIFY(!more->isVisible());
+        QVERIFY(shell.row("Plan the launch"));
+        QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
+    }
+
+    // The Mac window's palette takes the theme's colours (the Basic controls draw with it) and
+    // follows a change of theme. Each colour is set once: bound to `win.palette` itself they
+    // set one another off ("Binding loop detected"), walking every item in the window each
+    // round, which took seconds at start-up with a few hundred chats in the sidebar.
+    void macWindowPaletteFollowsTheTheme()
+    {
+        MacShell shell;
+        QDir(shell.dir.path()).mkpath("theme");
+        write(shell.dir.path() + "/theme/colors.toml", "accent = \"#112233\"\nbackground = \"#fafafa\"\nforeground = '#222222'\n");
+        QVERIFY(shell.open());
+        const QString follows = "Qt.colorEqual(win.palette.window, theme.background) && Qt.colorEqual(win.palette.windowText, theme.text)"
+                                " && Qt.colorEqual(win.palette.base, theme.surface) && Qt.colorEqual(win.palette.text, theme.text)"
+                                " && Qt.colorEqual(win.palette.highlight, theme.accent) && Qt.colorEqual(win.palette.highlightedText, theme.onAccent)"
+                                " && Qt.colorEqual(win.palette.buttonText, theme.text) && Qt.colorEqual(win.palette.placeholderText, theme.text3)";
+        QTRY_VERIFY(shell.eval(follows).toBool());
+        QVERIFY(shell.eval("Qt.colorEqual(win.palette.window, '#fafafa') && Qt.colorEqual(win.palette.highlight, '#112233')").toBool());
+
+        // another theme: the palette follows
+        write(shell.dir.path() + "/theme/colors.toml", "accent = \"#445566\"\nbackground = \"#101010\"\nforeground = '#eeeeee'\n");
+        QTRY_COMPARE_WITH_TIMEOUT(shell.theme->background(), QString("#101010"), 10000);
+        QTRY_VERIFY(shell.eval(follows).toBool());
+        QVERIFY(shell.eval("Qt.colorEqual(win.palette.window, '#101010') && Qt.colorEqual(win.palette.highlight, '#445566')").toBool());
+
+        QVERIFY2(!shell.problems.join("\n").contains("Binding loop"), qPrintable(shell.problems.join("\n")));
+        QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
+    }
+
+    // Switching chats must not freeze the window, however many chats there are. QML reads a
+    // list property afresh at every list[i]; the sidebar reads several things per row. The
+    // backend therefore keeps the list until it changes: opening a chat or starting a new one
+    // builds nothing, and a change builds it once, not once per row read.
+    // The command palette's chat search is its own: a chat is found by what was said in it,
+    // no chat the words aren't in is shown as a match, and the sidebar keeps its own filter
+    // and its list (the search used to borrow the sidebar's filter, and what it got back
+    // was the sidebar's list again: every chat, three of them marked as mentioning the words).
+    void macPaletteFindsChatsByWhatWasSaid()
+    {
+        MacShell shell;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QVERIFY(shell.chat("20260102-000000-00000001", "Plan the launch", now - 1000,
+                           QJsonArray{QJsonObject{{"kind", "user"}, {"text", "when do the quarterly numbers come out"}}}));
+        QVERIFY(shell.chat("20260102-000000-00000002", "Invoices for March", now - 2000));
+        QVERIFY(shell.chat("20260102-000000-00000003", "Standup notes", now - 3000));
+        QVERIFY(shell.chat("20260102-000000-00000004", "Holiday rota", now - 4000));
+        QVERIFY(shell.open());
+        Backend &backend = *shell.backend;
+        QTRY_VERIFY(shell.row("Standup notes") != nullptr);
+        backend.setSearchQuery("standup");
+        QTRY_VERIFY(shell.row("Plan the launch") == nullptr);
+        QVERIFY(shell.row("Standup notes") != nullptr);
+        QCoreApplication::processEvents();
+        const int builds = backend.listBuilds();
+
+        shell.eval("win.openPalette()");
+        QObject *palette = shell.window->findChild<QObject *>("palette");
+        QVERIFY(palette);
+        QTRY_VERIFY(palette->property("opened").toBool());
+        // the rows under "Chats": "title" or "title (subtitle)"
+        auto chats = [&]() {
+            QStringList out;
+            bool inChats = false;
+            for (const QVariant &r : palette->property("rows").toList()) {
+                const QVariantMap row = r.toMap();
+                if (row.contains("header")) {
+                    inChats = row.value("header").toString() == "Chats";
+                    continue;
+                }
+                if (inChats)
+                    out << row.value("title").toString()
+                               + (row.value("subtitle").toString().isEmpty() ? QString() : " (" + row.value("subtitle").toString() + ")");
+            }
+            return out;
+        };
+        auto search = [&](const QString &text) { QMetaObject::invokeMethod(palette, "search", Q_ARG(QVariant, text)); };
+        // nothing typed: the newest chats, whatever the sidebar is filtered by
+        QTRY_COMPARE(chats(), QStringList({"Plan the launch", "Invoices for March", "Standup notes", "Holiday rota"}));
+        search("quarterly");
+        QTRY_COMPARE(chats(), QStringList({"Plan the launch (Mentioned in the chat)"}));
+        search("invoices");
+        QTRY_COMPARE(chats(), QStringList({"Invoices for March"}));
+        search("zebra crossing");
+        QTRY_COMPARE(chats(), QStringList());
+
+        // the sidebar: its words, its rows, and its list not built again for any of that
+        QCOMPARE(backend.searchQuery(), QString("standup"));
+        QCoreApplication::processEvents();
+        QCOMPARE(backend.listBuilds(), builds);
+        QVERIFY(shell.row("Standup notes") != nullptr);
+        QVERIFY(shell.row("Plan the launch") == nullptr);
+        QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
+    }
+
+    void switchingChatsDoesNotRebuildTheChatList()
+    {
+        MacShell shell;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        for (int i = 0; i < 40; ++i)
+            QVERIFY(shell.chat(QString("20260102-000000-%1").arg(i, 8, 16, QLatin1Char('0')), QString("Chat %1").arg(i), now - 1000 * (i + 1)));
+        QVERIFY(shell.open());
+        Backend &backend = *shell.backend;
+        QTRY_VERIFY(shell.row("Chat 0") != nullptr);
+        QCOMPARE(backend.conversations().size(), 40);
+        QCOMPARE(shell.sidebar()->property("rows").toList().size(), 41);   // and the unsent one, at the top
+
+        // opening chats, and a new one: the list is as it was
+        int builds = backend.listBuilds();
+        for (const int i : {3, 17, 39, 3}) {
+            shell.eval(QString("win.openChat('20260102-000000-%1')").arg(i, 8, 16, QLatin1Char('0')));
+            QCOMPARE(backend.currentId(), QString("20260102-000000-%1").arg(i, 8, 16, QLatin1Char('0')));
+        }
+        shell.eval("win.startNewChat()");
+        QCoreApplication::processEvents();
+        QCOMPARE(backend.listBuilds(), builds);
+
+        // QML reading every row of it, twice over
+        QCOMPARE(shell.eval("(function () { const list = backend.conversations; let n = 0;"
+                            " for (let pass = 0; pass < 2; ++pass) for (let i = 0; i < list.length; ++i)"
+                            " if (list[i].id.length > 0 && list[i].title.length > 0 && !list[i].running) ++n; return n })()").toInt(), 80);
+        QCOMPARE(backend.listBuilds(), builds);
+
+        // a change is seen, and costs one build each time the list changes, not one per row:
+        // sending makes the chat (saved, then answering); deleting one takes it away
+        QVERIFY(backend.send("a new question"));
+        QTRY_VERIFY(shell.row("a new question") != nullptr);
+        QCoreApplication::processEvents();
+        QCOMPARE(backend.conversations().size(), 41);
+        QVERIFY2(backend.listBuilds() - builds <= 3, qPrintable(QString::number(backend.listBuilds() - builds)));
+        builds = backend.listBuilds();
+        QVERIFY(shell.row("Chat 5") != nullptr);
+        backend.deleteConversation("20260102-000000-00000005");
+        QTRY_VERIFY(shell.row("Chat 5") == nullptr);
+        QCOMPARE(backend.conversations().size(), 40);
+        QCOMPARE(backend.listBuilds() - builds, 1);
+
+        // a chat another program put in the folder shows up the next time the list is asked for
+        builds = backend.listBuilds();
+        QTest::qWait(20);   // (the folder's time of change moves on)
+        QVERIFY(shell.chat("20260102-000000-eeeeeeee", "From elsewhere", now + 5000));
+        QCOMPARE(backend.conversations().size(), 41);
+        QCOMPARE(backend.listBuilds() - builds, 1);
+        QVERIFY2(shell.said().isEmpty(), qPrintable(shell.said()));
+    }
+
+    // A reply comes in hundreds of small pieces. Each is in the entry at once (nothing is
+    // lost, and a save or a copy has all of it), but the views hear of them a few at a
+    // time: one that heard of every piece laid the whole reply out again each time, and on
+    // a long reply the window fell behind and stopped responding.
+    void streamedTextIsToldAFewPiecesAtATime()
+    {
+        EntryModel entries;
+        entries.append({{"kind", "user"}, {"text", "hello"}});
+        entries.appendText("One", false);   // the reply's row begins
+        QCOMPARE(entries.count(), 2);
+        QSignalSpy told(&entries, &QAbstractItemModel::dataChanged);
+        QString all = "One";
+        for (int i = 0; i < 400; ++i) {
+            const QString piece = QString(" w%1").arg(i);
+            entries.appendText(piece, false);
+            all += piece;
+        }
+        QCOMPARE(entries.at(1).value("text").toString(), all);   // there already
+        QCOMPARE(entries.data(entries.index(1), EntryModel::TextRole).toString(), all);
+        QCOMPARE(told.size(), 0);                                // and not 400 tellings
+        QTRY_COMPARE(told.size(), 1);                            // one, a moment later, for all of it
+        QCOMPARE(told.first().at(0).toModelIndex().row(), 1);
+        QVERIFY(told.first().at(2).value<QList<int>>().contains(EntryModel::TextRole));
+        QTest::qWait(EntryModel::kTextNoticeMs * 3);
+        QCOMPARE(told.size(), 1);                                // nothing new: nothing told
+
+        // what comes next is never told ahead of the text before it: a step added, or a row
+        // changed, tells the waiting text first
+        entries.appendText(" more", false);
+        QCOMPARE(told.size(), 1);
+        QSignalSpy added(&entries, &QAbstractItemModel::rowsInserted);
+        int toldBeforeTheStep = -1;
+        const auto watching = QObject::connect(&entries, &QAbstractItemModel::rowsAboutToBeInserted, &entries,
+                                               [&] { toldBeforeTheStep = told.size(); });
+        entries.append({{"kind", "tool"}, {"label", "Reading a file"}, {"running", true}});
+        QObject::disconnect(watching);
+        QCOMPARE(added.size(), 1);
+        QCOMPARE(toldBeforeTheStep, 2);
+        QCOMPARE(told.size(), 2);
+        QCOMPARE(entries.at(1).value("text").toString(), all + " more");
+
+        // a chat shown in its place (reset) drops the telling that was waiting for the old one
+        entries.appendText("A second reply", false);
+        entries.appendText(", going on", false);
+        const int before = told.size();
+        entries.reset(QJsonArray{QJsonObject{{"kind", "user"}, {"text", "another chat"}}});
+        QTest::qWait(EntryModel::kTextNoticeMs * 3);
+        QCOMPARE(told.size(), before);
+        QCOMPARE(entries.count(), 1);
+    }
+
+    // A reply being written keeps the paragraphs it has: only the last one changes, or a new
+    // one comes. (Every word used to build every paragraph, list item and coloured code
+    // block of the reply again, so a long reply cost more with each word.)
+    void macReplyKeepsItsPiecesWhileItGrows()
+    {
+        QTemporaryDir dir;
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nimport \"qrc:/chat\"\nMacReply { width: 600 }\n", QUrl("qrc:/ReplyGrowsTest.qml"));
+        QScopedPointer<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        QQuickItem *reply = qobject_cast<QQuickItem *>(object.data());
+        QVERIFY(reply);
+        // the pieces on screen, top to bottom (the reply's own children that have a piece's fields)
+        auto pieces = [&]() {
+            QList<QQuickItem *> out;
+            for (QQuickItem *child : reply->childItems())
+                if (child->property("modelData").isValid())
+                    out << child;
+            return out;
+        };
+        auto shows = [&](QQuickItem *piece, const QString &words) {
+            QList<QQuickItem *> todo{piece};
+            while (!todo.isEmpty()) {
+                QQuickItem *item = todo.takeFirst();
+                if (item->property("text").toString().contains(words) || item->property("code").toString().contains(words))
+                    return true;
+                todo += item->childItems();
+            }
+            return false;
+        };
+        const QString first = "The first paragraph, which is done.", list = "\n\n- one thing\n- another thing";
+        reply->setProperty("markdown", first + list);
+        QTRY_COMPARE(pieces().size(), 3);
+        const QList<QPointer<QQuickItem>> kept{pieces().at(0), pieces().at(1), pieces().at(2)};
+        QVERIFY(shows(kept.at(0), "first paragraph"));
+        QVERIFY(shows(kept.at(2), "another thing"));
+        const qreal firstHeight = kept.at(0)->height();
+        QVERIFY(firstHeight > 0);
+
+        // the last item grows a word at a time; then a paragraph and a code block follow
+        QString text = first + list;
+        for (const QString &more : {QString(" that"), QString(" grows"), QString(" as it is written"),
+                                    QString("\n\nThen a closing"), QString(" paragraph."),
+                                    QString("\n\n```js\nconst a = 1\n"), QString("const b = 2\n```\n")}) {
+            text += more;
+            reply->setProperty("markdown", text);
+            QCoreApplication::processEvents();
+            for (const QPointer<QQuickItem> &piece : kept)
+                QVERIFY2(!piece.isNull(), qPrintable("rebuilt after: " + more));
+        }
+        const QList<QQuickItem *> now = pieces();
+        QCOMPARE(now.size(), 5);
+        for (int i = 0; i < 3; ++i)
+            QCOMPARE(now.at(i), kept.at(i).data());
+        QVERIFY(shows(now.at(2), "another thing that grows as it is written"));
+        QVERIFY(shows(now.at(3), "Then a closing paragraph."));
+        QVERIFY(shows(now.at(4), "const a = 1\nconst b = 2"));
+        QCOMPARE(kept.at(0)->height(), firstHeight);
+
+        // a reply swapped for a shorter one (the row reused for another message) loses the rest
+        reply->setProperty("markdown", "Just this.");
+        QTRY_COMPARE(pieces().size(), 1);
+        QVERIFY(shows(pieces().first(), "Just this."));
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // The kit is asked how things stand every few seconds, and the agents every half
+    // minute. The same answer is not news: telling it had the sidebar's counts, the command
+    // palette's rows and the whole Agents map worked out and drawn again each time.
+    void kitTellsOnlyWhatChanged()
+    {
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        const QString status = dir.filePath("status.json"), list = dir.filePath("list.json"),
+                      suggestions = dir.filePath("suggestions.json"), log = dir.filePath("asked.log");
+        write(status, "{\"voice\": true, \"agents\": 2}\n");
+        write(list, agentsListNow("agents/list-many.json"));
+        write(suggestions, "{\"items\": [], \"settings\": {\"review\": \"weekly\"}}\n");
+        script(paths.bin + "/jarvis-ctl", QString("#!/bin/sh\necho \"ctl $1\" >> '%2'\n[ \"$1\" = status ] && cat '%1'\nexit 0\n").arg(status, log));
+        script(paths.bin + "/jarvis-agents", QString("#!/bin/sh\necho \"agents $1\" >> '%3'\ncase \"$1\" in\nlist) cat '%1';;\n"
+                                                     "suggestions) cat '%2';;\n*) echo ok;;\nesac\n").arg(list, suggestions, log));
+        Kit kit(paths);
+        QVERIFY(kit.available());
+        QVERIFY(kit.hasAgentsView());
+        auto asked = [&](const char *what) { return readFile(log).count(what); };
+
+        QSignalSpy statusTold(&kit, &Kit::statusChanged);
+        kit.refresh();
+        QTRY_COMPARE(kit.status().value("agents").toInt(), 2);
+        QCOMPARE(statusTold.size(), 1);
+        for (int round = 2; round <= 3; ++round) {   // asked again, same answer
+            kit.refresh();
+            QTRY_COMPARE(asked("ctl status"), round);
+            QTest::qWait(300);
+            QCOMPARE(statusTold.size(), 1);
+        }
+        write(status, "{\"voice\": true, \"agents\": 3}\n");
+        kit.refresh();
+        QTRY_COMPARE(kit.status().value("agents").toInt(), 3);
+        QCOMPARE(statusTold.size(), 2);
+        // a switch shows at once, and an answer that says otherwise puts it back
+        kit.setSwitch("voice", false);
+        QCOMPARE(statusTold.size(), 3);
+        QCOMPARE(kit.status().value("voice").toBool(), false);
+        QTRY_COMPARE(kit.status().value("voice").toBool(), true);
+        QVERIFY(statusTold.size() >= 4);
+
+        kit.loadAgentsView();
+        QTRY_VERIFY(kit.agentsViewLoaded());
+        QTRY_COMPARE(asked("agents suggestions"), 1);
+        QTest::qWait(300);
+        const int agents = kit.agentsView().value("agents").toList().size();
+        QVERIFY(agents > 10);
+        QSignalSpy agentsTold(&kit, &Kit::agentsViewChanged);
+        for (int round = 2; round <= 3; ++round) {
+            kit.loadAgentsView();
+            QTRY_COMPARE(asked("agents list"), round);
+            QTRY_COMPARE(asked("agents suggestions"), round);
+            QTest::qWait(300);
+            QCOMPARE(agentsTold.size(), 0);
+        }
+        // one agent starts running: told once for the list
+        QJsonObject all = QJsonDocument::fromJson(readFile(list)).object();
+        QJsonArray changed = all.value("agents").toArray();
+        QJsonObject first = changed.at(0).toObject();
+        first["running"] = !first.value("running").toBool();
+        changed[0] = first;
+        all["agents"] = changed;
+        write(list, QJsonDocument(all).toJson());
+        kit.loadAgentsView();
+        QTRY_COMPARE(agentsTold.size(), 1);
+        QCOMPARE(kit.agentsView().value("agents").toList().size(), agents);
+        // and a list that can't be read is told (once), then one that can be again
+        write(list, "not a list\n");
+        kit.loadAgentsView();
+        QTRY_VERIFY(!kit.agentsViewError().isEmpty());
+        QCOMPARE(agentsTold.size(), 2);
+        kit.loadAgentsView();
+        QTRY_COMPARE(asked("agents list"), 6);
+        QTest::qWait(300);
+        QCOMPARE(agentsTold.size(), 2);
+        write(list, QJsonDocument(all).toJson());
+        kit.loadAgentsView();
+        QTRY_VERIFY(kit.agentsViewError().isEmpty());
+        QCOMPARE(agentsTold.size(), 3);
+    }
+
+    // Finding a chat by what was said in it doesn't open every chat's file for every
+    // letter typed: the words are kept from the one read, and a chat that changes is
+    // read again.
+    void chatSearchReadsNoFileTwice()
+    {
+        QTemporaryDir dir;
+        const QString folder = dir.filePath("conversations");
+        ConversationStore store(folder);
+        auto said = [](const QString &text) { return QJsonArray{QJsonObject{{"kind", "user"}, {"text", text}}}; };
+        QVERIFY(store.save({"20260101-000000-aaaaaaaa", "Trip", "", dir.path(), 1, 10, said("the Lisbon flights are booked")}));
+        QVERIFY(store.save({"20260101-000000-bbbbbbbb", "Budget", "", dir.path(), 1, 20, said("numbers for the quarter")}));
+        ConversationStore reader(folder);   // as the app after a restart: nothing kept yet
+        QCOMPARE(reader.search("lisbon").size(), 1);
+        QCOMPARE(reader.search("LISBON").first().title, QString("Trip"));
+        QCOMPARE(reader.search("budget").size(), 1);       // by title too
+        QCOMPARE(reader.search("nothing here").size(), 0);
+        QVERIFY(reader.search("lisbon").first().entries.isEmpty());   // rows for a list: no entries
+
+        // the files made unreadable (no words in them any more): what was read is still what
+        // is searched, since nothing says they changed (same size, same time)
+        for (const QString &name : {QString("20260101-000000-aaaaaaaa.json"), QString("20260101-000000-bbbbbbbb.json")}) {
+            const QString path = folder + "/" + name;
+            const QFileInfo info(path);
+            const QDateTime modified = info.lastModified();
+            const qint64 size = info.size();
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QCOMPARE(file.write(QByteArray(int(size), ' ')), size);
+            file.close();
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(modified, QFileDevice::FileModificationTime));
+            file.close();
+        }
+        QCOMPARE(reader.search("lisbon").size(), 1);
+        QCOMPARE(reader.search("quarter").size(), 1);
+        QCOMPARE(reader.summaries().size(), 2);
+
+        // a chat saved with other words is found by them at once, and no longer by the old ones
+        QVERIFY(reader.save({"20260101-000000-aaaaaaaa", "Trip", "", dir.path(), 1, 30, said("Porto instead, by train")}));
+        QCOMPARE(reader.search("lisbon").size(), 0);
+        QCOMPARE(reader.search("porto").size(), 1);
+        QCOMPARE(reader.summaries().first().title, QString("Trip"));
+        // one changed by something else (another window, the kit) is read again
+        QVERIFY(store.save({"20260101-000000-bbbbbbbb", "Budget, second draft", "", dir.path(), 1, 40, said("totals for the whole year")}));
+        QCOMPARE(reader.search("whole year").size(), 1);
+        QCOMPARE(reader.search("second draft").size(), 1);
+        QCOMPARE(reader.search("quarter").size(), 0);
+        QVERIFY(store.remove("20260101-000000-aaaaaaaa"));
+        QCOMPARE(reader.search("porto").size(), 0);
+    }
+
+    // The sidebar's list doesn't read every chat file again each time it is asked.
+    void theChatListReadsEachFileOnce()
+    {
+        QTemporaryDir dir;
+        ConversationStore store(dir.filePath("conversations"));
+        const QJsonArray entries{QJsonObject{{"kind", "user"}, {"text", "hello"}}};
+        QVERIFY(store.save({"20260101-000000-aaaaaaaa", "Older", "", dir.path(), 1, 10, entries}));
+        QVERIFY(store.save({"20260101-000000-bbbbbbbb", "Newer", "", dir.path(), 1, 20, entries}));
+        QList<Conversation> list = store.summaries();
+        QCOMPARE(list.size(), 2);
+        QCOMPARE(list.first().title, QString("Newer"));
+        QVERIFY(list.first().entries.isEmpty());   // titles only
+        // a file that changed is read again; one that went is dropped
+        Conversation older = store.load("20260101-000000-aaaaaaaa");
+        older.title = "Renamed and longer than it was";
+        older.updated = 30;
+        QVERIFY(store.save(older));
+        QVERIFY(store.remove("20260101-000000-bbbbbbbb"));
+        list = store.summaries();
+        QCOMPARE(list.size(), 1);
+        QCOMPARE(list.first().title, QString("Renamed and longer than it was"));
+        QCOMPARE(store.load("20260101-000000-aaaaaaaa").entries.size(), 1);
+    }
+
+    // ---- The steps of a turn, folded (the Mac chat's list) ----
+
+    void foldedEntriesLeaveClosedRunsOut()
+    {
+        EntryModel entries;
+        FoldedEntries folded(&entries);
+        auto tool = [](const QString &label) { return QJsonObject{{"kind", "tool"}, {"label", label}}; };
+        // user, 3 steps, text, 1 step, text
+        entries.reset({QJsonObject{{"kind", "user"}, {"text", "q"}}, tool("a"), tool("b"), tool("c"),
+                       QJsonObject{{"kind", "text"}, {"text", "one"}}, tool("d"),
+                       QJsonObject{{"kind", "text"}, {"text", "two"}}});
+        const QHash<int, QByteArray> names = folded.roleNames();
+        auto value = [&](int row, const char *role) { return folded.data(folded.index(row, 0), names.key(role)); };
+        // the run of three is one row; a single step is never folded
+        QCOMPARE(folded.count(), 5);
+        QCOMPARE(value(1, "sourceRow").toInt(), 1);
+        QCOMPARE(value(1, "runLength").toInt(), 3);
+        QCOMPARE(value(1, "runHeader").toBool(), true);
+        QCOMPARE(value(1, "runFolds").toBool(), true);
+        QCOMPARE(value(1, "runOpen").toBool(), false);
+        QCOMPARE(value(1, "label").toString(), QString("a"));
+        QCOMPARE(value(2, "kind").toString(), QString("text"));
+        QCOMPARE(value(2, "sourceRow").toInt(), 4);
+        QCOMPARE(value(2, "prevKind").toString(), QString("tool"));
+        QCOMPARE(value(3, "runFolds").toBool(), false);
+        QCOMPARE(value(4, "nextKind").toString(), QString());
+        QCOMPARE(value(0, "prevKind").toString(), QString());
+        QCOMPARE(folded.rowOf(2), -1);
+        QCOMPARE(folded.rowOf(4), 2);
+
+        // opened (by any of its steps), its rows come in; closed, they go
+        QSignalSpy inserted(&folded, &QAbstractItemModel::rowsInserted);
+        QSignalSpy removed(&folded, &QAbstractItemModel::rowsRemoved);
+        folded.setRunOpen(2, true);
+        QCOMPARE(folded.count(), 7);
+        QCOMPARE(inserted.count(), 1);
+        QCOMPARE(inserted.first().at(1).toInt(), 2);
+        QCOMPARE(inserted.first().at(2).toInt(), 3);
+        QCOMPARE(value(1, "runOpen").toBool(), true);
+        QCOMPARE(value(3, "label").toString(), QString("c"));
+        QCOMPARE(value(3, "runHeader").toBool(), false);
+        QVERIFY(folded.runOpen(3));
+        folded.setRunOpen(1, false);
+        QCOMPARE(folded.count(), 5);
+        QCOMPARE(removed.count(), 1);
+
+        // while the turn is under way its steps stay one per line; when it ends they fold
+        folded.setLive(true);
+        entries.append(QJsonObject{{"kind", "user"}, {"text", "again"}});
+        for (int i = 0; i < 200; ++i)
+            entries.append(tool(QString("step %1").arg(i)));
+        QCOMPARE(folded.count(), 5 + 1 + 200);
+        folded.setLive(false);
+        QCOMPARE(folded.count(), 5 + 1 + 1);
+        QCOMPARE(value(6, "runLength").toInt(), 200);
+        entries.append(QJsonObject{{"kind", "notice"}, {"text", "Stopped."}});
+        QCOMPARE(folded.count(), 8);
+        QCOMPARE(value(7, "prevKind").toString(), QString("tool"));
+
+        // what Copy and Ask Again read
+        QCOMPARE(entries.turnText(6), QString("one\n\ntwo"));
+        QCOMPARE(entries.questionBefore(6), QString("q"));
+        QCOMPARE(entries.questionBefore(300), QString("again"));
+
+        // another chat loaded: nothing stays open
+        folded.setRunOpen(8, true);
+        QCOMPARE(folded.count(), 8 + 199);
+        entries.reset({QJsonObject{{"kind", "user"}, {"text", "q"}}, tool("a"), tool("b")});
+        QCOMPARE(folded.count(), 2);
+        QVERIFY(!folded.runOpen(1));
+    }
+
+    // ---- Files sent in a chat open again ----
+
+    void sentFilesOpenAgain()
+    {
+        class Opening : public Backend {
+        public:
+            using Backend::Backend;
+            QStringList opened;
+        private:
+            void openLocalFile(const QString &path) override { opened << path; }
+        };
+        QTemporaryDir dir;
+        const BackendPaths paths = fakePaths(dir, "#!/bin/sh\nexit 0\n");
+        Opening backend(paths);
+        QVERIFY(backend.isImage("/x/Shot.PNG"));
+        QVERIFY(backend.isImage("photo.jpeg"));
+        QVERIFY(!backend.isImage("/x/notes.pdf"));
+        QVERIFY(Backend::isTemporaryPath("/var/folders/ab/c/T/TemporaryItems/NSIRD_screencaptureui_x/Screenshot.png"));
+        QVERIFY(Backend::isTemporaryPath("/private/var/folders/ab/c/T/x.png"));
+        QVERIFY(Backend::isTemporaryPath("/tmp/x.png"));
+        QVERIFY(!Backend::isTemporaryPath("/Users/x/Documents/plan.pdf"));
+        QVERIFY(!Backend::isTemporaryPath("/srv/demo/Work/a.txt"));
+
+        // a screenshot dragged from its thumbnail lives in a temporary folder that macOS
+        // empties: it is copied, so the chat can still open it
+        const QString shot = dir.filePath("Screenshot 1.png");
+        QImage image(64, 32, QImage::Format_RGB32);
+        image.fill(Qt::darkGreen);
+        QVERIFY(image.save(shot, "PNG"));
+        backend.attachUrls({QUrl::fromLocalFile(shot)});
+        QCOMPARE(backend.attachments().size(), 1);
+        const QString kept = backend.attachments().first();
+        QVERIFY2(kept.startsWith(paths.dataDirectory + "/attachments/Screenshot 1-"), qPrintable(kept));
+        QVERIFY(kept.endsWith(".png"));
+        QVERIFY(QFile::remove(shot));
+        QVERIFY(backend.fileExists(kept));
+        QCOMPARE(backend.fileUrl(kept), QUrl::fromLocalFile(kept).toString());
+
+        // the chip of a sent picture shows it and opens it; a plain file opens too
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        const QString notes = paths.dataDirectory + "/attachments/notes.txt";
+        write(notes, "hello");
+        for (const bool mac : {true, false}) {
+            QQmlEngine engine;
+            engine.rootContext()->setContextProperty("theme", &theme);
+            engine.rootContext()->setContextProperty("translator", &translator);
+            engine.rootContext()->setContextProperty("backend", &backend);
+            engine.rootContext()->setContextProperty("isMac", mac);
+            engine.rootContext()->setContextProperty("isWindows", false);
+            QQmlComponent component(&engine);
+            component.setData(QString("import QtQuick\nimport \"qrc:/\"\nItem {\n"
+                                      "    AttachmentChip { objectName: \"picture\"; path: \"%1\"; sent: true }\n"
+                                      "    AttachmentChip { objectName: \"file\"; path: \"%2\"; sent: true }\n"
+                                      "    AttachmentChip { objectName: \"gone\"; path: \"%3\"; sent: true }\n"
+                                      "    AttachmentChip { objectName: \"draft\"; path: \"%1\"; removable: true }\n}\n")
+                                  .arg(kept, notes, dir.filePath("gone.png")).toUtf8(), QUrl("qrc:/ChipTest.qml"));
+            QScopedPointer<QObject> root(component.create());
+            QVERIFY2(root, qPrintable(component.errorString()));
+            QObject *picture = root->findChild<QObject *>("picture");
+            QObject *file = root->findChild<QObject *>("file");
+            QObject *gone = root->findChild<QObject *>("gone");
+            QObject *draft = root->findChild<QObject *>("draft");
+            QVERIFY(picture && file && gone && draft);
+            QVERIFY(picture->property("picture").toBool());
+            QTRY_COMPARE(picture->property("implicitWidth").toReal(), 64.0);   // the picture, not its name
+            QCOMPARE(picture->property("implicitHeight").toReal(), 32.0);
+            QVERIFY(!file->property("picture").toBool());
+            QCOMPARE(file->property("implicitHeight").toReal(), 28.0);
+            QVERIFY(!gone->property("there").toBool());
+            QVERIFY(!gone->property("picture").toBool());
+            QVERIFY(!draft->property("picture").toBool());   // in the message box it is still a name
+            backend.opened.clear();
+            QVERIFY(QMetaObject::invokeMethod(picture, "open"));
+            QVERIFY(QMetaObject::invokeMethod(file, "open"));
+            QVERIFY(QMetaObject::invokeMethod(draft, "open"));
+            QCOMPARE(backend.opened, QStringList({kept, notes}));
+        }
+
+        // one that has since been deleted says so instead of doing nothing
+        QSignalSpy problems(&backend, &Backend::problem);
+        backend.opened.clear();
+        QVERIFY(QFile::remove(kept));
+        backend.openFile(kept);
+        QVERIFY(backend.opened.isEmpty());
+        QCOMPARE(problems.count(), 1);
+        QVERIFY(problems.first().first().toString().contains("moved or deleted"));
+    }
+
+    // ---- The kit's agents open as chats, not terminals ----
+
+    void agentsOpenAsChats()
+    {
+        QTemporaryDir dir;
+        const QString argsLog = dir.filePath("args.log");
+        const QString stdinLog = dir.filePath("stdin.txt");
+        const BackendPaths paths = fakePaths(dir, QString("#!/bin/sh\necho \"$PWD $*\" >> '%1'\ncat > '%2'\ncat '%3'\n")
+            .arg(argsLog, stdinLog, QString(FIXTURES "/say-hi.ndjson")));
+        const QString repo = dir.filePath("billing-api");
+        QVERIFY(QDir().mkpath(repo));
+        Backend backend(paths);
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        QSignalSpy problems(&backend, &Backend::problem);
+
+        // what isn't an agent is refused
+        QVERIFY(!backend.startAgentChat({{"mode", "talk"}, {"key", "agents:eod:talk"}, {"title", "End-of-day wrap agent"}}));
+        QVERIFY(!backend.startAgentChat({{"mode", "resume"}, {"key", "agents:eod:run"}, {"title", "x"},
+                                         {"sessionId", "abc; rm -rf ~"}}));
+        QVERIFY(!backend.startAgentChat({{"mode", "shell"}, {"key", "k"}, {"title", "x"}, {"prompt", "hi"}}));
+        QCOMPARE(problems.count(), 3);
+        QCOMPARE(backend.currentId(), QString());
+
+        // Talk: a new session that is first told about the agent. The chat shows a line
+        // saying so and the reply, never the long briefing.
+        const QString briefing = "I want to talk about my scheduled Jarvis agent \"End-of-day wrap\" and maybe improve it.";
+        const QVariantMap talk{{"mode", "talk"}, {"key", "agents:eod:talk"}, {"id", "eod"}, {"name", "End-of-day wrap"},
+                               {"title", "End-of-day wrap agent"}, {"cwd", dir.path()}, {"prompt", briefing}};
+        QVERIFY(backend.startAgentChat(talk));
+        QVERIFY(backend.busy());
+        QCOMPARE(backend.currentTitle(), QString("End-of-day wrap agent"));
+        QVERIFY(finished.wait(5000));
+        QCOMPARE(QString::fromUtf8(readFile(stdinLog)), briefing);
+        QVERIFY(!readFile(argsLog).contains("--resume"));
+        QVERIFY(readFile(argsLog).contains("--permission-mode auto"));
+        QCOMPARE(backend.entries()->count(), 2);
+        QCOMPARE(backend.entries()->at(0).value("kind").toString(), QString("notice"));
+        QVERIFY(backend.entries()->at(0).value("text").toString().contains("End-of-day wrap"));
+        QCOMPARE(backend.entries()->at(1).value("kind").toString(), QString("text"));
+        const QString talkId = backend.currentId();
+        QCOMPARE(backend.conversations().first().toMap().value("agent").toBool(), true);
+        // the next message carries the same session on
+        QVERIFY(backend.send("make it shorter"));
+        QVERIFY(finished.wait(5000));
+        QVERIFY(readFile(argsLog).trimmed().endsWith("--resume " + kHiSession.toUtf8()));
+
+        // Talk again the same day: that chat comes back, nothing is run
+        backend.newChat();
+        const int runs = readFile(argsLog).count('\n');
+        QVERIFY(backend.startAgentChat(talk));
+        QCOMPARE(backend.currentId(), talkId);
+        QVERIFY(!backend.busy());
+        QCOMPARE(readFile(argsLog).count('\n'), runs);
+
+        // Resume: the session of the agent's last run, in the folder it ran in; nothing is
+        // sent until the person writes
+        const QString lastRun = "0ae0f000-1111-2222-3333-444455556666";
+        const QVariantMap resume{{"mode", "resume"}, {"key", "agents:eod:run"}, {"id", "eod"},
+                                 {"name", "End-of-day wrap"}, {"title", "End-of-day wrap: last run"},
+                                 {"cwd", repo}, {"sessionId", lastRun}};
+        QVERIFY(backend.startAgentChat(resume));
+        QVERIFY(!backend.busy());
+        QVERIFY(backend.currentId() != talkId);
+        QCOMPARE(backend.entries()->count(), 1);
+        QCOMPARE(backend.currentFolder(), repo);
+        const QString resumeId = backend.currentId();
+        QVERIFY(backend.send("what did you do?"));
+        QVERIFY(finished.wait(5000));
+        const QByteArray last = readFile(argsLog).trimmed().split('\n').last();
+        QVERIFY2(last.startsWith(QFileInfo(repo).canonicalFilePath().toUtf8() + " "), last.constData());
+        QVERIFY2(last.endsWith("--resume " + lastRun.toUtf8()), last.constData());
+        // Resume again: the same chat, even though Claude gave the session a new number
+        backend.newChat();
+        QVERIFY(backend.startAgentChat(resume));
+        QCOMPARE(backend.currentId(), resumeId);
+        // a later run of the agent is another chat
+        QVariantMap next = resume;
+        next.insert("sessionId", "1be1f111-1111-2222-3333-444455556666");
+        QVERIFY(backend.startAgentChat(next));
+        QVERIFY(backend.currentId() != resumeId);
+
+        // a product agent's own session; a folder that is gone falls back to home
+        QVERIFY(backend.startAgentChat({{"mode", "session"}, {"key", "agent:billing"}, {"id", "billing"},
+                                        {"name", "Billing"}, {"title", "Billing agent"}, {"cwd", dir.filePath("gone")},
+                                        {"sessionId", ""}}));
+        QCOMPARE(backend.currentFolder(), QDir::homePath());
+        QCOMPARE(backend.currentTitle(), QString("Billing agent"));
+
+        // an agent chat can start while another chat is answering
+        QVERIFY(backend.model().isEmpty());
+
+        // Continue in Chat: a new chat in the job's folder, sent from there; the folder new chats start in stays
+        backend.newChat();
+        const QString startsIn = backend.currentFolder();
+        backend.newChatIn(repo);
+        QCOMPARE(backend.currentFolder(), repo);
+        QVERIFY(backend.send("about the report"));
+        QVERIFY(finished.wait(5000));
+        const QByteArray cont = readFile(argsLog).trimmed().split('\n').last();
+        QVERIFY2(cont.startsWith(QFileInfo(repo).canonicalFilePath().toUtf8() + " "), cont.constData());
+        backend.newChat();
+        QCOMPARE(backend.currentFolder(), startsIn);
+        // picking a folder for such a new chat still works
+        backend.newChatIn(repo);
+        backend.setWorkingFolder(dir.path());
+        QCOMPARE(backend.currentFolder(), dir.path());
+    }
+
+    void agentChatsAreAskedForOnTheCommandLineAndFromTheKit()
+    {
+        QString error;
+        QCOMPARE(ViewRequests::parseAgent({"jarvis-chat"}, &error), QString());
+        QVERIFY(error.isEmpty());
+        QCOMPARE(ViewRequests::parseAgent({"jarvis-chat", "--agent-chat", "talk:eod"}, &error), QString("talk:eod"));
+        QCOMPARE(ViewRequests::parseAgent({"jarvis-chat", "--agent-chat=resume:leads-acme"}), QString("resume:leads-acme"));
+        QCOMPARE(ViewRequests::parseAgent({"jarvis-chat", "--agent-chat", "session:billing"}), QString("session:billing"));
+        QCOMPARE(ViewRequests::parseAgent({"jarvis-chat", "--agent-chat", "run:eod"}, &error), QString());
+        QVERIFY(error.contains("talk:<agent>"));
+        QVERIFY(!ViewRequests::isAgentRequest("talk:../x"));
+        QVERIFY(!ViewRequests::isAgentRequest("talk:eod; rm -rf ~"));
+        QVERIFY(!ViewRequests::isAgentRequest("talk:"));
+
+        // a second launch hands the agent to the window that is open
+        QTemporaryDir dir;
+        const QString name = dir.filePath("chat.sock");
+        ViewRequests first;
+        QCOMPARE(first.start(name), ViewRequests::Listening);
+        QSignalSpy asked(&first, &ViewRequests::agentRequested);
+        QSignalSpy views(&first, &ViewRequests::viewRequested);
+        ViewRequests::Start second = ViewRequests::Alone;
+        std::thread launch([&] {
+            ViewRequests other;
+            other.setInitialAgent("talk:eod");
+            second = other.start(name);
+        });
+        QTRY_COMPARE_WITH_TIMEOUT(asked.count(), 1, 5000);
+        launch.join();
+        QCOMPARE(second, ViewRequests::HandedOver);
+        QCOMPARE(asked.first().at(0).toString(), QString("talk"));
+        QCOMPARE(asked.first().at(1).toString(), QString("eod"));
+        QCOMPARE(views.count(), 0);
+        QVERIFY(!ViewRequests::forwardAgent("talk:../x", name, 300));
+
+        // the kit says what the agent is; an older kit just opens its terminal
+        const KitPaths paths = kitPaths(dir);
+        const QString log = dir.filePath("kit.log");
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        script(paths.bin + "/jarvis-agents", QString(
+            "#!/bin/sh\necho \"agents $*\" >> '%1'\ncase \"$1 $2\" in\n"
+            "'talk eod') echo '{\"mode\":\"talk\",\"key\":\"agents:eod:talk\",\"id\":\"eod\",\"name\":\"End-of-day wrap\","
+            "\"title\":\"End-of-day wrap agent\",\"cwd\":\"/tmp\",\"prompt\":\"I want to talk\"}';;\n"
+            "'talk old') echo 'Opened a Claude session about Old.';;\n"
+            "*) echo \"There is no agent called $2.\" >&2; exit 1;;\nesac\n").arg(log));
+        script(paths.bin + "/jarvis-agent", QString(
+            "#!/bin/sh\necho \"agent $*\" >> '%1'\n[ \"$3\" = --json ] || exit 0\n"
+            "[ \"$2\" = busy ] && live=true || live=false\n"
+            "echo \"{\\\"mode\\\":\\\"session\\\",\\\"key\\\":\\\"agent:$2\\\",\\\"id\\\":\\\"$2\\\",\\\"name\\\":\\\"Billing\\\","
+            "\\\"title\\\":\\\"Billing agent\\\",\\\"cwd\\\":\\\"/tmp\\\",\\\"sessionId\\\":\\\"\\\",\\\"live\\\":$live}\"\n").arg(log));
+        Kit kit(paths);
+        QSignalSpy ready(&kit, &Kit::agentChatReady);
+        QSignalSpy done(&kit, &Kit::done);
+        QSignalSpy problems(&kit, &Kit::problem);
+        kit.agentChat("talk", "eod");
+        QTRY_COMPARE(ready.count(), 1);
+        QCOMPARE(ready.first().first().toMap().value("title").toString(), QString("End-of-day wrap agent"));
+        QCOMPARE(ready.first().first().toMap().value("prompt").toString(), QString("I want to talk"));
+        QVERIFY(readFile(log).contains("agents talk eod --json"));
+        kit.agentChat("talk", "old");
+        QTRY_COMPARE(done.count(), 1);
+        QCOMPARE(done.first().first().toString(), QString("Opened a Claude session about Old."));
+        kit.agentChat("resume", "nobody");
+        QTRY_COMPARE(problems.count(), 1);
+        QCOMPARE(problems.first().first().toString(), QString("There is no agent called nobody."));
+        kit.agentChat("session", "billing");
+        QTRY_COMPARE(ready.count(), 2);
+        QCOMPARE(ready.last().first().toMap().value("mode").toString(), QString("session"));
+        // one whose terminal is open right now: that comes forward instead
+        kit.agentChat("session", "busy");
+        QTRY_VERIFY(readFile(log).contains("agent open busy --terminal"));
+        QCOMPARE(ready.count(), 2);
+        // nothing that isn't an agent's name reaches the kit
+        kit.agentChat("talk", "../x");
+        kit.agentChat("shell", "eod");
+        QTest::qWait(100);
+        QVERIFY(!readFile(log).contains("../x"));
+        QCOMPARE(ready.count(), 2);
+    }
+
+    // ---- Auto and the model on this computer: the kit's jarvis-models picks ----
+
+    void theKitPicksTheModelForAnAutoChat()
+    {
+        // JSON written with ' for ", to keep it readable here.
+        const auto json = [](const char *text) { return QByteArray(text).replace('\'', '"'); };
+        // What the chat reads from `jarvis-models list --json`, and what it asks `route` for.
+        const QVariantList choices = Backend::kitModelChoices(
+            json("{'models': [{'name': 'fast', 'engine': 'claude', 'label': 'Fast'}, "
+            "{'name': 'local', 'engine': 'local', 'label': 'Local (qwen3-coder)', 'enabled': true, "
+            "'available': false}, "
+            "{'name': 'spare', 'engine': 'local', 'label': 'Spare', 'enabled': false}, "
+            "{'name': 'codex', 'engine': 'codex', 'label': 'ChatGPT (Codex)', 'enabled': true}, "
+            "{'name': 'ollama', 'engine': 'api', 'label': 'gemma (on this computer)', 'enabled': true}]}"));
+        // Claude's are in the list already; one that is switched off isn't offered, and neither are the kit's
+        // other tools, which answer one prompt at a time and can't keep a chat's thread
+        QCOMPARE(choices.size(), 2);
+        QCOMPARE(choices[0].toMap().value("id").toString(), QString("auto"));
+        QCOMPARE(choices[1].toMap().value("id").toString(), QString("kit:local"));
+        QCOMPARE(choices[1].toMap().value("available").toBool(), false);
+        QVERIFY(Backend::kitModelChoices("not json").isEmpty());
+        QCOMPARE(Backend::routeArguments("auto", ""),
+                 (QStringList{"route", "--feature", "chat", "--tools", "some", "--json"}));
+        QCOMPARE(Backend::routeArguments("auto", "claude").mid(5), (QStringList{"--json", "--engine", "claude"}));
+        QCOMPARE(Backend::routeArguments("kit:local", "claude").mid(6), (QStringList{"--asked", "local"}));
+        QVERIFY(Backend::isRoutedModel("auto") && Backend::isRoutedModel("kit:local") && !Backend::isRoutedModel(""));
+
+        QTemporaryDir dir;
+        const QString claudeLog = dir.filePath("claude.log");
+        const QString routeLog = dir.filePath("route.log");
+        BackendPaths paths = fakePaths(dir, QString("#!/bin/sh\necho \"url=$ANTHROPIC_BASE_URL $*\" >> '%1'\ncat > /dev/null\ncat '%2'\n")
+            .arg(claudeLog, QString(FIXTURES "/say-hi.ndjson")));
+        const auto pick = [&dir](const QString &name, const QByteArray &text) {
+            write(dir.filePath(name), text);
+            return dir.filePath(name);
+        };
+        const QString list = pick("list.json", json("{'routing': 'off', 'models': [ "
+            "{'name': 'fast', 'label': 'Fast (Claude Haiku)', 'engine': 'claude', 'model': 'claude-haiku-5-5', 'enabled': true, 'available': true}, "
+            "{'name': 'deep', 'label': 'Deep (Claude Opus)', 'engine': 'claude', 'model': 'claude-opus-5-5', 'enabled': true, 'available': true}, "
+            "{'name': 'local', 'label': 'Local (qwen3-coder, on this computer)', 'engine': 'local', 'model': 'qwen3-coder', 'enabled': true, 'available': true}]}"));
+        const QString fast = pick("fast.json", json("{'name': 'fast', 'label': 'Fast (Claude Haiku)', 'engine': 'claude', "
+            "'model': 'claude-haiku-5-5', 'env': {}, 'why': 'a short prompt', 'changed': true}"));
+        const QString deep = pick("deep.json", json("{'name': 'deep', 'label': 'Deep (Claude Opus)', 'engine': 'claude', "
+            "'model': 'claude-opus-5-5', 'env': {}, 'why': 'heavy work (refactor)', 'changed': true}"));
+        const QString local = pick("local.json", json("{'name': 'local', 'label': 'Local (qwen3-coder, on this computer)', "
+            "'engine': 'local', 'model': 'qwen3-coder', 'why': 'the model asked for', 'asked': 'local', 'changed': true, "
+            "'env': {'ANTHROPIC_BASE_URL': 'http://localhost:11434', 'ANTHROPIC_AUTH_TOKEN': 'local', 'ANTHROPIC_MODEL': 'qwen3-coder'}}"));
+        paths.models = dir.filePath("jarvis-models");
+        script(paths.models, QString(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = list ]; then cat '%1'; exit 0; fi\n"
+            "echo \"$*\" >> '%2'\n"
+            "prompt=$(cat)\n"
+            "case \"$*\" in *'--asked local'*) cat '%5'; exit 0;; esac\n"
+            "case \"$prompt\" in\n"
+            "  *boom*) echo 'the file is broken' >&2; exit 1;;\n"
+            "  *'nothing to pick'*) echo '{\"name\": \"\", \"label\": \"\", \"engine\": \"claude\", \"model\": \"\", \"env\": {}}';;\n"
+            "  *refactor*) cat '%4';;\n"
+            "  *) cat '%3';;\n"
+            "esac\n").arg(list, routeLog, fast, deep, local));
+
+        Backend backend(paths);
+        QSignalSpy models(&backend, &Backend::modelsChanged);
+        QVERIFY(models.wait(5000));
+        QStringList ids;
+        for (const auto &choice : backend.models())
+            ids << choice.toMap().value("id").toString();
+        QVERIFY(ids.contains("auto") && ids.contains("kit:local"));
+        QVERIFY(!ids.contains("kit:fast"));
+
+        const auto notices = [&backend] {
+            QStringList found;
+            for (int i = 0; i < backend.entries()->count(); ++i)
+                if (backend.entries()->at(i).value("kind").toString() == "notice")
+                    found << backend.entries()->at(i).value("text").toString();
+            return found;
+        };
+        const auto claudeRuns = [&claudeLog] { return QString::fromUtf8(readFile(claudeLog)).trimmed().split('\n'); };
+        const auto routeRuns = [&routeLog] { return QString::fromUtf8(readFile(routeLog)).trimmed().split('\n'); };
+        // Claude's own server: whatever this machine has set, which is usually nothing.
+        const QString ownServer = "url=" + qEnvironmentVariable("ANTHROPIC_BASE_URL") + " ";
+        QVERIFY(ownServer != "url=http://localhost:11434 ");
+        QSignalSpy finished(&backend, &Backend::replyFinished);
+        const auto say = [&](const QString &text) {
+            if (!backend.send(text))
+                return false;
+            return finished.wait(5000) && finished.last().first().toBool();
+        };
+
+        // A short question goes to the quick model; the chat says which, and why.
+        backend.setModel("auto");
+        QCOMPARE(backend.model(), QString("auto"));
+        QVERIFY(say("hi"));
+        QVERIFY2(claudeRuns().last().startsWith(ownServer), qPrintable(claudeRuns().last()));
+        QVERIFY(claudeRuns().last().contains("--model claude-haiku-5-5"));
+        QVERIFY(!claudeRuns().last().contains("--resume"));
+        QCOMPARE(routeRuns().last(), QString("route --feature chat --tools some --json"));
+        QCOMPARE(notices(), QStringList{"Auto: Fast (Claude Haiku) (a short prompt)"});
+
+        // Heavy work moves to the strong one, inside the same engine so the thread is kept.
+        QVERIFY(say("refactor the billing module"));
+        QVERIFY(claudeRuns().last().contains("--model claude-opus-5-5"));
+        QVERIFY(claudeRuns().last().contains("--resume " + kHiSession));
+        QCOMPARE(routeRuns().last(), QString("route --feature chat --tools some --json --engine claude"));
+        QCOMPARE(notices().size(), 2);
+        QCOMPARE(notices().last(), QString("Auto: Deep (Claude Opus) (heavy work (refactor))"));
+
+        // The same pick twice in a row is said once.
+        QVERIFY(say("refactor the other one too"));
+        QCOMPARE(notices().size(), 2);
+
+        // The model on this computer: Claude Code pointed at it, with a thread of its own.
+        backend.setModel("kit:local");
+        QVERIFY(say("hello local"));
+        QVERIFY2(claudeRuns().last().startsWith("url=http://localhost:11434 "), qPrintable(claudeRuns().last()));
+        QVERIFY(claudeRuns().last().contains("--model qwen3-coder"));
+        QVERIFY(!claudeRuns().last().contains("--resume"));
+        QVERIFY(routeRuns().last().endsWith("--asked local"));
+        QCOMPARE(backend.current().localSessionId, kHiSession);
+        QCOMPARE(backend.current().sessionId, kHiSession);   // Claude's own thread is still there
+        QCOMPARE(notices().size(), 3);                       // no "answered by another model": it is the one asked for
+        QVERIFY2(notices().last().startsWith("The local model starts fresh here"), qPrintable(notices().last()));
+        QVERIFY(say("and again"));
+        QVERIFY(claudeRuns().last().contains("--resume " + kHiSession));
+        QCOMPARE(notices().size(), 3);
+
+        // Back on Auto the message stays out of the local server's way and Claude is told what it missed.
+        backend.setModel("auto");
+        QVERIFY(say("hi again"));
+        QVERIFY(claudeRuns().last().startsWith(ownServer));
+        QVERIFY(claudeRuns().last().contains("--model claude-haiku-5-5"));
+        QVERIFY(routeRuns().last().endsWith("--engine local"));   // the kit is told where the chat was; it decides
+        QVERIFY(notices().join('\n').contains("Claude hasn't seen what the other model wrote"));
+
+        // jarvis-models failing never loses the message: it goes to Claude's own default.
+        QVERIFY(say("boom"));
+        QVERIFY(!claudeRuns().last().contains("--model"));
+        QVERIFY(notices().last().startsWith("The kit couldn't pick a model"));
+        // ...said once while it lasts, and the same when the answer names no model (a models file it can't read)
+        const int soFar = notices().size();
+        QVERIFY(say("boom again"));
+        QVERIFY(say("nothing to pick from"));
+        QVERIFY(!claudeRuns().last().contains("--model"));
+        QCOMPARE(notices().size(), soFar);
+        QVERIFY(say("hi once more"));
+        QCOMPARE(notices().last(), QString("Auto: Fast (Claude Haiku) (a short prompt)"));
+
+        // The chat remembers it is on Auto.
+        Backend again(paths);
+        QSignalSpy againModels(&again, &Backend::modelsChanged);
+        QVERIFY(againModels.wait(5000));
+        again.openConversation(backend.currentId());
+        QCOMPARE(again.model(), QString("auto"));
+
+        // Without the kit's jarvis-models neither is offered, and such a chat answers on the default.
+        BackendPaths bare = paths;
+        bare.models.clear();
+        Backend without(bare);
+        QTest::qWait(100);
+        for (const auto &choice : without.models())
+            QVERIFY(!Backend::isRoutedModel(choice.toMap().value("id").toString()));
+        without.openConversation(backend.currentId());
+        QCOMPARE(without.model(), QString());
+    }
+
     // ---- The kit pages on a Mac (src/pages): Today, Work, Night, Usage and Agents ----
 
     void macKitPagesLoadAndKeepEveryAction()
@@ -3684,6 +6130,7 @@ ApplicationWindow {
         context->setContextProperty("kit", &kit);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         // The window stands in for Main.qml: a page per view, and its toolbar items under MacToolbar.
@@ -4169,6 +6616,8 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         Backend backend(fakePaths(rig->dir, "#!/bin/sh\nexit 0\n"));
         Kit kit(rig->paths);
         Connections connections(connectionPaths(rig->dir));
+        const ModelsKit modelsStandIn = modelsKit(rig->dir, modelsState({"codex", "xai"}));
+        Models models(modelsStandIn.paths);
         Theme theme(rig->dir.path());
         Translator translator(rig->dir.path() + "/language", ":/i18n");
         QStringList problems;
@@ -4182,8 +6631,10 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         context->setContextProperty("backend", &backend);
         context->setContextProperty("kit", &kit);
         context->setContextProperty("connections", &connections);
+        context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         // Main.qml as it ships; on a Qt older than 6.5 without what needs 6.5 (as macShellEscClosesPopupsFirst)
@@ -4311,7 +6762,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
             QQmlExpression expression(qmlContext(settings), settings, "tabs.map(function (t) { return t.id })");
             tabIds = expression.evaluate().toStringList();
         }
-        QCOMPARE(tabIds.size(), 7);
+        QCOMPARE(tabIds.size(), 8);
         for (const QString &tabId : tabIds) {
             eval(QString("win.openSettings('%1')").arg(tabId));
             QTRY_COMPARE(settings->property("tab").toString(), tabId);
@@ -4328,7 +6779,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         for (auto it = unnamed.cbegin(); it != unnamed.cend(); ++it)
             if (!allowed.contains(it.key()))
                 report << it.key() + " in " + it.value().join(", ");
-        QCOMPARE(seen.size(), 9 + 9 + 3 + 7);
+        QCOMPARE(seen.size(), 9 + 9 + 3 + 8);
         for (auto it = seen.cbegin(); it != seen.cend(); ++it)
             QVERIFY2(it.value() >= 3, qPrintable(it.key() + ": " + QString::number(it.value())));
         QVERIFY2(report.isEmpty(), qPrintable("unnamed: " + report.join("\n")));
@@ -4341,6 +6792,59 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
             return p.contains("Binding loop detected for property \"target\"") || p.contains("containerStyle");
         });
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    // Work › Approved: what you approved and the PRs merged for you, newest first, from the audit log;
+    // everything else in the log (notifications, asks, failures) left out, and a broken line skipped.
+    void workApprovedHistoryFromTheAuditLog()
+    {
+        const QByteArray log =
+            R"({"ts":"2026-12-08T13:31:08Z","event":"approve-asked","detail":"Send the invoice?"})" "\n"
+            R"({"ts":"2026-12-08T13:31:13Z","event":"approve-yes","detail":"Schedule this LinkedIn post for Tue 15 Dec 12:30?"})" "\n"
+            "not json\n"
+            R"({"ts":"2026-12-08T13:40:00Z","event":"notify","detail":"approve-yes in a message"})" "\n"
+            R"({"ts":"2026-12-08T13:47:15Z","event":"release-merge","detail":"Example-Org/site#514 merged into master as a merge commit 2d8a by sam, dev"})" "\n"
+            R"({"ts":"2026-12-08T13:50:00Z","event":"approve-no","detail":"Delete the folder?"})" "\n";
+        const QVariantList rows = Kit::parseApproved(log);
+        QCOMPARE(rows.size(), 2);
+        const QVariantMap merged = rows[0].toMap(), approved = rows[1].toMap();
+        QCOMPARE(merged["kind"].toString(), QString("merged"));
+        QCOMPARE(merged["title"].toString(), QString("site #514 merged into master"));
+        QCOMPARE(merged["url"].toString(), QString("https://github.com/Example-Org/site/pull/514"));
+        QCOMPARE(approved["kind"].toString(), QString("approved"));
+        QCOMPARE(approved["title"].toString(), QString("Schedule this LinkedIn post for Tue 15 Dec 12:30?"));
+        QCOMPARE(approved["ts"].toString(), QString("2026-12-08T13:31:13Z"));
+        QCOMPARE(Kit::parseApproved(log, 1).size(), 1);
+    }
+
+    // A Markdown table in a reply on a Mac is a table: its header, alignments and rows,
+    // a pipe inside code or escaped stays in its cell, and the rows don't run into one paragraph.
+    void macReplyTablesAreTables()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import "qrc:/chat/ChatText.js" as T
+            QtObject {
+                readonly property var b: T.blocks("How it works:\n\n| | Jessica | Filipe |\n|---|:---:|---:|\n| **Topics** | New `a|b` | Same " + String.fromCharCode(92) + "| now |\n| Voice | x\n\nAfter.")
+                property var types: b.map(x => x.type)
+                property string json: b[1].text
+                property string html: T.tableHtml(b[1].text, { mono: "Menlo", codeSize: 12, codeBackground: "silver", link: "blue", line: "gray", headFill: "white" })
+                property var notTable: T.blocks("a | b\nc | d").map(x => x.type)
+            })", QUrl("qrc:/TableTest.qml"));
+        QScopedPointer<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        QCOMPARE(object->property("types").toStringList(), QStringList({"p", "table", "p"}));
+        const QJsonObject t = QJsonDocument::fromJson(object->property("json").toString().toUtf8()).object();
+        QCOMPARE(t["head"].toVariant().toStringList(), QStringList({"", "Jessica", "Filipe"}));
+        QCOMPARE(t["align"].toVariant().toStringList(), QStringList({"left", "center", "right"}));
+        QCOMPARE(t["rows"].toArray().size(), 2);
+        QCOMPARE(t["rows"][0].toVariant().toStringList(), QStringList({"**Topics**", "New `a|b`", "Same | now"}));
+        QCOMPARE(t["rows"][1].toVariant().toStringList(), QStringList({"Voice", "x", ""}));
+        const QString html = object->property("html").toString();
+        QVERIFY(html.startsWith("<table") && html.count("<tr>") == 3 && html.contains("font-weight:600\">Topics"));
+        QCOMPARE(object->property("notTable").toStringList(), QStringList({"p"}));
     }
 
     // A step saved before steps had their object (older chats): an English label still
@@ -4408,6 +6912,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         context->setContextProperty("kit", &kit);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         engine.loadData(R"(
@@ -4527,6 +7032,7 @@ ApplicationWindow {
         context->setContextProperty("kit", &kit);
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         engine.loadData(R"(
 import QtQuick
@@ -4568,6 +7074,8 @@ ApplicationWindow {
         Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
         Kit kit(mk.paths);
         Connections connections(connectionPaths(dir));
+        const ModelsKit modelsStandIn = modelsKit(dir, modelsState({"codex"}));
+        Models models(modelsStandIn.paths);
         Theme theme(dir.path());
         Translator translator(dir.path() + "/language", ":/i18n");
         QStringList problems;
@@ -4581,8 +7089,10 @@ ApplicationWindow {
         context->setContextProperty("backend", &backend);
         context->setContextProperty("kit", &kit);
         context->setContextProperty("connections", &connections);
+        context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         QObject *window = loadMacSettingsShell(engine);
@@ -4596,11 +7106,25 @@ ApplicationWindow {
             return loader ? loader->property("item").value<QObject *>() : nullptr;
         };
 
-        // the seven tabs, in order
+        // the eight tabs, in order
         QStringList tabs;
         for (const QVariant &t : settings->property("tabs").toList())
             tabs << t.toMap().value("id").toString();
-        QCOMPARE(tabs, QStringList({"general", "voice", "island", "connections", "agents", "shortcuts", "advanced"}));
+        QCOMPARE(tabs, QStringList({"general", "voice", "island", "connections", "models", "agents", "shortcuts", "advanced"}));
+        {
+            // all of them fit across the window, at its narrowest too
+            auto *settingsWindow = qobject_cast<QQuickWindow *>(settings);
+            QVERIFY(settingsWindow);
+            QQuickItem *row = settings->findChild<QQuickItem *>("settingsTabs");
+            QVERIFY(row);
+            QVERIFY(open("general"));
+            QTRY_VERIFY(row->width() > 0 && row->width() <= settingsWindow->width() - 16);
+            const int wide = settingsWindow->width();
+            settingsWindow->setWidth(settingsWindow->minimumWidth());
+            QTRY_VERIFY(row->width() <= settingsWindow->minimumWidth() - 16);
+            QVERIFY(row->mapToScene(QPointF(0, 0)).x() >= 8);
+            settingsWindow->setWidth(wide);
+        }
 
         // every tab loads; the old names still reach their new homes
         for (const QString &tab : tabs) {
@@ -4611,6 +7135,8 @@ ApplicationWindow {
         }
         QVERIFY(open("controls"));
         QCOMPARE(settings->property("tab").toString(), QString("voice"));
+        QVERIFY(open("routing"));
+        QCOMPARE(settings->property("tab").toString(), QString("models"));
         QVERIFY(open("commands"));
         QCOMPARE(settings->property("tab").toString(), QString("shortcuts"));
         QVERIFY(open("guide"));
@@ -4687,6 +7213,7 @@ ApplicationWindow {
         context->setContextProperty("connections", &connections);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         QObject *window = loadMacSettingsShell(engine);
@@ -4756,6 +7283,7 @@ ApplicationWindow {
         // every Settings tab by name
         for (const auto &[words, title, call] : std::vector<std::tuple<QString, QString, QString>>{
                  {"island", "Island Settings", "settings:island"}, {"agents settings", "Agents Settings", "settings:agents"},
+                 {"grok", "Models Settings", "settings:models"}, {"ollama", "Models Settings", "settings:models"},
                  {"advanced", "Advanced Settings", "settings:advanced"}, {"language", "General Settings", "settings:general"}}) {
             search(words);
             const int i = rowIndex(title);
@@ -4900,6 +7428,2029 @@ ApplicationWindow {
         QFile::remove(dir.filePath("claude.log"));
         QVERIFY(c.connectHub("https://hub.example.com/api/mcp", "", ""));
         QTRY_VERIFY(readFile(dir.filePath("claude.log")).contains("[Authorization: Bearer s3cret-token]"));
+    }
+
+    // ---- Agent templates: New Agent offers the kit's ready-made agents (jarvis-routine templates) ----
+
+    void agentTemplatesComeFromJarvisRoutine()
+    {
+        QTemporaryDir dir;
+        const KitPaths paths = kitPaths(dir);
+        script(paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        script(paths.bin + "/jarvis-agents", QString("#!/bin/sh\necho \"[$1]\" >> '%1'\n"
+                                                     "[ \"$1\" = list ] && echo '{\"agents\": [], \"groups\": []}'\nexit 0\n")
+                                                 .arg(dir.filePath("agents.log")));
+        Kit kit(paths);
+        QSignalSpy switched(&kit, &Kit::agentTemplateSwitched);
+        // Without jarvis-routine (Omarchy without Jarvis for Mac, or an older kit): no templates, nothing asked.
+        QVERIFY(!kit.hasAgentTemplates());
+        kit.loadAgentTemplates();
+        kit.agentTemplateOn("slack-to-tasks", "", "");
+        QTest::qWait(100);
+        QVERIFY(!kit.agentTemplatesLoaded());
+        QVERIFY(kit.agentTemplates().isEmpty());
+        QCOMPARE(kit.agentTemplateBusy(), QString());
+        QCOMPARE(switched.count(), 0);
+
+        // With it: what `jarvis-routine templates --json` lists, in its order.
+        const QString log = templatesKit(dir, paths);
+        QVERIFY(kit.hasAgentTemplates());
+        kit.loadAgentTemplates();
+        QTRY_VERIFY(kit.agentTemplatesLoaded());
+        QVERIFY(kit.agentTemplatesError().isEmpty());
+        QCOMPARE(kit.agentTemplates().size(), 4);
+        QCOMPARE(kit.agentTemplateCategories().size(), 3);
+        QCOMPARE(kit.agentTemplates().first().toMap().value("name").toString(), QString("Slack to tasks"));
+        QCOMPARE(kit.agentTemplates().at(1).toMap().value("state").toString(), QString("on"));
+        QCOMPARE(readFile(log), QByteArray("[templates][--json]\n"));
+        // In Portuguese where the window is.
+        kit.loadAgentTemplates("pt");
+        QTRY_VERIFY(readFile(log).contains("[templates][--json][--lang][pt]\n"));
+
+        // Switching one on: one fixed command, with the time asked for. Then what is on is read
+        // again, the Agents page reads its agents again, and one line says what is on and when.
+        QSignalSpy said(&kit, &Kit::done);
+        QSignalSpy problems(&kit, &Kit::problem);
+        QFile::remove(log);
+        kit.agentTemplateOn("inbox-digest", " 16:45 ", "");
+        QCOMPARE(kit.agentTemplateBusy(), QString("inbox-digest"));
+        kit.agentTemplateOn("slack-to-tasks", "", "");   // one at a time: this one isn't run
+        QTRY_COMPARE(switched.count(), 1);
+        QCOMPARE(kit.agentTemplateBusy(), QString());
+        QCOMPARE(switched.first().at(0).toString(), QString("inbox-digest"));
+        QCOMPARE(switched.first().at(1).toBool(), true);
+        QCOMPARE(said.count(), 1);
+        QCOMPARE(said.first().first().toString(), QString::fromUtf8("Inbox digest is on · Weekdays at 16:45"));
+        QCOMPARE(QString::fromUtf8(readFile(log)).split('\n', Qt::SkipEmptyParts),
+                 (QStringList{"[add][--template][inbox-digest][--no-check][--at][16:45]", "[templates][--json]"}));
+        QCOMPARE(kit.agentTemplates().at(2).toMap().value("key").toString(), QString("inbox-digest"));
+        QCOMPARE(kit.agentTemplates().at(2).toMap().value("state").toString(), QString("on"));
+        QTRY_VERIFY(readFile(dir.filePath("agents.log")).contains("[list]"));
+
+        // A folder goes as --watch. What jarvis-routine says when it won't is passed on as it is,
+        // and nothing is announced.
+        QFile::remove(log);
+        kit.agentTemplateOn("folder-summary", "", " /srv/demo/nowhere ");
+        QTRY_COMPARE(switched.count(), 2);
+        QCOMPARE(switched.last().at(0).toString(), QString("folder-summary"));
+        QCOMPARE(switched.last().at(1).toBool(), false);
+        QCOMPARE(switched.last().at(2).toString(),
+                 QString("I can't find that folder (/srv/demo/nowhere). Give the full path, like ~/Documents/Contracts."));
+        QCOMPARE(readFile(log), QByteArray("[add][--template][folder-summary][--no-check][--watch][/srv/demo/nowhere]\n"));
+        QCOMPARE(kit.agentTemplateBusy(), QString());
+        QCOMPARE(said.count(), 1);
+        QCOMPARE(problems.count(), 0);
+
+        // Only a template's key reaches the command line.
+        QFile::remove(log);
+        for (const QString &bad : {QString("../x"), QString("Slack To Tasks"), QString("--help"), QString("-x"), QString()})
+            kit.agentTemplateOn(bad, "09:00", "");
+        QTest::qWait(150);
+        QVERIFY(!QFile::exists(log));
+        QCOMPARE(switched.count(), 2);
+
+        // Portuguese: its name and its "when" are kept in Portuguese.
+        kit.agentTemplateOn("slack-to-tasks", "", "", "pt");
+        QTRY_COMPARE(switched.count(), 3);
+        QVERIFY(readFile(log).startsWith("[add][--template][slack-to-tasks][--no-check][--lang][pt]\n"));
+        QVERIFY(readFile(log).contains("[templates][--json][--lang][pt]\n"));
+
+        // Made theirs: a name, notes for its job, weekends. Each is one argument, as typed but
+        // for the spaces around it; notes may run over lines.
+        QFile::remove(log);
+        kit.agentTemplateSet("email-replier", {{"at", "07:30"}, {"weekends", true}, {"name", "  Morning   replies "},
+                                               {"note", " Only clients.\nLead with money. "}}, "");
+        QTRY_COMPARE(switched.count(), 4);
+        QCOMPARE(readFile(log), QByteArray("[add][--template][email-replier][--no-check][--at][07:30][--weekends][--name][Morning replies]"
+                                           "[--note][Only clients.\nLead with money.]\n[templates][--json]\n"));
+        // Notes given and empty take the notes away; with no "note" nothing is said of them.
+        QFile::remove(log);
+        kit.agentTemplateSet("email-replier", {{"note", ""}}, "");
+        QTRY_COMPARE(switched.count(), 5);
+        QVERIFY(readFile(log).startsWith("[add][--template][email-replier][--no-check][--note][]\n"));
+        // As long as the kit keeps: a name of 60 characters, notes of 600. Words that look like
+        // options are still the name and the notes.
+        QFile::remove(log);
+        kit.agentTemplateSet("email-replier", {{"name", QString("--weekends ") + QString(80, 'n')}, {"note", QString("--at 03:00 ") + QString(700, 'x')}}, "");
+        QTRY_COMPARE(switched.count(), 6);
+        QVERIFY(readFile(log).startsWith(QByteArray("[add][--template][email-replier][--no-check][--name][--weekends ") + QByteArray(49, 'n')
+                                         + "][--note][--at 03:00 " + QByteArray(589, 'x') + "]\n"));
+
+        // A jarvis-routine from before templates prints its help: said so, in words to act on.
+        script(paths.bin + "/jarvis-routine", "#!/bin/sh\necho 'usage: jarvis-routine add|list|run|rm'\nexit 1\n");
+        kit.loadAgentTemplates();
+        QTRY_VERIFY(!kit.agentTemplatesError().isEmpty());
+        QVERIFY(kit.agentTemplatesError().contains("update it"));
+        QVERIFY(kit.agentTemplates().isEmpty());
+        QVERIFY(kit.agentTemplateCategories().isEmpty());
+    }
+
+    void newAgentOffersTheKitsTemplates()
+    {
+        auto rig = agentsTab(agentsTabSuggestions());
+        QVERIFY(rig);
+        const TemplatesShell shell = templatesShell(rig->engine.get(), rig->dir);
+        QVERIFY(shell.win && shell.connections);
+        QQuickWindow *window = rig->window;
+        QObject *picker = rig->tab->findChild<QObject *>("agentTemplates");
+        QVERIFY(picker);
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        const auto calls = [&] { return shell.win->property("calls").toStringList(); };
+        const auto row = [&](const char *key) { return itemsNamed(window, QString("template-") + key).value(0); };
+        const auto textOf = [&](const char *name, QQuickItem *under) {
+            const auto found = itemsNamed(window, name, under);
+            return found.isEmpty() ? QString() : found.first()->property("text").toString();
+        };
+        const auto shownTexts = [&] {
+            QStringList all;
+            for (QQuickItem *text : rig->visibleTexts())
+                all << text->property("text").toString();
+            return all;
+        };
+
+        // Without jarvis-routine (Omarchy without Jarvis for Mac): New Agent asks in the chat, as before.
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QCOMPARE(calls(), QStringList{"prompt:Make me a new scheduled agent that "});
+        QVERIFY(!picker->property("opened").toBool());
+
+        // With it: the kit's templates, by category, each with its line, when it runs and what it needs.
+        const QString log = templatesKit(rig->dir, kitPaths(rig->dir));
+        write(rig->dir.filePath("after-inbox-digest.json"),
+              agentTemplatesJson({{"slack-to-tasks", {"Weekdays at 09:00, 13:00 and 17:00", {"09:00", "13:00", "17:00"}}},
+                                  {"inbox-digest", {"Weekdays at 16:45", {"16:45"}}}}));
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QTRY_VERIFY(row("slack-to-tasks"));
+        QTest::qWait(250);   // the pop-up has faded in
+        QCOMPARE(calls().size(), 1);   // nothing more went to the chat
+        QCOMPARE(readFile(log), QByteArray("[templates][--json]\n"));
+        const QStringList texts = shownTexts();
+        for (const char *expected : {"New Agent", "Tasks", "Email", "Files and code", "Slack to tasks",
+                                     "Turns what people ask of you in Slack into tasks.", "Email replier", "Inbox digest",
+                                     "Folder summary", "Describe Your Own…", "Done"})
+            QVERIFY2(texts.contains(QString::fromUtf8(expected)), expected);
+        QVERIFY(row("email-replier") && row("inbox-digest") && row("folder-summary"));
+        const auto top = [&](const char *key) { return row(key)->mapToScene(QPointF(0, 0)).y(); };
+        QVERIFY(top("slack-to-tasks") < top("email-replier"));
+        QVERIFY(top("email-replier") < top("inbox-digest"));
+        QVERIFY(top("inbox-digest") < top("folder-summary"));
+        // What is on says On and has no button; what is off has the one button.
+        QCOMPARE(itemsNamed(window, "templateOn", row("email-replier")).size(), 1);
+        QVERIFY(itemsNamed(window, "templateSwitchOn", row("email-replier")).isEmpty());
+        QVERIFY(itemsNamed(window, "templateOn", row("slack-to-tasks")).isEmpty());
+        QCOMPARE(itemsNamed(window, "templateSwitchOn", row("slack-to-tasks")).size(), 1);
+        // Slack isn't connected: the template says so, with the way to Connections. Gmail is: no note.
+        QTRY_COMPARE(textOf("templateNeeds", row("slack-to-tasks")), QString("Needs Slack: connect it in Connections"));
+        QCOMPARE(itemsNamed(window, "templateConnect", row("slack-to-tasks")).size(), 1);
+        QCOMPARE(textOf("templateWhen", row("slack-to-tasks")), QString("Weekdays at 09:00, 13:00 and 17:00"));
+        QVERIFY(itemsNamed(window, "templateNeeds", row("email-replier")).isEmpty());
+        QCOMPARE(textOf("templateWhen", row("email-replier")), QString::fromUtf8("Weekdays at 08:00 and 14:00 · Needs Gmail"));
+        QVERIFY(itemsNamed(window, "templateNeeds", row("folder-summary")).isEmpty());
+
+        // A click in the picker stays in the picker: nothing on the page under it is picked or
+        // opened, and the keys still go to the picker afterwards.
+        const QRectF sheet = bodyOf(window)->mapRectToScene(QRectF(0, 0, bodyOf(window)->width(), bodyOf(window)->height()));
+        for (qreal y = sheet.top() + 6; y < sheet.bottom() - 6; y += 28) {
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPointF(sheet.center().x(), y).toPoint());
+            QTest::qWait(20);
+        }
+        QVERIFY(picker->property("opened").toBool());
+        QCOMPARE(rig->tab->property("currentId").toString(), QString());
+        QVERIFY(!rig->eval("panel.opened").toBool());
+        QCOMPARE(calls().size(), 1);
+        QCOMPARE(readFile(log), QByteArray("[templates][--json]\n"));
+        picker->setProperty("openKey", "");
+        picker->setProperty("currentKey", "");
+
+        // The keys: Down picks the first template, Return switches it on, at its own times.
+        QSignalSpy said(rig->kit.get(), &Kit::done);
+        const int listsBefore = readFile(rig->log).count("[list]");
+        QFile::remove(log);
+        QTest::keyClick(window, Qt::Key_Down);
+        QCOMPARE(picker->property("currentKey").toString(), QString("slack-to-tasks"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(said.count(), 1);
+        QCOMPARE(said.first().first().toString(), QString::fromUtf8("Slack to tasks is on · Weekdays at 09:00, 13:00 and 17:00"));
+        QCOMPARE(QString::fromUtf8(readFile(log)).split('\n', Qt::SkipEmptyParts),
+                 (QStringList{"[add][--template][slack-to-tasks][--no-check]", "[templates][--json]"}));
+        // It shows as on, the picker stays for the next one, and the Agents page reads its agents again.
+        QTRY_COMPARE(itemsNamed(window, "templateOn", row("slack-to-tasks")).size(), 1);
+        QVERIFY(itemsNamed(window, "templateSwitchOn", row("slack-to-tasks")).isEmpty());
+        QVERIFY(picker->property("opened").toBool());
+        QTRY_VERIFY(readFile(rig->log).count("[list]") > listsBefore);
+
+        // The time first: a click on a template shows its details, with its time to change.
+        QFile::remove(log);
+        clickOn(window, itemsNamed(window, "templateWhen", row("inbox-digest")).value(0));
+        QTRY_COMPARE(itemsNamed(window, "templateTime", row("inbox-digest")).size(), 1);
+        QQuickItem *time = itemsNamed(window, "templateTime", row("inbox-digest")).first();
+        QCOMPARE(time->property("text").toString(), QString("17:00"));
+        QVERIFY(shownTexts().contains("What Inbox digest does, in a few lines."));
+        QVERIFY(shownTexts().contains("Inbox digest never sends, posts, pays or deletes without asking."));
+        time->setProperty("text", "16:45");
+        clickOn(window, itemsNamed(window, "templateSwitchOn", row("inbox-digest")).value(0));
+        QTRY_COMPARE(said.count(), 2);
+        QCOMPARE(said.last().first().toString(), QString::fromUtf8("Inbox digest is on · Weekdays at 16:45"));
+        QCOMPARE(QString::fromUtf8(readFile(log)).split('\n', Qt::SkipEmptyParts).value(0),
+                 QString("[add][--template][inbox-digest][--no-check][--at][16:45]"));
+        QTRY_COMPARE(itemsNamed(window, "templateOn", row("inbox-digest")).size(), 1);
+        QCOMPARE(textOf("templateWhen", row("inbox-digest")), QString::fromUtf8("Weekdays at 16:45 · Needs Gmail"));
+
+        // One that watches a folder asks for the folder before anything runs. What jarvis-routine
+        // says when it won't is shown on the template, and nothing is announced.
+        QFile::remove(log);
+        clickOn(window, itemsNamed(window, "templateSwitchOn", row("folder-summary")).value(0));
+        QTRY_COMPARE(textOf("templateFailure", row("folder-summary")), QString("Say which folder it watches first."));
+        QVERIFY(!QFile::exists(log));
+        QTRY_COMPARE(itemsNamed(window, "templateFolder", row("folder-summary")).size(), 1);
+        itemsNamed(window, "templateFolder", row("folder-summary")).first()->setProperty("text", "/srv/demo/nowhere");
+        clickOn(window, itemsNamed(window, "templateSwitchOn", row("folder-summary")).value(0));
+        QTRY_COMPARE(textOf("templateFailure", row("folder-summary")),
+                     QString("I can't find that folder (/srv/demo/nowhere). Give the full path, like ~/Documents/Contracts."));
+        QCOMPARE(readFile(log), QByteArray("[add][--template][folder-summary][--no-check][--watch][/srv/demo/nowhere]\n"));
+        QCOMPARE(said.count(), 2);
+        QCOMPARE(itemsNamed(window, "templateSwitchOn", row("folder-summary")).size(), 1);   // still off
+
+        // Esc closes it. The way to Connections closes it and opens that view.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!picker->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        // (the email replier and the two just switched on are on; the folder one is not)
+        QTRY_VERIFY(row("slack-to-tasks") && itemsNamed(window, "templateOn").size() == 3);
+        QTest::qWait(250);
+        clickOn(window, itemsNamed(window, "templateConnect", row("slack-to-tasks")).value(0));
+        QTRY_VERIFY(!picker->property("opened").toBool());
+        QCOMPARE(calls().last(), QString("view:connections"));
+        // The agents view's own Esc (Main.qml's shortcut) closes it too.
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QVariant closed;
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "closeTop", Q_RETURN_ARG(QVariant, closed)));
+        QVERIFY(closed.toBool());
+        QTRY_VERIFY(!picker->property("opened").toBool());
+
+        // Describe Your Own…: the chat prompt New Agent always opened.
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QTRY_VERIFY(!itemsNamed(window, "templatesDescribe").isEmpty());
+        QTest::qWait(250);
+        const int before = calls().size();
+        clickOn(window, itemsNamed(window, "templatesDescribe").value(0));
+        QTRY_VERIFY(!picker->property("opened").toBool());
+        QCOMPARE(calls().size(), before + 1);
+        QCOMPARE(calls().last(), QString("prompt:Make me a new scheduled agent that "));
+
+        // A kit whose jarvis-routine can't list them: said in the picker, with Describe Your Own… still there.
+        script(kitPaths(rig->dir).bin + "/jarvis-routine", "#!/bin/sh\necho 'usage: jarvis-routine add|list|run|rm'\nexit 1\n");
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QTRY_VERIFY(textOf("templatesError", nullptr).contains("Couldn't read the agent templates"));
+        QVERIFY(!row("slack-to-tasks"));
+        QCOMPARE(itemsNamed(window, "templatesDescribe").size(), 1);
+    }
+
+    void newAgentTemplatesInPortuguese()
+    {
+        auto rig = agentsTab(agentsTabSuggestions(), QSize(1100, 760), "pt");
+        QVERIFY(rig);
+        const TemplatesShell shell = templatesShell(rig->engine.get(), rig->dir);
+        QVERIFY(shell.win && shell.connections);
+        const QString log = templatesKit(rig->dir, kitPaths(rig->dir));
+        QObject *picker = rig->tab->findChild<QObject *>("agentTemplates");
+        QVERIFY(picker);
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        // The kit is asked for its Portuguese, and the picker's own words are Portuguese.
+        QTRY_COMPARE(readFile(log), QByteArray("[templates][--json][--lang][pt]\n"));
+        QTRY_VERIFY(!itemsNamed(rig->window, "template-slack-to-tasks").isEmpty());
+        QQuickItem *slack = itemsNamed(rig->window, "template-slack-to-tasks").first();
+        QTRY_COMPARE(itemsNamed(rig->window, "templateNeeds", slack).size(), 1);
+        QCOMPARE(itemsNamed(rig->window, "templateNeeds", slack).first()->property("text").toString(),
+                 QString::fromUtf8("Precisa de Slack: ligue-o em Ligações"));
+        QStringList texts;
+        for (QQuickItem *text : rig->visibleTexts())
+            texts << text->property("text").toString();
+        for (const char *expected : {"Novo Agente", "Ligar", "Ligado", "Descrever o Seu…", "Concluído"})
+            QVERIFY2(texts.contains(QString::fromUtf8(expected)), expected);
+        // Switched on from here, the agent's name and "when" stay Portuguese.
+        QFile::remove(log);
+        QVERIFY(QMetaObject::invokeMethod(picker, "switchOn", Q_ARG(QVariant, QString("slack-to-tasks"))));
+        QTRY_VERIFY(readFile(log).startsWith("[add][--template][slack-to-tasks][--no-check][--lang][pt]\n"));
+    }
+
+    // ---- the marks of what agents and connections are (BrandTile, Brands.js, src/logos) ----
+
+    // The marks under `under` (BrandTile.qml), in the order they are drawn.
+    static QList<QQuickItem *> marksUnder(QQuickItem *under)
+    {
+        return MacAgentsRig::shown(under, [](QQuickItem *item) {
+            return QString::fromLatin1(item->metaObject()->className()).startsWith("BrandTile_"); });
+    }
+    // What a mark shows: "gmail" for a brand's drawing (which must have loaded), "(globe)" for
+    // a line icon, "[A]" for a letter; a faded one ends in "~", a ringed one in "!".
+    static QString markOf(QQuickItem *tile)
+    {
+        QString shows;
+        if (tile->property("known").toBool()) {
+            shows = tile->property("brandId").toString();
+            const auto drawings = MacAgentsRig::shown(tile, [](QQuickItem *item) { return item->inherits("QQuickImage"); });
+            if (drawings.size() != 1 || drawings.first()->property("status").toInt() != 1
+                || drawings.first()->property("source").toUrl() != QUrl("qrc:/logos/" + shows + ".png"))
+                shows += "(not drawn)";
+        } else if (!tile->property("kindGlyph").toString().isEmpty()) {
+            shows = "(" + tile->property("kindGlyph").toString() + ")";
+        } else {
+            shows = "[" + tile->property("letter").toString() + "]";
+        }
+        return shows + (tile->property("dimmed").toBool() ? "~" : "") + (tile->property("ring").toBool() ? "!" : "");
+    }
+    static QString marksOf(QQuickItem *under)
+    {
+        QStringList all;
+        for (QQuickItem *tile : marksUnder(under))
+            all << markOf(tile);
+        return all.join(" ");
+    }
+
+    // A picture of the window as drawn, for a person to look at: saved only when
+    // JARVIS_CHAT_SHOTS names a folder (QT_QUICK_BACKEND=software draws it without a GPU).
+    static void shot(QQuickWindow *window, const QString &name)
+    {
+        const QString folder = qEnvironmentVariable("JARVIS_CHAT_SHOTS");
+        if (folder.isEmpty() || !window)
+            return;
+        QTest::qWait(150);
+        window->grabWindow().save(QDir(folder).filePath(name + ".png"));
+    }
+
+    void everyBrandHasItsMark()
+    {
+        // logos/brands.json is the list; make-logos.js makes Brands.js and one drawing each from it.
+        QFile table(":/Brands.js");
+        QVERIFY(table.open(QIODevice::ReadOnly));
+        const QString js = QString::fromUtf8(table.readAll());
+        QRegularExpressionMatchIterator rows = QRegularExpression("^    \\[\"([a-z0-9]+)\",\"([^\"]+)\"", QRegularExpression::MultilineOption).globalMatch(js);
+        QStringList ids;
+        while (rows.hasNext()) {
+            const QString id = rows.next().captured(1);
+            ids << id;
+            QImage drawing(":/logos/" + id + ".png");
+            QVERIFY2(!drawing.isNull(), qPrintable(id + " has no drawing"));
+            QCOMPARE(drawing.size(), QSize(96, 96));
+            QVERIFY2(drawing.hasAlphaChannel(), qPrintable(id + " isn't on a clear ground"));
+        }
+        QVERIFY(ids.size() >= 80);
+        for (const char *id : {"gmail", "calendar", "drive", "slack", "github", "vercel", "supabase", "notion", "hubspot",
+                               "stripe", "linear", "discord", "claude", "openai", "gemini", "ollama",
+                               "apolloio", "instantly", "heyreach", "clay", "grok", "groq"})
+            QVERIFY2(ids.contains(id), id);
+        // A mark that is a whole app icon fills its tile: its picture reaches the square's
+        // sides, and its corners are clear (the tile's own rounding). Any other has clear sides.
+        for (const char *id : {"apolloio", "heyreach"}) {
+            const QImage whole(QString(":/logos/%1.png").arg(id));
+            QVERIFY2(qAlpha(whole.pixel(48, 1)) == 255 && qAlpha(whole.pixel(1, 48)) == 255 && qAlpha(whole.pixel(94, 48)) == 255, id);
+            QVERIFY2(qAlpha(whole.pixel(1, 1)) == 0 && qAlpha(whole.pixel(94, 94)) == 0, id);
+        }
+        for (const char *id : {"instantly", "clay", "gmail"})
+            QVERIFY2(qAlpha(QImage(QString(":/logos/%1.png").arg(id)).pixel(1, 1)) == 0, id);
+        // and no drawing that the list doesn't have
+        QCOMPARE(QDir(":/logos").entryList({"*.png"}).size(), ids.size());
+
+        // Which brand a thing is, by whatever names it.
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData("import QtQml\nimport \"qrc:/Brands.js\" as Brands\nQtObject {\n"
+                          " function find(t) { return Brands.find(t) }\n function server(n, t) { return Brands.server(n, t) }\n"
+                          " function name(i) { return Brands.name(i) }\n function fills(i) { return Brands.fills(i) }\n}\n",
+                          QUrl("qrc:/BrandsTest.qml"));
+        std::unique_ptr<QObject> brands(component.create());
+        QVERIFY2(brands, qPrintable(component.errorString()));
+        const auto find = [&](const QString &text) {
+            QVariant out;
+            QMetaObject::invokeMethod(brands.get(), "find", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, text));
+            return out.toString();
+        };
+        const auto server = [&](const QString &name, const QString &target) {
+            QVariant out;
+            QMetaObject::invokeMethod(brands.get(), "server", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, name), Q_ARG(QVariant, target));
+            return out.toString();
+        };
+        QCOMPARE(find("gmail"), QString("gmail"));
+        QCOMPARE(find("Google Calendar"), QString("calendar"));
+        QCOMPARE(find("claude.ai Google Drive"), QString("drive"));
+        QCOMPARE(find("vercel-mcp"), QString("vercel"));
+        QCOMPARE(find("meetings"), QString("claude"));       // Claude's own meeting notes
+        QCOMPARE(find("codex"), QString("openai"));
+        QCOMPARE(find("Google Tasks"), QString("google"));   // a Google product with no mark of its own
+        QCOMPARE(find("Lemlist"), QString());                // a service with no mark
+        QCOMPARE(find(""), QString());
+        // The sales tools neither icon set has, by the names Claude's connectors and their
+        // tools give them. "Apollo.io" is not Apollo GraphQL: plain "apollo" is nobody's here.
+        QCOMPARE(find("claude.ai Apollo.io"), QString("apolloio"));
+        QCOMPARE(find("apollo-io"), QString("apolloio"));    // the id the kit and Connections make of it
+        QCOMPARE(find("Apollo io"), QString("apolloio"));    // the name a tool gives it
+        QCOMPARE(find("Instantly"), QString("instantly"));
+        QCOMPARE(find("claude.ai HeyReach"), QString("heyreach"));
+        QCOMPARE(find("Clay"), QString("clay"));
+        QCOMPARE(find("apollo"), QString());
+        QCOMPARE(find("apollo-mcp-server"), QString());
+        const auto fills = [&](const QString &id) {
+            QVariant out;
+            QMetaObject::invokeMethod(brands.get(), "fills", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, id));
+            return out.toBool();
+        };
+        QVERIFY(fills("apolloio") && fills("heyreach"));
+        QVERIFY(!fills("instantly") && !fills("clay") && !fills("gmail") && !fills("nothing"));
+        // An MCP server: by its name, else by what it runs or where it is; never by a file's
+        // path, and a server somebody called "calendar" isn't Google's.
+        QCOMPARE(server("docs", "https://mcp.notion.com/mcp"), QString("notion"));
+        QCOMPARE(server("tickets", "npx -y mcp-remote https://mcp.linear.app/sse"), QString("linear"));
+        QCOMPARE(server("pw", "npx @playwright/mcp@latest"), QString("playwright"));
+        QCOMPARE(server("github", "/opt/mcp/server"), QString("github"));
+        QCOMPARE(server("mine", "/Users/sam/.claude/plugins/notion/server.js"), QString());
+        QCOMPARE(server("mine", "https://example.com/slack/mcp"), QString());
+        QCOMPARE(server("calendar", "node cal.js"), QString());
+        QCOMPARE(server("files", "npx -y @scope/files-server"), QString());
+        QCOMPARE(server("leads", "https://mcp.apollo.io/mcp"), QString("apolloio"));
+        QCOMPARE(server("apollo", "node graph.js"), QString());
+        QCOMPARE(server("outreach", "https://mcp.instantly.ai/mcp"), QString("instantly"));
+        QCOMPARE(server("graph", "npx -y apollo-mcp-server"), QString());
+    }
+
+    void macAgentsShowWhatTheyWorkWith()
+    {
+        // jarvis-agents says what each agent works with; the page shows those services' marks:
+        // on the agent's row, on its card, in its panel, and all of them in the head.
+        auto rig = macAgentsRig(agentsListNow("agents/list.json"), QSize(1260, 1040));
+        QVERIFY(rig);
+        QQuickWindow *window = rig->window;
+        const auto named = [&](const QString &name) { return itemsNamed(window, name).value(0); };
+        QQuickItem *page = nullptr;
+        for (QQuickItem *item : MacAgentsRig::shown(rig->tab, [](QQuickItem *i) { return i->property("pickedTool").isValid(); }))
+            page = item;
+        QVERIFY(page);
+
+        // The Map: each agent's marks at the right of its name, what its last run used first.
+        QTRY_VERIFY(named("tools-afternoon"));
+        QCOMPARE(marksOf(named("tools-afternoon")), QString("gmail calendar slack"));
+        QCOMPARE(marksOf(named("tools-meetings-refresh")), QString("calendar"));
+        // Four fit a row; a service with no mark is a letter, the web a globe.
+        QCOMPARE(marksOf(named("tools-eod")), QString("gmail calendar [A] (globe)"));
+        QCOMPARE(marksOf(named("tools-kit-update")), QString("github"));
+        QVERIFY(!named("tools-self-report"));   // it works with nothing: no marks, no gap
+        QQuickItem *afternoon = named("tools-afternoon");
+        QQuickItem *row = afternoon->parentItem();
+        while (row && !row->property("agent").isValid())
+            row = row->parentItem();
+        QVERIFY(row);
+        QVERIFY(MacAgentsRig::inScene(row).contains(MacAgentsRig::inScene(afternoon)));
+        const QString tip = marksUnder(afternoon).value(0)->property("toolTip").toString();
+        QCOMPARE(tip, QString::fromUtf8("Gmail · used in its last run"));
+        QCOMPARE(marksUnder(afternoon).value(2)->property("toolTip").toString(), QString("Slack"));
+
+        const auto words = [&](QQuickItem *under) {
+            QStringList all;
+            for (QQuickItem *text : MacAgentsRig::shown(under, [](QQuickItem *i) { return i->inherits("QQuickText") && !i->property("text").toString().isEmpty(); }))
+                all << text->property("text").toString();
+            return all.join(" | ");
+        };
+        const auto click = [&](QQuickItem *item) {
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+        };
+
+        // This page has room left under the Map: the overview shows there, and its "Works
+        // with" card stands in for the head's strip of marks. Every service the agents work
+        // with is in it by name, the one most agents use first, with how many use it.
+        QTRY_VERIFY(page->property("overviewShown").toBool() && named("overviewSources"));
+        QVERIFY(!named("toolsRail"));
+        QQuickItem *sources = named("overviewSources");
+        QCOMPARE(marksOf(sources), QString("calendar gmail [A] github slack (globe)"));
+        QCOMPARE(words(named("overviewSource-calendar")), QString("Google Calendar | 3 agents"));
+        QCOMPARE(words(named("overviewSource-github")), QString("GitHub | 1 agent"));
+        QCOMPARE(words(named("overviewSource-acme-crm")), QString("A | Acme CRM | 1 agent"));
+        QVERIFY(!named("overviewSourcesMore"));
+        // It takes no room from the Map: the page is laid out as it was without it, and
+        // nothing scrolls. The three cards sit under the Map, side by side, in view.
+        const AgentsLook look = lookAt(*rig, 6);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QCOMPARE(look.density, 0);
+        QVERIFY(look.core && look.legend && !look.scrolls);
+        {
+            const QRectF map = MacAgentsRig::inScene(rig->body());
+            QRectF before;
+            for (const char *name : {"overviewNeeds", "overviewNext", "overviewSources"}) {
+                QVERIFY2(named(name), name);
+                const QRectF card = MacAgentsRig::inScene(named(name));
+                QVERIFY2(card.top() >= map.bottom() + 16 && card.bottom() <= window->height() - 16, name);
+                QVERIFY2(card.left() >= map.left() - 0.5 && card.right() <= map.left() + 1040.5, name);
+                QVERIFY2(card.left() >= before.right() + 8 && card.width() >= 200, name);
+                QVERIFY2(before.isNull() || (card.top() == before.top() && card.height() == before.height()), name);
+                before = card;
+            }
+        }
+        // Needs you: the questions waiting, each with who asks. A row opens its question in
+        // the suggestions pane, and so does its Answer… button.
+        QCOMPARE(words(named("overviewNeeds")).section(" | ", 0, 2), QString("Needs you | 2 | Show All"));
+        QCOMPARE(words(named("overviewAsk-s-1201-q1")), QString::fromUtf8("Book the review on Wednesday? | End-of-day wrap | Answer…"));
+        QCOMPARE(words(named("overviewAsk-s-1201-j1")), QString::fromUtf8("Start a job: Archive last month's notes | Afternoon task nudge | Answer…"));
+        QCOMPARE(named("overviewAsk-s-1201-q1")->property("says").toString(),
+                 QString("End-of-day wrap asks: Book the review on Wednesday?"));
+        QCOMPARE(marksOf(named("overviewAsk-s-1201-q1")), QString("gmail"));   // the first service its agent works with
+        QVERIFY(!named("overviewNeedsNone"));
+        // Coming up: the one running now first, then the next to run, the soonest first.
+        {
+            QStringList ids;
+            QList<QQuickItem *> next = MacAgentsRig::shown(named("overviewNext"), [](QQuickItem *i) { return i->objectName().startsWith("overviewNext-"); });
+            std::sort(next.begin(), next.end(), [](QQuickItem *a, QQuickItem *b) { return a->y() < b->y(); });
+            for (QQuickItem *item : next)
+                ids << item->objectName().mid(13);
+            QCOMPARE(ids, QStringList({"self-report", "meetings-refresh", "eod"}));
+            QVERIFY2(words(named("overviewNext-self-report")).startsWith("Now | Running | Weekly self report"),
+                     qPrintable(words(named("overviewNext-self-report"))));
+            QVERIFY2(QRegularExpression("^\\d\\d:\\d\\d \\| [^|]+ \\| End-of-day wrap \\| ").match(words(named("overviewNext-eod"))).hasMatch(),
+                     qPrintable(words(named("overviewNext-eod"))));
+            QCOMPARE(marksOf(named("overviewNext-meetings-refresh")), QString("calendar"));
+            QVERIFY(!named("overviewNext-kit-update"));   // (switched off: nothing is coming up)
+        }
+        shot(window, "agents-map");
+        // Pointing at a service picks out the agents that work with it, and its own row.
+        QVERIFY(page->setProperty("pickedTool", "slack"));
+        QTRY_COMPARE(marksOf(named("tools-afternoon")), QString("gmail calendar slack!"));
+        QVERIFY(row->property("pointedAt").toBool());
+        QVERIFY(named("overviewSource-slack")->property("lit").toBool() && !named("overviewSource-gmail")->property("lit").toBool());
+        QVERIFY(page->setProperty("pickedTool", ""));
+        QTRY_VERIFY(!row->property("pointedAt").toBool());
+        {
+            QQuickItem *slack = named("overviewSource-slack");
+            QTest::mouseMove(window, slack->mapToScene(QPointF(slack->width() / 2, slack->height() / 2)).toPoint());
+            QTRY_COMPARE(page->property("pickedTool").toString(), QString("slack"));
+            QTRY_VERIFY(row->property("pointedAt").toBool());
+            QTest::mouseMove(window, QPoint(5, 5));
+            QTRY_COMPARE(page->property("pickedTool").toString(), QString());
+        }
+        // Answer… opens the suggestions pane with that question picked out. The overview stays
+        // beside the pane, its cards narrower: the questions keep the room (no button), and a
+        // question's row opens it just the same.
+        click(named("overviewAnswer-s-1201-q1"));
+        QTRY_COMPARE(rig->tab->property("macInspector").toString(), QString("suggestions"));
+        QTRY_COMPARE(rig->tab->property("selectedSuggestion").toString(), QString("s-1201-q1"));
+        QTRY_VERIFY(page->property("overviewShown").toBool() && !named("overviewAnswer-s-1201-q1"));
+        QCOMPARE(words(named("overviewAsk-s-1201-j1")), QString("Start a job: Archive last month's notes | Afternoon task nudge"));
+        // (fewer services fit a narrower card: the rest are one row that names them)
+        QTRY_VERIFY(named("overviewSourcesMore"));
+        QCOMPARE(marksOf(named("overviewSources")), QString("calendar gmail"));
+        QCOMPARE(words(named("overviewSourcesMore")), QString("+4 | 4 more | Acme CRM, GitHub, Slack, web"));
+        click(named("overviewAsk-s-1201-j1"));
+        QTRY_COMPARE(rig->tab->property("selectedSuggestion").toString(), QString("s-1201-j1"));
+        QVERIFY(rig->tab->setProperty("macInspector", ""));
+        QTRY_VERIFY(named("overviewAnswer-s-1201-q1") && !named("overviewSourcesMore"));
+        // Show All opens the pane with nothing picked; a run that is coming up opens its agent.
+        {
+            const auto showAll = MacAgentsRig::shown(named("overviewNeeds"), [](QQuickItem *i) { return i->property("kind").toString() == "link"; });
+            QCOMPARE(showAll.size(), 1);
+            click(showAll.first());
+            QTRY_COMPARE(rig->tab->property("macInspector").toString(), QString("suggestions"));
+            QCOMPARE(rig->tab->property("selectedSuggestion").toString(), QString());
+            click(named("overviewNext-eod"));
+            QTRY_COMPARE(rig->tab->property("macInspector").toString(), QString("agent"));
+            QCOMPARE(rig->tab->property("currentId").toString(), QString("eod"));
+            QVERIFY(rig->tab->setProperty("macInspector", ""));
+        }
+
+        // With less room under the Map the cards take two rows instead of three, and say what
+        // they leave out: the third run isn't there, the services past three are one row.
+        // (what the page takes around the Map, and the Map's own height: the room under it follows)
+        const int chrome = 1040 - int(rig->body()->property("fitHeight").toReal());
+        const int mapHeight = int(rig->body()->height());
+        {
+            const qreal tall = named("overviewNeeds")->height();
+            QVERIFY(rig->resize(QSize(1260, chrome + mapHeight + 180)));
+            QTRY_VERIFY(named("overviewNeeds") && named("overviewNeeds")->height() < tall);
+            QVERIFY(page->property("overviewShown").toBool() && !named("toolsRail"));
+            QVERIFY(named("overviewNext-meetings-refresh") && !named("overviewNext-eod"));
+            QVERIFY(named("overviewAsk-s-1201-q1") && named("overviewAsk-s-1201-j1"));
+            QCOMPARE(marksOf(named("overviewSources")), QString("calendar gmail [A]"));
+            QCOMPARE(words(named("overviewSourcesMore")), QString("+3 | 3 more | GitHub, Slack, web"));
+            const AgentsLook less = lookAt(*rig, 6);
+            QVERIFY2(less.problems.isEmpty(), qPrintable(less.problems.join("\n")));
+            QVERIFY(less.density == 0 && less.core && less.legend && !less.scrolls);
+            QVERIFY(MacAgentsRig::inScene(named("overviewNeeds")).bottom() <= window->height() - 16);
+        }
+        // A page with no room for it under the Map keeps the Map as it is, and the services'
+        // marks go to the head: every one the agents work with, the one most agents use first.
+        QVERIFY(rig->resize(QSize(1260, chrome + mapHeight + 150)));
+        QTRY_VERIFY(!page->property("overviewShown").toBool() && named("toolsRail"));
+        QVERIFY(!named("overviewSources") && !named("overviewNeeds"));
+        QQuickItem *rail = named("toolsRail");
+        QVERIFY(rail);
+        QCOMPARE(marksOf(rail), QString("calendar gmail [A] github slack (globe)"));
+        QCOMPARE(named("railTool-calendar")->property("toolTip").toString(), QString::fromUtf8("Google Calendar · 3 agents"));
+        const QRectF head = MacAgentsRig::inScene(rail);
+        QVERIFY(head.right() <= window->width() && head.top() >= 0);
+        {
+            const AgentsLook shorter = lookAt(*rig, 6);
+            QVERIFY2(shorter.problems.isEmpty(), qPrintable(shorter.problems.join("\n")));
+            QCOMPARE(shorter.density, 0);
+            QVERIFY(shorter.core && !shorter.scrolls);
+        }
+        // Pointing at a service in the head picks out the agents that work with it.
+        QVERIFY(page->setProperty("pickedTool", "slack"));
+        QTRY_COMPARE(marksOf(named("tools-afternoon")), QString("gmail calendar slack!"));
+        QVERIFY(row->property("pointedAt").toBool());
+        QCOMPARE(marksOf(rail), QString("calendar gmail [A] github slack! (globe)"));
+        QVERIFY(page->setProperty("pickedTool", ""));
+        QTRY_VERIFY(!row->property("pointedAt").toBool());
+
+        // Which connections work: Settings › Connections knows. Gmail is connected; Slack needs
+        // signing in again, Calendar isn't connected and gh isn't signed in: those are faded, and say so.
+        const TemplatesShell shell = templatesShell(rig->engine.get(), rig->dir);
+        QVERIFY(shell.win && shell.connections);
+        shell.connections->refresh();
+        QTRY_VERIFY(!shell.connections->checking());
+        QTRY_COMPARE(marksOf(named("tools-afternoon")), QString("gmail calendar~ slack~"));
+        QCOMPARE(marksUnder(named("tools-afternoon")).value(2)->property("toolTip").toString(), QString::fromUtf8("Slack · not connected"));
+        QCOMPARE(marksOf(named("tools-kit-update")), QString("github~"));
+        QCOMPARE(marksOf(rail), QString("calendar~ gmail [A] github~ slack~ (globe)"));
+        // A click on a mark in the head opens Settings › Connections.
+        click(named("railTool-slack"));
+        QTRY_COMPARE(shell.win->property("calls").toStringList(), QStringList({"settings:connections"}));
+        // Back on the taller page, the overview says the same by name: the ones that aren't
+        // connected say so and are faded, the rest keep their count. A row, and the card's
+        // Connections… link, open Settings › Connections too.
+        QVERIFY(rig->resize(QSize(1260, 1040)));
+        QTRY_VERIFY(page->property("overviewShown").toBool() && named("overviewSource-slack") && !named("toolsRail"));
+        QCOMPARE(marksOf(named("overviewSources")), QString("calendar~ gmail [A] github~ slack~ (globe)"));
+        QCOMPARE(words(named("overviewSource-slack")), QString("Slack | Not connected"));
+        QCOMPARE(words(named("overviewSource-calendar")), QString("Google Calendar | Not connected"));
+        QCOMPARE(words(named("overviewSource-gmail")), QString("Gmail | 2 agents"));
+        QCOMPARE(words(named("overviewSource-web")), QString("web | 1 agent"));   // (the fixture gives it no name: its id)
+        click(named("overviewSource-slack"));
+        QTRY_COMPARE(shell.win->property("calls").toStringList(), QStringList({"settings:connections", "settings:connections"}));
+        {
+            const auto link = MacAgentsRig::shown(named("overviewSources"), [](QQuickItem *i) { return i->property("kind").toString() == "link"; });
+            QCOMPARE(link.size(), 1);
+            QCOMPARE(link.first()->property("text").toString(), QString::fromUtf8("Connections…"));
+            click(link.first());
+            QTRY_COMPARE(shell.win->property("calls").toStringList().size(), 3);
+        }
+        QTest::mouseMove(window, QPoint(5, 5));
+        QTRY_COMPARE(page->property("pickedTool").toString(), QString());
+
+        // The agent's panel: each service by name, and whether the last run used it.
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "openPanel", Q_ARG(QVariant, "eod"), Q_ARG(QVariant, false)));
+        QTRY_VERIFY(named("worksWith"));
+        QCOMPARE(marksOf(named("worksWith")), QString("gmail calendar~ [A] (globe)"));
+        QCOMPARE(words(named("worksWith-gmail")), QString("Gmail | Used in the last run"));
+        QCOMPARE(words(named("worksWith-calendar")), QString("Google Calendar | Not connected"));
+        QCOMPARE(words(named("worksWith-acme-crm")), QString("A | Acme CRM | May use it"));   // its letter, then its name
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "openPanel", Q_ARG(QVariant, "afternoon"), Q_ARG(QVariant, false)));
+        QTRY_VERIFY(named("worksWith-slack"));
+        QCOMPARE(words(named("worksWith-slack")), QString("Slack | Not connected"));
+        shot(window, "agents-panel");
+        QQuickItem *chip = named("worksWith-slack");
+        // (once the chips are laid out: no two in the same place)
+        QTRY_VERIFY(!MacAgentsRig::inScene(chip).intersects(MacAgentsRig::inScene(named("worksWith-calendar")))
+                    && !MacAgentsRig::inScene(chip).intersects(MacAgentsRig::inScene(named("worksWith-gmail"))));
+        click(chip);
+        QTRY_COMPARE(shell.win->property("calls").toStringList().size(), 4);
+        QCOMPARE(shell.win->property("calls").toStringList().last(), QString("settings:connections"));
+        // An agent that works with nothing has no such section.
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "openPanel", Q_ARG(QVariant, "self-report"), Q_ARG(QVariant, false)));
+        QTRY_VERIFY(!named("worksWith"));
+        QVERIFY(rig->tab->setProperty("macInspector", ""));
+
+        // The Cards show the same marks, and keep the head's strip (the overview is the Map's);
+        // the List has neither.
+        QVERIFY(rig->tab->setProperty("mode", "cards"));
+        QTRY_VERIFY(named("tools-afternoon") && rig->body() && rig->body()->property("cardHeights").isValid());
+        QCOMPARE(marksOf(named("tools-afternoon")), QString("gmail calendar~ slack~"));
+        QCOMPARE(marksOf(named("tools-eod")), QString("gmail calendar~ [A] (globe)"));
+        QTRY_VERIFY(named("toolsRail"));
+        QVERIFY(!page->property("overviewShown").toBool() && !named("overviewSources"));
+        shot(window, "agents-cards");
+        QVERIFY(rig->tab->setProperty("mode", "list"));
+        QTRY_VERIFY(!named("toolsRail"));
+        QVERIFY(!named("overviewSources"));
+        QVERIFY(rig->tab->setProperty("mode", "map"));
+        QTRY_VERIFY(page->property("overviewShown").toBool() && named("overviewSources"));
+
+        // A page too narrow for three cards has no overview, however tall: the marks are in
+        // the head again. Fewer of them there, then "+2"; none when there is no room.
+        QVERIFY(rig->resize(QSize(600, 1040)));
+        QTRY_VERIFY(!page->property("overviewShown").toBool() && named("toolsRail"));
+        QVERIFY(rig->resize(QSize(440, 800)));
+        QTRY_VERIFY(named("toolsRail"));
+        QVERIFY(marksUnder(named("toolsRail")).size() < 6);
+        QVERIFY(!MacAgentsRig::shown(named("toolsRail"), [](QQuickItem *i) { return i->property("text").toString().startsWith("+"); }).isEmpty());
+        QVERIFY(MacAgentsRig::inScene(named("toolsRail")).left() >= 0);
+        QVERIFY(rig->resize(QSize(330, 800)));
+        QTRY_VERIFY(!named("toolsRail"));
+    }
+
+    void macAgentsOverviewSaysWhenThereIsNothing()
+    {
+        // The overview under the Map with nothing to list: no question waiting, nothing
+        // scheduled, no service in use. Each card says so in a line; none is left blank.
+        auto rig = macAgentsRig(agentsListNow("agents/list.json"), QSize(1260, 1040));
+        QVERIFY(rig);
+        QQuickWindow *window = rig->window;
+        const auto named = [&](const QString &name) { return itemsNamed(window, name).value(0); };
+        const auto words = [&](QQuickItem *under) {
+            QStringList all;
+            for (QQuickItem *text : MacAgentsRig::shown(under, [](QQuickItem *i) { return i->inherits("QQuickText") && !i->property("text").toString().isEmpty(); }))
+                all << text->property("text").toString();
+            return all.join(" | ");
+        };
+        QTRY_VERIFY(named("overviewNeeds") && named("overviewAsk-s-1201-q1"));
+        QVERIFY(!named("overviewNeedsNone") && !named("overviewNextNone") && !named("overviewSourcesNone"));
+
+        // No question any more, but an improvement to look at; no agent has a next run or a service.
+        QJsonObject all = QJsonDocument::fromJson(agentsListNow("agents/list.json")).object();
+        QJsonArray agents;
+        for (const auto &value : all.value("agents").toArray()) {
+            QJsonObject a = value.toObject();
+            a.remove("tools");
+            a["nextRun"] = 0;
+            a["running"] = false;
+            if (a.value("state").toString() == "running")
+                a["state"] = "ok";
+            agents.append(a);
+        }
+        all["agents"] = agents;
+        all["running"] = 0;
+        QDir root(rig->dir.path());
+        write(root.filePath("list.json"), QJsonDocument(all).toJson());
+        write(root.filePath("suggestions.json"), QJsonDocument(QJsonObject{{"settings", QJsonObject{}}, {"items", QJsonArray{
+            QJsonObject{{"id", "s-1201-i1"}, {"kind", "improve"}, {"title", "Skip the nudge when no task is open"},
+                        {"detail", "Exit early instead of failing."}, {"to", "afternoon"}, {"status", "pending"}}}}}).toJson());
+        rig->kit->loadAgentsView();
+        QTRY_VERIFY(named("overviewNeedsNone") && named("overviewNextNone") && named("overviewSourcesNone"));
+        QVERIFY(!named("overviewAsk-s-1201-q1") && !named("overviewSourcesMore") && !named("toolsRail"));
+        QCOMPARE(words(named("overviewNeeds")),
+                 QString("Needs you | Show All | Nothing needs you | There are suggestions to look at in Show All."));
+        QCOMPARE(words(named("overviewNext")), QString("Coming up | Nothing is scheduled."));
+        QCOMPARE(words(named("overviewSources")),
+                 QString::fromUtf8("Works with | Connections… | Your agents work on their own for now: none uses a service."));
+        // (the cards keep two rows of room for their lines, each inside its card)
+        for (const char *name : {"overviewNeedsNone", "overviewNextNone", "overviewSourcesNone"}) {
+            QQuickItem *line = named(name);
+            QQuickItem *card = line->parentItem();
+            while (card && !card->objectName().startsWith("overview"))
+                card = card->parentItem();
+            QVERIFY2(card && MacAgentsRig::inScene(card).contains(MacAgentsRig::inScene(line)), name);
+        }
+        const AgentsLook look = lookAt(*rig, 6);
+        QVERIFY2(look.problems.isEmpty(), qPrintable(look.problems.join("\n")));
+        QVERIFY(look.core && !look.scrolls);
+        shot(window, "agents-map-quiet");
+
+        // Nothing waiting at all: the card says what it is for, and has no Show All.
+        write(root.filePath("suggestions.json"), QJsonDocument(QJsonObject{{"settings", QJsonObject{}}, {"items", QJsonArray{}}}).toJson());
+        rig->kit->loadAgentsView();
+        QTRY_COMPARE(words(named("overviewNeeds")),
+                     QString("Needs you | Nothing needs you | Your agents ask here when a decision is yours."));
+    }
+
+    void modelsAskJarvisModelsInFixedWords()
+    {
+        // Settings › Models changes things only by running the kit's jarvis-models, with
+        // argument lists made here: a name that could be read as an option is refused.
+        QCOMPARE(Models::connectArguments("codex", ""), QStringList({"connect", "codex"}));
+        QCOMPARE(Models::connectArguments("xai", "grok-4"), QStringList({"connect", "xai", "--model=grok-4"}));
+        QCOMPARE(Models::connectArguments("ollama", "qwen3-coder:latest"), QStringList({"connect", "ollama", "--model=qwen3-coder:latest"}));
+        QCOMPARE(Models::connectArguments("google", "models/gemini-2.5-flash"), QStringList({"connect", "google", "--model=models/gemini-2.5-flash"}));
+        QCOMPARE(Models::connectArguments("--all", ""), QStringList());
+        QCOMPARE(Models::connectArguments("", ""), QStringList());
+        QCOMPARE(Models::connectArguments("xai", "--url=http://elsewhere"), QStringList());
+        QCOMPARE(Models::connectArguments("xai", "grok 4"), QStringList());
+        QCOMPARE(Models::connectArguments("xai", "grok;4"), QStringList());
+
+        QCOMPARE(Models::giveArguments("xai", {"code", "chat"}, "standard"), QStringList({"give", "xai", "chat", "code", "--up-to=standard"}));
+        QCOMPARE(Models::giveArguments("xai", {"chat", "chat"}, "simple"), QStringList({"give", "xai", "chat", "--up-to=simple"}));
+        QCOMPARE(Models::giveArguments("xai", {}, "simple"), QStringList({"give", "xai", "nothing"}));
+        QCOMPARE(Models::giveArguments("xai", {"ops", "research", "code", "write", "summarise", "chat"}, "complex"),
+                 QStringList({"give", "xai", "anything", "--up-to=complex"}));
+        QCOMPARE(Models::giveArguments("xai", {"chat", "everything"}, "simple"), QStringList());
+        QCOMPARE(Models::giveArguments("xai", {"chat"}, "any"), QStringList());
+        QCOMPARE(Models::giveArguments("-x", {"chat"}, "simple"), QStringList());
+
+        QCOMPARE(Models::localArguments("local", true, "gemma3:4b", "http://localhost:1234"),
+                 QStringList({"local", "on", "--name=local", "--model=gemma3:4b", "--url=http://localhost:1234"}));
+        QCOMPARE(Models::localArguments("local", false, "", ""), QStringList({"local", "off", "--name=local"}));
+        QCOMPARE(Models::localArguments("local", true, "", "file:///etc/hosts"), QStringList());
+        QCOMPARE(Models::localArguments("local", true, "a b", ""), QStringList());
+
+        QVERIFY(Models::validKey("sk-abc_123.DEF+/="));
+        QVERIFY(!Models::validKey(""));
+        QVERIFY(!Models::validKey("two words"));
+        QVERIFY(!Models::validKey("one\ntwo"));
+        QVERIFY(!Models::validKey(QString::fromUtf8("chave-ç")));
+        QVERIFY(!Models::validKey(QString(513, 'a')));
+        QVERIFY(Models::validUrl("http://localhost:11434"));
+        QVERIFY(Models::validUrl("https://api.x.ai/v1"));
+        QVERIFY(!Models::validUrl("ftp://localhost"));
+        QVERIFY(!Models::validUrl("http://local host"));
+
+        // what a test said: after its mark, on its last line
+        QCOMPARE(Models::testDetail(QString::fromUtf8("codex: default (codex) ✓ answered: \"ok\"\n")), QString("answered: \"ok\""));
+        QCOMPARE(Models::testDetail(QString::fromUtf8("xai: grok-4 (api) ✗ it refused the key (401). Give it a new one\n")),
+                 QString("it refused the key (401). Give it a new one"));
+        QCOMPARE(Models::testDetail(QString::fromUtf8("deep: claude-opus ✗ didn't answer: timed out\n")), QString("timed out"));
+        QCOMPARE(Models::testDetail("There's no model called nope.\n"), QString("There's no model called nope."));
+        QCOMPARE(Models::testDetail(""), QString());
+    }
+
+    void modelsReadWhatTheKitHas()
+    {
+        QTemporaryDir dir;
+        const ModelsKit mk = modelsKit(dir, modelsState({}));
+        Models models(mk.paths);
+        QVERIFY(models.installed());
+        QVERIFY(!models.loaded());
+        models.refresh();
+        QVERIFY(models.checking());
+        QTRY_VERIFY(models.loaded() && !models.checking());
+        QCOMPARE(models.error(), QString());
+        QCOMPARE(models.routing(), QString("off"));
+        QCOMPARE(models.ready(), QStringList({"codex", "gemini", "ollama"}));
+        QStringList tools;
+        for (const QVariant &t : models.tools())
+            tools << t.toMap().value("tool").toString() + ":" + t.toMap().value("group").toString();
+        QCOMPARE(tools.join(" "), QString("codex:plan gemini:plan agy:plan ollama:here lmstudio:here openai:key google:key mistral:key "
+                                            "groq:key deepseek:key openrouter:key xai:key api:other"));
+        QCOMPARE(models.local().size(), 1);
+        QCOMPARE(models.local().first().toMap().value("name").toString(), QString("local"));
+        QCOMPARE(models.claude().size(), 3);
+        QCOMPARE(mk.calls(true), QStringList({"run [connect] [--json]"}));
+
+        // Without the kit: nothing to show, and nothing is run.
+        Models none{ModelsPaths{}};
+        QVERIFY(!none.installed());
+        none.refresh();
+        QVERIFY(none.loaded() && !none.checking());
+        QVERIFY(!none.connectTool("codex"));
+        QVERIFY(!none.setRouting(true));
+
+        // A kit from before this screen doesn't know `connect --json`: it says so, in words.
+        ModelsPaths old;
+        old.program = dir.filePath("old-models");
+        script(old.program, "#!/bin/sh\necho \"jarvis-models: there's no tool called --json\" >&2\nexit 2\n");
+        Models older(old);
+        older.refresh();
+        QTRY_VERIFY(older.loaded() && !older.checking());
+        QVERIFY2(older.error().contains("older than this screen"), qPrintable(older.error()));
+        QVERIFY(older.tools().isEmpty());
+        // one that fell over says what it said
+        script(old.program, "#!/bin/sh\necho 'Traceback (most recent call last):' >&2\nexit 1\n");
+        older.refresh();
+        QTRY_VERIFY(!older.checking());
+        QCOMPARE(older.error(), QString("jarvis-models didn't answer: Traceback (most recent call last):"));
+        // and a models.json it can't read is the kit's own words
+        QJsonObject broken = QJsonDocument::fromJson(modelsState({})).object();
+        broken.insert("error", "~/.config/jarvis/models.json isn't valid JSON (line 3)");
+        write(mk.state, QJsonDocument(broken).toJson());
+        models.refresh();
+        QTRY_VERIFY(!models.checking() && !models.error().isEmpty());
+        QCOMPARE(models.error(), QString("~/.config/jarvis/models.json isn't valid JSON (line 3)"));
+    }
+
+    void modelsChangeThingsThroughTheKit()
+    {
+        QTemporaryDir dir;
+        const ModelsKit mk = modelsKit(dir, modelsState({}));
+        Models models(mk.paths);
+        QSignalSpy done(&models, &Models::done);
+        QSignalSpy problem(&models, &Models::problem);
+        models.refresh();
+        QTRY_VERIFY(models.loaded() && !models.checking());
+        const auto settled = [&] { return !models.working() && !models.checking(); };
+        const auto modelsOf = [&](const QString &tool) {
+            QStringList names;
+            for (const QVariant &t : models.tools())
+                if (t.toMap().value("tool").toString() == tool)
+                    for (const QVariant &m : t.toMap().value("models").toList())
+                        names << m.toMap().value("name").toString();
+            return names.join(" ");
+        };
+        mk.clear();
+
+        // A tool you are signed in to: one command, one change at a time, and a look afterwards.
+        write(mk.next, modelsState({"codex"}));
+        QVERIFY(models.connectTool("codex"));
+        QCOMPARE(models.busy(), QString("connect:codex"));
+        QVERIFY(!models.connectTool("gemini"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(mk.calls(true), QStringList({"run [connect] [codex]", "run [connect] [--json]"}));
+        QCOMPARE(done.last().first().toString(), QString("Connected."));
+        QCOMPARE(modelsOf("codex"), QString("codex"));
+        QCOMPARE(models.ready(), QStringList({"gemini", "ollama"}));
+        mk.clear();
+
+        // A service with a key: the key is written to `key`'s standard input and is in no argument.
+        write(mk.next, modelsState({"codex", "xai"}));
+        QVERIFY(models.connectTool("xai", "grok-4", "  sk-secret-123 \n"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(mk.calls(), QStringList({"run [connect] [xai] [--model=grok-4]", "run [key] [xai]", "stdin [sk-secret-123]"}));
+        for (const QString &line : mk.calls())
+            QVERIFY2(!line.startsWith("run") || !line.contains("sk-secret"), qPrintable(line));
+        QCOMPARE(done.last().first().toString(), QString("Connected, and its key is kept."));
+        QCOMPARE(modelsOf("xai"), QString("xai"));
+        mk.clear();
+        // nothing that isn't a key gets that far
+        QVERIFY(!models.connectTool("xai", "grok-4", "two words"));
+        QCOMPARE(problem.last().first().toString(), QString("That doesn't look like an API key."));
+        QVERIFY(!models.saveKey("xai", "one\ntwo"));
+        QVERIFY(!models.connectTool("xai", "--model", ""));
+        QCOMPARE(problem.last().first().toString(), QString("That model's name can't be used."));
+        QVERIFY(mk.calls().isEmpty());
+        QVERIFY(models.saveKey("xai", "sk-new-456"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(mk.calls(), QStringList({"run [key] [xai]", "stdin [sk-new-456]"}));
+        QCOMPARE(done.last().first().toString(), QString("The key is kept."));
+        mk.clear();
+
+        // what it takes, the switch, the chat's local model, and letting one go
+        QVERIFY(models.give("xai", {"write", "chat"}, "standard"));
+        QTRY_VERIFY(settled());
+        QVERIFY(models.give("xai", {}, "simple"));
+        QTRY_VERIFY(settled());
+        QVERIFY(!models.give("xai", {"anything"}, "simple"));
+        QVERIFY(models.setRouting(true));
+        QTRY_VERIFY(settled());
+        QVERIFY(models.setRouting(false));
+        QTRY_VERIFY(settled());
+        QVERIFY(models.setLocal("local", true, "gemma3:4b"));
+        QTRY_VERIFY(settled());
+        QVERIFY(models.setLocal("local", false));
+        QTRY_VERIFY(settled());
+        QVERIFY(models.connectAll());
+        QTRY_VERIFY(settled());
+        QVERIFY(models.remove("xai"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(mk.calls(), QStringList({"run [give] [xai] [chat] [write] [--up-to=standard]", "run [give] [xai] [nothing]",
+                                          "run [set] [routing] [on]", "run [set] [routing] [off]",
+                                          "run [local] [on] [--name=local] [--model=gemma3:4b]", "run [local] [off] [--name=local]",
+                                          "run [connect] [--all]", "run [disconnect] [xai]"}));
+        mk.clear();
+
+        // Test: one real call, and what it said is kept for the row.
+        write(mk.dir + "/test.out", QString::fromUtf8("codex: default (codex) ✗ codex said nothing. Run codex once in a terminal and sign in\n").toUtf8());
+        write(mk.dir + "/test.code", "1");
+        QVERIFY(models.test("codex"));
+        QCOMPARE(models.busy(), QString("test:codex"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(models.tests().value("codex").toMap().value("ok").toBool(), false);
+        QCOMPARE(models.tests().value("codex").toMap().value("detail").toString(), QString("codex said nothing. Run codex once in a terminal and sign in"));
+        write(mk.dir + "/test.out", QString::fromUtf8("codex: default (codex) ✓ answered: \"ok\"\n").toUtf8());
+        write(mk.dir + "/test.code", "0");
+        QVERIFY(models.test("codex"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(models.tests().value("codex").toMap().value("ok").toBool(), true);
+        QCOMPARE(mk.calls(), QStringList({"run [test] [codex]", "run [test] [codex]"}));
+        mk.clear();
+
+        // Which models a service has: asked with the key on standard input, kept nowhere.
+        write(mk.dir + "/has.json", R"({"ok": true, "models": ["grok-4", "grok-3-mini", "not a name", "--flag"]})");
+        QVERIFY(models.lookUp("xai", "sk-secret-123"));
+        QCOMPARE(models.busy(), QString("lookup:xai"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(mk.calls(), QStringList({"run [has] [xai] [--json] [--key-stdin]", "stdin [sk-secret-123]"}));
+        QCOMPARE(models.offers().value("xai").toMap().value("ok").toBool(), true);
+        QCOMPARE(models.offers().value("xai").toMap().value("models").toStringList(), QStringList({"grok-4", "grok-3-mini"}));
+        mk.clear();
+        write(mk.dir + "/has.json", R"j({"ok": false, "models": [], "reason": "key", "why": "it refused the key (401)"})j");
+        write(mk.dir + "/has.code", "1");
+        QVERIFY(models.lookUp("xai"));   // with the key it has
+        QTRY_VERIFY(settled());
+        QCOMPARE(mk.calls(), QStringList({"run [has] [xai] [--json]", "stdin []"}));
+        QCOMPARE(models.offers().value("xai").toMap().value("ok").toBool(), false);
+        QCOMPARE(models.offers().value("xai").toMap().value("reason").toString(), QString("key"));
+        models.forgetOffer("xai");
+        QVERIFY(models.offers().isEmpty());
+        mk.clear();
+
+        // What the kit refuses is said in its words.
+        write(mk.dir + "/fail", "jarvis-models: There's no model called nope (jarvis-models list shows yours).\n");
+        problem.clear();
+        QVERIFY(models.remove("nope"));
+        QTRY_VERIFY(settled());
+        QCOMPARE(problem.size(), 1);
+        QCOMPARE(problem.last().first().toString(),
+                 QString("That didn't work: jarvis-models: There's no model called nope (jarvis-models list shows yours)."));
+    }
+
+    void macModelsPaneConnectsEachKind()
+    {
+        // Settings › Models: a tool you are signed in to connects in one click, a model on
+        // this computer by picking which, a service with a key by pasting it; a connected
+        // model says how it is and, behind its chevron, what it takes.
+        QTemporaryDir dir;
+        const ModelsKit mk = modelsKit(dir, modelsState({}));
+        Models models(mk.paths);
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("models", &models);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\nimport \"qrc:/settings\"\n"
+                        "ApplicationWindow {\n width: 700; height: 1700; visible: true; color: theme.canvas\n"
+                        " ModelsPane { objectName: \"pane\"; x: 40; y: 20; width: 620 }\n}\n", QUrl("qrc:/MacModelsTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        const auto settled = [&] { return models.loaded() && !models.working() && !models.checking(); };
+        const auto item = [&](const QString &name) { return itemsNamed(window, name).value(0); };
+        const auto press = [&](const QString &name) {
+            QQuickItem *target = item(name);
+            if (!target)
+                QFAIL(qPrintable(name + " isn't shown"));
+            clickOn(window, target);
+        };
+        const auto mark = [&](const QString &row) {
+            const auto tiles = item(row) ? marksUnder(item(row)) : QList<QQuickItem *>();
+            return tiles.size() == 1 ? markOf(tiles.first()) : QString("(%1 marks)").arg(tiles.size());
+        };
+        const auto says = [&](const QString &name, const char *property = "text") {
+            return item(name) ? item(name)->property(property).toString() : QString("(%1 isn't shown)").arg(name);
+        };
+        const auto top = [&](const QString &name) { return item(name) ? item(name)->mapToScene(QPointF(0, 0)).y() : -1.0; };
+        const auto why = [&] {
+            QStringList names;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                if (!i->objectName().isEmpty())
+                    names << i->objectName() + (i->isVisible() ? "" : "(hidden)");
+                for (QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(window->contentItem());
+            return QString("loaded %1 working %2 checking %3 error [%4] tools %5\n%6\n%7").arg(models.loaded()).arg(models.working())
+                .arg(models.checking()).arg(models.error()).arg(models.tools().size()).arg(problems.join("\n"), names.join(" "));
+        };
+        QTRY_VERIFY2(settled() && item("tool-codex"), qPrintable(why()));
+        mk.clear();
+
+        // Nothing connected yet: every tool with its mark faded, and what each needs.
+        QCOMPARE(mark("claudeRow"), QString("claude"));
+        QCOMPARE(mark("tool-codex"), QString("openai~"));
+        QCOMPARE(mark("tool-gemini"), QString("gemini~"));
+        QCOMPARE(mark("tool-agy"), QString("antigravity~"));
+        QCOMPARE(mark("tool-ollama"), QString("ollama~"));
+        QCOMPARE(mark("tool-lmstudio"), QString("lmstudio~"));
+        QCOMPARE(mark("tool-xai"), QString("grok~"));
+        QCOMPARE(mark("tool-groq"), QString("groq~"));
+        QCOMPARE(mark("tool-google"), QString("gemini~"));
+        QCOMPARE(says("tool-codex", "title"), QString("ChatGPT"));
+        QCOMPARE(says("tool-xai", "title"), QString("Grok (xAI)"));
+        QCOMPARE(says("tool-agy", "description"), QString("Needs the agy command line, installed and signed in"));
+        QCOMPARE(says("missing-agy"), QString("Not installed"));
+        QVERIFY(!item("connect-agy"));
+        QCOMPARE(says("missing-lmstudio"), QString("Not running"));
+        QVERIFY(!item("connect-lmstudio"));
+        QCOMPARE(says("tool-ollama", "description"), QString("Running. Which of its models?"));
+        QVERIFY(item("pick-ollama") && item("connect-ollama"));
+        QVERIFY(top("tool-openai") < top("tool-xai"));
+        QVERIFY(item("connectFound"));
+        QCOMPARE(says("routingSwitch", "description"), QString("Off. Every task uses the model it asks for."));
+        QVERIFY(says("claudeRow", "description").contains("Fast (Claude Haiku), Balanced (Claude Sonnet), Deep (Claude Opus)"));
+        QVERIFY(!item("modelsError"));
+        shot(window, "models-fresh");
+
+        // Looking again changes nothing, so no row is made again (a form being typed in would lose its words).
+        const QPointer<QQuickItem> openaiRow = item("tool-openai");
+        const QPointer<QQuickItem> codexRow = item("tool-codex");
+        press("checkAgain");
+        QTRY_COMPARE(mk.calls(true), QStringList({"run [connect] [--json]"}));
+        QTRY_VERIFY(settled());
+        QCOMPARE(item("tool-openai"), openaiRow.data());
+        QCOMPARE(item("tool-codex"), codexRow.data());
+        mk.clear();
+
+        // ChatGPT, through codex: one click.
+        write(mk.next, modelsState({"codex"}));
+        press("connect-codex");
+        QTRY_VERIFY(settled() && item("model-codex"));
+        QCOMPARE(mk.calls(), QStringList({"run [connect] [codex]"}));
+        QVERIFY(!item("tool-codex"));
+        QCOMPARE(mark("model-codex"), QString("openai"));
+        QCOMPARE(says("model-codex", "title"), QString("ChatGPT (Codex)"));
+        QCOMPARE(says("model-codex", "description"), QString("Takes code, up to standard · on a plan you already pay"));
+        QCOMPARE(says("state-codex"), QString("Ready"));
+        QCOMPARE(item("tool-openai"), openaiRow.data());
+        mk.clear();
+
+        // A model on this computer: the second of the two Ollama has.
+        QVERIFY(QMetaObject::invokeMethod(item("pick-ollama"), "activated", Q_ARG(int, 1)));
+        write(mk.next, modelsState({"codex", "ollama"}));
+        press("connect-ollama");
+        QTRY_VERIFY(settled() && item("model-ollama"));
+        QCOMPARE(mk.calls(), QStringList({"run [connect] [ollama] [--model=qwen3-coder:latest]"}));
+        QCOMPARE(says("model-ollama", "title"), QString("Ollama"));
+        QCOMPARE(says("model-ollama", "description"), QString("gemma3:4b · Takes anything, up to simple · on this computer"));
+        QVERIFY(!item("connectFound"));   // only Gemini is left to find
+        mk.clear();
+
+        // Grok: its key, then which of xAI's models.
+        QVERIFY(!item("key-xai"));
+        press("connect-xai");
+        QTRY_VERIFY(item("key-xai") && item("go-xai"));
+        QVERIFY(!item("connect-xai"));
+        QCOMPARE(item("find-xai")->isEnabled(), false);   // nothing to ask with yet
+        QCOMPARE(item("go-xai")->isEnabled(), false);
+        QVERIFY(item("key-xai")->setProperty("text", "sk-secret-123"));
+        QCOMPARE(item("find-xai")->isEnabled(), true);
+        QCOMPARE(item("go-xai")->isEnabled(), false);     // no model named yet
+        // a key the service refuses
+        write(mk.dir + "/has.json", R"j({"ok": false, "models": [], "reason": "key", "why": "it refused the key (401)"})j");
+        write(mk.dir + "/has.code", "1");
+        press("find-xai");
+        QTRY_COMPARE(says("offer-xai", "description"), QString("It refused that key."));
+        QVERIFY(!item("offered-xai"));
+        // and one it takes: its models to choose from
+        write(mk.dir + "/has.json", R"({"ok": true, "models": ["grok-4", "grok-3-mini"]})");
+        write(mk.dir + "/has.code", "0");
+        mk.clear();
+        press("find-xai");
+        QTRY_VERIFY(settled() && item("offered-xai"));
+        QCOMPARE(mk.calls(), QStringList({"run [has] [xai] [--json] [--key-stdin]", "stdin [sk-secret-123]"}));
+        QVERIFY(!item("typed-xai") && !item("find-xai"));
+        QCOMPARE(item("key-xai")->property("text").toString(), QString("sk-secret-123"));   // the look left the form alone
+        QCOMPARE(item("go-xai")->isEnabled(), true);
+        QVERIFY(QMetaObject::invokeMethod(item("offered-xai"), "activated", Q_ARG(int, 1)));
+        shot(window, "models-key");
+        write(mk.next, modelsState({"codex", "ollama", "xai"}));
+        mk.clear();
+        press("go-xai");
+        QTRY_VERIFY(settled() && item("model-xai"));
+        QCOMPARE(mk.calls(), QStringList({"run [connect] [xai] [--model=grok-3-mini]", "run [key] [xai]", "stdin [sk-secret-123]"}));
+        QVERIFY(!item("key-xai") && !item("tool-xai"));
+        QCOMPARE(mark("model-xai"), QString("grok"));
+        QCOMPARE(says("model-xai", "title"), QString("Grok (xAI)"));
+        QCOMPARE(says("model-xai", "description"), QString("grok-4 · Given nothing by itself · paid per use"));
+        QCOMPARE(says("state-xai"), QString("Ready"));
+        QVERIFY(top("model-xai") < top("tool-openai"));   // what is connected comes first
+        // its options are open, for what it takes: nothing until you say
+        QVERIFY(item("takes-xai") && item("kind-xai-chat"));
+        QCOMPARE(item("kind-xai-chat")->property("on").toBool(), false);
+        QVERIFY(!item("upTo-xai"));
+        QVERIFY(models.offers().isEmpty());
+        mk.clear();
+        press("kind-xai-chat");
+        QTRY_VERIFY(settled() && !mk.calls().isEmpty());
+        QCOMPARE(mk.calls(), QStringList({"run [give] [xai] [chat] [--up-to=simple]"}));
+        // a new key for it, from its options
+        QVERIFY(item("newKey-xai")->setProperty("text", "sk-new-456"));
+        mk.clear();
+        press("saveKey-xai");
+        QTRY_VERIFY(settled() && !mk.calls().isEmpty());
+        QCOMPARE(mk.calls(), QStringList({"run [key] [xai]", "stdin [sk-new-456]"}));
+        QCOMPARE(item("newKey-xai")->property("text").toString(), QString());
+        mk.clear();
+
+        // One model's options at a time. ChatGPT takes code up to standard: harder too, then nothing.
+        press("options-codex");
+        QTRY_VERIFY(item("takes-codex"));
+        QVERIFY(!item("takes-xai"));
+        QCOMPARE(item("kind-codex-code")->property("on").toBool(), true);
+        QCOMPARE(item("kind-codex-chat")->property("on").toBool(), false);
+        QCOMPARE(item("upTo-codex")->property("currentIndex").toInt(), 1);
+        QVERIFY(!item("newKey-codex"));   // it has no key: codex signs in by itself
+        QVERIFY(QMetaObject::invokeMethod(item("upTo-codex"), "activated", Q_ARG(int, 2)));
+        QTRY_VERIFY(settled() && !mk.calls().isEmpty());
+        press("kind-codex-code");
+        QTRY_VERIFY(settled() && mk.calls().size() == 2);
+        QCOMPARE(mk.calls(), QStringList({"run [give] [codex] [code] [--up-to=complex]", "run [give] [codex] [nothing]"}));
+        mk.clear();
+
+        // Test makes one real call and says what came back.
+        write(mk.dir + "/test.out", QString::fromUtf8("codex: default (codex) ✗ codex said nothing. Run codex once in a terminal and sign in\n").toUtf8());
+        write(mk.dir + "/test.code", "1");
+        QVERIFY(!item("tested-codex"));
+        press("test-codex");
+        QTRY_VERIFY(settled() && item("tested-codex"));
+        QCOMPARE(says("tested-codex"), QString("It didn't answer: codex said nothing. Run codex once in a terminal and sign in"));
+        QCOMPARE(mk.calls(), QStringList({"run [test] [codex]"}));
+        mk.clear();
+
+        // Disconnect asks first.
+        press("disconnect-codex");
+        QTRY_VERIFY(item("confirmDisconnect-codex"));
+        QVERIFY(!item("disconnect-codex") && !item("test-codex"));
+        QVERIFY(mk.calls().isEmpty());
+        write(mk.next, modelsState({"ollama", "xai"}));
+        press("confirmDisconnect-codex");
+        QTRY_VERIFY(settled() && item("tool-codex"));
+        QCOMPARE(mk.calls(), QStringList({"run [disconnect] [codex]"}));
+        QVERIFY(!item("model-codex"));
+        mk.clear();
+
+        // The switch that lets Jarvis choose.
+        QCOMPARE(says("routingSwitch", "description"), QString("Off. What is connected below takes work once this is on."));
+        write(mk.next, modelsState({"ollama", "xai"}, "on"));
+        QVERIFY(QMetaObject::invokeMethod(item("routingSwitch"), "toggled", Q_ARG(bool, true)));
+        QTRY_VERIFY(settled() && item("routingSwitch")->property("value").toBool());
+        QCOMPARE(mk.calls(), QStringList({"run [set] [routing] [on]"}));
+        mk.clear();
+
+        // The model a whole chat can run on: switched on with what Ollama has, and changed to another.
+        QCOMPARE(item("local-local")->property("value").toBool(), false);
+        QVERIFY(says("local-local", "description").startsWith("qwen3-coder through Ollama"));
+        QVERIFY(!item("localModel-local"));
+        write(mk.next, modelsState({"ollama", "xai"}, "on", true));
+        QVERIFY(QMetaObject::invokeMethod(item("local-local"), "toggled", Q_ARG(bool, true)));
+        QTRY_VERIFY(settled() && item("local-local")->property("value").toBool());
+        QCOMPARE(mk.calls(), QStringList({"run [local] [on] [--name=local]"}));
+        QVERIFY(says("local-local", "description").startsWith("gemma3:4b through Ollama"));
+        QTRY_VERIFY(item("localModel-local"));
+        QCOMPARE(item("localModel-local")->property("currentIndex").toInt(), 0);
+        mk.clear();
+        QVERIFY(QMetaObject::invokeMethod(item("localModel-local"), "activated", Q_ARG(int, 1)));
+        QTRY_VERIFY(settled() && !mk.calls().isEmpty());
+        QCOMPARE(mk.calls(), QStringList({"run [local] [on] [--name=local] [--model=qwen3-coder:latest]"}));
+        shot(window, "models");
+
+        // A kit that can't say: its words, and no switch to flip.
+        QJsonObject broken = QJsonDocument::fromJson(modelsState({})).object();
+        broken.insert("error", "~/.config/jarvis/models.json isn't valid JSON (line 3)");
+        write(mk.state, QJsonDocument(broken).toJson());
+        press("checkAgain");
+        QTRY_VERIFY(settled() && item("modelsError"));
+        QCOMPARE(says("modelsError", "description"), QString("~/.config/jarvis/models.json isn't valid JSON (line 3)"));
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    void macModelsPaneWithoutTheKit()
+    {
+        // No kit on this computer: the pane says so and offers nothing to click.
+        QTemporaryDir dir;
+        Models models{ModelsPaths{}};
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("models", &models);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\nimport \"qrc:/settings\"\n"
+                        "ApplicationWindow {\n width: 700; height: 500; visible: true; color: theme.canvas\n"
+                        " ModelsPane { objectName: \"pane\"; x: 40; y: 20; width: 620 }\n}\n", QUrl("qrc:/MacModelsTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(models.loaded());
+        for (const char *name : {"routingSwitch", "claudeRow", "planGroup", "hereGroup", "keyGroup", "checkAgain", "connectFound"})
+            QVERIFY2(itemsNamed(window, name).isEmpty(), name);
+        QVERIFY(itemTitled(window->contentItem(), "what", "These settings"));
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    void macConnectionsShowEachServicesMark()
+    {
+        // Settings › Connections: every service, connector and MCP server has its own mark
+        // (a letter when it has none), faded while it isn't connected; and every connector the
+        // Claude account has is listed, not only Gmail, Calendar and Slack.
+        QTemporaryDir dir;
+        ConnectionPaths paths = connectionPaths(dir);
+        script(paths.claude, QString::fromUtf8(
+            "#!/bin/sh\n[ \"$2\" = list ] && printf 'claude.ai Gmail: https://g/mcp - ✔ Connected\\n"
+            "claude.ai Google Drive: https://d/mcp - ✔ Connected\\n"
+            "claude.ai Notion: https://mcp.notion.com/mcp - ! Needs authentication\\n"
+            "claude.ai HeyReach: https://h/mcp - ✔ Connected\\n"
+            "claude.ai Apollo.io: https://a/mcp - ✔ Connected\\n"
+            "claude.ai Instantly: https://i/mcp - ✔ Connected\\n"
+            "claude.ai Clay: https://c/mcp - ! Needs authentication\\n"
+            "claude.ai Lemlist: https://l/mcp - ✔ Connected\\n"
+            "claude.ai Vercel: https://v/mcp - ✔ Connected\\n"
+            "claude.ai Hub: https://x/mcp - ✔ Connected\\n"
+            "notes: npx -y @notionhq/notion-mcp-server - ✔ Connected\\n"
+            "calendar: node /srv/cal.js - ✗ Failed to connect\\n'\nexit 0\n"));
+        script(paths.gh, "#!/bin/sh\necho '  ✓ Logged in to github.com account octo (keyring)'\n");
+        script(paths.vercel, "#!/bin/sh\nexit 1\n");
+        write(paths.claudeJson, R"({"mcpServers":{"notes":{"command":"npx"},"calendar":{"command":"node"}}})");
+        Connections connections(paths);
+        connections.refresh();
+        QTRY_VERIFY(!connections.checking());
+        QStringList connectors;
+        QHash<QString, QVariantMap> byId;
+        for (const auto &s : connections.services()) {
+            byId.insert(s.toMap().value("id").toString(), s.toMap());
+            if (s.toMap().value("kind").toString() == "connector")
+                connectors << s.toMap().value("id").toString() + "=" + s.toMap().value("state").toString();
+        }
+        // The ids are the ones jarvis-agents gives the same services as an agent's tools. A
+        // connector called "Hub" doesn't take the Hub's place.
+        QCOMPARE(connectors.join(" "), QString("gmail=ok calendar=off slack=off vercel-mcp=ok drive=ok notion=attention heyreach=ok "
+                                                 "apollo-io=ok instantly=ok clay=attention lemlist=ok"));
+        QCOMPARE(byId.value("drive").value("name").toString(), QString("Google Drive"));
+        QCOMPARE(byId.value("drive").value("what").toString(), QString("Your files: agents search and read them"));
+        QCOMPARE(byId.value("heyreach").value("what").toString(), QString("A connector from your Claude account"));
+        QCOMPARE(byId.value("notion").value("action").toString(), QString("Sign in"));
+        QCOMPARE(byId.value("hub").value("kind").toString(), QString("hub"));
+        QCOMPARE(Connections::connectorId("Google Calendar"), QString("calendar"));
+        QCOMPARE(Connections::connectorId("  Acme CRM (EU) "), QString("acme-crm-eu"));
+        QCOMPARE(Connections::connectorId("—"), QString());
+
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlApplicationEngine engine;
+        QQmlContext *context = engine.rootContext();
+        context->setContextProperty("translator", &translator);
+        context->setContextProperty("theme", &theme);
+        context->setContextProperty("backend", &backend);
+        context->setContextProperty("connections", &connections);
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\nimport \"qrc:/settings\"\n"
+                        "ApplicationWindow {\n width: 700; height: 1300; visible: true; color: theme.canvas\n"
+                        " ConnectionsPane { objectName: \"pane\"; x: 40; y: 20; width: 620 }\n}\n", QUrl("qrc:/MacConnectionsTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(!connections.checking());
+        const auto mark = [&](const QString &row) {
+            QQuickItem *item = itemsNamed(window, row).value(0);
+            const auto tiles = item ? marksUnder(item) : QList<QQuickItem *>();
+            return tiles.size() == 1 ? markOf(tiles.first()) : QString("(%1 marks)").arg(tiles.size());
+        };
+        QTRY_COMPARE(mark("service-drive"), QString("drive"));
+        QCOMPARE(mark("service-claude"), QString("claude"));
+        QCOMPARE(mark("service-gmail"), QString("gmail"));
+        QCOMPARE(mark("service-calendar"), QString("calendar~"));   // not connected: faded
+        QCOMPARE(mark("service-slack"), QString("slack~"));
+        QCOMPARE(mark("service-github"), QString("github"));
+        QCOMPARE(mark("service-vercel"), QString("vercel~"));
+        QCOMPARE(mark("service-vercel-mcp"), QString("vercel"));
+        QCOMPARE(mark("service-notion"), QString("notion"));        // needs a sign-in: its own row says so
+        // The sales tools have their own marks too; a service nobody has a mark for is its letter.
+        QCOMPARE(mark("service-heyreach"), QString("heyreach"));
+        QCOMPARE(mark("service-apollo-io"), QString("apolloio"));
+        QCOMPARE(mark("service-instantly"), QString("instantly"));
+        QCOMPARE(mark("service-clay"), QString("clay"));
+        QCOMPARE(mark("service-lemlist"), QString("[L]"));
+        {
+            // A mark that is a whole app icon (HeyReach, Apollo.io) fills its tile; any other sits on it.
+            const auto drawn = [&](const QString &row) {
+                QQuickItem *tile = marksUnder(itemsNamed(window, row).value(0)).value(0);
+                const auto pictures = MacAgentsRig::shown(tile, [](QQuickItem *i) { return i->inherits("QQuickImage"); });
+                return pictures.size() == 1 ? QSizeF(pictures.first()->width(), tile->width()) : QSizeF();
+            };
+            QCOMPARE(drawn("service-heyreach"), QSizeF(28, 28));
+            QCOMPARE(drawn("service-apollo-io"), QSizeF(28, 28));
+            QCOMPARE(drawn("service-instantly"), QSizeF(18, 28));
+            QCOMPARE(drawn("service-gmail"), QSizeF(18, 28));
+        }
+        QCOMPARE(mark("service-hub"), QString("(plug)~"));
+        // The person's own MCP servers: by what they run; "calendar" here is their own script.
+        QCOMPARE(mark("server-notes"), QString("notion"));
+        QCOMPARE(mark("server-calendar"), QString("[C]~"));
+        // The mark sits where the tile was: 28 pt, 12 from the row's edge, the words 52 in.
+        QQuickItem *gmail = itemsNamed(window, "service-gmail").value(0);
+        QQuickItem *tile = marksUnder(gmail).value(0);
+        QCOMPARE(tile->size(), QSizeF(28, 28));
+        QCOMPARE(tile->x(), 12.0);
+        QCOMPARE(qRound(tile->y() + tile->height() / 2), qRound(gmail->height() / 2));
+        shot(window, "connections");
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
+    void macNewAgentIsASheetOfTemplates()
+    {
+        auto rig = macAgentsRig(agentsListNow("agents/list.json"), QSize(1100, 760));
+        QVERIFY(rig);
+        const TemplatesShell shell = templatesShell(rig->engine.get(), rig->dir);
+        QVERIFY(shell.win && shell.connections);
+        const QString log = templatesKit(rig->dir, rig->paths);
+        QQuickWindow *window = rig->window;
+        QObject *picker = rig->tab->findChild<QObject *>("agentTemplates");
+        QVERIFY(picker);
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        const auto calls = [&] { return shell.win->property("calls").toStringList(); };
+        const auto row = [&](const char *key) { return itemsNamed(window, QString("template-") + key).value(0); };
+        const auto textOf = [&](const char *name, QQuickItem *under) {
+            const auto found = itemsNamed(window, name, under);
+            return found.isEmpty() ? QString() : found.first()->property("text").toString();
+        };
+
+        // New Agent (the toolbar's button and the empty page's call the same): a sheet under the toolbar.
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QTRY_VERIFY(row("slack-to-tasks") && row("email-replier") && row("inbox-digest") && row("folder-summary"));
+        QTest::qWait(350);   // the sheet has faded in
+        QVERIFY(calls().isEmpty());
+        QCOMPARE(picker->property("y").toInt(), 52);
+        QVERIFY(picker->property("height").toReal() <= window->height() - 52 - 24);
+        QVERIFY(picker->property("modal").toBool());
+        // The Mac controls: a tag for what is on, Mac buttons for the rest, and Mac title case.
+        const auto typeOf = [](QQuickItem *item) { return QString::fromLatin1(item->metaObject()->className()); };
+        QCOMPARE(itemsNamed(window, "templateOn").size(), 1);
+        QVERIFY(typeOf(itemsNamed(window, "templateOn", row("email-replier")).value(0)).startsWith("MacTag_"));
+        QQuickItem *switchOn = itemsNamed(window, "templateSwitchOn", row("inbox-digest")).value(0);
+        QVERIFY(switchOn);
+        QVERIFY(typeOf(switchOn).startsWith("MacButton_"));
+        QCOMPARE(switchOn->property("text").toString(), QString("Switch On"));
+        QCOMPARE(switchOn->property("kind").toString(), QString("secondary"));
+        QCOMPARE(itemsNamed(window, "templatesDescribe").value(0)->property("text").toString(), QString::fromUtf8("Describe Your Own…"));
+        // VoiceOver: a template is a button named by what it is, when it runs and what it lacks.
+        QTRY_COMPARE(textOf("templateNeeds", row("slack-to-tasks")),
+                     QString::fromUtf8("Needs Slack: connect it in Settings › Connections"));
+        const auto spoken = [](QQuickItem *item) { return QQmlExpression(qmlContext(item), item, "Accessible.name").evaluate().toString(); };
+        QCOMPARE(spoken(row("slack-to-tasks")),
+                 QString::fromUtf8("Slack to tasks, Turns what people ask of you in Slack into tasks., Weekdays at 09:00, 13:00 and 17:00, "
+                                   "Needs Slack: connect it in Settings › Connections"));
+        QCOMPARE(spoken(row("email-replier")),
+                 QString::fromUtf8("Email replier, Drafts replies to the email that needs one., Weekdays at 08:00 and 14:00 · Needs Gmail, On"));
+
+        // A click in the sheet stays in the sheet: no agent on the page under it is picked or opened,
+        // and the keys still go to the sheet afterwards.
+        const QString pickedBefore = rig->tab->property("currentId").toString();
+        const QRectF sheet = bodyOf(window)->mapRectToScene(QRectF(0, 0, bodyOf(window)->width(), bodyOf(window)->height()));
+        for (qreal y = sheet.top() + 6; y < sheet.bottom() - 6; y += 28) {
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPointF(sheet.center().x(), y).toPoint());
+            QTest::qWait(20);
+        }
+        QVERIFY(picker->property("opened").toBool());
+        QCOMPARE(rig->tab->property("currentId").toString(), pickedBefore);
+        QCOMPARE(rig->tab->property("macInspector").toString(), QString());
+        QVERIFY(calls().isEmpty());
+        QCOMPARE(readFile(log), QByteArray("[templates][--json]\n"));
+        picker->setProperty("openKey", "");
+        picker->setProperty("currentKey", "");
+
+        // The arrow keys move through them; the one they are on has the filled button; Return switches it on.
+        QSignalSpy said(rig->kit.get(), &Kit::done);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Down);
+        QCOMPARE(picker->property("currentKey").toString(), QString("inbox-digest"));
+        QTRY_COMPARE(itemsNamed(window, "templateSwitchOn", row("inbox-digest")).value(0)->property("kind").toString(), QString("primary"));
+        QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(picker->property("currentKey").toString(), QString("email-replier"));
+        QTest::keyClick(window, Qt::Key_Down);
+        QFile::remove(log);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(said.count(), 1);
+        QCOMPARE(said.first().first().toString(), QString::fromUtf8("Inbox digest is on · Weekdays at 16:45"));
+        QCOMPARE(QString::fromUtf8(readFile(log)).split('\n', Qt::SkipEmptyParts).value(0),
+                 QString("[add][--template][inbox-digest][--no-check]"));
+        QTRY_COMPARE(itemsNamed(window, "templateOn").size(), 2);
+
+        // A click on Switch On, with the time changed first.
+        QFile::remove(log);
+        clickOn(window, itemsNamed(window, "templateWhen", row("slack-to-tasks")).value(0));
+        QTRY_COMPARE(itemsNamed(window, "templateTime", row("slack-to-tasks")).size(), 1);
+        QQuickItem *time = itemsNamed(window, "templateTime", row("slack-to-tasks")).first();
+        QVERIFY(typeOf(time).startsWith("MacTextField_"));
+        QCOMPARE(time->property("text").toString(), QString("09:00, 13:00, 17:00"));
+        time->setProperty("text", "08:15, 12:00");
+        clickOn(window, itemsNamed(window, "templateSwitchOn", row("slack-to-tasks")).value(0));
+        QTRY_COMPARE(said.count(), 2);
+        QCOMPARE(QString::fromUtf8(readFile(log)).split('\n', Qt::SkipEmptyParts).value(0),
+                 QString("[add][--template][slack-to-tasks][--no-check][--at][08:15, 12:00]"));
+
+        // What jarvis-routine says when it won't shows on the template.
+        clickOn(window, itemsNamed(window, "templateSwitchOn", row("folder-summary")).value(0));
+        QTRY_COMPARE(textOf("templateFailure", row("folder-summary")), QString("Say which folder it watches first."));
+        QTRY_COMPARE(itemsNamed(window, "templateFolder", row("folder-summary")).size(), 1);
+        itemsNamed(window, "templateFolder", row("folder-summary")).first()->setProperty("text", "/srv/demo/nowhere");
+        clickOn(window, itemsNamed(window, "templateSwitchOn", row("folder-summary")).value(0));
+        QTRY_COMPARE(textOf("templateFailure", row("folder-summary")),
+                     QString("I can't find that folder (/srv/demo/nowhere). Give the full path, like ~/Documents/Contracts."));
+        QCOMPARE(said.count(), 2);
+
+        // On a Mac, Connections is a pane of Settings: the note's button opens it there. Esc closes the sheet.
+        clickOn(window, itemsNamed(window, "templateConnect", row("slack-to-tasks")).value(0));
+        QTRY_VERIFY(!picker->property("opened").toBool());
+        QCOMPARE(calls(), QStringList{"settings:connections"});
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QTest::qWait(350);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!picker->property("opened").toBool());
+        // Describe Your Own… is the chat prompt.
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QTRY_VERIFY(!itemsNamed(window, "templatesDescribe").isEmpty());
+        QTest::qWait(350);
+        clickOn(window, itemsNamed(window, "templatesDescribe").value(0));
+        QTRY_VERIFY(!picker->property("opened").toBool());
+        QCOMPARE(calls().last(), QString("prompt:Make me a new scheduled agent that "));
+    }
+
+    // ---- Agents › Templates on a Mac: the ready-made agents as a page, and making one yours ----
+
+    // A templates listing with fields of one template changed (what the kit says after a change).
+    static QByteArray templatesWith(const QByteArray &json, const QString &key, const QJsonObject &fields)
+    {
+        QJsonObject all = QJsonDocument::fromJson(json).object();
+        QJsonArray rows;
+        for (const auto &value : all.value("templates").toArray()) {
+            QJsonObject row = value.toObject();
+            if (row.value("key").toString() == key)
+                for (auto it = fields.begin(); it != fields.end(); ++it)
+                    row[it.key()] = it.value();
+            rows.append(row);
+        }
+        all["templates"] = rows;
+        return QJsonDocument(all).toJson();
+    }
+
+    void macAgentsHaveATemplatesPage()
+    {
+        auto rig = macAgentsRig(agentsListNow("agents/list.json"), QSize(1100, 800));
+        QVERIFY(rig);
+        const TemplatesShell shell = templatesShell(rig->engine.get(), rig->dir);
+        QVERIFY(shell.win && shell.connections);
+        QString log = templatesKit(rig->dir, rig->paths);
+        QQuickWindow *window = rig->window;
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        const auto calls = [&] { return shell.win->property("calls").toStringList(); };
+        const auto named = [&](const QString &name, QQuickItem *in = nullptr) { return itemsNamed(window, name, in).value(0); };
+        const auto card = [&](const char *key) { return named(QString("galleryCard-") + key); };
+        const auto textOf = [&](const char *name, QQuickItem *in = nullptr) {
+            QQuickItem *item = named(name, in);
+            return item ? item->property("text").toString() : QString("(not there)");
+        };
+        const auto words = [&](QQuickItem *in) {
+            QStringList all;
+            if (in)
+                for (QQuickItem *text : MacAgentsRig::shown(in, [](QQuickItem *i) { return i->inherits("QQuickText") && !i->property("text").toString().isEmpty(); }))
+                    all << text->property("text").toString();
+            return all.join(" | ");
+        };
+        const auto shownCards = [&] {
+            QStringList keys;
+            for (const char *key : {"slack-to-tasks", "email-replier", "inbox-digest", "folder-summary"})
+                if (card(key))
+                    keys << key;
+            return keys.join(" ");
+        };
+        const auto logged = [&] { return QString::fromUtf8(readFile(log)).split('\n', Qt::SkipEmptyParts); };
+        QObject *sheet = nullptr;
+        const auto sheetOpen = [&] { return sheet && sheet->property("opened").toBool(); };
+        // (shut is gone from the screen: while it fades out it still takes the clicks)
+        const auto sheetShut = [&] { return sheet && !sheet->property("visible").toBool(); };
+
+        // The toolbar: Templates is the fourth of Map | Cards | List, where the kit has templates.
+        QObject *tools = QQmlExpression(qmlContext(rig->tab), rig->tab, "macToolbar.createObject(parent)").evaluate().value<QObject *>();
+        QVERIFY(tools);
+        QObject *modes = tools->findChild<QObject *>("agentsModes");
+        QVERIFY(modes);
+        QCOMPARE(modes->property("model").toStringList(), (QStringList{"Map", "Cards", "List", "Templates"}));
+        QVERIFY(rig->body());
+        QVERIFY(QMetaObject::invokeMethod(modes, "activated", Q_ARG(int, 3)));
+        QCOMPARE(rig->tab->property("mode").toString(), QString("templates"));
+        QCOMPARE(modes->property("currentIndex").toInt(), 3);
+        delete tools;
+
+        // The page: the kit's templates as cards under their categories, in place of the Map.
+        QTRY_COMPARE(shownCards(), QString("slack-to-tasks email-replier inbox-digest folder-summary"));
+        sheet = window->findChild<QObject *>("templateSheet");
+        QVERIFY(sheet);
+        QVERIFY(!rig->body());
+        QVERIFY(!named("toolsRail"));
+        QVERIFY(logged().contains("[templates][--json]"));
+        const QString page = words(rig->tab);
+        for (const char *expected : {"Agent Templates", "Ready-made agents. Switch one on as it is, or make it yours first.",
+                                     "Tasks", "Email", "Files and code", "All", "On · 1", "Slack to tasks", "Inbox digest",
+                                     "One short list of what came in today.", "Describe Your Own…"})
+            QVERIFY2(page.contains(QString::fromUtf8(expected)), expected);
+        // Each card: the marks of what it works with (what it needs first; one not connected is
+        // faded), when it runs, or what it still needs; and whether it is on.
+        QTRY_COMPARE(marksOf(card("slack-to-tasks")), QString("slack~ (check)"));
+        QCOMPARE(marksOf(card("email-replier")), QString("gmail"));
+        QCOMPARE(marksOf(card("inbox-digest")), QString("gmail (globe)"));
+        QCOMPARE(marksOf(card("folder-summary")), QString("(folder)"));
+        QCOMPARE(textOf("cardWhen", card("slack-to-tasks")), QString("Needs Slack"));
+        QCOMPARE(textOf("cardWhen", card("email-replier")), QString("Weekdays at 08:00 and 14:00"));   // Gmail is connected, whatever the kit thought
+        QCOMPARE(textOf("cardWhen", card("folder-summary")), QString("When a file lands in the folder"));
+        QCOMPARE(textOf("cardState", card("email-replier")), QString("On"));
+        QVERIFY(!named("cardState", card("inbox-digest")));
+        QVERIFY(!named("cardSwitchOn", card("email-replier")));   // it is on already
+        QCOMPARE(textOf("cardSwitchOn", card("inbox-digest")), QString("Switch On"));
+        QCOMPARE(textOf("cardCustomise", card("inbox-digest")), QString::fromUtf8("Customise…"));
+        const auto spoken = [](QQuickItem *item) { return QQmlExpression(qmlContext(item), item, "Accessible.name").evaluate().toString(); };
+        QCOMPARE(spoken(card("slack-to-tasks")),
+                 QString("Slack to tasks, Turns what people ask of you in Slack into tasks., Weekdays at 09:00, 13:00 and 17:00, Needs Slack"));
+        QCOMPARE(spoken(card("email-replier")), QString("Email replier, Drafts replies to the email that needs one., Weekdays at 08:00 and 14:00, On"));
+        // Side by side where there is room, and nothing past the page's edge.
+        QCOMPARE(card("email-replier")->mapToScene(QPointF()).y(), card("inbox-digest")->mapToScene(QPointF()).y());
+        QVERIFY(card("email-replier")->mapToScene(QPointF()).x() < card("inbox-digest")->mapToScene(QPointF()).x());
+        shot(window, "templates-page");
+
+        // The chips narrow it to a category, or to what is on; the search to what the words name
+        // (a service's name too).
+        clickOn(window, named("galleryChip-email"));
+        QTRY_COMPARE(shownCards(), QString("email-replier inbox-digest"));
+        clickOn(window, named("galleryChip-on"));
+        QTRY_COMPARE(shownCards(), QString("email-replier"));
+        clickOn(window, named("galleryChip-all"));
+        QTRY_COMPARE(shownCards(), QString("slack-to-tasks email-replier inbox-digest folder-summary"));
+        QQuickItem *search = named("gallerySearch");
+        QVERIFY(search);
+        search->setProperty("text", "gmail today");
+        QTRY_COMPARE(shownCards(), QString("inbox-digest"));
+        search->setProperty("text", "slack");
+        QTRY_COMPARE(shownCards(), QString("slack-to-tasks"));
+        search->setProperty("text", "payroll");
+        QTRY_COMPARE(shownCards(), QString());
+        QVERIFY(named("galleryNone"));
+        QVERIFY(words(rig->tab).contains("No template matches"));
+        QVERIFY(!named("galleryDescribe"));
+        search->setProperty("text", "");
+        QTRY_COMPARE(shownCards(), QString("slack-to-tasks email-replier inbox-digest folder-summary"));
+        QVERIFY(calls().isEmpty());
+
+        // When the kit says no to a card's Switch On, its words are where they can be read: the sheet.
+        script(rig->paths.bin + "/jarvis-routine", QString(
+            "#!/bin/sh\n[ \"$1\" = templates ] && cat '%1/templates.json' && exit 0\n"
+            "echo 'Gmail is not connected yet. Connect it in Settings, then try again.'\nexit 1\n").arg(rig->dir.path()));
+        clickOn(window, named("cardSwitchOn", card("inbox-digest")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);   // the sheet has faded in
+        QCOMPARE(textOf("sheetTitle"), QString("Inbox digest"));
+        QCOMPARE(textOf("sheetFailure"), QString("Gmail is not connected yet. Connect it in Settings, then try again."));
+        QCOMPARE(sheet->property("y").toInt(), 52);
+        QVERIFY(sheet->property("modal").toBool());
+        QVERIFY(sheet->property("height").toReal() <= window->height() - 52 - 24);
+        clickOn(window, named("sheetCancel"));
+        QTRY_VERIFY(sheetShut());
+        log = templatesKit(rig->dir, rig->paths);
+
+        // Switch On, on a card: the template as it is, in one fixed command.
+        QSignalSpy said(rig->kit.get(), &Kit::done);
+        QFile::remove(log);
+        clickOn(window, named("cardSwitchOn", card("inbox-digest")));
+        QTRY_COMPARE(said.count(), 1);
+        QCOMPARE(said.first().first().toString(), QString::fromUtf8("Inbox digest is on · Weekdays at 16:45"));
+        QCOMPARE(logged().value(0), QString("[add][--template][inbox-digest][--no-check]"));
+        QTRY_COMPARE(textOf("cardState", card("inbox-digest")), QString("On"));
+        QCOMPARE(textOf("cardWhen", card("inbox-digest")), QString("Weekdays at 16:45"));
+        QVERIFY(words(rig->tab).contains(QString::fromUtf8("On · 2")));
+        QVERIFY(sheetShut());   // the button's click was the button's: the card under it didn't open the sheet
+        // A click on the card itself, anywhere but its buttons, opens the sheet for it.
+        clickOn(window, named("cardWhen", card("email-replier")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        QCOMPARE(textOf("sheetTitle"), QString("Email replier"));
+        QCOMPARE(textOf("sheetApply"), QString("Save"));
+        clickOn(window, named("sheetCancel"));
+        QTRY_VERIFY(sheetShut());
+
+        // Customise…: what it does and never does, what it works with, and what can be made theirs.
+        clickOn(window, named("cardCustomise", card("slack-to-tasks")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        QCOMPARE(textOf("sheetTitle"), QString("Slack to tasks"));
+        QCOMPARE(textOf("sheetNever"), QString("Slack to tasks never sends, posts, pays or deletes without asking."));
+        QQuickItem *body = named("sheetTitle")->parentItem()->parentItem();
+        QVERIFY(words(body).contains("What Slack to tasks does, in a few lines."));
+        QCOMPARE(words(named("sheetMark-slack")), QString::fromUtf8("Slack | Not connected | Connect…"));
+        QCOMPARE(words(named("sheetMark-tasks")), QString("Your task list"));
+        QCOMPARE(marksOf(named("sheetWorksWith")), QString("slack~ (check)"));
+        QCOMPARE(textOf("sheetName"), QString());
+        QCOMPARE(named("sheetName")->property("placeholderText").toString(), QString("Slack to tasks"));
+        QCOMPARE(textOf("sheetAt"), QString("09:00, 13:00, 17:00"));
+        QVERIFY(named("sheetWeekends"));
+        QCOMPARE(named("sheetWeekends")->property("checked").toBool(), false);
+        QVERIFY(!named("sheetFolder"));
+        QVERIFY(!named("sheetFailure"));
+        QCOMPARE(textOf("sheetApply"), QString("Switch On"));
+        shot(window, "templates-sheet");
+        // The sheet is the only thing that listens: a click on the dimmed page beside it, where a
+        // card's button is, switches nothing on and opens nothing else.
+        QFile::remove(log);
+        const QPointF outside = card("folder-summary")->mapToScene(QPointF(30, 150));   // its Customise… button
+        QVERIFY(!QRectF(sheet->property("x").toReal(), sheet->property("y").toReal(), sheet->property("width").toReal(),
+                        sheet->property("height").toReal()).contains(outside));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, outside.toPoint());
+        QTest::qWait(150);
+        QVERIFY(sheetOpen());
+        QCOMPARE(textOf("sheetTitle"), QString("Slack to tasks"));
+        QVERIFY(!QFile::exists(log));
+        // A name, other times, weekends, notes: each goes to the kit as its own argument.
+        named("sheetName")->setProperty("text", "Asks from Slack");
+        named("sheetAt")->setProperty("text", "08:15, 12:00");
+        clickOn(window, named("sheetWeekends"));
+        QTRY_COMPARE(named("sheetWeekends")->property("checked").toBool(), true);
+        named("sheetNotes")->setProperty("text", "Only the #clients channel.");
+        const QJsonObject made{{"state", "on"}, {"routine", "slack-to-tasks"}, {"called", "Asks from Slack"},
+                               {"note", "Only the #clients channel."}, {"weekends", true}, {"when", "Every day at 08:15 and 12:00"},
+                               {"at", QJsonArray{"08:15", "12:00"}}};
+        write(rig->dir.filePath("after-slack-to-tasks.json"), templatesWith(readFile(rig->dir.filePath("templates.json")), "slack-to-tasks", made));
+        QFile::remove(log);
+        clickOn(window, named("sheetApply"));
+        QTRY_COMPARE(said.count(), 2);
+        QCOMPARE(said.last().first().toString(), QString::fromUtf8("Asks from Slack is on · Every day at 08:15 and 12:00"));
+        QCOMPARE(logged().value(0), QString("[add][--template][slack-to-tasks][--no-check][--at][08:15, 12:00][--weekends]"
+                                            "[--name][Asks from Slack][--note][Only the #clients channel.]"));
+        QTRY_VERIFY(sheetShut());
+        // The card goes by their name for it now (the search finds it by either).
+        QTRY_VERIFY(words(card("slack-to-tasks")).contains("Asks from Slack"));
+        QVERIFY(!words(card("slack-to-tasks")).contains("Slack to tasks"));
+        search->setProperty("text", "slack to tasks");
+        QTRY_COMPARE(shownCards(), QString("slack-to-tasks"));
+        search->setProperty("text", "");
+
+        // One that is on: the sheet shows what it was made, and Save sends only what changed.
+        QTRY_VERIFY(card("slack-to-tasks"));
+        clickOn(window, named("cardCustomise", card("slack-to-tasks")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        QCOMPARE(textOf("sheetTitle"), QString("Asks from Slack"));
+        QCOMPARE(textOf("sheetName"), QString("Asks from Slack"));
+        QCOMPARE(textOf("sheetAt"), QString("08:15, 12:00"));
+        QCOMPARE(named("sheetWeekends")->property("checked").toBool(), true);
+        QCOMPARE(textOf("sheetNotes"), QString("Only the #clients channel."));
+        QCOMPARE(textOf("sheetApply"), QString("Save"));
+        // (nothing changed: nothing is asked of the kit)
+        QFile::remove(log);
+        clickOn(window, named("sheetApply"));
+        QTRY_VERIFY(sheetShut());
+        QTest::qWait(150);
+        QVERIFY(!QFile::exists(log));
+        QCOMPARE(said.count(), 2);
+        // (other notes: the notes alone)
+        clickOn(window, named("cardCustomise", card("slack-to-tasks")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        named("sheetNotes")->setProperty("text", "Lead with what is urgent.");
+        clickOn(window, named("sheetApply"));
+        QTRY_COMPARE(said.count(), 3);
+        QCOMPARE(logged().value(0), QString("[add][--template][slack-to-tasks][--no-check][--note][Lead with what is urgent.]"));
+        QTRY_VERIFY(sheetShut());
+        // (the name and the notes taken away, and weekdays only again: the template's own name
+        // goes back, the notes go empty, and the times go with the days)
+        clickOn(window, named("cardCustomise", card("slack-to-tasks")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        named("sheetName")->setProperty("text", "");
+        named("sheetNotes")->setProperty("text", "");
+        clickOn(window, named("sheetWeekends"));
+        QTRY_COMPARE(named("sheetWeekends")->property("checked").toBool(), false);
+        QFile::remove(log);
+        clickOn(window, named("sheetApply"));
+        QTRY_COMPARE(said.count(), 4);
+        QCOMPARE(logged().value(0), QString("[add][--template][slack-to-tasks][--no-check][--at][08:15, 12:00][--name][Slack to tasks][--note][]"));
+        QTRY_VERIFY(sheetShut());
+        // Notes stop at what the kit keeps.
+        clickOn(window, named("cardCustomise", card("inbox-digest")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        named("sheetNotes")->setProperty("text", QString(700, 'x'));
+        QCOMPARE(textOf("sheetNotes").size(), 600);
+        // Esc closes the sheet, and nothing was asked.
+        QFile::remove(log);
+        QVERIFY(sheet->property("activeFocus").toBool());   // the keys are the sheet's, though a click on the page opened it
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(sheetShut());
+        QVERIFY(!QFile::exists(log));
+
+        // One that watches a folder asks for the folder first; what the kit says when it won't stays in the sheet.
+        clickOn(window, named("cardSwitchOn", card("folder-summary")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        QCOMPARE(textOf("sheetTitle"), QString("Folder summary"));
+        QVERIFY(named("sheetFolder"));
+        QVERIFY(!named("sheetAt"));
+        QVERIFY(!named("sheetWeekends"));
+        QVERIFY(!QFile::exists(log));
+        clickOn(window, named("sheetApply"));
+        QTRY_COMPARE(textOf("sheetFailure"), QString("Choose the folder it should watch, like ~/Downloads."));
+        QVERIFY(!QFile::exists(log));
+        named("sheetFolder")->setProperty("text", "/srv/demo/nowhere");
+        clickOn(window, named("sheetApply"));
+        QTRY_COMPARE(textOf("sheetFailure"), QString("I can't find that folder (/srv/demo/nowhere). Give the full path, like ~/Documents/Contracts."));
+        QCOMPARE(logged().value(0), QString("[add][--template][folder-summary][--no-check][--watch][/srv/demo/nowhere]"));
+        QVERIFY(sheetOpen());
+        QCOMPARE(said.count(), 4);
+        QVERIFY(calls().isEmpty());
+        // Make Your Own Version…: the chat, starting from this one.
+        clickOn(window, named("sheetOwnVersion"));
+        QTRY_VERIFY(sheetShut());
+        QCOMPARE(calls(), QStringList{QString::fromUtf8("prompt:Make me a new scheduled agent like the “Folder summary” template "
+                                                         "(Summarises what lands in a folder.) but ")});
+
+        // A connection it lacks: Connect… goes to Settings › Connections.
+        clickOn(window, named("cardCustomise", card("slack-to-tasks")));
+        QTRY_VERIFY(sheetOpen());
+        QTest::qWait(350);
+        QQuickItem *connect = nullptr;
+        for (QQuickItem *item : MacAgentsRig::shown(named("sheetMark-slack"), [](QQuickItem *i) { return i->property("kind").toString() == "link"; }))
+            connect = item;
+        clickOn(window, connect);
+        QTRY_VERIFY(sheetShut());
+        QCOMPARE(calls().last(), QString("settings:connections"));
+
+        // Describe Your Own…, and New Agent while the templates are in front of the person: the chat.
+        // (it is the last thing on the page: the page scrolls to it)
+        QQuickItem *describe = named("galleryDescribe");
+        QVERIFY(describe);
+        QQuickItem *gallery = describe->parentItem();
+        while (gallery && !gallery->inherits("QQuickFlickable"))
+            gallery = gallery->parentItem();
+        QVERIFY(gallery);
+        QVERIFY(gallery->property("contentHeight").toReal() > gallery->height());
+        gallery->setProperty("contentY", gallery->property("contentHeight").toReal() - gallery->height());
+        QTRY_VERIFY(MacAgentsRig::inScene(describe).bottom() <= window->height());
+        clickOn(window, describe);
+        QTRY_COMPARE(calls().last(), QString("prompt:Make me a new scheduled agent that "));
+        gallery->setProperty("contentY", 0);
+        const int before = calls().size();
+        QVERIFY(QMetaObject::invokeMethod(rig->tab, "newAgent"));
+        QTRY_COMPARE(calls().size(), before + 1);
+        QVERIFY(!rig->tab->findChild<QObject *>("agentTemplates")->property("opened").toBool());
+
+        // A narrow window: one column, each card whole and inside the page.
+        QVERIFY(rig->resize(QSize(520, 700)));
+        QTRY_VERIFY(card("email-replier") && card("inbox-digest"));
+        QTRY_VERIFY(card("email-replier")->mapToScene(QPointF()).y() < card("inbox-digest")->mapToScene(QPointF()).y());
+        for (const char *key : {"slack-to-tasks", "email-replier", "inbox-digest", "folder-summary"}) {
+            const QRectF at = MacAgentsRig::inScene(card(key));
+            QVERIFY2(at.left() >= 0 && at.right() <= 520, key);
+            for (const char *part : {"cardCustomise", "cardWhen"})
+                QVERIFY2(at.contains(MacAgentsRig::inScene(named(part, card(key)))), key);
+        }
+        shot(window, "templates-narrow");
+
+        // Back to the Map: the agents again, with the ones just switched on read from the kit.
+        rig->tab->setProperty("mode", "map");
+        QTRY_VERIFY(rig->body());
+        QVERIFY(!card("email-replier"));
+    }
+
+    void slackIsAConnection()
+    {
+        // Slack is a claude.ai connector, listed with Gmail and Calendar: connected, needing a
+        // sign-in, or not there yet, each with what to do about it.
+        const auto slackWith = [](const char *line) {
+            QTemporaryDir dir;
+            ConnectionPaths paths = connectionPaths(dir);
+            script(paths.claude, QString::fromUtf8("#!/bin/sh\n[ \"$2\" = list ] && printf 'claude.ai Gmail: https://g/mcp - ✔ Connected\\n%1'\nexit 0\n")
+                                     .arg(QString::fromUtf8(line)));
+            script(paths.gh, "#!/bin/sh\nexit 1\n");
+            script(paths.vercel, "#!/bin/sh\nexit 1\n");
+            write(paths.claudeJson, "{}");
+            Connections c(paths);
+            c.refresh();
+            if (!QTest::qWaitFor([&c] { return !c.checking(); }, 5000))
+                return QVariantMap();
+            QStringList order;
+            QVariantMap slack;
+            for (const auto &s : c.services()) {
+                order << s.toMap().value("id").toString();
+                if (order.last() == "slack")
+                    slack = s.toMap();
+            }
+            slack.insert("after", order.value(order.indexOf("slack") - 1));
+            return slack;
+        };
+        QVariantMap slack = slackWith("claude.ai Slack: https://s/mcp - ✔ Connected\\n");
+        QCOMPARE(slack.value("name").toString(), QString("Slack"));
+        QCOMPARE(slack.value("kind").toString(), QString("connector"));
+        QCOMPARE(slack.value("after").toString(), QString("calendar"));
+        QCOMPARE(slack.value("state").toString(), QString("ok"));
+        QCOMPARE(slack.value("detail").toString(), QString("Connected"));
+        QVERIFY(!slack.contains("action"));
+        slack = slackWith("claude.ai Slack: https://s/mcp - ! Needs authentication\\n");
+        QCOMPARE(slack.value("state").toString(), QString("attention"));
+        QCOMPARE(slack.value("action").toString(), QString("Sign in"));
+        slack = slackWith("");
+        QCOMPARE(slack.value("state").toString(), QString("off"));
+        QCOMPARE(slack.value("detail").toString(), QString("Not connected. Connect it on claude.ai, then come back."));
+        QCOMPARE(slack.value("action").toString(), QString("Connect"));
+    }
+
+    // Windows draws the Mac design (main.cpp: isMac and isWindows both true). What a Mac writes as glyphs
+    // Windows writes out, the sidebar's key is Ctrl+B there, "this Mac" reads "this PC", and the shortcut
+    // sheet, the palette and the Shortcuts pane load without a complaint. A Mac keeps its glyphs.
+    void windowsDrawsTheMacDesignWithItsOwnKeys()
+    {
+        for (const bool windows : {true, false}) {
+            QTemporaryDir dir;
+            Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+            Kit kit(kitPaths(dir));
+            Theme theme(dir.path());
+            Translator translator(dir.path() + "/language", ":/i18n");
+
+            static QStringList problems;
+            problems.clear();
+            static QtMessageHandler previous = nullptr;
+            previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &context, const QString &message) {
+                if (type != QtDebugMsg && type != QtInfoMsg && !message.contains("MacShadowEffect")
+                    && !message.contains("QtQuick.Effects") && !message.contains("roundedScale")
+                    && message.contains("qrc:/"))
+                    problems << message;
+                if (previous)
+                    previous(type, context, message);
+            });
+            const auto restoreHandler = qScopeGuard([] { qInstallMessageHandler(previous); });
+
+            QQmlApplicationEngine engine;
+            QQmlContext *context = engine.rootContext();
+            context->setContextProperty("translator", &translator);
+            context->setContextProperty("theme", &theme);
+            context->setContextProperty("backend", &backend);
+            context->setContextProperty("kit", &kit);
+            context->setContextProperty("mod", windows ? QStringLiteral("Ctrl+") : QStringLiteral("⌘"));
+            context->setContextProperty("isMac", true);
+            context->setContextProperty("isWindows", windows);
+            context->setContextProperty("macUnifiedTitleBar", !windows);
+            context->setContextProperty("monoFont", QStringLiteral("monospace"));
+            engine.loadData(R"(
+import QtQuick
+import QtQuick.Controls
+import "qrc:/"
+import "qrc:/mac"
+import "qrc:/settings"
+ApplicationWindow {
+    id: shell
+    width: 1100; height: 760; visible: true
+    property string view: "chat"
+    function showView(v) { view = v }
+    function openChat(id) {}
+    function startNewChat() {}
+    function openSettings(tab) {}
+    function usePrompt(text) {}
+    function toggleSidebar() {}
+    function showShortcuts() {}
+    readonly property string newChat: Mac.keys("⌘N")
+    readonly property string sidebar: Mac.keys("⌃⌘S")
+    readonly property string talk: Mac.keys("⌃⌥V")
+    readonly property string sentence: Mac.keys("↩ sends, ⇧↩ starts a new line, esc stops Jarvis. ⌘, Settings.")
+    readonly property var sidebarCaps: Mac.keycaps(["⌃", "⌘", "S"])
+    readonly property string here: Mac.pc("Off on this Mac")
+    CommandPalette { objectName: "palette"; shell: shell }
+    HelpOverlay { objectName: "help"; anchors.fill: parent; visible: true }
+    ShortcutsPane { objectName: "shortcuts"; width: 560 }
+    MacKeycap { objectName: "cap"; text: "⌘" }
+}
+)", QUrl("qrc:/WindowsLookTest.qml"));
+            QVERIFY(!engine.rootObjects().isEmpty());
+            QObject *window = engine.rootObjects().first();
+            QObject *palette = window->findChild<QObject *>("palette");
+            QObject *cap = window->findChild<QObject *>("cap");
+            QObject *shortcuts = window->findChild<QObject *>("shortcuts");
+            QVERIFY(palette && cap && shortcuts);
+            QVERIFY(QMetaObject::invokeMethod(palette, "open"));
+            QTRY_VERIFY(palette->property("opened").toBool());
+
+            if (windows) {
+                QCOMPARE(window->property("newChat").toString(), QString("Ctrl+N"));
+                QCOMPARE(window->property("sidebar").toString(), QString("Ctrl+B"));   // Win+Ctrl+S is Windows' own
+                QCOMPARE(window->property("talk").toString(), QString("Win+Alt+V"));
+                QCOMPARE(window->property("sentence").toString(),
+                         QString("Enter sends, Shift+Enter starts a new line, Esc stops Jarvis. Ctrl+, Settings."));
+                QCOMPARE(window->property("sidebarCaps").toStringList(), QStringList({"Ctrl", "B"}));
+                QCOMPARE(window->property("here").toString(), QString("Off on this PC"));
+                QCOMPARE(shortcuts->property("macKeys").toList().first().toList().value(1).toString(), QString("Win+Alt+V"));
+            } else {
+                QCOMPARE(window->property("newChat").toString(), QString("⌘N"));
+                QCOMPARE(window->property("sidebar").toString(), QString("⌃⌘S"));
+                QCOMPARE(window->property("talk").toString(), QString("⌃⌥V"));
+                QCOMPARE(window->property("sidebarCaps").toStringList(), QStringList({"⌃", "⌘", "S"}));
+                QCOMPARE(window->property("here").toString(), QString("Off on this Mac"));
+                QCOMPARE(shortcuts->property("macKeys").toList().first().toList().value(1).toString(), QString("⌃⌥V"));
+            }
+            // the keycap's own label
+            QString capText;
+            for (QObject *child : cap->children())
+                if (child->property("text").isValid())
+                    capText = child->property("text").toString();
+            QCOMPARE(capText, windows ? QString("Ctrl") : QString("⌘"));
+            QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+        }
     }
 
     void shippedCatalogsAreValid()
@@ -5059,6 +9610,7 @@ private:
         context->setContextProperty("kit", rig->kit.get());
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         rig->engine->loadData(QStringLiteral(
             "import QtQuick\nimport QtQuick.Controls\nimport QtQuick.Controls.Material\nimport \"qrc:/\"\n"
@@ -5077,6 +9629,284 @@ private:
             return nullptr;
         QTest::qWait(200);
         return rig;
+    }
+
+    // The Agents tab alone in a window, as a Mac shows it in the Plain look: the window is the
+    // page (pages/MacAgents.qml), so the window's size is the page's. The agents come from a
+    // fake jarvis-agents that prints this list.
+    struct MacAgentsRig {
+        QTemporaryDir dir;
+        KitPaths paths;
+        std::unique_ptr<Backend> backend;
+        std::unique_ptr<Kit> kit;
+        std::unique_ptr<Theme> theme;
+        std::unique_ptr<Translator> translator;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *window = nullptr;
+        QQuickItem *tab = nullptr;
+
+        static QRectF inScene(const QQuickItem *item) { return item->mapRectToScene(QRectF(0, 0, item->width(), item->height())); }
+        static QString idOf(const QQuickItem *row)
+        {
+            const QVariant agent = row->property("agent");
+            return (agent.userType() == qMetaTypeId<QJSValue>() ? agent.value<QJSValue>().toVariant() : agent).toMap().value("id").toString();
+        }
+        // Items on screen under `from` that `fits` picks.
+        static QList<QQuickItem *> shown(QQuickItem *from, const std::function<bool(QQuickItem *)> &fits)
+        {
+            QList<QQuickItem *> found;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+                if (!item->isVisible() || item->opacity() <= 0)
+                    return;
+                if (fits(item))
+                    found << item;
+                for (QQuickItem *child : item->childItems())
+                    walk(child);
+            };
+            walk(from);
+            return found;
+        }
+        // The item on screen whose QML type starts so ("MacAgentsMap_"), under `from` or the tab.
+        QQuickItem *typed(const char *type, QQuickItem *from = nullptr) const
+        {
+            const auto found = shown(from ? from : tab, [type](QQuickItem *item) {
+                return QString::fromLatin1(item->metaObject()->className()).startsWith(QLatin1String(type));
+            });
+            return found.isEmpty() ? nullptr : found.first();
+        }
+        // The Map or the Cards, whichever shows, and the Flickable around it.
+        QQuickItem *body() const
+        {
+            QQuickItem *map = typed("MacAgentsMap_");
+            return map ? map : typed("MacAgentCards_");
+        }
+        QQuickItem *flick() const
+        {
+            const auto found = shown(tab, [](QQuickItem *item) { return item->property("sideways").isValid(); });
+            return found.isEmpty() ? nullptr : found.first();
+        }
+        // The agents on screen: the Map's rows or the Cards' cards.
+        QList<QQuickItem *> rows() const
+        {
+            QQuickItem *in = body();
+            return in ? shown(in, [](QQuickItem *item) { return item->property("agent").isValid() && item->property("selected").isValid(); })
+                      : QList<QQuickItem *>();
+        }
+        QQuickItem *row(const QString &id) const
+        {
+            for (QQuickItem *item : rows())
+                if (idOf(item) == id)
+                    return item;
+            return nullptr;
+        }
+        bool resize(QSize page)
+        {
+            window->resize(page);
+            const bool done = QTest::qWaitFor([&] { return tab->width() == page.width() && tab->height() == page.height(); }, 3000);
+            QTest::qWait(120);   // the page keeps the selected agent beside the inspector a moment later
+            return done;
+        }
+    };
+    // An agents list fixture with its times moved to now (the fixtures' clock stands at
+    // 1796110200), in the Plain look and with no review running: "Ran 1 h ago", not days ago.
+    static QByteArray agentsListNow(const QString &name)
+    {
+        QJsonObject all = QJsonDocument::fromJson(fixture(name).replace("REPORT_PATH", "")).object();
+        const qint64 ahead = QDateTime::currentSecsSinceEpoch() - 1796110200;
+        QJsonArray agents;
+        for (const auto &value : all.value("agents").toArray()) {
+            QJsonObject a = value.toObject();
+            for (const char *key : {"lastRun", "nextRun"})
+                if (a.value(key).isDouble())
+                    a[key] = a.value(key).toDouble() + ahead;
+            agents.append(a);
+        }
+        all["agents"] = agents;
+        all["nextReview"] = all.value("nextReview").toDouble() + ahead;
+        all["reviewRunning"] = false;
+        all["theme"] = "plain";
+        return QJsonDocument(all).toJson();
+    }
+    std::unique_ptr<MacAgentsRig> macAgentsRig(const QByteArray &list, QSize page)
+    {
+        auto rig = std::make_unique<MacAgentsRig>();
+        QDir root(rig->dir.path());
+        rig->paths = kitPaths(rig->dir);
+        write(root.filePath("list.json"), list);
+        write(root.filePath("suggestions.json"), agentsTabSuggestions());
+        script(rig->paths.bin + "/jarvis-ctl", "#!/bin/sh\necho '{}'\n");
+        script(rig->paths.bin + "/jarvis-agents", QString("#!/bin/sh\ncase \"$1\" in\nlist) cat '%1';;\nsuggestions) cat '%2';;\n"
+                                                          "chat) echo '{\"messages\": []}';;\n*) echo ok;;\nesac\n")
+                                                      .arg(root.filePath("list.json"), root.filePath("suggestions.json")));
+        rig->backend = std::make_unique<Backend>(fakePaths(rig->dir, "#!/bin/sh\nexit 0\n"));
+        rig->kit = std::make_unique<Kit>(rig->paths);
+        rig->theme = std::make_unique<Theme>(rig->dir.path());
+        rig->translator = std::make_unique<Translator>(rig->dir.path() + "/language", ":/i18n");
+        rig->engine = std::make_unique<QQmlApplicationEngine>();
+        QQmlContext *context = rig->engine->rootContext();
+        context->setContextProperty("translator", rig->translator.get());
+        context->setContextProperty("theme", rig->theme.get());
+        context->setContextProperty("backend", rig->backend.get());
+        context->setContextProperty("kit", rig->kit.get());
+        context->setContextProperty("mod", QStringLiteral("⌘"));
+        context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
+        context->setContextProperty("macUnifiedTitleBar", true);
+        context->setContextProperty("monoFont", QStringLiteral("monospace"));
+        rig->engine->loadData(QStringLiteral(
+            "import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\n"
+            "ApplicationWindow {\n width: %1; height: %2; visible: true; color: theme.canvas\n"
+            " AgentsView { objectName: \"agents\"; anchors.fill: parent; appTheme: theme }\n}\n")
+            .arg(page.width()).arg(page.height()).toUtf8(), QUrl("qrc:/MacAgentsFitTest.qml"));
+        if (rig->engine->rootObjects().isEmpty())
+            return nullptr;
+        rig->window = qobject_cast<QQuickWindow *>(rig->engine->rootObjects().first());
+        rig->tab = rig->window ? rig->window->findChild<QQuickItem *>("agents") : nullptr;
+        Kit *kit = rig->kit.get();
+        if (!rig->tab || !QTest::qWaitFor([kit] { return kit->agentsView().value("agents").toList().size() > 0
+                                                         && kit->agentSuggestions().size() > 0; }, 5000))
+            return nullptr;
+        if (!rig->tab->property("macPlain").toBool() || !QTest::qWaitFor([&] { return rig->body() && rig->flick(); }, 3000))
+            return nullptr;
+        return rig->resize(page) ? std::move(rig) : nullptr;
+    }
+
+    // How the Agents page (Mac, Plain) has laid out its Map or its Cards, and anything wrong
+    // with where the agents are: one missing, two overlapping, one too short to click, one out
+    // of view on a page that doesn't scroll, or one that rowTop() (which the arrow keys use to
+    // keep an agent in view) places somewhere else. For the Map, anything wrong with its
+    // picture too (see lookAtPicture).
+    struct AgentsLook {
+        int density = -1, columns = 0, links = 0;
+        QString arrangement;   // the Map's: sides, hub, tree, corner or stack
+        QString places;        // the Map's: where each group is
+        bool core = false, legend = false, scrolls = false;
+        qreal viewHeight = 0, tallestGroup = 0;
+        QStringList problems;
+    };
+    static AgentsLook lookAt(const MacAgentsRig &rig, int agents) { return lookAt(rig.body(), rig.flick(), agents); }
+    // `body` is the Map or the Cards, `flick` the Flickable around it.
+    static AgentsLook lookAt(QQuickItem *body, QQuickItem *flick, int agents)
+    {
+        AgentsLook look;
+        if (!body || !flick) {
+            look.problems << "no map or cards on the page";
+            return look;
+        }
+        look.density = body->property("density").toInt();
+        look.columns = body->property("columns").toInt();
+        look.arrangement = body->property("arrangement").toString();
+        const auto text = [&](const QString &words) {
+            return !MacAgentsRig::shown(body, [&](QQuickItem *item) {
+                return item->inherits("QQuickText") && item->property("text").toString() == words; }).isEmpty();
+        };
+        look.core = text("Jarvis");
+        look.legend = text("Improvement");
+        for (QQuickItem *card : MacAgentsRig::shown(body, [](QQuickItem *item) {
+                 return QString::fromLatin1(item->metaObject()->className()).startsWith("MacCard_"); }))
+            look.tallestGroup = std::max(look.tallestGroup, card->height());
+        const QRectF view = MacAgentsRig::inScene(flick).adjusted(-0.5, -0.5, 0.5, 0.5);
+        look.viewHeight = flick->height();
+        look.scrolls = flick->property("contentHeight").toReal() > flick->height() + 0.5;
+        const QList<QQuickItem *> rows = MacAgentsRig::shown(body, [](QQuickItem *item) {
+            return item->property("agent").isValid() && item->property("selected").isValid(); });
+        if (rows.size() != agents)
+            look.problems << QString("%1 agents on the page, not %2").arg(rows.size()).arg(agents);
+        for (int i = 0; i < rows.size(); ++i) {
+            const QString id = MacAgentsRig::idOf(rows[i]);
+            const QRectF r = MacAgentsRig::inScene(rows[i]);
+            if (r.height() < 28 || r.width() < 120)
+                look.problems << QString("%1 is %2 x %3").arg(id).arg(r.width()).arg(r.height());
+            if (!look.scrolls && !view.contains(r))
+                look.problems << QString("%1 is out of view (%2 to %3 of %4)").arg(id).arg(r.top()).arg(r.bottom()).arg(view.bottom());
+            if (r.left() < view.left() || r.right() > view.right())
+                look.problems << QString("%1 is cut off at the side (%2 to %3 of %4)").arg(id).arg(r.left()).arg(r.right()).arg(view.right());
+            for (int j = 0; j < i; ++j)
+                if (r.intersects(MacAgentsRig::inScene(rows[j])))
+                    look.problems << QString("%1 overlaps %2").arg(id, MacAgentsRig::idOf(rows[j]));
+            QVariant top;
+            QMetaObject::invokeMethod(body, "rowTop", Q_RETURN_ARG(QVariant, top), Q_ARG(QVariant, id));
+            const QVariantMap t = plain(top).toMap();
+            const QRectF told(t.value("x").toReal(), t.value("y").toReal(), t.value("w").toReal(), t.value("h").toReal());
+            const QRectF in = rows[i]->mapRectToItem(body, QRectF(0, 0, rows[i]->width(), rows[i]->height()));
+            if (qAbs(told.y() - in.y()) > 0.5 || qAbs(told.height() - in.height()) > 0.5
+                || !told.adjusted(-0.5, 0, 0.5, 0).contains(QRectF(in.x(), told.y(), in.width(), told.height())))
+                look.problems << QString("rowTop puts %1 at %2,%3 (%4 x %5), it is at %6,%7 (%8 x %9)").arg(id)
+                                     .arg(told.x()).arg(told.y()).arg(told.width()).arg(told.height())
+                                     .arg(in.x()).arg(in.y()).arg(in.width()).arg(in.height());
+        }
+        if (!look.arrangement.isEmpty())
+            lookAtPicture(body, view, look);
+        return look;
+    }
+    // A value QML handed over, as plain lists and maps.
+    static QVariant plain(const QVariant &value)
+    {
+        return value.userType() == qMetaTypeId<QJSValue>() ? value.value<QJSValue>().toVariant() : value;
+    }
+    // The Map's picture, and anything wrong with it: a group over another, over the core or
+    // off the Map's side; the core out of view on a page that doesn't scroll; a group with no
+    // line from the core, or a line that doesn't start on the core's ring and end at its group.
+    static void lookAtPicture(QQuickItem *map, const QRectF &view, AgentsLook &look)
+    {
+        const qreal cardWidth = map->property("cardWidth").toReal(), ring = map->property("ring").toReal();
+        const QPointF centre(map->property("cx").toReal(), map->property("cy").toReal());
+        const QRectF core(centre.x() - 88, centre.y() - 88, 176, 176);
+        QMap<QString, QRectF> groups;
+        for (const QVariant &one : plain(map->property("placed")).toList()) {
+            const QVariantMap p = one.toMap();
+            const QString key = p.value("block").toMap().value("key").toString();
+            const QRectF r(p.value("x").toReal(), p.value("y").toReal(), cardWidth, p.value("h").toReal());
+            if (r.left() < -0.5 || r.right() > map->width() + 0.5)
+                look.problems << QString("the group %1 is off the map (%2 to %3 of %4)").arg(key).arg(r.left()).arg(r.right()).arg(map->width());
+            if (look.core && r.intersects(core))
+                look.problems << QString("the group %1 lies over the core").arg(key);
+            for (auto other = groups.cbegin(); other != groups.cend(); ++other)
+                if (r.intersects(other.value()))
+                    look.problems << QString("the group %1 lies over %2").arg(key, other.key());
+            groups.insert(key, r);
+        }
+        for (auto group = groups.cbegin(); group != groups.cend(); ++group)
+            look.places += QString("%1 %2,%3 ").arg(group.key()).arg(group.value().x()).arg(group.value().y());
+        const QList<QQuickItem *> links = MacAgentsRig::shown(map, [](QQuickItem *item) {
+            return item->property("path").isValid() && item->property("links").isValid(); });
+        look.links = links.size();
+        if (!look.core) {
+            if (!links.isEmpty())
+                look.problems << QString("%1 lines and no core").arg(links.size());
+            return;
+        }
+        if (!look.scrolls && !view.contains(map->mapRectToScene(core)))
+            look.problems << "the core is out of view";
+        static const QRegularExpression number("-?\\d+(?:\\.\\d+)?");
+        QSet<QString> linked;
+        for (QQuickItem *link : links) {
+            const QString key = link->property("key").toString();
+            QList<qreal> n;
+            for (auto found = number.globalMatch(link->property("path").toString()); found.hasNext();)
+                n << found.next().captured().toDouble();
+            if (n.size() < 4 || !groups.contains(key)) {
+                look.problems << QString("a line to %1: %2").arg(key, link->property("path").toString());
+                continue;
+            }
+            const QPointF from(n[0], n[1]), to(n[n.size() - 2], n[n.size() - 1]);
+            if (qAbs(QLineF(centre, from).length() - ring) > 1)
+                look.problems << QString("the line to %1 starts off the core's ring, at %2,%3").arg(key).arg(from.x()).arg(from.y());
+            if (!groups.value(key).adjusted(-0.5, -0.5, 0.5, 0.5).contains(to))
+                look.problems << QString("the line to %1 ends off it, at %2,%3").arg(key).arg(to.x()).arg(to.y());
+            linked << key;
+        }
+        for (auto group = groups.cbegin(); group != groups.cend(); ++group)
+            if (!linked.contains(group.key()))
+                look.problems << QString("no line to the group %1").arg(group.key());
+    }
+    // The agents' ids in the order the Map says they read (the arrow keys' order).
+    static QStringList agentsMapOrder(QQuickItem *map)
+    {
+        QStringList ids;
+        for (const QVariant &agent : plain(map->property("order")).toList())
+            ids << agent.toMap().value("id").toString();
+        return ids;
     }
 
     static QByteArray fixture(const QString &name)
@@ -5112,6 +9942,71 @@ private:
         QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     }
 
+    // A stand-in for the kit's jarvis-models. `connect --json` gives state.json; anything else
+    // is written to a log (its arguments, and for has and key what came on standard input),
+    // and a change puts next.json in state.json's place when there is one.
+    struct ModelsKit {
+        QString dir, log, state, next;
+        ModelsPaths paths;
+        // What was asked, in order; without the looks (`connect --json`) unless looks is true.
+        QStringList calls(bool looks = false) const
+        {
+            QStringList lines;
+            for (const QString &line : QString::fromUtf8(readFile(log)).split('\n', Qt::SkipEmptyParts))
+                if (looks || line != "run [connect] [--json]")
+                    lines << line;
+            return lines;
+        }
+        void clear() const { QFile::remove(log); }
+    };
+    static ModelsKit modelsKit(const QTemporaryDir &dir, const QByteArray &state)
+    {
+        ModelsKit mk;
+        mk.dir = dir.filePath("models-kit");
+        QDir().mkpath(mk.dir);
+        mk.log = mk.dir + "/log";
+        mk.state = mk.dir + "/state.json";
+        mk.next = mk.dir + "/next.json";
+        mk.paths.program = mk.dir + "/jarvis-models";
+        write(mk.state, state);
+        write(mk.dir + "/has.json", R"({"ok": true, "models": []})");
+        write(mk.dir + "/has.code", "0");
+        write(mk.dir + "/test.out", "");
+        write(mk.dir + "/test.code", "0");
+        script(mk.paths.program, "#!/bin/sh\nD='" + mk.dir + "'\n"
+               "{ printf 'run'; for a in \"$@\"; do printf ' [%s]' \"$a\"; done; echo; } >> \"$D/log\"\n"
+               "if [ \"$1 $2\" = 'connect --json' ]; then cat \"$D/state.json\"; exit 0; fi\n"
+               "case \"$1\" in has|key) printf 'stdin [%s]\\n' \"$(cat)\" >> \"$D/log\";; esac\n"
+               "if [ \"$1\" = has ]; then cat \"$D/has.json\"; exit \"$(cat \"$D/has.code\")\"; fi\n"
+               "if [ -f \"$D/fail\" ]; then cat \"$D/fail\" >&2; exit 1; fi\n"
+               "if [ \"$1\" = test ]; then cat \"$D/test.out\"; exit \"$(cat \"$D/test.code\")\"; fi\n"
+               "if [ -f \"$D/next.json\" ]; then mv \"$D/next.json\" \"$D/state.json\"; fi\n"
+               "exit 0\n");
+        return mk;
+    }
+    // What `jarvis-models connect --json` says (tests/fixtures/models, both taken from the kit's
+    // own command): nothing connected, but for the named tools, which are as they are once connected.
+    static QByteArray modelsState(const QStringList &connected, const QString &routing = "off", bool localOn = false)
+    {
+        QJsonObject state = QJsonDocument::fromJson(readFile(QString(FIXTURES) + "/models/fresh.json")).object();
+        const QJsonObject all = QJsonDocument::fromJson(readFile(QString(FIXTURES) + "/models/connected.json")).object();
+        QJsonArray tools = state.value("tools").toArray();
+        QJsonArray ready;
+        for (int i = 0; i < tools.size(); ++i) {
+            const QString id = tools.at(i).toObject().value("tool").toString();
+            if (connected.contains(id))
+                tools[i] = all.value("tools").toArray().at(i);
+            else if (state.value("ready").toArray().contains(id))
+                ready << id;
+        }
+        state.insert("tools", tools);
+        state.insert("ready", ready);
+        state.insert("routing", routing);
+        if (localOn)
+            state.insert("local", all.value("local"));
+        return QJsonDocument(state).toJson();
+    }
+
     static ConnectionPaths connectionPaths(const QTemporaryDir &dir)
     {
         ConnectionPaths paths;
@@ -5123,6 +10018,138 @@ private:
         paths.discordUnit = dir.filePath("units/jarvis-discord.service");
         paths.agentsProgram = dir.filePath("bin/jarvis-agent");
         return paths;
+    }
+
+    // ---- Agent templates: a fake jarvis-routine, and what stands in for the window and Connections ----
+
+    // What `jarvis-routine templates --json` prints: four templates in three categories, the email
+    // replier on. `on` names more that are on, each with when it now runs and at what times.
+    static QByteArray agentTemplatesJson(const QMap<QString, QPair<QString, QStringList>> &on)
+    {
+        const auto row = [&on](const char *key, const char *category, const char *name, const char *summary, const char *type,
+                               const char *when, const QStringList &at, const char *needId, const char *needName,
+                               bool alreadyOn = false) {
+            const bool isOn = alreadyOn || on.contains(key);
+            return QJsonObject{{"key", key}, {"category", category}, {"name", name}, {"summary", summary},
+                               {"what", QString("What %1 does, in a few lines.").arg(name)},
+                               {"never", QString("%1 never sends, posts, pays or deletes without asking.").arg(name)},
+                               {"type", type}, {"when", on.contains(key) ? on.value(key).first : QString(when)},
+                               {"at", QJsonArray::fromStringList(on.contains(key) ? on.value(key).second : at)}, {"folder", ""},
+                               // (the kit wasn't asked what is connected; for the one that is on it gives an
+                               // answer of its own, a wrong one, which what Connections sees now overrides)
+                               {"needs", QJsonArray{QJsonObject{{"id", needId}, {"name", needName},
+                                                                {"connected", alreadyOn ? QJsonValue(false) : QJsonValue()}}}},
+                               {"uses", QJsonArray{}}, {"state", isOn ? "on" : "off"}, {"routine", isOn ? key : ""},
+                               {"unit", ""}, {"mine", false},
+                               // made theirs (a name, notes, weekends), and the tools its job may use
+                               {"called", ""}, {"note", ""}, {"weekends", false}, {"allWeek", false},
+                               {"weekdays", QString(type) == "calendar"},
+                               {"tools", QJsonArray::fromStringList(
+                                    QString(key) == "slack-to-tasks" ? QStringList{"mcp__claude_ai_Slack__slack_search_public", "Bash(jtask add:*)"}
+                                    : QString(key) == "email-replier" ? QStringList{"mcp__claude_ai_Gmail__create_draft"}
+                                    : QString(key) == "inbox-digest" ? QStringList{"mcp__claude_ai_Gmail__search_threads", "WebSearch"}
+                                    : QStringList{"Read", "Glob"})}};
+        };
+        const QJsonArray templates{
+            row("slack-to-tasks", "tasks", "Slack to tasks", "Turns what people ask of you in Slack into tasks.", "calendar",
+                "Weekdays at 09:00, 13:00 and 17:00", {"09:00", "13:00", "17:00"}, "slack", "Slack"),
+            row("email-replier", "email", "Email replier", "Drafts replies to the email that needs one.", "calendar",
+                "Weekdays at 08:00 and 14:00", {"08:00", "14:00"}, "gmail", "Gmail", true),
+            row("inbox-digest", "email", "Inbox digest", "One short list of what came in today.", "calendar",
+                "Weekdays at 17:00", {"17:00"}, "gmail", "Gmail"),
+            row("folder-summary", "files", "Folder summary", "Summarises what lands in a folder.", "watch",
+                "When a file lands in the folder", {}, "folder", "a folder"),
+        };
+        const QJsonArray categories{QJsonObject{{"key", "tasks"}, {"name", "Tasks"}}, QJsonObject{{"key", "email"}, {"name", "Email"}},
+                                    QJsonObject{{"key", "files"}, {"name", "Files and code"}}};
+        return QJsonDocument(QJsonObject{{"lang", "en"}, {"checked", false}, {"categories", categories}, {"templates", templates}})
+            .toJson();
+    }
+
+    // A fake jarvis-routine in the kit's bin. `templates` prints templates.json. `add --template KEY`
+    // switches KEY on (templates.json becomes after-KEY.json), or for the folder one refuses in the
+    // kit's words. Every call is logged, a line each, an argument per [ ]. → the log.
+    static QString templatesKit(const QTemporaryDir &dir, const KitPaths &paths)
+    {
+        const QString log = dir.filePath("routine.log");
+        write(dir.filePath("templates.json"), agentTemplatesJson({}));
+        write(dir.filePath("after-slack-to-tasks.json"),
+              agentTemplatesJson({{"slack-to-tasks", {"Weekdays at 09:00, 13:00 and 17:00", {"09:00", "13:00", "17:00"}}}}));
+        write(dir.filePath("after-inbox-digest.json"), agentTemplatesJson({{"inbox-digest", {"Weekdays at 16:45", {"16:45"}}}}));
+        script(paths.bin + "/jarvis-routine", QString(
+            "#!/bin/sh\nline=; for a in \"$@\"; do line=\"$line[$a]\"; done\necho \"$line\" >> '%1'\ncase \"$1\" in\n"
+            "templates) cat '%2/templates.json';;\n"
+            "add) if [ \"$3\" = folder-summary ]; then\n"
+            "    echo \"I can't find that folder ($6). Give the full path, like ~/Documents/Contracts.\"; exit 1; fi\n"
+            "  [ -f \"%2/after-$3.json\" ] && cp \"%2/after-$3.json\" '%2/templates.json'\n"
+            "  echo \"Agent switched on: $3.\";;\n"
+            "*) echo ok;;\nesac\n").arg(log, dir.path()));
+        return log;
+    }
+
+    // The window (Main.qml) and Connections for a rig that has neither: what the Agents tab asks of
+    // the window is kept in its `calls`; Connections asks a fake claude, where Gmail is connected
+    // and Slack still needs its sign-in. Both live as long as the engine.
+    struct TemplatesShell {
+        QObject *win = nullptr;
+        Connections *connections = nullptr;
+    };
+    static TemplatesShell templatesShell(QQmlApplicationEngine *engine, const QTemporaryDir &dir)
+    {
+        TemplatesShell shell;
+        QQmlComponent window(engine);
+        window.setData("import QtQml\nQtObject {\n property var calls: []\n"
+                       " function usePrompt(text) { calls = calls.concat(['prompt:' + text]) }\n"
+                       " function showView(name) { calls = calls.concat(['view:' + name]) }\n"
+                       " function openSettings(pane) { calls = calls.concat(['settings:' + pane]) }\n}\n",
+                       QUrl("qrc:/TemplatesShellTest.qml"));
+        shell.win = window.create();
+        if (!shell.win) {
+            qWarning("%s", qPrintable(window.errorString()));
+            return shell;
+        }
+        shell.win->setParent(engine);
+        ConnectionPaths paths = connectionPaths(dir);
+        script(paths.claude, QString::fromUtf8("#!/bin/sh\n[ \"$2\" = list ] && printf 'claude.ai Gmail: https://g/mcp - ✔ Connected\\n"
+                                               "claude.ai Slack: https://s/mcp - ! Needs authentication\\n'\nexit 0\n"));
+        script(paths.gh, "#!/bin/sh\nexit 1\n");
+        script(paths.vercel, "#!/bin/sh\nexit 1\n");
+        write(paths.claudeJson, "{}");
+        shell.connections = new Connections(paths, engine);
+        engine->rootContext()->setContextProperty("win", shell.win);
+        engine->rootContext()->setContextProperty("connections", shell.connections);
+        return shell;
+    }
+
+    // The items on screen with this objectName, in the window and its pop-ups (under `under` when given).
+    static QList<QQuickItem *> itemsNamed(QQuickWindow *window, const QString &name, QQuickItem *under = nullptr)
+    {
+        QList<QQuickItem *> found;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+            if (!item->isVisible() || item->opacity() <= 0)
+                return;
+            if (item->objectName() == name)
+                found << item;
+            for (QQuickItem *child : item->childItems())
+                walk(child);
+        };
+        walk(under ? under : window->contentItem());
+        return found;
+    }
+    // The picker's body (AgentTemplates.qml): the item that holds everything in the pop-up.
+    static QQuickItem *bodyOf(QQuickWindow *window)
+    {
+        QQuickItem *row = itemsNamed(window, "templatesDescribe").value(0);
+        while (row && !row->property("sourceComponent").isValid())   // up to the Loader that is the pop-up's content
+            row = row->parentItem();
+        return row;
+    }
+    // A click in the middle of an item.
+    static void clickOn(QQuickWindow *window, QQuickItem *item)
+    {
+        QVERIFY(item);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
     }
 
     // A kit with one agent, one slash command and switches, for the Settings
@@ -5147,6 +10174,115 @@ private:
                 "suggestions) echo '{\"items\": []}';;\n*) echo ok;;\nesac\n").arg(log));
             QDir().mkpath(paths.claudeHome + "/commands");
             write(paths.claudeHome + "/commands/review-pr.md", "---\ndescription: Review a pull request and list what to change\n---\nReview it.\n");
+        }
+    };
+
+    // The window as it ships on a Mac (the real Main.qml), with a fake kit and a fake claude.
+    // On a Qt older than 6.5 (this test machine's 6.4) without the Linux settings and reading
+    // pop-ups and Material's corner scale, which need 6.5 (as in macShellEscClosesPopupsFirst).
+    struct MacShell {
+        QTemporaryDir dir;
+        MacKit mk;   // the kit's programs (a test may write another over one before open())
+        std::unique_ptr<Backend> backend;
+        std::unique_ptr<Kit> kit;
+        std::unique_ptr<Connections> connections;
+        std::unique_ptr<Theme> theme;
+        std::unique_ptr<Translator> translator;
+        QStringList problems;
+        QtMessageHandler previous = nullptr;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *window = nullptr;
+
+        ~MacShell()
+        {
+            engine.reset();
+            if (previous)
+                qInstallMessageHandler(previous);
+        }
+        QString chatsFolder() const { return dir.filePath("data") + "/conversations"; }
+        // A saved chat, before the window opens (newer ones come first in the list).
+        bool chat(const QString &id, const QString &title, qint64 updated, const QJsonArray &entries = {})
+        {
+            ConversationStore store(chatsFolder());
+            return store.save(Conversation{id, title, "", dir.path(), updated, updated, entries});
+        }
+        bool open(const QString &claudeScript = "#!/bin/sh\ncat > /dev/null\nexec sleep 30\n", const QSize &size = QSize())
+        {
+            backend = std::make_unique<Backend>(fakePaths(dir, claudeScript));
+            kit = std::make_unique<Kit>(mk.paths);
+            connections = std::make_unique<Connections>(connectionPaths(dir));
+            theme = std::make_unique<Theme>(dir.path());
+            translator = std::make_unique<Translator>(dir.path() + "/language", ":/i18n");
+            previous = installQmlProblemCatcher(&problems);
+            engine = std::make_unique<QQmlApplicationEngine>();
+            QQmlContext *context = engine->rootContext();
+            context->setContextProperty("translator", translator.get());
+            context->setContextProperty("theme", theme.get());
+            context->setContextProperty("backend", backend.get());
+            context->setContextProperty("kit", kit.get());
+            context->setContextProperty("connections", connections.get());
+            context->setContextProperty("mod", QStringLiteral("⌘"));
+            context->setContextProperty("isMac", true);
+            context->setContextProperty("isWindows", false);
+            context->setContextProperty("macUnifiedTitleBar", true);
+            context->setContextProperty("monoFont", QStringLiteral("monospace"));
+            QFile mainFile(":/Main.qml");
+            if (!mainFile.open(QIODevice::ReadOnly))
+                return false;
+            QString main = QString::fromUtf8(mainFile.readAll());
+            if (QLibraryInfo::version() < QVersionNumber(6, 5)) {
+                for (const auto &[from, to] : std::vector<std::pair<QString, QString>>{
+                         {"    Material.roundedScale: theme.radius\n", ""},
+                         {"    SettingsPanel { id: settings;", "    Popup { id: settings;"},
+                         {"    ReaderPopup { id: reader;", "    Popup { function show(title, text) { open() } id: reader;"}}) {
+                    if (!main.contains(from))
+                        return false;
+                    main.replace(from, to);
+                }
+            }
+            engine->loadData(main.toUtf8(), QUrl("qrc:/Main.qml"));
+            if (engine->rootObjects().isEmpty())
+                return false;
+            window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+            if (!window)
+                return false;
+            if (size.isValid())
+                window->resize(size);
+            return QTest::qWaitForWindowExposed(window);
+        }
+        QVariant eval(const QString &code)
+        {
+            QQmlExpression expression(qmlContext(window), window, code);
+            const QVariant value = expression.evaluate();
+            if (expression.hasError())
+                qWarning() << "qrc:/ test expression:" << expression.error().toString();
+            return value;
+        }
+        QString view() { return eval("win.view").toString(); }
+        QQuickItem *sidebar() { return eval("macSidebarLoader.item").value<QQuickItem *>(); }
+        // The sidebar's row with this title (a chat's, or New Chat's own row at the top).
+        QQuickItem *row(const QString &title)
+        {
+            QList<QQuickItem *> todo{sidebar()};
+            while (!todo.isEmpty()) {
+                QQuickItem *item = todo.takeFirst();
+                if (!item)
+                    continue;
+                if (item->property("unread").isValid() && item->property("running").isValid() && item->isVisible()
+                    && item->property("text").toString() == title)
+                    return item;
+                todo += item->childItems();
+            }
+            return nullptr;
+        }
+        QPoint middleOf(QQuickItem *item) const { return item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint(); }
+        void click(QQuickItem *item) { QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, middleOf(item)); }
+        // What QML said that it shouldn't have. (This test machine's older Qt says this one
+        // about Main.qml; the shell's other tests leave it out too.)
+        QString said()
+        {
+            problems.removeIf([](const QString &p) { return p.contains("containerStyle"); });
+            return problems.join("\n");
         }
     };
 
@@ -5190,6 +10326,7 @@ ApplicationWindow {
         context->setContextProperty("connections", &connections);
         context->setContextProperty("mod", mac ? QStringLiteral("⌘") : QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", mac);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", mac);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         QFile mainFile(":/Main.qml");

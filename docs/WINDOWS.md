@@ -287,7 +287,10 @@ runs were blocked on the PC it was built on): the first real install is its firs
 
 ## Jarvis Chat (the window)
 
-The chat window from Omarchy and the Mac. The installer offers it; later, in Git Bash:
+The chat window from Omarchy and the Mac, with the Mac's design: the sidebar, the palette (Ctrl+K) and Settings in a
+window of its own (Ctrl+,), with Windows' keys and your accent colour. The ready-made window on the `windows-v1`
+prerelease was built before this and still has the older look until a new one is published; a PC with Qt builds the
+new one from the sources. `JARVIS_CHAT_LOOK=classic` keeps the older look. The installer offers it; later, in Git Bash:
 
 ```
 jarvis-kit apps

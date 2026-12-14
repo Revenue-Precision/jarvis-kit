@@ -8,6 +8,7 @@
 #   jarvis-tell recent [N]   the last N lines told (default 20)
 # Every line is kept in ~/.local/state/jarvis/told.tsv (history: the morning brief and the weekly report read it)
 # and said.tsv (the HUD island's "what Jarvis said").
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 ST=~/.local/state/jarvis; mkdir -p "$ST"; DB=$ST/told.json; LOG=$ST/told.tsv
 [ "${1:-}" = recent ] && { tail -n "${2:-20}" "$LOG" 2>/dev/null | tac; exit 0; }

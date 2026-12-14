@@ -21,7 +21,7 @@ import "pages"
 // the right instead of a pop-up. The HUD look stays as it is on every computer.
 FocusScope {
     id: tab
-    signal readRequested(string title, string markdown)
+    signal readRequested(string title, string markdown, string path)
     // The window's theme; inside the tab, `theme` is the tab's look (below).
     property var appTheme
 
@@ -101,7 +101,7 @@ FocusScope {
     property string macInspector: ""
     onMacInspectorChanged: selectedSuggestion = ""
     // The HUD look has its own pop-ups: the inspector closes when the look changes.
-    onMacPlainChanged: if (!macPlain) macInspector = ""
+    onMacPlainChanged: if (!macPlain) { macInspector = ""; if (mode === "templates") mode = "map" }
     // Read by Main.qml's toolbar: no title in the toolbar, the canvas behind, the items below.
     readonly property string macTitle: ""
     readonly property var macBackground: macPlain ? (mode === "list" ? appTheme.background : appTheme.canvas) : undefined
@@ -127,18 +127,34 @@ FocusScope {
     // ⌘R on a Mac (Main.qml calls it on the view).
     signal refreshRequested()
     onRefreshRequested: refresh()
-    // New Agent: Jarvis makes one in the chat, from what you tell it.
+    // New Agent: the kit's ready-made agents to switch on (AgentTemplates.qml), where
+    // it has them (jarvis-routine, with Jarvis for Mac). Without them, and from
+    // "Describe Your Own…" there, Jarvis makes one in the chat from what you tell it.
+    // On the Templates page the ready-made ones are already in front of the person: there
+    // New Agent is one of their own.
     function newAgent() {
+        if (kit.hasAgentTemplates && !templatesMode) templatePicker.show()
+        else describeAgent()
+    }
+    function describeAgent() {
         if (typeof win !== "undefined" && win.usePrompt) win.usePrompt(qsTr("Make me a new scheduled agent that "))
     }
 
     // ---- state ----
-    property string mode: "map"          // map, cards or list
+    property string mode: "map"          // map, cards or list; on a Mac (Plain) also templates
+    // The Templates tab: the kit's ready-made agents, as a page (pages/MacAgentTemplates.qml).
+    readonly property bool templatesMode: macPlain && mode === "templates"
+    onTemplatesModeChanged: if (templatesMode) { macInspector = ""; loadTemplates() }
+    function loadTemplates() {
+        kit.loadAgentTemplates(typeof translator !== "undefined" && translator.language ? translator.language : "")
+        // what is connected, so a template that needs Slack can say it isn't
+        if (typeof connections !== "undefined" && connections && !connections.checking) connections.refresh()
+    }
     property bool animate: true
     readonly property bool keysVisible: keys.opened
     property string currentId: ""
     property real now: Date.now()
-    readonly property bool viewMode: kit.hasAgentsView && mode !== "list"
+    readonly property bool viewMode: kit.hasAgentsView && mode !== "list" && mode !== "templates"
     readonly property var agents: kit.agentsView.agents || []
     readonly property var groups: kit.agentsView.groups || []
     readonly property real nextReviewMs: kit.agentsView.nextReviewMs || 0
@@ -160,8 +176,11 @@ FocusScope {
         for (const s of shownSuggestions) if (s.id === selectedSuggestion) return s
         return null
     }
-    // The agents in the order they're drawn: the left blocks, then the right.
+    // The agents in the order they're drawn: the left blocks, then the right. The Mac's Map
+    // puts the groups where they fit the page, and says the order they then read in.
     readonly property var ordered: {
+        const laidOut = macPlain && mode === "map" && macLoader.item ? macLoader.item.mapOrder : null
+        if (laidOut && laidOut.length === agents.length) return laidOut
         const out = []
         for (let side = 0; side < 2; ++side)
             for (const g of groups)
@@ -280,10 +299,12 @@ FocusScope {
         if (focusAsk) panel.focusAsk()
     }
     function openSuggestions() { if (macPlain) macInspector = "suggestions"; else suggestions.open() }
-    function talk(id) { if (id) kit.agentTalk(id) }
+    // Talk and Resume open as a chat here (Main.qml starts it once the kit has
+    // said what the agent is); the chat's Continue in Terminal still leads to a terminal.
+    function talk(id) { if (id) kit.agentChat("talk", id) }
     function resume(id) {
         const a = agents.find(function (x) { return x.id === id })
-        if (a && a.sessionId) kit.agentResume(id)
+        if (a && a.sessionId) kit.agentChat("resume", id)
     }
     function openReport(id) {
         const a = agents.find(function (x) { return x.id === id })
@@ -332,6 +353,7 @@ FocusScope {
     // Esc, from the window: the innermost thing open closes; false when nothing was.
     function closeTop() {
         if (keys.opened) { keys.close(); return true }
+        if (templatePicker.opened) { templatePicker.dismiss(); return true }
         if (macPlain && macInspector === "agent" && macLoader.item && macLoader.item.askFocused) { macLoader.item.leaveAsk(); return true }
         if (macPlain && macInspector !== "") { macInspector = ""; forceActiveFocus(); return true }
         if (panel.opened && panel.askFocused) { panel.leaveAsk(); return true }
@@ -358,7 +380,7 @@ FocusScope {
         let handled = true
         if (key === Qt.Key_R) refresh()
         else if (key === Qt.Key_H) setTheme(hud ? "plain" : "hud")
-        else if (mode === "list") handled = false
+        else if (mode === "list" || mode === "templates") handled = false   // no agents to move among
         // Up and down pick a suggestion in the open panel (when it has some) or the suggestions.
         else if ((key === Qt.Key_Up || key === Qt.Key_Down) && (suggestionsShown || (panelShown && panelSuggestions.length > 0)))
             moveSuggestion(key === Qt.Key_Up ? -1 : 1)
@@ -408,7 +430,7 @@ FocusScope {
         active: !kit.hasAgentsView
         sourceComponent: AgentsList {
             note: qsTr("The agents view (your scheduled agents on a map, with their reports and questions) needs a newer kit. Update the kit to get it.")
-            onReadRequested: (title, markdown) => tab.readRequested(title, markdown)
+            onReadRequested: (title, markdown, path) => tab.readRequested(title, markdown, path)
         }
     }
 
@@ -611,7 +633,7 @@ FocusScope {
                 active: kit.hasAgentsView && tab.mode === "list" && !tab.macPlain
                 sourceComponent: AgentsList {
                     showHeader: false
-                    onReadRequested: (title, markdown) => tab.readRequested(title, markdown)
+                    onReadRequested: (title, markdown, path) => tab.readRequested(title, markdown, path)
                 }
             }
         }
@@ -629,6 +651,7 @@ FocusScope {
 
     AgentPanel { id: panel; objectName: "agentPanel" }
     AgentSuggestions { id: suggestions }
+    AgentTemplates { id: templatePicker }
 
     // The Mac toolbar's items (Plain look): Map | Cards | List, Suggestions,
     // New Agent, ⋯ and the inspector toggle (SPEC 4.5; pages/MacAgentsToolbar.qml).
@@ -691,7 +714,7 @@ FocusScope {
                     ["← ↑ → ↓", qsTr("Pick an agent")],
                     [qsTr("Space / Enter"), qsTr("Open the agent: what it did last, in full")],
                     ["U", qsTr("Ask or tell the agent something")],
-                    ["T", qsTr("Talk to the agent in a terminal and change how it works")],
+                    ["T", qsTr("Talk to the agent in a chat and change how it works")],
                     ["L", qsTr("Resume the session that did its last run")],
                     ["O", qsTr("Open the full report")],
                     ["S", qsTr("Get suggestions (for the open agent, or all)")],

@@ -88,6 +88,10 @@ for f in sox pmset open pbcopy screencapture shortcuts sys-say; do printf '#!/bi
 printf '#!/bin/bash\necho "copied text here"\n' > "$FAKE/pbpaste"
 chmod +x "$FAKE"/*
 export FAKE_STATE=$T/fakestate; mkdir -p "$FAKE_STATE"
+# Jarvis's say ends in macOS's own say (/usr/bin/say) when no stand-in is named. On a real Mac that speaks out loud
+# ("I need your OK. Send the invoice to Acme?"), so every test gets a quiet one; a check that wants its own still names it.
+printf '#!/bin/bash\necho "say $*" >> "%s/said.log"; exit 0\n' "$FAKE_STATE" > "$FAKE/quiet-say"
+chmod +x "$FAKE/quiet-say"; export JARVIS_MAC_SAY=$FAKE/quiet-say JARVIS_SYSTEM_SAY=$FAKE/quiet-say
 M() { env HOME="$H" JARVIS_OS_OVERRIDE=Darwin PATH="$FAKE:$PATH" JARVIS_HS="$FAKE/hs" "$@"; }   # run something "on the Mac"
 
 # ---------------------------------------------------------------- 1. dry run
@@ -174,9 +178,17 @@ check "notify-send -p prints an id; -r keeps it" "id=\$(M '$S/notify-send' -a Ja
 ( M "$S/notify-send" -a Jarvis -t 20000 -A done="Done ✓" -A later="Not yet" "Doing this now?" "Pay the hosting invoice" > "$T/notify.out" ) &
 for _ in $(seq 40); do ls "$ST"/notify/*.json >/dev/null 2>&1 && break; sleep 0.1; done
 nid=$(M "$B/jarvis-needs" list --json | jq -r '.items[] | select(.kind=="notify") | .id')
-check "a notification with buttons waits, and shows on the Needs-you list" "[ -n '$nid' ] && M '$B/jarvis-needs' list --json | jq -e '.items[0].actions | map(.key) == [\"done\",\"later\"]'"
+check "a notification with buttons waits, and shows on the Needs-you list" "[ -n '$nid' ] && M '$B/jarvis-needs' list --json | jq -e '.items[0].actions | map(.key) == [\"done\",\"later\",\"dismiss\"]'"
 M "$B/jarvis-needs" act "$nid" later; wait
 check "...answering it there hands the key back to the waiting script" "grep -qx later '$T/notify.out' && [ -z \"\$(ls '$ST/notify' | grep -v next)\" ]"
+( M "$S/notify-send" -a Jarvis -t 20000 -A open="Open" "Marketing" "The post is scheduled" > "$T/notify2.out" ) &
+for _ in $(seq 50); do nid=$(M "$B/jarvis-needs" list --json | jq -r '.items[] | select(.kind=="notify") | .id'); [ -n "$nid" ] && break; sleep 0.1; done
+M "$B/jarvis-needs" act "$nid" dismiss; wait
+check "...Dismiss takes one notification off the list, and the waiting script hears no button" "[ ! -s '$T/notify2.out' ] && [ \"\$(M '$B/jarvis-needs' list --json | jq '[.items[] | select(.kind==\"notify\")] | length')\" = 0 ]"
+# Dismiss All Updates: one jarvis-needs per row, all at the same moment
+pids=(); for i in $(seq 12); do M "$B/jarvis-needs" act "job:race-$i" dismiss 2> "$T/race-$i.err" & pids+=($!); done
+rc=0; for p in "${pids[@]}"; do wait "$p" || rc=1; done
+check "...dismissing many at once: none fails and none is lost" "[ $rc = 0 ] && ! cat '$T'/race-*.err | grep -q . && [ \"\$(jq '[keys[] | select(startswith(\"job:race-\"))] | length' '$ST/needs/seen.json')\" = 12 ]"
 check "pw-record is sox" "M '$S/pw-record' --rate 16000 --channels 1 '$T/a.wav'; grep -q 'sox -q -d -r 16000 -c 1 -b 16 $T/a.wav' '$FAKE_STATE/misc.log'"
 # the recorder keeps running after voice-command has gone: whoever waits for voice-command's output must not wait for it
 printf '#!/bin/bash\nsleep 3\n' > "$T/slow-sox"; chmod +x "$T/slow-sox"; mkdir -p "$T/slowbin"; cp "$T/slow-sox" "$T/slowbin/sox"

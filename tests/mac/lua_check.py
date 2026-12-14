@@ -150,6 +150,35 @@ def kinds(t):
     return [e for e in els() if e.type == t]
 
 
+# The island is two canvases: the picture (pill), which lets every click through, and one exactly the island's size
+# that takes its clicks (hit). MOCK.click is a click at a point of the screen, as macOS and Hammerspoon deal with it.
+hit = J.hud.hit
+same = lua.eval("function(a, b) return rawequal(a, b) end")
+BAR = 38   # the mock screen's menu bar (and notch) height; the screen is 1512 wide with a 190-point notch: 661 to 851
+
+
+def click(x, y, button=None):
+    """(what took the click, the id it reported): ("hit", "island"), ("hit", None) for a click the click canvas took
+    and did nothing with, (None, None) for one that went through to what is under Jarvis (the menu bar, a window)."""
+    took, cid = MOCK.click(x, y, button)
+    name = None if took is None else "hit" if same(took, hit) else "pill" if same(took, pill) else "other"
+    return name, cid
+
+
+def over_bar():
+    """which of the island's two canvases lie over any part of the menu bar, drawn there or not"""
+    return [n for n, c in (("pill", pill), ("hit", hit)) if c._shown and c._frame.y < BAR]
+
+
+def frame(c):
+    return tuple(float(c._frame[k]) for k in ("x", "y", "w", "h"))
+
+
+toggled = []                      # clicks that opened Needs You: the tray's own toggle is put back further down
+tray_toggle = J.tray.toggle
+J.tray.toggle = lambda *a: toggled.append(1)
+
+
 def plain_mac_text(s):
     """No emoji and no Linux-desktop glyphs: letters, digits, punctuation, and the few signs a Mac itself uses."""
     return all(ord(ch) < 0x2000 or ch in "…“”‘’·›—–⌃⌥⇧⌘↩⎋⇥⌫←→↑↓" for ch in s)
@@ -178,6 +207,16 @@ check("things need you: the island says so", pill._shown and "2 need you" in wor
 check("...as a quiet island: the notch and 52 points each side, no row under it, an orange hand and the count",
       J.hud.kind == "quiet" and pill._frame.w - 48 == 190 + 104 and any(e.strokeColor is not None and e.strokeColor.green < 0.7 and e.strokeColor.red == 1 for e in kinds("segments")[2:])
       and [str(e.text) for e in kinds("text") if str(e.text)] == ["2"], str([str(e.text) for e in kinds("text")]))
+check("its clicks are taken by a canvas exactly the island's size: the notch, the two wings, the menu bar's height",
+      hit._shown and frame(hit) == (609, 0, 294, BAR) and frame(pill) == (585, 0, 342, 60), f"{frame(hit)} {frame(pill)}")
+check("...the picture, with the room round the island for its corners and shadow, takes none: a click there goes through",
+      [click(590, 19), click(605, 30), click(920, 10), click(756, 50), click(900, 45)] == [(None, None)] * 5)
+n0 = len(calls("task"))
+check("a click on a wing opens Needs You", click(880, 19) == ("hit", "island") and toggled == [1] and len(calls("task")) == n0, str(toggled))
+hit._mouse(hit, "mouseDown", "_canvas_", 5, 5); hit._mouse(hit, "mouseUp", "island", 5, 5)
+check("...and nothing but a button going down on the island's own shape does (not a click the canvas reports for its bare ground)",
+      toggled == [1] and len(calls("task")) == n0)
+del toggled[:]
 J.hud.info = to_lua({"agents": 1, "meeting": "Pricing review in 12m", "focus": 18}); J.hud.render()
 check("the quiet line is words, not emoji", plain_mac_text(words()) and "1 job running" in words() and "Pricing review in 12 min" in words() and "Focus 18 min" in words(), words())
 import time as _t
@@ -193,6 +232,9 @@ hud("listening")
 check("...but Jarvis listening still shows there", pill._shown and "Listening" in words(), words())
 check("listening: a live level of seven bars on the left and the time on the right", len([e for e in kinds("rectangle") if e.frame.w == 3]) == 7
       and any(e.id == "elapsed" and str(e.text) == "0:00" for e in kinds("text")), str([str(e.text) for e in kinds("text")]))
+bars = lambda: [round(float(e.frame.h), 3) for e in kinds("rectangle") if e.frame.w == 3]
+b0 = bars(); J.hud.pulse.fn()
+check("...and the level moves from frame to frame", len(bars()) == 7 and bars() != b0, f"{b0} {bars()}")
 hud("listening", "put Safari on the left half")
 check("...and your words as you say them, the word still forming fainter, then a caret", words() == "put Safari on the left half"
       and any(e.id == "caret" for e in els()) and [r.attrs.color.alpha for r in [e for e in kinds("text") if e.id == "words"][0].text.runs.values()] == [1, 0.5])
@@ -216,8 +258,15 @@ check("...and stays for its few seconds once Jarvis is idle", pill._shown and wo
 hud("thinking", "Looking at Quarterly numbers…")
 check("a status line from Jarvis is not put in quotation marks", words() == "Looking at Quarterly numbers…", words())
 check("working: a spinner, and a stop button that does what Stop Talking does", len(kinds("arc")) == 1 and any(e.id == "stop" for e in els()))
-n0 = len(calls("task")); pill._mouse(pill, "mouseDown", "stop", 300, 18)
-check("...clicking stop runs jarvis-dismiss", any(c[0].endswith("/jarvis-dismiss") for c in calls("task")[n0:]))
+a0 = kinds("arc")[0].startAngle; J.hud.pulse.fn(); J.hud.pulse.fn()   # two frames of the 30-a-second timer
+check("...the spinner turns: a frame of the animation moves it (start() used to replace the function that draws a frame with a timer)",
+      kinds("arc")[0].startAngle != a0, f"{a0} {kinds('arc')[0].startAngle}")
+stop = [e for e in els() if e.id == "stop"][0]
+n0 = len(calls("task")); took = click(pill._frame.x + stop.center.x, pill._frame.y + stop.center.y)
+check("...clicking stop runs jarvis-dismiss", took == ("hit", "stop") and any(c[0].endswith("/jarvis-dismiss") for c in calls("task")[n0:]), str(took))
+n0 = len(calls("task")); took = click(pill._frame.x + stop.center.x - 40, pill._frame.y + stop.center.y)
+check("...and a click on the island beside it doesn't (with nothing needing you, it shows what Jarvis said)",
+      took == ("hit", "island") and [c[0].rsplit("/", 1)[-1] for c in calls("task")[n0:]] == ["jarvis-said"] and toggled == [], str(took))
 hud("idle")
 MOCK.display.ReduceMotion = True
 hud("speaking", "Still.")
@@ -234,8 +283,94 @@ MOCK.display.IncreaseContrast = False
 J.cfg.hud.notch = False
 hud("idle"); J.hud.setNeeds(2)
 check("a screen without a notch: a dark capsule 32 tall, 6 under the menu bar, with a faint edge",
-      pill._shown and pill[1].type == "rectangle" and pill[1].frame.h == 32 and pill[1].frame.y == 38 + 6 and abs(pill[2].strokeColor.alpha - 0.14) < 0.01)
+      pill._shown and pill[1].type == "rectangle" and pill[1].frame.h == 32 and pill._frame.y + pill[1].frame.y == 38 + 6 and abs(pill[2].strokeColor.alpha - 0.14) < 0.01)
+# The report from a MacBook Air: the capsule showed "32" and Jarvis's own menu bar icon, right above the capsule's right
+# end, couldn't be clicked. The canvas began at the top of the screen and took every click in its frame.
+check("...no part of it is over the menu bar, drawn or clear: its canvases start where the menu bar ends",
+      over_bar() == [] and frame(pill) == (658, BAR, 196, 60) and frame(hit) == (672, BAR + 6, 168, 32), f"{frame(pill)} {frame(hit)}")
+check("...so a menu bar icon above the capsule can be clicked, anywhere along it",
+      all(click(x, y) == (None, None) for x in (660, 680, 756, 830, 839, 850) for y in (0, 19, 37)))
+check("...and a click beside the capsule, in the room for its shadow, goes to the window under it",
+      [click(665, 60), click(846, 60), click(756, 41), click(756, 84), click(700, 90)] == [(None, None)] * 5)
+n0 = len(calls("task"))
+check("...a click in a corner the capsule's rounding leaves clear does nothing",
+      click(673, 45) == ("hit", None) and click(839, 75) == ("hit", None) and toggled == [] and len(calls("task")) == n0)
+check("...and a click on the capsule opens Needs You", click(830, 60) == ("hit", "island") and toggled == [1] and len(calls("task")) == n0, str(toggled))
+del toggled[:]
+for state, text, kind in (("listening", "put Safari on the left half", "listening"), ("thinking", "Looking at Safari…", "working"), ("speaking", "Safari is on the left.", "speaking")):
+    hud(state, text)
+    check(f"...{state}: the capsule grows downwards and still keeps off the menu bar",
+          J.hud.kind == kind and pill[1].type == "rectangle" and over_bar() == [] and pill._frame.y == BAR and hit._frame.y == BAR + 6
+          and click(756, 19) == (None, None) and click(756, 60)[0] == "hit", f"{J.hud.kind} {frame(pill)} {frame(hit)}")
+    if kind == "working":
+        stop = [e for e in els() if e.id == "stop"][0]
+        n0 = len(calls("task")); took = click(pill._frame.x + stop.center.x, pill._frame.y + stop.center.y)
+        check("...and its stop button works there too", took == ("hit", "stop") and any(c[0].endswith("/jarvis-dismiss") for c in calls("task")[n0:]), str(took))
+del toggled[:]
+hud("idle")
 J.hud.setNeeds(0); J.cfg.hud.notch = None
+
+# On a notch the quiet island's wings are in the menu bar. With hud.wings = "auto" it leaves the menu bar to whatever
+# is there already (the default, on, always spreads there: checked after these).
+J.hud.setNeeds(2)
+J.cfg.hud.wings = "auto"
+wings = lambda: pill._shown and J.hud.kind == "quiet" and pill[1].type == "segments" and frame(hit) == (609, 0, 294, BAR)
+# the drop: the notch's own width, grown down out of it by a row for the chips (it used to be a capsule under the bar)
+capsule = lambda: (pill._shown and J.hud.kind == "quiet" and pill[1].type == "segments" and pill._frame.y == 0
+                   and frame(hit) == (661, 0, 190, BAR + 26) and "2 need you" in words())
+icon = lambda x, w=30: to_lua({"x": x, "y": 0, "w": w, "h": BAR})
+check("on a notch with the menu bar clear either side: the wings", wings() and click(880, 19) == ("hit", "island"), f"{frame(pill)} {frame(hit)}")
+del toggled[:]
+MOCK.menubarFrame = icon(880); J.hud.render()
+check("Jarvis's own menu bar icon is where the right wing would be: the quiet island keeps to the notch and grows down out of it, still saying what needs you",
+      capsule() and [str(e.text) for e in kinds("text") if str(e.text)] == ["2"], f"{J.hud.kind} {frame(pill)} {frame(hit)} {words()}")
+check("...and the icon can be clicked", all(click(x, 19) == (None, None) for x in (881, 895, 909)) and toggled == [])
+MOCK.menubarFrame = icon(912); J.hud.render()
+check("...the wing's inverted corner counts as the wing", capsule())
+MOCK.menubarFrame = icon(913); J.hud.render()
+check("...an icon just clear of it leaves the wings where they are", wings())
+MOCK.menubarFrame = icon(840, 30); J.hud.render()
+check("...one that only just pokes out from behind the notch is under the wing too", capsule())
+hud("listening")
+check("while Jarvis listens the island still grows out of the notch, as before (a few seconds at a time)",
+      J.hud.kind == "listening" and pill[1].type == "segments" and pill._frame.y == 0 and hit._frame.y == 0)
+hud("idle")
+MOCK.menubarFrame = False; J.hud.render()
+check("an icon that isn't in the menu bar is in nobody's way", wings())
+n_err = len(from_lua(J.errors) or [])
+MOCK.menubarFrame = "missing"; J.hud.render()
+check("a Hammerspoon that can't say where the icon is: the wings, and no error", wings() and len(from_lua(J.errors) or []) == n_err)
+MOCK.menubarFrame = icon(1290)
+# other apps' icons: the window server's list of windows (one call, kept for ten seconds)
+item = lambda x, y=0, w=28, h=24, layer=25, owner="Dropbox": {"kCGWindowLayer": layer, "kCGWindowOwnerName": owner, "kCGWindowBounds": {"X": x, "Y": y, "Width": w, "Height": h}}
+MOCK.cgWindows = to_lua([item(1400), item(870)]); J.hud.icons = None; J.hud.render()
+check("another app's menu bar icon under the right wing: the drop too", capsule() and click(884, 12) == (None, None), f"{J.hud.kind} {frame(hit)}")
+MOCK.cgWindows = to_lua([item(1000), item(860, layer=0, owner="Safari"), item(0, w=1512, h=BAR, owner="Window Server"), item(870, y=300), item(880, h=200), item(700, layer=24)])
+J.hud.icons = None; J.hud.render()
+check("...but not an icon clear of the wing, a window that isn't an icon's, the menu bar itself or something further down the screen", wings())
+n0 = len(calls("windowList")); J.hud.render(); J.hud.render(); J.hud.render()
+check("...the list of windows is kept, not read at every redraw", len(calls("windowList")) == n0)
+MOCK.cgWindows = to_lua([]); J.hud.icons = None
+# the menus of the app in front, on the left (one Accessibility read when the app in front changes)
+tree = lua.eval("hs.axuielement.applicationElement()")
+menus = lua.eval("""function(edge) return { attributeValue = function(_, name) if name == "AXChildren" then return {
+  { attributeValue = function(_, n) if n == "AXFrame" then return { x = 10, y = 0, w = 40, h = 24 } end end },
+  { attributeValue = function(_, n) if n == "AXFrame" then return { x = edge - 60, y = 0, w = 60, h = 24 } end end } } end end } end""")
+tree.attrs.AXMenuBar = menus(640); J.hud.checkMenus()
+check("the app in front has menus that reach the left wing: the same drop (the island used to hide, and say nothing)", capsule(), f"{J.hud.kind} {frame(hit)}")
+tree.attrs.AXMenuBar = menus(599); n0 = len(calls("windowList")); J.hud.checkMenus()
+check("...menus that stop short of it: the wings again", wings())
+J.cfg.hud.wings = False; J.hud.render()
+check("hud.wings off: the drop under the notch even with the menu bar clear, so it never moves", capsule(), f"{J.hud.kind} {frame(hit)}")
+tree.attrs.AXMenuBar = menus(640); J.hud.checkMenus()
+J.cfg.hud.wings = True; J.hud.render()
+check("hud.wings on (the default): the wings across the menu bar even when the app's menus reach them", wings(), f"{J.hud.kind} {frame(hit)}")
+MOCK.menubarFrame = icon(880); J.hud.render()
+check("...and with a menu bar icon under the right wing too, so it never moves", wings(), f"{J.hud.kind} {frame(hit)}")
+MOCK.menubarFrame = icon(1290)
+check("...and the icons on the right are looked at afresh when the app in front changes", len(calls("windowList")) == n0 + 1)
+tree.attrs.AXMenuBar = None; J.hud.checkMenus()
+J.hud.setNeeds(0)
 MOCK.display.IncreaseContrast = False
 hud("idle")
 J.hud.reload("overlay"); hud("thinking", "open safari")
@@ -250,11 +385,11 @@ hud("speaking", "one"); hud("idle"); hud("speaking", "two"); MOCK.advance()
 check("idle and active again within a moment: the island stays (no fade-out left running to hide it)", pill._shown and words() == "two", words())
 hud("idle")
 J.hud.setNeeds(1)
-MOCK.buttons = to_lua({"right": True}); n0 = len(calls("task"))
-pill._mouse(pill, "mouseDown", "island", 20, 10)
-check("right-click on the island stops Jarvis talking", any(c[0].endswith("/say-stop") for c in calls("task")[n0:]))
-MOCK.buttons = to_lua({"left": True})
+n0 = len(calls("task")); took = click(880, 19, "right")
+check("right-click on the island stops Jarvis talking", took == ("hit", "island") and any(c[0].endswith("/say-stop") for c in calls("task")[n0:]) and toggled == [], str(took))
 J.hud.setNeeds(0)
+check("when the island goes, so does the canvas that takes its clicks", not pill._shown and not hit._shown and click(880, 19) == (None, None))
+J.tray.toggle = tray_toggle
 J.cfg.hud.island = False
 r = cli("hud", "say", "Nobody home.")
 check("with the island off, hud say says so (the caller sends a notification instead)", not r["ok"] and "island" in r.get("error", ""), str(r))
@@ -363,7 +498,7 @@ class Ev:
     def __init__(self, kind, code=0, raw=0): self.kind, self.code, self.raw = kind, code, raw
     def getType(self, *a): return self.kind
     def getKeyCode(self, *a): return self.code
-    def getFlags(self, *a): return to_lua({"alt": bool(self.raw & (RIGHT_OPT | LEFT_OPT))})
+    def getFlags(self, *a): return to_lua({"alt": bool(self.raw & (RIGHT_OPT | LEFT_OPT)), "ctrl": bool(self.raw & 0x2000)})
     def rawFlags(self, *a): return self.raw
 
 
@@ -388,6 +523,31 @@ hud("idle")
 d = rebind(holdKey="capslock")
 check("a holdKey Jarvis doesn't know is listed, not silently ignored", any(x["name"] == "hold" and "can't be the hold key" in x["why"] for x in d["skipped"]), str(d["skipped"]))
 rebind(holdKey=False)
+
+# push-to-talk (⌃⌥V) key release detection: Carbon drop recovery and self-healing
+rebind()
+talk_hk = [h for h in MOCK.hotkeys if getattr(h, "key", None) == "v"][-1]
+n0 = len(calls("task"))
+talk_hk.pressed()
+check("talk keydown starts voice-command and arms eventtap", any(c[0].endswith("/voice-command") and c[1] == "start" for c in calls("task")[n0:]) and K.talkTap is not None)
+K.talkTap.fn(Ev(12, 59, 0))
+ran = [c[1] for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
+check("releasing modifiers triggers talkStop even if Carbon dropped releasedfn", ran == ["start", "stop"] and K.talkTap is None, str(ran))
+hud("idle")
+
+n0 = len(calls("task"))
+talk_hk.pressed()
+talk_hk.released()
+ran = [c[1] for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
+check("standard key release triggers talkStop cleanly", ran == ["start", "stop"] and K.talkTap is None, str(ran))
+hud("idle")
+
+n0 = len(calls("task"))
+talk_hk.pressed()
+talk_hk.pressed()
+ran = [c[1] for c in calls("task")[n0:] if c[0].endswith("/voice-command")]
+check("duplicate press while talking self-heals and stops previous recording", ran == ["start", "stop"], str(ran))
+hud("idle")
 
 print("Lua: menu bar")
 menu = from_lua(J.menubar.menu())

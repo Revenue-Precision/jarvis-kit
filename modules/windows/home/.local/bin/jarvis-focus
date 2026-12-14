@@ -25,7 +25,7 @@ pattern() {
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line//$'\r'/}; line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
     case $line in ''|'#'*) continue ;; esac
-    if ! python3 -c 'import re,sys; re.compile(sys.argv[1])' "$line" 2>/dev/null; then SKIPPED="$SKIPPED${SKIPPED:+, }$line"; continue; fi
+    if ! python3 -I -c 'import re,sys; re.compile(sys.argv[1])' "$line" 2>/dev/null; then SKIPPED="$SKIPPED${SKIPPED:+, }$line"; continue; fi
     out="$out${out:+|}(?:$line)"
   done < "$DIST"
   printf '%s' "$out"

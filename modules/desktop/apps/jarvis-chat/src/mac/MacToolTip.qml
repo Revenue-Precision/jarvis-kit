@@ -28,7 +28,7 @@ ToolTip {
         }
         Text {
             visible: root.shortcut.length > 0
-            text: root.shortcut
+            text: Mac.keys(root.shortcut)
             color: theme.text2
             font: Mac.font.callout
         }
