@@ -73,6 +73,9 @@ The "usual stuff" every RP product has before it goes live (from Consulta o PDM 
 - [ ] `/admin` for the admins list: users, sales, AI cost per feature, funnel, errors
 - [ ] First-party events (no cookies) for the funnel: visit → sign-up → key action → checkout → paid
 - [ ] Errors reported somewhere someone sees them
+- [ ] Admin at Terrain's standard, not just 5 panels: each headline number against the period before (shown only once that period was tracked), journeys, time on page and scroll, link clicks, Web Vitals p75, searches that found nothing, channels/campaigns/landings, buyers by channel, abandoned checkouts, Google Search, site health, growth by week/month, marketing kit. Bot visits left out; team traffic and non-production hosts as toggles (PlotRender, Dec 2026)
+- [ ] Admin read with real rows, not only demo data: check the event prop names the client sends match what the admin reads (PlotRender grouped errors by `message` while the client sent `msg`, so every error read "(no message)")
+- [ ] Demo mode never visible in production: the "Demo data" badge waits for the server to confirm it, and an e2e test checks every admin route refuses a signed-out visitor with `no-store`
 - [ ] Uptime check on the home page, checkout and key API, alerting a person
 - [ ] Backups of the database confirmed
 
