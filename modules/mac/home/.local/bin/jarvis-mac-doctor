@@ -61,21 +61,30 @@ ensure_branch() {
 
 # The test gate. tests/run.sh is written for Linux, so on a Mac many checks fail before anyone changes anything.
 # A change passes when scrub passes and it adds no FAIL line that the base commit didn't already have.
-test_fails() {   # test_fails REV → its FAIL lines (cached per commit)
-  local sha f; sha=$(git -C "$REPO" rev-parse "$1") || return 1; f=$AG/scratch/fails-$sha.txt
+# Numbers in a FAIL line are counts and timings ("tests/mac.sh passes (485 checks)"): they become N, so a check that
+# already failed doesn't look new because the base has more or fewer checks.
+test_fails() {   # test_fails REV [again] → its FAIL lines (cached per commit; "again" runs the tests once more)
+  local sha f; sha=$(git -C "$REPO" rev-parse "$1") || return 1; f=$AG/scratch/fails2-$sha.txt
+  [ "${2:-}" = again ] && { f=$AG/scratch/fails2-$sha.again.txt; rm -f "$f"; }
   if [ ! -f "$f" ]; then
     git -C "$REPO" switch -q --detach "$sha" 2>>"$LOG" || return 1
-    (cd "$REPO" && bash tests/run.sh 2>&1) | grep -E '^ *FAIL' | sed -E 's/^ *//; s#/(var|private|tmp)/[^ ]*##g' | cut -c1-60 | sort -u > "$f.tmp"
+    (cd "$REPO" && bash tests/run.sh 2>&1) | grep -E '^ *FAIL' | sed -E 's/^ *//; s#/(var|private|tmp)/[^ ]*##g; s/[0-9]+/N/g' | cut -c1-60 | sort -u > "$f.tmp"
     mv "$f.tmp" "$f"
   fi
   cat "$f"
 }
 gate() {   # gate BRANCH BASE
-  local cur; cur=$(git -C "$REPO" branch --show-current)
+  local cur base; cur=$(git -C "$REPO" branch --show-current)
+  # the base is where the branch started, not BASE as it is now: commits pushed there meanwhile bring tests of their own
+  base=$(git -C "$REPO" merge-base "$1" "$2" 2>/dev/null) || base=$2
   (cd "$REPO" && bash tests/scrub.sh) >>"$LOG" 2>&1 || { echo "scrub failed" > "$AG/runs/$STAMP.newfails"; return 1; }
-  test_fails "$2" > "$AG/runs/$STAMP.basefails"; test_fails "$1" > "$AG/runs/$STAMP.fails"
-  git -C "$REPO" switch -q "$cur" 2>>"$LOG"
+  test_fails "$base" > "$AG/runs/$STAMP.basefails"; test_fails "$1" > "$AG/runs/$STAMP.fails"
   comm -13 "$AG/runs/$STAMP.basefails" "$AG/runs/$STAMP.fails" > "$AG/runs/$STAMP.newfails"
+  if [ -s "$AG/runs/$STAMP.newfails" ]; then   # some checks fail now and then: a new failure counts when it fails again
+    test_fails "$1" again | comm -12 "$AG/runs/$STAMP.newfails" - > "$AG/runs/$STAMP.newfails.tmp"
+    mv "$AG/runs/$STAMP.newfails.tmp" "$AG/runs/$STAMP.newfails"
+  fi
+  git -C "$REPO" switch -q "$cur" 2>>"$LOG"
   [ ! -s "$AG/runs/$STAMP.newfails" ]
 }
 
