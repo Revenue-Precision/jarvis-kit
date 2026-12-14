@@ -661,6 +661,24 @@ update)
       orig=$(ls "$KIT_STATE"/kit/modules/*/home/"${f#"$HOME"/}" 2>/dev/null | head -1)
       [ -n "$orig" ] && ! cmp -s "$f" "$orig" && echo "$f"
     done > "$KEEP"; fi
+  # A file that is exactly one of the kit's own earlier versions wasn't edited by you: it was only left behind (its
+  # checksum line went stale, so every update since kept it "as yours"). Those take the kit's version again.
+  # (From line 2 on: a Mac install gives each script its own first line. Templates are filled in, so they stay yours.)
+  if [ -s "$KEEP" ]; then
+    KEEP2=$(mktemp)
+    while IFS= read -r f; do
+      rel=${f#"$HOME"/}; src=""; for s in "$KIT_REPO"/modules/*/home/"$rel"; do [ -f "$s" ] && { src=${s#"$KIT_REPO"/}; break; }; done
+      old=0
+      if [ -n "$src" ] && [ -f "$f" ]; then
+        for c in $(g log --format=%h -n 200 -- "$src"); do
+          g cat-file -e "$c:$src" 2>/dev/null || continue   # (the commit that deleted it)
+          if cmp -s <(g show "$c:$src" | tail -n +2) <(tail -n +2 "$f"); then old=1; break; fi
+        done
+      fi
+      [ "$old" = 1 ] || echo "$f"
+    done < "$KEEP" > "$KEEP2"
+    mv "$KEEP2" "$KEEP"
+  fi
   UNITDIR=$HOME/.config/systemd/user; BEFORE=$(ls "$UNITDIR" 2>/dev/null)
   LOG=$KIT_STATE/last-update.log; rm -f "$KIT_STATE/apps/last-run.md"
   # JARVIS_KIT_REPORTS_RETIRED: this report shows what install.sh did with files the kit no longer ships (retired.md)

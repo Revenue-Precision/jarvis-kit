@@ -1222,6 +1222,15 @@ HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd4.log" 2>&1; rc=$?
 check "a change pushed from this same clone is installed by the next update (the clone isn't behind; the install is)" "[ $rc = 0 ] && grep -q 'a fix pushed from this clone' '$T/upd4-check.log' && grep -q '# pushed from here' '$HU/.local/bin/jarvis-brief' && grep -q 'a fix pushed from this clone' '$HU/.local/share/jarvis-kit/last-update.md' && [ \"\$(cat '$HU/.local/share/jarvis-kit/installed.commit')\" = \"\$(git -C '$U/clone' rev-parse HEAD)\" ]"
 HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd5.log" 2>&1
 check "...and after that it's up to date again" "grep -q 'up to date' '$T/upd5.log'"
+# a script left at one of the kit's own earlier versions, with a stale checksum line, isn't yours: the update replaces it
+# (your real edit, jarvis-eod, stays yours)
+git -C "$U/clone" show HEAD~2:modules/core/home/.local/bin/jarvis-brief > "$HU/.local/bin/jarvis-brief"
+sed -i "s|^[0-9a-f]\{64\}  $HU/.local/bin/jarvis-brief\$|$(printf '0%.0s' $(seq 64))  $HU/.local/bin/jarvis-brief|" "$HU/.local/share/jarvis-kit/installed.sha256"
+git -C "$U/src" -c user.name=t -c user.email=t@t pull -q "$U/origin.git" main
+echo '# upstream again' >> "$U/src/modules/core/home/.local/bin/jarvis-brief"
+git -C "$U/src" -c user.name=t -c user.email=t@t commit -qam "upstream again" && git -C "$U/src" push -q "$U/origin.git" main
+HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd6.log" 2>&1; rc=$?
+check "a script that is only an older kit version (stale checksum) is updated, not kept as yours; a real edit still is" "[ $rc = 0 ] && grep -q '# upstream again' '$HU/.local/bin/jarvis-brief' && ! grep -q 'jarvis-brief' '$HU/.local/share/jarvis-kit/last-update.md' && grep -q 'jarvis-eod' '$HU/.local/share/jarvis-kit/last-update.md' && grep -q '# my own tweak' '$HU/.local/bin/jarvis-eod'"
 # an install from before updates existed (no checksums, no source file), already pulled: run from the clone once
 HB=$U/home-old; mkdir -p "$HB"
 (cd "$U/clone" && HOME=$HB ./install.sh --modules core --yes --no-systemd --no-plugins --name Sam --voice af_heart > "$T/upd-old.log" 2>&1)
