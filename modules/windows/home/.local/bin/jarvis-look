@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# jarvis-look ["question"] — screenshot the window in front and ask Jarvis about it (Windows).
+# Read-only: Claude can only look at the screenshot (and search the web); it changes nothing.
+# Voice: "look at this…" / "what's this?"; Jarvis Chat's Today view has a Look button.
+# The picture is Windows' own screen copy of that window (winshot.py) and stays on this PC in ~/.local/share/jarvis/look.
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
+ME=${JARVIS_USER_NAME:-the user}; VN=${JARVIS_VOICE_NAME:-Jarvis}
+Q="${*:-Look at this and tell me the useful thing: what it is, what is wrong if anything, and what I should do.}"
+D=~/.local/share/jarvis/look; mkdir -p "$D"; ID=$(date +%m%d-%H%M%S); IMG="$D/$ID.png"
+SHOT=$(cygpath -w "$HOME/.local/share/jarvis/windows/winshot.py")
+info=$(python3 "$SHOT" active 2>/dev/null || echo '{}')
+title=$(jq -r '.title // ""' <<<"$info" 2>/dev/null); app=$(jq -r '.app // ""' <<<"$info" 2>/dev/null)
+[ -n "$title" ] || title=$app
+why=$(python3 "$SHOT" window "$(cygpath -w "$IMG")" 2>&1 >/dev/null)
+if [ ! -s "$IMG" ]; then
+  why=${why#winshot: }
+  notify-send -a Jarvis -t 12000 "Jarvis couldn't look at the screen" "${why:-The screenshot did not work. jarvis-kit doctor shows what is wrong.}"
+  ~/.local/bin/jarvis-hud idle; exit 1
+fi
+~/.local/bin/jarvis-hud thinking "Looking at ${title:0:60}…"
+# Asked to act (fix / sort / deal with / do it)? Hand it to a background agent with the screenshot.
+if [[ "${Q,,}" =~ (fix|sort (it|this|that) out|sort (it|this)|deal with|do it|handle (it|this)|solve) ]]; then
+  ~/.local/bin/jarvis-do --source look --image "$IMG" "$ME is looking at a window titled '$title' ($app) and asked: $Q" >/dev/null
+  [ -e ~/.config/say/muted ] || ~/.local/bin/say "On it. I'll report back." &
+  exit 0
+fi
+PROMPT="$(cat ~/.config/jarvis/persona.md 2>/dev/null)
+
+$ME asked Jarvis to look at the window in front, titled: $title ($app)
+Screenshot: $IMG (Read it first).
+$ME asks: $Q
+Be genuinely useful: identify the thing, explain any error and its likely fix (with the exact command or code if relevant), or answer the question.
+Reply as: first line SPOKEN: then at most 2 sentences for $VN to say aloud; then a line with --- ; then the detail in short markdown."
+cd "$D" && RES=$(~/.local/bin/jarvis-claude look -p "$PROMPT" \
+  --model claude-haiku-5-5 --allowedTools Read WebSearch WebFetch < /dev/null 2>>"$D/log.txt")
+SP=$(grep -m1 '^SPOKEN:' <<<"$RES" | sed 's/^SPOKEN: *//'); DETAIL=$(sed '1,/^---$/d' <<<"$RES")
+printf '%s\n' "$RES" > "$D/$ID.md"
+~/.local/bin/jarvis-hud idle
+popup() {
+  local a
+  a=$(notify-send -a Jarvis -t 60000 -A copy="Copy Answer" -A open="Open" "${SP:-Here is what I see}" "$(head -c 400 <<<"$DETAIL")")
+  if [ "$a" = copy ]; then wl-copy <<<"$DETAIL"; elif [ "$a" = open ]; then ~/.local/bin/mdview "$D/$ID.md" "Jarvis looked"; fi
+}
+popup &
+[ -e ~/.config/say/muted ] || flock ~/.config/say/.lock ~/.local/bin/say "${SP:-Have a look at the notification, or at Needs you.}"

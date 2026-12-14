@@ -1,3 +1,13 @@
+# The kit is bash, Python and Lua run as they are: LF everywhere, even on a Windows clone (Git for Windows defaults to
+# core.autocrlf=true, which would give every script a CR at the end of each line and break it). PowerShell keeps CRLF.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.wav binary
+*.icns binary
+*.onnx binary
+*.ico binary
+
 # What is left out of the public copy of the kit (bin/public-export, which uses git archive): the team's own server
 # preset, deploy notes, internal audits, the agent-loop roles and the landing page. They stay in this repo for the team.
 profiles/server/                    export-ignore

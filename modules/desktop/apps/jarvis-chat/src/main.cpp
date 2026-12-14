@@ -1,6 +1,7 @@
 // jarvis-chat — a friendly chat window over Jarvis (Claude Code), for people
 // who would rather not use a terminal.
 
+#include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QIcon>
@@ -32,6 +33,11 @@
 using Application = QApplication;  // the native file panel comes through Qt Widgets
 using Picker = DialogFilePicker;
 bool jarvisMacUnifyTitleBar(QWindow *window);  // theme_mac.mm
+#elif defined(Q_OS_WIN)
+#include <QApplication>
+#include "dialogfilepicker.h"
+using Application = QApplication;  // Windows has no desktop portal: its own file dialog, through Qt Widgets
+using Picker = DialogFilePicker;
 #else
 #include "portalfilepicker.h"
 using Application = QGuiApplication;
@@ -94,13 +100,14 @@ int main(int argc, char *argv[]) {
     app.setDesktopFileName("jarvis-chat");
     app.setWindowIcon(QIcon::fromTheme("jarvis-chat"));
 
-    // The look: on a Mac the controls are drawn by the app's own Mac components
-    // (src/mac) over the plain Basic style, in the system font. Everywhere else
-    // Material, with the app's own tooltips (src/JarvisStyle falls back to
-    // Material for everything else) and Inter. Linux can opt into the Mac look
-    // with JARVIS_CHAT_LOOK=mac (kit.env or the environment).
-#ifdef Q_OS_MACOS
-    const bool macLook = true;
+    // The look: on a Mac, and on Windows, the controls are drawn by the app's own
+    // Mac components (src/mac) over the plain Basic style, in the system font
+    // (Windows keeps Material with JARVIS_CHAT_LOOK=classic). Linux has Material,
+    // with the app's own tooltips (src/JarvisStyle falls back to Material for
+    // everything else) and Inter, and can opt into the Mac look with
+    // JARVIS_CHAT_LOOK=mac (kit.env or the environment).
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    const bool macLook = Theme::macLook();
 #else
     QString look = qEnvironmentVariable("JARVIS_CHAT_LOOK");
     if (look.isEmpty())
@@ -116,7 +123,7 @@ int main(int argc, char *argv[]) {
         QFontDatabase::addApplicationFont(QString(":/fonts/Inter-%1.ttf").arg(weight));
     // The Mac look on Linux takes Inter too: left to the desktop it got whatever font the
     // session hands Qt (on Omarchy a wide monospace one), not the UI face the look is drawn for.
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     const bool useInter = false;
 #else
     const bool useInter = true;
@@ -127,6 +134,19 @@ int main(int argc, char *argv[]) {
         font.setHintingPreference(QFont::PreferNoHinting);
         app.setFont(font);
     }
+#ifdef Q_OS_WIN
+    if (macLook) {
+        // Windows 11's own face has the Medium and Semibold weights the design uses; Windows 10 keeps Segoe UI.
+        for (const char *family : {"Segoe UI Variable Text", "Segoe UI Variable"}) {
+            if (QFontDatabase::hasFamily(family)) {
+                QFont font = app.font();
+                font.setFamily(QString::fromLatin1(family));
+                app.setFont(font);
+                break;
+            }
+        }
+    }
+#endif
 
     // Installed before anything is translated, and every qsTr() binding is
     // re-evaluated when the Omarchy language changes.
@@ -167,22 +187,32 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("activity", &activity);
     engine.rootContext()->setContextProperty("models", &models);
     engine.rootContext()->setContextProperty("viewRequests", &viewRequests);
-    // Shortcut labels: Qt maps Ctrl to Command on a Mac, so say so.
+    // isMac says the Mac design is drawn: on a Mac, and on Windows (see
+    // Theme::macLook). What only macOS has (⌘ and the other key glyphs, the
+    // unified title bar, the island, the Jarvis menu) asks isWindows as well.
+    // JARVIS_CHAT_AS=windows on a Mac draws the window as Windows gets it
+    // (its keys, wording and standard title bar), for pictures and checks.
 #ifdef Q_OS_MACOS
-    engine.rootContext()->setContextProperty("mod", QStringLiteral("⌘"));
-    engine.rootContext()->setContextProperty("isMac", true);
+    const bool asWindows = qEnvironmentVariable("JARVIS_CHAT_AS") == "windows";
+    // Shortcut labels: Qt maps Ctrl to Command on a Mac, so say so.
+    engine.rootContext()->setContextProperty("mod", asWindows ? QStringLiteral("Ctrl+") : QStringLiteral("⌘"));
     // The content runs under a transparent, 52 pt unified title bar (theme_mac.mm);
     // JARVIS_NATIVE_TITLEBAR=1 keeps the standard title bar instead.
-    const bool unified = qEnvironmentVariable("JARVIS_NATIVE_TITLEBAR") != "1";
+    const bool unified = qEnvironmentVariable("JARVIS_NATIVE_TITLEBAR") != "1" && !asWindows;
+#else
+    const bool asWindows = false;
+    const bool unified = false;
+    Q_UNUSED(asWindows)
+    engine.rootContext()->setContextProperty("mod", QStringLiteral("Ctrl+"));
+#endif
+    engine.rootContext()->setContextProperty("isMac", macLook);
     engine.rootContext()->setContextProperty("macUnifiedTitleBar", unified);
     engine.rootContext()->setContextProperty("monoFont", theme.monoFamily());
+    // Windows: the Omarchy-only switches (wake word, gestures, HUD, nudges) are left out, and its keys are Win+Alt.
+#ifdef Q_OS_WIN
+    engine.rootContext()->setContextProperty("isWindows", true);
 #else
-    engine.rootContext()->setContextProperty("mod", QStringLiteral("Ctrl+"));
-    // isMac: the Mac shell (MacSidebar, pages/, settings/); on Linux only with JARVIS_CHAT_LOOK=mac.
-    engine.rootContext()->setContextProperty("isMac", macLook);
-    engine.rootContext()->setContextProperty("macUnifiedTitleBar", false);
-    engine.rootContext()->setContextProperty("monoFont",
-                                             QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
+    engine.rootContext()->setContextProperty("isWindows", asWindows);
 #endif
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())

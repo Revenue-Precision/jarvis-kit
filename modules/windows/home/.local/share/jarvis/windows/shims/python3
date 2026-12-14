@@ -1,0 +1,7 @@
+#!/bin/bash
+# python3 for Windows: the real Python (env.sh finds it; a fresh Windows only has a Microsoft Store placeholder under
+# this name), with USERPROFILE following HOME and the kit's sitecustomize.py (see ../jrun-py).
+_d=$(cd "$(dirname "$0")/.." && pwd)
+WIN_SHIMS=${WIN_SHIMS:-$_d/shims} . "$_d/env.sh"
+[ -n "${JARVIS_PYTHON:-}" ] || { echo "python3: no Python 3 found. Run install-windows.ps1 (it installs it with winget)" >&2; exit 127; }
+USERPROFILE=$(cygpath -w "$HOME") PYTHONPATH="$(cygpath -w "$_d/py")${PYTHONPATH:+;$PYTHONPATH}" exec "$JARVIS_PYTHON" "$@"

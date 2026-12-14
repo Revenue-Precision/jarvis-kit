@@ -262,7 +262,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     Text {
                         text: root.step === "install" ? qsTr("Installs from claude.ai. It takes a minute or two.")
-                                                      : ((Qt.platform.os === "osx") ? qsTr("Uses Claude Code on this Mac") : qsTr("Uses Claude Code on this computer"))
+                                                      : (Mac.windows ? Mac.pc(qsTr("Uses Claude Code on this Mac")) : ((Qt.platform.os === "osx") ? qsTr("Uses Claude Code on this Mac") : qsTr("Uses Claude Code on this computer")))
                         color: theme.text2
                         font: Mac.font.callout
                     }

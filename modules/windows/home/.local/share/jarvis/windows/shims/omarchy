@@ -1,0 +1,11 @@
+#!/bin/bash
+# The few `omarchy ...` commands the shared kit scripts call, on Windows.
+case "$1 ${2:-}" in
+  "launch editor")   f=${3:-}; case $f in *.md) exec "$HOME/.local/bin/mdview" "$f" ;; *) exec xdg-open "$f" ;; esac ;;
+  "launch floating") shift 2; [ "${1:-}" = terminal ] && shift; [ "${1:-}" = with ] && shift 2
+                     exec "$HOME/.local/bin/jarvis-term" run "Jarvis" "$HOME" "$@" ;;
+  "system lock")     if [ -n "${JARVIS_WIN_NO_OPEN:-}" ]; then echo "$(date '+%F %T')	lock" >> "$HOME/.local/state/jarvis/windows/opened.log"; exit 0; fi
+                     exec rundll32.exe user32.dll,LockWorkStation ;;
+  "pkg add")         shift 2; echo "omarchy pkg add: on Windows, install it with winget (winget search $*)" >&2; exit 1 ;;
+  *) echo "omarchy: '$*' has no Windows equivalent (this is Jarvis for Windows)" >&2; exit 1 ;;
+esac

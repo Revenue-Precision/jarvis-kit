@@ -1,0 +1,13 @@
+#!/bin/bash
+# pw-record for Windows: pw-record --rate R --channels C [--format s16] FILE
+# Records the default microphone to a WAV file with Windows' own waveIn (winrec.py, nothing to install) until
+# FILE.stop appears or it is stopped; voice-command's Windows part (../voice.sh) stops it that way.
+rate=16000; ch=1; out=""
+while [ $# -gt 0 ]; do case $1 in
+  --rate) rate=$2; shift 2 ;; --channels) ch=$2; shift 2 ;; --format) shift 2 ;; --rate=*) rate=${1#*=}; shift ;;
+  --channels=*) ch=${1#*=}; shift ;; --*) shift ;; *) out=$1; shift ;; esac; done
+[ -n "$out" ] && [ "$out" != - ] || { echo "pw-record: on Windows it records to a file only" >&2; exit 2; }
+log=$HOME/.local/state/voice-command; mkdir -p "$log" 2>/dev/null
+# the recording runs on after its caller has gone: it must not hold the caller's output open
+exec "$(dirname "$0")/python3" "$(cygpath -w "$(dirname "$0")/../winrec.py")" --rate "$rate" --channels "$ch" \
+  "$(cygpath -w "$out")" >/dev/null 2>>"$log/log.txt"

@@ -30,8 +30,8 @@ To switch one off again, use the same line with `disable` in place of `enable`.
 ## News about Jarvis, if you want it
 
 At the end of a first install, and once in the set-up window on a Mac, Jarvis asks whether you want an email when there is
-news about Jarvis. Press Enter (or No Thanks) and it never asks again. If you type an address, that address, "mac" or
-"linux", and your language are sent to jarvis-kit.com, and nothing else. `jarvis-hello send <email>` does the same
+news about Jarvis. Press Enter (or No Thanks) and it never asks again. If you type an address, that address, your system
+("mac", "linux" or "windows") and your language are sent to jarvis-kit.com, and nothing else. `jarvis-hello send <email>` does the same
 later; `JARVIS_HELLO="0"` in `~/.config/jarvis/kit.env` switches the question off. An install made before this question existed is never asked.
 
 ## Updating

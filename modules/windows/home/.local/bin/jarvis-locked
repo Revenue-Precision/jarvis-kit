@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# jarvis-locked — exit 0 while the screen is locked. On Windows the lock screen is LogonUI.exe, which runs only while
+# the session is locked (or at sign-in). JARVIS_WIN_LOCKED=1|0 (the tests) answers instead.
+case ${JARVIS_WIN_LOCKED:-} in 1) exit 0 ;; 0) exit 1 ;; esac
+tasklist.exe //FI "IMAGENAME eq LogonUI.exe" //NH 2>/dev/null | grep -qi 'logonui'

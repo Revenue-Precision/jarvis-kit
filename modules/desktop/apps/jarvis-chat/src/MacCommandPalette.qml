@@ -166,12 +166,12 @@ Popup {
           subtitle: qsTr("How to use Jarvis"), keywords: "help" },
         // Linux: the default look's views of their own (on a Mac they are Settings tabs, below)
         { title: qsTr("Commands"), icon: "slash", keys: root.viewKey("commands"), run: () => shell.showView("commands"),
-          show: !KeyNames.onMac(), subtitle: qsTr("Slash commands, skills and things to ask"), keywords: "skills slash" },
+          show: !KeyNames.onMac() && !isWindows, subtitle: qsTr("Slash commands, skills and things to ask"), keywords: "skills slash" },
         { title: qsTr("Controls"), icon: "toggle", keys: root.viewKey("controls"), run: () => shell.showView("controls"),
-          show: !KeyNames.onMac() && kit.available, subtitle: qsTr("Voice, wake word, gestures, live background, nudges, animation"),
+          show: !KeyNames.onMac() && !isWindows && kit.available, subtitle: qsTr("Voice, wake word, gestures, live background, nudges, animation"),
           keywords: "switches voice wake gestures saver motion animation" },
         { title: qsTr("Connections"), icon: "plug", keys: root.viewKey("connections"), run: () => shell.showView("connections"),
-          show: !KeyNames.onMac(), subtitle: qsTr("Gmail, Calendar, GitHub, Vercel, the Hub, MCP servers"), keywords: "connect sign in links" },
+          show: !KeyNames.onMac() && !isWindows, subtitle: qsTr("Gmail, Calendar, GitHub, Vercel, the Hub, MCP servers"), keywords: "connect sign in links" },
     ]
     readonly property var windowCommands: [
         { title: qsTr("New Chat"), icon: "compose", keys: "⌘N", run: () => shell.startNewChat() },
@@ -184,7 +184,7 @@ Popup {
           run: () => backend.readAloud = !backend.readAloud, show: backend.canReadAloud, keywords: "voice speak" },
         { title: qsTr("Stop Talking"), icon: "stop", keys: KeyNames.onMac() ? "⌃⌥." : "", run: () => kit.stopSpeaking(),
           show: kit.available && !!kit.status.speaking, keywords: "quiet" },
-        { title: qsTr("Look at This Window"), icon: "eye", keys: KeyNames.onMac() ? "⌃⌥L" : "", run: () => kit.look(), show: kit.available,
+        { title: qsTr("Look at This Window"), icon: "eye", keys: KeyNames.onMac() && !isWindows ? "⌃⌥L" : "", run: () => kit.look(), show: kit.available,
           keywords: "window screenshot" },
         { title: qsTr("Where Was I?"), icon: "retry", run: () => kit.whereWasI(), show: kit.available, keywords: "resume context" },
         { title: qsTr("Keyboard Shortcuts"), icon: "keyboard", keys: "⌘/", run: () => shell.showShortcuts(), show: true, keywords: "keys help" },
@@ -242,8 +242,8 @@ Popup {
           subtitle: qsTr("Working folder, language, reading aloud") },
         { title: qsTr("Voice Settings"), icon: "wave", tab: "voice", subtitle: qsTr("Voice replies, wake word, task nudges"),
           keywords: "controls mic" },
-        { title: KeyNames.onMac() ? qsTr("Island Settings") : qsTr("HUD and Animation Settings"), icon: "capsule", tab: "island",
-          subtitle: KeyNames.onMac() ? qsTr("The island, the rings, animation") : qsTr("The live background, animation"),
+        { title: KeyNames.onMac() || isWindows ? qsTr("Island Settings") : qsTr("HUD and Animation Settings"), icon: "capsule", tab: "island",
+          subtitle: KeyNames.onMac() || isWindows ? qsTr("The island, the rings, animation") : qsTr("The live background, animation"),
           keywords: "controls hud motion" },
         { title: qsTr("Connections Settings"), icon: "plug", tab: "connections",
           subtitle: qsTr("Gmail, Calendar, GitHub, Vercel, the Hub, MCP servers"), keywords: "connect sign in" },
@@ -267,7 +267,7 @@ Popup {
             // the agent's other actions only when the words go beyond its name ("talk", "report", "off")
             const beyondName = words.some(w => wordAt(nameLower, w) < 0)
             const run = () => kit.agentRun(a.id)
-            const status = a.state === "running" ? qsTr("Running now") : a.state === "off" ? ((Qt.platform.os === "osx") ? qsTr("Off on this Mac") : qsTr("Off on this computer")) : ago(a.lastMs)
+            const status = a.state === "running" ? qsTr("Running now") : a.state === "off" ? (Mac.windows ? Mac.pc(qsTr("Off on this Mac")) : (Qt.platform.os === "osx") ? qsTr("Off on this Mac") : qsTr("Off on this computer")) : ago(a.lastMs)
             const rows = [
                 { title: qsTr("Run %1 Now").arg(name), subtitle: status, icon: "play", keys: "⌘↩", run: run, alt: run,
                   verb: qsTr("Run"), keywords: "agent", show: a.state !== "running" },
@@ -276,9 +276,9 @@ Popup {
                 { title: qsTr("Read %1’s Report").arg(name), subtitle: qsTr("The last run's full report"), icon: "doc",
                   run: () => kit.agentOpen(a.id), alt: run, keywords: "agent open", secondary: true, show: !!a.report },
                 a.state === "off"
-                    ? { title: qsTr("Switch %1 On").arg(name), subtitle: ((Qt.platform.os === "osx") ? qsTr("Runs on its schedule on this Mac") : qsTr("Runs on its schedule on this computer")), icon: "power",
+                    ? { title: qsTr("Switch %1 On").arg(name), subtitle: (Mac.windows ? Mac.pc(qsTr("Runs on its schedule on this Mac")) : (Qt.platform.os === "osx") ? qsTr("Runs on its schedule on this Mac") : qsTr("Runs on its schedule on this computer")), icon: "power",
                         run: () => kit.agentEnable(a.id), alt: run, keywords: "agent enable", secondary: true }
-                    : { title: qsTr("Switch %1 Off").arg(name), subtitle: ((Qt.platform.os === "osx") ? qsTr("Stops it running on this Mac") : qsTr("Stops it running on this computer")), icon: "power",
+                    : { title: qsTr("Switch %1 Off").arg(name), subtitle: (Mac.windows ? Mac.pc(qsTr("Stops it running on this Mac")) : (Qt.platform.os === "osx") ? qsTr("Stops it running on this Mac") : qsTr("Stops it running on this computer")), icon: "power",
                         run: () => kit.agentDisable(a.id), alt: run, keywords: "agent disable", secondary: true },
             ]
             for (const r of rows)
@@ -485,7 +485,7 @@ Popup {
                 height: isHeader ? (index === 0 ? 26 : 30) : 36
                 Accessible.role: isHeader ? Accessible.StaticText : Accessible.ListItem
                 Accessible.name: isHeader ? (modelData.header || "") : (modelData.title || "")
-                Accessible.description: isHeader ? "" : [modelData.subtitle || "", modelData.keys || ""].filter(s => s.length > 0).join(", ")
+                Accessible.description: isHeader ? "" : [modelData.subtitle || "", Mac.windows ? Mac.keys(modelData.keys || "") : KeyNames.label(modelData.keys || "")].filter(s => s.length > 0).join(", ")
                 Accessible.selected: lit
                 Accessible.onPressAction: if (!isHeader) root.activate(index)
                 Text {
@@ -546,7 +546,7 @@ Popup {
                     anchors.right: parent.right
                     anchors.rightMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
-                    text: KeyNames.label(entry.modelData.keys || "")
+                    text: Mac.windows ? Mac.keys(entry.modelData.keys || "") : KeyNames.label(entry.modelData.keys || "")
                     color: entry.lit ? Qt.alpha(theme.onAccent, 0.8) : theme.text2
                     font.pixelSize: 12
                     font.letterSpacing: 0.5

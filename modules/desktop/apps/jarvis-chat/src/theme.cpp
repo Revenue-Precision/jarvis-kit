@@ -1,5 +1,6 @@
 // Theme watching follows Omacut (MIT, David Heinemeier Hansson).
 #include "theme.h"
+#include "platform.h"
 
 #include <QColor>
 #include <QDir>
@@ -304,10 +305,26 @@ QHash<QString, QString> Theme::macColors(bool dark, bool highContrast, const QCo
     return c;
 }
 
+bool Theme::macLook() {
+#if defined(Q_OS_MACOS)
+    return true;
+#elif defined(Q_OS_WIN)
+    // Windows draws the Mac design too; JARVIS_CHAT_LOOK=classic keeps the look it had before (Material).
+    return qEnvironmentVariable("JARVIS_CHAT_LOOK") != "classic";
+#else
+    return false;
+#endif
+}
+
 QString Theme::monoFamily() const {
 #ifdef Q_OS_MACOS
     if (mac())
         return QFontDatabase::hasFamily("SF Mono") ? QStringLiteral("SF Mono") : QStringLiteral("Menlo");
+#elif defined(Q_OS_WIN)
+    // Windows' own code faces: Cascadia with Windows 11 and Windows Terminal, Consolas everywhere.
+    for (const char *family : {"Cascadia Mono", "Cascadia Code", "Consolas"})
+        if (QFontDatabase::hasFamily(family))
+            return QString::fromLatin1(family);
 #endif
     return QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
 }
@@ -399,9 +416,9 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
     bool ok = false;
     const double density = qEnvironmentVariable("JARVIS_CHAT_DENSITY").toDouble(&ok);
     m_density = ok && density >= 0.75 && density <= 1.5 ? density : kDensity;
-#ifdef Q_OS_MACOS
-    // No Omarchy on a Mac: the system appearance, accent and rounded corners.
-    m_omarchy = !directory.isEmpty();
+    // No Omarchy on a Mac or on Windows: the system appearance, accent and rounded corners.
+    if (macLook())
+        m_omarchy = !directory.isEmpty();
     if (!m_omarchy) {
         m_radius = 10;
         m_compact = QSettings().value("density/compact", false).toBool();
@@ -412,7 +429,6 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
         jarvisMacWatchAccessibility(this, [](QObject *theme) { static_cast<Theme *>(theme)->m_debounce.start(); });
 #endif
     }
-#endif
     // Light or dark mode switched in the system settings.
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { m_debounce.start(); });
     m_debounce.setSingleShot(true);
@@ -510,7 +526,6 @@ void Theme::reload() {
         // No Omarchy theme: the system's light or dark mode (dark when the
         // platform doesn't say), watching for Omarchy turning up on Linux.
         auto colors = fallbackColors(!systemPrefersLight());
-#ifdef Q_OS_MACOS
         if (!m_omarchy) {
             // The Mac palette (SPEC section 2) around the system accent, with
             // Reduce Motion and Increase Contrast from the accessibility settings.
@@ -520,6 +535,10 @@ void Theme::reload() {
 #ifdef JARVIS_MAC_NATIVE
             reduceMotion = reduceMotion || jarvisMacReduceMotion();
             highContrast = highContrast || jarvisMacIncreaseContrast();
+#elif defined(Q_OS_WIN)
+            // Windows: Settings › Accessibility › Visual effects › Animation effects, and Contrast themes.
+            reduceMotion = reduceMotion || WinPlatform::reduceMotion();
+            highContrast = highContrast || WinPlatform::highContrast();
 #endif
             colors = macColors(!systemPrefersLight(), highContrast, accent);
             const bool changedFlags = reduceMotion != m_reduceMotion || highContrast != m_highContrast;
@@ -530,7 +549,6 @@ void Theme::reload() {
             apply(colors, colors);
             return;
         }
-#endif
         if (m_omarchy)
             watchOmarchy();
         apply(colors);
@@ -542,7 +560,8 @@ void Theme::reload() {
 
 void Theme::setMacLook(bool on) {
     m_macLook = on;
-#ifndef Q_OS_MACOS
+    // (the Mac look on Linux starts compact; a Mac and Windows keep the default the constructor read)
+#if !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
     if (on)
         m_compact = QSettings().value("density/compact", true).toBool();
 #endif
@@ -552,12 +571,11 @@ void Theme::setCompact(bool compact) {
     if (compact == m_compact)
         return;
     m_compact = compact;
-#ifdef Q_OS_MACOS
+    // Linux always keeps the choice; a Mac and Windows only when they follow the system (no theme folder given).
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     if (!m_omarchy)
-        QSettings().setValue("density/compact", compact);
-#else
-    QSettings().setValue("density/compact", compact);
 #endif
+        QSettings().setValue("density/compact", compact);
     emit compactChanged();
 }
 

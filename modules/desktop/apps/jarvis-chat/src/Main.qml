@@ -14,7 +14,9 @@ ApplicationWindow {
     minimumHeight: isMac ? 480 : 460
     visible: true
     // On a Mac the window title is the view's or the chat's own, with no "— Jarvis".
-    title: isMac ? macTitle
+    // Windows keeps its own title bar, so the app's name stays in it (and in the taskbar).
+    title: isMac && !isWindows ? macTitle
+                 : isMac ? (macTitle.length > 0 && macTitle !== qsTr("Jarvis") ? qsTr("%1 — Jarvis").arg(macTitle) : qsTr("Jarvis"))
                  : backend.currentTitle.length > 0 ? qsTr("%1 — Jarvis").arg(backend.currentTitle) : qsTr("Jarvis")
     color: theme.background
     // Mac: the content runs under the title bar (Qt 6.9's flags; theme_mac.mm
@@ -446,11 +448,11 @@ ApplicationWindow {
     // "⌘3" for a view's key in the Mac look (MacToolTip and the palette show it as Ctrl+3 on Linux), or "".
     function macViewKey(name) {
         const i = macViewKeys.indexOf(name)
-        if (i < 0 || (onMac && i > 6)) return ""
+        if (i < 0 || ((onMac || isWindows) && i > 6)) return ""
         return "⌘" + String((i + 1) % 10)
     }
     Instantiator {
-        model: isMac && !win.onMac ? 10 : 0
+        model: isMac && !win.onMac && !isWindows ? 10 : 0
         delegate: QtObject {
             required property int index
             readonly property string key: String((index + 1) % 10)
@@ -470,7 +472,7 @@ ApplicationWindow {
         }
     }
     Repeater {
-        model: isMac && win.onMac ? [["Ctrl+1", "today", kit.available], ["Ctrl+2", "work", kit.hasWork], ["Ctrl+3", "agents", kit.available],
+        model: isMac && (win.onMac || isWindows) ? [["Ctrl+1", "today", kit.available], ["Ctrl+2", "work", kit.hasWork], ["Ctrl+3", "agents", kit.available],
                         ["Ctrl+4", "night", kit.hasNight], ["Ctrl+5", "usage", kit.available],
                         ["Ctrl+6", "foryou", kit.hasHuman || kit.hasInterview], ["Ctrl+7", "timeline", activity.available]] : []
         Item {
@@ -481,7 +483,8 @@ ApplicationWindow {
             }
         }
     }
-    Shortcut { sequence: "Meta+Ctrl+S"; context: Qt.ApplicationShortcut; enabled: isMac; onActivated: win.toggleMacSidebar() }
+    // (Windows keeps Win+Ctrl+S for itself: the sidebar is Ctrl+B there.)
+    Shortcut { sequence: "Meta+Ctrl+S"; context: Qt.ApplicationShortcut; enabled: isMac && !isWindows; onActivated: win.toggleMacSidebar() }
     Shortcut {
         sequence: "Ctrl+R"; context: Qt.ApplicationShortcut; enabled: isMac && win.macViewItem !== null
         onActivated: if (win.macViewItem.refreshRequested) win.macViewItem.refreshRequested()

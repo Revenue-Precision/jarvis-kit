@@ -1,0 +1,5 @@
+#!/bin/bash
+# wl-paste for Windows: the clipboard's text (-n / --no-newline: without the last line break)
+nl=1; for a in "$@"; do case $a in -n|--no-newline) nl=0 ;; esac; done
+t=$(powershell.exe -NoProfile -NonInteractive -Command '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw' 2>/dev/null | tr -d '\r')
+if [ $nl = 1 ]; then printf '%s\n' "$t"; else printf '%s' "$t"; fi

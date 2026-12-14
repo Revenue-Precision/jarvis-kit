@@ -113,10 +113,11 @@ set)
       env_set JARVIS_KIT_RULES "$([ "$v" = on ] && echo 1 || echo 0)"
       M=~/.claude/CLAUDE.md
       if [ "$v" = on ]; then
-        grep -qxF "$RULES_IMPORT" "$M" 2>/dev/null || { mkdir -p ~/.claude; [ -f "$M" ] && cp -p "$M" "$M.bak.$(date +%s)"; printf '\n# Jarvis kit rules (added by jarvis-kit)\n%s\n' "$RULES_IMPORT" >> "$M"; }
-      elif grep -qxF "$RULES_IMPORT" "$M" 2>/dev/null; then
+        tr -d '\r' < "$M" 2>/dev/null | grep -qxF "$RULES_IMPORT" || { mkdir -p ~/.claude; [ -f "$M" ] && cp -p "$M" "$M.bak.$(date +%s)"; printf '\n# Jarvis kit rules (added by jarvis-kit)\n%s\n' "$RULES_IMPORT" >> "$M"; }
+      elif tr -d '\r' < "$M" 2>/dev/null | grep -qxF "$RULES_IMPORT"; then
         cp -p "$M" "$M.bak.$(date +%s)"
-        grep -vxF -e "$RULES_IMPORT" -e '# Jarvis kit rules (added by jarvis-kit)' "$M" > "$M.jk" || true
+        # (BINMODE=3: Git Bash's awk would turn CRLF lines into LF ones)
+        awk -v BINMODE=3 -v want="$RULES_IMPORT" '{ l = $0; sub(/\r$/, "", l) } l == want || l == "# Jarvis kit rules (added by jarvis-kit)" { next } { print }' "$M" > "$M.jk" || true
         cat "$M.jk" > "$M"; rm -f "$M.jk"
       fi ;;
     work)   # the module's files stay where they are; off stops its scheduled jobs, on runs the installer for it

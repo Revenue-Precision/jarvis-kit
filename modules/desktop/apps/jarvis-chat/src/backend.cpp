@@ -27,6 +27,7 @@
 #endif
 
 #include "filepicker.h"
+#include "platform.h"
 
 namespace {
 // Tool output can be huge (a whole file); the expanded view only needs the start.
@@ -46,7 +47,7 @@ BackendPaths BackendPaths::defaults() {
                                        : own + "/settings.json";
     paths.claude = findProgram("claude");
     const QString say = QDir::homePath() + "/.local/bin/say";
-    paths.say = QFileInfo(say).isExecutable() ? say : QString();
+    paths.say = Platform::isProgram(say) ? say : QString();
 #ifdef Q_OS_MACOS
     // The Mac's own voice when the Jarvis kit's isn't there. Superwhisper's
     // Mac app has no command line to drive; macOS Dictation works instead.
@@ -65,7 +66,7 @@ BackendPaths BackendPaths::defaults() {
     paths.kitConfig = QDir::homePath() + "/.config/jarvis/kit.env";
     // A kit installed before kit.env existed still has its control script.
     const QString ctl = QDir::homePath() + "/.local/bin/jarvis-ctl";
-    if (!QFileInfo::exists(paths.kitConfig) && QFileInfo(ctl).isExecutable())
+    if (!QFileInfo::exists(paths.kitConfig) && Platform::isProgram(ctl))
         paths.kitConfig = ctl;
     paths.defaultFolder = QDir::homePath() + "/Work";
     if (!QDir(paths.defaultFolder).exists())
@@ -100,6 +101,8 @@ void BackendPaths::adoptLoginShellPath() {
         if (!parts.contains(existing))
             parts.append(existing);
     qputenv("PATH", parts.join(':').toUtf8());
+#elif defined(Q_OS_WIN)
+    WinPlatform::adoptPath();
 #endif
 }
 
@@ -1538,11 +1541,11 @@ void Backend::speak(const QString &markdown) {
             if (code != 0 && status == QProcess::NormalExit && process == m_sayProcess) {
                 m_sayProcess->deleteLater();
                 m_sayProcess = new QProcess(this);
-                m_sayProcess->start(m_paths.say, {text});
+                Platform::start(m_sayProcess, m_paths.say, {text});
             }
         });
     }
-    m_sayProcess->start(m_paths.say, arguments);
+    Platform::start(m_sayProcess, m_paths.say, arguments);
 }
 
 QStringList Backend::sayArguments(const QString &say, const QString &text, const QString &language) {
@@ -1716,7 +1719,13 @@ void Backend::installClaude() {
             done();
     });
     emit setupChanged();
+#ifdef Q_OS_WIN
+    QStringList installer = WinPlatform::installClaudeCommand();
+    const QString installerProgram = installer.takeFirst();
+    process->start(installerProgram, installer);
+#else
     process->start("/bin/bash", {"-c", "curl -fsSL https://claude.ai/install.sh | bash"});
+#endif
 }
 
 void Backend::openUrl(const QString &url) {
@@ -1726,6 +1735,8 @@ void Backend::openUrl(const QString &url) {
 bool Backend::canOpenTerminal() const {
 #ifdef Q_OS_MACOS
     return claudeFound();
+#elif defined(Q_OS_WIN)
+    return claudeFound();   // a console window of its own always opens
 #else
     return claudeFound() && !QStandardPaths::findExecutable("xdg-terminal-exec").isEmpty();
 #endif
@@ -1805,6 +1816,15 @@ QStringList Backend::loginTerminalCommand(const QString &claude, const QString &
 void Backend::signInInTerminal() {
     if (!canOpenTerminal())
         return;
+#ifdef Q_OS_WIN
+    if (!WinPlatform::openTerminal(tr("Sign in to Claude"), QDir::homePath(), {m_paths.claude, "/login"})) {
+        emit problem(tr("Couldn't open a terminal."));
+        return;
+    }
+    m_signInClock.start();
+    m_signInPoll.start();
+    return;
+#endif
     const QString home = QDir::homePath();
     bool started = false;
 #ifdef Q_OS_MACOS
@@ -1877,6 +1897,13 @@ void Backend::openInTerminal() {
         extra << "--model" << m_model;
     if (!m_effort.isEmpty() && !isAgyModel(m_model) && !isToolModel(m_model))
         extra << "--effort" << m_effort;
+#ifdef Q_OS_WIN
+    const QStringList run = agy ? QStringList{m_paths.agy, "--conversation", session}
+                                : QStringList{m_paths.claude, "--resume", session, "--permission-mode", "auto"} + extra;
+    if (!WinPlatform::openTerminal(QStringLiteral("Jarvis Chat"), currentFolder(), run))
+        emit problem(tr("Couldn't open a terminal."));
+    return;
+#endif
     QStringList command = agy ? agyTerminalCommand(m_paths.agy, session, currentFolder(), mac)
                               : terminalCommand(m_paths.claude, session, currentFolder(), mac, extra);
     const QString program = command.takeFirst();

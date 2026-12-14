@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# The privacy key (Win+Alt+P by default): Jarvis's microphone OFF, or back ON.
+# On Windows nothing listens all the time (no wake word): the microphone opens only while the talk key is held. Off
+# means the talk key does nothing and a recording in progress is thrown away. Stays as it is across logins; the camera
+# isn't used on Windows. jarvis-privacy on|off|status sets it outright.
+F=~/.local/state/jarvis/privacy; mkdir -p ~/.local/state/jarvis
+case "${1:-toggle}" in
+  status) [ -e "$F" ] && echo off || echo on; exit 0 ;;
+  on)     want=off ;;   # "privacy on" = microphone off
+  off)    want=on ;;
+  *)      [ -e "$F" ] && want=on || want=off ;;
+esac
+if [ "$want" = off ]; then
+  touch "$F"; ~/.local/bin/jarvis-dismiss
+  notify-send -a Jarvis -t 3000 "Microphone off" "The talk key won't listen. The privacy key turns it back on."
+else
+  rm -f "$F"
+  notify-send -a Jarvis -t 3000 "Microphone on" "Hold the talk key to talk to Jarvis."
+fi

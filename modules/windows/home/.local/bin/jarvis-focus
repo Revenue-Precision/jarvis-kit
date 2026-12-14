@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Focus mode on Windows.  "Jarvis, focus for an hour on the pricing page"
+#   jarvis-focus start [minutes] ["what you're working on"]
+#   jarvis-focus stop            end early (restores everything)
+#   jarvis-focus end             timer fired: ask "done, or another round?"
+#   jarvis-focus status
+# During focus: distracting apps are minimized (and brought back after), the voice and the task nudges are quiet.
+# Windows has no public switch for its own Do Not Disturb, so other apps' notifications still show; there is no lo-fi
+# either until jarvis-yt comes to Windows.
+# Distraction list: ~/.config/jarvis/focus-distractions, one program name per line (Discord, Slack: the .exe's name, any
+# case; a line is a pattern, so ^ms-teams$ works too). A line that can't be read is skipped and named.
+# How long: JARVIS_FOCUS_MINUTES in kit.env, else 60 minutes.
+set -u
+ST=~/.local/state/jarvis; mkdir -p "$ST"; S=$ST/focus.json; FLAG=$ST/focus
+DIST=~/.config/jarvis/focus-distractions; W=~/.local/bin/jarvis-win
+[ -f "$DIST" ] || { mkdir -p "${DIST%/*}"; printf '%s\n' '# programs to minimize during focus: one program name per line (as in Task Manager, without .exe)' 'Discord' 'Slack' 'WhatsApp' 'Telegram' > "$DIST"; }
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
+FOCUS_MINUTES=${JARVIS_FOCUS_MINUTES:-60}
+
+say_force() { [ -e ~/.config/say/muted ] || JARVIS_FORCE=1 flock ~/.config/say/.lock ~/.local/bin/say "$1"; }
+# the list as one pattern for jarvis-win park; a line that isn't a pattern Python reads goes to $SKIPPED
+SKIPPED=""
+pattern() {
+  local line out=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line//$'\r'/}; line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+    case $line in ''|'#'*) continue ;; esac
+    if ! python3 -I -c 'import re,sys; re.compile(sys.argv[1])' "$line" 2>/dev/null; then SKIPPED="$SKIPPED${SKIPPED:+, }$line"; continue; fi
+    out="$out${out:+|}(?:$line)"
+  done < "$DIST"
+  printf '%s' "$out"
+}
+restore() {
+  [ -f "$S" ] || return
+  local h; h=$(jq -r '[.parked[]? | .hwnd | tostring] | join(" ")' "$S")
+  [ -n "$h" ] && "$W" unpark $h >/dev/null 2>&1   # back as they were, without taking the keyboard from you
+  [ "$(jq -r .nudges_before "$S")" = on ] && rm -f ~/.config/jarvis/nudge-paused
+  systemctl --user stop jarvis-focus-end.service >/dev/null 2>&1
+  rm -f "$FLAG"
+}
+
+case "${1:-status}" in
+start)
+  [[ "$FOCUS_MINUTES" =~ ^[0-9]+$ ]] && [ "$FOCUS_MINUTES" -gt 0 ] || FOCUS_MINUTES=60
+  mins=${2:-$FOCUS_MINUTES}; [[ "$mins" =~ ^[0-9]+$ ]] && [ "$mins" -gt 0 ] || mins=$FOCUS_MINUTES; what="${3:-}"
+  [ -f "$S" ] && restore
+  nudges=on; [ -e ~/.config/jarvis/nudge-paused ] && nudges=off
+  pat=$(pattern)
+  parked="[]"
+  if [ -n "$pat" ]; then
+    parked=$("$W" park "^(?:$pat)\$" 2>/dev/null | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {hwnd: (.[0] | tonumber), program: .[1]})')
+    parked=${parked:-[]}
+  fi
+  touch ~/.config/jarvis/nudge-paused
+  until=$(( $(date +%s) + mins*60 ))
+  jq -n --argjson until "$until" --argjson mins "$mins" --arg what "$what" --argjson parked "$parked" --arg nudges "$nudges" \
+    '{until:$until, mins:$mins, what:$what, parked:$parked, nudges_before:$nudges}' > "$S"
+  echo "$until" > "$FLAG"
+  systemctl --user stop jarvis-focus-end.service >/dev/null 2>&1
+  systemd-run --user --quiet --unit=jarvis-focus-end --on-active="${mins}m" "$HOME/.local/bin/jarvis-focus" end
+  n=$(jq length <<<"$parked")
+  ~/.local/bin/jarvis-log focus "$mins"
+  case $n in 0) hid="nothing to minimize" ;; 1) hid="1 distraction minimized" ;; *) hid="$n distractions minimized" ;; esac
+  echo "Focus on${what:+: $what}. ${mins} minutes, ${hid}, Jarvis quiet."
+  [ -z "$SKIPPED" ] || echo "Skipped a line in focus-distractions I couldn't read: $SKIPPED. A line is a program's name, like Discord."
+  ;;
+end)
+  [ -f "$S" ] || exit 0
+  what=$(jq -r .what "$S"); mins=$(jq -r .mins "$S")
+  restore
+  say_force "Time's up${what:+ on $what}. Done, or another round?"
+  a=$(notify-send -a Jarvis -u critical -t 0 -A done="Done" -A again="Another ${mins} Minutes" "Focus time is up" "${what:-Your focus session}: done, or another round?")
+  if [ "$a" = again ]; then exec "$0" start "$mins" "$what"
+  elif [ "$a" = done ] && [ -n "$what" ]; then ~/.local/bin/jtask done "$what" >/dev/null 2>&1; fi
+  rm -f "$S" ;;
+stop)
+  [ -f "$S" ] || { echo "Not in focus mode."; exit 0; }
+  restore; rm -f "$S"; echo "Focus ended early; everything's back." ;;
+status)
+  [ -f "$S" ] || { echo "Not in focus mode."; exit 0; }
+  left=$(( ($(jq -r .until "$S") - $(date +%s)) / 60 )); w=$(jq -r .what "$S")
+  echo "Focusing${w:+ on $w}, ${left} min left." ;;
+*) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

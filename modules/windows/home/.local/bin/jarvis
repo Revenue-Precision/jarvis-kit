@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# jarvis — the one command to remember.
+#   jarvis              open Jarvis to talk to: the Jarvis Chat app if it's installed, else your Jarvis terminal session
+#   jarvis "text"       a quick one-shot request ("open Spotify", "focus for 25 minutes"); prints the answer
+#   jarvis agents       your scheduled agents: Jarvis Chat's Agents tab (without the app: their list)
+#   jarvis tips         what to say on day one (docs/FIRST-10-MINUTES-WINDOWS.md)
+#   jarvis windows      the Windows guide: install steps, keys, what works (docs/WINDOWS.md)
+#   jarvis doctor       check everything and print plain fixes (same as jarvis-kit doctor)
+#   jarvis update       get the latest kit now
+#   jarvis apps         install or update the Jarvis Chat app
+#   jarvis pause|resume stop / allow every Claude call Jarvis makes
+#   jarvis help         this list
+# JARVIS_WIN_NO_OPEN=1 (the tests): nothing opens; what would have is written to ~/.local/state/jarvis/windows/opened.log.
+DOCS=$HOME/.local/share/jarvis-kit/kit/docs
+# Jarvis Chat: where jarvis-kit apps puts it (%LOCALAPPDATA%\Programs\Jarvis Chat, per user)
+la=${LOCALAPPDATA:-}; [ -n "$la" ] && la=$(cygpath -u "$la") || la=$HOME/AppData/Local
+CHAT=${JARVIS_CHAT_DEST:-$la/Programs/Jarvis Chat}/jarvis-chat.exe
+[ -f "$CHAT" ] || CHAT=""
+open_chat() {   # the app, detached from this terminal (it keeps one window: a second start brings that one forward)
+  mkdir -p "$HOME/.local/state/jarvis/windows"
+  printf '%s\t%s\n' "$(date '+%F %T')" "jarvis-chat $*" >> "$HOME/.local/state/jarvis/windows/opened.log"
+  [ -n "${JARVIS_WIN_NO_OPEN:-}" ] && return 0
+  cmd.exe //c start "" "$(cygpath -w "$CHAT")" "$@"
+}
+open_doc() {
+  local f=$DOCS/$1
+  [ -f "$f" ] || { echo "Can't find $f. Run: jarvis update"; exit 1; }
+  if [ -t 1 ] && command -v glow >/dev/null; then glow -p "$f"
+  else "$HOME/.local/bin/mdview" "$f" || cat "$f"; fi
+}
+# a line for you: in a terminal it's printed; from a key or your voice (no terminal) a notification shows it
+tell() { if [ -t 1 ]; then echo "$1"; else notify-send -a Jarvis "Jarvis" "$1"; fi; }
+case ${1:-} in
+  "")
+    if [ -n "$CHAT" ]; then open_chat
+    elif [ -x "$HOME/.local/bin/jarvis-session" ] && [ ! -t 1 ]; then exec "$HOME/.local/bin/jarvis-session"
+    elif command -v claude >/dev/null; then cd "$HOME/Work" 2>/dev/null; jarvis-trust -q "$PWD" 2>/dev/null; exec claude
+    else echo "Claude Code isn't installed yet. Run: jarvis doctor"; exit 1; fi ;;
+  agents)   # Jarvis Chat on its Agents tab; no app: the list (in the terminal, or else in the reading page)
+    if [ -n "$CHAT" ]; then open_chat --view agents
+    elif [ -x "$HOME/.local/bin/jarvis-agents" ]; then
+      if [ -t 1 ]; then exec "$HOME/.local/bin/jarvis-agents" list; fi
+      f=$HOME/.local/state/jarvis/agents-list.md; mkdir -p "${f%/*}"
+      # an indented code block: nothing in the list (a line of backticks, <, &) can end it or turn into HTML
+      { echo "# Your agents"; echo; "$HOME/.local/bin/jarvis-agents" list 2>&1 | sed 's/^/    /'
+        echo; echo "Run jarvis apps to see them in Jarvis Chat's Agents tab."; } > "$f"
+      "$HOME/.local/bin/mdview" "$f" "Your agents" >/dev/null 2>&1 || tell "Your agents' list couldn't be shown. In a terminal, run: jarvis agents"
+    else echo "Your agents' list isn't installed yet. Run: jarvis update" >&2; exit 1; fi ;;
+  tips|first|day-one) open_doc FIRST-10-MINUTES-WINDOWS.md ;;
+  windows|start|steps|guide) open_doc WINDOWS.md ;;
+  doctor|update|apps|uninstall|status|render|take|version|setup-voice|setup-stt) exec jarvis-kit "$@" ;;
+  pause|resume) exec jarvis-ctl "$@" ;;
+  help|-h|--help) sed -n '2,/^# JARVIS_WIN_NO_OPEN/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
+  *) exec jarvis-ask "$@" ;;
+esac

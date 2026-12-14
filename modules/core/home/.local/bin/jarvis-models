@@ -99,9 +99,18 @@ route never fails its caller: whatever goes wrong, it answers with the model tha
 import sys
 # Run isolated (python3 -I), before importing anything else: no module planted next to this script, in the folder it is
 # run from or through PYTHONPATH can stand in for the standard library (see jarvis-agents). sys and posix are built in.
+# Windows has no posix: there the same paths are taken out in place, keeping the kit's own stand-ins (see jarvis-agents).
 if __name__ == "__main__" and not sys.flags.isolated and sys.executable:
-    import posix
-    posix.execv(sys.executable, [sys.executable, "-I"] + (["-B"] if sys.flags.dont_write_bytecode else []) + sys.argv)
+    if sys.platform == "win32":
+        import os
+        _kit = os.path.dirname(getattr(sys.modules.get("sitecustomize"), "__file__", None) or "")
+        _out = {os.path.normcase(os.path.abspath(p)) for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p}
+        _out.add(os.path.normcase(os.path.dirname(os.path.abspath(sys.argv[0]))))
+        _out.discard(os.path.normcase(os.path.abspath(_kit)) if _kit else "")
+        sys.path[:] = [p for p in sys.path if p and os.path.normcase(os.path.abspath(p)) not in _out]
+    else:
+        import posix
+        posix.execv(sys.executable, [sys.executable, "-I"] + (["-B"] if sys.flags.dont_write_bytecode else []) + sys.argv)
 import fnmatch
 import json
 import os

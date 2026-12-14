@@ -29,7 +29,7 @@ ToolTip {
         }
         Text {
             visible: root.shortcut.length > 0
-            text: KeyNames.label(root.shortcut)
+            text: Mac.windows ? Mac.keys(root.shortcut) : KeyNames.label(root.shortcut)
             color: theme.text2
             font: Mac.font.callout
         }

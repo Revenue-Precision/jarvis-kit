@@ -16,6 +16,7 @@ HEADERS += \
     src/entrymodel.h \
     src/filepicker.h \
     src/kit.h \
+    src/platform.h \
     src/shots.h \
     src/streamparser.h \
     src/theme.h \
@@ -53,6 +54,18 @@ macx {
     QMAKE_INFO_PLIST = $$PWD/macos/Info.plist
     QMAKE_TARGET_BUNDLE_PREFIX = com.revenueprecision
     QMAKE_MACOSX_DEPLOYMENT_TARGET = 13.0
+} else:win32 {
+    # Windows: the file dialog through Qt Widgets (no desktop portal there), the kit's scripts through Git Bash
+    # (src/platform_win.cpp), the icon and version in the .exe. bin/build-windows builds and bundles it.
+    QT += widgets
+    HEADERS += src/dialogfilepicker.h
+    SOURCES += src/dialogfilepicker.cpp src/platform_win.cpp
+    RC_ICONS = $$PWD/windows/jarvis-chat.ico
+    QMAKE_TARGET_PRODUCT = Jarvis Chat
+    QMAKE_TARGET_DESCRIPTION = Jarvis Chat
+    QMAKE_TARGET_COMPANY = Revenue Precision
+    # One release build, the .exe straight in DESTDIR (bin/build-windows looks for it there).
+    CONFIG -= debug_and_release debug_and_release_target
 } else {
     QT += dbus
     HEADERS += src/portalfilepicker.h

@@ -15,10 +15,10 @@ Column {
     readonly property var motions: ["auto", "off", "on"]
     Component.onCompleted: if (kit.available) kit.refresh()
 
-    KitMissing { visible: !kit.available; what: pane.onMac ? qsTr("The island and the rings") : qsTr("The HUD and the live background") }
+    KitMissing { visible: !kit.available && !isWindows; what: pane.onMac ? qsTr("The island and the rings") : qsTr("The HUD and the live background") }
 
     SettingsGroup {
-        visible: kit.available
+        visible: kit.available && !isWindows   // the island is the Mac's; Windows keeps Animation below
         title: pane.onMac ? qsTr("Island and rings") : qsTr("HUD")
         footnote: pane.onMac ? qsTr("The island grows out of the top of the screen while Jarvis listens, works or answers, and hides when nothing needs you.") : ""
         SettingsSwitchRow {
@@ -33,7 +33,7 @@ Column {
     SettingsGroup {
         title: qsTr("Animation")
         SettingsRow {
-            visible: !pane.onMac && kit.available
+            visible: !pane.onMac && !isWindows && kit.available
             title: qsTr("Animation")
             description: pane.s.motion === "off" ? qsTr("Never animates (lowest power)")
                        : pane.s.motion === "on" ? qsTr("Always animated (uses about 10 W more)")
@@ -51,9 +51,10 @@ Column {
             }
         }
         SettingsRow {
-            visible: pane.onMac
+            visible: pane.onMac || isWindows
             title: qsTr("Reduce motion")
-            description: qsTr("Jarvis follows your Mac: System Settings › Accessibility › Display › Reduce Motion.")
+            description: isWindows ? qsTr("Jarvis follows Windows: Settings › Accessibility › Visual effects › Animation effects.")
+                                   : qsTr("Jarvis follows your Mac: System Settings › Accessibility › Display › Reduce Motion.")
             SettingsStatus {
                 anchors.verticalCenter: parent.verticalCenter
                 status: ""
@@ -63,7 +64,8 @@ Column {
                 anchors.verticalCenter: parent.verticalCenter
                 size: "small"
                 text: qsTr("Open Accessibility…")
-                onClicked: Qt.openUrlExternally("x-apple.systempreferences:com.apple.preference.universalaccess?Seeing_Display")
+                onClicked: Qt.openUrlExternally(isWindows ? "ms-settings:easeofaccess-visualeffects"
+                                                          : "x-apple.systempreferences:com.apple.preference.universalaccess?Seeing_Display")
             }
         }
     }

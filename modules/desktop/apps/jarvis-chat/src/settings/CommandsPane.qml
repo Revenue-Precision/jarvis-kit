@@ -16,7 +16,8 @@ Column {
     function reload() { commands = kit.slashCommands(backend.currentFolder) }
 
     readonly property var examples: [
-        Qt.platform.os === "osx" || Qt.platform.os === "macos"
+        isWindows ? { title: Mac.pc(qsTr("Your Mac")), say: [qsTr("Open Notepad"), qsTr("Open Spotify"), qsTr("Lock the screen")] }
+                  : Qt.platform.os === "osx" || Qt.platform.os === "macos"
             ? { title: qsTr("Your Mac"), say: [qsTr("Open Safari"), qsTr("Put this window on the left half"), qsTr("Turn the volume down"), qsTr("Lock the screen")] }
             : { title: qsTr("Desktop"), say: [qsTr("Open Discord"), qsTr("Go to workspace 2"), qsTr("Set me up for work"), qsTr("Lock the screen")] },
         { title: qsTr("Jobs"), note: qsTr("Go and · look into · research · find out. Runs in the background and reports back."),

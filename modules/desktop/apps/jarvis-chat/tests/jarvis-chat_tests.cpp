@@ -3121,6 +3121,7 @@ private slots:
             context->setContextProperty("theme", &theme);
             context->setContextProperty("backend", &backend);
             context->setContextProperty("isMac", mac);
+            context->setContextProperty("isWindows", false);
             context->setContextProperty("mod", mac ? QStringLiteral("⌘") : QStringLiteral("Ctrl+"));
             engine.loadData(R"(
 import QtQuick
@@ -3182,6 +3183,7 @@ ApplicationWindow {
         addActivity(context);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         // Main.qml as it ships; on a Qt older than 6.5 (this test machine's 6.4) without the
@@ -5292,6 +5294,7 @@ ApplicationWindow {
         context->setContextProperty("kit", &kit);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -5413,6 +5416,7 @@ ApplicationWindow {
             context->setContextProperty("kit", &kit);
             context->setContextProperty("mod", mac ? QStringLiteral("⌘") : QStringLiteral("Ctrl+"));
             context->setContextProperty("isMac", mac);
+            context->setContextProperty("isWindows", false);
             context->setContextProperty("macUnifiedTitleBar", mac);
             context->setContextProperty("monoFont", QStringLiteral("monospace"));
             addActivity(context);
@@ -5642,6 +5646,7 @@ ApplicationWindow {
         context->setContextProperty("kit", &kit);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -5913,6 +5918,7 @@ ApplicationWindow {
         addActivity(context);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         QFile mainFile(":/Main.qml");
@@ -6508,6 +6514,7 @@ ApplicationWindow {
         context->setContextProperty("theme", &theme);
         context->setContextProperty("backend", &backend);
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
         QQmlComponent component(&engine);
@@ -6847,6 +6854,7 @@ ApplicationWindow {
             engine.rootContext()->setContextProperty("translator", &translator);
             engine.rootContext()->setContextProperty("backend", &backend);
             engine.rootContext()->setContextProperty("isMac", mac);
+            engine.rootContext()->setContextProperty("isWindows", false);
             QQmlComponent component(&engine);
             component.setData(QString("import QtQuick\nimport \"qrc:/\"\nItem {\n"
                                       "    AttachmentChip { objectName: \"picture\"; path: \"%1\"; sent: true }\n"
@@ -7272,6 +7280,7 @@ ApplicationWindow {
         context->setContextProperty("kit", &kit);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -7777,6 +7786,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         // Main.qml as it ships; on a Qt older than 6.5 without what needs 6.5 (as macShellEscClosesPopupsFirst)
@@ -8054,6 +8064,7 @@ QtObject { function words(spec) { return AgentText.scheduleWords(spec, "en") } }
         context->setContextProperty("kit", &kit);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -8174,6 +8185,7 @@ ApplicationWindow {
         context->setContextProperty("kit", &kit);
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
         engine.loadData(R"(
@@ -8235,6 +8247,7 @@ ApplicationWindow {
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         QObject *window = loadMacSettingsShell(engine);
@@ -8362,6 +8375,7 @@ ApplicationWindow {
         addActivity(context);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         QObject *window = loadMacSettingsShell(engine);
@@ -9691,6 +9705,7 @@ ApplicationWindow {
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -9939,6 +9954,7 @@ ApplicationWindow {
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -10016,6 +10032,7 @@ ApplicationWindow {
         addActivity(context);
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\nimport \"qrc:/settings\"\n"
@@ -10580,6 +10597,107 @@ ApplicationWindow {
         QCOMPARE(slack.value("action").toString(), QString("Connect"));
     }
 
+    // Windows draws the Mac design (main.cpp: isMac and isWindows both true). What a Mac writes as glyphs
+    // Windows writes out, the sidebar's key is Ctrl+B there, "this Mac" reads "this PC", and the shortcut
+    // sheet, the palette and the Shortcuts pane load without a complaint. A Mac keeps its glyphs.
+    void windowsDrawsTheMacDesignWithItsOwnKeys()
+    {
+        for (const bool windows : {true, false}) {
+            QTemporaryDir dir;
+            Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+            Kit kit(kitPaths(dir));
+            Theme theme(dir.path());
+            Translator translator(dir.path() + "/language", ":/i18n");
+
+            static QStringList problems;
+            problems.clear();
+            static QtMessageHandler previous = nullptr;
+            previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &context, const QString &message) {
+                if (type != QtDebugMsg && type != QtInfoMsg && !message.contains("MacShadowEffect")
+                    && !message.contains("QtQuick.Effects") && !message.contains("roundedScale")
+                    && message.contains("qrc:/"))
+                    problems << message;
+                if (previous)
+                    previous(type, context, message);
+            });
+            const auto restoreHandler = qScopeGuard([] { qInstallMessageHandler(previous); });
+
+            QQmlApplicationEngine engine;
+            QQmlContext *context = engine.rootContext();
+            context->setContextProperty("translator", &translator);
+            context->setContextProperty("theme", &theme);
+            context->setContextProperty("backend", &backend);
+            context->setContextProperty("kit", &kit);
+            context->setContextProperty("mod", windows ? QStringLiteral("Ctrl+") : QStringLiteral("⌘"));
+            context->setContextProperty("isMac", true);
+            context->setContextProperty("isWindows", windows);
+            context->setContextProperty("macUnifiedTitleBar", !windows);
+            context->setContextProperty("monoFont", QStringLiteral("monospace"));
+            engine.loadData(R"(
+import QtQuick
+import QtQuick.Controls
+import "qrc:/"
+import "qrc:/mac"
+import "qrc:/settings"
+ApplicationWindow {
+    id: shell
+    width: 1100; height: 760; visible: true
+    property string view: "chat"
+    function showView(v) { view = v }
+    function openChat(id) {}
+    function startNewChat() {}
+    function openSettings(tab) {}
+    function usePrompt(text) {}
+    function toggleSidebar() {}
+    function showShortcuts() {}
+    readonly property string newChat: Mac.keys("⌘N")
+    readonly property string sidebar: Mac.keys("⌃⌘S")
+    readonly property string talk: Mac.keys("⌃⌥V")
+    readonly property string sentence: Mac.keys("↩ sends, ⇧↩ starts a new line, esc stops Jarvis. ⌘, Settings.")
+    readonly property var sidebarCaps: Mac.keycaps(["⌃", "⌘", "S"])
+    readonly property string here: Mac.pc("Off on this Mac")
+    CommandPalette { objectName: "palette"; shell: shell }
+    HelpOverlay { objectName: "help"; anchors.fill: parent; visible: true }
+    ShortcutsPane { objectName: "shortcuts"; width: 560 }
+    MacKeycap { objectName: "cap"; text: "⌘" }
+}
+)", QUrl("qrc:/WindowsLookTest.qml"));
+            QVERIFY(!engine.rootObjects().isEmpty());
+            QObject *window = engine.rootObjects().first();
+            QObject *palette = window->findChild<QObject *>("palette");
+            QObject *cap = window->findChild<QObject *>("cap");
+            QObject *shortcuts = window->findChild<QObject *>("shortcuts");
+            QVERIFY(palette && cap && shortcuts);
+            QVERIFY(QMetaObject::invokeMethod(palette, "open"));
+            QTRY_VERIFY(palette->property("opened").toBool());
+
+            if (windows) {
+                QCOMPARE(window->property("newChat").toString(), QString("Ctrl+N"));
+                QCOMPARE(window->property("sidebar").toString(), QString("Ctrl+B"));   // Win+Ctrl+S is Windows' own
+                QCOMPARE(window->property("talk").toString(), QString("Win+Alt+V"));
+                QCOMPARE(window->property("sentence").toString(),
+                         QString("Enter sends, Shift+Enter starts a new line, Esc stops Jarvis. Ctrl+, Settings."));
+                QCOMPARE(window->property("sidebarCaps").toStringList(), QStringList({"Ctrl", "B"}));
+                QCOMPARE(window->property("here").toString(), QString("Off on this PC"));
+                QCOMPARE(shortcuts->property("macKeys").toList().first().toList().value(1).toString(), QString("Win+Alt+V"));
+            } else {
+                QCOMPARE(window->property("newChat").toString(), QString("⌘N"));
+                QCOMPARE(window->property("sidebar").toString(), QString("⌃⌘S"));
+                QCOMPARE(window->property("talk").toString(), QString("⌃⌥V"));
+                QCOMPARE(window->property("sidebarCaps").toStringList(), QStringList({"⌃", "⌘", "S"}));
+                QCOMPARE(window->property("here").toString(), QString("Off on this Mac"));
+                QCOMPARE(shortcuts->property("macKeys").toList().first().toList().value(1).toString(), QString("⌃⌥V"));
+            }
+            // the keycap's own label
+            QString capText;
+            for (QObject *child : cap->children())
+                if (child->property("text").isValid())
+                    capText = child->property("text").toString();
+            QCOMPARE(capText, windows ? QString("Ctrl") : QString("⌘"));
+            QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+        }
+    }
+
     void shippedCatalogsAreValid()
     {
         for (const auto &name : QDir(":/i18n").entryList({"*.json"})) {
@@ -10737,6 +10855,7 @@ private:
         context->setContextProperty("kit", rig->kit.get());
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
         rig->engine->loadData(QStringLiteral(
@@ -10877,6 +10996,7 @@ private:
         context->setContextProperty("kit", rig->kit.get());
         context->setContextProperty("mod", QStringLiteral("⌘"));
         context->setContextProperty("isMac", true);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", true);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -11352,6 +11472,7 @@ private:
             addActivity(context);
             context->setContextProperty("mod", QStringLiteral("⌘"));
             context->setContextProperty("isMac", true);
+            context->setContextProperty("isWindows", false);
             context->setContextProperty("macUnifiedTitleBar", true);
             context->setContextProperty("monoFont", QStringLiteral("monospace"));
             QFile mainFile(":/Main.qml");
@@ -11455,6 +11576,7 @@ ApplicationWindow {
         addActivity(context);
         context->setContextProperty("mod", mac ? QStringLiteral("⌘") : QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", mac);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", mac);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         QFile mainFile(":/Main.qml");

@@ -1,0 +1,11 @@
+[Unit]
+Description=Jarvis keys on Windows: hold to talk, stop, mute, privacy (jarvis-talkkey)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/jarvis-talkkey
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,10 @@
+#!/bin/bash
+# Omarchy's shell IPC, on Windows: the media keys go to Windows' media controls (winmedia.py). Do Not Disturb and the
+# bar's indicators have no Windows equivalent yet: quietly nothing ("off" when asked).
+[ "${1:-}" = -q ] && shift
+media() { python3 "$(cygpath -w "$HOME/.local/share/jarvis/windows/winmedia.py")" "$1" >/dev/null; }
+case "${1:-} ${2:-}" in
+  "media playPause") media playpause ;;   "media next") media next ;;   "media previous") media previous ;;
+  "notifications isDnd") echo off ;;
+  *) exit 0 ;;
+esac

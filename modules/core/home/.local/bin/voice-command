@@ -68,9 +68,10 @@ Anything that needs more than one quick lookup (research, finding leads or clien
 
 # What the quick brain may run without asking (desktop actions and Jarvis's own commands).
 ALLOW=("Bash(hyprctl:*)" "Bash(omarchy-launch-or-focus:*)" "Bash(omarchy-launch-or-focus-webapp:*)" "Bash(omarchy-launch-webapp:*)" "Bash(omarchy-launch-browser:*)" "Bash(omarchy-launch-terminal:*)" "Bash(omarchy launch:*)" "Bash(omarchy toggle:*)" "Bash(omarchy system lock)" "Bash(systemctl suspend)" "Bash(uwsm-app:*)" "Bash(gtk-launch:*)" "Bash(omarchy-shell media:*)" "Bash(sleep:*)" "Bash(pgrep:*)" "Bash(wpctl:*)" "Bash(brightnessctl:*)" "Bash(ls:*)" "Bash(grep:*)" "Bash(jtask:*)" "Bash(jarvis-do:*)" "Bash(jarvis-jobs:*)" "Bash(jarvis-yt:*)" "Bash(jarvis-spotify:*)" "Bash(jarvis-focus:*)" "Bash(jarvis-reply:*)" "Bash(jarvis-discord:*)" "Bash(jarvis-agents list)" "Bash(jarvis-agents say)" "Bash(jarvis-agents run:*)" "Bash(jarvis-agents review)" "Bash(jarvis-agents review:*)" "Bash(jarvis-agents settings theme:*)" "Bash(jarvis-agents disable:*)" "Bash(jarvis agents)" "WebSearch" "Read")
-# Another system (a Mac) swaps in its own speech-to-text, prompt and allowed commands here; absent on Omarchy.
+# Another system (a Mac, Windows) swaps in its own speech-to-text, prompt and allowed commands here; absent on Omarchy.
 # shellcheck disable=SC1091
 [ -r "$HOME/.local/share/jarvis/mac/voice.sh" ] && . "$HOME/.local/share/jarvis/mac/voice.sh"
+[ -r "$HOME/.local/share/jarvis/windows/voice.sh" ] && . "$HOME/.local/share/jarvis/windows/voice.sh"   # Windows: the same seam
 # Your own extra commands the quick brain may run (your own tools): ~/.config/voice-command/allow.d/*.txt, one Claude Code
 # permission per line, e.g. Bash(my-tool:*). Updates never touch them. They go first, ahead of any deny list in ALLOW.
 EXTRA=()

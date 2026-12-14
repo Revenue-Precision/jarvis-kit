@@ -46,7 +46,7 @@ KitPage {
                 onClicked: focusMenu.popupBelow(focusButton)
             }
             MacToolbarButton { icon: "retry"; text: qsTr("Where Was I?"); onClicked: kit.whereWasI() }
-            MacToolbarButton { icon: "eye"; toolTip: qsTr("Look at This Window"); shortcut: "⌃⌥L"; onClicked: kit.look() }
+            MacToolbarButton { icon: "eye"; toolTip: qsTr("Look at This Window"); shortcut: isWindows ? "" : "⌃⌥L"; onClicked: kit.look() }
             MacMenu {
                 id: focusMenu
                 model: tools.focusOn ? [{ text: qsTr("End Focus") }]

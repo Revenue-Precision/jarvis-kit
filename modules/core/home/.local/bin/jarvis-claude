@@ -97,6 +97,14 @@ if ! ready; then
   done
 fi
 
+# JARVIS_CLAUDE_ISOLATE=1 (kit.env; the Windows installer sets it on a PC whose ~/.claude/settings.json has other
+# tools' hooks): Jarvis's runs load none of your settings files, so those hooks don't fire for Jarvis's own work.
+# The sign-in is kept apart from them, so it still works. A caller that chose its own --setting-sources keeps it.
+if [ "${JARVIS_CLAUDE_ISOLATE:-}" = 1 ]; then
+  own=0; for a in "$@"; do case $a in --setting-sources|--setting-sources=*) own=1 ;; esac; done
+  [ "$own" = 1 ] || set -- --setting-sources "" "$@"
+fi
+
 # trust the folder and every --add-dir first, so Claude never stops at "Do you trust this folder?" (jarvis-trust)
 tdirs=(); [ "$PWD" != "$HOME" ] && tdirs+=("$PWD"); prev=""
 for a in "$@"; do [ "$prev" = --add-dir ] && tdirs+=("$a"); prev=$a; done

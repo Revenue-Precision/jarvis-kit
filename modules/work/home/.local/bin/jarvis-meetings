@@ -12,7 +12,9 @@ set -u
 ME=${JARVIS_USER_NAME:-the user}
 ST=~/.local/state/jarvis; mkdir -p "$ST"; EV=$ST/events.json; FLAG=$ST/in-meeting
 
+WINMEDIA=$HOME/.local/share/jarvis/windows/winmedia.py   # Jarvis for Windows: microphone and media players
 pause_all() {
+  if [ -f "$WINMEDIA" ]; then python3 "$(cygpath -w "$WINMEDIA")" pause >/dev/null 2>&1; return 0; fi   # Windows: playing players only
   if command -v osascript >/dev/null 2>&1; then   # a Mac: pause the players that are open (never launches one)
     for a in Spotify Music; do pgrep -x "$a" >/dev/null 2>&1 && osascript -e "tell application \"$a\" to pause" >/dev/null 2>&1; done; return 0
   fi
@@ -24,6 +26,7 @@ speak() { [ -e ~/.config/say/muted ] || [ -e "$FLAG" ] || flock ~/.config/say/.l
 
 # Apps capturing the mic, minus our own listeners (wake word, Superwhisper, recorders)
 call_apps() {
+  if [ -f "$WINMEDIA" ]; then python3 "$(cygpath -w "$WINMEDIA")" mic 2>/dev/null; return 0; fi   # Windows: its privacy records
   if [ -x ~/.local/bin/jarvis-mac ]; then [ -e "$ST/mic-in-use" ] && echo "an app using the microphone"; return 0; fi   # a Mac: Hammerspoon's flag (watch.lua)
   pw-dump 2>/dev/null | jq -r '.[] | select(.type=="PipeWire:Interface:Node") | .info.props
     | select(.["media.class"]=="Stream/Input/Audio") | (.["application.name"] // .["node.name"] // "")' \

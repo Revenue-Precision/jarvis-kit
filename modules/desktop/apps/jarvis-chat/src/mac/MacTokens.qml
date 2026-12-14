@@ -14,6 +14,30 @@ import QtQuick
 QtObject {
     id: mac
 
+    // ---- keys: a Mac writes them as glyphs (⌘N), Windows as names (Ctrl+N) ----
+    // Windows draws this design too (isWindows); everything that shows a key passes it through keys().
+    readonly property bool windows: typeof isWindows !== "undefined" && isWindows
+    // A shortcut, or a sentence with shortcuts in it, as this system writes them. On Windows the sidebar is
+    // Ctrl+B (Win+Ctrl+S is Windows' own) and the Jarvis keys are Win+Alt.
+    function keys(text) {
+        if (!windows || !text) return text
+        return text.replace(/⌃⌘S/g, "Ctrl+B").replace(/⌃⌥/g, "Win+Alt+").replace(/⌘/g, "Ctrl+").replace(/⇧/g, "Shift+")
+                   .replace(/⌥/g, "Alt+").replace(/⌃/g, "Ctrl+").replace(/↩/g, "Enter").replace(/\besc\b/g, "Esc")
+    }
+    // Wording that names the computer: "Off on this Mac" is "Off on this PC" on Windows, in any language.
+    function pc(text) { return windows && text ? text.replace(/\bMac\b/g, "PC") : text }
+    // One keycap's label: "⌘" is "Ctrl" on Windows.
+    function keycap(glyph) {
+        if (!windows) return glyph
+        const names = { "⌘": "Ctrl", "⇧": "Shift", "⌥": "Alt", "⌃": "Ctrl", "↩": "Enter", "esc": "Esc" }
+        return names[glyph] || glyph
+    }
+    // The keycaps of one shortcut: ["⌃", "⌘", "S"] is ["Ctrl", "B"] on Windows.
+    function keycaps(glyphs) {
+        if (!windows) return glyphs
+        if (glyphs.join("") === "⌃⌘S") return ["Ctrl", "B"]
+        return glyphs.map(keycap)
+    }
     // ---- density (Settings › General › Density) ----
     // Compact (the default on Linux) sets the type a step smaller and tightens rows,
     // paddings and the toolbar, like a compact native app (Linear, Raycast). Comfortable

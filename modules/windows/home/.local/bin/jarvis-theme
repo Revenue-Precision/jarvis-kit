@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# jarvis-theme on|off|toggle|island|overlay — how much of the screen Jarvis takes; jarvis-theme motion auto|off|on.
+#   Windows has no island or rings yet (a later slice, with the tray icon): the choice is kept in
+#   ~/.config/jarvis/hud-mode and hud-motion, the same files as on Omarchy and a Mac, so Jarvis Chat's Controls
+#   switches hold and the island will start from them.
+set -u
+C=~/.config/jarvis; mkdir -p "$C"; M=$C/hud-mode
+if [ "${1:-}" = motion ]; then
+  case "${2:-}" in auto|off|on) echo "$2" > "$C/hud-motion"; echo "Motion: $2 (kept for the island; nothing shows it on Windows yet)" ;;
+    *) echo "Motion: $(cat "$C/hud-motion" 2>/dev/null || echo auto)" ;; esac
+  exit 0
+fi
+cur=$(cat "$M" 2>/dev/null || echo island)
+want=${1:-toggle}
+case $want in
+  toggle) [ "$cur" = theme ] && want=island || want=theme ;;
+  on|theme) want=theme ;;
+  off|island) want=island ;;
+  overlay) ;;
+  status) echo "$cur"; exit 0 ;;
+  *) sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+echo "$want" > "$M"
+echo "Kept: $want (nothing shows it on Windows yet: the island comes with the tray icon)."

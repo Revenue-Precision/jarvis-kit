@@ -26,7 +26,8 @@ Window {
     readonly property var tabs: [
         { id: "general", icon: "gear", label: qsTr("General") },
         { id: "voice", icon: "wave", label: qsTr("Voice") },
-        { id: "island", icon: "capsule", label: Qt.platform.os === "osx" ? qsTr("Island") : qsTr("HUD") },
+        // Windows has no island: the tab keeps what is left of it, the animation setting. Linux calls it the HUD.
+        { id: "island", icon: "capsule", label: isWindows ? qsTr("Animation") : Qt.platform.os === "osx" ? qsTr("Island") : qsTr("HUD") },
         { id: "connections", icon: "plug", label: qsTr("Connections") },
         { id: "models", icon: "sparkle", label: qsTr("Models") },
         { id: "agents", icon: "agents", label: qsTr("Agents") },

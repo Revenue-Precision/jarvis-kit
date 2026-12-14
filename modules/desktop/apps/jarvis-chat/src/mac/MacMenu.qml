@@ -111,7 +111,7 @@ Popup {
                 Accessible.role: modelData.separator ? Accessible.Separator : modelData.header ? Accessible.StaticText : Accessible.MenuItem
                 Accessible.ignored: typeof isMac !== "undefined" && !isMac   // Linux: not in the accessibility tree
                 Accessible.name: modelData.separator ? "" : (modelData.text || "")
-                Accessible.description: modelData.shortcut || ""
+                Accessible.description: Mac.keys(modelData.shortcut || "")
                 Accessible.checkable: modelData.checked !== undefined
                 Accessible.checked: !!modelData.checked
                 Accessible.selected: lit
@@ -161,7 +161,7 @@ Popup {
                     anchors.right: parent.right
                     anchors.rightMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
-                    text: entry.modelData.shortcut || ""
+                    text: Mac.keys(entry.modelData.shortcut || "")
                     color: entry.lit ? theme.onAccent : theme.text2
                     font: Mac.font.body
                 }

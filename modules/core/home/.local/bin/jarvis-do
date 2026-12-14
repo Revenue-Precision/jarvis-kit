@@ -49,6 +49,9 @@ if [ -x ~/.local/bin/jarvis-mac ]; then   # Jarvis for Mac
     "Bash(jarvis-mac apps)" "Bash(jarvis-mac running:*)" "Bash(jarvis-mac spaces)" "Bash(jarvis-mac lease)" "Bash(jarvis-mac whoami)"
     "Bash(jarvis-mac browser url)" "Bash(jarvis-mac browser title)" "Bash(jarvis-mac browser tabs)" "Bash(jarvis-mac browser text)")
 fi
+if [ "${JARVIS_OS:-}" = windows ]; then   # Jarvis for Windows (Git Bash)
+  SUDO_RULE="This is Windows, in Git Bash: there is no sudo, and never install anything (no winget, no npm -g, no pip install). If a tool is missing, say which one and how $ME can install it."
+fi
 if [ -x ~/.local/bin/jarvis-approve ]; then
   MACTOOLS+=("Bash(jarvis-approve:*)")
   APPROVE_RULE=" Where a step would send a message or email that $ME did not word, spend money, delete data or change something live, do not skip it and do not just do it: ask with jarvis-approve \"<the question, with who/what/how much>\" [--file <the draft>] as one Bash call with the Bash tool's timeout set to 600000, and carry on only if it exits 0 (it waits for $ME to click Approve). Exit 4 means it is still waiting: run exactly the same command again, as often as it takes. Exit 1 or 2 means no."

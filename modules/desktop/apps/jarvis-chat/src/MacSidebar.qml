@@ -25,7 +25,7 @@ Rectangle {
     function viewKey(id) { return root.keyFor ? KeyNames.label(root.keyFor(id)) : "" }
     // Linux (the Mac look there): Commands, Controls, Connections and the Guide have rows of
     // their own at the bottom, as the default look's rail has; a Mac has them in Settings.
-    readonly property bool showMore: Qt.platform.os !== "osx" && Qt.platform.os !== "macos"
+    readonly property bool showMore: Qt.platform.os !== "osx" && Qt.platform.os !== "macos" && !Mac.windows   // Linux only: Windows has them in Settings too
     readonly property var moreViews: [
         { id: "commands", icon: "slash", label: qsTr("Commands"), show: true },
         { id: "controls", icon: "toggle", label: qsTr("Controls"), show: kit.available },
@@ -484,10 +484,12 @@ Rectangle {
         height: Mac.size.sidebarFooter
 
         readonly property var s: kit.status
-        readonly property bool off: kit.available && !s.wake && !s.gestures
+        // Windows has no wake word or gestures to be off: the line is there only while Jarvis speaks or you focus.
+        readonly property bool off: kit.available && !isWindows && !s.wake && !s.gestures
         readonly property string line: !kit.available ? ""
             : s.speaking ? qsTr("Speaking")
             : (s.focus || "") !== "" ? s.focus
+            : isWindows ? ""
             : off ? qsTr("Camera and mic off")
             : s.wake ? qsTr("Listening for “Hey Jarvis”")
             : qsTr("Watching for gestures")

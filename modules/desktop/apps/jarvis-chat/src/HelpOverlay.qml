@@ -116,7 +116,7 @@ Item {
                     [["⌘", "K"], qsTr("Search or type a command")],
                     [["⌘", "F"], qsTr("Find a chat")],
                     [["⌘", "J"], qsTr("Notifications")],
-                ].concat(kit.available ? (macRoot.onMac ? [[["⌘", "1–7"], qsTr("Today, Work, Agents, Night, Usage, For You, Timeline")]]
+                ].concat(kit.available ? (macRoot.onMac || isWindows ? [[["⌘", "1–7"], qsTr("Today, Work, Agents, Night, Usage, For You, Timeline")]]
                                                         : [[["⌘", "1–0"], qsTr("Today, Work, Agents, Night, Usage, For You, Timeline, Commands, Controls, Connections (the digit alone when not typing)")]])
                                        : [])
                  .concat([[["esc"], qsTr("Back to the chat")]])],
@@ -125,7 +125,12 @@ Item {
                     [["?"], qsTr("The Agents page's own keys")],
                     [["⌘", "R"], qsTr("Refresh")],
                 ]],
-                [qsTr("Voice"), macRoot.onMac ? [
+                // The Jarvis keys: the talk key's on Windows (no key looks at a window there), Hammerspoon's on a Mac, Hyprland's on Linux.
+                [qsTr("Voice"), isWindows ? [
+                    [["Win", "Alt", "V"], qsTr("Hold to talk to Jarvis")],
+                    [["Win", "Alt", "."], qsTr("Stop Talking")],
+                    [["Win", "Alt", "H"], qsTr("Mute or unmute")],
+                ] : macRoot.onMac ? [
                     [["⌃", "⌥", "V"], qsTr("Hold to talk to Jarvis")],
                     [["⌃", "⌥", "L"], qsTr("Look at This Window")],
                     [["⌃", "⌥", "."], qsTr("Stop Talking")],
@@ -209,7 +214,7 @@ Item {
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     spacing: 3
                                                     Repeater {
-                                                        model: parent.parent.modelData[0]
+                                                        model: Mac.keycaps(parent.parent.modelData[0])
                                                         MacKeycap { required property var modelData; text: modelData }
                                                     }
                                                 }
