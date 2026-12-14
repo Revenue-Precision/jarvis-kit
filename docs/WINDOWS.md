@@ -214,7 +214,7 @@ other keys. Change one in `~/.config/jarvis/kit.env`, e.g. `JARVIS_WIN_KEY_TALK=
 | systemd | Task Scheduler |
 |---|---|
 | `OnCalendar=Mon..Fri 18:00` | a weekly trigger, Monday to Friday, 18:00 |
-| `OnCalendar=*-*-* 09:00,14:00` | a daily trigger per time (at most 48) |
+| `OnCalendar=*-*-* 09,14:00` | a daily trigger per time (at most 48) |
 | `OnCalendar=*:0/5` | a daily trigger repeating every 5 minutes |
 | `OnBootSec=`, `OnStartupSec=` | at logon, after that delay |
 | `OnUnitActiveSec=30min` | at logon, repeating every 30 minutes |
