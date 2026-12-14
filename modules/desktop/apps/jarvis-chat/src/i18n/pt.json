@@ -1663,5 +1663,10 @@
   "Listen for “Hey Jarvis” on the mic.": "Ouvir “Hey Jarvis” no microfone.",
   "Current": "Atual",
   "You answered: %1": "Respondeu: %1",
-  "Answer the agent (A)": "Responder ao agente (A)"
+  "Answer the agent (A)": "Responder ao agente (A)",
+  "Claude limits": "Limites do Claude",
+  "See how much of your Claude plan is used: the 5-hour limit and the weekly limit. Jarvis reads them from Claude Code's status line; the one you have keeps working.": "Veja quanto do seu plano Claude já usou: o limite de 5 horas e o limite semanal. O Jarvis lê-os da linha de estado do Claude Code; a que já tem continua a funcionar.",
+  "No numbers yet. They arrive after your next Claude Code reply in a terminal.": "Ainda sem números. Chegam depois da sua próxima resposta do Claude Code num terminal.",
+  "Show My Claude Limits": "Mostrar os Meus Limites do Claude",
+  "As of %1, your last Claude Code reply in a terminal.": "Às %1, a sua última resposta do Claude Code num terminal."
 }
