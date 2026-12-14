@@ -371,7 +371,7 @@ doctor)
   fi
   info "Units"
   if [ "$NOSYS" = 0 ] && command -v systemctl >/dev/null; then
-    for m in $MODULES; do for u in $(module_conf "$m" UNITS_ENABLE) $(module_conf "$m" UNITS_OPTIONAL); do
+    for m in $MODULES; do for u in $(module_conf "$m" UNITS_ENABLE) $(module_conf "$m" UNITS_TEAM) $(module_conf "$m" UNITS_OPTIONAL); do
       [ -f "$HOME/.config/systemd/user/$u" ] || continue
       st=$(systemctl --user is-enabled "$u" 2>/dev/null); ac=$(systemctl --user is-active "$u" 2>/dev/null)
       printf '  %-34s %-9s %s\n' "$u" "${st:-?}" "${ac:-?}"
@@ -668,7 +668,11 @@ update)
   [ "$BEHIND" = 0 ] && [ "$BOOT" = 0 ] && { [ "$QUIET" = 1 ] || ok "up to date ($(g log -1 --format='%h %s'))"; exit 0; }
   if [ "$CHECK" = 1 ]; then say_ "$BEHIND new change(s):"; g log --format='  %h %s' 'HEAD..@{u}'; exit 0; fi
   if [ -n "$(g status --porcelain --untracked-files=no)" ] || [ "$(g rev-list --count '@{u}..HEAD')" != 0 ]; then
-    tell --title "Jarvis update waiting" --level warn "$BEHIND kit update(s) available, but you've changed files inside $KIT_REPO itself. Ask Jarvis to push them to the kit (see ~/.config/jarvis/kit-rules.md), then run: jarvis-kit update"
+    if [ "$(kitlib env-get "$KIT_ENV" JARVIS_TEAM 2>/dev/null || echo 1)" = 0 ]; then   # an outside install can't push to the kit
+      tell --title "Jarvis update waiting" --level warn "$BEHIND kit update(s) available, but you've changed files inside $KIT_REPO itself. Set your changes aside there (git stash, or commit them on a branch of your own and go back to the branch you installed from), then run: jarvis-kit update"
+    else
+      tell --title "Jarvis update waiting" --level warn "$BEHIND kit update(s) available, but you've changed files inside $KIT_REPO itself. Ask Jarvis to push them to the kit (see ~/.config/jarvis/kit-rules.md), then run: jarvis-kit update"
+    fi
     exit 1
   fi
   OLD=$(g rev-parse HEAD); [ "$BEHIND" = 0 ] || g merge --quiet --ff-only '@{u}' || die "couldn't fast-forward $KIT_REPO"

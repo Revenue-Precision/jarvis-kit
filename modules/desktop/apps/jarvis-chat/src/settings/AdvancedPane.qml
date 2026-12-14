@@ -34,6 +34,42 @@ Column {
         }
     }
 
+    // What a team install switches on (the default), each with its own switch: jarvis-ctl set <key> on|off.
+    SettingsGroup {
+        visible: kit.available && pane.s.work !== undefined
+        title: qsTr("Team")
+        SettingsSwitchRow {
+            title: qsTr("Work module")
+            description: qsTr("The Gmail and Calendar morning brief, the meeting reminder, the backlog and the night shift.")
+            value: !!pane.s.work
+            onToggled: (on) => kit.setSwitch("work", on)
+        }
+        SettingsSwitchRow {
+            title: qsTr("Automatic updates")
+            description: qsTr("Fetch and install the newest Jarvis twice a day.")
+            value: !!pane.s.updates
+            onToggled: (on) => kit.setSwitch("updates", on)
+        }
+        SettingsSwitchRow {
+            title: qsTr("Trust my work folder")
+            description: qsTr("Claude Code never asks whether to trust a folder under your work folder.")
+            value: !!pane.s.trust
+            onToggled: (on) => kit.setSwitch("trust", on)
+        }
+        SettingsSwitchRow {
+            title: qsTr("Background jobs may send email")
+            description: qsTr("Off, a job writes a draft and tells you. On, it may send, reply and change the calendar when you ask.")
+            value: !!pane.s.send
+            onToggled: (on) => kit.setSwitch("send", on)
+        }
+        SettingsSwitchRow {
+            title: qsTr("Push Jarvis changes to the kit")
+            description: qsTr("Claude commits and pushes what it changes in Jarvis, for people who work on the kit.")
+            value: !!pane.s.pushrule
+            onToggled: (on) => kit.setSwitch("pushrule", on)
+        }
+    }
+
     SettingsGroup {
         visible: pane.showHelp
         title: qsTr("Help")

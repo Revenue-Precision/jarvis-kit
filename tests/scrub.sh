@@ -52,6 +52,7 @@ allowed() {   # path → 0 if personal data is intentional there
     README.md|CHANGELOG.md|docs/*) return 0 ;;                     # say where it came from / what's RP-specific
     site/*) return 0 ;;                                            # the public landing page names its publisher and repo
     modules/desktop/apps/*/LICENSE) return 0 ;;                    # copyright line of Alex's own apps
+    LICENSE) return 0 ;;                                           # the kit's own copyright line
     tests/scrub.sh) return 0 ;;                                    # the names it looks for
   esac; return 1
 }

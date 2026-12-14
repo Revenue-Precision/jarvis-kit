@@ -57,7 +57,7 @@ if [ -n "$need" ]; then
   "$BREW" install $need || { say_ "Homebrew couldn't install everything. Fix what it says above, then run this again."; exit 1; }
 fi
 if [ -n "$cask" ]; then
-  "$BREW" install --cask hammerspoon || say_ "Hammerspoon didn't install: get it from https://www.hammerspoon.org and run this again."
+  "$BREW" install --cask hammerspoon || { say_ "Hammerspoon didn't install: get it from https://www.hammerspoon.org and run this again. Nothing of Jarvis was installed yet."; exit 1; }
 fi
 say_ ""
 if [ -z "$IMPORT" ]; then exec "$PREFIX/bin/bash" "$KIT/install.sh" ${ARGS[@]+"${ARGS[@]}"}; fi

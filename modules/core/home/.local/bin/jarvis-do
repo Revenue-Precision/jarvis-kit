@@ -20,8 +20,10 @@
 #   write (~/.local/share/jarvis/job-starts/<id>.json).
 #
 # Limits: edits only inside --cwd / --add-dir folders; code goes on a new branch
-# jarvis/<id>, committed, never pushed/merged/deployed; email & calendar read-only;
-# never buys, sends, or deletes user data. Report: ~/.local/share/jarvis/jobs/<id>/result.md
+# jarvis/<id>, committed, never pushed/merged/deployed; never buys or deletes user data.
+# Email and calendar: it reads and writes drafts. Sending an email, replying, or adding and changing calendar events
+# is allowed only with JARVIS_DO_SEND=1 in kit.env (a team install, JARVIS_TEAM=1, has it on unless JARVIS_DO_SEND=0),
+# and then only when your request asks for it. Report: ~/.local/share/jarvis/jobs/<id>/result.md
 # Stop, retry or follow a job: jarvis-jobs stop|retry|log <id>. A job refused because Jarvis is paused or at its Claude
 # limit is "skipped", not "failed".
 case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
@@ -30,6 +32,15 @@ set -u
 SUDO_RULE="The only sudo allowed is installing a missing package: sudo pacman -S --needed --noconfirm <pkg> (never -Syu, never remove packages)."
 [ "${JARVIS_HEADLESS:-0}" = 1 ] && SUDO_RULE="This is a headless server: never use sudo or install system packages."
 ME=${JARVIS_USER_NAME:-the user}; VN=${JARVIS_VOICE_NAME:-Jarvis}; WORKCTX=${JARVIS_WORK_CONTEXT:-$HOME/Work/JARVIS-WORK.md}
+# May a job send email and change the calendar? Your choice in kit.env (JARVIS_DO_SEND=1|0). Not set: as before in a team
+# install (and in one from before JARVIS_TEAM existed), off in an outside one, where a job writes drafts and stops there.
+DO_SEND=${JARVIS_DO_SEND:-${JARVIS_TEAM:-1}}
+SEND_RULE="send emails or messages only when $ME's request explicitly asks you to send them; that request is the approval, so don't ask again or read drafts back first. Otherwise never send."
+SENDTOOLS=(mcp__claude_ai_Gmail__send_message mcp__claude_ai_Gmail__reply mcp__claude_ai_Google_Calendar__create_event mcp__claude_ai_Google_Calendar__update_event)
+if [ "$DO_SEND" != 1 ]; then
+  SENDTOOLS=()
+  SEND_RULE="never send an email or a message, and never add or change a calendar event: you are not allowed to here. Write the email as a draft and say where it is; say in the report what $ME has to send or add themselves."
+fi
 MACTOOLS=(); APPROVE_RULE=""
 if [ -x ~/.local/bin/jarvis-mac ]; then   # Jarvis for Mac
   SUDO_RULE="Never use sudo. The only install allowed is a missing command-line tool with Homebrew: brew install <formula> (never brew upgrade, never uninstall, never casks). Homebrew's GNU tools are installed on this Mac. If sed -i, date -d or stat -c fail, the macOS versions came first on PATH: call the GNU ones by name as gsed, gdate, gstat, ggrep, gfind and gawk."
@@ -130,7 +141,7 @@ EOF
   [[ -n "$IMG" ]] && echo "A screenshot of what $ME was looking at is at $J/screen.png. Read it first."
   [[ -n "$BRANCH" ]] && echo "This is $REPO, switched to a fresh branch '$BRANCH' based on the last commit (any uncommitted work there was set aside and comes back when you finish). Make the change, build and run the tests (bin/build, bin/test, make, npm test etc.), and COMMIT on this branch. Never push, merge, deploy, switch branches, stash, or create git worktrees or clones."
   cat <<EOF
-Rules: send emails or messages only when $ME's request explicitly asks you to send them; that request is the approval, so don't ask again or read drafts back first. Otherwise never send. Never buy anything, never delete user data, never deploy.$APPROVE_RULE $SUDO_RULE If the real fix needs something you are not allowed to do (sudo, a package install, a purchase, a decision), do everything up to that point and say exactly what $ME needs to do.
+Rules: $SEND_RULE Never buy anything, never delete user data, never deploy.$APPROVE_RULE $SUDO_RULE If the real fix needs something you are not allowed to do (sudo, a package install, a purchase, a decision), do everything up to that point and say exactly what $ME needs to do.
 EOF
   [[ $READONLY = 1 ]] && echo "This job only looks: change nothing, run only commands that read, and don't install, build, commit or ask for approvals. The one file you may write is $J/answer.json, and only if the job asks for an answer file."
   [[ $NOSEND = 1 ]] && echo "Nothing may leave this machine in $ME's name: no email, message, reply, draft, calendar change or web fetch. If the job needs one, say so in the report."
@@ -152,8 +163,8 @@ TOOLS=(Read Glob Grep Edit Write WebSearch WebFetch ToolSearch TodoWrite
   "Bash(cargo test:*)" "Bash(cargo build:*)" "Bash(cargo check:*)" "Bash(make:*)" "Bash(qmake6:*)" "Bash(pytest:*)" "Bash(bin/build:*)" "Bash(bin/test:*)" "Bash(./bin/build:*)" "Bash(./bin/test:*)" "Bash(cmake:*)" "Bash(ninja:*)"
   "Bash(pacman -Q:*)" "Bash(sudo pacman -S --needed --noconfirm:*)" "Bash(makepkg:*)" "Bash(bin/install:*)" "Bash(./bin/install:*)" "Bash(journalctl:*)" "Bash(coredumpctl:*)"
   mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread mcp__claude_ai_Gmail__get_message
-  mcp__claude_ai_Gmail__list_drafts mcp__claude_ai_Gmail__get_draft mcp__claude_ai_Gmail__create_draft mcp__claude_ai_Gmail__update_draft mcp__claude_ai_Gmail__send_message mcp__claude_ai_Gmail__reply
-  mcp__claude_ai_Google_Calendar__create_event mcp__claude_ai_Google_Calendar__update_event
+  mcp__claude_ai_Gmail__list_drafts mcp__claude_ai_Gmail__get_draft mcp__claude_ai_Gmail__create_draft mcp__claude_ai_Gmail__update_draft
+  "${SENDTOOLS[@]}"
   mcp__claude_ai_Google_Calendar__list_events mcp__claude_ai_Google_Calendar__search_events mcp__claude_ai_Google_Calendar__get_event
   "${MACTOOLS[@]}" "${EXTRA[@]}")
 MODE=acceptEdits; NOTOOLS=(); SRC=()
