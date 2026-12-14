@@ -102,7 +102,10 @@ module.exports = async function handler(req, res) {
     if (known.status === 404) {
       const contact = {email: email, unsubscribed: false};
       if (process.env.RESEND_SEGMENT_ID) contact.segments = [{id: process.env.RESEND_SEGMENT_ID}];
-      const made = await resend('/contacts', 'POST', contact);
+      // Which computer and language, so news can go to the right people. If Resend refuses the extra fields, sign up without them.
+      const lang = body.lang === 'en' ? 'en' : 'pt';
+      let made = await resend('/contacts', 'POST', Object.assign({properties: {jarvis_os: os, jarvis_lang: lang}}, contact));
+      if (!made.ok) made = await resend('/contacts', 'POST', contact);
       if (!made.ok) return res.status(502).json({ok: false, error: 'later'});
       const mail = Object.assign({from: FROM, to: [email], tags: [{name: 'source', value: 'jarvis-landing'}]}, thankYou(os, body.lang === 'en' ? 'en' : 'pt'));
       if (process.env.JARVIS_REPLY_TO) mail.reply_to = process.env.JARVIS_REPLY_TO;

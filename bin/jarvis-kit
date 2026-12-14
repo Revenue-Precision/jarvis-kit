@@ -528,12 +528,12 @@ uninstall)
   # the kit's import lines in ~/.claude/CLAUDE.md (the rest of the file stays, CRLF lines too); the file goes when the
   # installer made it
   CMD=$HOME/.claude/CLAUDE.md
-  if [ -f "$CMD" ] && tr -d '\r' < "$CMD" | grep -qE '^@~/\.config/jarvis/(kit|mac)-rules\.md$|^# Jarvis (kit|for Mac) rules \(added by jarvis-kit\)$' && ! restore_exact "$CMD"; then
+  if [ -f "$CMD" ] && tr -d '\r' < "$CMD" | grep -qE '^@~/\.config/jarvis/(kit|mac|contribute)-rules\.md$|^# Jarvis (kit|for Mac|contribute) rules \(added by jarvis-kit\)$' && ! restore_exact "$CMD"; then
     if [ "$DRY" = 1 ]; then say_ "  [dry-run] remove the Jarvis rules lines from ~/.claude/CLAUDE.md"
     else
       # (BINMODE=3: Git Bash's awk would turn CRLF lines into LF ones)
       awk -v BINMODE=3 '{ l = $0; sub(/\r$/, "", l) }
-           l ~ /^# Jarvis (kit|for Mac) rules \(added by jarvis-kit\)$/ || l ~ /^@~\/\.config\/jarvis\/(kit|mac)-rules\.md$/ { if (nb) nb--; next }
+           l ~ /^# Jarvis (kit|for Mac|contribute) rules \(added by jarvis-kit\)$/ || l ~ /^@~\/\.config\/jarvis\/(kit|mac|contribute)-rules\.md$/ { if (nb) nb--; next }
            l == "" { b[++nb] = $0; next }
            { for (i = 1; i <= nb; i++) print b[i]; nb = 0; print }' "$CMD" > "$CMD.jarvis-tmp" && mv "$CMD.jarvis-tmp" "$CMD"
       ok "removed the Jarvis rules lines from ~/.claude/CLAUDE.md"
