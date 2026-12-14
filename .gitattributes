@@ -1,0 +1,9 @@
+# What is left out of the public copy of the kit (bin/public-export, which uses git archive): the team's own server
+# preset, deploy notes, internal audits, the agent-loop roles and the landing page. They stay in this repo for the team.
+profiles/server/                    export-ignore
+modules/loop/                       export-ignore
+docs/DEPLOYS.md                     export-ignore
+docs/loop-mac-mini.md               export-ignore
+docs/USABILITY-AUDIT-2026-11-24.md  export-ignore
+site/                               export-ignore
+modules/work/extras/release.team.json.tmpl  export-ignore

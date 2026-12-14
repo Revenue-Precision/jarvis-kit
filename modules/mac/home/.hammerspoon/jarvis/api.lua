@@ -791,8 +791,15 @@ function V.browser(...)
   end
   if cmd == "open" then
     if not arg or not tostring(arg):match("^https?://") then fail("browser open https://…") end
-    if kind == "safari" then applescript(tell .. "tell front window to set current tab to (make new tab with properties {URL:" .. q(arg) .. "})")
-    else applescript(tell .. "tell front window to make new tab with properties {URL:" .. q(arg) .. "}") end
+    -- the browser may be running with no window open (all closed): then the page opens in a new window
+    local app = "tell application " .. q(a:name()) .. "\n  if (count of windows) = 0 then\n    "
+    if kind == "safari" then
+      applescript(app .. "make new document with properties {URL:" .. q(arg) .. "}\n  else\n"
+        .. "    tell front window to set current tab to (make new tab with properties {URL:" .. q(arg) .. "})\n  end if\nend tell")
+    else
+      applescript(app .. "set w to make new window\n    set URL of active tab of w to " .. q(arg) .. "\n  else\n"
+        .. "    tell front window to make new tab with properties {URL:" .. q(arg) .. "}\n  end if\nend tell")
+    end
     return "opened " .. arg
   end
   if cmd == "tab" or cmd == "close-tab" then

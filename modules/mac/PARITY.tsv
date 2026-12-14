@@ -19,6 +19,7 @@ core	jarvis-dismiss	ported	stops sox instead of pw-record
 core	jarvis-do	shared	on a Mac it may also brew install a missing tool, read apps with jarvis-mac, and must jarvis-approve
 core	jarvis-eod	shared
 core	jarvis-focus	ported	hides apps instead of parking windows; Focus through two Shortcuts
+core	jarvis-hello	shared	the optional "news about Jarvis" email question of an outside install
 core	jarvis-hud	shared	`info` takes cpu/memory/battery from mac/sysinfo
 core	jarvis-human	shared	For you: the same list on both; its Hub reads go through the Hub MCP key in ~/.claude.json
 core	jarvis-insights	shared

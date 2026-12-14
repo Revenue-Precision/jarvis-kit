@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 # jarvis-ctl — one place to read and flip Jarvis settings (used by the bar panel).
 #   jarvis-ctl status                 JSON of every switch
-#   jarvis-ctl set <key> on|off       keys: voice wake gestures saver theme nudges; on a Mac also tray-permissions
+#   jarvis-ctl set <key> on|off       keys: voice wake gestures saver theme nudges work pushrule updates trust send;
+#                                     on a Mac also tray-permissions
 #                                     (answer Claude Code permission requests from the Needs-you list; default on) and
 #                                     tray-permissions-jobs (the same for background jobs and agent runs; default off)
+#                                     What a team install switches on, each by itself: work (the work module),
+#                                     pushrule (Claude pushes Jarvis changes to the kit), updates (automatic kit
+#                                     updates), trust (every folder under your work folder is trusted), send
+#                                     (background jobs may send email and change the calendar)
 #   jarvis-ctl motion auto|off|on     HUD animation
 #   jarvis-ctl power-watch            (service) battery saver: camera gestures off while unplugged
 #   jarvis-ctl pause ["reason"]       kill switch: every Jarvis Claude call (agents, jobs, timers) refuses until resume;
@@ -26,6 +31,13 @@ on_battery() {
   done; return 0
 }
 active() { systemctl --user is-active --quiet "$1"; }
+# The five things a team install switches on. Each has its own setting in kit.env (1 or 0); not set, it follows
+# JARVIS_TEAM, and an install from before that existed is a team install.
+team_on() { local v=${!1:-}; [[ $v =~ ^[01]$ ]] || v=${JARVIS_TEAM:-1}; [ "$v" = 1 ]; }
+has_work() { [[ " ${JARVIS_MODULES:-} " == *" work "* ]]; }
+env_set() { touch "$C/kit.env"; { grep -v "^$1=" "$C/kit.env"; echo "$1=\"$2\""; } > "$C/kit.env.tmp" && mv "$C/kit.env.tmp" "$C/kit.env"; }
+KITCOPY=~/.local/share/jarvis-kit/kit   # the kit as it was installed (the installer and each module's list of jobs)
+RULES_IMPORT="@~/.config/jarvis/kit-rules.md"
 # Panel's Antigravity button: opt-in (JARVIS_PANEL_ANTIGRAVITY=1 in kit.env) and only when the agy CLI is installed.
 has_antigravity() { [ "${JARVIS_PANEL_ANTIGRAVITY:-0}" = 1 ] && PATH="$PATH:$HOME/.local/bin" command -v agy >/dev/null 2>&1; }
 b() { "$@" && echo true || echo false; }
@@ -72,7 +84,9 @@ status)
     --argjson trayPermissions "$(b test "${JARVIS_TRAY_PERMISSIONS:-on}" != off)" \
     --argjson trayPermissionsJobs "$(b test "${JARVIS_TRAY_PERMISSIONS_JOBS:-off}" = on)" \
     --argjson antigravity "$(b has_antigravity)" \
-    '{voice:$voice, wake:$wake, gestures:$gestures, saver:$saver, saverHolding:$saverHolding, onBattery:$onBattery,
+    --argjson work "$(b has_work)" --argjson pushrule "$(b team_on JARVIS_KIT_RULES)" --argjson updates "$(b team_on JARVIS_AUTO_UPDATE)" \
+    --argjson trust "$(b team_on JARVIS_TRUST_ALL)" --argjson send "$(b team_on JARVIS_DO_SEND)" \
+    '{work:$work, pushrule:$pushrule, updates:$updates, trust:$trust, send:$send} + {voice:$voice, wake:$wake, gestures:$gestures, saver:$saver, saverHolding:$saverHolding, onBattery:$onBattery,
       theme:$theme, motion:$motion, nudges:$nudges, speaking:$speaking, focus:$focus, agents:$agents,
       trayPermissions:$trayPermissions, trayPermissionsJobs:$trayPermissionsJobs, antigravity:$antigravity}' ;;
 set)
@@ -89,6 +103,37 @@ set)
     tray-permissions|tray-permissions-jobs)   # read by jarvis-permission-hook (Jarvis for Mac) from kit.env at each request
       kk=JARVIS_TRAY_PERMISSIONS; [ "$k" = tray-permissions-jobs ] && kk=JARVIS_TRAY_PERMISSIONS_JOBS
       touch "$C/kit.env"; { grep -v "^$kk=" "$C/kit.env"; echo "$kk=\"$v\""; } > "$C/kit.env.tmp" && mv "$C/kit.env.tmp" "$C/kit.env" ;;
+    send)     env_set JARVIS_DO_SEND "$([ "$v" = on ] && echo 1 || echo 0)" ;;   # jarvis-do reads it at each job
+    updates|trust)
+      units="jarvis-kit-update.timer"; kk=JARVIS_AUTO_UPDATE; [ "$k" = trust ] && { units="jarvis-trust.path jarvis-trust.timer"; kk=JARVIS_TRUST_ALL; }
+      env_set "$kk" "$([ "$v" = on ] && echo 1 || echo 0)"
+      # shellcheck disable=SC2086
+      if [ "$v" = on ]; then systemctl --user enable --now $units 2>/dev/null; else systemctl --user disable --now $units 2>/dev/null; fi ;;
+    pushrule)   # one line in ~/.claude/CLAUDE.md; the rest of the file is never touched (a copy is kept first)
+      env_set JARVIS_KIT_RULES "$([ "$v" = on ] && echo 1 || echo 0)"
+      M=~/.claude/CLAUDE.md
+      if [ "$v" = on ]; then
+        grep -qxF "$RULES_IMPORT" "$M" 2>/dev/null || { mkdir -p ~/.claude; [ -f "$M" ] && cp -p "$M" "$M.bak.$(date +%s)"; printf '\n# Jarvis kit rules (added by jarvis-kit)\n%s\n' "$RULES_IMPORT" >> "$M"; }
+      elif grep -qxF "$RULES_IMPORT" "$M" 2>/dev/null; then
+        cp -p "$M" "$M.bak.$(date +%s)"
+        grep -vxF -e "$RULES_IMPORT" -e '# Jarvis kit rules (added by jarvis-kit)' "$M" > "$M.jk" || true
+        cat "$M.jk" > "$M"; rm -f "$M.jk"
+      fi ;;
+    work)   # the module's files stay where they are; off stops its scheduled jobs, on runs the installer for it
+      mods=" ${JARVIS_MODULES:-core agents} "; mods=${mods// work / }
+      if [ "$v" = on ]; then
+        [ -x "$KITCOPY/install.sh" ] || { echo "the installed kit isn't at $KITCOPY: run ./install.sh --modules with work from your clone" >&2; exit 1; }
+        mods=$(echo $mods | sed 's/\bagents\b/agents work/'); [[ " $mods " == *" work "* ]] || mods="$mods work"
+        env_set JARVIS_MODULES "$(echo $mods)"
+        "$KITCOPY/install.sh" --yes --no-setup-voice >> "$ST/team-switch.log" 2>&1 || { echo "the installer didn't finish: see $ST/team-switch.log" >&2; exit 1; }
+      else
+        env_set JARVIS_MODULES "$(echo $mods)"
+        if [ -f "$KITCOPY/modules/work/module.conf" ]; then
+          # shellcheck disable=SC1091,SC2086
+          units=$( UNITS_ENABLE=""; UNITS_OPTIONAL=""; . "$KITCOPY/modules/work/module.conf"; echo $UNITS_ENABLE $UNITS_OPTIONAL )
+          for u in $units; do systemctl --user disable --now "$u" 2>/dev/null; done
+        fi
+      fi ;;
     *) echo "unknown key: $k" >&2; exit 2 ;;
   esac ;;
 motion) ~/.local/bin/jarvis-theme motion "${2:-auto}" >/dev/null ;;

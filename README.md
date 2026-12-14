@@ -1,14 +1,78 @@
 # jarvis-kit
 
-> **Setting up Jarvis for the first time? Go to [docs/START-HERE.md](docs/START-HERE.md)** (Omarchy) **or
-> [docs/MAC.md](docs/MAC.md)** (a Mac). Each step says what you should see. Then [docs/FIRST-10-MINUTES.md](docs/FIRST-10-MINUTES.md) ([on a Mac](docs/FIRST-10-MINUTES-MAC.md)) for what to say on day one. The rest
-> of this page is reference.
+Jarvis is a voice and keyboard assistant built around Claude Code. It runs on a Mac, on an
+[Omarchy](https://omarchy.org) laptop and on Windows.
+
+## Install
+
+Every install needs a paid Claude account (Pro, Max or Team). Pick your computer:
+
+| | Mac | Linux | Windows |
+|---|---|---|---|
+| **Works on** | macOS 13 or later, Apple Silicon (M1 or newer) | Omarchy (Arch with Hyprland). On any other distribution the installer stops and says so | Windows 10 (1809) or later, or Windows 11. Installs from the `windows` branch |
+| **Also needs** | Homebrew (the installer shows the line that installs it) | Nothing else | Git for Windows. No administrator rights |
+| **Full guide** | [docs/MAC.md](docs/MAC.md) | [docs/START-HERE.md](docs/START-HERE.md) | `docs/WINDOWS.md` on the `windows` branch |
+
+### Mac
+
+1. Open Terminal (press `⌘ Space`, type Terminal, press Enter) and run this. It takes about half an hour, most of it downloads:
+   ```sh
+   git clone https://github.com/Revenue-Precision/jarvis-kit && cd jarvis-kit && ./install-mac.sh
+   ```
+   If Homebrew is missing, the installer prints the line that installs it. Run that, then run `./install-mac.sh` again.
+2. Answer two questions: your name and, in one line, what you do.
+3. A window called Jarvis opens. Allow the three things macOS asks for (Accessibility, Microphone, Screen Recording)
+   and sign in to Claude, one button for each.
+4. Hold `⌃⌥V` and speak, or press `⌃⌥H` and type. `jarvis doctor` checks everything at any time.
+
+### Linux (Omarchy)
+
+1. Open a terminal and run:
+   ```sh
+   git clone https://github.com/Revenue-Precision/jarvis-kit && cd jarvis-kit && ./install.sh
+   ```
+   `./install.sh --dry-run` first shows exactly what it would do.
+2. Answer two questions: your name and, in one line, what you do.
+3. Run `claude` and sign in with your Claude account, then `jarvis` to open Jarvis.
+4. Hold `SUPER+ALT+V` and speak, or press `SUPER+ALT+J` and type. `jarvis doctor` checks everything at any time.
+
+### Windows
+
+1. Open PowerShell (press the Windows key, type PowerShell, press Enter) and run:
+   ```powershell
+   git clone -b windows https://github.com/Revenue-Precision/jarvis-kit; cd jarvis-kit; powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
+   ```
+   It adds Python and jq if they are missing, then asks a few questions. Say yes to Jarvis Chat: the window comes
+   ready-made, a 40 MB download.
+2. Install Claude Code and sign in: `irm https://claude.ai/install.ps1 | iex`, then `claude` once.
+3. Open **Jarvis Chat** from the Start menu. The first start may show SmartScreen (the app isn't signed yet):
+   More info, then Run anyway.
+4. `jarvis-kit doctor` in Git Bash checks everything at any time.
+
+Windows has the agents, the scheduled jobs, the voice and Jarvis Chat. What it doesn't do yet is listed in
+`docs/WINDOWS-CAPABILITIES.md` on the `windows` branch.
+
+### After installing
+
+- What to say on day one: [docs/FIRST-10-MINUTES.md](docs/FIRST-10-MINUTES.md) ([on a Mac](docs/FIRST-10-MINUTES-MAC.md)), or run `jarvis tips`.
+- A first install is a *team install*: the work module, automatic updates, trust for every folder under your work
+  folder, background jobs that may send email, and the rule that has Claude push Jarvis changes to the kit. Each has
+  its own switch: Jarvis Chat › Settings › Advanced › Team, or `jarvis-ctl set work|pushrule|updates|trust|send on|off`.
+  `--no-team` at install starts with all five off ([docs/OUTSIDE-INSTALL.md](docs/OUTSIDE-INSTALL.md)).
+- Update with `jarvis-kit update`; remove with `jarvis-kit uninstall`.
+
+The rest of this page is reference.
+
+## What it is
 
 Jarvis is a voice and keyboard assistant for an [Omarchy](https://omarchy.org) laptop (Arch + Hyprland), built
 around Claude Code. You hold a key and talk (or type), and it drives the desktop, runs background jobs that report
 back by voice, gives you a morning brief and an end-of-day wrap, keeps a small task list, and can run long-lived
-Claude agents for your product repos. It started as Alex's own setup. This kit packages it so the rest of the team
-can install it on their laptops, one module at a time, with their own name, voice and keys.
+Claude agents for your product repos. It started as Alex's own setup. This kit packages it so anyone
+can install it on their own computer, one module at a time, with their own name, voice and keys.
+
+**The five team settings.** A first install switches on the work module, automatic updates, trust for your work
+folder, email from background jobs and the push-to-the-kit rule. Switch any of them off in Jarvis Chat › Settings › Advanced › Team, or `jarvis-ctl set work|pushrule|updates|trust|send on|off`; [docs/OUTSIDE-INSTALL.md](docs/OUTSIDE-INSTALL.md) says what each does.
 
 Everything runs as your user: shell and Python scripts in `~/.local/bin`, systemd **user** units, an Omarchy shell
 plugin for the HUD and bar panel, and one included Hyprland file for the keys. Speech-to-text goes through
@@ -29,19 +93,19 @@ Omarchy shell, plus a "Needs you" tray and routines) and the **team server** (Ub
 |---|---|---|
 | **core** | always | **Voice out:** `say` (Kokoro, local), `say-mute`/`say-stop`/`say-toggle`. **Voice in:** `voice-command` (hold SUPER+ALT+V, Superwhisper → Claude Haiku → desktop action), instant no-AI shortcuts (`fast.tsv`), `jarvis-ask` (typed), plus an optional "Hey Jarvis" wake word and webcam gestures. **Jobs:** `jarvis-do` hands a job to a background Claude (own branch in the repo's checkout, which is locked and put back afterwards; never pushes) and reports back by voice; `jarvis-jobs`. Narrow modes for jobs that must stay small: `--no-send` (sends nothing, runs no code), `--only-edit FILE` (edits that file only, runs no code), `--read-only` (reads, runs only commands that can't write or start a program, writes one answer file). **Briefs:** `morning-brief` (first unlock after 07:00 via `brief-watch`), `jarvis-eod` (18:00 day wrap), `jarvis-brief` (the reader, opened from the notification). **HUD:** the `jarviskit.hud` shell plugin (listening/thinking/speaking overlay + type-to-Jarvis prompt; the **live background**, `jarvis-theme on`, puts it behind your windows and is on by default; click the island to read what was said with `jarvis-said`, right-click to stop it) and the `jarviskit.panel` bar widget (switches, stats, sessions). **Control/logs:** `jarvis-ctl`, `jarvis-log`, `jarvis-stats`, `jarvis-insights`, `jarvis-claude` (runs `claude` and logs what each call cost). **Models:** `jarvis-models` (which model takes which task: a fast, a balanced and a deep Claude model, and optionally one on your own computer through Ollama or LM Studio; off until you switch it on, see [docs/MODELS.md](docs/MODELS.md)). **Persona:** `persona.md`, `names.md`. Also `mdview` (Markdown reading window), `jtask` tasks + bar menu, focus mode, "where was I?", look-at-this (SUPER+SHIFT+J), YouTube/Spotify by name, the HUD theme and an optional crash fixer. **Your scheduled agents:** `jarvis-agents` (every agent that runs on a timer: how its last run went, when it runs next, its questions for you; ask one something, run it now, switch it on or off on this computer; Jarvis Chat's Agents tab shows them), with an optional read-only review that suggests small improvements (`jarvis-agents-review.timer`, weekdays at 12:15, off until you switch it on). |
 | **agents** | on | `jarvis-agent` (one long-lived Claude Code session per product repo: `list`, `open`, `seed`, `run`), `jarvis-session` (your main "jarvis" session; `send "text"` hands it a message), an **empty** `agents.json`, a Playwright browser MCP config for agents, and a systemd drop-in that closes agent browsers cleanly. |
-| **work** | on | *Revenue Precision–specific by origin, configurable.* The Gmail + Google Calendar morning brief, the meeting bodyguard (heads-up, Join button, music paused and Jarvis kept quiet during calls), Discord DM alerts + `jarvis-reply` (writes and sends replies in your style by driving the Discord window), the 02:00 night shift (`jtask --for claude`), backlog → agents (`jarvis-backlog`, `jarvis-autopilot`, the panel's Work view; dated items wait for their date, fair share across products), the **agent loop** (`jarvis-loop`, opt-in: Hub cards → claimed → `jarvis-agent` build with a turn cap and a Stop hook that runs the checks → read-only reviewer that blocks only on evidence + Vercel preview smoke test → one review card; one lane per person, launchd on macOS; see [docs/agent-loop.md](docs/agent-loop.md)), the **Ops watchdog** (`jarvis-watchdog`, opt-in: read-only, no-AI checks of sites, payment flags, daily cron jobs, production deploys and a GPU model; one Hub task + notification per failure, closed on recovery; config `watchdog.json`), the daily-report fixer (`jarvis-report-fixer`), `jarvis-release` (opt-in, for the Vercel owner: merges the team's "Dev → main" PRs as a merge commit so production isn't "Blocked") and `jarvis-deploy` (the deploy-hook fallback; see [docs/DEPLOYS.md](docs/DEPLOYS.md)). |
+| **work** | on (off with `jarvis-ctl set work off` or `--no-team`) | *Built around one company's way of working, configurable.* The Gmail + Google Calendar morning brief, the meeting bodyguard (heads-up, Join button, music paused and Jarvis kept quiet during calls), Discord DM alerts + `jarvis-reply` (writes and sends replies in your style by driving the Discord window), the 02:00 night shift (`jtask --for claude`), backlog → agents (`jarvis-backlog`, `jarvis-autopilot`, the panel's Work view; dated items wait for their date, fair share across products), the **agent loop** (`jarvis-loop`, opt-in: Hub cards → claimed → `jarvis-agent` build with a turn cap and a Stop hook that runs the checks → read-only reviewer that blocks only on evidence + Vercel preview smoke test → one review card; one lane per person, launchd on macOS; see [docs/agent-loop.md](docs/agent-loop.md)), the **Ops watchdog** (`jarvis-watchdog`, opt-in: read-only, no-AI checks of sites, payment flags, daily cron jobs, production deploys and a GPU model; one Hub task + notification per failure, closed on recovery; config `watchdog.json`), the daily-report fixer (`jarvis-report-fixer`), `jarvis-release` (opt-in, for the Vercel owner: merges the team's "Dev → main" PRs as a merge commit so production isn't "Blocked") and `jarvis-deploy` (the deploy-hook fallback; see [docs/DEPLOYS.md](docs/DEPLOYS.md)). |
 | **desktop** | on | Windows-style desktop. The **switcher** (Alt+Tab with live previews on every screen, C++/Qt) **swipes** (3/4-finger touchpad gestures, C++/Qt) and **Jarvis Chat** (a normal chat window over Claude Code for people who'd rather not use a terminal, C++/Qt; its Agents tab shows your scheduled agents as a Map, Cards or a List, in the Plain look or, one click away, HUD) as sources to build. Super+arrows, Super+Down minimise/restore (`window-down`, `window-restore`), tap Super for the menu, Super+V clipboard, Windows-style maximise on floating workspaces (`winmax.lua`). |
 | **self** | **off** (opt-in) | Self-tracking: `jarvis-self-timeline` records which windows you focus and when you're idle (local only, terminal command lines reduced to the program name, kept 120 days), and `jarvis-self-report` writes a weekly "where did the week go" report to your briefs folder. **Personal features** (`jarvis-personal`, every one off until you switch it on in `~/.config/jarvis/personal/settings.env`; see [docs/PERSONAL.md](docs/PERSONAL.md)): birthday/date/admin reminders in the brief 7 days and 1 day before, a short Sunday personal review, a child's learning minutes vs a daily target, an evening wind-down line, a daily 1–3 question interview that adds to your profile, and a personal context for voice Jarvis. |
 | **server** | `--profile server` | *Headless team server (Ubuntu 24.04), not a laptop.* Installs on its own: no voice, desktop or keys. Reuses the headless scripts (`jarvis-agent run`, `jarvis-claude`, `jarvis-do`, night shift, backlog/autopilot, report fixer) and adds `jarvis-server` (scheduled error-fix, SEO, code-check and daily-report passes per product repo, the report's planned tasks as a feedback loop, optional Hub offers and GitHub-issue input, auto-merge rules that ship off), `jarvis-status` (+ `status.json` and a read-only page) and `jarvis-display` (optional virtual screen to watch the agents' browser). PR-only into `dev`, pause switch, 3 agents at once, usage-limit pause, audit log. See **[docs/server-setup.md](docs/server-setup.md)** and [docs/hub-format.md](docs/hub-format.md). |
 | **mac** | by itself on macOS | *Jarvis for Mac: added automatically when the installer runs on a Mac; it can't be picked on Linux.* Hammerspoon Lua for the keys (hold `⌃⌥V` to talk, `⌃⌥H` to type, `⌃⌥L` look at this; none clashes with macOS, Rectangle or Magnet), the **island** under the notch, the **Needs you** tray (`⌃⌥N`: approvals, agent decisions, Claude Code sessions waiting on you, finished jobs, PRs to review), the **Jarvis menu** in the menu bar and a **set-up window** with a button for each thing macOS has to allow; all of it follows light and dark mode and the Accessibility display switches; **`jarvis-mac`** (windows, apps, and buttons, fields and menus inside apps through Accessibility, without taking over your pointer); `jarvis-needs`, `jarvis-approve` (nothing irreversible without your yes), `jarvis-sessions` (every Claude Code session and what it's doing, from hooks), `jarvis-routine` (a recurring job in one sentence, or a ready-made agent switched on from a template: Slack to tasks, Email replier, Call report after a meeting and ten more, also under **New Agent…** in Jarvis Chat); launchd agents made from the kit's own unit files (`systemctl --user` works as on Linux); Mac versions of the desktop-bound scripts. The desktop module isn't installed on a Mac. See **[docs/MAC.md](docs/MAC.md)**. |
 | **your own profile** | `--profile <folder>` | Optional private preset kept **outside** this repo: `profile.env` (kit.env values), `home/` (your config files) and `hypr/*.lua` (exact keybindings). Alex's lives in `~/Work/jarvis-profile-alex`. Everyone else starts from the empty templates. |
 
-## Install
+## The installer in detail
 
-Step by step, for anyone: [docs/START-HERE.md](docs/START-HERE.md). The short version:
+The steps are at the top of this page. On Omarchy:
 
 ```sh
-gh repo clone Revenue-Precision/jarvis-kit ~/Work/jarvis-kit && cd ~/Work/jarvis-kit
+git clone https://github.com/Revenue-Precision/jarvis-kit && cd jarvis-kit   # the team: gh repo clone Revenue-Precision/jarvis-kit ~/Work/jarvis-kit
 ./install.sh --dry-run          # see exactly what it would do
 ./install.sh                    # asks your name and one line about you, then installs the recommended setup,
                                 # downloads the voice, offers to build Jarvis Chat, and runs the doctor
@@ -55,7 +119,7 @@ Your own private preset: `./install.sh --profile ~/Work/jarvis-profile-<you>`. T
 What the installer does:
 
 1. **Checks dependencies** for the modules you picked and lists any that are missing (required and optional).
-2. **Asks** your name and one line about you. The recommended setup is modules core, agents, work and desktop, voice
+2. **Asks** your name and one line about you. The recommended setup is modules core, agents and desktop (and work in a team install), voice
    `af_heart`, the live background on, optional units off, and any Jarvis key you already use left as yours. Missing
    packages are offered as one `omarchy pkg add`. With `--custom` it asks about each of those instead.
 3. **Writes `~/.config/jarvis/kit.env`.**

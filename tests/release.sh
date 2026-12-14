@@ -5,6 +5,8 @@ HR=$T/home-release; FR=$T/fake-release; mkdir -p "$HR/.config/jarvis" "$HR/.loca
 JR=$KIT/modules/work/home/.local/bin/jarvis-release
 # the shipped template, rendered the way the installer does
 python3 "$KIT/lib/kitlib.py" render /dev/null "$KIT/modules/work/home/.config/jarvis/release.json.tmpl" "$FR/shipped.json" 2>/dev/null
+# the team's own list of projects (docs/DEPLOYS.md) is kept beside the module, out of the public copy of the kit
+python3 "$KIT/lib/kitlib.py" render /dev/null "$KIT/modules/work/extras/release.team.json.tmpl" "$FR/team.json" 2>/dev/null
 printf '#!/bin/sh\necho "$*" >> "%s/audit.log"\n' "$FR" > "$HR/.local/bin/jarvis-log"
 printf '#!/bin/sh\necho "$*" >> "%s/notify.log"\n' "$FR" > "$HR/.local/bin/jarvis-notify"
 cat > "$FR/gh" <<'FAKE'
@@ -56,7 +58,8 @@ cat > "$HR/.config/jarvis/release.json" <<'EOF'
 EOF
 
 check "jarvis-release parses and is executable" "python3 -c 'import ast,sys;ast.parse(open(sys.argv[1]).read())' '$JR' && [ -x '$JR' ]"
-check "shipped config: off, every DEPLOYS.md project, valid JSON" "jq -e '.enabled == false and (.repos | length) >= 19 and ([.repos[].vercel[]] | index(\"emily-assistant\")) and ([.repos[].vercel[]] | index(\"leite-do-campo-driver-app\"))' '$FR/shipped.json' >/dev/null"
+check "shipped config: off, valid JSON, no company's projects in it" "jq -e '.enabled == false and (.repos | length) == 0' '$FR/shipped.json' >/dev/null"
+check "the team's list (modules/work/extras/release.team.json.tmpl): off, every DEPLOYS.md project, valid JSON" "jq -e '.enabled == false and (.repos | length) >= 19 and ([.repos[].vercel[]] | index(\"emily-assistant\")) and ([.repos[].vercel[]] | index(\"leite-do-campo-driver-app\"))' '$FR/team.json' >/dev/null"
 out=$(R run)
 check "disabled: says so and calls neither gh nor vercel" "grep -q 'is off' <<<\"\$out\" && [ ! -e '$FR/gh.log' ] && [ ! -e '$FR/vercel.log' ]"
 

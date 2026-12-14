@@ -27,6 +27,16 @@ local function permissions()
   return (r.ok and type(r.result) == "table") and r.result or {}
 end
 
+-- A first install asks once whether its person wants news about Jarvis (jarvis-hello): "ask" until they send an
+-- address or say no. Only where the installer wrote JARVIS_HELLO=1 in kit.env: installs from before are never asked.
+local HELLO = J.state .. "hello"
+local function hello()
+  if W.hello then return W.hello end   -- sending | sent | failed | invalid, while this window is open
+  local env = U.kitEnv()
+  if env.JARVIS_HELLO ~= "1" or U.exists(HELLO) then return "off" end
+  return "ask"
+end
+
 function W.state()
   local shown = (J.keys and J.keys.shown) or function() return nil end
   local look = U.display()
@@ -42,6 +52,7 @@ function W.state()
     stt = r.stt == true,
     voice = r.voice or "mac",
     busy = W.busy or U.null,
+    hello = hello(),
     dark = U.dark(),
     contrast = look.IncreaseContrast == true,
     still = look.ReduceMotion == true,
@@ -170,6 +181,15 @@ function W.show()
     elseif b.try == "prompt" then if J.prompt then J.prompt.toggle() end
     elseif b.try == "tray" then if J.tray then J.tray.toggle() end
     elseif b.open == "guide" then U.run("jarvis", { "tips" })   -- what to say on day one
+    elseif type(b.hello) == "string" then
+      -- the address they typed, and only because they pressed Send
+      W.hello = "sending"; push()
+      local started = U.run("jarvis-hello", { "send", b.hello }, function(code)
+        W.hello = code == 0 and "sent" or (code == 2 and "invalid" or "failed"); push()
+      end)
+      if not started then W.hello = "failed"; push() end
+    elseif b.hello == false then
+      U.run("jarvis-hello", { "skip" }, function() W.hello = nil; push() end)
     elseif b.done then W.done()
     elseif b.close then W.close()
     elseif b.height and W.view then

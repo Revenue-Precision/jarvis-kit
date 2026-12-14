@@ -73,7 +73,7 @@ SPOKEN=$(printf '%s' "$RES" | sed '/^===MD===$/,$d')
 printf '%s\n' "$RES" | sed '1,/^===MD===$/d' | sed '/^===TASKS===$/,$d' > "$OUT"
 [ $DRY = 1 ] && { printf '%s\n\n--- spoken ---\n' "$(cat "$OUT")"; printf '%s\n' "$SPOKEN"; printf -- '--- tasks ---\n%s\n' "$(sed '1,/^===TASKS===$/d' <<<"$RES")"; exit 0; }
 printf '%s\n' "$RES" | sed '1,/^===TASKS===$/d' | while IFS='|' read -r task keys; do
-  task=$(echo "$task" | xargs); keys=$(echo "$keys" | tr -d ' ')
+  task=$(sed -E 's/^[[:space:]]+|[[:space:]]+$//g' <<<"$task"); keys=$(echo "$keys" | tr -d ' ')   # (not xargs: an apostrophe made it drop the task)
   [ "$(wc -w <<<"$task")" -ge 3 ] && ~/.local/bin/jtask add "$task" --keys "${keys:-x}" --source brief >> "$LOG"
 done
 ids=$(sed -n "/^## Today's three/,/^## /p" "$OUT" | grep -oE '\[[0-9a-f]{8}\]' | tr -d '[]' | head -3 | paste -sd, -)

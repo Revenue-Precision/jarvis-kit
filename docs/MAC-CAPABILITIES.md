@@ -4,7 +4,7 @@ Everything Jarvis for Mac can do today, in four parts: talking to it, controllin
 and making it yours. Each line says how you use it and, where it matters, who may use it. Install steps are in
 [MAC.md](MAC.md); what to say on day one is in [FIRST-10-MINUTES-MAC.md](FIRST-10-MINUTES-MAC.md).
 
-**How sure this is.** Jarvis for Mac is built and tested without a Mac to hand: the installer, every script and the
+**How sure this is.** Jarvis for Mac is in daily use on a real Mac, and its tests run without one: the installer, every script and the
 Hammerspoon code run against a pretend Mac and a mock of Hammerspoon, every Hammerspoon name is checked against the
 source of the version Homebrew installs (1.1.1), and Claude Code's permission-hook behaviour was measured on Claude Code
 itself. What only a real Mac can show (what macOS draws and allows) is proved by one command on yours:

@@ -5,7 +5,7 @@ function in `api/`. No build step.
 
 - **Preview:** `python3 -m http.server -d site 8080`, then open http://localhost:8080.
 - **Deploy:** the Vercel project `jarvis-landing` (root directory `site`) builds this folder on every push to the
-  `mac` branch that changes it, and serves it at https://jarvis-landing-smoky-iota.vercel.app. On any other static host, publish the
+  `mac` branch that changes it, and serves it at https://jarvis-kit.com. On any other static host, publish the
   folder as it is.
 - **Two languages.** The page is written in Portuguese; `en.js` holds the English for each piece of Portuguese text
   (in `index.html` and `app.js`), and `i18n.js` applies it. The PT / EN switch in the header sets it (`?lang=en`,
@@ -22,6 +22,13 @@ function in `api/`. No build step.
   project's environment: `RESEND_API_KEY`, and optionally `RESEND_SEGMENT_ID` (the segment new contacts join),
   `JARVIS_FROM` (the sender) and `JARVIS_REPLY_TO`. A plain static host can't run it: without the function the
   form says to try later.
+- **An installed Jarvis can leave an email too.** `api/hello.js` takes the address a person typed when their own
+  Jarvis asked (`jarvis-hello`, outside installs only, once, with a skip). It keeps the contact in the same segment
+  and marks it with the contact field named in `RESEND_SOURCE_PROPERTY` ("install", or "page+install" for someone
+  already on the list; `RESEND_INSTALL_SEGMENT_ID` adds a segment as well), so you can tell who installed. It sends no email
+  and refuses requests that come from a web page.
+- **The page's buttons lead to the installer, not to GitHub.** The one link to the repository is in the open source
+  section; a visitor who wants Jarvis gets the install line by leaving an email.
 - **Windows** installs from the `windows` branch (`git clone -b windows ...`) until that branch is merged.
 - **If the address changes** (a custom domain): update `og:url`, the canonical link, `og:image` and `twitter:image` in
   `index.html`.
