@@ -1,9 +1,20 @@
-# Outside installs: what is off, and how to switch it on
+# The five team settings: what each does, and its switch
 
-Jarvis is built by a small team for their own work, and shared so anyone can use it. The team's computers are wired to
-the kit: they push their changes back to it and take its updates by themselves. If you are not on that team, a first
-install is an **outside install** (`JARVIS_TEAM="0"` in `~/.config/jarvis/kit.env`). It does everything Jarvis does, and
-leaves these five things off until you choose them.
+Jarvis is built by a small team for their own work, and shared so anyone can use it. A first install is a **team
+install** (`JARVIS_TEAM="1"` in `~/.config/jarvis/kit.env`): the five things below are on. Each has its own switch, in
+Jarvis Chat › Settings › Advanced › Team or with `jarvis-ctl set <name> on|off`, and an update leaves every switch
+where you put it.
+
+| Name | What it does when on |
+|---|---|
+| `work` | The work module: a Gmail and Calendar morning brief, a meeting reminder, a backlog and a night shift at 02:00. |
+| `updates` | Fetches and installs the newest Jarvis twice a day. |
+| `trust` | Every folder under your work folder is trusted for Claude Code, so it never asks there. |
+| `send` | A background job may send an email, reply, or change the calendar when your request asks for it. Off, it drafts. |
+| `pushrule` | A line in `~/.claude/CLAUDE.md` tells Claude to commit and push its Jarvis changes to the kit. Only useful if you can push there: switch it off if you can't. |
+
+`./install.sh --no-team` (on a Mac `./install-mac.sh --no-team`) starts with all five off: an **outside install**
+(`JARVIS_TEAM="0"`). The rest of this page describes that.
 
 | Off in an outside install | What it would do | Switch it on |
 |---|---|---|

@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# Sourced by tests/mac.sh (section 12): an outside install, which is what a first install is unless --team is given
-# (tests/mac.sh itself runs with JARVIS_TEAM=1, so everything above is a team install, as it always was). An outside
+# Sourced by tests/mac.sh (section 12): a first install is a team install, with a switch for each of the five things
+# that means (jarvis-ctl set work|pushrule|updates|trust|send on|off); --no-team starts with all five off. An outside
 # install gets no work module, no line telling Claude to push to the kit, no automatic updates, no trust for every
 # folder under the work folder, and background jobs that can't send email; each is one flag or one setting away. An
 # install from before the choice existed stays a team install, and uninstall takes the installer's lines out of
@@ -8,8 +8,24 @@
 HO=$T/home-outside; mkdir -p "$HO/.claude"; printf '# my own rules\nBe brief.\n' > "$HO/.claude/CLAUDE.md"
 OUT() { M env -u JARVIS_TEAM HOME="$HO" "$@"; }
 on() { grep 'systemctl --user daemon-reload && systemctl --user enable --now' "$1" | grep -qw -- "$2"; }   # on LOG UNIT: would this install switch UNIT on? (a throwaway HOME enables nothing: the installer prints the units instead)
-OUT "$KIT/install.sh" --yes --no-setup-voice --name Sam > "$T/install-outside.log" 2>&1; rc=$?
-check "a first install with no --team exits 0 and is an outside install" "[ $rc = 0 ] && grep -qx 'JARVIS_TEAM=\"0\"' '$HO/.config/jarvis/kit.env'"
+# a first install, no flag: a team install, and each of its five things can be switched off by itself
+HD=$T/home-default; mkdir -p "$HD/.claude"
+DEF() { M env -u JARVIS_TEAM HOME="$HD" "$@"; }
+DEF "$KIT/install.sh" --yes --no-setup-voice --name Sam > "$T/install-default.log" 2>&1; rc=$?
+check "a first install with no flag exits 0 and is a team install: work module, kit rules, updates and trust" "[ $rc = 0 ] && grep -qx 'JARVIS_TEAM=\"1\"' '$HD/.config/jarvis/kit.env' && grep -qx 'JARVIS_MODULES=\"core agents work mac\"' '$HD/.config/jarvis/kit.env' && grep -qxF '@~/.config/jarvis/kit-rules.md' '$HD/.claude/CLAUDE.md' && on '$T/install-default.log' jarvis-kit-update.timer && on '$T/install-default.log' jarvis-trust.path"
+check "...and its closing notes name the five switches" "grep -q 'jarvis-ctl set <name> off' '$T/install-default.log'"
+check "...jarvis-ctl status shows all five on" "[ \"\$(DEF '$HD/.local/bin/jarvis-ctl' status | jq -c '[.work,.pushrule,.updates,.trust,.send]')\" = '[true,true,true,true,true]' ]"
+DEF "$HD/.local/bin/jarvis-ctl" set pushrule off; DEF "$HD/.local/bin/jarvis-ctl" set send off; DEF "$HD/.local/bin/jarvis-ctl" set updates off; DEF "$HD/.local/bin/jarvis-ctl" set trust off; DEF "$HD/.local/bin/jarvis-ctl" set work off
+check "each can be switched off by itself: the kit rules line leaves CLAUDE.md and the settings are in kit.env" "! grep -qF 'kit-rules.md' '$HD/.claude/CLAUDE.md' && grep -qx 'JARVIS_KIT_RULES=\"0\"' '$HD/.config/jarvis/kit.env' && grep -qx 'JARVIS_DO_SEND=\"0\"' '$HD/.config/jarvis/kit.env' && grep -qx 'JARVIS_AUTO_UPDATE=\"0\"' '$HD/.config/jarvis/kit.env' && grep -qx 'JARVIS_TRUST_ALL=\"0\"' '$HD/.config/jarvis/kit.env' && grep -qx 'JARVIS_MODULES=\"core agents mac\"' '$HD/.config/jarvis/kit.env' && [ \"\$(DEF '$HD/.local/bin/jarvis-ctl' status | jq -c '[.work,.pushrule,.updates,.trust,.send]')\" = '[false,false,false,false,false]' ]"
+: > "$FAKE_STATE/claude.log"; DEF "$HD/.local/bin/jarvis-do" --quiet --wait "Email Ana the notes" >/dev/null 2>&1
+check "...with send off a background job drafts" "grep -q '^ARGS' '$FAKE_STATE/claude.log' && ! grep -q 'Gmail__send_message' '$FAKE_STATE/claude.log'"
+DEF "$KIT/install.sh" --yes --no-setup-voice > "$T/install-default2.log" 2>&1
+check "...and an update keeps every switch where you left it, in what is still a team install" "grep -qx 'JARVIS_TEAM=\"1\"' '$HD/.config/jarvis/kit.env' && ! grep -qF 'kit-rules.md' '$HD/.claude/CLAUDE.md' && ! on '$T/install-default2.log' jarvis-kit-update.timer && ! on '$T/install-default2.log' jarvis-trust.path && on '$T/install-default2.log' jarvis-eod.timer && grep -qx 'JARVIS_MODULES=\"core agents mac\"' '$HD/.config/jarvis/kit.env'"
+DEF "$HD/.local/bin/jarvis-ctl" set pushrule on; DEF "$HD/.local/bin/jarvis-ctl" set work on
+check "...switched back on: the rules line returns and the installer brings the work module back" "grep -qxF '@~/.config/jarvis/kit-rules.md' '$HD/.claude/CLAUDE.md' && grep -qx 'JARVIS_MODULES=\"core agents work mac\"' '$HD/.config/jarvis/kit.env' && [ -e '$HD/.local/bin/jarvis-backlog' ]"
+
+OUT "$KIT/install.sh" --yes --no-setup-voice --no-team --name Sam > "$T/install-outside.log" 2>&1; rc=$?
+check "a first install with --no-team exits 0 and is an outside install" "[ $rc = 0 ] && grep -qx 'JARVIS_TEAM=\"0\"' '$HO/.config/jarvis/kit.env'"
 check "...without the work module" "grep -qx 'JARVIS_MODULES=\"core agents mac\"' '$HO/.config/jarvis/kit.env' && [ ! -e '$HO/.local/bin/jarvis-backlog' ]"
 check "...Claude is not told to push to the kit; the Mac rules are still linked and your own lines stay" "! grep -qF 'kit-rules.md' '$HO/.claude/CLAUDE.md' && grep -qxF '@~/.config/jarvis/mac-rules.md' '$HO/.claude/CLAUDE.md' && grep -qx 'Be brief.' '$HO/.claude/CLAUDE.md'"
 check "...no automatic updates and no trust for every work folder, though their unit files are there to switch on" "! on '$T/install-outside.log' jarvis-kit-update.timer && ! on '$T/install-outside.log' jarvis-trust.path && ! on '$T/install-outside.log' jarvis-trust.timer && on '$T/install-outside.log' jarvis-eod.timer && [ -f '$HO/.config/systemd/user/jarvis-kit-update.timer' ] && [ -f '$HO/.config/systemd/user/jarvis-trust.path' ]"

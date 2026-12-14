@@ -42,12 +42,12 @@
 #   --allow-background-jobs  switch on the background jobs too (morning brief, day wrap, meetings...: Claude runs on a timer)
 #   --allow-replace          replace files in your home that Jarvis didn't put there (backed up first)
 # --dry-run shows the exact changes to those two files as a diff.
-#   --team               a team install: you work on the kit with the people who make it. Adds the work module, the rule
-#                        that tells Claude to push Jarvis changes back to the kit, automatic kit updates, trust for every
-#                        folder under your work folder, and background jobs that may send email. Without it (the
-#                        default for a first install) none of those are on; each can be switched on by itself later
-#                        (docs/OUTSIDE-INSTALL.md). An install from before this choice existed stays a team install.
-#   --no-team            make this an outside install (JARVIS_TEAM=0 in kit.env)
+#   --team               a team install (the default): the work module, the rule that tells Claude to push Jarvis
+#                        changes back to the kit, automatic kit updates, trust for every folder under your work
+#                        folder, and background jobs that may send email. Each has its own switch afterwards
+#                        (Jarvis Chat › Settings › Advanced › Team, or jarvis-ctl set work|pushrule|updates|trust|send
+#                        on|off; docs/OUTSIDE-INSTALL.md).
+#   --no-team            start with all five off (JARVIS_TEAM=0 in kit.env); switch on the ones you want later
 #   --any-linux          (Linux) install even though this isn't Omarchy (most of Jarvis's desktop side won't work)
 #
 # Everything it replaces is backed up under ~/.local/share/jarvis-kit/backups/<time>/ and listed in
@@ -178,17 +178,24 @@ cap() { local s=$1; printf '%s' "${s^}"; }
 HAD_ENV=0; [ -f "$KIT_ENV" ] && HAD_ENV=1
 load_env_file "$KIT_ENV"
 [ -n "$PROFILE" ] && load_env_file "$PROFILE_DIR/profile.env"
-# A team install or an outside one (JARVIS_TEAM in kit.env; see --team above). The flag decides, then what kit.env or
-# the profile already says, then JARVIS_TEAM in the environment (the tests). With none of those: an install that is
-# already here, a profile and the team server stay team installs, as they always were; a first install is an outside one.
+# A team install (the default) or an outside one (JARVIS_TEAM in kit.env; see --team above). The flag decides, then
+# what kit.env or the profile already says, then JARVIS_TEAM in the environment (the tests); with none of those it is a
+# team install. Each of the five things a team install switches on has its own setting, which wins over JARVIS_TEAM:
+# JARVIS_KIT_RULES, JARVIS_AUTO_UPDATE, JARVIS_TRUST_ALL, JARVIS_DO_SEND (1 or 0) and the work module in JARVIS_MODULES.
 if [ -n "$ARG_TEAM" ]; then CFG[JARVIS_TEAM]=$ARG_TEAM
 elif [ -z "${CFG[JARVIS_TEAM]+x}" ]; then
   if [[ ${JARVIS_TEAM:-} =~ ^[01]$ ]]; then CFG[JARVIS_TEAM]=$JARVIS_TEAM
-  elif [ "$HAD_ENV" = 1 ] || [ -n "$PROFILE" ] || [ "$SERVER" = 1 ]; then CFG[JARVIS_TEAM]=1
-  else CFG[JARVIS_TEAM]=0; fi
+  else CFG[JARVIS_TEAM]=1; fi
 fi
 [ "${CFG[JARVIS_TEAM]}" = 1 ] || CFG[JARVIS_TEAM]=0
 TEAM=${CFG[JARVIS_TEAM]}
+on_by_team() { local v=${CFG[$1]:-}; [[ $v =~ ^[01]$ ]] || v=$TEAM; [ "$v" = 1 ]; }   # on_by_team KEY: its own setting, else what the install is
+team_unit_on() {   # team_unit_on UNIT: is this one of a module's UNITS_TEAM switched on here?
+  case $1 in jarvis-kit-update.*) on_by_team JARVIS_AUTO_UPDATE ;; jarvis-trust.*) on_by_team JARVIS_TRUST_ALL ;; *) [ "$TEAM" = 1 ] ;; esac
+}
+# A first install made from now on may be asked once, at the end, for an email for Jarvis news (jarvis-hello). Installs
+# that were already here, a profile and the server are never asked.
+[ "$HAD_ENV" = 0 ] && [ -z "$PROFILE" ] && [ "$SERVER" = 0 ] && set_default JARVIS_HELLO 1
 set_default JARVIS_USER_NAME "$(cap "$(id -un)")"
 set_default JARVIS_VOICE af_heart
 set_default JARVIS_USER_CONTEXT "not told yet (edit JARVIS_USER_CONTEXT in ~/.config/jarvis/kit.env, then run jarvis-kit render)."
@@ -355,8 +362,8 @@ else ok "all required commands found"; fi
 # ---------------------------------------------------------------- optional units
 declare -a OPT_UNITS=()
 for m in $MODULES; do
-  # (a module's UNITS_TEAM are on by themselves in a team install; in an outside one they are asked like the optional ones)
-  for u in $(module_conf "$m" UNITS_OPTIONAL) $([ "$TEAM" = 1 ] || module_conf "$m" UNITS_TEAM); do
+  # (a module's UNITS_TEAM are on by themselves in a team install; one that is switched off is asked like the optional ones)
+  for u in $(module_conf "$m" UNITS_OPTIONAL) $(for t in $(module_conf "$m" UNITS_TEAM); do team_unit_on "$t" || printf '%s ' "$t"; done); do
     { [ "$MAC" = 1 ] || [ "$WIN" = 1 ]; } && mac_skipped ".config/systemd/user/$u" && continue
     if [[ ",$ARG_WITH," == *",$u,"* ]]; then OPT_UNITS+=("$u")
     elif [ -z "$ARG_WITH" ] && [ "$YES" != 1 ] && [ -t 0 ] && [ "$SIMPLE" != 1 ]; then
@@ -607,12 +614,12 @@ fi
 # ---------------------------------------------------------------- kit rules for Claude (keep everyone in sync)
 # Every Jarvis reads ~/.config/jarvis/kit-rules.md through one import line in ~/.claude/CLAUDE.md, so changes made
 # on any machine get pushed back to the kit. Adds the line once; never touches the rest of the file.
-# Only in a team install: the rules tell Claude to commit and push Jarvis changes to the kit, which is for the people
-# who can. An outside install doesn't get the line (and one that is made an outside install loses it again).
+# The rules tell Claude to commit and push Jarvis changes to the kit. On in a team install; JARVIS_KIT_RULES=0 in kit.env
+# (jarvis-ctl set pushrule off) or an outside install leaves the line out, and takes it out if it was there.
 RULES_IMPORT="@~/.config/jarvis/kit-rules.md"
 CMD=$HOME/.claude/CLAUDE.md
 EOL='\n'; [ -f "$CMD" ] && [ -n "$(tr -cd '\r' < "$CMD" | head -c 1)" ] && EOL='\r\n'   # a CRLF file gets CRLF lines
-if [ "$TEAM" != 1 ]; then   # an outside install doesn't push to the kit: the line comes out if an earlier install put it there
+if ! on_by_team JARVIS_KIT_RULES; then   # switched off (or an outside install): the line comes out if an earlier install put it there
   if tr -d '\r' < "$CMD" 2>/dev/null | grep -qxF "$RULES_IMPORT"; then
     if [ "$DRY" = 1 ]; then say_ "  [dry-run] take $RULES_IMPORT out of ~/.claude/CLAUDE.md"
     else
@@ -620,7 +627,7 @@ if [ "$TEAM" != 1 ]; then   # an outside install doesn't push to the kit: the li
       # (BINMODE=3: Git Bash's awk would turn CRLF lines into LF ones)
       awk -v BINMODE=3 -v want="$RULES_IMPORT" '{ l = $0; sub(/\r$/, "", l) } l == want || l == "# Jarvis kit rules (added by jarvis-kit)" { next } { print }' "$CMD" > "$CMD.jk" || true
       cat "$CMD.jk" > "$CMD"; rm -f "$CMD.jk"
-      ok "kit rules taken out of ~/.claude/CLAUDE.md (an outside install doesn't push to the kit)"
+      ok "kit rules taken out of ~/.claude/CLAUDE.md (pushing changes to the kit is switched off)"
     fi
   fi
 elif tr -d '\r' < "$CMD" 2>/dev/null | grep -qxF "$RULES_IMPORT"; then :   # already there
@@ -964,7 +971,7 @@ fi
 unset group lead new rest members st here keep switched others with rel f u n
 
 # ---------------------------------------------------------------- systemd units
-UNITS=(); for m in $MODULES; do for u in $(module_conf "$m" UNITS_ENABLE) $([ "$TEAM" = 1 ] && module_conf "$m" UNITS_TEAM); do
+UNITS=(); for m in $MODULES; do for u in $(module_conf "$m" UNITS_ENABLE) $(for t in $(module_conf "$m" UNITS_TEAM); do team_unit_on "$t" && printf '%s ' "$t"; done); do
   { [ "$MAC" = 1 ] || [ "$WIN" = 1 ]; } && mac_skipped ".config/systemd/user/$u" && continue
   UNITS+=("$u"); done; done
 UNITS+=("${OPT_UNITS[@]}")
@@ -1144,5 +1151,7 @@ elif [ "$DRY" != 1 ]; then
   if [ "$TEAM" != 1 ] && [ "$UPDATING" = 0 ]; then
     say_ "    - Updates: run jarvis-kit update when you want the newest Jarvis (nothing updates by itself)"
     say_ "    - Off until you switch them on: automatic updates, trust for every folder under your work folder, the work module, email sent by background jobs. How: docs/OUTSIDE-INSTALL.md"
+  elif [ "$UPDATING" = 0 ] && [ "$HAD_ENV" = 0 ]; then
+    say_ "    - On, each with its own switch (Jarvis Chat › Settings › Advanced › Team, or jarvis-ctl set <name> off): the work module (work), automatic updates (updates), trust for every folder under your work folder (trust), email sent by background jobs (send), Claude pushing Jarvis changes to the kit (pushrule)"
   fi
 fi

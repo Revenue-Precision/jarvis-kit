@@ -10,9 +10,8 @@ Jarvis you also need a GitHub account that's in the company's GitHub org.
 
 **Not on the team?** These steps work for you too, with two differences: in step 4 download the kit with
 `git clone https://github.com/Revenue-Precision/jarvis-kit ~/Work/jarvis-kit` (no GitHub account needed, so skip step
-3), and in step 5 run `./install.sh` as written. Yours is then an *outside install*: nothing is pushed anywhere and
-nothing updates by itself ([OUTSIDE-INSTALL.md](OUTSIDE-INSTALL.md)). On the team, add `--team` in step 5:
-`./install.sh --team`.
+3), and in step 5 run `./install.sh` as written. What a first install switches on, and the switch for each, is in
+[OUTSIDE-INSTALL.md](OUTSIDE-INSTALL.md).
 
 ## 0. Install Omarchy
 
