@@ -88,6 +88,8 @@ check "...an older codex that doesn't know --ephemeral is run again without it" 
 JM give agy code >/dev/null; JM give codex nothing >/dev/null
 out=$(JC ask -p "$CODE" --tools "" </dev/null); rc=$?
 check "Gemini through Antigravity: run the way Jarvis Chat runs it, the answer read from its stream" "[ $rc = 0 ] && [ \"\$out\" = \"agy: $CODE\" ] && [ \"\$(tlast agy '.args[0:4] | join(\" \")')\" = '--model gemini-4-neon-high --output-format stream-json' ] && [ \"\$(tlast agy '.args[4]')\" = \"--print=$CODE\" ]"
+echo nomodel > "$MFX/mode-agy"; out=$(JC ask -p "$CODE" --tools "" </dev/null); rc=$?; rm -f "$MFX/mode-agy"
+check "...an account that doesn't have that Gemini model: run again without --model, on the one agy itself is set to" "[ $rc = 0 ] && [ \"\$out\" = \"agy: $CODE\" ] && [ \"\$(tlast agy '.args[0:2] | join(\" \")')\" = '--output-format stream-json' ]"
 JM give agy summarise research --up-to standard >/dev/null; JM give codex code --up-to standard >/dev/null; JM give ollama anything >/dev/null
 jq '.models.mine = {"engine": "cli", "model": "m1", "command": ["sh", "-c", "printf \"mine(%s): \" \"$1\"; cat", "x", "{model}"], "takes": {"types": ["write"], "tiers": ["simple"]}, "cost": "free"}' "$MJF" > "$MJF.n" && mv "$MJF.n" "$MJF"
 JM give ollama nothing >/dev/null

@@ -543,8 +543,13 @@ const AgyFamily *Backend::agyFamily(const QString &model) const {
 QString Backend::agyModelFor(const QString &model, const QString &effort) const {
     if (const AgyFamily *family = agyFamily(model))
         return AgyModels::modelFor(*family, effort);
-    if (!model.isEmpty())
-        return model;   // a full id (the kit's router names one)
+    // A full id (the kit's router names one). Not every account has every model: one this account's own
+    // listing doesn't have gives way to the first it does have, instead of a run that agy refuses.
+    bool listed = !m_agyListed;
+    for (const AgyFamily &family : m_agyFamilies)
+        listed = listed || family.models.values().contains(model);
+    if (!model.isEmpty() && (listed || !isAgyModel(model)))
+        return model;
     if (!m_agyFamilies.isEmpty())
         return AgyModels::modelFor(m_agyFamilies.first(), effort);
     return QStringLiteral("gemini-4-neon-high");
@@ -571,6 +576,7 @@ void Backend::loadAgyModels() {
     QList<AgyFamily> families;
     if (!m_paths.agyModelsCache.isEmpty() && cache.open(QIODevice::ReadOnly))
         families = AgyModels::parse(cache.readAll());
+    m_agyListed = !families.isEmpty();
     m_agyFamilies = families.isEmpty() ? AgyModels::parse(AgyModels::builtIn()) : families;
 }
 
@@ -593,6 +599,7 @@ void Backend::refreshAgyModels() {
             if (cache.open(QIODevice::WriteOnly) && cache.write(output) >= 0)
                 cache.commit();
         }
+        m_agyListed = true;
         if (families == m_agyFamilies)
             return;
         m_agyFamilies = families;

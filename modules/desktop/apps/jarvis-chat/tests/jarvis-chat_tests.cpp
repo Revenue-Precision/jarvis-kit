@@ -1483,6 +1483,10 @@ private slots:
             QCOMPARE(backend.effortFor("gemini-5-zinc", "medium"), QString("high"));
             QCOMPARE(backend.modelLabel(), QString("Gemini 5 Zinc · high"));
             QCOMPARE(backend.effortFor("claude-opus-5-5", "medium"), QString("medium"));
+            // The kit's router names a model this account doesn't have: the first it does have, not a refused run.
+            QCOMPARE(backend.agyModelFor("gemini-4-neon-high", ""), QString("gemini-5-zinc-high"));
+            QCOMPARE(backend.agyModelFor("gemini-4-neon-high", "low"), QString("gemini-5-zinc-low"));
+            QCOMPARE(backend.agyModelFor("gemini-5-zinc-low", ""), QString("gemini-5-zinc-low"));  // one it has is kept
         }
         // agy failing now: the cached list stays, so the pick still holds.
         script(paths.agy, "#!/bin/sh\nexit 1\n");
@@ -1498,6 +1502,8 @@ private slots:
         Backend fallback(paths);
         QCOMPARE(fallback.models().size(), 5 + 6);
         QCOMPARE(fallback.model(), QString());  // Zinc isn't offered any more
+        // The built-in list isn't this account's: a full id is passed on as it is.
+        QCOMPARE(fallback.agyModelFor("gemini-5-zinc-high", ""), QString("gemini-5-zinc-high"));
     }
 
     void eachGeminiFamilyRunsWithItsModelId()
