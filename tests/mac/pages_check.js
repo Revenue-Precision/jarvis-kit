@@ -481,6 +481,17 @@ const WALL = dark => `<body style="margin:0;background:${dark ? 'linear-gradient
   await page.locator('#help').click();
   check('the ? button explains Hammerspoon and restarts', (await page.locator('#note').isVisible()) && (await page.locator('#note').textContent()).includes('Hammerspoon'));
   check('no emoji on it either', plainMac(await page.locator('main').innerText()));
+  // news about Jarvis: an outside install is asked once; nothing is sent unless Send is pressed
+  check('a team install is never asked for an email', !(await page.locator('#hello').isVisible()));
+  await page.evaluate(s => update(s), Object.assign({ dark: true, hello: 'ask' }, READY));
+  await forget(page); await page.locator('#hello-send').click();
+  check('an outside install is asked, and Send with nothing typed sends nothing', (await page.locator('#hello').isVisible()) && !(await sent(page)).some(m => 'hello' in m));
+  await page.locator('#hello-email').fill('sam@example.com'); await page.keyboard.press('Enter');
+  check('...Return in the field sends the address typed, and is not Done', JSON.stringify((await sent(page)).filter(m => !m.height)) === '[{"hello":"sam@example.com"}]', JSON.stringify(await sent(page)));
+  await forget(page); await page.locator('#hello-no').click();
+  check('...No Thanks says so', (await sent(page)).some(m => m.hello === false));
+  await page.evaluate(s => update(s), Object.assign({ dark: true, hello: 'sent' }, READY));
+  check('...once sent it says thank you and the field is gone', (await page.locator('#hello-text').textContent()).startsWith('Thank you') && !(await page.locator('#hello-email').isVisible()));
   await page.close();
 
   // ------------------------------------------------------------------ pictures (for the guide)

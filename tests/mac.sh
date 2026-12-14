@@ -303,6 +303,9 @@ jid=$(M "$B/jarvis-do" --quiet --wait "Find the cheapest train to Lisbon");
 check "a background job runs (fake Claude) and writes its report" "jq -e '.status == \"done\" and .spoken == \"The job is done.\"' '$H/.local/share/jarvis/jobs/$jid/job.json' && grep -q 'All good' '$H/.local/share/jarvis/jobs/$jid/result.md'"
 check "on a Mac the job is told to ask before anything that can't be undone, and may use jarvis-approve" "grep -q 'ask with jarvis-approve' '$H/.local/share/jarvis/jobs/$jid/prompt.txt' && grep -q 'Bash(jarvis-approve:\\*)' '$FAKE_STATE/claude.log' && grep -q 'brew install <formula>' '$H/.local/share/jarvis/jobs/$jid/prompt.txt'"
 check "a finished job shows on the Needs-you list until read" "M '$B/jarvis-needs' list --json | jq -e '.items[] | select(.id == \"job:$jid\") | .kind == \"job\"' && M '$B/jarvis-needs' act 'job:$jid' dismiss && [ \"\$(M '$B/jarvis-needs' count)\" = 0 ]"
+mkdir -p "$H/.local/share/jarvis/answers"; echo '- 2026-12-02 10:00, asked: Approve the refund wording. Answer: Yes, the short one' > "$H/.local/share/jarvis/answers/shop.md"
+aid=$(M "$B/jarvis-do" --quiet --wait --source shop "Check the refunds"); M "$B/jarvis-needs" act "job:$aid" dismiss >/dev/null 2>&1
+check "an agent's next job is shown what you answered to its questions in For you; other jobs are not" "grep -q 'Answer: Yes, the short one' '$H/.local/share/jarvis/jobs/$aid/prompt.txt' && grep -q 'answered questions from this agent' '$H/.local/share/jarvis/jobs/$aid/prompt.txt' && ! grep -q 'the short one' '$H/.local/share/jarvis/jobs/$jid/prompt.txt'"
 R() { env HOME="$H" JARVIS_OS_OVERRIDE=Darwin PATH="$PATHM" FAKE_STATE="$FAKE_STATE" "$B/jarvis-routine" "$@"; }
 R add "chase late invoices every Monday at 9" > "$T/routine.out" 2>&1
 rid=$(R list --json | jq -r '.[0].id')

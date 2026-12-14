@@ -1,9 +1,9 @@
 pkgname=jarvis-chat
-pkgver=0.5.0
+pkgver=0.15.0
 pkgrel=1
 pkgdesc='A friendly chat window over Jarvis (Claude Code)'
 arch=('x86_64' 'aarch64')
-license=('MIT')
+license=('MIT' 'OFL-1.1')
 depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'xdg-desktop-portal')
 optdepends=('superwhisper: the microphone button')
 makedepends=('gcc' 'make')
@@ -19,6 +19,8 @@ package() {
   cd "$startdir/.."
   install -Dm755 build/jarvis-chat "$pkgdir/usr/bin/jarvis-chat"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  # Inter, built into the binary (SIL Open Font License).
+  install -Dm644 src/fonts/Inter-LICENSE.txt "$pkgdir/usr/share/licenses/$pkgname/Inter-LICENSE.txt"
   install -Dm644 "$startdir/jarvis-chat.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/jarvis-chat.svg"
   install -Dm644 "$startdir/jarvis-chat.desktop" "$pkgdir/usr/share/applications/jarvis-chat.desktop"
 }

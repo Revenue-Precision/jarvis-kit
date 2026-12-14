@@ -5,9 +5,13 @@
   jarvis-autopilot status     what it's doing today
   jarvis-autopilot on|off     enable / pause it
 
-Config ~/.config/jarvis/autopilot.json: agents it may use, active hours, max runs a day, retry window, ids to skip.
-Picks the first startable "- [ ]" item in each agent's section (file order = priority). Runs are quiet: results show
-in the panel's Work view and the morning brief; you're only notified when an agent needs a decision.
+Config ~/.config/jarvis/autopilot.json: agents it may use, active hours, max runs a day (maxRunsPerDay), max runs per
+agent a day (maxPerAgentPerDay, default 3), retry window, ids to skip, optional per-agent "only" regex.
+Picks the first due "- [ ]" item in each agent's section (file order = priority). Dated items ("re-check ~10 Dec")
+wait for their date. Fair share: each tick serves the agents with the fewest runs today first (ties: longest since
+its last run), and no agent gets more than maxPerAgentPerDay, so one product can't take the whole day.
+Runs are quiet: results show in the panel's Work view and the morning brief; you're only notified when an agent
+needs a decision.
 """
 if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
 import fcntl, json, os, re, subprocess, sys, time
@@ -32,16 +36,20 @@ arg = sys.argv[1] if len(sys.argv) > 1 else "tick"
 
 if arg in ("on", "off"):
     cfg["enabled"] = arg == "on"; json.dump(cfg, open(CFG, "w"), indent=2); print(f"autopilot {arg}"); sys.exit(0)
+PER_AGENT = int(cfg.get("maxPerAgentPerDay", 3))
+runs_of = lambda a: sum(1 for r in st["runs"] if r["agent"] == a)
 if arg == "status":
-    print(f"autopilot {'on' if cfg['enabled'] else 'off'} · agents {', '.join(cfg['agents'])} · {len(st['runs'])}/{cfg['maxRunsPerDay']} runs today")
+    print(f"autopilot {'on' if cfg['enabled'] else 'off'} · {len(st['runs'])}/{cfg['maxRunsPerDay']} runs today"
+          f" · max {PER_AGENT} per agent")
+    print("  " + " · ".join(f"{a} {runs_of(a)}" for a in cfg["agents"]))
     for r in st["runs"]:
-        print(f"  {r['at']}  {r['agent']:<5} {r['title']}")
+        print(f"  {r['at']}  {r['agent']:<6} {r['title']}")
     sys.exit(0)
 
 if not cfg.get("enabled"):
     sys.exit(0)
 WEEKDAYS_ONLY = True   # no product agents at weekends unless asked
-if WEEKDAYS_ONLY and time.localtime().tm_wday >= 5:
+if WEEKDAYS_ONLY and time.localtime().tm_wday >= 5 and os.environ.get("JARVIS_WEEKEND") != "1":
     sys.exit(0)
 h = int(time.strftime("%H"))
 if not (cfg["hours"][0] <= h < cfg["hours"][1]):
@@ -59,11 +67,13 @@ def busy(agent):
 items = json.loads(subprocess.run([f"{H}/.local/bin/jarvis-backlog", "list", "--json", "--sync"],
                                   capture_output=True, text=True, timeout=180).stdout or "[]")
 now = time.time()
-for agent in cfg["agents"]:
-    if len(st["runs"]) >= cfg["maxRunsPerDay"] or busy(agent):
+last_run = lambda a: max((r.get("ts", 0) for r in st["runs"] if r["agent"] == a), default=0)
+order = sorted(cfg["agents"], key=lambda a: (runs_of(a), last_run(a), cfg["agents"].index(a)))
+for agent in order:
+    if len(st["runs"]) >= cfg["maxRunsPerDay"] or runs_of(agent) >= PER_AGENT or busy(agent):
         continue
     for it in items:
-        if not it["startable"] or it["agent"] != agent or it["id"] in cfg.get("skip", []):
+        if not it.get("due", it["startable"]) or it["agent"] != agent or it["id"] in cfg.get("skip", []):
             continue
         only = cfg.get("only", {}).get(agent)   # optional per-agent filter: only items matching this regex
         if only and not re.search(only, it.get("text", "") + " " + it["title"], re.I):
@@ -73,7 +83,7 @@ for agent in cfg["agents"]:
         env = dict(os.environ, JARVIS_QUIET="1")
         subprocess.run([f"{H}/.local/bin/jarvis-backlog", "start", it["id"]], env=env, timeout=60)
         st["attempted"][it["id"]] = now
-        st["runs"].append({"at": time.strftime("%H:%M"), "agent": agent, "id": it["id"], "title": it["title"]})
+        st["runs"].append({"at": time.strftime("%H:%M"), "ts": now, "agent": agent, "id": it["id"], "title": it["title"]})
         subprocess.run([f"{H}/.local/bin/jarvis-log", "autopilot", f"{agent} {it['id']}"])
         break
 save()

@@ -12,6 +12,7 @@
 #include <QTimer>
 #include <QVariantList>
 
+#include "agymodels.h"
 #include "conversationstore.h"
 #include "entrymodel.h"
 #include "streamparser.h"
@@ -32,6 +33,7 @@ struct BackendPaths {
     QString defaultFolder;  // the working folder until one is picked
     QString kitConfig;      // ~/.config/jarvis/kit.env, there when the Jarvis kit is installed
     QString models;         // the kit's jarvis-models (which model answers what); empty without it
+    QString agyModelsCache; // the last `agy models` output, so the list is there at once
 
     static BackendPaths defaults();
     // A program on PATH or in the places a desktop launch leaves off PATH
@@ -67,12 +69,16 @@ public:
     QString runModel;           // --model for this run ("" = the CLI's own default)
     QString runEffort;
     QVariantMap runEnv;         // extra environment (a local model's address)
+    bool runPlain = false;      // a local model that only answers (no tools, a short system prompt)
     QString resultText;
     bool stopped = false;
     bool retried = false;
     bool retryFresh = false;
     bool failed = false;
     bool needsPermission = false;
+    // Messages written while it was answering, sent one by one when it's done:
+    // {text, files, model, effort}.
+    QList<QVariantMap> queued;
 };
 
 // The app's one job: send a message to Jarvis (Claude Code) and show the
@@ -116,6 +122,8 @@ class Backend : public QObject {
     // When the chat on screen was last written to (ms since the epoch; 0 for a new one).
     Q_PROPERTY(qint64 currentUpdated READ currentUpdated NOTIFY conversationsChanged)
     Q_PROPERTY(QStringList attachments READ attachments NOTIFY attachmentsChanged)
+    // What waits to be sent in the chat on screen, after the reply it is giving: [{text, files}].
+    Q_PROPERTY(QVariantList queued READ queued NOTIFY queuedChanged)
     // The model switcher: [{id, label, engine}], "" being the CLI's own default.
     // With the kit's jarvis-models: "auto" (the kit picks per message) and the
     // models that run on this computer ("kit:<name>", engine "local").
@@ -169,11 +177,20 @@ public:
     // reading the list, however often, must not build it again).
     int listBuilds() const { return m_listBuilds; }
     QStringList attachments() const { return m_attachments; }
+    QVariantList queued() const;
     const Conversation &current() const { return m_cur->conversation; }
     QVariantList models() const {
-        return modelChoices(!m_paths.agy.isEmpty()) + toolChoices(!m_paths.codex.isEmpty(), !m_paths.gemini.isEmpty())
+        return modelChoices(m_paths.agy.isEmpty() ? QList<AgyFamily>() : m_agyFamilies)
+               + toolChoices(!m_paths.codex.isEmpty(), !m_paths.gemini.isEmpty())
                + m_kitModels;
     }
+    // The effort a model really runs at: for Gemini, the nearest level its
+    // family has ("" when it has none); for Claude, the effort as picked.
+    Q_INVOKABLE QString effortFor(const QString &model, const QString &effort) const;
+    // Runs `agy models` in the background and updates the list (and the cache).
+    Q_INVOKABLE void refreshAgyModels();
+    // Ask the last message again (with its files, where they still exist).
+    Q_INVOKABLE bool retry();
     QStringList efforts() const { return {"", "low", "medium", "high", "xhigh", "max"}; }
     QString model() const { return m_model; }
     void setModel(const QString &model);
@@ -184,7 +201,13 @@ public:
     Q_INVOKABLE void newChat();
     Q_INVOKABLE void openConversation(const QString &id);
     Q_INVOKABLE void deleteConversation(const QString &id);
+    // While the chat is answering, the message waits in its queue and goes out
+    // as soon as the reply is in.
     Q_INVOKABLE bool send(const QString &text);
+    Q_INVOKABLE void removeQueued(int index);
+    // Takes a waiting message out of the queue to edit it: its text (its files go
+    // back to the attachments).
+    Q_INVOKABLE QString takeQueued(int index);
     // Stops the chat on screen; stopConversation stops any chat by its id.
     Q_INVOKABLE void stop();
     Q_INVOKABLE void stopConversation(const QString &id);
@@ -256,10 +279,13 @@ public:
     static QVariantList splitMarkdown(const QString &markdown);
     // A reply as plain sentences for reading aloud.
     static QString speakable(const QString &markdown);
+    // plain: a small model on this computer that only answers (models.json "chat": "plain"): no tools, no
+    // connectors or commands, and a short system prompt in place of Claude Code's own.
     static QStringList claudeArguments(const QString &sessionId, const QString &model = {},
-                                       const QString &effort = {});
+                                       const QString &effort = {}, bool plain = false);
     // Claude's models, plus Gemini 4 Neon through the Antigravity CLI when it's there.
-    static QVariantList modelChoices(bool withGemini);
+    // Claude's models, then the Gemini families agy offers (the "Antigravity" group).
+    static QVariantList modelChoices(const QList<AgyFamily> &gemini);
     static bool isAgyModel(const QString &model) { return model.startsWith("gemini"); }
     // ChatGPT through codex ("tool:codex") and Gemini through its own command line
     // ("tool:gemini"), when they are installed: a whole chat can run on either.
@@ -268,7 +294,14 @@ public:
     // `codex exec --json` for a ChatGPT chat; the message goes in on stdin ("-").
     // It may change files in the chat's folder (its workspace-write sandbox) and
     // never stops to ask. Effort is codex's reasoning effort (xhigh and max: high).
-    static QStringList codexArguments(const QString &threadId, const QString &effort);
+    // access: "" (the folder only, the default), "network" (the sandbox, with the
+    // network) or "full" (no sandbox; rules is the file it is told to read first).
+    static QStringList codexArguments(const QString &threadId, const QString &effort, const QString &access = {},
+                                      const QString &rules = {});
+    // JARVIS_CHAT_CODEX_ACCESS, from the environment or the kit's settings file.
+    static QString codexAccess(const QString &kitConfig);
+    // What a codex with the run of the computer reads first: the kit's rules for this computer, if any.
+    static QString codexRulesFile();
     // `gemini --output-format stream-json` for a Gemini chat. Edits are allowed
     // (auto_edit); a step that would need asking is left out. files: what was
     // attached, whose folders it may read.
@@ -286,7 +319,8 @@ public:
     static bool isTemporaryPath(const QString &path);
     // `agy -p` for a Gemini chat. Gemini's effort is part of the model name
     // (gemini-4-neon-high); max maps to xhigh, its top level.
-    static QStringList agyArguments(const QString &conversationId, const QString &effort, const QString &prompt);
+    static QStringList agyArguments(const QString &conversationId, const QString &agyModel, const QString &prompt);
+    const QList<AgyFamily> &agyFamilies() const { return m_agyFamilies; }
     static QProcessEnvironment claudeEnvironment(const QProcessEnvironment &base);
     // The prompt Claude gets: the message plus the paths of attached files.
     static QString promptFor(const QString &text, const QStringList &attachments);
@@ -327,6 +361,7 @@ signals:
     void settingsChanged();
     void busyChanged();
     void attachmentsChanged();
+    void queuedChanged();
     void modelChanged();
     void modelsChanged();
     void dictatingChanged();
@@ -339,6 +374,8 @@ signals:
 
 private:
     void startRun(ChatSession *chat, const QString &prompt);
+    void deliver(ChatSession *chat, const QString &text, const QStringList &files, const QString &model,
+                 const QString &effort);
     void route(ChatSession *chat);
     void launch(ChatSession *chat);
     // The run is over: saved, and said to whoever is looking (or the sidebar).
@@ -361,6 +398,11 @@ private:
     QString directEngine(const QString &model) const;
     // A tool's thread in a chat (each engine resumes only what it wrote itself).
     static QString &threadOf(Conversation &c, const QString &engine);
+    void loadAgyModels();
+    const AgyFamily *agyFamily(const QString &model) const;
+    // The full `agy --model` id for a chat's model and effort (a family, a full id, or none).
+    QString agyModelFor(const QString &model, const QString &effort) const;
+    bool usesAgy() const { return isAgyModel(m_model) && !m_paths.agy.isEmpty(); }
     virtual void openLocalFile(const QString &path);
 
     BackendPaths m_paths;
@@ -383,6 +425,9 @@ private:
     QString m_lastModel;    // the last choice, for new chats
     QString m_lastEffort;
     QStringList m_attachments;
+    QList<AgyFamily> m_agyFamilies;
+    QPointer<QProcess> m_agyModelsProcess;
+    QTimer m_agyModelsRefresh;
     QVariantList m_kitModels;   // Auto and the local models, from jarvis-models
 
     void setAuthState(const QString &state, const QString &account = {});

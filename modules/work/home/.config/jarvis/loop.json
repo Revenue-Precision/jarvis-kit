@@ -1,0 +1,7 @@
+{
+  "_comment": "The agent loop for your lane (off until you switch it on). Only what differs from the defaults goes here; `jarvis-loop config` shows the full config with every default filled in, `jarvis-loop --help` lists the settings. A product needs little: its key is the agent's name in agents.json, and the repo and base come from that agent's checkout.",
+  "enabled": false,
+  "lane": "me",
+  "me": "",
+  "products": {}
+}

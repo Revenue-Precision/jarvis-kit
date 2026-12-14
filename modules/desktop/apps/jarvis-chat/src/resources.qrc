@@ -1,11 +1,20 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
+        <file>fonts/Inter-Regular.ttf</file>
+        <file>fonts/Inter-Medium.ttf</file>
+        <file>fonts/Inter-SemiBold.ttf</file>
+        <file>fonts/Inter-Bold.ttf</file>
         <file alias="ActionButton.qml">ActionButton.qml</file>
         <file alias="AttachmentChip.qml">AttachmentChip.qml</file>
         <file alias="ChatHeader.qml">ChatHeader.qml</file>
         <file alias="CodeBlock.qml">CodeBlock.qml</file>
         <file alias="Composer.qml">Composer.qml</file>
+        <file alias="CommandPalette.qml">CommandPalette.qml</file>
+        <file alias="Hud.qml">Hud.qml</file>
+        <file alias="NotificationCenter.qml">NotificationCenter.qml</file>
+        <file alias="TimelineView.qml">TimelineView.qml</file>
+        <file alias="ToastStack.qml">ToastStack.qml</file>
         <file alias="ModelSwitcher.qml">ModelSwitcher.qml</file>
         <file alias="ConfirmDelete.qml">ConfirmDelete.qml</file>
         <file alias="ConversationSidebar.qml">ConversationSidebar.qml</file>
@@ -17,7 +26,6 @@
         <file alias="ReplyContent.qml">ReplyContent.qml</file>
         <file alias="SettingsPanel.qml">SettingsPanel.qml</file>
         <file alias="ThinkingDots.qml">ThinkingDots.qml</file>
-        <file alias="Toast.qml">Toast.qml</file>
         <file alias="WelcomePane.qml">WelcomePane.qml</file>
         <file alias="AgentsView.qml">AgentsView.qml</file>
         <file alias="AgentsList.qml">AgentsList.qml</file>
@@ -36,6 +44,23 @@
         <file alias="Brands.js">Brands.js</file>
         <file alias="AgentToggle.qml">AgentToggle.qml</file>
         <file alias="Card.qml">Card.qml</file>
+        <file alias="FocusRing.qml">FocusRing.qml</file>
+        <file alias="Keycap.qml">Keycap.qml</file>
+        <file alias="Shadow.qml">Shadow.qml</file>
+        <file alias="Field.qml">Field.qml</file>
+        <file alias="Select.qml">Select.qml</file>
+        <file alias="Toggle.qml">Toggle.qml</file>
+        <file alias="Segmented.qml">Segmented.qml</file>
+        <file alias="QuietScrollBar.qml">QuietScrollBar.qml</file>
+        <file alias="Inspector.qml">Inspector.qml</file>
+        <file alias="IconButton.qml">IconButton.qml</file>
+        <file alias="ViewHeader.qml">ViewHeader.qml</file>
+        <file alias="ForYouView.qml">ForYouView.qml</file>
+        <file alias="QuestionCard.qml">QuestionCard.qml</file>
+        <file alias="EmptyState.qml">EmptyState.qml</file>
+        <file alias="RecapCard.qml">RecapCard.qml</file>
+        <file>JarvisStyle/qmldir</file>
+        <file>JarvisStyle/ToolTip.qml</file>
         <file alias="CommandsView.qml">CommandsView.qml</file>
         <file alias="ControlsView.qml">ControlsView.qml</file>
         <file alias="ConnectionsView.qml">ConnectionsView.qml</file>
@@ -43,7 +68,6 @@
         <file alias="KitPage.qml">KitPage.qml</file>
         <file alias="KitRail.qml">KitRail.qml</file>
         <file alias="NightView.qml">NightView.qml</file>
-        <file alias="ReaderPopup.qml">ReaderPopup.qml</file>
         <file alias="SectionTitle.qml">SectionTitle.qml</file>
         <file alias="SwitchRow.qml">SwitchRow.qml</file>
         <file alias="TodayView.qml">TodayView.qml</file>
@@ -52,7 +76,9 @@
         <file alias="MacSidebar.qml">MacSidebar.qml</file>
         <file alias="MacToolbar.qml">MacToolbar.qml</file>
         <file alias="MacChatToolbar.qml">MacChatToolbar.qml</file>
-        <file alias="CommandPalette.qml">CommandPalette.qml</file>
+        <file alias="MacCommandPalette.qml">MacCommandPalette.qml</file>
+        <file alias="ReaderPopup.qml">ReaderPopup.qml</file>
+        <file alias="Toast.qml">Toast.qml</file>
         <file alias="SettingsWindow.qml">SettingsWindow.qml</file>
         <file>mac/MacBadge.qml</file>
         <file>mac/MacButton.qml</file>
@@ -61,6 +87,7 @@
         <file>mac/MacGallery.qml</file>
         <file>mac/MacIconButton.qml</file>
         <file>mac/MacIcons.js</file>
+        <file>mac/Keys.js</file>
         <file>mac/MacKeycap.qml</file>
         <file>mac/MacMenu.qml</file>
         <file>mac/MacPopUpButton.qml</file>
@@ -129,5 +156,11 @@
         <file>settings/ShortcutsPane.qml</file>
         <file>settings/VoicePane.qml</file>
         <file alias="i18n/pt.json">i18n/pt.json</file>
+    </qresource>
+    <!-- The app's style, also where every engine looks for imports by itself (qrc:/qt-project.org/imports),
+         so a QML engine without addImportPath("qrc:/") (the tests' rigs) finds it too. -->
+    <qresource prefix="/qt-project.org/imports">
+        <file alias="JarvisStyle/qmldir">JarvisStyle/qmldir</file>
+        <file alias="JarvisStyle/ToolTip.qml">JarvisStyle/ToolTip.qml</file>
     </qresource>
 </RCC>

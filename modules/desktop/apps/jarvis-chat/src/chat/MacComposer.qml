@@ -28,10 +28,17 @@ Item {
     function focusInput() { input.forceActiveFocus() }
     function clear() { input.text = "" }
     function setText(text) { input.text = text; input.cursorPosition = text.length; input.forceActiveFocus() }
+    // While Jarvis is answering, the message waits in the queue (shown above
+    // the field) and goes out when the reply is in.
     function submit() {
-        if (backend.busy) return
         if (backend.send(input.text)) input.text = ""
     }
+    function editQueued(index) {
+        const text = backend.takeQueued(index)
+        setText(input.text.length > 0 ? text + "\n" + input.text : text)
+    }
+    // Stop only while there is nothing to queue.
+    readonly property bool stopShown: backend.busy && !canSend
     // Superwhisper types where the cursor is, so the message box gets focus
     // first; on a Mac without it, macOS Dictation (fn twice) does the same.
     function dictate() {
@@ -110,6 +117,59 @@ Item {
             id: content
             width: parent.width
 
+            // messages waiting for the reply to finish
+            Column {
+                visible: backend.queued.length > 0
+                width: parent.width
+                topPadding: 8
+                Repeater {
+                    model: backend.queued
+                    Item {
+                        id: queuedRow
+                        required property var modelData
+                        required property int index
+                        width: content.width
+                        height: 28
+                        IconGlyph {
+                            x: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "clock"
+                            size: 12
+                            color: theme.text3
+                        }
+                        Text {
+                            x: 32
+                            width: parent.width - x - queuedActions.width - 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: (queuedRow.modelData.text || "").replace(/\s+/g, " ")
+                                  + ((queuedRow.modelData.files || []).length > 0
+                                     ? "  📎" + queuedRow.modelData.files.length : "")
+                            color: theme.text2
+                            font: Mac.font.callout
+                            elide: Text.ElideRight
+                        }
+                        Row {
+                            id: queuedActions
+                            anchors.right: parent.right
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            MacIconButton {
+                                small: true
+                                icon: "edit"
+                                toolTip: qsTr("Edit Queued Message")
+                                onClicked: root.editQueued(queuedRow.index)
+                            }
+                            MacIconButton {
+                                small: true
+                                icon: "close"
+                                toolTip: qsTr("Remove from Queue")
+                                onClicked: backend.removeQueued(queuedRow.index)
+                            }
+                        }
+                    }
+                }
+            }
+
             // files going with the message
             Item {
                 visible: backend.attachments.length > 0
@@ -137,7 +197,7 @@ Item {
             ScrollView {
                 id: scroll
                 width: parent.width
-                height: Math.min(Math.max(input.implicitHeight, root.centered ? 52 : 35), 220)
+                height: Math.min(Math.max(input.implicitHeight, root.centered ? Mac.d(52, 42) : Mac.d(35, 30)), 220)
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
                 TextArea {
@@ -148,9 +208,9 @@ Item {
                     selectionColor: Qt.alpha(theme.accent, 0.3)
                     selectedTextColor: theme.text
                     font: Mac.font.message
-                    leftPadding: 14
-                    rightPadding: 14
-                    topPadding: 12
+                    leftPadding: Mac.d(14, 12)
+                    rightPadding: Mac.d(14, 12)
+                    topPadding: Mac.d(12, 9)
                     bottomPadding: 2
                     placeholderText: ""
 
@@ -158,7 +218,7 @@ Item {
                         x: input.leftPadding
                         y: input.topPadding
                         visible: input.text.length === 0 && !input.preeditText
-                        text: qsTr("Message Jarvis")
+                        text: backend.busy ? qsTr("Queue a message for when Jarvis is done") : qsTr("Message Jarvis")
                         color: theme.text3
                         font: input.font
                     }
@@ -189,7 +249,7 @@ Item {
             // attach, dictate, commands, the model; send on the right
             Item {
                 width: parent.width
-                height: 40
+                height: Mac.d(40, 34)
                 Row {
                     x: 8
                     anchors.verticalCenter: parent.verticalCenter
@@ -198,7 +258,7 @@ Item {
                         small: true
                         icon: "clip"
                         toolTip: qsTr("Attach Files, or Paste or Drop Them Here")
-                        shortcut: "⌘O"
+                        shortcut: mod + "O"
                         onClicked: backend.pickAttachments()
                     }
                     MacIconButton {
@@ -206,7 +266,7 @@ Item {
                         icon: "mic"
                         active: backend.dictating
                         toolTip: backend.dictating ? qsTr("Listening… Click to Finish") : qsTr("Dictate")
-                        shortcut: backend.canDictate ? "⌘D" : ""
+                        shortcut: backend.canDictate ? mod + "D" : ""
                         onClicked: root.dictate()
                     }
                     MacIconButton {
@@ -226,12 +286,12 @@ Item {
                     anchors.right: parent.right
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 28
-                    height: 28
+                    width: Mac.d(28, 24)
+                    height: Mac.d(28, 24)
                     readonly property bool lit: backend.busy || root.canSend
                     Accessible.role: Accessible.Button
-                    Accessible.name: backend.busy ? qsTr("Stop") : qsTr("Send")
-                    Accessible.onPressAction: backend.busy ? backend.stop() : root.submit()
+                    Accessible.name: root.stopShown ? qsTr("Stop") : backend.busy ? qsTr("Queue") : qsTr("Send")
+                    Accessible.onPressAction: root.stopShown ? backend.stop() : root.submit()
                     Rectangle {
                         anchors.fill: parent
                         radius: width / 2
@@ -244,7 +304,7 @@ Item {
                         color: Qt.rgba(0, 0, 0, sendTap.pressed ? 0.18 : 0.08)
                     }
                     Rectangle {
-                        visible: backend.busy
+                        visible: root.stopShown
                         anchors.centerIn: parent
                         width: 10
                         height: 10
@@ -252,7 +312,7 @@ Item {
                         color: theme.onAccent
                     }
                     IconGlyph {
-                        visible: !backend.busy
+                        visible: !root.stopShown
                         anchors.centerIn: parent
                         name: "up"
                         size: 15
@@ -260,11 +320,11 @@ Item {
                         color: send.lit ? theme.onAccent : theme.text3
                     }
                     HoverHandler { id: sendHover }
-                    TapHandler { id: sendTap; onTapped: backend.busy ? backend.stop() : root.submit() }
+                    TapHandler { id: sendTap; onTapped: root.stopShown ? backend.stop() : root.submit() }
                     MacToolTip {
                         visible: sendHover.hovered
-                        text: backend.busy ? qsTr("Stop") : qsTr("Send")
-                        shortcut: backend.busy ? "esc" : "↩"
+                        text: root.stopShown ? qsTr("Stop") : backend.busy ? qsTr("Queue") : qsTr("Send")
+                        shortcut: root.stopShown ? "esc" : "↩"
                     }
                 }
             }

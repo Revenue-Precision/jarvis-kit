@@ -21,7 +21,8 @@ Column {
         SettingsSwitchRow {
             title: qsTr("Hand gestures")
             description: pane.s.saverHolding ? qsTr("Paused by battery saver until you plug in.")
-                                             : qsTr("The camera watches for swipes, palm and thumbs (experimental on a Mac).")
+                                             : Qt.platform.os === "osx" ? qsTr("The camera watches for swipes, palm and thumbs (experimental on a Mac).")
+                                                                         : qsTr("The camera watches for swipes, palm and thumbs.")
             value: !!pane.s.gestures
             onToggled: (on) => kit.setSwitch("gestures", on)
         }
@@ -99,7 +100,7 @@ Column {
             icon: "help"
             title: qsTr("Something off?")
             description: isWindows ? qsTr("Ask Jarvis to check your setup, or run jarvis-kit doctor in Git Bash.")
-                                   : qsTr("Ask Jarvis to check your setup, or choose Jarvis menu › Help › Check Jarvis.")
+                                   : Qt.platform.os === "osx" ? qsTr("Ask Jarvis to check your setup, or choose Jarvis menu › Help › Check Jarvis.") : qsTr("Ask Jarvis to check your setup, or run jarvis doctor in a terminal.")
             MacButton {
                 anchors.verticalCenter: parent.verticalCenter
                 size: "small"
@@ -116,7 +117,8 @@ Column {
             icon: "shield"
             title: qsTr("Sending and listening")
             description: isWindows ? qsTr("Jarvis sends emails or messages only when you say “send”. Win+Alt+P turns Jarvis's microphone off; in Git Bash, jarvis-ctl pause stops every Claude call until jarvis-ctl resume.")
-                                   : qsTr("Jarvis sends emails or messages only when you say “send”. ⌃⌥⇧P turns camera and mic listening off; Pause Jarvis in the Jarvis menu stops every Claude call until you resume.")
+                                   : Qt.platform.os === "osx" ? qsTr("Jarvis sends emails or messages only when you say “send”. ⌃⌥⇧P turns camera and mic listening off; Pause Jarvis in the Jarvis menu stops every Claude call until you resume.")
+                                                 : qsTr("Jarvis sends emails or messages only when you say “send”. SUPER+SHIFT+P turns camera and mic listening off; jarvis-ctl pause in a terminal stops every Claude call until jarvis-ctl resume.")
         }
     }
 }

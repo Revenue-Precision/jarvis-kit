@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import "."
+import "Keys.js" as KeyNames
 
 // A Mac tooltip: a second's delay, popover background, 12 pt text, and the
 // shortcut in text2 after the name ("Look at This Window  ⌃⌥L").
@@ -28,7 +29,7 @@ ToolTip {
         }
         Text {
             visible: root.shortcut.length > 0
-            text: Mac.keys(root.shortcut)
+            text: Mac.windows ? Mac.keys(root.shortcut) : KeyNames.label(root.shortcut)
             color: theme.text2
             font: Mac.font.callout
         }

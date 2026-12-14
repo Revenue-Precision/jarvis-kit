@@ -1,6 +1,7 @@
 import QtQuick
 import ".."
 import "../mac"
+import "../mac/Keys.js" as KeyNames
 
 // Settings › Shortcuts: the keys in Jarvis Chat, the Jarvis keys anywhere on
 // the Mac (Hammerspoon, the kit) or in Windows (jarvis-talkkey), then the
@@ -17,7 +18,10 @@ Column {
         [qsTr("New Chat"), "⌘N"],
         [qsTr("Search or Run a Command"), "⌘K"],
         [qsTr("Find a Chat"), "⌘F"],
-        [qsTr("Today, Work, Agents, Night, Usage"), "⌘1 – ⌘5"],
+        KeyNames.onMac() || isWindows ? [qsTr("Today, Work, Agents, Night, Usage, For You, Timeline"), "⌘1 – ⌘7"]
+                     : [qsTr("Today, Work, Agents, Night, Usage, For You, Timeline, Commands, Controls, Connections"),
+                        "Ctrl+1 – Ctrl+0"],
+        [qsTr("Notifications"), "⌘J"],
         [qsTr("Show or Hide the Sidebar"), "⌃⌘S"],
         [qsTr("Refresh the View"), "⌘R"],
         [qsTr("Attach Files"), "⌘O"],
@@ -25,6 +29,14 @@ Column {
         [qsTr("Stop Jarvis"), "esc"],
         [qsTr("Settings"), "⌘,"],
         [qsTr("Keyboard Shortcuts"), "⌘/"],
+    ]
+    // Linux: the kit's desktop keys (Hyprland), as the Guide says them.
+    readonly property var linuxKeys: [
+        [qsTr("Hold to talk"), "Super+Alt+V"],
+        [qsTr("Type to Jarvis (the quick box)"), "Super+Alt+J"],
+        [qsTr("Stop talking"), "Super+."],
+        [qsTr("Keep it quiet"), "Super+Shift+H"],
+        [qsTr("Camera and mic listening off or on"), "Super+Shift+P"],
     ]
     readonly property var macKeys: isWindows ? [
         [qsTr("Hold to talk"), "Win+Alt+V"],
@@ -46,7 +58,7 @@ Column {
         property string keys
         Text {
             anchors.verticalCenter: parent.verticalCenter
-            text: Mac.keys(krow.keys)
+            text: Mac.windows ? Mac.keys(krow.keys) : KeyNames.label(krow.keys)
             color: theme.text2
             font.pixelSize: 13
             font.letterSpacing: 0.5
@@ -65,11 +77,12 @@ Column {
 
     SettingsGroup {
         visible: kit.available
-        title: Mac.pc(qsTr("Anywhere on your Mac"))
+        title: isWindows ? Mac.pc(qsTr("Anywhere on your Mac")) : KeyNames.onMac() ? qsTr("Anywhere on your Mac") : qsTr("Anywhere on the desktop")
         footnote: isWindows ? qsTr("The Jarvis keys, from the kit. To change one, set it in ~/.config/jarvis/kit.env (for example JARVIS_WIN_KEY_TALK); a key another program already holds is left alone, and a notification says so.")
-                            : qsTr("The Jarvis keys, from the kit. To change them, set mod in ~/.config/jarvis/mac.lua; a key that's already taken is left alone and listed in the Jarvis menu.")
+                            : KeyNames.onMac() ? qsTr("The Jarvis keys, from the kit. To change them, set mod in ~/.config/jarvis/mac.lua; a key that's already taken is left alone and listed in the Jarvis menu.")
+                               : qsTr("The Jarvis keys, from the kit's Hyprland bindings.")
         Repeater {
-            model: pane.macKeys
+            model: KeyNames.onMac() || isWindows ? pane.macKeys : pane.linuxKeys
             delegate: KeyRow { required property var modelData; title: modelData[0]; keys: modelData[1] }
         }
     }

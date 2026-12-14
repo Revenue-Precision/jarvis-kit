@@ -1,0 +1,20 @@
+{
+  "_comment": "Sam's lane (macOS user jarvis-sam on the Mac mini): Amparo, Citius Express, Contratos na Hora; Sam owns and reviews. Everything not set here is a default (`jarvis-loop config`). Copy to ~/.config/jarvis/loop.json. See docs/loop-mac-mini.md.",
+  "enabled": false,
+  "lane": "sam",
+  "me": "Sam",
+  "second_review": {
+    "enabled": true
+  },
+  "products": {
+    "amparo": {
+      "repo": "Revenue-Precision/amparo"
+    },
+    "citius": {
+      "repo": "Revenue-Precision/citius-express"
+    },
+    "contratos": {
+      "repo": "Revenue-Precision/rp-contratos-na-hora"
+    }
+  }
+}

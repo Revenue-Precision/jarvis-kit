@@ -1,0 +1,32 @@
+{
+  "_doc": "jarvis-release (docs/DEPLOYS.md): on the Vercel owner's machine only, merges team release PRs into the production branch as a merge commit, so the commit Vercel builds is authored by the owner and isn't Blocked. OFF until `jarvis-release enable` (which also records merge_as = your gh login; it refuses to merge as anyone else). A PR merges only if: open, not a draft, base = the repo's base, head = the dev branch (same repo) or it has the release label, author is a repo collaborator, GitHub says MERGEABLE, no hold label, and the optional check command passes. Per repo: repo (name in org, or owner/name), base (production branch), vercel (Vercel project names built from it), optional dev, check (shell command run in the clone at path, on the PR head; its branch and work are put back), path (a local clone), enabled.",
+  "enabled": false,
+  "merge_as": "",
+  "org": "@@JARVIS_GITHUB_ORG@@",
+  "team": "@@JARVIS_VERCEL_TEAM@@",
+  "dev_branch": "dev",
+  "release_label": "release",
+  "hold_labels": ["hold", "do-not-merge", "wip"],
+  "watch_minutes": 45,
+  "repos": [
+    {"repo": "emily", "base": "main", "vercel": ["emily-assistant"]},
+    {"repo": "consultaelpgou", "base": "main", "vercel": ["consultaelpgou"]},
+    {"repo": "real-estate-explorer", "base": "master", "vercel": ["real-estate-explorer"]},
+    {"repo": "rp-builder", "base": "master", "vercel": ["rp-builder"]},
+    {"repo": "call-emily", "base": "main", "vercel": ["call-emily"]},
+    {"repo": "amparo", "base": "main", "vercel": ["amparo"]},
+    {"repo": "rp-doc-flow", "base": "master", "vercel": ["rp-doc-flow"]},
+    {"repo": "torrestir-sales-assistant", "base": "main", "vercel": ["torrestir-sales-assistant"]},
+    {"repo": "project-atillia", "base": "main", "vercel": ["project-atillia"]},
+    {"repo": "rp-client-hub", "base": "main", "vercel": ["rp-client-hub"]},
+    {"repo": "rp-contratos-na-hora", "base": "main", "vercel": ["rp-contratos-na-hora"]},
+    {"repo": "citius-express", "base": "main", "vercel": ["citius-express"]},
+    {"repo": "tupuca-apoio", "base": "main", "vercel": ["tupuca-apoio"]},
+    {"repo": "rp-interpreter", "base": "main", "vercel": ["rp-interpreter"]},
+    {"repo": "consult-the-germany", "base": "main", "vercel": ["consult-the-germany"]},
+    {"repo": "alta-portugal", "base": "master", "vercel": ["alta-portugal"]},
+    {"repo": "a4u", "base": "main", "vercel": ["aromas4u"]},
+    {"repo": "leite-do-campo-milk-tracking-app", "base": "main", "vercel": ["leite-do-campo-milk-management-app", "leite-do-campo-driver-app"]},
+    {"repo": "Argus-marketing", "base": "main", "vercel": ["argus-marketing"]}
+  ]
+}

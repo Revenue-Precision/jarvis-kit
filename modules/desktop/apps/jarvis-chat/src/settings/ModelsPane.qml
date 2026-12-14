@@ -27,8 +27,9 @@ Column {
     // How each tool is shown: its name, its mark (BrandTile) and a line of what it is.
     readonly property var faces: ({
         codex: { name: "ChatGPT", brand: "openai", what: qsTr("Through the Codex command line, on your ChatGPT plan"), needs: "codex" },
-        gemini: { name: "Gemini", brand: "gemini", what: qsTr("Through the Gemini command line, on your Google account or plan"), needs: "gemini" },
-        agy: { name: "Antigravity", brand: "antigravity", what: qsTr("Gemini, through the Antigravity command line"), needs: "agy" },
+        // Two different Google tools: the Gemini CLI (`gemini`) and Antigravity (`agy`). Both run Gemini.
+        gemini: { name: qsTr("Gemini CLI"), brand: "gemini", what: qsTr("Google's gemini command line, on your Google account. Not the same tool as Antigravity (agy)."), needs: "gemini" },
+        agy: { name: qsTr("Antigravity (agy)"), brand: "antigravity", what: qsTr("Gemini models through the agy command line, on your Antigravity plan"), needs: "agy" },
         ollama: { name: "Ollama", brand: "ollama", what: qsTr("Open the Ollama app, or run ollama serve in Terminal") },
         lmstudio: { name: "LM Studio", brand: "lmstudio", what: qsTr("Open LM Studio and start its server (Developer › Start Server)") },
         openai: { name: "OpenAI", brand: "openai" },
@@ -362,6 +363,9 @@ Column {
         readonly property var tool: pane.toolOf(toolId) || ({ tool: toolId, group: "", found: false, models: [], has: [] })
         readonly property var face: pane.face(toolId)
         readonly property bool connected: tool.models.length > 0
+        // Signed in, though not handed tasks yet: agy answers `agy usage` (the same check as Usage),
+        // and its models are already in each chat's model menu.
+        readonly property bool signedIn: toolId === "agy" && typeof agyUsage !== "undefined" && agyUsage.state === "ok"
         readonly property bool byKey: tool.group === "key"
         readonly property var has: tool.has || []
         property int pick: 0
@@ -380,7 +384,7 @@ Column {
             brand: block.face.brand
             brandLabel: block.face.name
             brandByLabel: false
-            brandDimmed: true
+            brandDimmed: !block.signedIn
             title: block.face.name
             description: block.byKey ? (block.tool.found ? qsTr("%1 is set on this computer").arg(block.tool.key_env || "")
                                                          : qsTr("With an API key from your account there"))
@@ -388,6 +392,7 @@ Column {
                              ? (!block.tool.found ? block.face.what
                                 : block.has.length === 0 ? qsTr("Running, but with no model yet. Get one first (for example: ollama pull gemma3:4b).")
                                 : block.has.length === 1 ? qsTr("Running, with %1").arg(block.has[0]) : qsTr("Running. Which of its models?"))
+                       : block.signedIn ? qsTr("Signed in. Its Gemini models are in each chat's model menu and its limits are in Usage. Use for Tasks also lets Jarvis hand it background work.")
                        : block.tool.found ? block.face.what
                        : qsTr("Needs the %1 command line, installed and signed in").arg(block.face.needs || block.toolId)
             SettingsStatus {
@@ -396,6 +401,13 @@ Column {
                 visible: !block.byKey && !block.tool.found
                 status: "off"
                 text: block.tool.group === "here" ? qsTr("Not running") : qsTr("Not installed")
+            }
+            SettingsStatus {
+                objectName: "signedIn-" + block.toolId
+                anchors.verticalCenter: parent.verticalCenter
+                visible: block.signedIn
+                status: "done"
+                text: qsTr("Connected")
             }
             MacPopUpButton {
                 objectName: "pick-" + block.toolId
@@ -411,7 +423,8 @@ Column {
                 visible: block.byKey ? pane.connecting !== block.toolId
                                      : block.tool.found && (block.tool.group !== "here" || block.has.length > 0)
                 size: "small"
-                text: block.byKey ? qsTr("Connect…") : models.busy === "connect:" + block.toolId ? qsTr("Connecting…") : qsTr("Connect")
+                text: block.byKey ? qsTr("Connect…") : models.busy === "connect:" + block.toolId ? qsTr("Connecting…")
+                    : block.signedIn ? qsTr("Use for Tasks") : qsTr("Connect")
                 enabled: !models.working
                 onClicked: pane.connect(block.tool, block.pick)
             }

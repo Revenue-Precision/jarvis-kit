@@ -72,3 +72,7 @@ self	jarvis-autonomy-report	shared
 self	jarvis-personal	shared
 self	jarvis-self-report	shared	app names include Windows programs (chrome, WindowsTerminal, Code ...); the dictation section is empty without a Superwhisper history
 self	jarvis-self-timeline	ported	looks at the window in front and the last input once a second (no Hyprland events); same files, same report
+core	jarvis-human	later	For you: came with main on 14/12/2026 and has not run on Windows yet
+work	jarvis-loop	later	the agent loop: came with main on 14/12/2026 and has not run on Windows yet (it uses ps -o lstart)
+work	jarvis-loop-check	later	the loop's Stop hook: comes with jarvis-loop
+work	jarvis-watchdog	later	the Ops watchdog: came with main on 14/12/2026 and has not run on Windows yet

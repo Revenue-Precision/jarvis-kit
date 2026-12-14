@@ -195,7 +195,14 @@ printf '#!/bin/sh\necho "Daily leads  [ok]  (leads)"\n' > "$FL/jarvis-agents"; c
 printf '#!/bin/sh\n[ "$1" = --help ] && echo "Usage: jarvis-chat [--view VIEW]"\nexit 0\n' > "$FL/new/jarvis-chat"
 printf '#!/bin/sh\n# its Agents tab runs jarvis-crew\n[ "$1" = --help ] && echo "Usage: jarvis-chat"\nexit 0\n' > "$FL/old/jarvis-chat"
 chmod +x "$FL/new/jarvis-chat" "$FL/old/jarvis-chat"
-LJ() { local d=$1; shift; env -u JARVIS_OS_OVERRIDE HOME="$HLJ" WAYLAND_DISPLAY=wayland-1 PATH="$FL/$d:$FL:$PATH" FAKE_STATE="$FAKE_STATE" bash "$KIT/modules/core/home/.local/bin/jarvis" "$@" < /dev/null; }
+# this computer's own Jarvis Chat (e.g. /usr/bin/jarvis-chat on Omarchy) must not count as "installed": its folder is
+# swapped for links to everything else in it
+FPATH=""; mkdir -p "$FL/sys"; IFS=: read -ra _dirs <<<"$PATH"
+for _d in "${_dirs[@]}"; do
+  if [ -x "$_d/jarvis-chat" ]; then for _x in "$_d"/*; do [ "${_x##*/}" = jarvis-chat ] || ln -s "$_x" "$FL/sys/" 2>/dev/null; done
+  else FPATH="$FPATH:$_d"; fi
+done; FPATH="$FL/sys$FPATH"
+LJ() { local d=$1; shift; env -u JARVIS_OS_OVERRIDE HOME="$HLJ" WAYLAND_DISPLAY=wayland-1 PATH="$FL/$d:$FL:$FPATH" FAKE_STATE="$FAKE_STATE" bash "$KIT/modules/core/home/.local/bin/jarvis" "$@" < /dev/null; }
 : > "$FAKE_STATE/launch.log"; LJ new agents > /dev/null 2>&1
 check "Linux, a Jarvis Chat that knows --view (its --help says so): opened on the Agents tab" "waitfor \"grep -qx 'uwsm-app -- jarvis-chat --view agents' '$FAKE_STATE/launch.log'\""
 : > "$FAKE_STATE/launch.log"; LJ old agents > /dev/null 2>&1

@@ -7,7 +7,7 @@ ColumnLayout {
     property string markdown
     // A brief's task checkbox was clicked (a "jtask:<id>" link, Kit::briefWithTasks).
     signal taskClicked(int id)
-    spacing: 10
+    spacing: theme.sp(8)
 
     Repeater {
         model: backend.segments(root.markdown)
@@ -25,8 +25,8 @@ ColumnLayout {
                     selectByMouse: true
                     wrapMode: TextEdit.Wrap
                     color: theme.foreground
-                    selectionColor: Qt.alpha(theme.accent, 0.4)
-                    font.pixelSize: 14
+                    selectionColor: Qt.alpha(theme.accent, 0.35)
+                    font.pixelSize: isMac ? 14 : theme.textReading
                     onLinkActivated: (link) => {
                         if (link.startsWith("jtask:")) root.taskClicked(parseInt(link.slice(6)))
                         else Qt.openUrlExternally(link)

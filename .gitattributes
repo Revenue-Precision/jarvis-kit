@@ -16,3 +16,4 @@ docs/DEPLOYS.md                     export-ignore
 docs/loop-mac-mini.md               export-ignore
 docs/USABILITY-AUDIT-2026-11-24.md  export-ignore
 site/                               export-ignore
+modules/work/extras/release.team.json.tmpl  export-ignore

@@ -9,6 +9,7 @@ Column {
     spacing: 18
     width: parent ? parent.width : Mac.size.settingsForm
     readonly property var s: kit.status
+    readonly property bool onMac: Qt.platform.os === "osx" || Qt.platform.os === "macos"
     Component.onCompleted: if (kit.available) kit.refresh()
     Timer { interval: 3000; running: pane.visible && kit.available; repeat: true; onTriggered: kit.refresh() }
 
@@ -19,14 +20,14 @@ Column {
         title: qsTr("Listening")
         SettingsSwitchRow {
             title: qsTr("Voice replies")
-            description: Mac.keys(qsTr("Jarvis talks back. ⌃⌥. stops it."))
+            description: isWindows ? Mac.keys(qsTr("Jarvis talks back. ⌃⌥. stops it.")) : pane.onMac ? qsTr("Jarvis talks back. ⌃⌥. stops it.") : qsTr("Jarvis talks back. SUPER+. stops it.")
             value: !!pane.s.voice
             onToggled: (on) => kit.setSwitch("voice", on)
         }
         SettingsSwitchRow {
             visible: !isWindows   // Windows has the talk key only
             title: qsTr("Wake word")
-            description: qsTr("Listen for “Hey Jarvis” on the mic (experimental on a Mac).")
+            description: pane.onMac ? qsTr("Listen for “Hey Jarvis” on the mic (experimental on a Mac).") : qsTr("Listen for “Hey Jarvis” on the mic.")
             value: !!pane.s.wake
             onToggled: (on) => kit.setSwitch("wake", on)
         }

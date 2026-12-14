@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# loop-baseline: run one command on another commit of the SAME checkout, then come back. No worktree, no clone.
+#   loop-baseline REPO REF -- COMMAND...
+# Refuses if the tree has changes (tracked or untracked, ignored files aside). Checks out REF (detached), runs
+# COMMAND from REPO, and always checks the starting branch out again, even if COMMAND fails or is interrupted.
+# While it runs, GIT_DIR/loop-baseline.lock says so (ref, branch, pid, time): `loop-run cmd` from any other step
+# refuses to run in the repo until it's gone. A lock whose pid is dead is stale (the repo may be left detached: check).
+# Prints the commit it ran at. Exit: COMMAND's exit code; 2 bad use; 3 the tree wasn't clean or the switch failed.
+set -uo pipefail
+[ $# -ge 4 ] && [ "$3" = "--" ] || { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+repo=$1 ref=$2; shift 3
+cd "$repo" || exit 2
+[ -z "$(git status --porcelain)" ] || { echo "loop-baseline: $repo has changes; commit or ask first" >&2; exit 3; }
+start=$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)
+lock="$(git rev-parse --absolute-git-dir)/loop-baseline.lock"
+if [ -e "$lock" ] && kill -0 "$(sed -n 's/^pid //p' "$lock")" 2>/dev/null; then echo "loop-baseline: another baseline runs here: $(tr '\n' ' ' < "$lock")" >&2; exit 3; fi
+back() { rm -f "$lock"; git checkout --quiet "$start" && echo "$(date -Iseconds) loop-baseline: back on $start at $(git rev-parse --short HEAD)" >&2; }
+trap back EXIT INT TERM
+printf 'ref %s\nbranch %s\npid %s\nsince %s\n' "$ref" "$start" "$$" "$(date -Iseconds)" > "$lock"
+git checkout --quiet --detach "$ref" || { echo "loop-baseline: can't check out $ref" >&2; exit 3; }
+echo "$(date -Iseconds) loop-baseline: running at $ref ($(git rev-parse --short HEAD)) in $repo" >&2
+t0=$(date -Iseconds)
+printf '# $ loop-baseline %s %s -- %s\n# repo %s · at %s (%s) · back to %s after · started %s\n' "$repo" "$ref" "$*" "$repo" "$ref" "$(git rev-parse --short HEAD)" "$start" "$t0"
+NEXT_TELEMETRY_DISABLED=1 LOOP_BASELINE=1 "$@"; rc=$?
+printf '\n# exit %s · ended %s\n' "$rc" "$(date -Iseconds)"
+exit $rc

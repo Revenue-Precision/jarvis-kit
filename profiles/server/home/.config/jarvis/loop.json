@@ -1,0 +1,31 @@
+{
+  "_comment": "Revenue Precision agent loop, Alex's lane: PGOU is the pilot. Owners: Fil (product), Alex (technical review). Same as loop-lanes/alex.json. See docs/agent-loop.md.",
+  "enabled": false,
+  "lane": "alex",
+  "me": "Alex",
+  "second_review": {
+    "enabled": true
+  },
+  "products": {
+    "pgou": {
+      "owner": "Fil",
+      "repo": "Revenue-Precision/consultaelpgou",
+      "preview": {
+        "url_template": "https://consultaelpgou-git-{branch}-revenue-precision.vercel.app",
+        "paths": [
+          {
+            "path": "/",
+            "expect": 200
+          },
+          {
+            "path": "/api/consulta/status",
+            "expect": 200,
+            "json": "plans"
+          }
+        ],
+        "required": false,
+        "bypass_env": "VERCEL_BYPASS_CONSULTAELPGOU"
+      }
+    }
+  }
+}

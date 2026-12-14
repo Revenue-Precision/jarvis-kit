@@ -5,6 +5,8 @@ HR=$T/home-release; FR=$T/fake-release; mkdir -p "$HR/.config/jarvis" "$HR/.loca
 JR=$KIT/modules/work/home/.local/bin/jarvis-release
 # the shipped template, rendered the way the installer does
 python3 "$KIT/lib/kitlib.py" render /dev/null "$KIT/modules/work/home/.config/jarvis/release.json.tmpl" "$FR/shipped.json" 2>/dev/null
+# the team's own list of projects (docs/DEPLOYS.md) is kept beside the module, out of the public copy of the kit
+python3 "$KIT/lib/kitlib.py" render /dev/null "$KIT/modules/work/extras/release.team.json.tmpl" "$FR/team.json" 2>/dev/null
 printf '#!/bin/sh\necho "$*" >> "%s/audit.log"\n' "$FR" > "$HR/.local/bin/jarvis-log"
 printf '#!/bin/sh\necho "$*" >> "%s/notify.log"\n' "$FR" > "$HR/.local/bin/jarvis-notify"
 cat > "$FR/gh" <<'FAKE'
@@ -56,7 +58,8 @@ cat > "$HR/.config/jarvis/release.json" <<'EOF'
 EOF
 
 check "jarvis-release parses and is executable" "python3 -c 'import ast,sys;ast.parse(open(sys.argv[1]).read())' '$JR' && [ -x '$JR' ]"
-check "shipped config: off, every DEPLOYS.md project, valid JSON" "jq -e '.enabled == false and (.repos | length) >= 19 and ([.repos[].vercel[]] | index(\"emily-assistant\")) and ([.repos[].vercel[]] | index(\"leite-do-campo-driver-app\"))' '$FR/shipped.json' >/dev/null"
+check "shipped config: off, valid JSON, no company's projects in it" "jq -e '.enabled == false and (.repos | length) == 0' '$FR/shipped.json' >/dev/null"
+check "the team's list (modules/work/extras/release.team.json.tmpl): off, every DEPLOYS.md project, valid JSON" "jq -e '.enabled == false and (.repos | length) >= 19 and ([.repos[].vercel[]] | index(\"emily-assistant\")) and ([.repos[].vercel[]] | index(\"leite-do-campo-driver-app\"))' '$FR/team.json' >/dev/null"
 out=$(R run)
 check "disabled: says so and calls neither gh nor vercel" "grep -q 'is off' <<<\"\$out\" && [ ! -e '$FR/gh.log' ] && [ ! -e '$FR/vercel.log' ]"
 
@@ -73,7 +76,7 @@ check "always --merge with --match-head-commit; never squash, rebase, delete-bra
 log=$HR/.local/state/jarvis/release.log
 check "skips drafts, held (hold / WIP), non-dev heads, non-collaborators, conflicts, and logs why" "grep -q 'shop#2 waits: draft' '$log' && grep -q 'shop#3 waits: labelled hold' '$log' && grep -q 'shop#8 waits: labelled wip' '$log' && grep -q 'shop#4 waits: head jarvis/feature is not dev' '$log' && grep -q 'shop#6 waits: author stranger is not a collaborator' '$log' && grep -q 'shop#9 waits: GitHub says CONFLICTING' '$log'"
 check "every merge is in the audit log and notified" "[ \$(grep -c '^release-merge ' '$FR/audit.log') = 3 ] && grep -q 'Merged shop #1' '$FR/notify.log'"
-check "watches the Vercel deploy of the merge commit with the team scope" "grep -q 'VC:ls shop-web --meta githubCommitSha=merge1a* --json -n 5 --scope acme-team' '$FR/vercel.log' && jq -e '.watch | length == 3' '$HR/.local/state/jarvis/release-state.json' >/dev/null"
+check "watches the Vercel deploy of the merge commit with the team scope" "grep -q 'VC:ls shop-web --meta githubCommitSha=merge1a* --json --limit 5 --scope acme-team' '$FR/vercel.log' && jq -e '.watch | length == 3' '$HR/.local/state/jarvis/release-state.json' >/dev/null"
 
 n=$(wc -l < "$log"); : > "$FR/gh.log"
 echo READY > "$FR/vercel-state"; out=$(R run)

@@ -17,6 +17,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStyleHints>
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -25,12 +26,58 @@ double luminance(const QColor &c) {
     return .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF());
 }
 
+// OKLab (Björn Ottosson), so lightness steps look even and hue survives
+// toning down.
+struct Lab { double L, a, b; };
+
+double toLinear(double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); }
+double toGamma(double v) { return v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - .055; }
+
+Lab toLab(const QColor &c) {
+    const double r = toLinear(c.redF()), g = toLinear(c.greenF()), b = toLinear(c.blueF());
+    const double l = std::cbrt(.4122214708 * r + .5363325363 * g + .0514459929 * b);
+    const double m = std::cbrt(.2119034982 * r + .6806995451 * g + .1073969566 * b);
+    const double s = std::cbrt(.0883024619 * r + .2817188376 * g + .6299787005 * b);
+    return {.2104542553 * l + .7936177850 * m - .0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + .4505937099 * s,
+            .0259040371 * l + .7827717662 * m - .8086757660 * s};
+}
+
+QColor fromLab(const Lab &lab) {
+    const double l = std::pow(lab.L + .3963377774 * lab.a + .2158037573 * lab.b, 3);
+    const double m = std::pow(lab.L - .1055613458 * lab.a - .0638541728 * lab.b, 3);
+    const double s = std::pow(lab.L - .0894841775 * lab.a - 1.2914855480 * lab.b, 3);
+    auto channel = [](double v) { return std::clamp(toGamma(std::clamp(v, 0.0, 1.0)), 0.0, 1.0); };
+    return QColor::fromRgbF(float(channel(4.0767416621 * l - 3.3077115913 * m + .2309699292 * s)),
+                            float(channel(-1.2684380046 * l + 2.6097574011 * m - .3413193965 * s)),
+                            float(channel(-.0041960863 * l - .7034186147 * m + 1.7076147010 * s)));
+}
+
+// A colour at lightness L and chroma C with the hue of another.
+QString lch(double L, double C, double hue) {
+    return fromLab({L, C * std::cos(hue), C * std::sin(hue)}).name();
+}
+
+double chroma(const Lab &lab) { return std::hypot(lab.a, lab.b); }
+double hue(const Lab &lab) { return std::atan2(lab.b, lab.a); }
+
+// A translucent colour, as #AARRGGBB for QML.
+QString alpha(const QString &color, double a) {
+    QColor c(color);
+    c.setAlphaF(float(a));
+    return c.name(QColor::HexArgb);
+}
+
+// How tight the app is: the one place to tune density (see theme.h).
+constexpr double kDensity = 1.0;
+
 // A dark, neutral palette for when Omarchy isn't there.
 const QHash<QString, QString> &defaults() {
     static const QHash<QString, QString> colors{
         {"accent", "#FFD60A"},           {"background", "#121214"},       {"dark_background", "#0e0e10"},
         {"lighter_background", "#1c1c20"}, {"foreground", "#d4d4d8"},    {"bright_foreground", "#f4f4f5"},
         {"dark_foreground", "#71717a"},  {"selection", "#2a2a30"},        {"red", "#f87171"},
+        {"green", "#4ade80"},            {"yellow", "#facc15"},           {"cyan", "#22d3ee"},
     };
     return colors;
 }
@@ -42,9 +89,85 @@ const QHash<QString, QString> &lightDefaults() {
         {"accent", "#B7791F"},           {"background", "#ffffff"},       {"dark_background", "#f4f4f5"},
         {"lighter_background", "#f8f8f9"}, {"foreground", "#3f3f46"},    {"bright_foreground", "#18181b"},
         {"dark_foreground", "#71717a"},  {"selection", "#e4e4e7"},        {"red", "#dc2626"},
+        {"green", "#15803d"},            {"yellow", "#a16207"},           {"cyan", "#0e7490"},
     };
     return colors;
 }
+}
+
+QList<double> Theme::oklch(const QString &color) {
+    const Lab lab = toLab(QColor(color));
+    return {lab.L, chroma(lab), std::fmod(hue(lab) * 180 / M_PI + 360, 360)};
+}
+
+QHash<QString, QString> Theme::derive(const QHash<QString, QString> &raw, bool dark) {
+    const auto &fallback = dark ? defaults() : lightDefaults();
+    auto color = [&](const QString &key) { return QColor(raw.value(key, fallback.value(key))); };
+    const Lab base = toLab(color("background"));
+    const double tintHue = hue(base);
+    // Surfaces keep a whisper of the theme's tint and none of its loudness.
+    const double tint = std::min(chroma(base) * .45, dark ? .009 : .006);
+    QHash<QString, QString> t;
+
+    if (dark) {
+        // Near-black but not black, close to the theme's own depth.
+        const double L = std::clamp(base.L, .19, .235);
+        t["sidebar"] = lch(L - .018, tint, tintHue);
+        t["background"] = lch(L, tint, tintHue);
+        t["surface"] = lch(L + .024, tint, tintHue);
+        t["surface2"] = lch(L + .05, tint, tintHue);
+        t["surface3"] = lch(L + .08, tint, tintHue);
+        t["elevated"] = lch(L + .036, tint, tintHue);
+        const QString ink = lch(.97, tint * .6, tintHue);
+        t["border"] = alpha(ink, .075);
+        t["borderStrong"] = alpha(ink, .13);
+        t["hover"] = alpha(ink, .045);
+        t["selection"] = alpha(ink, .08);
+        t["strong"] = lch(.95, tint * .6, tintHue);
+        t["foreground"] = lch(.86, tint * .6, tintHue);
+        t["muted"] = lch(.665, tint, tintHue);
+        t["subtle"] = lch(.52, tint, tintHue);
+        t["shadow"] = alpha("#000000", .42);
+    } else {
+        // Paper: an off-white canvas, white cards and popups.
+        const double L = std::clamp(base.L, .975, .993);
+        t["sidebar"] = lch(L - .016, tint, tintHue);
+        t["background"] = lch(L, tint, tintHue);
+        t["surface"] = lch(std::min(1.0, L + .02), tint * .4, tintHue);
+        t["surface2"] = lch(L - .028, tint, tintHue);
+        t["surface3"] = lch(L - .055, tint, tintHue);
+        t["elevated"] = "#ffffff";
+        const QString ink = lch(.2, tint, tintHue);
+        t["border"] = alpha(ink, .085);
+        t["borderStrong"] = alpha(ink, .15);
+        t["hover"] = alpha(ink, .04);
+        t["selection"] = alpha(ink, .065);
+        t["strong"] = lch(.2, tint, tintHue);
+        t["foreground"] = lch(.31, tint, tintHue);
+        t["muted"] = lch(.5, tint, tintHue);
+        t["subtle"] = lch(.64, tint, tintHue);
+        t["shadow"] = alpha("#000000", .1);
+    }
+
+    // One accent, the theme's hue at a calmer chroma and a lightness that
+    // reads on the canvas.
+    const Lab accent = toLab(color("accent"));
+    const double accentC = std::min(chroma(accent), dark ? .12 : .15);
+    t["accent"] = lch(std::clamp(accent.L, dark ? .7 : .48, dark ? .8 : .58), accentC, hue(accent));
+    t["accentSoft"] = alpha(t["accent"], dark ? .14 : .1);
+    t["accentBorder"] = alpha(t["accent"], .42);
+
+    // Status: the theme's red, green, yellow and cyan, desaturated.
+    auto status = [&](const QString &key) {
+        const Lab lab = toLab(color(key));
+        return lch(std::clamp(lab.L, dark ? .7 : .48, dark ? .8 : .58),
+                   std::min(chroma(lab) * .8, dark ? .11 : .13), hue(lab));
+    };
+    t["danger"] = status("red");
+    t["good"] = status("green");
+    t["warn"] = status("yellow");
+    t["info"] = status("cyan");
+    return t;
 }
 
 QHash<QString, QString> Theme::fallbackColors(bool dark) {
@@ -175,6 +298,10 @@ QHash<QString, QString> Theme::macColors(bool dark, bool highContrast, const QCo
     c.insert("bright_foreground", c.value("text"));
     c.insert("dark_foreground", c.value("text2"));
     c.insert("red", c.take("danger"));
+    // the status hues the derived palette reads (good, warn, info)
+    c.insert("green", c.value("success"));
+    c.insert("yellow", c.value("warning"));
+    c.insert("cyan", c.value("chart2"));
     return c;
 }
 
@@ -204,8 +331,26 @@ QString Theme::monoFamily() const {
 
 // A token: the Mac palette's own value, or on Linux its Omarchy counterpart.
 QString Theme::token(const QString &name) const {
+    // The Mac palette (a Mac without Omarchy): its own tokens, and the
+    // derived palette's names read from the same palette, untouched.
+    if (!m_mac.isEmpty()) {
+        if (m_mac.contains(name))
+            return m_mac.value(name);
+        static const QHash<QString, QString> fromMac{
+            {"surface", "lighter_background"}, {"sidebar", "dark_background"}, {"strong", "bright_foreground"},
+            {"muted", "text2"}, {"subtle", "text3"}, {"danger", "red"}, {"surface2", "fillSubtle"},
+            {"surface3", "fillPressed"}, {"elevated", "popover"}, {"hover", "fillHover"},
+            {"accentSoft", "accentSubtle"}, {"accentBorder", "focusRing"}, {"good", "success"},
+            {"warn", "warning"}, {"info", "chart2"}};
+        if (fromMac.contains(name))
+            return m_mac.value(fromMac.value(name));
+        if (name == "shadow")
+            return m_dark ? "#6B000000" : "#1A000000";
+    }
     if (m_tokens.contains(name))
         return m_tokens.value(name);
+    // Everywhere else the Mac shell's token names map onto the derived palette,
+    // so the Mac look (opt-in on Linux: JARVIS_CHAT_LOOK=mac) follows Omarchy.
     auto tint = [](const QString &color, double a) { return withAlpha(QColor(color), a); };
     auto key = [this](const char *k, const char *fallback) {
         const QString v = m_colors.value(k);
@@ -213,19 +358,28 @@ QString Theme::token(const QString &name) const {
     };
     if (name == "canvas")
         return background();
-    if (name == "surfaceRaised" || name == "popover" || name == "composerSurface" || name == "codeBackground"
-        || name == "segmentThumb")
+    if (name == "surfaceRaised" || name == "popover")
+        return elevated();
+    if (name == "composerSurface" || name == "segmentThumb")
         return surface();
+    if (name == "codeBackground")
+        return surface2();
     if (name == "text")
         return foreground();
-    if (name == "text2" || name == "text3" || name == "text4" || name == "idle" || name == "synComment")
+    if (name == "text2" || name == "idle")
         return muted();
-    if (name == "separator" || name == "border" || name == "borderStrong" || name == "fillHover"
-        || name == "fillPressed" || name == "fillSelected" || name == "fillSubtle" || name == "codeBorder"
-        || name == "neutralBg" || name == "switchOff")
+    if (name == "text3" || name == "text4" || name == "synComment")
+        return subtle();
+    if (name == "separator" || name == "codeBorder")
+        return border();
+    if (name == "fillHover" || name == "fillSubtle" || name == "neutralBg")
+        return hover();
+    if (name == "fillPressed" || name == "fillSelected")
         return selection();
+    if (name == "switchOff")
+        return borderStrong();
     if (name == "accentSubtle")
-        return tint(accent(), .16);
+        return accentSoft();
     if (name == "accentText" || name == "chart1")
         return accent();
     if (name == "onAccent")
@@ -233,13 +387,13 @@ QString Theme::token(const QString &name) const {
     if (name == "focusRing")
         return tint(accent(), .45);
     if (name == "success" || name == "successText" || name == "synString")
-        return key("color2", "#22C55E");
+        return good();
     if (name == "successBg")
-        return tint(key("color2", "#22C55E"), .16);
+        return tint(good(), .16);
     if (name == "warning" || name == "warningText" || name == "synNumber")
-        return key("color3", "#F59E0B");
+        return warn();
     if (name == "warningBg")
-        return tint(key("color3", "#F59E0B"), .16);
+        return tint(warn(), .16);
     if (name == "onWarning")
         return background();
     if (name == "dangerText")
@@ -251,14 +405,17 @@ QString Theme::token(const QString &name) const {
     if (name == "indigo")
         return key("color4", "#6366F1");
     if (name == "chart2" || name == "synProperty" || name == "synSelector")
-        return key("color6", "#06B6D4");
+        return info();
     return {};
 }
 
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
     : QObject(parent),
       m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory),
-      m_colors(defaults()) {
+      m_colors(defaults()), m_tokens(derive(defaults(), true)) {
+    bool ok = false;
+    const double density = qEnvironmentVariable("JARVIS_CHAT_DENSITY").toDouble(&ok);
+    m_density = ok && density >= 0.75 && density <= 1.5 ? density : kDensity;
     // No Omarchy on a Mac or on Windows: the system appearance, accent and rounded corners.
     if (macLook())
         m_omarchy = !directory.isEmpty();
@@ -343,8 +500,8 @@ QHash<QString, QString> Theme::readColors(const QString &path) {
 // Black or white, whichever reads on the accent (WCAG relative luminance).
 // The Mac palette follows macOS instead: white on the system accent.
 QString Theme::accentForeground() const {
-    if (m_tokens.contains("onAccent"))
-        return m_tokens.value("onAccent");
+    if (m_mac.contains("onAccent"))
+        return m_mac.value("onAccent");
     return luminance(QColor(accent())) > .179 ? "black" : "white";
 }
 
@@ -401,11 +558,23 @@ void Theme::reload() {
     apply(readColors(colorsFile));
 }
 
+void Theme::setMacLook(bool on) {
+    m_macLook = on;
+    // (the Mac look on Linux starts compact; a Mac and Windows keep the default the constructor read)
+#if !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
+    if (on)
+        m_compact = QSettings().value("density/compact", true).toBool();
+#endif
+}
+
 void Theme::setCompact(bool compact) {
     if (compact == m_compact)
         return;
     m_compact = compact;
+    // Linux always keeps the choice; a Mac and Windows only when they follow the system (no theme folder given).
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     if (!m_omarchy)
+#endif
         QSettings().setValue("density/compact", compact);
     emit compactChanged();
 }
@@ -448,10 +617,11 @@ bool Theme::modalPopupOpen(QQuickItem *overlay) const {
 }
 
 void Theme::apply(const QHash<QString, QString> &colors, const QHash<QString, QString> &tokens) {
-    if (colors != m_colors || tokens != m_tokens) {
+    if (colors != m_colors || tokens != m_mac) {
         m_colors = colors;
-        m_tokens = tokens;
-        m_dark = luminance(QColor(background())) < .3;
+        m_mac = tokens;
+        m_dark = luminance(QColor(m_colors.value("background"))) < .3;
+        m_tokens = derive(m_colors, m_dark);
         emit changed();
     }
 }

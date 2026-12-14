@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import ".."
 import "../mac"
 
@@ -7,6 +8,11 @@ import "../mac"
 // the model and the effort; each chat remembers its own (Backend).
 ChatQuietButton {
     id: root
+    objectName: "modelSwitcher"
+    // Opens the menu above the button (MacMenu flips it below or scrolls it when the
+    // window has no room); the screenshot helper calls it too.
+    function openMenu() { menu.popupAt(root, 0, -menu.implicitHeight - 4) }
+    function closeMenu() { menu.close() }
 
     function effortName(level) {
         return level === "" ? qsTr("Default")
@@ -26,12 +32,25 @@ ChatQuietButton {
     trailingIcon: "chevD"
     down: menu.opened
     toolTip: qsTr("Model and Effort for This Chat")
-    onClicked: menu.opened ? menu.close() : menu.popupAt(root, 0, -menu.implicitHeight - 4)
+    onClicked: menu.opened ? menu.close() : openMenu()
 
-    // [Model] the models, [Effort] the levels; the rows' values are what they set.
+    // The models under a heading per kind (Claude, Antigravity, your own models), then
+    // Connect Other Models… (Settings › Models), then [Effort] the levels. The rows'
+    // values are what they set. The heading says where a model runs, so the rows are
+    // just its name. Too tall for the window, the menu flips below or scrolls (MacMenu).
+    function groupName(g) {
+        return g === "Antigravity" ? qsTr("Antigravity") : g === "Jarvis" ? qsTr("Jarvis") : qsTr("Claude")
+    }
     readonly property var items: {
-        const list = [{ text: qsTr("Model"), enabled: false }]
-        for (const m of backend.models)
+        const list = []
+        let last = null
+        for (const m of backend.models) {
+            const g = m.group || "Claude"
+            if (g !== last) {
+                if (last !== null) list.push({ separator: true })
+                list.push({ header: true, text: root.groupName(g) })
+                last = g
+            }
             list.push({ text: m.id === "" ? qsTr("Default (Claude Code's Setting)")
                                           : m.engine === "agy" ? qsTr("%1 (via Antigravity)").arg(m.label)
                                           : m.engine === "codex" ? qsTr("%1 (via Codex)").arg(m.label)
@@ -40,8 +59,11 @@ ChatQuietButton {
                                           : m.engine === "local" && m.available === false
                                             ? qsTr("%1 (Not Answering)").arg(m.label) : m.label,
                         checked: backend.model === m.id, model: m.id })
+        }
         list.push({ separator: true })
-        list.push({ text: qsTr("Effort"), enabled: false })
+        list.push({ text: qsTr("Connect Other Models…"), connect: true })
+        list.push({ separator: true })
+        list.push({ header: true, text: qsTr("Effort") })
         for (const e of backend.efforts)
             list.push({ text: root.effortName(e), checked: backend.effort === e, effort: e })
         return list
@@ -52,7 +74,10 @@ ChatQuietButton {
         minimumWidth: 240
         model: root.items
         onTriggered: (index, item) => {
-            if (item.model !== undefined) backend.model = item.model
+            if (item.connect) {
+                const w = root.Window.window
+                if (w && w.openSettings) w.openSettings("models")
+            } else if (item.model !== undefined) backend.model = item.model
             else if (item.effort !== undefined) backend.effort = item.effort
         }
     }

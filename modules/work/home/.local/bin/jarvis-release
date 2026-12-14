@@ -110,8 +110,12 @@ def slug(c, r):
 
 
 def gh_login():
+    """The gh login; '' if gh says it isn't logged in; None if GitHub couldn't be reached (offline, just woke)."""
     r = run("gh", "api", "user", "--jq", ".login", timeout=30)
-    return r.stdout.strip() if r.returncode == 0 else ""
+    if r.returncode == 0:
+        return r.stdout.strip()
+    err = (r.stderr or "").lower()
+    return "" if "gh auth login" in err or "not logged" in err else None
 
 
 def timer_state():
@@ -143,6 +147,8 @@ def why_not(c, r, repo, p):
         return f"base is {p['baseRefName']}, not {r['base']}"
     if p.get("isCrossRepository"):
         return "head is in a fork"
+    if f"{repo}#{p.get('number')}" in c.get("release_prs", []):   # PRs named in release_prs count as labelled release
+        labels.add((c.get("release_label") or "release").lower())
     if p.get("headRefName") != dev and (c.get("release_label") or "release").lower() not in labels:
         return f"head {p.get('headRefName')} is not {dev} and there is no release label"
     login = (p.get("author") or {}).get("login", "")
@@ -202,7 +208,7 @@ def local_check(r, p):
 def vercel_state(c, project, sha):
     """Newest deployment of this commit on that project: READY, ERROR, BLOCKED, CANCELED, BUILDING, ... or '' (none yet).
     Blocked deployments have no target, so this filters by commit only (production commits are on the base branch)."""
-    a = ["vercel", "ls", project, "--meta", f"githubCommitSha={sha}", "--json", "-n", "5"]
+    a = ["vercel", "ls", project, "--meta", f"githubCommitSha={sha}", "--json", "--limit", "5"]   # vercel CLI 50+ has no -n
     if c.get("team"):
         a += ["--scope", c["team"]]
     r = run(*a, timeout=90)
@@ -227,6 +233,11 @@ def watch(c, st):
             if state == "READY":
                 log(f"{w['repo']}#{w['pr']} {proj}: Ready ({url})", "release-deploy")
                 notify(f"Released {proj}", f"{w['repo']}#{w['pr']} is live: {w['title']}", "ok")
+            elif state == "?" and age > 2 * c.get("watch_minutes", 45):   # the vercel CLI itself failed: say so, no PR comment
+                log(f"{w['repo']}#{w['pr']} {proj}: couldn't read Vercel for {int(age)} min (vercel ls failed); stopped watching")
+                notify(f"Couldn't check the deploy: {proj}", f"`vercel ls` kept failing for {w['repo']}#{w['pr']}; check Vercel by hand.", "warn")
+            elif state == "?":
+                pending.append(proj)
             elif state in ("ERROR", "BLOCKED", "CANCELED") or (not state and age > c.get("watch_minutes", 45)) \
                     or age > 2 * c.get("watch_minutes", 45):
                 word = {"ERROR": "Error", "BLOCKED": "Blocked", "CANCELED": "Canceled"}.get(state, f"not Ready after {int(age)} min" if state else "no deployment")
@@ -259,11 +270,15 @@ def do_run():
     st.setdefault("watch", []); st.setdefault("skips", {})
     login = gh_login()
     paused = os.path.exists(f"{STD}/paused")
-    blocker = ("gh is not logged in" if not login else
+    blocker = ("GitHub unreachable (offline or just woke), retrying" if login is None else
+               "gh is not logged in" if not login else
                f"gh is logged in as {login}, not {c.get('merge_as')} (merge_as in release.json)" if c.get("merge_as") and login != c["merge_as"] else
                "Jarvis is paused (jarvis-ctl resume)" if paused else "")
-    if blocker and st.get("blocker") != blocker:
-        log(f"not merging: {blocker}", "release-blocked")
+    if blocker != st.get("blocker") or (blocker and not st.get("blocker_since")):   # a new blocker starts its clock
+        st["blocker_since"], st["blocker_logged"] = (time.time() if blocker else None), False
+    if blocker and not st.get("blocker_logged") and (login is not None or time.time() - st["blocker_since"] > 30 * 60):   # unreachable: log only if it lasts 30+ min
+        log(f"not merging: {blocker}" + ("" if login is not None else f" (for {int((time.time() - st['blocker_since']) / 60)} min)"), "release-blocked")
+        st["blocker_logged"] = True
     st["blocker"] = blocker
     seen = {}
     for r in c.get("repos", []) if not blocker else []:
@@ -277,7 +292,9 @@ def do_run():
                           "number,title,url,isDraft,author,headRefName,headRefOid,baseRefName,labels,mergeable,isCrossRepository")
         except (RuntimeError, ValueError) as e:
             log(f"{repo}: can't list PRs: {e}"); continue
-        for p in prs or []:
+        order = c.get("release_prs", [])   # PRs named in release_prs merge in list order
+        prs = sorted(prs or [], key=lambda p: order.index(f"{repo}#{p['number']}") if f"{repo}#{p['number']}" in order else len(order))
+        for p in prs:
             key = f"{repo}#{p['number']}"
             if p.get("mergeable") == "UNKNOWN":   # GitHub computes it lazily; ask once more
                 try:
@@ -296,6 +313,14 @@ def do_run():
             if DRY:
                 log(f"{key} would merge into {r['base']} with --merge ({p['headRefName']}: {p['title']})"); continue
             m = run("gh", "pr", "merge", str(p["number"]), "-R", repo, "--merge", "--match-head-commit", p["headRefOid"], timeout=180)
+            if m.returncode != 0 and "already in progress" in (m.stderr or m.stdout):   # GitHub may still finish it
+                for _ in range(6):
+                    time.sleep(5)
+                    try:
+                        if gh_json("pr", "view", str(p["number"]), "-R", repo, "--json", "state")["state"] == "MERGED":
+                            m = subprocess.CompletedProcess(m.args, 0, "", ""); break
+                    except (RuntimeError, ValueError, KeyError, TypeError):
+                        pass
             if m.returncode != 0:
                 why = "GitHub refused the merge: " + (m.stderr or m.stdout).strip()[:200]
                 seen[key] = f"{p['headRefOid']}:{why}"
@@ -327,7 +352,7 @@ def status():
     c = cfg()
     st = load(ST, {})
     login = gh_login()
-    print(f"jarvis-release: {'ON' if c['enabled'] else 'off'} · timer {timer_state()} · gh login {login or '(not logged in)'}"
+    print(f"jarvis-release: {'ON' if c['enabled'] else 'off'} · timer {timer_state()} · gh login {login or ('(GitHub unreachable)' if login is None else '(not logged in)')}"
           f"{'' if not c.get('merge_as') or c['merge_as'] == login else ' · WARNING merge_as is ' + c['merge_as']}")
     print(f"org {c.get('org') or '(unset)'} · Vercel team {c.get('team') or '(unset)'} · last run {st.get('last_run', 'never')}")
     if st.get("blocker"):

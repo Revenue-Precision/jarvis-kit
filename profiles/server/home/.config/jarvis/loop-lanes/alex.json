@@ -1,0 +1,31 @@
+{
+  "_comment": "Alex's lane (macOS user jarvis-alex on the Mac mini): Fil's products, Alex reviews. PGOU is the pilot; add pdm, de, fr after it. Everything not set here is a default (`jarvis-loop config` shows them all). Copy to ~/.config/jarvis/loop.json. See docs/loop-mac-mini.md.",
+  "enabled": false,
+  "lane": "alex",
+  "me": "Alex",
+  "second_review": {
+    "enabled": true
+  },
+  "products": {
+    "pgou": {
+      "owner": "Fil",
+      "repo": "Revenue-Precision/consultaelpgou",
+      "preview": {
+        "url_template": "https://consultaelpgou-git-{branch}-revenue-precision.vercel.app",
+        "paths": [
+          {
+            "path": "/",
+            "expect": 200
+          },
+          {
+            "path": "/api/consulta/status",
+            "expect": 200,
+            "json": "plans"
+          }
+        ],
+        "required": false,
+        "bypass_env": "VERCEL_BYPASS_CONSULTAELPGOU"
+      }
+    }
+  }
+}

@@ -118,7 +118,7 @@ project's Git link. Check any project with `jarvis-deploy info <project> --team 
 | leite-do-campo-driver-app | Revenue-Precision/leite-do-campo-milk-tracking-app | `main` | `driver/` |
 | argus-marketing | Revenue-Precision/Argus-marketing | `main` | (repo root) |
 
-`~/.config/jarvis/release.json` lists the same projects. The two Leite do Campo projects share one repo, so one merge
+`~/.config/jarvis/release.json` lists the same projects. A new install starts with an empty list: copy the team's from `modules/work/extras/release.team.json.tmpl` in the kit (fill in the org and team). An install that already has the file keeps it. The two Leite do Campo projects share one repo, so one merge
 there is watched on both Vercel projects. For fallback 1, a deploy hook builds with the project's own settings, so the
 root directory needs nothing extra, and each Leite do Campo project gets its own hook, secret and workflow file. Add a
 new project to release.json and to this table.

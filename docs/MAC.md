@@ -481,7 +481,7 @@ its title.
   can be given its own model (`jarvis-models rule 'do:routine:*' balanced`). Your other AI tools can be connected
   too (`jarvis-models connect`: ChatGPT, Gemini, an API key): they take calls that only need an answer, which is
   also what keeps Jarvis answering while Claude is at its limit. Jobs that use tools stay on Claude. All of it, step
-  by step: [MODELS.md](MODELS.md).
+  by step: [MODELS.md](MODELS.md). The quick way to a model on this Mac: `jarvis-kit setup-local`.
 
 ## Your scheduled agents
 

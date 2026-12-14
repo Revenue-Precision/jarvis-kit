@@ -3,6 +3,7 @@
   "agents": [],
   "hours": [8, 22],
   "maxRunsPerDay": 10,
+  "maxPerAgentPerDay": 3,
   "retryAfterHours": 24,
   "skip": []
 }

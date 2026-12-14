@@ -15,7 +15,8 @@
 
 const QStringList &ViewRequests::views() {
     static const QStringList names{"chat",     "today",    "work",        "agents", "night",
-                                   "usage",    "commands", "controls",    "connections", "guide"};
+                                   "usage",    "commands", "controls",    "connections", "guide",
+                                   "foryou",   "timeline"};
     return names;
 }
 

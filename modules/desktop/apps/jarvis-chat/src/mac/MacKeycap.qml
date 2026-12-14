@@ -1,5 +1,6 @@
 import QtQuick
 import "."
+import "Keys.js" as KeyNames
 
 // A keycap with a Mac key glyph (⌘ ⌥ ⇧ ⌃ ↩ esc): 20 tall (18 in footers),
 // radius 4, 12 Medium in text2. Keycaps live in footers and the shortcut sheet;
@@ -21,7 +22,7 @@ Rectangle {
     Text {
         id: label
         anchors.centerIn: parent
-        text: Mac.keycap(root.text)   // "⌘" is "Ctrl" on Windows
+        text: Mac.windows ? Mac.keycap(root.text) : KeyNames.cap(root.text)   // "⌘" is "Ctrl" on Windows and on Linux
         color: theme.text2
         font: Mac.font.calloutMedium
     }

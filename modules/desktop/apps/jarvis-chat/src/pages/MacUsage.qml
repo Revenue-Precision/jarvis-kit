@@ -124,6 +124,79 @@ Item {
             }
         }
 
+        // Antigravity's limits beside Claude's (the default look's Usage has them), when agy is installed.
+        PageCard {
+            objectName: "agyUsageCard"
+            visible: agyUsage.installed
+            width: parent.width
+            title: qsTr("Antigravity")
+            MacText {
+                visible: agyUsage.state !== "ok"
+                width: parent.width
+                role: "callout"
+                secondary: true
+                wrapMode: Text.Wrap
+                text: agyUsage.state === "checking" ? qsTr("Checking Antigravity…")
+                                                    : qsTr("Antigravity isn't connected. Sign in with agy to see your Gemini limits here.")
+            }
+            Repeater {
+                model: agyUsage.state === "ok" ? agyUsage.groups : []
+                delegate: Column {
+                    id: agyGroup
+                    required property var modelData
+                    width: parent.width
+                    spacing: 4
+                    MacText { width: parent.width; role: "headline"; text: agyGroup.modelData.name; elide: Text.ElideRight }
+                    MacText {
+                        visible: text.length > 0
+                        width: parent.width
+                        role: "callout"
+                        secondary: true
+                        elide: Text.ElideRight
+                        text: agyGroup.modelData.models || ""
+                    }
+                    Repeater {
+                        model: agyGroup.modelData.buckets
+                        delegate: Item {
+                            id: bucket
+                            required property var modelData
+                            readonly property real used: Math.max(0, Math.min(1, Number(modelData.used) || 0))
+                            width: agyGroup.width
+                            height: 30
+                            MacText {
+                                id: bucketLabel
+                                role: "callout"
+                                text: bucket.modelData.window === "5h" ? qsTr("5-hour limit")
+                                    : bucket.modelData.window === "weekly" ? qsTr("Weekly limit") : bucket.modelData.window
+                            }
+                            MacText {
+                                anchors.right: parent.right
+                                role: "callout"
+                                secondary: true
+                                tabular: true
+                                text: Math.round(bucket.used * 100) + "%" + (bucket.modelData.reset > 0
+                                      ? "  ·  " + qsTr("resets %1").arg(Qt.formatDateTime(new Date(bucket.modelData.reset), "ddd HH:mm"))
+                                      : "  ·  " + qsTr("not used yet"))
+                            }
+                            Rectangle {
+                                y: 20
+                                width: parent.width
+                                height: 4
+                                radius: 2
+                                color: theme.fillSubtle
+                                Rectangle {
+                                    width: parent.width * bucket.used
+                                    height: parent.height
+                                    radius: 2
+                                    color: bucket.used > 0.85 ? theme.dangerText : bucket.used > 0.6 ? theme.warning : theme.accent
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Item {
             visible: !usage.empty
             width: parent.width

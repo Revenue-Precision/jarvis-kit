@@ -1,9 +1,20 @@
 import QtQuick
 import QtQuick.Layouts
 
-// "Jarvis is working…" with three pulsing dots.
+// "Working · 12s · Esc to stop" with three pulsing dots, counting up so a
+// long step never looks frozen.
 RowLayout {
+    id: root
     spacing: 10
+    property real started: Date.now()
+    property int seconds: 0
+    onVisibleChanged: if (visible) { started = Date.now(); seconds = 0 }
+    Timer {
+        running: root.visible
+        repeat: true
+        interval: 1000
+        onTriggered: root.seconds = Math.round((Date.now() - root.started) / 1000)
+    }
     Row {
         spacing: 4
         Repeater {
@@ -25,8 +36,16 @@ RowLayout {
         }
     }
     Text {
-        text: qsTr("Jarvis is working… press Esc to stop")
+        text: root.seconds < 60 ? qsTr("Working · %1s").arg(root.seconds)
+                                : qsTr("Working · %1m %2s").arg(Math.floor(root.seconds / 60)).arg(root.seconds % 60)
         color: theme.muted
-        font.pixelSize: 12
+        font.pixelSize: theme.textSm
+        font.features: { "tnum": 1 }
+    }
+    Keycap { text: "Esc" }
+    Text {
+        text: qsTr("to stop")
+        color: theme.subtle
+        font.pixelSize: theme.textSm
     }
 }

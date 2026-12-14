@@ -83,8 +83,8 @@ Column {
             onToggled: (on) => backend.readAloud = on
         }
         SettingsRow {
-            title: qsTr("Density")
-            description: qsTr("Compact fits more rows in lists and the sidebar.")
+            title: qsTr("Density and Text Size")
+            description: qsTr("Compact has smaller text and fits more rows in lists and the sidebar.")
             MacSegmentedControl {
                 objectName: "densityControl"
                 anchors.verticalCenter: parent.verticalCenter
@@ -129,7 +129,8 @@ Column {
             title: qsTr("Jarvis kit")
             description: backend.kitInstalled ? qsTr("Calendar, email and agents")
                        : isWindows ? qsTr("Not on this PC yet. It adds calendar, email, agents and the voice keys: run install-windows.ps1 in the jarvis-kit folder.")
-                       : qsTr("Not on this Mac yet. It adds calendar, email, agents and the voice keys: run ./install-mac.sh in the jarvis-kit folder.")
+                       : Mac.macOS ? qsTr("Not on this Mac yet. It adds calendar, email, agents and the voice keys: run ./install-mac.sh in the jarvis-kit folder.")
+                       : qsTr("Not installed (optional: it adds calendar, email, agents and the voice keys). To add it, run ./install.sh in the jarvis-kit folder.")
             SettingsStatus {
                 anchors.verticalCenter: parent.verticalCenter
                 status: backend.kitInstalled ? "done" : "off"
@@ -139,9 +140,10 @@ Column {
         SettingsRow {
             icon: "mic"
             title: qsTr("Dictation")
-            description: backend.canDictate ? qsTr("Superwhisper: press %1 in the message box.").arg(mod + "D") : ""
+            description: backend.canDictate ? qsTr("Superwhisper: press %1 in the message box.").arg(mod + "D")
+                       : Mac.macOS || isWindows ? "" : qsTr("Install Superwhisper to talk instead of type.")
             extra: Flow {
-                visible: !backend.canDictate
+                visible: !backend.canDictate && (Mac.macOS || isWindows)
                 width: parent ? parent.width : 300
                 spacing: 4
                 Text { text: qsTr("In the message box, press"); color: theme.text2; font: Mac.font.callout; height: 18; verticalAlignment: Text.AlignVCenter }
@@ -154,7 +156,7 @@ Column {
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: backend.canDictate ? "Superwhisper" : isWindows ? qsTr("Windows dictation") : qsTr("Mac dictation")
+                text: backend.canDictate ? "Superwhisper" : isWindows ? qsTr("Windows dictation") : Mac.macOS ? qsTr("Mac dictation") : qsTr("Not set up")
                 color: theme.text2
                 font: Mac.font.callout
             }
@@ -168,7 +170,7 @@ Column {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: pane.dataUrl.length > 0
                 size: "small"
-                text: isWindows ? qsTr("Show in File Explorer") : qsTr("Show in Finder")
+                text: isWindows ? qsTr("Show in File Explorer") : Mac.macOS ? qsTr("Show in Finder") : qsTr("Open Folder")
                 onClicked: Qt.openUrlExternally(pane.dataUrl)
             }
         }

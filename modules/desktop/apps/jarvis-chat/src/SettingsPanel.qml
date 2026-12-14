@@ -12,18 +12,26 @@ Popup {
     width: Math.min(520, parent.width - 48)
     modal: true
     focus: true
-    padding: 24
+    padding: theme.sp(20)
     Material.roundedScale: theme.radius
-    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
+    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, theme.dark ? 0.5 : 0.2) }
     background: Rectangle {
-        color: theme.surface
-        radius: theme.radius
-        border.color: theme.selection
+        color: theme.elevated
+        radius: theme.radiusLg
+        border.color: theme.borderStrong
+        Shadow { radius: parent.radius; spread: 24; offset: 12 }
     }
+    enter: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 100 }
+            NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: 120; easing.type: Easing.OutCubic }
+        }
+    }
+    exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 80 } }
 
     ColumnLayout {
         anchors.fill: parent
-        spacing: 18
+        spacing: theme.sp(12)
 
         RowLayout {
             Layout.fillWidth: true
@@ -31,12 +39,12 @@ Popup {
                 Layout.fillWidth: true
                 text: qsTr("Settings")
                 color: theme.strong
-                font.pixelSize: 18
+                font.pixelSize: theme.textLg
                 font.weight: Font.DemiBold
             }
             IconGlyph {
                 name: "close"; size: 16
-                color: closeHover.hovered ? theme.strong : theme.muted
+                color: closeHover.hovered ? theme.strong : theme.subtle
                 HoverHandler { id: closeHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: root.close() }
             }
@@ -44,63 +52,64 @@ Popup {
 
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 6
-            Text { text: qsTr("Working folder"); color: theme.strong; font.pixelSize: 14; font.weight: Font.Medium }
+            spacing: theme.sp(4)
+            Text { text: qsTr("Working folder"); color: theme.strong; font.pixelSize: theme.textBase; font.weight: Font.Medium }
             Text {
                 Layout.fillWidth: true
                 text: qsTr("Jarvis reads and writes files here. New chats start in this folder.")
                 color: theme.muted
-                font.pixelSize: 12
+                font.pixelSize: theme.textSm
                 wrapMode: Text.Wrap
             }
             RowLayout {
                 Layout.fillWidth: true
-                Layout.topMargin: 4
-                spacing: 8
+                Layout.topMargin: theme.sp(4)
+                spacing: theme.sp(6)
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 36
-                    radius: Math.min(6, theme.radius)
+                    Layout.preferredHeight: theme.controlHeight
+                    radius: theme.radiusSm
                     color: theme.background
-                    border.color: theme.selection
+                    border.color: theme.border
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
-                        spacing: 8
+                        anchors.leftMargin: theme.sp(8)
+                        anchors.rightMargin: theme.sp(8)
+                        spacing: theme.sp(6)
                         IconGlyph { name: "folder"; size: 14; color: theme.muted }
                         Text {
                             Layout.fillWidth: true
                             text: backend.workingFolder
                             color: theme.foreground
-                            font.pixelSize: 13
+                            font.pixelSize: theme.textMd
                             elide: Text.ElideMiddle
                         }
                     }
                 }
-                Button {
+                ActionButton {
+                    primary: false
                     text: qsTr("Change…")
                     onClicked: backend.pickFolder()
                 }
             }
         }
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.selection }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.border }
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 12
+            spacing: theme.sp(8)
             Text {
                 Layout.fillWidth: true
                 text: qsTr("Language")
                 color: theme.strong
-                font.pixelSize: 14
+                font.pixelSize: theme.textBase
                 font.weight: Font.Medium
             }
-            ComboBox {
+            Select {
                 id: language
                 Layout.preferredWidth: 200
-                font.pixelSize: 13
+                font.pixelSize: theme.textMd
                 textRole: "text"
                 valueRole: "value"
                 model: [
@@ -113,42 +122,42 @@ Popup {
             }
         }
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.selection }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.border }
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 12
+            spacing: theme.sp(8)
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 4
-                Text { text: qsTr("Read replies aloud"); color: theme.strong; font.pixelSize: 14; font.weight: Font.Medium }
+                spacing: theme.sp(4)
+                Text { text: qsTr("Read replies aloud"); color: theme.strong; font.pixelSize: theme.textBase; font.weight: Font.Medium }
                 Text {
                     Layout.fillWidth: true
                     text: backend.canReadAloud ? qsTr("Jarvis speaks each reply when it's done.")
                                                : qsTr("Needs the say command in ~/.local/bin (part of the Jarvis kit).")
                     color: theme.muted
-                    font.pixelSize: 12
+                    font.pixelSize: theme.textSm
                     wrapMode: Text.Wrap
                 }
             }
-            Switch {
+            Toggle {
                 enabled: backend.canReadAloud
                 checked: backend.readAloud
                 onToggled: backend.readAloud = checked
             }
         }
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.selection }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.border }
 
         GridLayout {
             Layout.fillWidth: true
             columns: 2
-            columnSpacing: 12
-            rowSpacing: 8
-            Text { Layout.alignment: Qt.AlignTop; text: qsTr("Claude Code"); color: theme.muted; font.pixelSize: 12 }
+            columnSpacing: theme.sp(8)
+            rowSpacing: theme.sp(6)
+            Text { Layout.alignment: Qt.AlignTop; text: qsTr("Claude Code"); color: theme.muted; font.pixelSize: theme.textSm }
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: theme.sp(6)
                 Text {
                     Layout.fillWidth: true
                     text: !backend.claudeFound ? qsTr("Not installed (start a new chat to install it)")
@@ -157,7 +166,7 @@ Popup {
                         : backend.account.length > 0 ? qsTr("Ready, signed in as %1").arg(backend.account)
                         : qsTr("Ready")
                     color: backend.ready ? theme.foreground : theme.danger
-                    font.pixelSize: 12
+                    font.pixelSize: theme.textSm
                     wrapMode: Text.Wrap
                 }
                 ActionButton {
@@ -167,32 +176,32 @@ Popup {
                     onClicked: backend.signIn()
                 }
             }
-            Text { Layout.alignment: Qt.AlignTop; text: qsTr("Jarvis kit"); color: theme.muted; font.pixelSize: 12 }
+            Text { Layout.alignment: Qt.AlignTop; text: qsTr("Jarvis kit"); color: theme.muted; font.pixelSize: theme.textSm }
             Text {
                 Layout.fillWidth: true
                 text: backend.kitInstalled ? qsTr("Installed: calendar, email and agents")
                     : isMac ? qsTr("Not on this Mac yet (optional: it adds calendar, email, agents and the voice keys). To add it, run ./install-mac.sh in the jarvis-kit folder.")
                     : qsTr("Not installed (optional: it adds calendar, email and agents)")
                 color: theme.foreground
-                font.pixelSize: 12
+                font.pixelSize: theme.textSm
                 wrapMode: Text.Wrap
             }
-            Text { Layout.alignment: Qt.AlignTop; text: qsTr("Dictation"); color: theme.muted; font.pixelSize: 12 }
+            Text { Layout.alignment: Qt.AlignTop; text: qsTr("Dictation"); color: theme.muted; font.pixelSize: theme.textSm }
             Text {
                 Layout.fillWidth: true
                 text: backend.canDictate ? qsTr("Superwhisper (%1)").arg(mod + "D")
                     : isMac ? qsTr("Use the Mac's own dictation: in the message box, press the Fn (globe) key twice.")
                     : qsTr("Install Superwhisper to talk instead of type")
                 color: theme.foreground
-                font.pixelSize: 12
+                font.pixelSize: theme.textSm
                 wrapMode: Text.Wrap
             }
-            Text { Layout.alignment: Qt.AlignTop; text: qsTr("Chats are kept in"); color: theme.muted; font.pixelSize: 12 }
+            Text { Layout.alignment: Qt.AlignTop; text: qsTr("Chats are kept in"); color: theme.muted; font.pixelSize: theme.textSm }
             Text {
                 Layout.fillWidth: true
                 text: backend.displayDataDirectory
                 color: theme.foreground
-                font.pixelSize: 12
+                font.pixelSize: theme.textSm
                 elide: Text.ElideMiddle
             }
         }

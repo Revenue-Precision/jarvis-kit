@@ -3,9 +3,12 @@ QT += core gui network qml quick quickcontrols2
 CONFIG += c++17 release
 TARGET = jarvis-chat
 TEMPLATE = app
-VERSION = 0.5.0
+VERSION = 0.15.0
 
 HEADERS += \
+    src/activity.h \
+    src/agymodels.h \
+    src/agyusage.h \
     src/backend.h \
     src/connections.h \
     src/models.h \
@@ -14,6 +17,7 @@ HEADERS += \
     src/filepicker.h \
     src/kit.h \
     src/platform.h \
+    src/shots.h \
     src/streamparser.h \
     src/theme.h \
     src/translator.h \
@@ -21,12 +25,16 @@ HEADERS += \
 
 SOURCES += \
     src/main.cpp \
+    src/activity.cpp \
+    src/agymodels.cpp \
+    src/agyusage.cpp \
     src/backend.cpp \
     src/connections.cpp \
     src/models.cpp \
     src/conversationstore.cpp \
     src/entrymodel.cpp \
     src/kit.cpp \
+    src/shots.cpp \
     src/streamparser.cpp \
     src/theme.cpp \
     src/translator.cpp \

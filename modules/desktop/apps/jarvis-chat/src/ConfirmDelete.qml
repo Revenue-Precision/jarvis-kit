@@ -29,20 +29,28 @@ Popup {
     width: isMac ? 300 : Math.min(420, parent.width - 48)
     modal: true
     focus: true
-    padding: isMac ? 20 : 22
+    padding: isMac ? 20 : theme.sp(16)
     // Material's corner scale (Qt 6.5+); a Qt without it just skips the binding.
     Binding { target: root.Material; property: "roundedScale"; value: theme.radius }
-    Overlay.modal: Rectangle { color: isMac ? Qt.rgba(0, 0, 0, theme.dark ? 0.30 : 0.12) : Qt.rgba(0, 0, 0, 0.55) }
+    Overlay.modal: Rectangle { color: isMac ? Qt.rgba(0, 0, 0, theme.dark ? 0.30 : 0.12) : Qt.rgba(0, 0, 0, theme.dark ? 0.5 : 0.2) }
     background: Item {
         MacShadow { visible: isMac; anchors.fill: parent; radius: Mac.radius.sheet; shadow: Mac.shadow.modal }
+        Shadow { visible: !isMac; radius: theme.radiusLg; spread: 24; offset: 12 }
         Rectangle {
             anchors.fill: parent
-            color: isMac ? theme.surfaceRaised : theme.surface
-            radius: isMac ? Mac.radius.sheet : theme.radius
+            color: isMac ? theme.surfaceRaised : theme.elevated
+            radius: isMac ? Mac.radius.sheet : theme.radiusLg
             border.width: isMac ? 0.5 : 1
-            border.color: isMac ? Mac.shadow.hairline : theme.selection
+            border.color: isMac ? Mac.shadow.hairline : theme.borderStrong
         }
     }
+    enter: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 100 }
+            NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: 120; easing.type: Easing.OutCubic }
+        }
+    }
+    exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 80 } }
 
     // A Loader is a focus scope: with focus here the body's default button
     // (Linux) or the body itself (Mac) takes the keys, so Return deletes.
@@ -56,36 +64,35 @@ Popup {
     Component {
         id: linuxBody
         ColumnLayout {
-            spacing: 14
+            spacing: theme.sp(12)
             Text {
                 text: qsTr("Delete this chat?")
                 color: theme.strong
-                font.pixelSize: 17
+                font.pixelSize: theme.textLg
                 font.weight: Font.DemiBold
             }
             Text {
                 Layout.fillWidth: true
                 text: qsTr("“%1” will be removed from this list. This can't be undone.").arg(root.conversationTitle)
                 color: theme.foreground
-                font.pixelSize: 13
+                font.pixelSize: theme.textMd
                 wrapMode: Text.Wrap
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
-                spacing: 8
-                Button {
+                spacing: theme.sp(6)
+                ActionButton {
                     text: qsTr("Cancel")
-                    flat: true
+                    primary: false
                     onClicked: root.close()
                 }
-                Button {
+                ActionButton {
                     id: confirm
                     text: qsTr("Delete")
-                    highlighted: true
-                    Material.accent: theme.danger
+                    fill: theme.danger
+                    fillText: theme.dark ? "#16161a" : "white"
                     focus: true
                     onClicked: root.confirm()
-                    Keys.onReturnPressed: clicked()
                 }
             }
         }

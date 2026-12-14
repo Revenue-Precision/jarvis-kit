@@ -59,6 +59,8 @@ Everything is in ~/.config/jarvis/models.json, which is yours: the kit writes it
               engine "local" is Claude Code pointed at a server on this computer that speaks the Anthropic Messages
               API (Ollama 0.14 or newer, LM Studio 0.4.1 or newer): {"url", "token" (optional), "tools": false,
               "images": false, "env": {...}}. rank says how strong a model is (higher is stronger).
+              "chat": "plain" on a local model: in Jarvis Chat it only answers (no tools, no files, a short
+              system prompt), which is what makes a small model quick and keeps it from trying commands.
               Your other AI tools only read a prompt and answer (no tools of Jarvis's, no connectors, no earlier
               conversation): engine "api" is a server that speaks the OpenAI chat-completions API ({"url", "key_env"};
               one on this computer needs no key), "codex", "gemini" and "agy" are those command-line tools, "cli" is
@@ -662,6 +664,8 @@ def decide(cfg, text, feature="", asked="", tools="", permission_mode="", engine
                    "env": cfg.env_for(name)}
             if cfg.url(name):
                 out["url"] = cfg.url(name)
+            if cfg.engine(name) == "local" and cfg.models[name].get("chat") == "plain":
+                out["plain"] = True   # Jarvis Chat: this model only answers (no tools, a short system prompt)
             if cfg.engine(name) in RUN_ENGINES and runs == "all":   # not Claude Code's to run: `jarvis-models run` does
                 out["run"] = "direct"
         # changed: the caller has to use another model than the one it named (also when it named one of your

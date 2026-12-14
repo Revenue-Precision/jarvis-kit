@@ -10,6 +10,7 @@ import "mac"
 // Advanced and reads like the reading window (SPEC 4.12): reading type (15 / 24)
 // at most 600 wide, headings in title3, and the prompts as quiet rows.
 KitPage {
+    icon: "help"
     id: page
     title: qsTr("Guide")
     subtitle: qsTr("Jarvis is Claude set up as your assistant. It reads your calendar and email, keeps an eye on your agents and pull requests, works with the files in your working folder and does things on this computer. Type to it like you'd message a smart colleague; plain sentences are fine.")
@@ -17,12 +18,14 @@ KitPage {
     signal promptChosen(string text)
     signal viewRequested(string view)
     signal shortcutsRequested()
+    // The Mac wording (⌃⌥ keys, the Jarvis menu) only on a Mac; the Mac look on Linux reads the Linux words.
+    readonly property bool macText: isMac && (Qt.platform.os === "osx" || Qt.platform.os === "macos")
 
     component Para: Text {
         Layout.fillWidth: true
         Layout.maximumWidth: isMac ? 600 : Number.POSITIVE_INFINITY
         color: isMac ? theme.text : theme.foreground
-        font.pixelSize: isMac ? 15 : 13
+        font.pixelSize: isMac ? 15 : theme.textMd
         font.letterSpacing: isMac ? -0.18 : 0
         lineHeight: isMac ? 24 : 1.25
         lineHeightMode: isMac ? Text.FixedHeight : Text.ProportionalHeight
@@ -90,15 +93,14 @@ KitPage {
             { icon: "slash", name: qsTr("Commands"), says: qsTr("Your slash commands and skills, and things to ask, one click each."), linux: true },
             { icon: "toggle", name: qsTr("Controls"), says: isWindows ? qsTr("Voice replies: whether Jarvis talks back.") : qsTr("Voice replies, wake word, hand gestures, battery saver, task nudges."), kit: true, linux: true },
             { icon: "plug", name: qsTr("Connections"), says: qsTr("Gmail, Calendar, GitHub, Vercel, the Hub: whether each works, and connecting them."), linux: true },
-            { icon: "search", name: Mac.keys(qsTr("The palette (⌘K)")), says: qsTr("Every view, agent, command, chat and setting, by typing a few letters."), mac: true },
-            { icon: "gear", name: Mac.keys(qsTr("Settings (⌘,)")), says: isWindows ? qsTr("Voice, connections, models, agents, keys and your slash commands.")
-                                                                                            : qsTr("Voice, the island, connections, agents, keys and your slash commands."), mac: true }
-        ].filter(v => (!v.kit || kit.available) && !(v.linux && isMac) && !(v.mac && !isMac))
+            { icon: "search", name: page.macText ? Mac.keys(qsTr("The palette (⌘K)")) : qsTr("The palette (Ctrl+K)"), says: qsTr("Every view, agent, command, chat and setting, by typing a few letters."), mac: true },
+            { icon: "gear", name: page.macText ? Mac.keys(qsTr("Settings (⌘,)")) : qsTr("Settings (Ctrl+,)"), says: isWindows ? qsTr("Voice, connections, models, agents, keys and your slash commands.") : qsTr("Voice, the island, connections, agents, keys and your slash commands."), mac: true }
+        ].filter(v => (!v.kit || kit.available) && !(v.linux && page.macText) && !(v.mac && !isMac))
         delegate: RowLayout {
             required property var modelData
             Layout.fillWidth: true
-            spacing: 10
-            IconGlyph { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: modelData.icon; size: 16; color: theme.accent }
+            spacing: theme.sp(8)
+            IconGlyph { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: modelData.icon; size: 16; color: theme.muted }
             Para { text: "<b>" + modelData.name + "</b> · " + modelData.says }
         }
     }
@@ -107,7 +109,7 @@ KitPage {
     Heading { text: qsTr("Things to ask") }
     Para {
         color: theme.muted
-        font.pixelSize: 12
+        font.pixelSize: theme.textSm
         text: qsTr("Click one to put it in the message box, change the bits in brackets, and send.")
     }
     Repeater {
@@ -130,25 +132,25 @@ KitPage {
             id: group
             required property var modelData
             Layout.fillWidth: true
-            spacing: 6
+            spacing: theme.sp(4)
             Text {
                 Layout.topMargin: isMac ? 6 : 0
                 text: group.modelData.title
                 color: isMac ? theme.text : theme.strong
-                font.pixelSize: 13
+                font.pixelSize: theme.textMd
                 font.weight: Font.DemiBold
             }
             Para {
                 visible: !!group.modelData.note
                 color: theme.muted
-                font.pixelSize: 12
+                font.pixelSize: theme.textSm
                 text: group.modelData.note || ""
             }
             PromptRows { say: group.modelData.say }
             Flow {
                 visible: !isMac
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: theme.sp(4)
                 Repeater {
                     model: group.modelData.say
                     delegate: ActionButton {
@@ -190,7 +192,7 @@ KitPage {
     Para {
         text: (backend.canDictate ? qsTr("<b>Talk instead of typing:</b> the microphone button in the message box, or %1D (Superwhisper).").arg(mod)
                                   : isWindows ? qsTr("<b>Talk instead of typing:</b> press Win+H in the message box (Windows dictation).")
-                                  : isMac ? qsTr("<b>Talk instead of typing:</b> press the Fn (globe) key twice in the message box.")
+                                  : page.macText ? qsTr("<b>Talk instead of typing:</b> press the Fn (globe) key twice in the message box.")
                                           : qsTr("<b>Talk instead of typing:</b> install Superwhisper and the microphone button appears."))
               + " " + qsTr("<b>Hear replies:</b> the speaker button reads each reply aloud.")
     }
@@ -198,7 +200,7 @@ KitPage {
         visible: kit.available
         text: isWindows ? (isMac ? qsTr("Anywhere in Windows: hold Win+Alt+V and speak (one-liners like “open Spotify”, or anything longer). Voice replies are in Settings › Voice.")
                                  : qsTr("Anywhere in Windows: hold Win+Alt+V and speak (one-liners like “open Spotify”, or anything longer). Voice replies are switched in Controls."))
-                    : isMac ? qsTr("Anywhere on your Mac: hold ⌃⌥V (Control-Option-V) and speak, or press ⌃⌥H to type (one-liners like “open Safari”). ⌃⌥N opens Needs you, the list of what is waiting for you. Voice replies and the “Hey Jarvis” wake word are in Settings › Voice.")
+                    : page.macText ? qsTr("Anywhere on your Mac: hold ⌃⌥V (Control-Option-V) and speak, or press ⌃⌥H to type (one-liners like “open Safari”). ⌃⌥N opens Needs you, the list of what is waiting for you. Voice replies and the “Hey Jarvis” wake word are in Settings › Voice.")
                     : qsTr("Anywhere on the desktop: hold SUPER+ALT+V and speak, or SUPER+ALT+J for the quick box (one-liners like “open Spotify”). Voice replies and the “Hey Jarvis” wake word are switched in Controls.")
     }
 
@@ -208,7 +210,7 @@ KitPage {
     Para {
         visible: kit.available
         text: isWindows ? qsTr("Win+Alt+. stops it talking; Win+Alt+H keeps it quiet. Win+Alt+P turns the talk key off. In a terminal, jarvis-ctl pause stops every Claude call until jarvis-ctl resume.")
-                    : isMac ? qsTr("⌃⌥. stops it talking; ⌃⌥⇧M keeps it quiet. ⌃⌥⇧P turns camera and mic listening off (the wake word and hand gestures are in Settings too). Pause Jarvis in the Jarvis menu (the Jarvis icon in the menu bar) stops every Claude call until you resume.")
+                    : page.macText ? qsTr("⌃⌥. stops it talking; ⌃⌥⇧M keeps it quiet. ⌃⌥⇧P turns camera and mic listening off (the wake word and hand gestures are in Settings too). Pause Jarvis in the Jarvis menu (the Jarvis icon in the menu bar) stops every Claude call until you resume.")
                     : qsTr("SUPER+. stops it talking; SUPER+SHIFT+H keeps it quiet. SUPER+SHIFT+P turns camera and mic listening off (wake word and hand gestures are in Controls too). In a terminal, jarvis-ctl pause stops every Claude call until jarvis-ctl resume.")
     }
     Para {
@@ -218,22 +220,23 @@ KitPage {
     // ---- shortcuts ----
     Heading { text: qsTr("Keyboard shortcuts") }
     Para {
-        text: isMac ? Mac.keys(qsTr("↩ sends, ⇧↩ starts a new line, esc stops Jarvis. ⌘N new chat, ⌘K the palette, ⌘F find a chat, ⌘O attach files, ⌃⌘S show or hide the sidebar, ⌘, Settings."))
+        text: page.macText || isWindows ? Mac.keys(qsTr("↩ sends, ⇧↩ starts a new line, esc stops Jarvis. ⌘N new chat, ⌘K the palette, ⌘F find a chat, ⌘O attach files, ⌃⌘S show or hide the sidebar, ⌘, Settings."))
+            : isMac ? qsTr("Enter sends, Shift+Enter starts a new line, Esc stops Jarvis. Ctrl+N new chat, Ctrl+K the palette, Ctrl+F find a chat, Ctrl+O attach files, Ctrl+B show or hide the sidebar, Ctrl+J notifications, Ctrl+1…0 the views, Ctrl+, Settings.")
                     : qsTr("Enter sends, Shift+Enter starts a new line, Esc stops Jarvis. %1N new chat, %1K search chats, %1O attach files, %1B show or hide the chat list, %1, settings.").arg(mod)
     }
     ActionButton {
         primary: false
         small: true
         icon: "keyboard"
-        text: isMac ? Mac.keys(qsTr("All Shortcuts (⌘/)")) : qsTr("All shortcuts (F1)")
+        text: page.macText || isWindows ? Mac.keys(qsTr("All Shortcuts (⌘/)")) : isMac ? qsTr("All Shortcuts (F1)") : qsTr("All shortcuts (F1)")
         onClicked: page.shortcutsRequested()
     }
 
     Para {
-        Layout.topMargin: 8
+        Layout.topMargin: theme.sp(6)
         color: theme.muted
-        font.pixelSize: 12
-        text: isMac && !isWindows ? qsTr("Something off? Ask Jarvis “what's wrong with my setup?”, or choose Jarvis menu › Help › Check Jarvis (the Jarvis icon in the menu bar).")
+        font.pixelSize: isMac ? 12 : theme.textSm
+        text: page.macText && !isWindows ? qsTr("Something off? Ask Jarvis “what's wrong with my setup?”, or choose Jarvis menu › Help › Check Jarvis (the Jarvis icon in the menu bar).")
                     : qsTr("Something off? Ask Jarvis “what's wrong with my setup?”, or run jarvis doctor in a terminal.")
     }
 }

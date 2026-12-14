@@ -33,3 +33,11 @@
 # Self-update pulls the kit from GitHub's main, which has no Windows support yet: off until the windows branch is merged
 .config/systemd/user/jarvis-kit-update.service
 .config/systemd/user/jarvis-kit-update.timer
+# Came with main on 14/12/2026 and not run on Windows yet (PARITY.tsv: later)
+.local/bin/jarvis-human
+.local/bin/jarvis-loop
+.local/bin/jarvis-loop-check
+.local/bin/jarvis-watchdog
+.config/systemd/user/jarvis-watchdog*
+.config/systemd/user/jarvis-loop*
+.config/systemd/user/jarvis-human*
