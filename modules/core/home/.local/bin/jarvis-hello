@@ -5,7 +5,7 @@
 #   jarvis-hello send <email>   send it now
 #   jarvis-hello skip           don't ask again
 #   jarvis-hello ask            ask in this terminal (the installer does, once, at the end of a first install)
-# What is sent: the address you typed, "mac" or "linux", and "pt" or "en". Nothing else, and nothing unless you
+# What is sent: the address you typed, "mac", "linux" or "windows", and "pt" or "en". Nothing else, and nothing unless you
 # type an address. It goes to JARVIS_HELLO_URL (default https://jarvis-kit.com/api/hello) and is used for news
 # about Jarvis only. The answer is kept in ~/.local/state/jarvis/hello, so the question comes once.
 case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac
@@ -29,7 +29,7 @@ send() {
     *@*.*) ;;
     *) echo "That doesn't look like an email address." >&2; return 2 ;;
   esac
-  os=linux; [ "$(uname -s)" = Darwin ] && os=mac
+  os=linux; case $(uname -s) in Darwin) os=mac ;; MINGW*|MSYS*|CYGWIN*) os=windows ;; esac
   lang=en; case ${LC_ALL:-${LANG:-}} in pt*) lang=pt ;; esac
   code=$(curl -sS -m 15 -o /dev/null -w '%{http_code}' -X POST "$URL" -H 'Content-Type: application/json' \
     --data "{\"email\":\"$email\",\"os\":\"$os\",\"lang\":\"$lang\"}" 2>/dev/null) || code=000
