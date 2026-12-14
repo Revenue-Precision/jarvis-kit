@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# jarvis-hello — leave your email with the people who make Jarvis, if you want to. Asked once, never taken.
+#   jarvis-hello status         ask | sent | skipped | off   (off: JARVIS_HELLO isn't 1 in kit.env; the installer sets
+#                               it for a first install, so installs that were already here are never asked)
+#   jarvis-hello send <email>   send it now
+#   jarvis-hello skip           don't ask again
+#   jarvis-hello ask            ask in this terminal (the installer does, once, at the end of a first install)
+# What is sent: the address you typed, "mac", "linux" or "windows", and "pt" or "en". Nothing else, and nothing unless you
+# type an address. It goes to JARVIS_HELLO_URL (default https://jarvis-kit.com/api/hello) and is used for news
+# about Jarvis only. The answer is kept in ~/.local/state/jarvis/hello, so the question comes once.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac
+set -u
+ENV=~/.config/jarvis/kit.env
+# shellcheck disable=SC1090
+[ -f "$ENV" ] && { set -a; . "$ENV" 2>/dev/null; set +a; }
+ST=~/.local/state/jarvis; F=$ST/hello
+URL=${JARVIS_HELLO_URL:-https://jarvis-kit.com/api/hello}
+
+status() {
+  if [ -f "$F" ]; then head -n1 "$F" | cut -d' ' -f1; return; fi
+  if [ "${JARVIS_HELLO:-0}" = 1 ]; then echo ask; else echo off; fi
+}
+mark() { mkdir -p "$ST"; printf '%s %s\n' "$1" "$(date +%Y-%m-%d)" > "$F"; }
+send() {
+  local email os lang code
+  email=$(printf '%s' "${1:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+  case $email in
+    *[!a-z0-9._%+@-]*|*@*@*|@*|*@|"") echo "That doesn't look like an email address." >&2; return 2 ;;
+    *@*.*) ;;
+    *) echo "That doesn't look like an email address." >&2; return 2 ;;
+  esac
+  os=linux; case $(uname -s) in Darwin) os=mac ;; MINGW*|MSYS*|CYGWIN*) os=windows ;; esac
+  lang=en; case ${LC_ALL:-${LANG:-}} in pt*) lang=pt ;; esac
+  code=$(curl -sS -m 15 -o /dev/null -w '%{http_code}' -X POST "$URL" -H 'Content-Type: application/json' \
+    --data "{\"email\":\"$email\",\"os\":\"$os\",\"lang\":\"$lang\"}" 2>/dev/null) || code=000
+  case $code in
+    200) mark sent; echo "Thank you. You'll hear from us when there is news about Jarvis." ;;
+    400) echo "That address wasn't accepted. Check it and try again." >&2; return 2 ;;
+    *) echo "It couldn't be sent just now. Try later: jarvis-hello send <email>" >&2; return 1 ;;
+  esac
+}
+
+case "${1:-status}" in
+  status) status ;;
+  send) send "${2:-}" ;;
+  skip) mark skipped ;;
+  ask)
+    [ "$(status)" = ask ] && [ -t 0 ] || exit 0
+    echo
+    echo "  One optional thing. Want an email when there is news about Jarvis (a new version, a fix worth having)?"
+    echo "  Your address goes to the people who make Jarvis and is used for that only. Nothing else leaves this computer."
+    read -r -p "  Your email (Enter to skip): " a || true
+    if [ -z "${a:-}" ]; then mark skipped; exit 0; fi
+    out=$(send "$a" 2>&1); rc=$?
+    printf '  %s\n' "$out"
+    [ $rc = 0 ] || mark skipped   # asked once: later is yours to choose (jarvis-hello send <email>)
+    ;;
+  *) echo "usage: jarvis-hello [status|send <email>|skip|ask]" >&2; exit 2 ;;
+esac

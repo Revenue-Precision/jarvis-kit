@@ -1154,4 +1154,8 @@ elif [ "$DRY" != 1 ]; then
   elif [ "$UPDATING" = 0 ] && [ "$HAD_ENV" = 0 ]; then
     say_ "    - On, each with its own switch (Jarvis Chat › Settings › Advanced › Team, or jarvis-ctl set <name> off): the work module (work), automatic updates (updates), trust for every folder under your work folder (trust), email sent by background jobs (send), Claude pushing Jarvis changes to the kit (pushrule)"
   fi
+  # a first install is asked once, here, whether its person wants news about Jarvis (Enter skips; see jarvis-hello)
+  if [ "$UPDATING" = 0 ] && [ "$INTERACTIVE" = 1 ] && [ "$LIVE" = 1 ] && [ -x "$HOME/.local/bin/jarvis-hello" ]; then
+    "$HOME/.local/bin/jarvis-hello" ask || true
+  fi
 fi

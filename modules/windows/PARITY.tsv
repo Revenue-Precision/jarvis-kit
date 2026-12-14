@@ -21,6 +21,7 @@ core	jarvis-dismiss	ported	the stop key: stops the voice, throws away a recordin
 core	jarvis-do	shared	a background job, its record, report, notification and spoken line; the checkout lock through the flock stand-in; test written (tests/windows.sh part 7), not run yet: this PC has no jq
 core	jarvis-eod	shared	tested: its Task Scheduler task (weekdays 18:00), enable and disable
 core	jarvis-focus	ported	minimizes the programs in focus-distractions (jarvis-win park) and brings them back, Jarvis and the nudges quiet, the end through the systemd-run stand-in; no Windows Do Not Disturb (no public API) and no lo-fi yet (tested with pretend windows)
+core	jarvis-hello	shared	the optional "news about Jarvis" email question of a first install (curl from Git Bash); not run on Windows yet
 core	jarvis-hud	shared	writes what Jarvis is doing (listening, thinking, speaking) to hud.json; nothing shows it on Windows until the tray/island slice; needs jq
 core	jarvis-insights	shared
 core	jarvis-jobs	shared	process checks through the ps and pgrep stand-ins (tested); list, log, stop: test written (tests/windows.sh part 7), not run yet: this PC has no jq
