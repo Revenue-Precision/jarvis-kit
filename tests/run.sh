@@ -1212,6 +1212,16 @@ HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd2.log" 2>&1
 check "still yours on the next update" "grep -q '# my own tweak' '$HU/.local/bin/jarvis-eod'"
 HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd3.log" 2>&1
 check "nothing new: up to date" "grep -q 'up to date' '$T/upd3.log'"
+# a change committed and pushed from this same clone (the kit rules ask for that): the clone is never behind GitHub,
+# but what is installed is, so the next update installs it
+git -C "$U/clone" pull -q --ff-only
+echo '# pushed from here' >> "$U/clone/modules/core/home/.local/bin/jarvis-brief"
+git -C "$U/clone" -c user.name=t -c user.email=t@t commit -qam "a fix pushed from this clone" && git -C "$U/clone" push -q origin main
+HOME=$HU "$HU/.local/bin/jarvis-kit" update --check > "$T/upd4-check.log" 2>&1
+HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd4.log" 2>&1; rc=$?
+check "a change pushed from this same clone is installed by the next update (the clone isn't behind; the install is)" "[ $rc = 0 ] && grep -q 'a fix pushed from this clone' '$T/upd4-check.log' && grep -q '# pushed from here' '$HU/.local/bin/jarvis-brief' && grep -q 'a fix pushed from this clone' '$HU/.local/share/jarvis-kit/last-update.md' && [ \"\$(cat '$HU/.local/share/jarvis-kit/installed.commit')\" = \"\$(git -C '$U/clone' rev-parse HEAD)\" ]"
+HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd5.log" 2>&1
+check "...and after that it's up to date again" "grep -q 'up to date' '$T/upd5.log'"
 # an install from before updates existed (no checksums, no source file), already pulled: run from the clone once
 HB=$U/home-old; mkdir -p "$HB"
 (cd "$U/clone" && HOME=$HB ./install.sh --modules core --yes --no-systemd --no-plugins --name Sam --voice af_heart > "$T/upd-old.log" 2>&1)
