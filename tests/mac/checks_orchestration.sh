@@ -33,6 +33,9 @@ check "jarvis-approve returns after its slice with exit 4 (still waiting), and t
 M env JARVIS_CALLER=job:test JARVIS_APPROVE_SLICE=1 "$B/jarvis-approve" "Send the invoice to Acme?" >/dev/null 2>&1; ap2=$?
 check "asking again keeps the same item and its first time limit (4 hours from the first ask)" "[ $ap2 = 4 ] && [ \"\$(ls '$ST/needs'/approve-*.json | wc -l)\" = 1 ] && [ \"\$(jq -r .expires '$apf')\" = '$exp1' ] && [ \$(( $exp1 - \$(date +%s) )) -gt 14000 ]"
 M "$B/jarvis-needs" act "need:$(basename "$apf" .json)" approve
+check "an answered question leaves the list at once, even while nobody is waiting on it" "M '$B/jarvis-needs' list --json | jq -e '[.items[] | select(.kind==\"approval\")] | length == 0' && [ -f '$apf' ]"
+apr=${apf%.json}.result; jq '.hold = 1' "$apf" > "$apf.t" && mv "$apf.t" "$apf"; M "$B/jarvis-needs" list --json >/dev/null
+check "...and the answer is kept for whoever asked, even after the hour a cut-off question stays" "[ -f '$apf' ] && [ \"\$(cat '$apr')\" = approve ]"
 M env JARVIS_CALLER=job:test JARVIS_APPROVE_SLICE=1 "$B/jarvis-approve" "Send the invoice to Acme?" > "$T/ap3.out" 2>&1; ap3=$?
 check "an answer given between two asks is picked up by the next one" "[ $ap3 = 0 ] && grep -qx approved '$T/ap3.out' && [ -z \"\$(ls '$ST/needs'/approve-*.json 2>/dev/null)\" ]"
 
