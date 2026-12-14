@@ -27,13 +27,13 @@ local function permissions()
   return (r.ok and type(r.result) == "table") and r.result or {}
 end
 
--- An outside install asks once whether its person wants news about Jarvis (jarvis-hello): "ask" until they send an
--- address or say no. A team install, or JARVIS_HELLO=0 in kit.env, never asks.
+-- A first install asks once whether its person wants news about Jarvis (jarvis-hello): "ask" until they send an
+-- address or say no. Only where the installer wrote JARVIS_HELLO=1 in kit.env: installs from before are never asked.
 local HELLO = J.state .. "hello"
 local function hello()
   if W.hello then return W.hello end   -- sending | sent | failed | invalid, while this window is open
   local env = U.kitEnv()
-  if env.JARVIS_TEAM ~= "0" or env.JARVIS_HELLO == "0" or U.exists(HELLO) then return "off" end
+  if env.JARVIS_HELLO ~= "1" or U.exists(HELLO) then return "off" end
   return "ask"
 end
 

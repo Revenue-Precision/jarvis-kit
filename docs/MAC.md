@@ -90,8 +90,7 @@ gh repo clone Revenue-Precision/jarvis-kit ~/Work/jarvis-kit && cd ~/Work/jarvis
 
 Not on the team that makes Jarvis? You don't need `gh` or a GitHub account: download it with
 `git clone https://github.com/Revenue-Precision/jarvis-kit && cd jarvis-kit`, then run `./install-mac.sh` the same way.
-Yours is an *outside install*: nothing is pushed anywhere and nothing updates by itself
-([OUTSIDE-INSTALL.md](OUTSIDE-INSTALL.md)). On the team, run `./install-mac.sh --team`.
+What a first install switches on, and the switch for each, is in [OUTSIDE-INSTALL.md](OUTSIDE-INSTALL.md).
 
 `install-mac.sh` installs what is missing with Homebrew (bash 5, GNU tools and a current python3 for the kit's scripts, jq, sox,
 whisper.cpp, cmark-gfm, glow, and the Hammerspoon app), then runs the normal installer: it asks your name and one
