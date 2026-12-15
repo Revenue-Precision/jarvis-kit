@@ -28,6 +28,7 @@ description: Growth checklist (funnel, pricing clarity, calls to action, trackin
 **Measuring the change**
 - [ ] The spec names the metric this job should move, its baseline and when to read it (e.g. day 7 and 14).
 - [ ] The change can be told apart in the data (release date noted, or a variant flag that is a constant).
+- [ ] An A/B test follows `loop-experiments` (one live test per step, the log entry in `docs/growth/test-log.md` before the start, a 50/50 split in code, bots get the control); the growth loop is `docs/sops/growth-loop.md`.
 
 **Never**
 - [ ] No dark patterns: no fake scarcity, fake timers, pre-ticked extras or hidden recurring charges.

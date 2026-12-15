@@ -1,0 +1,554 @@
+#!/usr/bin/env python3
+"""jarvis-growth — the growth loop (CRO + SEO) for every product: observe → diagnose → queue → (build, review,
+release: jarvis-loop and jarvis-release) → measure → learn. docs/sops/growth-loop.md is the process; this script only
+schedules the agent steps and posts the weekly report. No AI in here: each step is one Claude run (jarvis-claude).
+
+  jarvis-growth [tick] [--dry]      what the timer runs (weekdays 06:30): measure, then every product's daily lanes,
+                                    the weekly review on Monday, the follow-up review on Tuesday and Thursday
+  jarvis-growth run <step> [product] [lane] [--dry]
+                                    one step now: lane | measure | weekly | followup (product/lane default: all)
+  jarvis-growth prompt <step> <product> [lane]   print the prompt a step would get (nothing runs)
+  jarvis-growth status [--json]     host or not, products, lanes, last runs, what's due
+  jarvis-growth config              every product config with its problems (missing fields, no checkout)
+  jarvis-growth doctor              is this machine ready (host, claude, Hub, checkouts, DB URLs, skills linked)
+  jarvis-growth setup               the safe one-off steps (state folders, loop skills linked); runs by itself on a tick
+
+Where it runs: only on the growth host. That is the machine with kit.env JARVIS_GROWTH_HOST=1, or (by default) the
+machine where jarvis-release is enabled (the release machine, which already merges dev → main). JARVIS_GROWTH_HOST=0 turns
+it off anywhere. Elsewhere a tick does nothing, so the timer is harmless on every other install.
+
+Products: <product>.json in the kit clone's profiles/server/home/.config/jarvis/growth/ (the team's products, updated
+with the kit) and in ~/.config/jarvis/growth/ (yours; same name wins). Names starting with _ are templates. A product whose checkout
+isn't on this machine is skipped and named in doctor and in the weekly report.
+Guardrails (also in every prompt): weekdays only; agents only read live data and the databases (read-only
+sessions: PGOPTIONS default_transaction_read_only), write Hub cards, notes and reports; code changes only as cards
+that jarvis-loop builds into dev (one builder per repo); prices, paywall rules, money, legal sends: proposals for a
+person; never email or test on real customers outside the product's own flows; no AI spend in product code or bulk
+jobs without an accepted estimate; no Vercel crons or paid add-ons; never pre-read zones with AI.
+Files: ~/.local/state/jarvis/growth/ (state.json, runs/<date>-<step>-<product>-<lane>.md, growth.log, weekly/);
+learnings per product: ~/.local/share/jarvis/growth/<product>/notes.md. Exit 75 from Claude = "not now", not a fail.
+"""
+import datetime as dt, fcntl, glob, json, os, re, shutil, subprocess, sys, time, urllib.request
+from pathlib import Path
+
+if sys.argv[1:2] in (["-h"], ["--help"]):
+    print(__doc__.strip()); sys.exit(0)
+
+H = Path.home()
+BIN = H / ".local/bin"
+STATE = Path(os.environ.get("JARVIS_GROWTH_STATE", H / ".local/state/jarvis/growth"))
+NOTES = Path(os.environ.get("JARVIS_GROWTH_NOTES", H / ".local/share/jarvis/growth"))
+STEPS = ("lane", "measure", "weekly", "followup")
+REPORT_CHANNEL = os.environ.get("JARVIS_GROWTH_CHANNEL", "development")
+OPS_CHANNEL = os.environ.get("JARVIS_GROWTH_OPS_CHANNEL", "jarvis")
+MODEL = os.environ.get("JARVIS_GROWTH_MODEL", "claude-opus-5-5")
+TURNS = {"lane": 120, "measure": 80, "weekly": 160, "followup": 100}
+TIMEOUT_MIN = {"lane": 60, "measure": 40, "weekly": 90, "followup": 60}
+
+args = [a for a in sys.argv[1:] if not a.startswith("--")]
+flags = {a for a in sys.argv[1:] if a.startswith("--")}
+DRY = "--dry" in flags or "--dry-run" in flags
+CMD = args[0] if args else "tick"
+
+
+def kit_env():
+    env = {}
+    try:
+        for line in open(H / ".config/jarvis/kit.env", encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env[k.strip()] = os.path.expandvars(v.strip().strip('"').strip("'"))
+    except OSError:
+        pass
+    return env
+
+
+KIT = kit_env()
+
+
+def kit_repo():
+    src = H / ".local/share/jarvis-kit/source"
+    try:
+        for line in src.read_text().splitlines():
+            if line.startswith("KIT_REPO="):
+                p = Path(os.path.expandvars(line.split("=", 1)[1].strip().strip('"')))
+                if (p / "docs").is_dir():
+                    return p
+    except OSError:
+        pass
+    for c in [*Path(__file__).resolve().parents, H / "Work/jarvis-kit"]:
+        if (c / "docs/sops/growth-loop.md").is_file():
+            return c
+    return H / "Work/jarvis-kit"
+
+
+KIT_REPO = kit_repo()
+SOP = KIT_REPO / "docs/sops/growth-loop.md"
+CONF_DIRS = ([Path(os.environ["JARVIS_GROWTH_CONF"])] if os.environ.get("JARVIS_GROWTH_CONF") else
+             [KIT_REPO / "profiles/server/home/.config/jarvis/growth", H / ".config/jarvis/growth"])
+CONF_DIR = CONF_DIRS[-1]
+SKILL = KIT_REPO / "modules/loop/skills/loop-experiments/SKILL.md"
+
+
+def log(line):
+    STATE.mkdir(parents=True, exist_ok=True)
+    line = ("[dry] " if DRY else "") + line
+    print(line)
+    with open(STATE / "growth.log", "a", encoding="utf-8") as f:
+        f.write(f"{time.strftime('%F %T')} {line}\n")
+
+
+# ---------------------------------------------------------------- where it runs
+def host_reason():
+    """(is_host, why)."""
+    v = os.environ.get("JARVIS_GROWTH_HOST", KIT.get("JARVIS_GROWTH_HOST", ""))
+    if v == "1":
+        return True, "JARVIS_GROWTH_HOST=1"
+    if v == "0":
+        return False, "JARVIS_GROWTH_HOST=0"
+    try:
+        rel = json.load(open(H / ".config/jarvis/release.json"))
+        if rel.get("enabled") and rel.get("merge_as"):
+            return True, f"jarvis-release is on here (merges as {rel['merge_as']}): this is the release machine"
+    except (OSError, ValueError):
+        pass
+    return False, "not the release machine (jarvis-release off) and JARVIS_GROWTH_HOST isn't 1"
+
+
+# ---------------------------------------------------------------- products
+REQUIRED = ("product", "title", "loop_product", "repo", "checkout", "conversion", "revenue_metric", "lanes", "admin",
+            "funnel", "test_log", "consent")
+
+
+def products(only=None, all_=False):
+    out, files = [], {}
+    for d in CONF_DIRS:   # later folders win for the same file name (your own config over the team's)
+        for f in glob.glob(str(d / "*.json")):
+            files[Path(f).name] = f
+    for f in sorted(files.values()):
+        if Path(f).name.startswith("_"):
+            continue
+        try:
+            p = json.load(open(f, encoding="utf-8"))
+        except ValueError as e:
+            log(f"bad config {f}: {e}"); continue
+        p["_file"] = f
+        p["_checkout"] = Path(os.path.expanduser(p.get("checkout", "")))
+        if only and p.get("product") != only:
+            continue
+        if all_ or p.get("enabled"):
+            out.append(p)
+    return sorted(out, key=lambda p: (p.get("priority", 9), p.get("product", "")))
+
+
+def problems(p):
+    out = [f"missing {k}" for k in REQUIRED if not p.get(k)]
+    if not (p["_checkout"] / ".git").exists():
+        out.append(f"no checkout at {p.get('checkout')} (skipped on this machine)")
+    for ln in p.get("lanes", []):
+        for k in ("key", "site", "data"):
+            if not ln.get(k):
+                out.append(f"lane {ln.get('key', '?')}: missing {k}")
+    return out
+
+
+def lanes_of(p, lane=None):
+    return [ln for ln in p.get("lanes", []) if not lane or ln.get("key") == lane]
+
+
+# ---------------------------------------------------------------- state
+def load_state():
+    try:
+        return json.load(open(STATE / "state.json"))
+    except (OSError, ValueError):
+        return {"runs": []}
+
+
+def save_state(st):
+    if DRY:
+        return
+    STATE.mkdir(parents=True, exist_ok=True)
+    st["runs"] = st.get("runs", [])[-400:]
+    tmp = STATE / "state.json.tmp"
+    json.dump(st, open(tmp, "w"), indent=1)
+    tmp.replace(STATE / "state.json")
+
+
+# ---------------------------------------------------------------- Hub (deterministic calls, no AI)
+def hub(tool, arguments, server="hub"):
+    fake = os.environ.get("JARVIS_GROWTH_HUB_FAKE")
+    if fake:   # tests: append the call, answer from the file's "answers"
+        try:
+            data = json.load(open(fake))
+        except (OSError, ValueError):
+            data = {}
+        data.setdefault("calls", []).append({"tool": tool, "args": arguments})
+        json.dump(data, open(fake, "w"), indent=1)
+        return json.dumps(data.get("answers", {}).get(tool, {"rows": []}))
+    conf = json.loads((H / ".claude.json").read_text())["mcpServers"][server]
+    req = urllib.request.Request(conf["url"], method="POST",
+        data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                         "params": {"name": tool, "arguments": arguments}}).encode(),
+        headers={**conf.get("headers", {}), "Content-Type": "application/json",
+                 "Accept": "application/json, text/event-stream"})
+    raw = urllib.request.urlopen(req, timeout=60).read().decode()
+    data = [l[5:].strip() for l in raw.splitlines() if l.startswith("data:")] or [raw]
+    msg = json.loads(data[-1])
+    if "error" in msg or msg.get("result", {}).get("isError"):
+        raise RuntimeError(f"Hub {tool} failed: {str(msg.get('error') or msg['result'])[:200]}")
+    return "".join(c.get("text", "") for c in msg["result"].get("content", []))
+
+
+def due_measurements(p, today):
+    """Cards of this product in stage Measuring whose read date (not_before) has come."""
+    try:
+        rows = json.loads(hub("query_table", {"table": "tasks", "filters": {"product": p["loop_product"], "stage": "Measuring"},
+                                              "limit": 200})).get("rows", [])
+    except Exception as e:   # can't read the Hub: let the agent look itself
+        log(f"measure {p['product']}: Hub not readable ({e}); running the step anyway")
+        return None
+    return [r for r in rows if not r.get("not_before") or r["not_before"] <= today]
+
+
+# ---------------------------------------------------------------- prompts
+def rules(p):
+    return f"""Read first, and follow exactly: {SOP} (the growth loop: process, roles, test log, measurement, guardrails) and {SKILL} (A/B tests).
+Product config (data sources, admin tabs, funnel, consent, test order): {p['_file']}
+Your notes for this product (what earlier runs learned; read them, then add today's learnings at the end, dated): {NOTES / p['product'] / 'notes.md'}
+Guardrails, never broken:
+- Read-only on everything live: sites as a normal visitor, admin through the agent account or read key only, databases only through read-only sessions (PGOPTIONS is set to default_transaction_read_only=on; SELECT only). Never write to a database, Stripe, Resend, Vercel or DNS.
+- You don't edit any repo. Code, copy and content changes become Hub cards (product "{p['loop_product']}") that jarvis-loop builds into dev, one builder per repo; a person releases.
+- Prices, paywall rules, refunds, anything that spends money, a first send to a new email segment, and anything legal: a card in stage "Idea" assigned to {p.get('reviewer', 'the reviewer')} with your proposal ("*{p.get('reviewer', 'a person')} decides*"), never Approved.
+- Never email, message or test on real customers outside the product's own normal flows. Never request sign-in links or start checkouts with real addresses. Never start a paid render, AI reading or anything in admin that calls a model. No pre-reading of zones with AI, ever.
+- No AI spend in product code or bulk jobs without a $ estimate a person accepts. Scheduled work only on our own servers or the release machine: never Vercel crons, never paid Vercel add-ons.
+- Never print secrets. Never invent a number: no data means "we don't know" and a card to get the data.
+- Every card you create: source_key "growth:{p['product']}:<short-slug>" (a repeat is skipped), product "{p['loop_product']}", a title that starts with the lane in brackets when it's lane-specific (e.g. "[pt] …"), hypothesis, metric (the one deciding number, its baseline with the date range, the expected move, and "read N days after release"), size S or M (split anything bigger), spec (definition of done incl. the measurement), and stage Approved (the loop may build it) or Idea (a person decides). Leave not_before empty: in jarvis-loop it holds the build back, so set it only when the card must wait (e.g. until a running test on the same page ends). Check existing cards first (query_table tasks, filters product) and comment on an existing card instead of making a near-duplicate."""
+
+
+def lane_prompt(p, ln, today):
+    others = ", ".join(l["key"] for l in p["lanes"] if l["key"] != ln["key"]) or "none"
+    return f"""Growth loop, daily lane ({today}), started automatically on the growth host. Product: {p['title']}. Lane: {ln['key']} ({ln.get('country')}, {ln.get('language')}), site {ln['site']}.
+{rules(p)}
+Lane facts: {json.dumps(ln, ensure_ascii=False)}
+Today's work (SEO + CRO; CRO is the main concern, SEO is part of it):
+1. OBSERVE. Read EVERY admin tab listed in the config for this site ({', '.join(p['admin']['tabs'])}) through the agent account or read key; where that access doesn't exist yet, read the same numbers from the tables ({', '.join(p.get('tables', []))}) and say which tab you couldn't open. Plus Search Console for this property (last 7 days vs the 7 before; ~2-day lag) and the funnel per step for the last 7 and 28 days: {json.dumps(p['funnel'], ensure_ascii=False)}. Visitor-days without bots. State sample sizes.
+2. DIAGNOSE with numbers. Where does the funnel leak most this week (step → next step, vs baseline in the config)? Which errors are in Quality (fix every real one)? What do Questions and Feedback say people wanted and didn't get (product and report fixes)? Which places/pages rank 2nd–10th with good impressions (double down to reach 1st)? Popular searches with no or weak page? Searches that found nothing? Where do users come from, and which channel converts?
+3. QUEUE. Your top 3–5 items, ranked by expected traffic × conversion (expected extra paid conversions per month, with the arithmetic). CRO items first when they're worth more. Each as a Hub card (see the rules above). Errors from Quality: type bug, stage Approved. Anything that isn't specific to this country: one card for the shared codebase ("[all]"), not one per lane; say which other lanes ({others}) it ports to.
+4. A/B tests: don't start or change tests yourself. If a test is running on a step you touch, a card on that page waits (not_before = the test's planned end). Propose new tests to the weekly review in your report.
+5. LEARN. Append today's learnings to your notes (dated, short): what moved, what you queued, what you couldn't see.
+Finish with SPOKEN (one line: the biggest leak in numbers and the top item), ---, then a tables-first report: funnel table, tabs read (✓/✗ and why), items queued (card codes), problems."""
+
+
+def measure_prompt(p, due, today):
+    lst = json.dumps([{k: r.get(k) for k in ("code", "title", "metric", "hypothesis", "not_before", "pr_url", "readouts")} for r in (due or [])],
+                     ensure_ascii=False) if due is not None else "(the Hub couldn't be read by the script: list them yourself with query_table tasks, filters product + stage Measuring)"
+    return f"""Growth loop, measurement step ({today}), started automatically. Product: {p['title']}.
+{rules(p)}
+Cards whose read date has come (stage Measuring, not_before <= today): {lst}
+Also read the test log ({p['test_log']} in {p['repo']}, the dev branch: git -C {p['checkout']} show origin/dev:{p['test_log']}; fetch first) for any running test whose planned end is today or past.
+For each one:
+0. A card with no not_before yet: set not_before = its release date (when its PR reached main) + the N days in its metric, comment the date, and don't read it yet.
+1. Read the deciding metric exactly as the card or test log defined it BEFORE it started (same events, same date ranges, same filters, bots out). For an A/B test, per arm, with counts and the confidence the skill describes. Before/after only when there was no split, and then say "before/after, not causal".
+2. Verdict: won / lost / no difference / not enough data (only at the planned sample size; if short, extend once with a new date, never call early).
+3. Write it back: update_task readouts (JSON: metric, baseline, result, per-arm counts, verdict, read_at) and move the card: stage Done (kept), Reverted (lost: also create an Approved S card to remove the losing change), or keep Measuring with a new not_before (not enough data). Add a task comment in plain words.
+4. A finished test: create an Approved S card "Record result of <test id> in the test log" (the builder writes the result row and sets status, so the log in the repo stays the record), and if it won in its first country, an Approved card to roll it out to the next country as a replication test (same metric, new log entry).
+5. Learn: append each result to your notes, with what it teaches for the next item.
+Finish with SPOKEN (one line), ---, then a table: card | metric | before | after | verdict | next."""
+
+
+def weekly_prompt(p, today, report_file):
+    return f"""Growth loop, weekly review ({today}, Monday), started automatically. Product: {p['title']}. You own this product's A/B test log and the order of work.
+{rules(p)}
+1. Read the week: every lane's reports from the last 7 days ({STATE / 'runs'}/*-lane-{p['product']}-*.md), the measurement results, the Hub cards of product "{p['loop_product']}" by stage (what was built, released, measured, blocked, waiting), and every admin tab at product level (Overview, Journeys/drop-off points, Demand/popular places and places ranking 2nd, Acquisition, SEO, Quality, Questions, Feedback, Sales).
+2. Admin audit: a table of every tab in the config × lane: opened ✓/✗, numbers agree with the database ✓/✗, data feeds alive (digest, Search Console rows up to date). Each ✗ that isn't already a card becomes one.
+3. A/B tests: the log in the repo ({p['test_log']}, origin/dev). One live test per funnel step at a time. If a step has none running and the next test in the config's test_order (or a better one the numbers now justify) is ready, create its card (Approved; checkout or price/paywall tests: Idea for a person) with the full test-log entry in the spec: id, hypothesis, the one deciding metric = the step right after the change, baseline, minimum sample per arm and the planned end date that gives it, start = release date, what must not change on that page meanwhile, first country (Portugal for Terrain), then the rollout order.
+4. Queued tests (stage Bet): move the next one to Approved when what it needs is on dev (e.g. the Experiments card merged) and its funnel step has no running test; comment why.
+5. Re-rank the queue: the open Approved cards of this product in the order of expected extra paid conversions per month; set priority high on the top 3. Close cards the numbers no longer support (comment why).
+6. Write the weekly report to {report_file} (markdown, short, tables first): the one number this product is judged on ({p['revenue_metric']}) this week vs last and vs 4 weeks ago; funnel per step per lane; tests running / finished (with result) / next; what shipped and what it did; top 5 queued; what a person must decide (prices, paywall, money, legal), each with the card code. The script posts it to the Hub #{REPORT_CHANNEL} channel; don't post it yourself.
+Finish with SPOKEN (one line), ---, then the same report."""
+
+
+def followup_prompt(p, today):
+    return f"""Growth loop, follow-up agent ({today}), started automatically. Product: {p['title']}.
+{rules(p)}
+The follow-up flows this product should have: {json.dumps(p.get('follow_up_flows', []), ensure_ascii=False)}. Consent rules: {json.dumps(p.get('consent', {}), ensure_ascii=False)}. Scheduler: {p.get('scheduler', 'our own servers')}.
+1. Count, for the last 30 days per lane: abandoned checkouts (started, not paid), how many left an email with consent, recovery emails sent, recovered sales; accounts that signed up and never bought; buyers who got nothing after the receipt. Use the tables and the admin Demand/Sales tabs; Resend is the only email log (read-only API).
+2. For each flow: exists? automated? consent captured where the law needs it? unsubscribe and List-Unsubscribe? in every language of the product? measured (sent → opened/clicked → recovered or reviewed)? Each gap becomes a card: the builder writes templates in every language, the code, the tests and the schedule line for our server (never a Vercel cron); every new segment's first send and any consent wording: a legal-review step in the spec and stage Idea for a person.
+3. Every email flow is measured against a holdout (the test-log entry: a fixed share of eligible people, e.g. 20%, gets no email; deciding metric: recovered sales or review replies per eligible person). Propose it in the card; the weekly review starts it.
+4. Never send anything yourself, never export customer emails, never put personal data in a card or report (counts only).
+5. Learn: append to your notes.
+Finish with SPOKEN (one line: the biggest follow-up gap in numbers), ---, then a tables-first report."""
+
+
+# ---------------------------------------------------------------- running a step
+ALLOWED = ["Read", "Glob", "Grep", "WebFetch", "WebSearch", "ToolSearch", "TodoWrite",
+           "Bash(curl:*)", "Bash(psql:*)", "Bash(jq:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git fetch:*)",
+           "Bash(git diff:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(grep:*)", "Bash(rg:*)", "Bash(date:*)", "Bash(rp-secrets list:*)",
+           "Bash(python3 -I:*)", "Bash(gh pr list:*)", "Bash(gh pr view:*)",
+           "mcp__hub__query_table", "mcp__hub__list_tasks", "mcp__hub__create_task", "mcp__hub__update_task",
+           "mcp__hub__add_task_comment", "mcp__hub__search_messages", "mcp__browser__*"]
+
+
+def secrets_env():
+    """DB URLs and the agent read keys, for the agent's own commands; never printed."""
+    env = {}
+    for f in (H / ".config/jarvis/secrets/db-urls.env", H / ".config/jarvis/secrets/growth.env"):
+        try:
+            for line in f.read_text().splitlines():
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    env[k.strip().removeprefix("export ").strip()] = v.strip().strip('"').strip("'")
+        except OSError:
+            pass
+    return env
+
+
+def run_step(step, p, lane=None, prompt=None, report_file=None):
+    today = time.strftime("%F")
+    tag = f"{today}-{step}-{p['product']}" + (f"-{lane}" if lane else "")
+    out_file = STATE / "runs" / f"{tag}.md"
+    if DRY:
+        log(f"would run {step} {p['product']} {lane or ''} → {out_file}")
+        print("   " + prompt.splitlines()[0][:160])
+        return "dry"
+    (STATE / "runs").mkdir(parents=True, exist_ok=True)
+    (NOTES / p["product"]).mkdir(parents=True, exist_ok=True)
+    notes = NOTES / p["product"] / "notes.md"
+    if not notes.exists():
+        notes.write_text(f"# Growth loop notes: {p['title']}\n\nWhat each run learned, newest last. Read before every run.\n")
+    cwd = p["_checkout"] if (p["_checkout"] / ".git").exists() else STATE
+    claude = str(BIN / "jarvis-claude") if (BIN / "jarvis-claude").exists() else (shutil.which("claude") or "claude")
+    cmd = ([claude, f"growth:{step}:{p['product']}"] if claude.endswith("jarvis-claude") else [claude]) + [
+        "-p", "--model", MODEL, "--max-turns", str(TURNS[step]), "--permission-mode", "default",
+        "--add-dir", str(STATE), "--add-dir", str(NOTES / p["product"]), "--add-dir", str(KIT_REPO),
+        "--allowedTools", *ALLOWED, f"Write({NOTES / p['product']}/**)", f"Edit({NOTES / p['product']}/**)",
+        f"Write({STATE}/**)"]
+    if (H / ".config/jarvis/mcp-browser.json").exists():
+        cmd[cmd.index("--allowedTools"):cmd.index("--allowedTools")] = ["--mcp-config", str(H / ".config/jarvis/mcp-browser.json")]
+    env = dict(os.environ, **secrets_env(), PGOPTIONS="-c default_transaction_read_only=on", JARVIS_QUIET="1",
+               CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="0")
+    for k in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT"):
+        env.pop(k, None)
+    log(f"start {step} {p['product']} {lane or ''}")
+    t0 = time.time()
+    try:
+        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, cwd=cwd, env=env,
+                           timeout=TIMEOUT_MIN[step] * 60)
+        rc, out = r.returncode, r.stdout
+        err = r.stderr[-2000:]
+    except subprocess.TimeoutExpired:
+        rc, out, err = 124, "", f"stopped after {TIMEOUT_MIN[step]} min"
+    out_file.write_text(f"<!-- {dt.datetime.now().isoformat(timespec='seconds')} rc={rc} -->\n{out}\n" + (f"\n<!-- stderr\n{err}\n-->\n" if rc else ""))
+    result = "skipped" if rc == 75 else ("ok" if rc == 0 else f"failed rc={rc}")
+    st = load_state()
+    st.setdefault("runs", []).append({"at": time.strftime("%F %T"), "step": step, "product": p["product"], "lane": lane,
+                                      "result": result, "secs": int(time.time() - t0), "report": str(out_file)})
+    save_state(st)
+    log(f"done {step} {p['product']} {lane or ''}: {result} ({int(time.time() - t0)} s)")
+    return result
+
+
+def post_weekly(files, today):
+    parts = [f"**Growth loop, weekly report ({today})**: CRO first, SEO part of it. Process: jarvis-kit docs/sops/growth-loop.md."]
+    for f in files:
+        try:
+            parts.append(Path(f).read_text().strip())
+        except OSError:
+            parts.append(f"(no report: {Path(f).name} wasn't written; see {STATE / 'runs'})")
+    msg = "\n\n---\n\n".join(parts)
+    if DRY:
+        log(f"would post the weekly report ({len(msg)} chars) to #{REPORT_CHANNEL}"); return
+    try:
+        hub("post_message", {"channel": REPORT_CHANNEL, "message": msg[:30000]})
+        log(f"weekly report posted to #{REPORT_CHANNEL}")
+    except Exception as e:
+        log(f"weekly report NOT posted ({e}); it is in {STATE / 'weekly'}")
+
+
+def ops_notice(key, msg):
+    """One Hub #jarvis notice per key per week (e.g. a checkout missing on the host)."""
+    st = load_state()
+    seen = st.setdefault("notices", {})
+    week = time.strftime("%G-W%V")
+    if seen.get(key) == week:
+        return
+    if DRY:
+        log(f"would tell #{OPS_CHANNEL}: {msg}"); return
+    try:
+        hub("post_message", {"channel": OPS_CHANNEL, "message": msg})
+        seen[key] = week; save_state(st)
+    except Exception as e:
+        log(f"notice not posted ({e}): {msg}")
+
+
+# ---------------------------------------------------------------- setup / doctor
+def setup(quiet=False):
+    """The safe one-off steps. Never edits loop.json, agents.json or a repo."""
+    done = []
+    for d in (STATE / "runs", STATE / "weekly", NOTES):
+        if not d.exists() and not DRY:
+            d.mkdir(parents=True, exist_ok=True); done.append(f"made {d}")
+    link = KIT_REPO / "modules/loop/link.sh"
+    if link.exists() and not DRY:
+        r = subprocess.run(["bash", str(link)], capture_output=True, text=True, timeout=60)
+        if "linked" in r.stdout and re.search(r"linked\s+\S", r.stdout):
+            done.append("linked the loop skills into ~/.claude (loop-experiments and friends)")
+    if not quiet:
+        print("\n".join(done) or "nothing to do")
+    return done
+
+
+def doctor():
+    ok_all = True
+
+    def line(ok, what, fix=""):
+        nonlocal ok_all
+        ok_all &= bool(ok)
+        print(f"  {'✓' if ok else '✗'} {what}" + ("" if ok or not fix else f"  → {fix}"))
+    is_host, why = host_reason()
+    print(f"growth host: {'yes' if is_host else 'no'} ({why})")
+    line(SOP.exists(), f"the SOP is here ({SOP})", "jarvis-kit update")
+    line(SKILL.exists(), "the A/B test skill is here", "jarvis-kit update")
+    line(bool(shutil.which("claude")) or (BIN / "jarvis-claude").exists(), "claude on PATH", "npm install -g @anthropic-ai/claude-code")
+    try:
+        json.loads((H / ".claude.json").read_text())["mcpServers"]["hub"]
+        line(True, "Hub MCP server configured")
+    except Exception:
+        line(False, "Hub MCP server configured", "claude mcp add --scope user --transport http hub https://hub.revenueprecision.com/api/mcp --header 'Authorization: Bearer rpmcp_…'")
+    sec = secrets_env()
+    line(bool(shutil.which("psql")), "psql (read-only DB reads)", "brew install libpq && brew link --force libpq")
+    for p in products():
+        for prob in problems(p):
+            line(False, f"{p['product']}: {prob}", f"gh repo clone {p['repo']} {p['checkout']}" if "checkout" in prob else "fix the config")
+        lanes_here = []
+        for f in [H / ".config/jarvis/loop.json"]:
+            try:
+                lanes_here = list(json.load(open(f)).get("products", {}))
+            except (OSError, ValueError):
+                pass
+        line(p["loop_product"] in lanes_here, f"{p['product']}: built by a jarvis-loop lane ({p['loop_product']} in loop.json here)",
+             f"if no lane on this Mac builds it (e.g. the jarvis-alex user does), add \"{p['loop_product']}\": {{\"repo\": \"{p['repo']}\"}} to that lane's loop.json products, its agent to agents.json, then jarvis-agent seed {p['loop_product']}")
+        for ln in p.get("lanes", []):
+            env = ln.get("data", {}).get("db_env")
+            if env:
+                line(env in sec or env in os.environ, f"{p['product']}/{ln['key']}: {env} available",
+                     f"add {env}=<read-only URL> to ~/.config/jarvis/secrets/db-urls.env (chmod 600)")
+    return 0 if ok_all else 1
+
+
+# ---------------------------------------------------------------- tick
+def tick(only_step=None, only_product=None, only_lane=None, forced=False):
+    is_host, why = host_reason()
+    if not is_host and not forced:
+        if CMD == "tick" and not DRY:
+            return 0
+        print(f"not the growth host: {why}" + (" (dry run shows what it would do)" if DRY else ""))
+        if not DRY:
+            return 0
+    now = dt.datetime.now()
+    if now.weekday() >= 5 and os.environ.get("JARVIS_WEEKEND") != "1":
+        log("weekend: nothing runs (weekdays only)"); return 0
+    if os.path.exists(H / ".local/state/jarvis/paused"):
+        log("Jarvis is paused: nothing runs"); return 0
+    STATE.mkdir(parents=True, exist_ok=True)
+    lock = open(STATE / "tick.lock", "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        log("another growth run is going: this one stops"); return 0
+    today = now.strftime("%F")
+    st = load_state()
+    if st.get("setup") != today and not DRY:
+        setup(quiet=True); st = load_state(); st["setup"] = today; save_state(st)
+    wd = now.weekday()
+    steps = [only_step] if only_step else ["measure", "lane"] + (["weekly"] if wd == 0 else []) + (["followup"] if wd in (1, 3) else [])
+    plist = products(only_product)
+    weekly_files = []
+    for p in plist:
+        probs = problems(p)
+        if any("no checkout" in x for x in probs):
+            log(f"{p['product']}: skipped, {probs}")
+            ops_notice(f"checkout:{p['product']}", f"Growth loop on this machine: {p['title']} is skipped because {p.get('checkout')} isn't here. "
+                       f"Fix (once): `gh repo clone {p['repo']} {p.get('checkout')}`, then `jarvis-growth doctor`.")
+            continue
+        for step in steps:
+            if step == "measure":
+                due = due_measurements(p, today)
+                if due == [] and not only_step:
+                    log(f"measure {p['product']}: nothing due"); continue
+                run_step("measure", p, prompt=measure_prompt(p, due, today))
+            elif step == "lane":
+                for ln in lanes_of(p, only_lane):
+                    run_step("lane", p, ln["key"], prompt=lane_prompt(p, ln, today))
+            elif step == "weekly":
+                rf = STATE / "weekly" / f"{today}-{p['product']}.md"
+                if not DRY:
+                    rf.parent.mkdir(parents=True, exist_ok=True)
+                run_step("weekly", p, prompt=weekly_prompt(p, today, rf))
+                weekly_files.append(str(rf))
+            elif step == "followup":
+                run_step("followup", p, prompt=followup_prompt(p, today))
+    if weekly_files:
+        post_weekly(weekly_files, today)
+    return 0
+
+
+def status(as_json=False):
+    is_host, why = host_reason()
+    st = load_state()
+    ps = products(all_=True)
+    if as_json:
+        print(json.dumps({"host": is_host, "why": why, "products": [{"product": p["product"], "enabled": p.get("enabled"),
+              "lanes": [l["key"] for l in p.get("lanes", [])], "problems": problems(p)} for p in ps],
+              "last_runs": st.get("runs", [])[-20:]}, indent=1)); return 0
+    print(f"growth loop · host: {'yes' if is_host else 'no'} ({why})")
+    for p in ps:
+        pr = problems(p)
+        print(f"  {p['product']:<11} {'on ' if p.get('enabled') else 'off'} lanes {','.join(l['key'] for l in p.get('lanes', []))}"
+              + (f"  ✗ {'; '.join(pr)}" if pr else ""))
+    for r in st.get("runs", [])[-12:]:
+        print(f"  {r['at']}  {r['step']:<8} {r['product']:<11} {r.get('lane') or '':<4} {r['result']}")
+    return 0
+
+
+def main():
+    if CMD == "tick":
+        return tick()
+    if CMD == "run":
+        step = args[1] if len(args) > 1 else ""
+        if step not in STEPS:
+            sys.exit(f"jarvis-growth run <{'|'.join(STEPS)}> [product] [lane]")
+        return tick(step, args[2] if len(args) > 2 else None, args[3] if len(args) > 3 else None, forced=True)
+    if CMD == "prompt":
+        if len(args) < 3 or args[1] not in STEPS:
+            sys.exit("jarvis-growth prompt <step> <product> [lane]")
+        ps = products(args[2], all_=True)
+        if not ps:
+            sys.exit(f"no product {args[2]} in {CONF_DIR}")
+        p, today = ps[0], time.strftime("%F")
+        print({"lane": lambda: lane_prompt(p, lanes_of(p, args[3] if len(args) > 3 else None)[0], today),
+               "measure": lambda: measure_prompt(p, [], today),
+               "weekly": lambda: weekly_prompt(p, today, STATE / "weekly" / f"{today}-{p['product']}.md"),
+               "followup": lambda: followup_prompt(p, today)}[args[1]]())
+        return 0
+    if CMD == "status":
+        return status("--json" in flags)
+    if CMD == "config":
+        bad = 0
+        for p in products(all_=True):
+            pr = problems(p)
+            bad += any(not x.startswith("no checkout") for x in pr)
+            print(f"{p['product']} ({Path(p['_file']).name}): {'enabled' if p.get('enabled') else 'off'}, lanes "
+                  f"{', '.join(l['key'] for l in p.get('lanes', []))}" + ("".join(f"\n  ✗ {x}" for x in pr) or "\n  ✓ complete"))
+        return 1 if bad else 0
+    if CMD == "doctor":
+        return doctor()
+    if CMD == "setup":
+        setup(); return 0
+    sys.exit(f"unknown command {CMD} (jarvis-growth --help)")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis growth loop, weekdays 06:30 (runs on next wake if asleep; only the growth host does anything)
+[Timer]
+OnCalendar=Mon..Fri 06:30
+Persistent=true
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,46 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). See terrain.json for the shape.",
+  "product": "plotrender",
+  "title": "PlotRender (3D massing and renders of a plot)",
+  "enabled": true,
+  "priority": 2,
+  "loop_product": "plotrender",
+  "repo": "Revenue-Precision/plotrender",
+  "checkout": "~/Work/plotrender",
+  "base": "dev",
+  "owner": "Alex",
+  "reviewer": "Alex",
+  "conversion": "a paid order or credit pack, or Free → Pro (Stripe checkout_done)",
+  "revenue_metric": "signups per week and Free → Pro rate; revenue per signup once orders exist (launch 5 Jan 2027)",
+  "lanes": [
+    {"key": "all", "country": "EU", "language": "pt, es, en, fr, de", "site": "https://plotrender.com", "on_shared_codebase": true,
+     "data": {"db_env": "LAND_TOOLS_POOLER_URL", "schema": "plotrender"}, "search_console": "sc-domain:plotrender.com", "tests_first": true}
+  ],
+  "admin": {
+    "path": "/admin",
+    "tabs": ["Overview", "Journeys", "Demand", "Acquisition", "Search", "Quality", "Growth", "Users", "Billing", "AI cost", "Marketing"],
+    "never": ["anything that starts a paid render or AI image from the admin"],
+    "read_api": "no agent token yet: card 'Agent admin access' adds one; before that, read the database tables",
+    "agent_login": "one dedicated agent admin account (growth-agent+plotrender@ an agent mailbox, never a person's email), password sign-in; vault item growth-agent-plotrender"
+  },
+  "tables": ["events", "orders / credits", "users", "ai_calls"],
+  "funnel": [
+    {"step": "landing", "event": "page_view"},
+    {"step": "pricing", "event": "pricing_view"},
+    {"step": "signup", "event": "signup_start → signup"},
+    {"step": "key action", "event": "app_open → plot_pick → export / video_done / photoreal_done"},
+    {"step": "upgrade", "event": "upgrade_prompt → checkout_start"},
+    {"step": "paid", "event": "checkout_done"},
+    {"step": "emails", "event": "welcome, onboarding 1–3, Free→Pro, win-back (drafted in docs/marketing/emails/, no scheduler yet)"}
+  ],
+  "baselines_2026_12_14": {"all": "3 accounts (the team), 0 orders; launch 5 Jan 2027"},
+  "test_log": "docs/growth/test-log.md",
+  "test_order": ["pricing page (after launch, once ~1,000 pricing views a month)", "onboarding email sequence vs holdout"],
+  "consent": {
+    "transactional": "welcome, receipts, checkout reminder: always",
+    "marketing": "opt-in only, unsubscribe + List-Unsubscribe; DE double opt-in; FR CNIL",
+    "cross_sell_from_terrain": "a line in Terrain's receipt / day-2 email (service email to a buyer), not a separate marketing email"
+  },
+  "follow_up_flows": ["welcome + onboarding 1–3", "checkout reminder", "Free → Pro", "win-back", "newsletter (opt-in)"],
+  "scheduler": "our team server or Fil's Mac mini (the README's Vercel cron idea breaks the house rules)"
+}
