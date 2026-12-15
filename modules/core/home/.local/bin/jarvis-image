@@ -141,6 +141,7 @@ Options:
   -r, --ref <file>       Reference image path (PNG/JPG/WEBP); repeatable
       --port <number>    Starting port for web studio (default: ${DEFAULT_PORT})
       --no-open          Do not open the browser when starting the web studio
+      --browser          Open the web page instead of Jarvis Chat's Pictures page
       --serve            Start the HTTP API server without a browser; print port on line 1
   -h, --help             Show this help message
 
@@ -2700,6 +2701,23 @@ function startServer(startPort, noOpen, serveMode = false) {
   server.listen(port, "127.0.0.1");
 }
 
+function openInJarvisChat() {
+  const { spawnSync, spawn: spawnChild } = require("node:child_process");
+  const candidates = process.platform === "darwin"
+    ? [["open", ["-a", "Jarvis Chat", "--args", "--view", "pictures"]]]
+    : [["jarvis-chat", ["--view", "pictures"]]];
+  for (const [cmd, args] of candidates) {
+    if (process.platform === "darwin") {
+      if (spawnSync("open", ["-Ra", "Jarvis Chat"], { stdio: "ignore" }).status !== 0) continue;
+    } else if (spawnSync("sh", ["-c", `command -v ${cmd}`], { stdio: "ignore" }).status !== 0) continue;
+    const child = spawnChild(cmd, args, { detached: true, stdio: "ignore" });
+    child.unref();
+    console.log("Opened Pictures in Jarvis Chat (jarvis-image --browser for the web page).");
+    return true;
+  }
+  return false;
+}
+
 // --- Entrypoint ---
 
 async function main() {
@@ -2714,6 +2732,7 @@ async function main() {
       port: { type: "string" },
       "no-open": { type: "boolean", default: false },
       serve: { type: "boolean", default: false },
+      browser: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -2724,6 +2743,9 @@ async function main() {
   }
 
   const promptText = (values.prompt || positionals.join(" ")).trim();
+  // No prompt: open the Pictures page in Jarvis Chat when it is installed (it starts this server itself);
+  // --browser keeps the web page.
+  if (!values.serve && !promptText && !values.browser && openInJarvisChat()) return;
   if (values.serve || !promptText) {
     let port = DEFAULT_PORT;
     if (values.port) {

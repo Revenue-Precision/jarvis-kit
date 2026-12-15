@@ -60,6 +60,8 @@ ApplicationWindow {
         else { sidebarOpen = true; sidebarPeek = compact }
     }
     function showView(name) {
+        // Asking for Pictures by name (jarvis-image, --view pictures) switches the hidden page on.
+        if (name === "pictures" && !backend.showPictures) backend.showPictures = true
         if (view !== name) {
             view = name
             stageIn.restart()
