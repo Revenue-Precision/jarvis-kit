@@ -22,7 +22,7 @@ Tabs: **Studio · Calendar · Growth · Results · Kit.** The tab and the open i
 - **Ideas:** clickable ready ideas, plus "Suggest ideas" and "Suggest motion" buttons (text model, about $0.002 each).
 - **Library:** everything made, downloadable, kept in Supabase Storage (private bucket, signed links).
 - **Spend:** one line at the top: marketing this month · all time (calls) · product this month for comparison. One line, not three cards.
-- **Models:** one price table in code (`lib/marketing/model-prices.mjs`), with Google's pricing link and the date it was checked. Retired models are removed. Veo is off: since 22 Oct 2026 it needs Vertex AI project logins, not an API key.
+- **Models:** one price table in code (`lib/marketing/prices.ts`), with Google's pricing link and the date it was checked. Retired models are removed. Veo is off: since 22 Oct 2026 it needs Vertex AI project logins, not an API key.
 - **Reference:** Emily, `app/(app)/admin/marketing/studio*.tsx`, `lib/marketing/*` (PRs #593, #595, #597, #601).
 
 ### Edit (pictures and clips)
@@ -134,9 +134,10 @@ never per-country screens). Everything else is the same code.
   `app/api/admin/marketing/*`, the hub UI (Tailwind + CSS variables, no app-specific UI kit), the migration with
   `<s>`/`<ai_log>` placeholders, `docs/marketing/` templates (the six Growth files, MARKETING.md, calendar, posts
   README), tests, and `MARKETING_HUB_VERSION`.
-- `scripts/add-marketing-hub <repo> --schema <s> --ai-table <t> --admin-path <path>` copies it into the repo on a
-  branch, fills the placeholders, writes `marketing.config.ts` for a person or agent to finish, and adds the
-  admin nav entry. Then: apply the migration, write the docs, take screenshots, open the PR.
+- `scripts/add-marketing-hub <repo> --schema <s> --ai-table <t>` copies it into the repo on a branch, fills the
+  placeholders, writes `marketing.config.ts` for a person or agent to finish, and prints the steps left (mount
+  `<MarketingHub />` in the admin page, packages, file tracing). Then: apply the migration, write the docs, take
+  screenshots, open the PR. Details: `templates/marketing-hub/README.md`.
 - `scripts/check-marketing-hub <repo>` diffs the copy against the kit version and is run in each repo's local
   checks. Improvements go into the kit first and are then re-copied into every app, so the copies don't drift.
 - Why not an npm package: each app has its own auth guard, AI log table, admin layout and schema; the repos

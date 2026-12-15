@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# scripts/check-marketing-hub <repo> — is this repo's marketing hub the kit's code? Compares every kit file
+# (templates/marketing-hub/files) with the repo's copy, and the repo's .marketing-hub.json version with the kit's.
+# Exit 0 = same; 1 = drift (listed). Fix: improve the kit first, then scripts/add-marketing-hub <repo> --update.
+# (Inside the repo, lib/marketing/tests/drift.test.ts checks the copy against its own manifest without the kit.)
+set -uo pipefail
+KIT="$(cd "$(dirname "$0")/.." && pwd)/templates/marketing-hub"
+repo=${1:?usage: check-marketing-hub <repo>}
+[ -f "$repo/.marketing-hub.json" ] || { echo "no .marketing-hub.json in $repo: the hub was never copied in (scripts/add-marketing-hub)"; exit 1; }
+python3 - "$KIT" "$repo" <<'PY'
+import hashlib, json, os, re, sys
+kit, repo = sys.argv[1:]
+version = open(os.path.join(kit, "MARKETING_HUB_VERSION")).read().strip()
+m = json.load(open(os.path.join(repo, ".marketing-hub.json")))
+bad = []
+if m.get("version") != version:
+    bad.append(f"version: the repo has {m.get('version')}, the kit is {version}")
+root = os.path.join(kit, "files")
+for base, _, names in os.walk(root):
+    for n in names:
+        rel = os.path.relpath(os.path.join(base, n), root)
+        p = os.path.join(repo, rel)
+        if not os.path.exists(p):
+            bad.append(f"missing: {rel}"); continue
+        a = open(os.path.join(root, rel), "rb").read()
+        b = open(p, "rb").read()
+        if rel == "lib/marketing/version.ts":
+            a = re.sub(rb'HUB_VERSION = "[^"]*"', b'HUB_VERSION = "x"', a); b = re.sub(rb'HUB_VERSION = "[^"]*"', b'HUB_VERSION = "x"', b)
+        if a != b:
+            bad.append(f"changed: {rel}")
+if bad:
+    print("marketing hub drift in", repo)
+    for x in bad: print("  " + x)
+    print("fix: change the kit (jarvis-kit templates/marketing-hub) first, then scripts/add-marketing-hub <repo> --update")
+    sys.exit(1)
+print(f"marketing hub: same as the kit ({version}, {len(m['files'])} files)")
+PY

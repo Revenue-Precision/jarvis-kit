@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# scripts/add-marketing-hub — copy the marketing hub kit (templates/marketing-hub) into a Next.js + Supabase repo.
+# The standard: docs/sops/marketing-hub.md. Same code in every app; only marketing.config.ts and docs/marketing differ.
+#
+#   scripts/add-marketing-hub <repo> --schema <s> --ai-table <t> [options]
+#     --ai-at <col>          the AI log's time column (default created_at)
+#     --ai-cost <col>        its cost column (default cost_usd)
+#     --product-filter <sql> extra filter for the product side of the spend function (e.g. " and coalesce(quota_from, '') <> 'own_key'")
+#     --migrations <dir>     where the repo keeps migrations (default supabase/migrations; numbered files get the next number)
+#     --product <name>       the product's name (default: the repo folder)  --slug <s>  --bucket <b> (default <slug>-marketing)
+#     --no-branch            don't create the feat/marketing-hub branch (the caller already made one)
+#     --update               re-copy the kit's files only (no config, no docs, no migration): bring a copy up to the kit
+#
+# It copies lib/marketing, app/api/admin/marketing and components/marketing-hub, writes .marketing-hub.json (the version
+# and a hash per file: lib/marketing/tests/drift.test.ts and scripts/check-marketing-hub read it), adds the docs/marketing
+# templates that are missing, writes marketing.config.ts to finish (only if there is none) and the migration with the
+# placeholders filled. Then, by hand: finish the config, mount <MarketingHub /> in the admin page, install the packages
+# it lists, apply the migration (after a backup), write the docs, take screenshots, open the PR.
+set -euo pipefail
+KIT="$(cd "$(dirname "$0")/.." && pwd)/templates/marketing-hub"
+repo=${1:?usage: add-marketing-hub <repo> --schema <s> --ai-table <t> [options]}; shift
+schema="" ai="" at="created_at" cost="cost_usd" pfilter="" migdir="supabase/migrations" product="" slug="" bucket="" branch=1 update=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --schema) schema=$2; shift 2 ;;
+    --ai-table) ai=$2; shift 2 ;;
+    --ai-at) at=$2; shift 2 ;;
+    --ai-cost) cost=$2; shift 2 ;;
+    --product-filter) pfilter=$2; shift 2 ;;
+    --migrations) migdir=$2; shift 2 ;;
+    --product) product=$2; shift 2 ;;
+    --slug) slug=$2; shift 2 ;;
+    --bucket) bucket=$2; shift 2 ;;
+    --no-branch) branch=0; shift ;;
+    --update) update=1; shift ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+repo=$(cd "$repo" && pwd)
+[ -d "$repo/.git" ] || { echo "$repo isn't a git repo" >&2; exit 2; }
+version=$(cat "$KIT/MARKETING_HUB_VERSION")
+product=${product:-$(basename "$repo")}
+slug=${slug:-$(echo "$product" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')}
+bucket=${bucket:-$slug-marketing}
+if [ $update = 0 ]; then
+  [ -n "$schema" ] && [ -n "$ai" ] || { echo "--schema and --ai-table are needed (or --update)" >&2; exit 2; }
+fi
+if [ $branch = 1 ]; then
+  git -C "$repo" diff --quiet && git -C "$repo" diff --cached --quiet || { echo "$repo has uncommitted changes; commit or stash them first" >&2; exit 2; }
+  git -C "$repo" switch -c feat/marketing-hub
+fi
+
+python3 - "$KIT" "$repo" "$version" "$update" "$schema" "$ai" "$at" "$cost" "$pfilter" "$migdir" "$product" "$slug" "$bucket" <<'PY'
+import hashlib, json, os, re, shutil, sys
+kit, repo, version, update, schema, ai, at, cost, pfilter, migdir, product, slug, bucket = sys.argv[1:]
+update = update == "1"
+files_root = os.path.join(kit, "files")
+manifest = {"version": version, "kit": "jarvis-kit templates/marketing-hub", "files": {}}
+copied = 0
+for base, _, names in os.walk(files_root):
+    for n in sorted(names):
+        src = os.path.join(base, n)
+        rel = os.path.relpath(src, files_root)
+        dst = os.path.join(repo, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(src, dst)
+        manifest["files"][rel] = hashlib.sha256(open(src, "rb").read()).hexdigest()
+        copied += 1
+# The version constant the hub shows.
+vf = os.path.join(repo, "lib/marketing/version.ts")
+s = open(vf).read()
+s2 = re.sub(r'HUB_VERSION = "[^"]*"', f'HUB_VERSION = "{version}"', s)
+if s2 != s:
+    open(vf, "w").write(s2)
+    manifest["files"]["lib/marketing/version.ts"] = hashlib.sha256(s2.encode()).hexdigest()
+manifest["files"] = dict(sorted(manifest["files"].items()))
+open(os.path.join(repo, ".marketing-hub.json"), "w").write(json.dumps(manifest, indent=2) + "\n")
+print(f"copied {copied} kit files (version {version}) and wrote .marketing-hub.json")
+if update:
+    sys.exit(0)
+
+# docs/marketing templates: only the ones that are missing.
+added = []
+droot = os.path.join(kit, "docs")
+for base, _, names in os.walk(droot):
+    for n in names:
+        src = os.path.join(base, n)
+        rel = os.path.join("docs", os.path.relpath(src, droot))
+        dst = os.path.join(repo, rel)
+        # outreach may live under emails/ (an older layout): don't add a second one.
+        if rel == "docs/marketing/outreach.md" and os.path.exists(os.path.join(repo, "docs/marketing/emails/outreach.md")):
+            continue
+        # The sample post only goes into a repo with no posts yet.
+        pdir = os.path.dirname(dst)
+        if rel.startswith("docs/marketing/posts/w") and os.path.isdir(pdir) and any(f.startswith("w") for f in os.listdir(pdir)):
+            continue
+        if not os.path.exists(dst):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            t = open(src).read().replace("[FILL: Product]", product)
+            open(dst, "w").write(t)
+            added.append(rel)
+print(f"added {len(added)} docs templates: {', '.join(added) or 'none (all there)'}")
+
+cfg = os.path.join(repo, "marketing.config.ts")
+if not os.path.exists(cfg):
+    t = open(os.path.join(kit, "marketing.config.example.ts")).read()
+    for k, v in {"{{PRODUCT}}": product, "{{SLUG}}": slug, "{{BUCKET}}": bucket, "{{SCHEMA}}": schema, "{{AI_TABLE}}": ai}.items():
+        t = t.replace(k, v)
+    open(cfg, "w").write(t)
+    print("wrote marketing.config.ts: finish every FILL in it")
+else:
+    print("marketing.config.ts exists: kept")
+
+sql = open(os.path.join(kit, "migration/marketing_hub.sql")).read()
+for k, v in {"{{VERSION}}": version, "<s>": schema, "<ai_log>": ai, "<at>": at, "<cost>": cost, "<bucket>": bucket, "<product_filter>": pfilter}.items():
+    sql = sql.replace(k, v)
+mdir = os.path.join(repo, migdir)
+os.makedirs(mdir, exist_ok=True)
+existing = sorted(os.listdir(mdir))
+if any(re.search(r"marketing[-_]hub", f) and version.replace(".", "_") in f.replace(".", "_") for f in existing):
+    print("migration for this version already there: kept")
+else:
+    nums = [int(m.group(1)) for f in existing if (m := re.match(r"^(\d{3,})_", f))]
+    name = f"marketing-hub-v{version.replace('.', '-')}.sql"
+    if nums:
+        width = max(len(m.group(1)) for f in existing if (m := re.match(r"^(\d{3,})_", f)))
+        name = f"{max(nums) + 1:0{width}d}_marketing_hub_v{version.replace('.', '_')}.sql"
+    open(os.path.join(mdir, name), "w").write(sql)
+    print(f"wrote the migration {os.path.join(migdir, name)}")
+
+pkg = json.load(open(os.path.join(repo, "package.json")))
+deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+need = [p for p in ["react-markdown", "remark-gfm", "mediabunny", "gifenc", "sharp", "@supabase/supabase-js", "server-only", "tsx"] if p not in deps]
+if need:
+    print("install: npm install " + " ".join(p for p in need if p != "tsx") + ("  (and npm install -D tsx for the tests)" if "tsx" in need else ""))
+print("""next, by hand:
+  1. finish marketing.config.ts (admin gate, AI log writer, results adapter, theme, brand)
+  2. mount <MarketingHub /> from components/marketing-hub/hub in the admin page, behind its admin guard
+  3. ship docs/marketing with the API routes (next.config outputFileTracingIncludes: '/api/admin/marketing/**': ['./docs/**'])
+  4. add the tests to the repo's checks: npx tsx --test lib/marketing/tests/*.test.ts
+  5. back up the schema, apply the migration, write the docs, screenshots at 390 and 1280 px, open the PR""")
+PY
