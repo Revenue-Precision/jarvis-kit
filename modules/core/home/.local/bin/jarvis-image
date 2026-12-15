@@ -1,0 +1,2061 @@
+#!/usr/bin/env node
+"use strict";
+
+/**
+ * jarvis-image — local Nano Banana (Gemini native image) picture studio & CLI.
+ * Zero external dependencies; requires Node 20+.
+ */
+
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const { parseArgs } = require("node:util");
+
+const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+const DEFAULT_PORT = 4747;
+const MAX_BODY_BYTES = 60 * 1024 * 1024; // 60 MB for reference images / edit masks
+
+const CONFIG_DIR = path.join(os.homedir(), ".config", "jarvis");
+const KEY_ENV_FILE = path.join(CONFIG_DIR, "gemini.env");
+const PICTURES_DIR = path.join(os.homedir(), "Pictures", "Jarvis");
+
+// Gemini API image prices (USD per output picture, standard paid tier).
+const IMAGE_PRICES = {
+  "gemini-nano-banana-3": { "1K": 0.0336, "2K": 0.0504, "4K": 0.113, "8K": 0.3402 },
+  "gemini-nano-banana-2.1": { "1K": 0.0336, "2K": 0.0504, "4K": 0.113 },
+  "gemini-3.1-flash-image": { "512": 0.045, "1K": 0.067, "2K": 0.101, "4K": 0.151 },
+  "gemini-3-pro-image": { "1K": 0.134, "2K": 0.134, "4K": 0.24 },
+  "gemini-3.1-flash-lite-image": { "1K": 0.0336 },
+  "gemini-2.5-flash-image": { "1K": 0.039 },
+};
+
+const IMAGE_MODELS = [
+  {
+    alias: "nb3",
+    id: "gemini-nano-banana-3",
+    label: "Nano Banana 3",
+    sizes: ["1K", "2K", "4K", "8K"],
+    defaultSize: "1K",
+  },
+  {
+    alias: "nb21",
+    id: "gemini-nano-banana-2.1",
+    label: "Nano Banana 2.1",
+    sizes: ["1K", "2K", "4K"],
+    defaultSize: "1K",
+  },
+  {
+    alias: "flash",
+    id: "gemini-3.1-flash-image",
+    label: "Nano Banana 2 (Flash)",
+    sizes: ["1K", "2K", "4K"],
+    defaultSize: "1K",
+  },
+  {
+    alias: "pro",
+    id: "gemini-3-pro-image",
+    label: "Nano Banana Pro",
+    sizes: ["1K", "2K", "4K"],
+    defaultSize: "1K",
+  },
+  {
+    alias: "lite",
+    id: "gemini-3.1-flash-lite-image",
+    label: "Nano Banana 2 Lite",
+    sizes: [],
+    defaultSize: undefined,
+  },
+  {
+    alias: "legacy",
+    id: "gemini-2.5-flash-image",
+    label: "Nano Banana (original, ends 15 Mar 2027)",
+    sizes: [],
+    defaultSize: undefined,
+  },
+];
+
+const DEFAULT_MODEL_ID = "gemini-nano-banana-3";
+const STUDIO_ASPECTS = ["1:1", "16:9", "9:16", "4:5", "3:2"];
+const VALID_ASPECTS = new Set([
+  "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4",
+  "9:16", "16:9", "21:9", "1:4", "4:1", "1:8", "8:1",
+]);
+const VALID_SIZES = new Set(["512", "1K", "2K", "4K", "8K"]);
+
+const MIME_BY_EXT = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+};
+
+const MASK_INSTRUCTION_SUFFIX =
+  "Only change the area marked in the second image; keep everything else identical.";
+
+function imagePriceUsd(modelId, size) {
+  const row = IMAGE_PRICES[modelId];
+  if (!row) return null;
+  if (size && row[size] != null) return row[size];
+  return row["1K"] ?? Math.min(...Object.values(row));
+}
+
+function resolveModel(input) {
+  const raw = String(input || DEFAULT_MODEL_ID).trim();
+  const lower = raw.toLowerCase();
+  const match = IMAGE_MODELS.find(
+    (m) => m.alias === lower || m.id.toLowerCase() === lower,
+  );
+  if (match) return match;
+  return {
+    alias: null,
+    id: raw,
+    label: raw,
+    sizes: ["1K", "2K", "4K"],
+    defaultSize: undefined,
+  };
+}
+
+function printHelp() {
+  const modelLines = IMAGE_MODELS.map((m) => {
+    const p = imagePriceUsd(m.id, m.defaultSize || "1K");
+    const priceStr = p != null ? `$${p.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}` : "n/a";
+    return `    ${m.alias.padEnd(7)} ${m.id.padEnd(29)} ${m.label} (${priceStr} @ 1K)`;
+  }).join("\n");
+
+  console.log(`jarvis-image — local Nano Banana picture studio (Gemini native image API)
+
+Usage:
+  jarvis-image
+      Start the local picture studio on http://127.0.0.1:4747 (or next free port)
+      and open it in your browser.
+
+  jarvis-image "<prompt>" [options]
+      Generate picture(s) from the command line and print the saved file path(s).
+
+Options:
+  -m, --model <id>       Model alias or Gemini model ID (default: ${DEFAULT_MODEL_ID})
+  -a, --aspect <ratio>   Aspect ratio (default: 16:9). Studio: 1:1, 16:9, 9:16, 4:5, 3:2
+  -s, --size <size>      Output size: 1K, 2K, 4K (and 8K on Nano Banana 3)
+  -r, --ref <file>       Reference image path (PNG/JPG/WEBP); repeatable
+      --port <number>    Starting port for web studio (default: ${DEFAULT_PORT})
+      --no-open          Do not open the browser when starting the web studio
+  -h, --help             Show this help message
+
+Models:
+${modelLines}
+
+API key:
+  Reads GEMINI_API_KEY from the environment, else ~/.config/jarvis/gemini.env
+  (line: GEMINI_API_KEY=...). In the web studio you can paste it directly and
+  it is saved to ~/.config/jarvis/gemini.env with mode 600.
+
+Output:
+  Saved as PNG with a sidecar .json in ~/Pictures/Jarvis/
+`);
+}
+
+// --- API key management (never printed) ---
+
+function stripQuotes(val) {
+  const trimmed = val.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function readKeyFromEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) return "";
+  let content;
+  try {
+    content = fs.readFileSync(filePath, "utf8");
+  } catch {
+    return "";
+  }
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eqIdx = line.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const key = line.slice(0, eqIdx).trim().replace(/^export\s+/, "");
+    if (key === "GEMINI_API_KEY") {
+      return stripQuotes(line.slice(eqIdx + 1));
+    }
+  }
+  return "";
+}
+
+function resolveApiKey() {
+  const fromEnv = (process.env.GEMINI_API_KEY || "").trim();
+  if (fromEnv) return fromEnv;
+  return readKeyFromEnvFile(KEY_ENV_FILE);
+}
+
+function saveApiKey(rawKey) {
+  const cleaned = String(rawKey || "").trim().replace(/[\r\n]/g, "");
+  if (!cleaned) throw new Error("API key cannot be empty.");
+  fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  let lines = [];
+  if (fs.existsSync(KEY_ENV_FILE)) {
+    try {
+      lines = fs.readFileSync(KEY_ENV_FILE, "utf8").split(/\r?\n/);
+    } catch {
+      lines = [];
+    }
+  }
+  const kept = lines.filter((l) => {
+    const t = l.trim();
+    if (!t) return false;
+    const eq = t.indexOf("=");
+    if (eq > 0 && t.slice(0, eq).trim().replace(/^export\s+/, "") === "GEMINI_API_KEY") {
+      return false;
+    }
+    return true;
+  });
+  kept.push(`GEMINI_API_KEY=${cleaned}`);
+  fs.writeFileSync(KEY_ENV_FILE, kept.join("\n") + "\n", { mode: 0o600 });
+  try {
+    fs.chmodSync(KEY_ENV_FILE, 0o600);
+  } catch {
+    // Windows chmod is best-effort
+  }
+}
+
+// --- Gemini API request & response ---
+
+function imagePayload({ prompt, aspect, size, refs }) {
+  const imageConfig = {};
+  if (aspect) imageConfig.aspectRatio = aspect;
+  if (size) imageConfig.imageSize = size;
+  const generationConfig = { responseModalities: ["TEXT", "IMAGE"] };
+  if (Object.keys(imageConfig).length > 0) {
+    generationConfig.imageConfig = imageConfig;
+  }
+  return {
+    contents: [
+      {
+        role: "user",
+        parts: [
+          ...(refs || []).map((r) => ({
+            inlineData: { mimeType: r.mimeType, data: r.data },
+          })),
+          { text: prompt },
+        ],
+      },
+    ],
+    generationConfig,
+  };
+}
+
+function parseImageResponse(body) {
+  const parts = body?.candidates?.[0]?.content?.parts || [];
+  const images = parts
+    .filter((p) => p?.inlineData?.data && /^image\//.test(p.inlineData.mimeType || ""))
+    .map((p) => ({
+      mimeType: String(p.inlineData.mimeType),
+      data: String(p.inlineData.data),
+    }));
+  const notes = parts
+    .filter((p) => typeof p?.text === "string" && p.text.trim())
+    .map((p) => String(p.text).trim());
+  if (images.length) return { images, notes };
+  const reason =
+    body?.candidates?.[0]?.finishReason ||
+    body?.promptFeedback?.blockReason ||
+    "no image returned";
+  return {
+    images,
+    notes,
+    error: `No image returned (${reason})${notes.length ? `: ${notes.join(" ")}` : ""}`,
+  };
+}
+
+async function callGeminiImage({ apiKey, modelId, payload }) {
+  const url = `${GEMINI_BASE_URL}/models/${encodeURIComponent(modelId)}:generateContent`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey,
+    },
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = body?.error?.message || res.statusText || "Request failed";
+    throw new Error(`HTTP ${res.status}: ${msg}`);
+  }
+  return body;
+}
+
+function normalizeBase64Image(input, fallbackMime = "image/png") {
+  if (!input) return null;
+  if (typeof input === "object" && input.data) {
+    return {
+      mimeType: String(input.mimeType || fallbackMime),
+      data: String(input.data).replace(/^data:[^;]+;base64,/, "").trim(),
+    };
+  }
+  const str = String(input).trim();
+  if (!str) return null;
+  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s.exec(str);
+  if (match) {
+    return { mimeType: match[1], data: match[2].trim() };
+  }
+  return { mimeType: fallbackMime, data: str };
+}
+
+function loadReferenceFile(filePath) {
+  const resolved = path.resolve(filePath);
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`Reference image not found: ${filePath}`);
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  const mimeType = MIME_BY_EXT[ext];
+  if (!mimeType) {
+    throw new Error(
+      `Unsupported reference image format "${ext}" for ${filePath} (use .png, .jpg, or .webp)`,
+    );
+  }
+  return { mimeType, data: fs.readFileSync(resolved).toString("base64") };
+}
+
+function sniffImageMime(buf, fallback = "image/png") {
+  if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return "image/png";
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buf.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return "image/webp";
+  }
+  return fallback;
+}
+
+// --- Storage & Gallery (~/Pictures/Jarvis) ---
+
+function localStamp(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return (
+    `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}` +
+    `-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
+  );
+}
+
+function promptWordsSlug(text) {
+  const words = String(text || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 6);
+  const joined = words.join("-").slice(0, 48).replace(/-+$/, "");
+  return joined || "picture";
+}
+
+function uniquePngPath(promptText, suffixIndex = 0) {
+  fs.mkdirSync(PICTURES_DIR, { recursive: true });
+  const base = `${localStamp()}-${promptWordsSlug(promptText)}`;
+  let attempt = suffixIndex;
+  while (true) {
+    const suffix = attempt > 0 ? `-${attempt + 1}` : "";
+    const filename = `${base}${suffix}.png`;
+    const fullPath = path.join(PICTURES_DIR, filename);
+    if (!fs.existsSync(fullPath)) return { filename, fullPath };
+    attempt += 1;
+  }
+}
+
+function sidecarPathFor(imagePath) {
+  return imagePath.replace(/\.[^.]+$/, ".json");
+}
+
+function saveGeneratedImage({ base64Data, prompt, model, aspect, size, price, editOf, notes }) {
+  const { filename, fullPath } = uniquePngPath(prompt);
+  const buf = Buffer.from(base64Data, "base64");
+  fs.writeFileSync(fullPath, buf);
+
+  const meta = {
+    prompt,
+    model,
+    aspect: aspect || null,
+    size: size || null,
+    price: price != null ? price : null,
+    createdAt: new Date().toISOString(),
+  };
+  if (editOf) meta.editOf = editOf;
+  if (notes && notes.length) meta.notes = notes;
+
+  fs.writeFileSync(sidecarPathFor(fullPath), JSON.stringify(meta, null, 2) + "\n", "utf8");
+  return { filename, fullPath, meta };
+}
+
+function safeImagePath(filename) {
+  if (typeof filename !== "string" || !filename) return null;
+  if (
+    filename.includes("..") ||
+    filename.includes("/") ||
+    filename.includes("\\") ||
+    filename.includes("\0")
+  ) {
+    return null;
+  }
+  if (path.basename(filename) !== filename) return null;
+  const resolvedDir = path.resolve(PICTURES_DIR);
+  const target = path.resolve(resolvedDir, filename);
+  if (!target.startsWith(resolvedDir + path.sep)) return null;
+  if (!fs.existsSync(target)) return null;
+  try {
+    const realDir = fs.realpathSync(resolvedDir);
+    const realTarget = fs.realpathSync(target);
+    if (!realTarget.startsWith(realDir + path.sep)) return null;
+    if (!fs.statSync(realTarget).isFile()) return null;
+    return realTarget;
+  } catch {
+    return null;
+  }
+}
+
+function readGalleryItem(filename) {
+  const fullPath = path.join(PICTURES_DIR, filename);
+  let stat;
+  try {
+    stat = fs.statSync(fullPath);
+  } catch {
+    return null;
+  }
+  if (!stat.isFile()) return null;
+
+  let meta = {};
+  const scPath = sidecarPathFor(fullPath);
+  if (fs.existsSync(scPath)) {
+    try {
+      meta = JSON.parse(fs.readFileSync(scPath, "utf8")) || {};
+    } catch {
+      meta = {};
+    }
+  }
+  const modelInfo = meta.model ? resolveModel(meta.model) : null;
+  return {
+    filename,
+    url: `/img/${encodeURIComponent(filename)}`,
+    prompt: meta.prompt || "",
+    model: meta.model || "",
+    modelLabel: modelInfo ? modelInfo.label : meta.model || "",
+    aspect: meta.aspect || "",
+    size: meta.size || "",
+    price: meta.price != null ? meta.price : null,
+    editOf: meta.editOf || null,
+    createdAt: meta.createdAt || stat.mtime.toISOString(),
+    mtimeMs: stat.mtimeMs,
+  };
+}
+
+function listGallery() {
+  if (!fs.existsSync(PICTURES_DIR)) return [];
+  let entries;
+  try {
+    entries = fs.readdirSync(PICTURES_DIR);
+  } catch {
+    return [];
+  }
+  const items = [];
+  for (const name of entries) {
+    if (!/\.(png|jpe?g|webp)$/i.test(name)) continue;
+    const item = readGalleryItem(name);
+    if (item) items.push(item);
+  }
+  items.sort((a, b) => b.mtimeMs - a.mtimeMs || b.filename.localeCompare(a.filename));
+  return items.map(({ mtimeMs, ...rest }) => rest);
+}
+
+// --- Core generate & edit operations ---
+
+async function runGenerate({ prompt, model, aspect, size, refs }) {
+  const apiKey = resolveApiKey();
+  if (!apiKey) {
+    const err = new Error("No Gemini API key configured. Set GEMINI_API_KEY or save it in ~/.config/jarvis/gemini.env.");
+    err.statusCode = 400;
+    throw err;
+  }
+  const cleanPrompt = String(prompt || "").trim();
+  if (!cleanPrompt) {
+    const err = new Error("Prompt is required.");
+    err.statusCode = 400;
+    throw err;
+  }
+  const modelInfo = resolveModel(model);
+  const chosenAspect = String(aspect || "16:9").trim();
+  if (!VALID_ASPECTS.has(chosenAspect)) {
+    const err = new Error(`Invalid aspect ratio "${chosenAspect}".`);
+    err.statusCode = 400;
+    throw err;
+  }
+
+  let chosenSize;
+  if (modelInfo.sizes.length > 0) {
+    const requestedSize = size ? String(size).trim().toUpperCase() : modelInfo.defaultSize;
+    if (requestedSize && !VALID_SIZES.has(requestedSize)) {
+      const err = new Error(`Invalid size "${requestedSize}".`);
+      err.statusCode = 400;
+      throw err;
+    }
+    chosenSize = requestedSize;
+  } else {
+    chosenSize = undefined;
+  }
+
+  const normRefs = (refs || [])
+    .map((r) => normalizeBase64Image(r, "image/png"))
+    .filter(Boolean);
+
+  const payload = imagePayload({
+    prompt: cleanPrompt,
+    aspect: chosenAspect,
+    size: chosenSize,
+    refs: normRefs,
+  });
+
+  const response = await callGeminiImage({ apiKey, modelId: modelInfo.id, payload });
+  const parsed = parseImageResponse(response);
+  if (parsed.error) throw new Error(parsed.error);
+
+  const price = imagePriceUsd(modelInfo.id, chosenSize || "1K");
+  const saved = parsed.images.map((img) =>
+    saveGeneratedImage({
+      base64Data: img.data,
+      prompt: cleanPrompt,
+      model: modelInfo.id,
+      aspect: chosenAspect,
+      size: chosenSize || null,
+      price,
+      notes: parsed.notes,
+    }),
+  );
+
+  return { saved, notes: parsed.notes };
+}
+
+async function runEdit({ image, instruction, mask, model }) {
+  const apiKey = resolveApiKey();
+  if (!apiKey) {
+    const err = new Error("No Gemini API key configured. Set GEMINI_API_KEY or save it in ~/.config/jarvis/gemini.env.");
+    err.statusCode = 400;
+    throw err;
+  }
+  const cleanInstruction = String(instruction || "").trim();
+  if (!cleanInstruction) {
+    const err = new Error("Edit instruction is required.");
+    err.statusCode = 400;
+    throw err;
+  }
+  const sourcePath = safeImagePath(image);
+  if (!sourcePath) {
+    const err = new Error("Source picture not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+
+  // Inherit original metadata when available
+  let origMeta = {};
+  const origSidecar = sidecarPathFor(sourcePath);
+  if (fs.existsSync(origSidecar)) {
+    try {
+      origMeta = JSON.parse(fs.readFileSync(origSidecar, "utf8")) || {};
+    } catch {
+      origMeta = {};
+    }
+  }
+
+  const modelInfo = resolveModel(model || origMeta.model || DEFAULT_MODEL_ID);
+  const chosenAspect = origMeta.aspect && VALID_ASPECTS.has(origMeta.aspect) ? origMeta.aspect : undefined;
+  const chosenSize =
+    modelInfo.sizes.length > 0
+      ? origMeta.size && modelInfo.sizes.includes(origMeta.size)
+        ? origMeta.size
+        : modelInfo.defaultSize
+      : undefined;
+
+  const sourceBuf = fs.readFileSync(sourcePath);
+  const sourceMime = sniffImageMime(sourceBuf, "image/png");
+  const refs = [{ mimeType: sourceMime, data: sourceBuf.toString("base64") }];
+
+  const normMask = mask ? normalizeBase64Image(mask, "image/png") : null;
+  let editPrompt = cleanInstruction;
+  if (normMask) {
+    refs.push(normMask);
+    editPrompt = `${cleanInstruction}\n\n${MASK_INSTRUCTION_SUFFIX}`;
+  }
+
+  const payload = imagePayload({
+    prompt: editPrompt,
+    aspect: chosenAspect,
+    size: chosenSize,
+    refs,
+  });
+
+  const response = await callGeminiImage({ apiKey, modelId: modelInfo.id, payload });
+  const parsed = parseImageResponse(response);
+  if (parsed.error) throw new Error(parsed.error);
+
+  const price = imagePriceUsd(modelInfo.id, chosenSize || "1K");
+  const saved = parsed.images.map((img) =>
+    saveGeneratedImage({
+      base64Data: img.data,
+      prompt: cleanInstruction,
+      model: modelInfo.id,
+      aspect: chosenAspect || null,
+      size: chosenSize || null,
+      price,
+      editOf: image,
+      notes: parsed.notes,
+    }),
+  );
+
+  return { saved, notes: parsed.notes };
+}
+
+// --- Browser opener ---
+
+function openBrowser(url) {
+  let cmd;
+  let args;
+  if (process.platform === "darwin") {
+    cmd = "open";
+    args = [url];
+  } else if (process.platform === "win32") {
+    cmd = "cmd";
+    args = ["/c", "start", "", url];
+  } else {
+    cmd = "xdg-open";
+    args = [url];
+  }
+  try {
+    const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
+    child.on("error", () => {});
+    child.unref();
+  } catch {
+    // Ignore browser launch errors; URL is already printed.
+  }
+}
+
+// --- HTTP helpers ---
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  res.end(body);
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > MAX_BODY_BYTES) {
+        const err = new Error("Request body too large.");
+        err.statusCode = 413;
+        reject(err);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        const err = new Error("Invalid JSON body.");
+        err.statusCode = 400;
+        reject(err);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+// --- Embedded Studio HTML Page (no CDN, no external requests) ---
+
+const STUDIO_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Jarvis Picture Studio</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --surface-2: #eef0f4;
+    --border: #d9dde5;
+    --text: #161922;
+    --muted: #5c6475;
+    --accent: #e5a000;
+    --accent-fg: #161306;
+    --accent-hover: #f2ae12;
+    --danger: #d13438;
+    --danger-bg: rgba(209, 52, 56, 0.1);
+    --ok: #17804c;
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.05);
+    --radius: 12px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1116;
+      --surface: #171a21;
+      --surface-2: #20242e;
+      --border: #2c313f;
+      --text: #eef1f7;
+      --muted: #939cad;
+      --accent: #f2b705;
+      --accent-fg: #161306;
+      --accent-hover: #ffc829;
+      --danger: #ff6b6b;
+      --danger-bg: rgba(255, 107, 107, 0.14);
+      --ok: #3ad187;
+      --shadow: 0 1px 3px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 14px;
+    line-height: 1.45;
+    min-height: 100vh;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 22px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    position: sticky;
+    top: 0;
+    z-index: 20;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 650;
+    font-size: 16px;
+    letter-spacing: -0.01em;
+  }
+  .brand-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 3px rgba(242, 183, 5, 0.22);
+  }
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  .key-banner {
+    max-width: 1360px;
+    margin: 16px auto 0;
+    padding: 0 22px;
+  }
+  .key-card {
+    background: var(--surface);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    box-shadow: var(--shadow);
+  }
+  .key-card strong { font-size: 14px; }
+  .key-card p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+  .key-form {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
+    flex: 1 1 320px;
+    max-width: 480px;
+  }
+  .key-form input {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 11px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+  }
+  main {
+    max-width: 1360px;
+    margin: 0 auto;
+    padding: 20px 22px 40px;
+    display: grid;
+    grid-template-columns: 380px 1fr;
+    gap: 22px;
+    align-items: start;
+  }
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+  }
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px;
+    box-shadow: var(--shadow);
+  }
+  .field { margin-bottom: 15px; }
+  .field:last-child { margin-bottom: 0; }
+  label.lbl {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  textarea, select, input[type="text"] {
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    font: inherit;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  textarea:focus, select:focus, input[type="text"]:focus, .key-form input:focus {
+    border-color: var(--accent);
+  }
+  textarea { resize: vertical; min-height: 112px; }
+  .seg-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .seg-btn {
+    flex: 1 1 0;
+    min-width: 52px;
+    padding: 7px 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 550;
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  .seg-btn:hover { background: var(--surface-2); }
+  .seg-btn.active {
+    background: var(--accent);
+    color: var(--accent-fg);
+    border-color: var(--accent);
+  }
+  .seg-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .ref-drop {
+    border: 1.5px dashed var(--border);
+    border-radius: 9px;
+    padding: 10px 12px;
+    text-align: center;
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 12.5px;
+    background: var(--bg);
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .ref-drop:hover, .ref-drop.drag {
+    border-color: var(--accent);
+    color: var(--text);
+  }
+  .ref-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .ref-thumb {
+    position: relative;
+    width: 64px;
+    height: 64px;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  .ref-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .ref-thumb button {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 20px;
+    height: 20px;
+    border: none;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.72);
+    color: #fff;
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--surface-2);
+    color: var(--text);
+    padding: 9px 14px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+    transition: background 0.12s, opacity 0.12s;
+  }
+  .btn:hover:not(:disabled) { filter: brightness(1.06); }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); filter: none; }
+  .btn-sm { padding: 6px 10px; font-size: 12.5px; border-radius: 7px; }
+  .btn-block { width: 100%; padding: 11px 16px; }
+  .spinner {
+    width: 15px;
+    height: 15px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    display: inline-block;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .err {
+    margin-top: 10px;
+    padding: 9px 11px;
+    border-radius: 8px;
+    background: var(--danger-bg);
+    color: var(--danger);
+    font-size: 12.5px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .hidden { display: none !important; }
+
+  /* Gallery */
+  .gallery-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .gallery-head h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
+  }
+  .gallery-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 14px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    cursor: pointer;
+    transition: transform 0.12s, border-color 0.12s;
+    display: flex;
+    flex-direction: column;
+  }
+  .card:hover {
+    transform: translateY(-2px);
+    border-color: var(--accent);
+  }
+  .card-img-wrap {
+    aspect-ratio: 4 / 3;
+    background: var(--surface-2);
+    overflow: hidden;
+    position: relative;
+  }
+  .card-img-wrap img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .badge {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.72);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .card-body {
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .card-prompt {
+    font-size: 12.5px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .card-meta {
+    font-size: 11.5px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .empty {
+    text-align: center;
+    padding: 56px 20px;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+  }
+
+  /* Lightbox / Large view */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(8, 10, 14, 0.8);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    padding: 18px;
+  }
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    max-width: 1120px;
+    width: 100%;
+    max-height: 94vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  }
+  .modal-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .modal-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .modal-body {
+    padding: 16px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
+  .stage-wrap {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
+    line-height: 0;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #000;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .stage-wrap img {
+    display: block;
+    max-width: 100%;
+    max-height: 62vh;
+    width: auto;
+    height: auto;
+    pointer-events: none;
+  }
+  #maskCanvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    cursor: crosshair;
+    touch-action: none;
+  }
+  .edit-bar {
+    width: 100%;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .edit-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .edit-tools label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .edit-tools input[type="range"] { width: 120px; accent-color: var(--accent); }
+  .edit-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .edit-row input[type="text"] { flex: 1 1 260px; }
+  .modal-meta {
+    width: 100%;
+    font-size: 12.5px;
+    color: var(--muted);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .modal-meta strong { color: var(--text); font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="brand-dot"></span>
+    <span>Jarvis Picture Studio</span>
+  </div>
+  <div class="header-right">
+    <span id="dirLabel">~/Pictures/Jarvis</span>
+    <button type="button" class="btn btn-sm" id="toggleKeyBtn">API key</button>
+  </div>
+</header>
+
+<div class="key-banner hidden" id="keyBanner">
+  <div class="key-card">
+    <div>
+      <strong>Gemini API key</strong>
+      <p>Saved locally to <code>~/.config/jarvis/gemini.env</code> (mode 600). Never printed or shared.</p>
+    </div>
+    <form class="key-form" id="keyForm">
+      <input type="password" id="keyInput" placeholder="Paste your Gemini API key..." autocomplete="off" required />
+      <button type="submit" class="btn btn-primary btn-sm" id="keySaveBtn">Save</button>
+    </form>
+  </div>
+  <div class="err hidden" id="keyErr"></div>
+</div>
+
+<main>
+  <section class="panel">
+    <form id="genForm">
+      <div class="field">
+        <label class="lbl" for="promptInput">
+          <span>Prompt</span>
+          <span style="font-weight:400;">Cmd/Ctrl + Enter</span>
+        </label>
+        <textarea id="promptInput" placeholder="Describe the picture you want..." required></textarea>
+      </div>
+
+      <div class="field">
+        <label class="lbl" for="modelSelect">Model (price per picture)</label>
+        <select id="modelSelect"></select>
+      </div>
+
+      <div class="field">
+        <label class="lbl">Aspect ratio</label>
+        <div class="seg-row" id="aspectRow"></div>
+      </div>
+
+      <div class="field">
+        <label class="lbl">
+          <span>Size</span>
+          <span id="sizeNote" style="font-weight:400;"></span>
+        </label>
+        <div class="seg-row" id="sizeRow"></div>
+      </div>
+
+      <div class="field">
+        <label class="lbl">Add reference pictures</label>
+        <div class="ref-drop" id="refDrop">
+          Click or drop PNG / JPG / WEBP reference pictures
+          <input type="file" id="refInput" accept="image/png,image/jpeg,image/webp" multiple class="hidden" />
+        </div>
+        <div class="ref-list" id="refList"></div>
+      </div>
+
+      <button type="submit" class="btn btn-primary btn-block" id="genBtn">
+        <span class="spinner hidden" id="genSpin"></span>
+        <span id="genLabel">Generate</span>
+      </button>
+      <div class="err hidden" id="genErr"></div>
+    </form>
+  </section>
+
+  <section>
+    <div class="gallery-head">
+      <h2 id="galleryTitle">Gallery</h2>
+      <button type="button" class="btn btn-sm" id="refreshBtn">Refresh</button>
+    </div>
+    <div id="galleryGrid" class="gallery-grid"></div>
+    <div id="galleryEmpty" class="empty hidden">
+      No pictures yet. Write a prompt on the left to generate your first one.
+    </div>
+  </section>
+</main>
+
+<div class="modal-backdrop hidden" id="modalBackdrop">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-top">
+      <strong id="modalTitle" style="font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></strong>
+      <div class="modal-actions">
+        <a class="btn btn-sm" id="downloadBtn" download>Download</a>
+        <button type="button" class="btn btn-sm" id="editToggleBtn">Edit</button>
+        <button type="button" class="btn btn-sm" id="closeModalBtn">Close</button>
+      </div>
+    </div>
+    <div class="modal-body">
+      <div class="stage-wrap" id="stageWrap">
+        <img id="modalImg" alt="" />
+        <canvas id="maskCanvas" class="hidden"></canvas>
+      </div>
+
+      <div class="edit-bar hidden" id="editBar">
+        <div class="edit-tools">
+          <span>Paint over the area to change (optional):</span>
+          <label>
+            Brush
+            <input type="range" id="brushSize" min="8" max="96" value="32" />
+            <span id="brushVal">32px</span>
+          </label>
+          <button type="button" class="btn btn-sm" id="clearMaskBtn">Clear paint</button>
+        </div>
+        <form class="edit-row" id="editForm">
+          <input type="text" id="editInput" placeholder="Describe what to change..." required />
+          <button type="submit" class="btn btn-primary" id="applyEditBtn">
+            <span class="spinner hidden" id="editSpin"></span>
+            <span id="applyEditLabel">Apply</span>
+          </button>
+        </form>
+        <div class="err hidden" id="editErr"></div>
+      </div>
+
+      <div class="modal-meta" id="modalMeta"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const state = {
+    models: [],
+    hasKey: true,
+    selectedModel: "",
+    selectedAspect: "16:9",
+    selectedSize: "1K",
+    refs: [], // { name, dataUrl }
+    gallery: [],
+    current: null,
+    editMode: false,
+    painting: false,
+    hasStrokes: false,
+    lastPt: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function fmtPrice(p) {
+    if (p == null) return "";
+    const s = p < 0.1 ? p.toFixed(4).replace(/0+$/, "") : p.toFixed(3).replace(/0+$/, "");
+    return "$" + (s.endsWith(".") ? s + "0" : s);
+  }
+
+  function showErr(el, msg) {
+    if (!msg) {
+      el.textContent = "";
+      el.classList.add("hidden");
+    } else {
+      el.textContent = msg;
+      el.classList.remove("hidden");
+    }
+  }
+
+  function currentModelObj() {
+    return state.models.find((m) => m.id === state.selectedModel) || state.models[0];
+  }
+
+  function priceFor(model, size) {
+    if (!model || !model.prices) return null;
+    if (size && model.prices[size] != null) return model.prices[size];
+    return model.prices["1K"] ?? null;
+  }
+
+  function renderModels() {
+    const sel = $("modelSelect");
+    const prev = state.selectedModel;
+    sel.innerHTML = "";
+    for (const m of state.models) {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      const p = priceFor(m, m.sizes.length ? state.selectedSize : "1K");
+      opt.textContent = p != null ? m.label + " — " + fmtPrice(p) + "/pic" : m.label;
+      sel.appendChild(opt);
+    }
+    if (prev && state.models.some((m) => m.id === prev)) {
+      sel.value = prev;
+    } else if (state.models.length) {
+      state.selectedModel = state.models[0].id;
+      sel.value = state.selectedModel;
+    }
+    updateGenerateLabel();
+  }
+
+  function renderAspects(aspects) {
+    const row = $("aspectRow");
+    row.innerHTML = "";
+    for (const a of aspects) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "seg-btn" + (a === state.selectedAspect ? " active" : "");
+      btn.textContent = a;
+      btn.addEventListener("click", () => {
+        state.selectedAspect = a;
+        for (const el of row.querySelectorAll(".seg-btn")) {
+          el.classList.toggle("active", el.textContent === a);
+        }
+      });
+      row.appendChild(btn);
+    }
+  }
+
+  function renderSizes() {
+    const m = currentModelObj();
+    const row = $("sizeRow");
+    const note = $("sizeNote");
+    row.innerHTML = "";
+    const sizes = m && m.sizes && m.sizes.length ? m.sizes : [];
+    if (!sizes.length) {
+      note.textContent = "Fixed size for this model";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "seg-btn active";
+      btn.textContent = "Default";
+      btn.disabled = true;
+      row.appendChild(btn);
+      state.selectedSize = "";
+      renderModels();
+      return;
+    }
+    note.textContent = "";
+    if (!sizes.includes(state.selectedSize)) {
+      state.selectedSize = m.defaultSize || sizes[0];
+    }
+    for (const s of sizes) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "seg-btn" + (s === state.selectedSize ? " active" : "");
+      btn.textContent = s;
+      btn.addEventListener("click", () => {
+        state.selectedSize = s;
+        for (const el of row.querySelectorAll(".seg-btn")) {
+          el.classList.toggle("active", el.textContent === s);
+        }
+        renderModels();
+      });
+      row.appendChild(btn);
+    }
+    renderModels();
+  }
+
+  function updateGenerateLabel() {
+    const m = currentModelObj();
+    const p = priceFor(m, state.selectedSize || "1K");
+    $("genLabel").textContent = p != null ? "Generate · " + fmtPrice(p) : "Generate";
+  }
+
+  function renderRefs() {
+    const list = $("refList");
+    list.innerHTML = "";
+    state.refs.forEach((r, idx) => {
+      const div = document.createElement("div");
+      div.className = "ref-thumb";
+      const img = document.createElement("img");
+      img.src = r.dataUrl;
+      img.alt = r.name;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = "×";
+      rm.title = "Remove";
+      rm.addEventListener("click", () => {
+        state.refs.splice(idx, 1);
+        renderRefs();
+      });
+      div.appendChild(img);
+      div.appendChild(rm);
+      list.appendChild(div);
+    });
+  }
+
+  function addFiles(files) {
+    for (const file of files) {
+      if (!/^image\\/(png|jpeg|webp)$/.test(file.type)) continue;
+      const reader = new FileReader();
+      reader.onload = () => {
+        state.refs.push({ name: file.name, dataUrl: String(reader.result) });
+        renderRefs();
+      };
+      reader.readAsDataURL(file);
+    }
+  }
+
+  function renderGallery() {
+    const grid = $("galleryGrid");
+    const empty = $("galleryEmpty");
+    $("galleryTitle").textContent = "Gallery (" + state.gallery.length + ")";
+    grid.innerHTML = "";
+    if (!state.gallery.length) {
+      empty.classList.remove("hidden");
+      return;
+    }
+    empty.classList.add("hidden");
+    for (const item of state.gallery) {
+      const card = document.createElement("div");
+      card.className = "card";
+      card.addEventListener("click", () => openModal(item));
+
+      const wrap = document.createElement("div");
+      wrap.className = "card-img-wrap";
+      const img = document.createElement("img");
+      img.src = item.url;
+      img.loading = "lazy";
+      img.alt = item.prompt || item.filename;
+      wrap.appendChild(img);
+      if (item.editOf) {
+        const badge = document.createElement("span");
+        badge.className = "badge";
+        badge.textContent = "Edit";
+        wrap.appendChild(badge);
+      }
+
+      const body = document.createElement("div");
+      body.className = "card-body";
+      const pr = document.createElement("div");
+      pr.className = "card-prompt";
+      pr.textContent = item.prompt || item.filename;
+      const meta = document.createElement("div");
+      meta.className = "card-meta";
+      const left = document.createElement("span");
+      left.textContent = item.modelLabel || item.model || "";
+      const right = document.createElement("span");
+      right.textContent = [item.aspect, item.size, fmtPrice(item.price)].filter(Boolean).join(" · ");
+      meta.appendChild(left);
+      meta.appendChild(right);
+
+      body.appendChild(pr);
+      body.appendChild(meta);
+      card.appendChild(wrap);
+      card.appendChild(body);
+      grid.appendChild(card);
+    }
+  }
+
+  async function loadGallery() {
+    const res = await fetch("/api/gallery");
+    if (!res.ok) return;
+    const data = await res.json();
+    state.gallery = data.images || [];
+    renderGallery();
+  }
+
+  // --- Modal & Paint-to-Edit ---
+
+  function clearCanvas() {
+    const canvas = $("maskCanvas");
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    state.hasStrokes = false;
+  }
+
+  function syncCanvasSize() {
+    const img = $("modalImg");
+    const canvas = $("maskCanvas");
+    if (!img.naturalWidth || !img.naturalHeight) return;
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    clearCanvas();
+  }
+
+  function setEditMode(on) {
+    state.editMode = on;
+    $("editBar").classList.toggle("hidden", !on);
+    $("maskCanvas").classList.toggle("hidden", !on);
+    $("editToggleBtn").classList.toggle("btn-primary", on);
+    showErr($("editErr"), "");
+    if (on) {
+      syncCanvasSize();
+      $("editInput").focus();
+    }
+  }
+
+  function openModal(item) {
+    state.current = item;
+    $("modalTitle").textContent = item.filename;
+    const img = $("modalImg");
+    img.onload = () => {
+      if (state.editMode) syncCanvasSize();
+    };
+    img.src = item.url;
+    $("downloadBtn").href = item.url;
+    $("downloadBtn").download = item.filename;
+    $("editInput").value = "";
+    setEditMode(false);
+
+    const metaEl = $("modalMeta");
+    metaEl.innerHTML = "";
+    if (item.prompt) {
+      const p = document.createElement("div");
+      const s = document.createElement("strong");
+      s.textContent = "Prompt: ";
+      p.appendChild(s);
+      p.appendChild(document.createTextNode(item.prompt));
+      metaEl.appendChild(p);
+    }
+    const details = [
+      item.modelLabel || item.model,
+      item.aspect,
+      item.size,
+      item.price != null ? fmtPrice(item.price) : "",
+      item.editOf ? "Edit of " + item.editOf : "",
+    ].filter(Boolean).join(" · ");
+    if (details) {
+      const d = document.createElement("div");
+      d.textContent = details;
+      metaEl.appendChild(d);
+    }
+
+    $("modalBackdrop").classList.remove("hidden");
+  }
+
+  function closeModal() {
+    $("modalBackdrop").classList.add("hidden");
+    state.current = null;
+    setEditMode(false);
+  }
+
+  function canvasPoint(ev) {
+    const canvas = $("maskCanvas");
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (ev.clientX - rect.left) * (canvas.width / rect.width),
+      y: (ev.clientY - rect.top) * (canvas.height / rect.height),
+      scale: canvas.width / rect.width,
+    };
+  }
+
+  function drawStroke(from, to, scale) {
+    const canvas = $("maskCanvas");
+    const ctx = canvas.getContext("2d");
+    const radius = Number($("brushSize").value) * scale;
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = radius;
+    ctx.strokeStyle = "rgba(255, 72, 72, 0.72)";
+    ctx.fillStyle = "rgba(255, 72, 72, 0.72)";
+    ctx.beginPath();
+    if (from.x === to.x && from.y === to.y) {
+      ctx.arc(to.x, to.y, radius / 2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+    state.hasStrokes = true;
+  }
+
+  function exportMaskDataUrl() {
+    if (!state.hasStrokes) return null;
+    const src = $("maskCanvas");
+    const out = document.createElement("canvas");
+    out.width = src.width;
+    out.height = src.height;
+    const octx = out.getContext("2d");
+    // Draw painted strokes as solid white on solid black background
+    const tmp = document.createElement("canvas");
+    tmp.width = src.width;
+    tmp.height = src.height;
+    const tctx = tmp.getContext("2d");
+    tctx.drawImage(src, 0, 0);
+    tctx.globalCompositeOperation = "source-in";
+    tctx.fillStyle = "#ffffff";
+    tctx.fillRect(0, 0, tmp.width, tmp.height);
+
+    octx.fillStyle = "#000000";
+    octx.fillRect(0, 0, out.width, out.height);
+    octx.drawImage(tmp, 0, 0);
+    return out.toDataURL("image/png");
+  }
+
+  // --- Event wiring ---
+
+  $("toggleKeyBtn").addEventListener("click", () => {
+    $("keyBanner").classList.toggle("hidden");
+    if (!$("keyBanner").classList.contains("hidden")) $("keyInput").focus();
+  });
+
+  $("keyForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showErr($("keyErr"), "");
+    const key = $("keyInput").value.trim();
+    if (!key) return;
+    $("keySaveBtn").disabled = true;
+    try {
+      const res = await fetch("/api/key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to save key.");
+      state.hasKey = true;
+      $("keyInput").value = "";
+      $("keyBanner").classList.add("hidden");
+    } catch (err) {
+      showErr($("keyErr"), err.message || String(err));
+    } finally {
+      $("keySaveBtn").disabled = false;
+    }
+  });
+
+  $("modelSelect").addEventListener("change", (e) => {
+    state.selectedModel = e.target.value;
+    renderSizes();
+  });
+
+  $("promptInput").addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      $("genForm").requestSubmit();
+    }
+  });
+
+  const refDrop = $("refDrop");
+  refDrop.addEventListener("click", () => $("refInput").click());
+  $("refInput").addEventListener("change", (e) => {
+    addFiles(e.target.files || []);
+    e.target.value = "";
+  });
+  refDrop.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    refDrop.classList.add("drag");
+  });
+  refDrop.addEventListener("dragleave", () => refDrop.classList.remove("drag"));
+  refDrop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    refDrop.classList.remove("drag");
+    addFiles(e.dataTransfer.files || []);
+  });
+
+  $("genForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showErr($("genErr"), "");
+    const prompt = $("promptInput").value.trim();
+    if (!prompt) return;
+    $("genBtn").disabled = true;
+    $("genSpin").classList.remove("hidden");
+    try {
+      const res = await fetch("/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt,
+          model: state.selectedModel,
+          aspect: state.selectedAspect,
+          size: state.selectedSize || undefined,
+          refs: state.refs.map((r) => r.dataUrl),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Generation failed.");
+      await loadGallery();
+      if (data.images && data.images[0]) {
+        openModal(data.images[0]);
+      }
+    } catch (err) {
+      showErr($("genErr"), err.message || String(err));
+      if (!state.hasKey) $("keyBanner").classList.remove("hidden");
+    } finally {
+      $("genBtn").disabled = false;
+      $("genSpin").classList.add("hidden");
+    }
+  });
+
+  $("refreshBtn").addEventListener("click", loadGallery);
+  $("closeModalBtn").addEventListener("click", closeModal);
+  $("modalBackdrop").addEventListener("click", (e) => {
+    if (e.target === $("modalBackdrop")) closeModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("modalBackdrop").classList.contains("hidden")) {
+      closeModal();
+    }
+  });
+
+  $("editToggleBtn").addEventListener("click", () => setEditMode(!state.editMode));
+  $("brushSize").addEventListener("input", (e) => {
+    $("brushVal").textContent = e.target.value + "px";
+  });
+  $("clearMaskBtn").addEventListener("click", clearCanvas);
+
+  const maskCanvas = $("maskCanvas");
+  maskCanvas.addEventListener("pointerdown", (e) => {
+    if (!state.editMode) return;
+    maskCanvas.setPointerCapture(e.pointerId);
+    state.painting = true;
+    const pt = canvasPoint(e);
+    state.lastPt = pt;
+    drawStroke(pt, pt, pt.scale);
+  });
+  maskCanvas.addEventListener("pointermove", (e) => {
+    if (!state.painting || !state.editMode) return;
+    const pt = canvasPoint(e);
+    drawStroke(state.lastPt || pt, pt, pt.scale);
+    state.lastPt = pt;
+  });
+  function stopPaint() {
+    state.painting = false;
+    state.lastPt = null;
+  }
+  maskCanvas.addEventListener("pointerup", stopPaint);
+  maskCanvas.addEventListener("pointercancel", stopPaint);
+
+  $("editForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!state.current) return;
+    showErr($("editErr"), "");
+    const instruction = $("editInput").value.trim();
+    if (!instruction) return;
+    $("applyEditBtn").disabled = true;
+    $("editSpin").classList.remove("hidden");
+    try {
+      const payload = {
+        image: state.current.filename,
+        instruction,
+        model: state.selectedModel || undefined,
+      };
+      const mask = exportMaskDataUrl();
+      if (mask) payload.mask = mask;
+
+      const res = await fetch("/api/edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Edit failed.");
+      await loadGallery();
+      if (data.image) {
+        openModal(data.image);
+      }
+    } catch (err) {
+      showErr($("editErr"), err.message || String(err));
+    } finally {
+      $("applyEditBtn").disabled = false;
+      $("editSpin").classList.add("hidden");
+    }
+  });
+
+  // --- Boot ---
+  async function init() {
+    const res = await fetch("/api/models");
+    const data = await res.json();
+    state.models = data.models || [];
+    state.selectedModel = data.defaultModel || (state.models[0] && state.models[0].id) || "";
+    state.hasKey = Boolean(data.hasKey);
+    if (data.picturesDir) $("dirLabel").textContent = data.picturesDir;
+    if (!state.hasKey) $("keyBanner").classList.remove("hidden");
+    renderAspects(data.aspects || ["1:1", "16:9", "9:16", "4:5", "3:2"]);
+    renderSizes();
+    await loadGallery();
+  }
+
+  init().catch((err) => showErr($("genErr"), err.message || String(err)));
+})();
+</script>
+</body>
+</html>
+`;
+
+// --- HTTP Server ---
+
+function createStudioServer() {
+  return http.createServer(async (req, res) => {
+    const rawUrl = (req.url || "/").split("?")[0];
+    if (rawUrl.startsWith("/img/") && (rawUrl.includes("..") || rawUrl.slice(5).includes("/"))) {
+      sendJson(res, 400, { error: "Invalid image path." });
+      return;
+    }
+    const urlObj = new URL(req.url || "/", "http://127.0.0.1");
+    const pathname = urlObj.pathname;
+    const method = req.method || "GET";
+
+    try {
+      if (method === "GET" && pathname === "/") {
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+        });
+        res.end(STUDIO_HTML);
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/models") {
+        const models = IMAGE_MODELS.map((m) => ({
+          alias: m.alias,
+          id: m.id,
+          label: m.label,
+          sizes: m.sizes,
+          defaultSize: m.defaultSize || null,
+          prices: IMAGE_PRICES[m.id] || {},
+          price: imagePriceUsd(m.id, m.defaultSize || "1K"),
+        }));
+        sendJson(res, 200, {
+          models,
+          defaultModel: DEFAULT_MODEL_ID,
+          aspects: STUDIO_ASPECTS,
+          hasKey: Boolean(resolveApiKey()),
+          picturesDir: "~/Pictures/Jarvis",
+        });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/gallery") {
+        sendJson(res, 200, { images: listGallery() });
+        return;
+      }
+
+      if (method === "GET" && pathname.startsWith("/img/")) {
+        const rawName = pathname.slice("/img/".length);
+        let decoded;
+        try {
+          decoded = decodeURIComponent(rawName);
+        } catch {
+          sendJson(res, 400, { error: "Invalid image path." });
+          return;
+        }
+        if (
+          !decoded ||
+          decoded.includes("..") ||
+          decoded.includes("/") ||
+          decoded.includes("\\") ||
+          decoded.includes("\0")
+        ) {
+          sendJson(res, 400, { error: "Invalid image path." });
+          return;
+        }
+        const fullPath = safeImagePath(decoded);
+        if (!fullPath) {
+          sendJson(res, 404, { error: "Image not found." });
+          return;
+        }
+        const buf = fs.readFileSync(fullPath);
+        const mime = sniffImageMime(buf, "image/png");
+        res.writeHead(200, {
+          "Content-Type": mime,
+          "Content-Length": buf.length,
+          "Cache-Control": "private, max-age=3600",
+        });
+        res.end(buf);
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/key") {
+        const body = await readJsonBody(req);
+        saveApiKey(body.key);
+        sendJson(res, 200, { ok: true, hasKey: true });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/generate") {
+        const body = await readJsonBody(req);
+        const { saved, notes } = await runGenerate({
+          prompt: body.prompt,
+          model: body.model,
+          aspect: body.aspect,
+          size: body.size,
+          refs: Array.isArray(body.refs) ? body.refs : [],
+        });
+        const items = saved.map((s) => readGalleryItem(s.filename)).filter(Boolean);
+        sendJson(res, 200, { images: items, notes });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/edit") {
+        const body = await readJsonBody(req);
+        const { saved, notes } = await runEdit({
+          image: body.image,
+          instruction: body.instruction,
+          mask: body.mask,
+          model: body.model,
+        });
+        const items = saved.map((s) => readGalleryItem(s.filename)).filter(Boolean);
+        sendJson(res, 200, { image: items[0] || null, images: items, notes });
+        return;
+      }
+
+      sendJson(res, 404, { error: "Not found." });
+    } catch (err) {
+      const code = err && typeof err.statusCode === "number" ? err.statusCode : 500;
+      const message = err instanceof Error ? err.message : String(err);
+      sendJson(res, code, { error: message });
+    }
+  });
+}
+
+function startServer(startPort, noOpen) {
+  const server = createStudioServer();
+  let port = startPort;
+  const maxAttempts = 50;
+  let attempts = 0;
+
+  server.on("error", (err) => {
+    if (err && err.code === "EADDRINUSE" && attempts < maxAttempts) {
+      attempts += 1;
+      port += 1;
+      server.listen(port, "127.0.0.1");
+      return;
+    }
+    console.error(`Error starting server: ${err.message || err}`);
+    process.exit(1);
+  });
+
+  server.on("listening", () => {
+    const addr = server.address();
+    const boundPort = typeof addr === "object" && addr ? addr.port : port;
+    const url = `http://127.0.0.1:${boundPort}`;
+    console.log(url);
+    if (!noOpen) openBrowser(url);
+  });
+
+  server.listen(port, "127.0.0.1");
+}
+
+// --- Entrypoint ---
+
+async function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      prompt: { type: "string", short: "p" },
+      model: { type: "string", short: "m" },
+      aspect: { type: "string", short: "a", default: "16:9" },
+      size: { type: "string", short: "s" },
+      ref: { type: "string", short: "r", multiple: true, default: [] },
+      port: { type: "string" },
+      "no-open": { type: "boolean", default: false },
+      help: { type: "boolean", short: "h", default: false },
+    },
+  });
+
+  if (values.help) {
+    printHelp();
+    process.exit(0);
+  }
+
+  const promptText = (values.prompt || positionals.join(" ")).trim();
+  if (!promptText) {
+    let port = DEFAULT_PORT;
+    if (values.port) {
+      const parsed = Number.parseInt(values.port, 10);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+        console.error(`Error: Invalid --port "${values.port}".`);
+        process.exit(1);
+      }
+      port = parsed;
+    }
+    startServer(port, Boolean(values["no-open"]));
+    return;
+  }
+
+  const refs = (values.ref || []).map(loadReferenceFile);
+  const { saved } = await runGenerate({
+    prompt: promptText,
+    model: values.model || DEFAULT_MODEL_ID,
+    aspect: values.aspect || "16:9",
+    size: values.size,
+    refs,
+  });
+
+  for (const item of saved) {
+    console.log(item.fullPath);
+  }
+}
+
+main().catch((err) => {
+  console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});

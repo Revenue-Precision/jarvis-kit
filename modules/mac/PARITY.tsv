@@ -24,6 +24,7 @@ core	jarvis-hello	shared	the optional "news about Jarvis" email question of an o
 core	jarvis-limits	shared	Claude's 5-hour and weekly limits from Claude Code's status line; off until switched on
 core	jarvis-hud	shared	`info` takes cpu/memory/battery from mac/sysinfo
 core	jarvis-human	shared	For you: the same list on both; its Hub reads go through the Hub MCP key in ~/.claude.json
+core	jarvis-image	shared
 core	jarvis-insights	shared
 core	jarvis-jobs	shared
 core	jarvis-locked	ported	reads the flag Hammerspoon keeps (watch.lua)

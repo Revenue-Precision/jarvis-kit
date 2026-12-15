@@ -130,10 +130,11 @@ for f in "$B"/* "$MS"/shims/* "$MS/jrun" "$MS/jrun-py" "$MS/sysinfo"; do
   [ -f "$f" ] && [ ! -L "$f" ] || continue; n=$((n+1))
   case $(sed -n '1p' "$f") in
     *jrun-py|*python3) python3 - "$f" <<<'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' 2>/dev/null || bad="$bad $(basename "$f")" ;;
+    *node) node --check "$f" 2>/dev/null || bad="$bad $(basename "$f")" ;;
     *) bash -n "$f" 2>/dev/null || bad="$bad $(basename "$f")" ;;
   esac
 done
-check "all $n installed scripts and stand-ins parse (bash -n / python)${bad:+:$bad}" "[ -z '$bad' ]"
+check "all $n installed scripts and stand-ins parse (bash -n / python / node)${bad:+:$bad}" "[ -z '$bad' ]"
 check "the launcher and env file are valid for macOS's own bash 3.2 (no bash 4 syntax)" "! grep -nE 'declare -A|mapfile|\\$\\{[A-Za-z_]+(,,|\\^\\^?)\\}|&>>|\\|&' '$MS/env.sh' '$MS/jrun' '$MS/jrun-py' '$KIT/lib/mac-boot.sh' '$KIT/install-mac.sh'"
 check "Hammerspoon: Jarvis's Lua is installed and loaded from init.lua" "[ -f '$H/.hammerspoon/jarvis/init.lua' ] && grep -qF 'pcall(require, \"jarvis\")' '$H/.hammerspoon/init.lua'"
 check "...your own init.lua lines are still there, and it was backed up" "grep -q 'my own Hammerspoon config' '$H/.hammerspoon/init.lua' && grep -q '^backup $H/.hammerspoon/init.lua ' '$H/.local/share/jarvis-kit/manifest'"
