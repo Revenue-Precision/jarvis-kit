@@ -1259,6 +1259,7 @@ void Backend::loadSettings() {
     if (m_workingFolder.isEmpty() || !QDir(m_workingFolder).exists())
         m_workingFolder = m_paths.defaultFolder;
     m_readAloud = settings.value("readAloud").toBool() && canReadAloud();
+    m_showPictures = settings.value("showPictures").toBool(false);
     m_lastModel = settings.value("model").toString();
     m_lastEffort = settings.value("effort").toString();
     adoptModel();
@@ -1269,6 +1270,7 @@ void Backend::saveSettings() {
     QSaveFile file(m_paths.settingsFile);
     const QJsonObject settings{{"workingFolder", m_workingFolder},
                                {"readAloud", m_readAloud},
+                               {"showPictures", m_showPictures},
                                {"model", m_lastModel},
                                {"effort", m_lastEffort}};
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(settings).toJson()) < 0 || !file.commit())
@@ -1282,6 +1284,14 @@ void Backend::setReadAloud(bool on) {
     m_readAloud = on;
     if (!on && m_sayProcess)
         m_sayProcess->kill();
+    saveSettings();
+    emit settingsChanged();
+}
+
+void Backend::setShowPictures(bool on) {
+    if (on == m_showPictures)
+        return;
+    m_showPictures = on;
     saveSettings();
     emit settingsChanged();
 }

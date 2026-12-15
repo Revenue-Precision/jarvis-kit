@@ -98,6 +98,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString displayFolder READ displayFolder NOTIFY currentChanged)
     Q_PROPERTY(QString workingFolder READ workingFolder NOTIFY settingsChanged)
     Q_PROPERTY(bool readAloud READ readAloud WRITE setReadAloud NOTIFY settingsChanged)
+    Q_PROPERTY(bool showPictures READ showPictures WRITE setShowPictures NOTIFY settingsChanged)
     Q_PROPERTY(bool canReadAloud READ canReadAloud CONSTANT)
     Q_PROPERTY(bool canDictate READ canDictate CONSTANT)
     Q_PROPERTY(bool dictating READ dictating NOTIFY dictatingChanged)
@@ -157,6 +158,8 @@ public:
     QString workingFolder() const { return m_workingFolder; }
     bool readAloud() const { return m_readAloud; }
     void setReadAloud(bool on);
+    bool showPictures() const { return m_showPictures; }
+    void setShowPictures(bool on);
     bool canReadAloud() const { return !m_paths.say.isEmpty(); }
     bool canDictate() const { return !m_paths.superwhisper.isEmpty(); }
     bool dictating() const { return m_dictating; }
@@ -420,6 +423,7 @@ private:
     QString m_searchQuery;
     QString m_workingFolder;
     bool m_readAloud = false;
+    bool m_showPictures = false;
     QString m_model;        // what the next message runs on
     QString m_effort;
     QString m_lastModel;    // the last choice, for new chats

@@ -26,6 +26,7 @@ Rectangle {
                                                                          : qsTr("Agent sessions and background jobs"), show: kit.available,
           badge: activity.running || kit.status.agents || 0 },
         { id: "night", icon: "moon", label: qsTr("Night"), tip: qsTr("The night list: work for Jarvis overnight"), show: kit.hasNight },
+        { id: "pictures", icon: "image", label: qsTr("Pictures"), tip: qsTr("Nano Banana picture studio"), show: backend.showPictures },
         { id: "usage", util: true, icon: "chart", label: qsTr("Usage"), tip: qsTr("What Jarvis was used for, and tips"), show: kit.available || agyUsage.installed },
         { id: "commands", util: true, icon: "slash", label: qsTr("Commands"), tip: qsTr("Slash commands, skills and things to ask"), show: true },
         { id: "controls", util: true, icon: "toggle", label: qsTr("Controls"), tip: qsTr("Voice, wake word, gestures, HUD, nudges"), show: kit.available },

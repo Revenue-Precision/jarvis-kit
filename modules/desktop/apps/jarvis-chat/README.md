@@ -146,6 +146,7 @@ utilities (Usage, Commands, Controls, Connect, Guide) are pinned to the bottom. 
 | Agents | Your scheduled agents at a glance (Map, Cards), each with its panel: last and next run, a quick chat, its report and questions, **Talk to agent**, **Resume last run**, **Run now**; suggestions from a review of your agents; a Plain or HUD look. On a Mac (Plain look) each agent shows the marks of the services it works with, and **Templates** is a page of the kit's ready-made agents to switch on or make your own (a name, times, notes). **List**: every agent session with **Open** (its terminal), the main Jarvis terminal, background jobs with their reports | `jarvis-agents` (below); `~/.config/jarvis/agents.json`, `jarvis-agent open`, `jarvis-session`, `~/.local/share/jarvis/jobs/` |
 | Night | The night list, add to it, the latest night report | `jtask json`, `jtask add … --for claude`, `~/.local/share/jarvis/night/` |
 | Usage | Claude: asks, tokens, API-equivalent cost, Jarvis did, Used for, Tips (New tips), By feature; today / 7 days / all time. Antigravity: each model group's 5-hour and weekly limits (% used, reset countdown), every minute and on refresh; a quiet card when agy isn't installed or signed in. Also shown without the kit when agy is there | `jarvis-stats --json`, `jarvis-insights --json`, `agy usage --json` |
+| Pictures | Local Nano Banana picture studio (hidden by default; switch on in Settings › General › **Show Pictures**): justified gallery, floating composer bar with model prices, aspect glyphs, sizes, 1–4 variations, reference chips and last-30 prompt history, full viewer with mask paint-to-edit, `editOf` version strip, undo/redo and before/after compare | `jarvis-image --serve`, `~/Pictures/Jarvis/`, `~/.config/jarvis/gemini.env` |
 | Commands | Your slash commands and skills, and things to ask, as one-click prompts | `~/.claude/commands`, `~/.claude/skills`, the working folder's `.claude` |
 | Controls | Voice replies, wake word, hand gestures, battery saver, theme mode, animation, task nudges | `jarvis-ctl set <key> on\|off`, `jarvis-ctl motion` |
 | Connections | Whether Claude, Gmail, Google Calendar, Slack, GitHub, Vercel (CLI and connector), Supabase, the Hub and Discord alerts work, and every other connector your Claude account has, each with its own mark and a one-click fix; your own MCP servers, added and removed | `claude mcp list/add/remove`, `gh auth status/login --web`, `vercel whoami/login`, `systemctl --user` (Discord), claude.ai connectors page |
@@ -257,7 +258,7 @@ plain text, never formatting.
 
 ### Opening on a view
 
-`jarvis-chat --view agents` opens the window on the Agents tab (also `today`, `work`, `night`, `usage`, `commands`,
+`jarvis-chat --view agents` opens the window on the Agents tab (also `today`, `work`, `night`, `usage`, `pictures`, `commands`,
 `controls`, `connections`, `guide`, `foryou`, `timeline` or `chat`). When the window is already open, the second launch hands the view to
 it (the window comes forward on that view) and exits, also while the first window is still starting; a second
 launch without `--view` opens a second window, as before. The socket is in a folder only you can write to:

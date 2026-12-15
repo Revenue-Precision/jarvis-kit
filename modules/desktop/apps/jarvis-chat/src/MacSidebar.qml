@@ -81,6 +81,7 @@ Rectangle {
           dot: !!kit.question.waiting },
         // runs that failed today
         { id: "timeline", icon: "list", label: qsTr("Timeline"), show: activity.available, badge: activity.failedToday },
+        { id: "pictures", icon: "image", label: qsTr("Pictures"), show: backend.showPictures },
     ]
 
     // The chats in date groups: today's right under "Chats", then Yesterday,

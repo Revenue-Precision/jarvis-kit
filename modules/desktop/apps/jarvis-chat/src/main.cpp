@@ -22,6 +22,7 @@
 #include "connections.h"
 #include "models.h"
 #include "kit.h"
+#include "pictures.h"
 #include "shots.h"
 #include "theme.h"
 #include "translator.h"
@@ -157,7 +158,9 @@ int main(int argc, char *argv[]) {
     Theme theme(qEnvironmentVariable("JARVIS_CHAT_THEME_DIR"));
     theme.setMacLook(macLook);
     Picker picker;
+    Picker picturesPicker;
     Backend backend(BackendPaths::defaults(), &picker);
+    Pictures pictures(PicturesPaths::defaults(), &picturesPicker);
     Kit kit;
     // Antigravity's limits beside Claude's, when agy is installed.
     AgyUsage agyUsage(BackendPaths::defaults().agy);
@@ -186,6 +189,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("connections", &connections);
     engine.rootContext()->setContextProperty("activity", &activity);
     engine.rootContext()->setContextProperty("models", &models);
+    engine.rootContext()->setContextProperty("pictures", &pictures);
     engine.rootContext()->setContextProperty("viewRequests", &viewRequests);
     // isMac says the Mac design is drawn: on a Mac, and on Windows (see
     // Theme::macLook). What only macOS has (⌘ and the other key glyphs, the

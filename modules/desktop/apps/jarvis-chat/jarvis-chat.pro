@@ -16,6 +16,7 @@ HEADERS += \
     src/entrymodel.h \
     src/filepicker.h \
     src/kit.h \
+    src/pictures.h \
     src/platform.h \
     src/shots.h \
     src/streamparser.h \
@@ -34,6 +35,7 @@ SOURCES += \
     src/conversationstore.cpp \
     src/entrymodel.cpp \
     src/kit.cpp \
+    src/pictures.cpp \
     src/shots.cpp \
     src/streamparser.cpp \
     src/theme.cpp \

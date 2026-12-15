@@ -160,6 +160,8 @@ Popup {
                                       : qsTr("Steps only you can do"), keywords: "human inbox steps loop" },
         { title: qsTr("Timeline"), icon: "list", keys: "⌘7", run: () => shell.showView("timeline"), show: activity.available,
           subtitle: qsTr("Everything that happened, newest first"), keywords: "activity history log" },
+        { title: qsTr("Pictures"), icon: "image", keys: "⌘8", run: () => shell.showView("pictures"), show: backend.showPictures,
+          subtitle: qsTr("Nano Banana picture studio"), keywords: "images studio generate banana" },
         { title: qsTr("Chat"), icon: "bubble", run: () => shell.showView("chat"), show: true,
           subtitle: backend.currentTitle.length > 0 ? backend.currentTitle : qsTr("The message box"), keywords: "message" },
         { title: qsTr("Jarvis Guide"), icon: "book", run: () => shell.showView("guide"), show: true,

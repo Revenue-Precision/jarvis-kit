@@ -116,9 +116,9 @@ Item {
                     [["⌘", "K"], qsTr("Search or type a command")],
                     [["⌘", "F"], qsTr("Find a chat")],
                     [["⌘", "J"], qsTr("Notifications")],
-                ].concat(kit.available ? (macRoot.onMac || isWindows ? [[["⌘", "1–7"], qsTr("Today, Work, Agents, Night, Usage, For You, Timeline")]]
-                                                        : [[["⌘", "1–0"], qsTr("Today, Work, Agents, Night, Usage, For You, Timeline, Commands, Controls, Connections (the digit alone when not typing)")]])
-                                       : [])
+                ].concat(kit.available ? (macRoot.onMac || isWindows ? [[["⌘", backend.showPictures ? "1–8" : "1–7"], backend.showPictures ? qsTr("Today, Work, Agents, Night, Usage, For You, Timeline, Pictures") : qsTr("Today, Work, Agents, Night, Usage, For You, Timeline")]]
+                                                        : [[["⌘", "1–0"], qsTr("Today, Work, Agents, Night, Usage, For You, Timeline, Pictures, Commands, Controls (the digit alone when not typing)")]])
+                                       : (backend.showPictures ? [[["⌘", "8"], qsTr("Pictures")]] : []))
                  .concat([[["esc"], qsTr("Back to the chat")]])],
             ].concat(kit.available ? [
                 [qsTr("Agents"), [

@@ -68,6 +68,7 @@
         <file alias="KitPage.qml">KitPage.qml</file>
         <file alias="KitRail.qml">KitRail.qml</file>
         <file alias="NightView.qml">NightView.qml</file>
+        <file alias="PicturesView.qml">PicturesView.qml</file>
         <file alias="SectionTitle.qml">SectionTitle.qml</file>
         <file alias="SwitchRow.qml">SwitchRow.qml</file>
         <file alias="TodayView.qml">TodayView.qml</file>
@@ -140,6 +141,8 @@
         <file>pages/MacUsage.qml</file>
         <file>pages/MacWork.qml</file>
         <file>pages/PageCard.qml</file>
+        <file>pages/PicturesComposer.qml</file>
+        <file>pages/PicturesViewer.qml</file>
         <file>pages/StatTile.qml</file>
         <file>settings/AdvancedPane.qml</file>
         <file>settings/AgentsPane.qml</file>

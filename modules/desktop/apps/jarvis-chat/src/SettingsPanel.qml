@@ -149,6 +149,29 @@ Popup {
 
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.border }
 
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: theme.sp(8)
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: theme.sp(4)
+                Text { text: qsTr("Show Pictures"); color: theme.strong; font.pixelSize: theme.textBase; font.weight: Font.Medium }
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("Shows the Nano Banana picture studio in the sidebar.")
+                    color: theme.muted
+                    font.pixelSize: theme.textSm
+                    wrapMode: Text.Wrap
+                }
+            }
+            Toggle {
+                checked: backend.showPictures
+                onToggled: backend.showPictures = checked
+            }
+        }
+
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.border }
+
         GridLayout {
             Layout.fillWidth: true
             columns: 2

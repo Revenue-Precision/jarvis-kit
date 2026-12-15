@@ -50,6 +50,7 @@
 #include <vector>
 #include "connections.h"
 #include "models.h"
+#include "pictures.h"
 
 #ifdef Q_OS_UNIX
 #include <sys/stat.h>
@@ -74,9 +75,14 @@ static void addActivity(QQmlContext *context) {
     paths.seenFile = dir->filePath("seen.json");
     auto *activity = new Activity(paths, context);
     auto *agyUsage = new AgyUsage(QString(), context);
+    PicturesPaths picPaths;
+    picPaths.historyFile = dir->filePath("pictures-history.json");
+    picPaths.picturesDir = dir->filePath("pictures");
+    auto *pictures = new Pictures(picPaths, nullptr, context);
     QObject::connect(context, &QObject::destroyed, [dir] { delete dir; });
     context->setContextProperty("activity", activity);
     context->setContextProperty("agyUsage", agyUsage);
+    context->setContextProperty("pictures", pictures);
 }
 
 class JarvisChatTests : public QObject {
@@ -5248,7 +5254,7 @@ ApplicationWindow {
     void linuxShellIsUnchanged()
     {
         const QHash<QString, QByteArray> expected{
-            {"KitRail.qml", "ea2a2d1f865c9d6c0ab36eb9352d7f3cc6970df4ca40e089eb569c87bd69146f"},
+            {"KitRail.qml", "0011d1082521d1405d0fb9e89ab4c22fa2bbe87e27b4e07bd26ebf57c44fcbf2"},
             {"ConversationSidebar.qml", "37dd85306a810b76785a2ed29a2434b9cfc409f2e91c8877b3a22db818a1f331"},
             {"ChatHeader.qml", "0674c9a7889e1ad89289f0b15adad53095f34a48dee26f7f45466e6ee890f648"},
         };
@@ -10810,6 +10816,164 @@ ApplicationWindow {
             QJsonDocument::fromJson(file.readAll(), &error);
             QVERIFY2(error.error == QJsonParseError::NoError, qPrintable(name));
         }
+    }
+
+    // ---- Pictures view model logic ----
+
+    void picturesPricingTotalsAndWarning()
+    {
+        QTemporaryDir dir;
+        PicturesPaths paths;
+        paths.historyFile = dir.filePath("history.json");
+        Pictures pics(paths);
+
+        const QVariantList models{
+            QVariantMap{
+                {"id", "gemini-nano-banana-3"},
+                {"label", "Nano Banana 3"},
+                {"sizes", QVariantList{"1K", "2K", "4K", "8K"}},
+                {"defaultSize", "1K"},
+                {"prices", QVariantMap{{"1K", 0.0336}, {"2K", 0.0504}, {"4K", 0.113}, {"8K", 0.3402}}},
+                {"price", 0.0336},
+            },
+            QVariantMap{
+                {"id", "gemini-3-pro-image"},
+                {"label", "Nano Banana Pro"},
+                {"sizes", QVariantList{"1K", "2K", "4K"}},
+                {"defaultSize", "1K"},
+                {"prices", QVariantMap{{"1K", 0.134}, {"2K", 0.134}, {"4K", 0.24}}},
+                {"price", 0.134},
+            },
+            QVariantMap{
+                {"id", "gemini-3.1-flash-lite-image"},
+                {"label", "Nano Banana 2 Lite"},
+                {"sizes", QVariantList{}},
+                {"prices", QVariantMap{{"1K", 0.0336}}},
+                {"price", 0.0336},
+            },
+        };
+        pics.setModelsForTest(models, "gemini-nano-banana-3");
+
+        QCOMPARE(pics.selectedSize(), QString("1K"));
+        QCOMPARE(pics.variations(), 1);
+        QVERIFY(qFuzzyCompare(pics.unitPrice(), 0.0336));
+        QVERIFY(!pics.expensive());
+
+        // 4 variations at 1K -> $0.1344 formatted as "$0.13"
+        pics.setVariations(4);
+        QVERIFY(qFuzzyCompare(pics.totalPrice(), 0.0336 * 4));
+        QCOMPARE(pics.formatUsd(pics.totalPrice()), QString("$0.13"));
+        QVERIFY(!pics.expensive());
+
+        // Variations clamp to [1, 4]
+        pics.setVariations(99);
+        QCOMPARE(pics.variations(), 4);
+        pics.setVariations(0);
+        QCOMPARE(pics.variations(), 1);
+
+        // 8K exceeds $0.20 per picture -> expensive warning
+        pics.setSelectedSize("8K");
+        QVERIFY(qFuzzyCompare(pics.unitPrice(), 0.3402));
+        QVERIFY(pics.expensive());
+        QCOMPARE(pics.formatUsd(pics.totalPrice()), QString("$0.34"));
+
+        // Switching to Pro normalizes unavailable 8K back to default 1K
+        pics.setSelectedModel("gemini-3-pro-image");
+        QCOMPARE(pics.selectedSize(), QString("1K"));
+        QVERIFY(!pics.expensive());
+        pics.setSelectedSize("4K");
+        QVERIFY(pics.expensive());
+        QCOMPARE(pics.formatUsd(pics.totalPrice()), QString("$0.24"));
+
+        // Fixed-size model clears size and stays affordable
+        pics.setSelectedModel("gemini-3.1-flash-lite-image");
+        QVERIFY(pics.availableSizes().isEmpty());
+        QVERIFY(pics.selectedSize().isEmpty());
+        QVERIFY(!pics.expensive());
+        QCOMPARE(pics.formatUsd(pics.unitPrice(), true), QString("$0.034"));
+    }
+
+    void picturesPromptHistoryLast30AndPersistence()
+    {
+        QTemporaryDir dir;
+        PicturesPaths paths;
+        paths.historyFile = dir.filePath("pictures-history.json");
+
+        {
+            Pictures pics(paths);
+            pics.recordPrompt("   ");
+            QVERIFY(pics.history().isEmpty());
+
+            for (int i = 1; i <= 35; ++i)
+                pics.recordPrompt(QString("Prompt %1").arg(i));
+
+            // Trimmed to last 30, newest first
+            QCOMPARE(pics.history().size(), 30);
+            QCOMPARE(pics.history().first(), QString("Prompt 35"));
+            QCOMPARE(pics.history().last(), QString("Prompt 6"));
+
+            // Re-recording an older prompt promotes it to index 0 without duplicating
+            pics.recordPrompt("Prompt 10");
+            QCOMPARE(pics.history().size(), 30);
+            QCOMPARE(pics.history().first(), QString("Prompt 10"));
+            QCOMPARE(pics.history().count("Prompt 10"), 1);
+        }
+
+        // Reload from disk preserves exact order and limit
+        Pictures reloaded(paths);
+        QCOMPARE(reloaded.history().size(), 30);
+        QCOMPARE(reloaded.history().first(), QString("Prompt 10"));
+        QCOMPARE(reloaded.history().at(1), QString("Prompt 35"));
+    }
+
+    void picturesVersionChainEditOf()
+    {
+        const QVariantList gallery{
+            QVariantMap{{"filename", "v2.png"}, {"editOf", "v1.png"}, {"createdAt", "2026-12-15T10:02:00Z"}},
+            QVariantMap{{"filename", "v1.png"}, {"editOf", "orig.png"}, {"createdAt", "2026-12-15T10:01:00Z"}},
+            QVariantMap{{"filename", "orig.png"}, {"createdAt", "2026-12-15T10:00:00Z"}},
+            QVariantMap{{"filename", "other.png"}, {"createdAt", "2026-12-15T09:00:00Z"}},
+        };
+        // Starting from any node yields Original -> Edit 1 -> Edit 2
+        for (const QString &name : {"orig.png", "v1.png", "v2.png"}) {
+            const QVariantList chain = Pictures::buildVersionChain(gallery, name);
+            QCOMPARE(chain.size(), 3);
+            QCOMPARE(chain.at(0).toMap().value("filename").toString(), QString("orig.png"));
+            QCOMPARE(chain.at(1).toMap().value("filename").toString(), QString("v1.png"));
+            QCOMPARE(chain.at(2).toMap().value("filename").toString(), QString("v2.png"));
+        }
+        QCOMPARE(Pictures::buildVersionChain(gallery, "other.png").size(), 1);
+    }
+
+    void picturesHiddenByDefaultAndPersistsInSettings()
+    {
+        QTemporaryDir dir;
+        const BackendPaths paths = fakePaths(dir, "#!/bin/sh\nexit 0\n");
+
+        // Hidden by default
+        {
+            Backend b(paths);
+            QVERIFY(!b.showPictures());
+            QSignalSpy spy(&b, &Backend::settingsChanged);
+            b.setShowPictures(true);
+            QVERIFY(b.showPictures());
+            QCOMPARE(spy.count(), 1);
+        }
+
+        // Persisted in settings.json across restarts
+        {
+            Backend b(paths);
+            QVERIFY(b.showPictures());
+            b.setShowPictures(false);
+            QVERIFY(!b.showPictures());
+        }
+        {
+            Backend b(paths);
+            QVERIFY(!b.showPictures());
+        }
+
+        // CLI --view pictures is accepted
+        QVERIFY(ViewRequests::views().contains("pictures"));
     }
 
 private:

@@ -82,6 +82,13 @@ Column {
             value: backend.readAloud
             onToggled: (on) => backend.readAloud = on
         }
+        SettingsSwitchRow {
+            objectName: "showPicturesSwitch"
+            title: qsTr("Show Pictures")
+            description: qsTr("Shows the Nano Banana picture studio in the sidebar.")
+            value: backend.showPictures
+            onToggled: (on) => backend.showPictures = on
+        }
         SettingsRow {
             title: qsTr("Density and Text Size")
             description: qsTr("Compact has smaller text and fits more rows in lists and the sidebar.")

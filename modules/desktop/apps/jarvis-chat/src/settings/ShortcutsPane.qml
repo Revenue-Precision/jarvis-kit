@@ -18,8 +18,8 @@ Column {
         [qsTr("New Chat"), "⌘N"],
         [qsTr("Search or Run a Command"), "⌘K"],
         [qsTr("Find a Chat"), "⌘F"],
-        KeyNames.onMac() || isWindows ? [qsTr("Today, Work, Agents, Night, Usage, For You, Timeline"), "⌘1 – ⌘7"]
-                     : [qsTr("Today, Work, Agents, Night, Usage, For You, Timeline, Commands, Controls, Connections"),
+        KeyNames.onMac() || isWindows ? [backend.showPictures ? qsTr("Today, Work, Agents, Night, Usage, For You, Timeline, Pictures") : qsTr("Today, Work, Agents, Night, Usage, For You, Timeline"), backend.showPictures ? "⌘1 – ⌘8" : "⌘1 – ⌘7"]
+                     : [qsTr("Today, Work, Agents, Night, Usage, For You, Timeline, Pictures, Commands, Controls"),
                         "Ctrl+1 – Ctrl+0"],
         [qsTr("Notifications"), "⌘J"],
         [qsTr("Show or Hide the Sidebar"), "⌃⌘S"],

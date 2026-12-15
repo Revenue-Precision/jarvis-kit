@@ -335,7 +335,7 @@ ApplicationWindow {
     readonly property var viewNames: ({
         "foryou": qsTr("For You"), "timeline": qsTr("Timeline"),
         "today": qsTr("Today"), "work": qsTr("Work"), "agents": qsTr("Agents"), "night": qsTr("Night"),
-        "usage": qsTr("Usage"), "commands": qsTr("Commands"), "controls": qsTr("Controls"),
+        "usage": qsTr("Usage"), "pictures": qsTr("Pictures"), "commands": qsTr("Commands"), "controls": qsTr("Controls"),
         "connections": qsTr("Connections"), "guide": qsTr("Jarvis Guide")
     })
     readonly property string macTitle: view === "chat"
@@ -433,22 +433,25 @@ ApplicationWindow {
         sequence: "Ctrl+F"; context: Qt.ApplicationShortcut; enabled: isMac
         onActivated: { win.macSidebarOpen = true; macSidebarLoader.item.showFilter() }
     }
-    // The Mac look's view keys: ⌘1–⌘7 on a Mac; on Linux the same seven and Ctrl+8, 9, 0 for
-    // Commands, Controls and Connections, with Alt and (when not typing) the plain digit too.
-    readonly property var macViewKeys: ["today", "work", "agents", "night", "usage", "foryou", "timeline", "commands", "controls", "connections"]
+    // The Mac look's view keys: ⌘1–⌘8 on a Mac; on Linux the same and Ctrl+8/9/0 for
+    // Pictures (when enabled), Commands, Controls, Connections, with Alt and plain digit too.
+    readonly property var macViewKeys: backend.showPictures
+        ? ["today", "work", "agents", "night", "usage", "foryou", "timeline", "pictures", "commands", "controls"]
+        : ["today", "work", "agents", "night", "usage", "foryou", "timeline", "commands", "controls", "connections"]
     function macViewShown(name) {
         return name === "today" || name === "agents" ? kit.available
              : name === "work" ? kit.hasWork : name === "night" ? kit.hasNight
              : name === "usage" ? kit.available || agyUsage.installed
              : name === "foryou" ? kit.hasHuman || kit.hasInterview
              : name === "timeline" ? activity.available
+             : name === "pictures" ? backend.showPictures
              : name === "controls" ? kit.available
              : true
     }
     // "⌘3" for a view's key in the Mac look (MacToolTip and the palette show it as Ctrl+3 on Linux), or "".
     function macViewKey(name) {
         const i = macViewKeys.indexOf(name)
-        if (i < 0 || ((onMac || isWindows) && i > 6)) return ""
+        if (i < 0 || ((onMac || isWindows) && i > 7)) return ""
         return "⌘" + String((i + 1) % 10)
     }
     Instantiator {
@@ -474,7 +477,8 @@ ApplicationWindow {
     Repeater {
         model: isMac && (win.onMac || isWindows) ? [["Ctrl+1", "today", kit.available], ["Ctrl+2", "work", kit.hasWork], ["Ctrl+3", "agents", kit.available],
                         ["Ctrl+4", "night", kit.hasNight], ["Ctrl+5", "usage", kit.available],
-                        ["Ctrl+6", "foryou", kit.hasHuman || kit.hasInterview], ["Ctrl+7", "timeline", activity.available]] : []
+                        ["Ctrl+6", "foryou", kit.hasHuman || kit.hasInterview], ["Ctrl+7", "timeline", activity.available],
+                        ["Ctrl+8", "pictures", backend.showPictures]] : []
         Item {
             required property var modelData
             Shortcut {
@@ -534,7 +538,7 @@ ApplicationWindow {
             else if (reader.opened) reader.close()
             else if (inspector.opened) { inspector.close(); if (win.view !== "chat" && viewLoader.item && viewLoader.item.focusList) viewLoader.item.focusList() }
             else if (settings.opened) settings.close()
-            else if (win.view === "agents" && viewLoader.item && viewLoader.item.closeTop && viewLoader.item.closeTop()) {}
+            else if ((win.view === "agents" || win.view === "pictures") && viewLoader.item && viewLoader.item.closeTop && viewLoader.item.closeTop()) {}
             // Mac: a modal pop-up Esc doesn't close keeps Esc from the rest (the view, the reply).
             else if (isMac && theme.modalPopupOpen(win.Overlay.overlay)) {}
             else if (win.view !== "chat") win.showView("chat")
@@ -549,12 +553,18 @@ ApplicationWindow {
         target: backend
         function onProblem(message) { win.say(message, false) }
         function onCurrentChanged() { messages.followEnd = true }
+        function onSettingsChanged() { if (!backend.showPictures && win.view === "pictures") win.showView("chat") }
         // A chat left answering in the background is done.
         function onFinishedElsewhere(id, title, ok) {
             const name = title.length > 0 ? title : qsTr("Untitled chat")
             if (ok) win.say(qsTr("Jarvis answered in “%1”.").arg(name), true)
             else win.say(qsTr("“%1” stopped before Jarvis could finish.").arg(name), false)
         }
+    }
+    Connections {
+        target: typeof pictures !== "undefined" ? pictures : null
+        function onProblem(message) { win.say(message, false) }
+        function onDone(message) { win.say(message, true) }
     }
     Connections {
         target: kit
@@ -775,6 +785,7 @@ ApplicationWindow {
                                            : win.view === "agents" ? agentsView
                                            : win.view === "night" ? nightView
                                            : win.view === "usage" ? usageView
+                                           : win.view === "pictures" ? picturesView
                                            : win.view === "commands" ? commandsView
                                            : win.view === "controls" ? controlsView
                                            : win.view === "connections" ? connectionsView
@@ -964,6 +975,7 @@ ApplicationWindow {
     }
     Component { id: nightView; NightView { onReadRequested: (title, markdown, path) => win.readReport(title, markdown, path) } }
     Component { id: usageView; UsageView {} }
+    Component { id: picturesView; PicturesView {} }
     Component { id: commandsView; CommandsView { onPromptChosen: (text) => win.usePrompt(text) } }
     Component { id: controlsView; ControlsView {} }
     Component { id: connectionsView; ConnectionsView {} }
