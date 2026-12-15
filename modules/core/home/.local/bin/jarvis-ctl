@@ -99,6 +99,13 @@ set)
     voice)    [ "$v" = on ] && { rm -f ~/.config/say/muted; setsid -f ~/.local/bin/jarvis-brief catchup >/dev/null 2>&1; } || { ~/.local/bin/say-stop >/dev/null 2>&1; touch ~/.config/say/muted; } ;;
     wake|gestures)
       u=jarvis-$k
+      # not set up yet (jarvis-kit setup-wake / setup-gestures): switching it on would only start a job that can't run,
+      # over and over (on a Mac launchd retries it every 10 s with exit 78)
+      if [ "$v" = on ] && [ ! -x "$HOME/.local/share/jarvis-$k/venv/bin/python" ]; then
+        msg="$([ "$k" = wake ] && echo "The wake word isn't" || echo "Hand gestures aren't") set up on this computer yet: run jarvis-kit setup-$k once, then switch it on."
+        echo "$msg" >&2; [ -x ~/.local/bin/jarvis-notify ] && ~/.local/bin/jarvis-notify --source jarvis-ctl --level warn --title "Not set up yet" "$msg" >/dev/null 2>&1
+        exit 1
+      fi
       if [ "$v" = on ]; then rm -f "$ST/privacy"; [ "$k" = gestures ] && rm -f "$SAVED"; systemctl --user enable --now "$u" 2>/dev/null
       else systemctl --user disable --now "$u" 2>/dev/null; [ "$k" = gestures ] && rm -f "$SAVED"; active jarvis-wake || active jarvis-gestures || touch "$ST/privacy"; fi ;;
     saver)    if [ "$v" = on ]; then touch "$SAVER"; else rm -f "$SAVER"; [ -e "$SAVED" ] && { rm -f "$SAVED"; [ -e "$ST/privacy" ] || systemctl --user start jarvis-gestures; }; fi ;;
