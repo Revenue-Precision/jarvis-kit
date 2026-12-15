@@ -1,5 +1,5 @@
 {
-  "_comment": "Alex's lane (macOS user jarvis-alex on the Mac mini): Fil's products, Alex reviews. PGOU is the pilot; add pdm, de, fr after it. Everything not set here is a default (`jarvis-loop config` shows them all). Copy to ~/.config/jarvis/loop.json. See docs/loop-mac-mini.md.",
+  "_comment": "Alex's lane (macOS user jarvis-alex on the Mac mini): Fil's products, Alex reviews. PGOU is the pilot; add pdm, de, fr after it. Everything not set here is a default (`jarvis-loop config` shows them all). Copy to ~/.config/jarvis/loop.json. See docs/loop-mac-mini.md. Growth loop (docs/sops/growth-loop.md): terrain (one queue for PT, ES, DE, FR) and plotrender are built here too; their cards come from jarvis-growth.",
   "enabled": false,
   "lane": "alex",
   "me": "Alex",
@@ -26,6 +26,14 @@
         "required": false,
         "bypass_env": "VERCEL_BYPASS_CONSULTAELPGOU"
       }
+    },
+    "terrain": {
+      "owner": "Fil",
+      "repo": "Revenue-Precision/terrain"
+    },
+    "plotrender": {
+      "owner": "Alex",
+      "repo": "Revenue-Precision/plotrender"
     }
   }
 }

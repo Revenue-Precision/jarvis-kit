@@ -1,0 +1,42 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Data is ready (site_visits, trial_events, stripe_events, search_briefs). The marketing site's SEO stays with jarvis-seo-daily's Emily line on Alex's laptop until it moves here; this lane adds the CRO side. The app is production: its cards are built only into dev and released by a person, as always.",
+  "product": "emily",
+  "title": "Emily (AI receptionist: app.call-emily.com + www.call-emily.com)",
+  "enabled": true,
+  "priority": 4,
+  "loop_product": "emily",
+  "repo": "Revenue-Precision/emily",
+  "checkout": "~/Work/emily",
+  "extra_repos": [{"repo": "Revenue-Precision/call-emily", "checkout": "~/Work/call-emily", "what": "marketing site"}],
+  "base": "dev",
+  "owner": "Alex",
+  "reviewer": "Alex",
+  "conversion": "a paying organisation (first paid Stripe invoice after the trial)",
+  "revenue_metric": "trial starts per week and trial → paid rate; MRR added",
+  "lanes": [
+    {"key": "all", "country": "PT/ES/EN", "language": "pt, es, en", "site": "https://www.call-emily.com", "on_shared_codebase": true,
+     "data": {"db_env": "EMILY_DB_URL", "schema": "public"}, "search_console": "sc-domain:call-emily.com", "tests_first": true}
+  ],
+  "admin": {
+    "path": "/admin (app.call-emily.com)",
+    "tabs": ["Telemetry", "Road to 5,000", "SEO", "Marketing", "Phone apps", "Status & Incidents", "Bug Reports", "Organizations"],
+    "never": ["ERP E2E Tests (runs against client systems)", "Client Impact (demo data)", "anything that calls a client's phone line"],
+    "read_api": "none yet: read the tables",
+    "agent_login": "one dedicated agent admin account (growth-agent+emily@ an agent mailbox, never a person's email)"
+  },
+  "tables": ["site_visits", "signup_attribution", "trial_events", "stripe_events", "billing_invoices", "billing_experiments", "search_briefs"],
+  "funnel": [
+    {"step": "landing", "event": "site_visits kind=view"},
+    {"step": "cta", "event": "site_visits kind=cta"},
+    {"step": "signup", "event": "view of /auth/sign-up → signup_attribution"},
+    {"step": "trial", "event": "trial_events started → day10"},
+    {"step": "paid", "event": "billing_invoices paid"},
+    {"step": "emails", "event": "trial emails (server/scheduled-emails.ts on the bridge)"}
+  ],
+  "gaps": ["no in-app key-action or checkout events: a card adds them before any app-side test"],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": ["marketing site landing → signup", "trial emails vs holdout"],
+  "consent": {"transactional": "trial and billing emails: always", "marketing": "opt-in only, unsubscribe; B2B soft opt-in per country rules"},
+  "follow_up_flows": ["trial day 1/3/10 (exists)", "signed up, never set up the number", "trial ended, didn't pay"],
+  "scheduler": "the Emily bridge server (server/scheduled-emails.ts), never Vercel crons"
+}

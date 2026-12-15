@@ -1178,6 +1178,9 @@ echo "== 5c. jarvis-release (merges release PRs as the Vercel owner; fake gh/ver
 echo "== 5d. agent loop: backlog dated items, autopilot fair share, Ops watchdog, jarvis-loop end to end, Stop hook, export (fake Hub, gh, agent)"
 . "$KIT/tests/loop.sh"
 
+echo "== 5d2. growth loop: jarvis-growth host guard, lanes, measurement, weekly post, configs, timer, docs (fake claude + Hub)"
+if out=$(bash "$KIT/tests/growth.sh" 2>&1); then ok "growth loop ($(tail -1 <<<"$out"))"; else bad "growth loop:"; grep FAIL <<<"$out" | sed 's/^/    /'; fi
+
 echo "== 5e. jarvis-human: For you (report steps, own steps, Hub tasks; fake Hub)"
 . "$KIT/tests/human.sh"
 

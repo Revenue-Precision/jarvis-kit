@@ -1,0 +1,58 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md, 'How to add a product'). The core process is the same for every product; this file only says where this product's data, pages, repo and rules are. jarvis-growth reads every *.json here except names starting with _.",
+  "product": "terrain",
+  "title": "Terrain (land planning reports: PT, ES, DE, FR)",
+  "enabled": true,
+  "priority": 1,
+  "loop_product": "terrain",
+  "repo": "Revenue-Precision/terrain",
+  "checkout": "~/Work/land-baseplate",
+  "base": "dev",
+  "owner": "Fil",
+  "reviewer": "Alex",
+  "conversion": "a paid report or plot study (purchases row with status paid); Pro subscriptions count as a conversion too, report them apart",
+  "revenue_metric": "revenue per visitor-day (EUR), per country",
+  "lanes": [
+    {"key": "pt", "country": "PT", "language": "pt-PT", "site": "https://www.consultaopdm.pt", "on_shared_codebase": true,
+     "data": {"db_env": "RP_DB_URL", "schema": "pdm_explorer"}, "search_console": "sc-domain:consultaopdm.pt",
+     "map_path": "/pdm", "price_page": "the paywall on /pdm and /relatorio", "tests_first": true},
+    {"key": "es", "country": "ES", "language": "es-ES", "site": "https://pgou.es", "on_shared_codebase": false,
+     "old_repo": "Revenue-Precision/consultaelpgou",
+     "note": "Spain is the control: still on the old consultaelpgou repo until it moves to Terrain. Its lane observes and writes Terrain items (they ship to Spain when it moves); only a live bug that loses sales now goes to consultaelpgou, as a card with product pgou.",
+     "data": {"db_env": "RP_DB_URL", "schema": "pgou_explorer"}, "search_console": "sc-domain:pgou.es", "map_path": "/pgou"},
+    {"key": "de", "country": "DE", "language": "de-DE", "site": "https://bplaneinsehen.de", "on_shared_codebase": true,
+     "data": {"db_env": "RP_DB_URL", "schema": "bplan_explorer"}, "search_console": "sc-domain:bplaneinsehen.de", "map_path": "/karte",
+     "note": "Bavaria plans are CC BY-ND: show live, never store or publish copies."},
+    {"key": "fr", "country": "FR", "language": "fr-FR", "site": "https://www.consultezleplu.fr", "on_shared_codebase": true,
+     "data": {"db_env": "LAND_TOOLS_POOLER_URL", "schema": "plu_explorer"}, "search_console": "sc-domain:consultezleplu.fr", "map_path": "/carte",
+     "note": "Live on Terrain since 15 Dec 2026, indexable for the first time; consumer mediator still a placeholder."}
+  ],
+  "admin": {
+    "path": "/admin",
+    "tabs": ["Overview", "Journeys", "Demand", "Acquisition", "SEO", "Quality", "Feedback", "Questions", "Sales", "API", "Experiments (once built)"],
+    "never": ["/admin/render-lab (makes paid AI calls: manual only)"],
+    "read_api": "/api/admin/* with the agent read key (header Authorization: Bearer $RP_AGENT_ADMIN_KEY) once card 'Agent admin access' is released; before that, read the same numbers from the database tables below",
+    "agent_login": "one dedicated agent admin account per site (growth-agent+<lane>@ an agent mailbox, never a person's email), password sign-in, no magic links; credentials in the vault as growth-agent-terrain-<lane>"
+  },
+  "tables": ["events", "purchases", "hub_visit_days", "report_feedback", "ask_questions", "search_briefs", "search_daily"],
+  "funnel": [
+    {"step": "landing", "event": "page_view", "page": "/ and town/guide pages"},
+    {"step": "map", "event": "search / zone_click", "page": "the map page"},
+    {"step": "price", "event": "paywall_view", "page": "the paywall (price shown)"},
+    {"step": "unlock", "event": "unlock_click"},
+    {"step": "checkout", "event": "purchases row created (pending)", "page": "Stripe checkout"},
+    {"step": "paid", "event": "purchases.status = paid"},
+    {"step": "emails", "event": "recovery / follow-up email sent → checkout_resume → paid"}
+  ],
+  "baselines_2026_12_14": {"pt": "paywall→unlock ~8%, checkout→paid 41%, visitor→paid ~1.6%, EUR 349 / 30 d", "es": "paywall→unlock ~5%, checkout→paid 48%, EUR 324 / 30 d", "de": "3 unlocks, 0 paid (bot spike 1–7 Dec)", "fr": "not live before 15 Dec"},
+  "test_log": "docs/growth/test-log.md",
+  "test_order": ["map page as the main page (landing step)", "a real report preview on the price page (price step)", "checkout (checkout step)", "follow-up emails vs a holdout (emails step)"],
+  "consent": {
+    "transactional": "receipts and report links: always",
+    "abandoned_checkout": "only with consent captured on our own page before Stripe (time + wording stored); Stripe consent_collection.promotions is not available to EU merchants",
+    "marketing": "opt-in only, unsubscribe link and List-Unsubscribe in every email, one-click; DE: double opt-in for marketing (UWG §7); FR: CNIL, soft opt-in only for similar products to existing customers; PT/ES: RGPD + LSSI (ES) / Lei 41/2004 (PT)",
+    "review_ask_after_purchase": "allowed as a service follow-up to buyers, once, with unsubscribe"
+  },
+  "follow_up_flows": ["abandoned checkout (~1 h and ~24 h)", "signed up but never bought", "after purchase: day-2 'was it useful?' + review link, 👎 on an empty report → a person with a proposed refund", "PlotRender cross-sell for the same plot"],
+  "scheduler": "our team server cron (/etc/cron.d/rp-digest calling each site's /api/cron/digest) or Fil's Mac mini; never Vercel crons"
+}

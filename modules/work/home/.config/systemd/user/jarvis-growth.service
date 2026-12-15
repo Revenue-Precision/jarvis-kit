@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis growth loop (CRO + SEO lanes, measurement, weekly review, follow-up; docs/sops/growth-loop.md). Does nothing except on the growth host
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-growth tick
+TimeoutStartSec=10h
+Nice=10

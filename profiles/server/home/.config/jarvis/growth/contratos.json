@@ -1,0 +1,41 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Data is ready (eventos, pagamentos, admin with Overview/Journeys/Demand/Acquisition/Quality/Sales). No Search Console yet: the first card adds it. Built in Sam's lane (product contratos), Sam reviews.",
+  "product": "contratos",
+  "title": "Contratos na Hora (contracts in minutes, Portugal)",
+  "enabled": true,
+  "priority": 3,
+  "loop_product": "contratos",
+  "repo": "Revenue-Precision/rp-contratos-na-hora",
+  "checkout": "~/Work/rp-contratos-na-hora",
+  "base": "dev",
+  "owner": "Sam",
+  "reviewer": "Sam",
+  "conversion": "a paid contract (pagamento_ok)",
+  "revenue_metric": "revenue per visitor-day (EUR)",
+  "lanes": [
+    {"key": "pt", "country": "PT", "language": "pt-PT, en", "site": "https://contratosnahora.pt", "on_shared_codebase": true,
+     "data": {"db_env": "RP_DB_URL", "schema": "rp_contratos_na_hora"}, "search_console": "not connected yet", "tests_first": true}
+  ],
+  "admin": {
+    "path": "/admin",
+    "tabs": ["Overview", "Journeys", "Demand", "Acquisition", "Quality", "Sales"],
+    "never": [],
+    "read_api": "none yet: read the tables",
+    "agent_login": "one dedicated agent admin account (growth-agent+contratos@ an agent mailbox, never a person's email)"
+  },
+  "tables": ["eventos", "pagamentos"],
+  "funnel": [
+    {"step": "landing", "event": "page_view"},
+    {"step": "start", "event": "contrato_criado → passo"},
+    {"step": "account", "event": "conta_entrou / lista_espera"},
+    {"step": "price", "event": "pagamento_visto"},
+    {"step": "checkout", "event": "pagamento_inicio"},
+    {"step": "paid", "event": "pagamento_ok (pagamento_erro = failed)"}
+  ],
+  "gaps": ["no Search Console data or digest", "no SEO admin tab"],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": ["price page (pagamento_visto → pagamento_inicio)", "abandoned contract email vs holdout"],
+  "consent": {"transactional": "contract and receipt emails: always", "marketing": "opt-in only (Lei 41/2004), unsubscribe"},
+  "follow_up_flows": ["contract started, not paid", "after purchase: review ask"],
+  "scheduler": "our team server, never Vercel crons"
+}

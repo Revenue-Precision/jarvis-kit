@@ -79,6 +79,13 @@ The "usual stuff" every RP product has before it goes live (from Consulta o PDM 
 - [ ] Uptime check on the home page, checkout and key API, alerting a person
 - [ ] Backups of the database confirmed
 
+## Growth loop (standard for every app, Alex 15 Dec 2026)
+- [ ] The product is on the growth loop (`docs/sops/growth-loop.md`, "How to add a product"): daily SEO + CRO lane agents read every admin tab, queue ranked cards with the metric that will prove them, jarvis-loop builds them, and each result is measured on its date and fed back
+- [ ] `profiles/server/home/.config/jarvis/growth/<product>.json` in jarvis-kit filled from `_template.json` (sites, admin tabs, funnel steps and events, repo, languages, consent rules, what counts as a conversion); `jarvis-growth config` shows ✓ complete
+- [ ] A dedicated agent admin account and a read-only agent key for `/api/admin/*` (never a person's email)
+- [ ] `docs/growth/test-log.md` in the repo and a 50/50 split in code (skill `loop-experiments`): one live test per funnel step, written in the log before it starts
+- [ ] Follow-up emails (abandoned checkout, signed up but never bought, after purchase) on our own scheduler, within consent and unsubscribe rules per country, each measured against a holdout
+
 ## Launch assets
 - [ ] Product screenshots and a short demo video/GIF for the landing page and social posts
 - [ ] Social profiles created and linked (sameAs); launch post copy ready
