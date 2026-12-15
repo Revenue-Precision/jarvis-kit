@@ -10,7 +10,15 @@
 - **Library:** everything made, downloadable, kept in Supabase Storage.
 - **Spend:** every AI call is logged in the app's AI-cost table with purpose = `marketing`, so marketing spend is split from product spend on the same key. The page shows the totals.
 - **Models:** one price table in code, with Google's pricing link and the date it was checked. Retired models are removed. Veo is off: since 22 Oct 2026 it needs Vertex AI project logins, not an API key.
-- **Reference:** Emily, `app/(app)/admin/marketing`, `lib/marketing/*` (PRs #593, #595, #597).
+- **Reference:** Emily, `app/(app)/admin/marketing`, `lib/marketing/*` (PRs #593, #595, #597, #601).
+
+### Edit (pictures and clips)
+- **Select and edit:** pick a picture, paint or box the part to change and type the change ("make the car red", "remove the person"). Only the painted part changes (Nano Banana 3 mask edit). With nothing painted, the model decides what to change. About $0.045 an edit at 1K.
+- **References:** add library pictures and the brand marks to combine a product, a person and a scene, or to keep the same person across pictures. Up to 14 pictures in one edit.
+- **New shape, upscale, cut-out:** extend a picture to another shape (16:9 → 9:16 …) with the original kept in the middle, upscale to 2K/4K/8K, or cut the subject out onto a transparent PNG. Pictures can also be made at 2K/4K (8K on Nano Banana 3), each with its price.
+- **Versions:** every edit is a new version (Original → Edit 1 → Edit 2), with Undo and Redo. Nothing is overwritten.
+- **Clips:** trim, and save a frame as a picture, in the browser at no AI cost. Extend a clip by 3–10 s (up to 30 s in all) or change it with words, on clips Omni made: about $0.28 for +3 s or a change at 720p. Make new motion from the same picture, or end a clip on a second picture (first → last frame).
+- **Google doesn't offer:** click-to-select (a click paints a dot), a real outpaint call (done with a mask), or editing uploaded or trimmed video in the EU. Costs come from Google's own token counts and are logged as `marketing`.
 
 ## 2. Calendar and posts (what goes out, and when)
 - The content calendar for the 8 weeks after launch, then month by month. Each post has an id `w<week>-<channel>-<lang>-<nn>`.
