@@ -36,6 +36,12 @@ LaunchAgents on a Mac), such as the day wrap, the night shift and the person's o
 - Product agents are something else: one long-lived Claude Code session per product repo (`jarvis-agent list`,
   `jarvis-agent run <name> "task"`). An empty `jarvis-agent list` says nothing about the scheduled agents.
 
+## Design bar (anything a user sees)
+Before planning, building or reviewing any UI (app, landing page, modal, component), read `~/.config/jarvis/design-rules.md`.
+- Bar: unique, modern, clean, premium, macOS-level — nothing standard. Each product keeps its own look; never copy one product's theme onto another.
+- Reject the generic "AI 2025" look (Inter everywhere, uniform white hairline card grids, Lucide icons on every row, sparkles for AI, emoji as icons, tinted delta pills, default area charts).
+- Judge every UI change on real desktop and mobile screenshots before shipping; never praise from a glance or trust self-scores.
+
 ## Never
 - Never leave Jarvis changes only on this machine: a kit update can't apply while the clone has local edits.
 - Never push secrets or anything from ~/.config/jarvis/kit.env or secrets files.
