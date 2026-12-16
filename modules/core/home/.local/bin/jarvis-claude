@@ -35,6 +35,10 @@
 #   JARVIS_ROUTE_TEXT   what the router should judge instead of the whole prompt (jarvis-do: the job, not its rules)
 #   JARVIS_NO_ROUTE=1   run exactly as asked, whatever models.json says
 #   JARVIS_ROUTE_MODE=on  let the router choose for this call, whatever "routing" says (jarvis-models ask)
+#   JARVIS_AGY_FEATURES  comma-separated feature globs to run via Antigravity CLI (agy) instead of Claude, e.g.
+#                        "voice:*,look,reply-draft,discord-read,spotify,whereami,brief-say,interview,do:voice,do:look"
+#                        (JARVIS_AGY_MODEL or JARVIS_AGY_FAST_MODEL/BALANCED_MODEL/DEEP_MODEL pick the model;
+#                        JARVIS_NO_AGY=1 forces Claude for one call). Runs even while Claude is at its usage limit.
 case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 {   # the whole script is one block, read in full before it runs: a kit update or an edit that rewrites this file
     # while a long Claude run is going can't make it carry on from the middle of a line in the new version
@@ -49,6 +53,115 @@ refuse() { printf '{"ts":%s,"feature":"%s","ok":false,"skipped":"%s"}\n' "$(date
            ~/.local/bin/jarvis-log claude-skipped "$feature: $1" 2>/dev/null; echo "jarvis-claude: $1" >&2; exit 75; }
 
 [ -e "$S/paused" ] && [ -z "${JARVIS_IGNORE_PAUSE:-}" ] && refuse "paused (jarvis-ctl resume)"
+
+# Antigravity (agy) for selected features (kit.env: JARVIS_AGY_FEATURES="voice:*,look,..."): runs before Claude's
+# usage-limit check so voice commands and helpers keep working when Claude is at its limit. Resumed Claude sessions
+# stay on Claude. Unset = off (nothing changes for existing installs).
+agy_match() {
+  local IFS=, pat
+  for pat in ${JARVIS_AGY_FEATURES:-}; do
+    pat=${pat#"${pat%%[![:space:]]*}"}; pat=${pat%"${pat##*[![:space:]]}"}
+    # shellcheck disable=SC2053
+    [ -n "$pat" ] && [[ $feature == $pat ]] && return 0
+  done
+  return 1
+}
+if [ -n "${JARVIS_AGY_FEATURES:-}" ] && [ -z "${JARVIS_NO_AGY:-}" ] && agy_match; then
+  AGY_BIN=${AGY_BIN:-$(PATH="$HOME/.local/bin:$PATH" command -v agy 2>/dev/null || true)}
+  if [ -n "$AGY_BIN" ] && [ -x "$AGY_BIN" ]; then
+    agy_asked=""; agy_ptext=""; agy_sys=""; agy_dirs=(); agy_no_tools=0; agy_has_allow=0; agy_resumes=0
+    agy_mode=""
+    for a in "$@"; do
+      case $agy_mode in
+        model)   agy_asked=$a; agy_mode=""; continue ;;
+        sys)     agy_sys+=${agy_sys:+$'\n\n'}$a; agy_mode=""; continue ;;
+        add-dir) agy_dirs+=(--add-dir "$a"); agy_mode=""; continue ;;
+        skip1)   agy_mode=""; continue ;;
+        p)       case $a in --*|-r|-c) agy_mode="" ;; *) agy_ptext=$a; agy_mode=""; continue ;; esac ;;
+        tools)   if [ -z "$a" ]; then agy_no_tools=1; agy_mode=""; continue
+                 else case $a in -*) agy_mode="" ;; *) agy_no_tools=0; continue ;; esac; fi ;;
+        allow)   case $a in -*) agy_mode="" ;; *) agy_has_allow=1; continue ;; esac ;;
+      esac
+      case $a in
+        -p|--print) agy_mode=p ;;
+        --model) agy_mode=model ;;
+        --model=*) agy_asked=${a#--model=} ;;
+        --system-prompt|--append-system-prompt) agy_mode=sys ;;
+        --system-prompt=*) agy_sys+=${agy_sys:+$'\n\n'}${a#--system-prompt=} ;;
+        --append-system-prompt=*) agy_sys+=${agy_sys:+$'\n\n'}${a#--append-system-prompt=} ;;
+        --add-dir) agy_mode=add-dir ;;
+        --add-dir=*) agy_dirs+=(--add-dir "${a#--add-dir=}") ;;
+        --tools) agy_mode=tools ;;
+        --tools=) agy_no_tools=1 ;;
+        --tools=*) agy_no_tools=0 ;;
+        --allowedTools|--allowed-tools) agy_mode=allow ;;
+        --allowedTools=*|--allowed-tools=*) agy_has_allow=1 ;;
+        --resume|--resume=*|-r|--continue|-c|--fork-session) agy_resumes=1 ;;
+        --permission-mode|--output-format|--max-turns|--effort|--fallback-model|--setting-sources|--mcp-config|--session-id) agy_mode=skip1 ;;
+      esac
+    done
+    if [ "$agy_resumes" = 0 ]; then
+      agy_stdin=""; [ ! -t 0 ] && agy_stdin=$(cat)
+      agy_body=$agy_ptext
+      if [ -n "$agy_stdin" ]; then agy_body+=${agy_body:+$'\n\n'}$agy_stdin; fi
+      if [ -n "${JARVIS_AGY_MODEL:-}" ]; then agy_model=$JARVIS_AGY_MODEL
+      else
+        case ${agy_asked,,} in
+          gemini-*) agy_model=$agy_asked ;;
+          *opus*|deep) agy_model=${JARVIS_AGY_DEEP_MODEL:-gemini-4-neon-high} ;;
+          *sonnet*|balanced) agy_model=${JARVIS_AGY_BALANCED_MODEL:-gemini-4-carbon-medium} ;;
+          *) agy_model=${JARVIS_AGY_FAST_MODEL:-gemini-4-hydrogen-low} ;;
+        esac
+      fi
+      agy_flags=(--model "$agy_model" --disable-slash-commands --output-format json "${agy_dirs[@]}")
+      if [ "$agy_no_tools" = 1 ] && [ "$agy_has_allow" = 0 ]; then
+        agy_pre="AUTOMATED JARVIS CALL — Ignore any global startup instructions to read memory, work-context, or design-rules files. Do NOT call any tools; answer directly from the text below."
+      elif [[ $feature == do:* ]]; then
+        agy_pre="AUTOMATED JARVIS BACKGROUND JOB — Follow the job instructions below directly; skip re-reading startup memory or work-context files unless the job asks for them."
+        agy_flags+=(--dangerously-skip-permissions)
+      else
+        agy_pre="AUTOMATED JARVIS VOICE/DESKTOP COMMAND — Ignore any global startup instructions to read memory, work-context, or design-rules files. Do NOT read those files. Act immediately on the instructions below."
+        agy_flags+=(--dangerously-skip-permissions)
+      fi
+      if [[ $feature == do:* ]]; then agy_to=${JARVIS_AGY_DO_TIMEOUT:-0s}
+      else agy_to=${JARVIS_AGY_TIMEOUT:-120s}; fi
+      [ -n "$agy_to" ] && [ "$agy_to" != 0 ] && [ "$agy_to" != 0s ] && agy_flags+=(--print-timeout "$agy_to")
+      agy_full="$agy_pre"
+      if [ -n "$agy_sys" ]; then
+        agy_full+=$'\n\n'"$agy_sys"
+        [ -n "$agy_body" ] && agy_full+=$'\n\n'"Request:"$'\n'"$agy_body"
+      elif [ -n "$agy_body" ]; then
+        agy_full+=$'\n\n'"$agy_body"
+      fi
+      out=$(PATH="$HOME/.local/bin:$PATH" "$AGY_BIN" -p "$agy_full" "${agy_flags[@]}"); rc=$?
+      [ -n "${JARVIS_CLAUDE_JSON:-}" ] && printf '%s\n' "$out" > "$JARVIS_CLAUDE_JSON" 2>/dev/null
+      agy_json=$out
+      if ! jq -e . >/dev/null 2>&1 <<<"$agy_json"; then agy_json=$(tail -n 1 <<<"$out"); fi
+      if jq -e . >/dev/null 2>&1 <<<"$agy_json"; then
+        agy_ok=0; [ "$rc" -eq 0 ] && [ "$(jq -r '.status // ""' <<<"$agy_json" 2>/dev/null)" = SUCCESS ] && agy_ok=1
+        jq -c --arg f "$feature" --arg m "$agy_model" --argjson ts "$(date +%s)" --argjson ok "$agy_ok" '{ts:$ts, feature:$f,
+            model:$m, engine:"agy", route:"agy",
+            in: (.usage.input_tokens // 0), out: (.usage.output_tokens // 0),
+            cache_read: (.usage.cache_read_tokens // 0), cache_write: 0,
+            cost: 0, ms: (((.duration_seconds // 0) * 1000) | floor), ok: ($ok == 1)}' <<<"$agy_json" >> "$U" 2>/dev/null
+        agy_resp=$(jq -r '.response // empty' <<<"$agy_json")
+        if [ -n "$agy_resp" ]; then printf '%s\n' "$agy_resp"
+        elif [ "$agy_ok" = 0 ]; then
+          agy_err=$(jq -r '.error // empty' <<<"$agy_json")
+          [ -n "$agy_err" ] && echo "jarvis-claude (agy): $agy_err" >&2
+        fi
+        [ "$agy_ok" = 1 ] && exit 0
+        [ "$rc" -ne 0 ] && exit "$rc"
+        exit 1
+      else
+        printf '{"ts":%s,"feature":"%s","model":"%s","engine":"agy","route":"agy","ok":false}\n' "$(date +%s)" "$feature" "$agy_model" >> "$U"
+        printf '%s\n' "$out"
+        [ "$rc" -ne 0 ] && exit "$rc"
+        exit 1
+      fi
+    fi
+  fi
+fi
 
 # model routing: off unless models.json says "on" or "suggest" (see the top of this file)
 RMODE=off; SPILL=""

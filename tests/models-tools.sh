@@ -183,3 +183,19 @@ kill "$TSRV" 2>/dev/null; wait "$TSRV" 2>/dev/null
 out=$(JC ask -p "$SUM" --tools "" </dev/null); rc=$?
 check "the server on this computer is gone: the next choice takes the call, and why says it was left out" "[ $rc = 0 ] && [ \"\$out\" = \"gemini: \${SUM:0:80}\" ] && mroute \"$SUM\" --tools none --runs all | jq -e '.why | test(\"ollama was left out: (nothing answers at|its last call failed)\")' >/dev/null"
 tclear
+
+# ---- JARVIS_AGY_FEATURES: route selected features (voice commands, look, etc.) straight to agy with tools, even at Claude's limit
+limit_now; n0=$(tcalls claude); a0=$(tcalls agy)
+out=$(MR env JARVIS_AGY_FEATURES="voice:*,look,whereami,do:voice" "$MB/jarvis-claude" voice:wake -p "turn volume to 50" --model claude-haiku-5-5 --tools Bash Read --allowedTools "Bash(wpctl:*)" "Read" --append-system-prompt "Short reply." </dev/null); rc=$?
+check "JARVIS_AGY_FEATURES: matching voice call runs via agy with permissions even while Claude is at its limit" "[ $rc = 0 ] && [[ \"\$out\" == agy:* ]] && [ \"\$(( \$(tcalls claude) - n0 ))\" = 0 ] && [ \"\$(( \$(tcalls agy) - a0 ))\" = 1 ] && [ \"\$(tlast agy '.args | index(\"--dangerously-skip-permissions\") != null')\" = true ] && [ \"\$(tlast agy '.args | index(\"--model\") as \$i | .[\$i+1]')\" = gemini-4-hydrogen-low ] && [ \"\$(mulast '[.feature, .engine, .model, .ok] | join(\" \")')\" = 'voice:wake agy gemini-4-hydrogen-low true' ]"
+out=$(MR env JARVIS_AGY_FEATURES="voice:*,whereami" "$MB/jarvis-claude" whereami -p "recap" --model claude-haiku-5-5 --tools "" </dev/null); rc=$?
+check "...a text-only feature (--tools \"\") runs via agy without --dangerously-skip-permissions" "[ $rc = 0 ] && [ \"\$(tlast agy '.args | index(\"--dangerously-skip-permissions\") == null')\" = true ]"
+out=$(MR env JARVIS_AGY_FEATURES="voice:*,do:voice" "$MB/jarvis-claude" do:voice -p "research" --model claude-opus-5-5 --allowedTools "WebSearch" </dev/null); rc=$?
+check "...an opus job maps to gemini-4-neon-high" "[ $rc = 0 ] && [ \"\$(tlast agy '.args | index(\"--model\") as \$i | .[\$i+1]')\" = gemini-4-neon-high ]"
+tclear; n0=$(tcalls claude); a0=$(tcalls agy)
+out=$(MR env JARVIS_AGY_FEATURES="voice:*" "$MB/jarvis-claude" agent:app -p "check" --model claude-opus-5-5 --tools Bash </dev/null); rc=$?
+check "...a non-matching feature stays on Claude" "[ $rc = 0 ] && [ \"\$(( \$(tcalls claude) - n0 ))\" = 1 ] && [ \"\$(( \$(tcalls agy) - a0 ))\" = 0 ]"
+n0=$(tcalls claude); a0=$(tcalls agy)
+out=$(MR env JARVIS_AGY_FEATURES="voice:*" "$MB/jarvis-claude" voice:wake --resume sess-1 -p "hi" </dev/null); rc=$?
+check "...a resumed Claude session stays on Claude even if its feature matches" "[ $rc = 0 ] && [ \"\$(( \$(tcalls claude) - n0 ))\" = 1 ] && [ \"\$(( \$(tcalls agy) - a0 ))\" = 0 ]"
+tclear
