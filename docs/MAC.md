@@ -307,7 +307,7 @@ jarvis-widgets install
 
 Then right-click the desktop › **Edit Widgets** › search for **Jarvis**, and drag the size you want: small (how many,
 and the first one), medium (the first three, each with its main button) or large (six, with Dismiss).
-A button does what the same button does in the tray.
+A button does what the same button does in the tray. A click anywhere else on the widget opens the tray.
 
 It needs Xcode, `xcodegen` (`brew install xcodegen`) and a signing certificate. A free Apple ID gives you one:
 Xcode › Settings › Accounts › add it › Manage Certificates › **+** › Apple Development. With more than one

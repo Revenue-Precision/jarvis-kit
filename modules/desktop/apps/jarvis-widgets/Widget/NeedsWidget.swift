@@ -3,6 +3,7 @@
 //   small    how many, and the first one
 //   medium   the first three, each with its main button
 //   large    the first six, each with its main button and Dismiss
+// A click anywhere else opens the Needs You tray.
 import AppIntents
 import SwiftUI
 import WidgetKit
@@ -80,6 +81,7 @@ struct NeedsView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .widgetURL(URL(string: "jarvis-widgets://needs"))   // a click that isn't on a button: the app opens the Needs You tray
     }
 
     private var header: some View {
@@ -113,12 +115,14 @@ struct NeedsView: View {
                     Text(main.label).font(.caption).lineLimit(1)
                 }
                 .buttonStyle(.bordered).controlSize(.small).tint(item.waits ? orange : nil)
+                .accessibilityLabel("\(main.label): \(item.title)")
             }
             if family == .systemLarge, item.main?.key != "dismiss", item.actions?.contains(where: { $0.key == "dismiss" }) == true {
+                // a plain ✕: an SF Symbol in a borderless button is drawn as a grey square while the desktop is faded
                 Button(intent: PressIntent(item: item.id, key: "dismiss")) {
-                    Image(systemName: "xmark").font(.caption2)
+                    Text("✕").font(.caption).foregroundStyle(.secondary).frame(width: 18, height: 18).contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless).controlSize(.small).accessibilityLabel("Dismiss")
+                .buttonStyle(.plain).accessibilityLabel("Dismiss: \(item.title)")
             }
         }
     }

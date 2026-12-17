@@ -18,7 +18,7 @@ set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
 export JARVIS_WIDGETS_IDENTITY=${JARVIS_WIDGETS_IDENTITY:-}
 KIT_REPO=""; [ -f "$HOME/.local/share/jarvis-kit/source" ] && . "$HOME/.local/share/jarvis-kit/source"
-SRC=${KIT_REPO:-$HOME/Work/jarvis-kit}/modules/desktop/apps/jarvis-widgets
+SRC=${JARVIS_WIDGETS_SRC:-${KIT_REPO:-$HOME/Work/jarvis-kit}/modules/desktop/apps/jarvis-widgets}   # JARVIS_WIDGETS_SRC: build from another copy of the sources
 APP="$HOME/Applications/Jarvis Widgets.app"
 LABEL=com.jarvis-widgets.app                      # not com.jarvis.*: those are made from the kit's unit files
 PLIST=$HOME/Library/LaunchAgents/$LABEL.plist

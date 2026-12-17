@@ -34,6 +34,9 @@ targets:
         LSMultipleInstancesProhibited: true
         CFBundleDisplayName: Jarvis Widgets
         JarvisGroup: $(JARVIS_TEAM_ID).com.jarvis.widgets
+        CFBundleURLTypes:
+          - CFBundleURLName: com.jarvis.widgets
+            CFBundleURLSchemes: [jarvis-widgets]
   JarvisNeedsWidget:
     type: app-extension
     platform: macOS

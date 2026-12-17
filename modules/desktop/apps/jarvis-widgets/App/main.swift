@@ -5,6 +5,8 @@
 //                rhythm as the Needs You tray. The widget is reloaded only when the list is different.
 //   a press      a file the widget leaves in presses/: run as `jarvis-needs act <id> <key>`, but only for an item and a
 //                button that are on the list the app last wrote, so the folder can't be used to run anything else.
+//   a click      on the widget itself, not on a button: macOS opens the app, which opens the Needs You tray
+//                (`jarvis-mac tray`), as a click on the island does.
 // `jarvis-widgets` starts it (a LaunchAgent keeps it running) and says whether it is working.
 import AppKit
 import WidgetKit
@@ -98,6 +100,27 @@ timer.setEventHandler { runPresses() }   // also picks up a press whose folder e
 timer.resume()
 work.async { runPresses() }
 
+// macOS "opens" the app for a click on the widget that isn't on a button (with the widget's URL, or as a plain reopen).
+// The app has no window, so show the list the click was on: the Needs You tray.
+final class Clicks: NSObject, NSApplicationDelegate {
+    private var last = Date.distantPast
+    private func showTray() {
+        guard Date().timeIntervalSince(last) > 1 else { return }   // one click can arrive as both a URL and a reopen
+        last = Date()
+        work.async {
+            let task = Process()
+            task.executableURL = home.appendingPathComponent(".local/bin/jarvis-mac")
+            task.arguments = ["tray"]
+            task.standardOutput = FileHandle.nullDevice
+            do { try task.run() } catch { log("can't open the tray: \(error.localizedDescription)") }
+        }
+    }
+    func application(_ application: NSApplication, open urls: [URL]) { showTray() }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showTray(); return false }
+}
+
 let app = NSApplication.shared
+let clicks = Clicks()
+app.delegate = clicks
 app.setActivationPolicy(.accessory)
 app.run()
