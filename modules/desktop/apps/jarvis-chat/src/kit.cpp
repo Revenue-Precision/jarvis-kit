@@ -1070,6 +1070,73 @@ void Kit::loadLoop() {
     });
 }
 
+// ---- 1% better (jarvis-better) ----
+
+QVariantMap Kit::parseBetter(const QByteArray &json) {
+    const QJsonObject o = QJsonDocument::fromJson(json).object();
+    QVariantList projects;
+    for (const auto &value : o.value("projects").toArray()) {
+        const QJsonObject p = value.toObject();
+        if (p.value("key").toString().isEmpty())
+            continue;
+        QVariantMap project = p.toVariantMap();
+        project["days"] = p.value("days").toArray().toVariantList();
+        project["today"] = p.value("today").toObject().toVariantMap();
+        projects.append(project);
+    }
+    if (projects.isEmpty())
+        return {};
+    return {{"at", o.value("at").toString()}, {"error", o.value("error").toString()},
+            {"today", o.value("today").toString()}, {"projects", projects}};
+}
+
+void Kit::loadBetter() {
+    if (m_betterBusy || !isProgram("jarvis-better"))
+        return;
+    m_betterBusy = true;
+    emit betterChanged();
+    const auto take = [this](const QByteArray &out) {
+        const QVariantMap parsed = parseBetter(out);
+        if (!parsed.isEmpty())
+            m_better = parsed;
+    };
+    const auto fresh = [this, take] {
+        run("jarvis-better", {"show", "--json"}, 60000, [this, take](const QByteArray &out, bool) {
+            take(out);
+            m_betterBusy = false;
+            emit betterChanged();
+        });
+    };
+    if (!m_better.isEmpty()) {
+        fresh();
+        return;
+    }
+    run("jarvis-better", {"show", "--json", "--cached"}, 15000, [this, take, fresh](const QByteArray &out, bool) {
+        take(out);
+        emit betterChanged();
+        fresh();
+    });
+}
+
+bool Kit::answerBetter(const QString &project, const QString &date, bool worked, const QString &note) {
+    if (m_betterBusy || project.startsWith('-') || date.startsWith('-') || !isProgram("jarvis-better"))
+        return false;
+    m_betterBusy = true;
+    emit betterChanged();
+    QStringList args{worked ? "confirm" : "notfixed", project, date};
+    const QString text = note.simplified().left(300);
+    if (!text.isEmpty())
+        args << text;
+    run("jarvis-better", args, 90000, [this](const QByteArray &, bool ok) {
+        m_betterBusy = false;
+        emit betterChanged();
+        if (!ok)
+            emit problem(tr("Your answer couldn't be saved on the Hub. Please try again."));
+        loadBetter();
+    });
+    return true;
+}
+
 // ---- the daily question (jarvis-personal interview) ----
 
 bool Kit::hasInterview() const {

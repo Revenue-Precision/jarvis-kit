@@ -1,0 +1,29 @@
+{
+  "_doc": "Projects for jarvis-better (docs/sops/one-percent-better.md), in order of priority. Your own ~/.config/jarvis/better.json adds to it or changes it by key.",
+  "projects": [
+    {"key": "contratos", "title": "Contratos", "repo": "Revenue-Precision/rp-contratos-na-hora", "checkout": "~/Work/rp-contratos-na-hora",
+     "channels": {"contratosnahora": "5b5e9a42-ff80-477b-ad4d-dec0ea11e8a2"},
+     "goal": "Lawyers make, save and reuse real rental contracts on their own, then pay for it."},
+    {"key": "citius", "title": "Citius", "repo": "Revenue-Precision/citius-express", "checkout": "~/Work/citius-express",
+     "channels": {"citius-express": "1e1b86ec-f040-4f6c-95f4-4863eb378993"},
+     "goal": "The client's secretary files real cases through it every day without help."},
+    {"key": "digicampo", "title": "Digicampo", "repo": "Revenue-Precision/leite-do-campo-milk-tracking-app", "checkout": "~/Work/leite-do-campo-milk-tracking-app",
+     "channels": {"leite-do-campo": "02b22f29-b393-4e62-bd8c-09941b56d7c5"},
+     "goal": "Every driver runs every route in the app, and the manager handles exceptions alone."},
+    {"key": "plotrender", "title": "PlotRender", "repo": "Revenue-Precision/plotrender", "checkout": "~/Work/plotrender",
+     "channels": {"consulta-o-pdm": "01b7b971-e86a-46d7-b9fa-f6018e17e565"},
+     "feedback": "report thumbs down and paid purchases (plotrender.purchases, status paid)",
+     "goal": "People who looked up a plot pay to see what they could build on it."},
+    {"key": "terrain", "title": "Terrain", "repo": "Revenue-Precision/terrain", "checkout": "~/Work/land-baseplate",
+     "channels": {"consulta-o-pdm": "01b7b971-e86a-46d7-b9fa-f6018e17e565"},
+     "feedback": "report feedback, questions asked on reports, refunds, and the growth lanes' comments on the Hub cards",
+     "goal": "More visitors in every country buy a report that answers their question, fast on a phone."},
+    {"key": "atilia", "title": "Atilia", "repo": "Revenue-Precision/argus", "checkout": "~/Work/argus",
+     "channels": {"project-atilia": "707a4de3-f8c6-4d4b-9a7f-24e4cff4043e"},
+     "goal": "A box anyone can set up from the guide, with proof of what it catches, running at paying clients."},
+    {"key": "emily", "title": "Emily", "repo": "Revenue-Precision/emily", "checkout": "~/Work/emily",
+     "channels": {"emily": "e779b460-aced-4fa9-aee7-ebc4c8606583"},
+     "feedback": "the daily report of unhappy messages and errors, and the fixer's PRs made from it",
+     "goal": "Fewer unhappy messages every week, and more trials that become paying customers."}
+  ]
+}

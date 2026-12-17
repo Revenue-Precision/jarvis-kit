@@ -57,6 +57,7 @@ agents	jarvis-recent	shared	`open` goes through jarvis-sessions
 agents	jarvis-session	ported	finds the session through Jarvis's Claude Code hooks instead of a window class
 work	jarvis-autopilot	shared
 work	jarvis-backlog	shared
+work	jarvis-better	shared	only where JARVIS_BETTER_HOST=1; reads the Hub and pull requests
 work	jarvis-deploy	shared
 work	jarvis-deploy-status	shared
 work	jarvis-growth	shared	the growth loop; runs only on the release machine; its timer goes through the systemctl stand-in

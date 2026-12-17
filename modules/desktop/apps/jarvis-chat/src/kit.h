@@ -73,6 +73,11 @@ class Kit : public QObject {
     // {shown, state on|off|paused, why, lane, at, builds, reviews, running,
     // counts {stage: n}, waiting, cards [{code, title, stage, blocked, pr, product}]}.
     Q_PROPERTY(QVariantMap loop READ loop NOTIFY loopChanged)
+    // 1% better (jarvis-better show --json): {at, error, today, projects [{key,
+    // title, direction, stuck, waiting, better, today, days [newest first]}]}.
+    // Empty without the program or without projects: the timeline hides it then.
+    Q_PROPERTY(QVariantMap better READ better NOTIFY betterChanged)
+    Q_PROPERTY(bool betterBusy READ betterBusy NOTIFY betterChanged)
     // The daily get-to-know-you question (jarvis-personal interview), so it
     // can be answered by typing. `question` is {waiting, text, topic, number,
     // count, asked (a question set exists today), closed}.
@@ -122,6 +127,8 @@ public:
     QString humanName() const { return m_humanName; }
     bool humanLoading() const { return m_humanLoading; }
     QVariantMap loop() const { return m_loop; }
+    QVariantMap better() const { return m_better; }
+    bool betterBusy() const { return m_betterBusy; }
     bool hasInterview() const;
     QVariantMap question() const { return m_question; }
     bool questionBusy() const { return m_questionBusy; }
@@ -262,6 +269,10 @@ public:
     Q_INVOKABLE bool addHuman(const QString &text);
     // The loop's last pass, from its status.json (no Hub call); cheap.
     Q_INVOKABLE void loadLoop();
+    // The last copy at once, then the Hub's.
+    Q_INVOKABLE void loadBetter();
+    // A person's answer about a day: did it work? Written to the Hub.
+    Q_INVOKABLE bool answerBetter(const QString &project, const QString &date, bool worked, const QString &note = QString());
     // A Markdown file the views show in the reader: a brief, a job's report.
     Q_INVOKABLE QString readFile(const QString &path) const;
     Q_INVOKABLE QString jobReport(const QString &id) const;
@@ -306,6 +317,7 @@ public:
     // `loop` holds). shown is false when the lane is off and has no cards.
     static QVariantMap parseLoop(const QByteArray &json, const QDateTime &now = QDateTime::currentDateTime());
     static QString loopEventText(const QVariantMap &event);
+    static QVariantMap parseBetter(const QByteArray &json);
     static QVariantList parseNight(const QByteArray &json);
     static QVariantMap parseTasks(const QByteArray &json);
     static QVariantMap parseJob(const QByteArray &json);
@@ -329,6 +341,7 @@ signals:
     void tasksChanged();
     void humanChanged();
     void loopChanged();
+    void betterChanged();
     void questionChanged();
     // After an answer: what Jarvis said back ("Noted.", "Thanks, noted.", ...).
     void questionAnswered(const QString &reply);
@@ -389,6 +402,8 @@ private:
     bool m_humanLoading = false;
     bool m_humanAgain = false;
     QVariantMap m_loop;
+    QVariantMap m_better;
+    bool m_betterBusy = false;
     QVariantMap m_question;
     bool m_questionBusy = false;
     bool sendAnswer(const QString &text);
