@@ -12,7 +12,7 @@ folder (the app group `<team>.com.jarvis.widgets`, in `~/Library/Group Container
 
 | Part | What it does |
 |---|---|
-| `App/` | Jarvis Widgets.app: no window, no Dock icon, kept running by a LaunchAgent. Writes `jarvis-needs list --json` to `needs.json` when Jarvis's state folders change and once a minute, and reloads the widget when the list is different. Runs each press left in `presses/` as `jarvis-needs act <id> <key>`, only for an item and button that are on the list it last wrote. A click on the widget that isn't on a button opens the app, which opens the Needs You tray (`jarvis-mac tray`). |
+| `App/` | Jarvis Widgets.app: no window, no Dock icon, kept running by a LaunchAgent. Writes `jarvis-needs list --json` to `needs.json` when Jarvis's state folders change and once a minute, and reloads the widget when the list is different. Runs each press left in `presses/` as `jarvis-needs act <id> <key>`, only for an item and button that are on the list it last wrote. A click on a row, or anywhere else on the widget, opens the app with the item's id; it runs `jarvis-needs show <id>`, which opens where that item lives in Jarvis Chat and changes nothing. |
 | `Widget/` | The widget. Shows `needs.json`. A button leaves a file in `presses/` and takes the item off its own copy, so the click shows at once. |
 | `Shared/` | The list's shape and the shared folder, used by both. |
 
