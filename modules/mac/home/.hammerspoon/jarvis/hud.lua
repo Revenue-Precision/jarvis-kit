@@ -49,6 +49,7 @@ local ORANGE = { red = 1.00, green = 0.62, blue = 0.27, alpha = 1 }   -- warning
 local GREEN = { red = 0.19, green = 0.82, blue = 0.35, alpha = 1 }
 local M, C = 14, 10                 -- the room around the island for its shadow; the inverted corners' radius
 local DROP = 26                     -- the row the quiet island grows down by, under the notch, when the menu bar is busy
+local MENU_W = 24                   -- hud.menu: the room the J takes in the quiet island
 local WING, QUIET_WING = 16, 52     -- the wings' inset; how far the quiet island reaches past the notch on each side
 local GAP = 6                       -- a capsule sits 6 under the menu bar
 
@@ -312,6 +313,8 @@ local function view(scr)
   -- quiet: only when something needs you, a meeting is near or focus time is running, and never over a full-screen app
   local show = false
   for _, c in ipairs(quiet) do if c.needs or c.soon or c.focus then show = true end end
+  local menu = J.cfg.hud.menu == true
+  if menu then show = true end
   if not show or fullScreen() then return nil end
   local left, right
   if quiet[1] and quiet[1].needs then left, right = quiet[1], quiet[2] else right = quiet[1] end
@@ -333,13 +336,13 @@ local function view(scr)
   -- menu bar, just as wide as its chips, instead of the capsule under the menu bar. Listening and answers still drop
   -- under the menu bar: they need the room for words.
   local inBar = not scr.notched and J.cfg.hud.inBar == true
-  local w = wings and (scr.notch + 2 * QUIET_WING) or 168
+  local w = wings and (scr.notch + 2 * (QUIET_WING + (menu and MENU_W or 0))) or (168 + (menu and MENU_W or 0))
   if drop then w = scr.notch end
   if inBar then
     local function cw(c) return c and (14 + ((c.text or "") ~= "" and (4 + width(c.text, 12, true)) or 0)) or 0 end
-    w = math.ceil(10 + cw(left) + ((left and right) and 12 or 0) + cw(right) + 10)
+    w = math.ceil(10 + (menu and MENU_W or 0) + cw(left) + ((left and right) and 12 or 0) + cw(right) + 10)
   end
-  return { kind = "quiet", words = table.concat(words, " · "), left = left, right = right,
+  return { kind = "quiet", words = table.concat(words, " · "), left = left, right = right, menu = menu,
     w = w, rows = 0, capsule = not wings and not drop, drop = drop, inBar = inBar }
 end
 
@@ -366,14 +369,29 @@ end
 -- So the picture (H.pill) never listens: every click goes through it. A second canvas (H.hit) lies exactly over the
 -- island, no wider and no taller, draws nothing, and holds the island's shape and the stop button's. Only a mouse
 -- button going down on one of those does anything; a click beside the island goes to whatever is there.
-local HOT = { island = true, stop = true }   -- the ids of the shapes that take clicks
+local HOT = { island = true, stop = true, menu = true }   -- the ids of the shapes that take clicks
 local function clicked(_, event, id)
   if event ~= "mouseDown" or not HOT[id] then return end
   local b = hs.eventtap.checkMouseButtons() or {}
   if b.right then U.run("say-stop")
-  elseif id == "stop" then U.run("jarvis-dismiss")   -- the stop button: what ⌃⌥. Stop Talking does
+  elseif id == "stop" then U.run("jarvis-dismiss")
+  elseif id == "menu" then H.popMenu()   -- the stop button: what ⌃⌥. Stop Talking does
   elseif (H.needs or 0) > 0 and J.tray then J.tray.toggle()
   else U.run("jarvis-said") end
+end
+
+-- hud.menu: the J in the island opens the same menu as the menu bar icon, for when macOS hides that icon (a full
+-- menu bar on a notched screen drops the icons that don't fit, and Jarvis's is the first to go)
+function H.popMenu()
+  local B = J.menubar
+  if not (B and B.menu) then return end
+  pcall(function()
+    local m = hs.menubar.new(false)
+    m:setMenu(B.menu())
+    local p = hs.mouse.absolutePosition()
+    m:popupMenu({ x = p.x, y = p.y + 6 }, true)
+    m:delete()
+  end)
 end
 
 -- a shape of the picture as the click canvas holds it: moved to that canvas's own corner, and filled with nothing
@@ -503,12 +521,20 @@ local function place(v, scr)
       symbol(els, "check", R - 14, midY - 7, 14, GREEN, 1.8)   -- said and done
     end
   else   -- quiet: the chips in the wings
+    local mx = 0   -- hud.menu: the J goes first, and the left chip after it
+    local function menuJ(x, y)
+      els[#els + 1] = { type = "text", text = styled({ { "J", CHIP, bold = true } }, 13, "center", "clip"),
+        frame = { x = x, y = y - 9, w = 16, h = 18 } }
+      els[#els + 1] = { id = "menu", type = "rectangle", action = "fill", fillColor = grey(0, 0),
+        frame = { x = x - 4, y = y - 11, w = 24, h = 22 } }
+    end
     local function chip(c, right)
       local tw = c.text ~= "" and width(c.text, 12, true) or 0
       local cw = 14 + (tw > 0 and (4 + tw) or 0)
       local x = right and (x0 + w - 12 - cw) or (x0 + 12)
       if not notched then x = right and (x0 + w - 14 - cw) or (x0 + 14) end
       if v.inBar then x = right and (x0 + w - 10 - cw) or (x0 + 10) end
+      if not right then x = x + mx end
       symbol(els, c.sym, x, midY - 7, 14, c.color, 1.5)
       if tw > 0 then
         els[#els + 1] = { type = "text", text = styled({ { c.text, c.color, bold = true } }, 12, "left", "clip"),
@@ -517,8 +543,9 @@ local function place(v, scr)
     end
     if v.drop then   -- under the notch: the chips side by side in the middle of the row below it
       local function cw(c) return c and (14 + ((c.text or "") ~= "" and (4 + width(c.text, 12, true)) or 0)) or 0 end
-      local total = cw(v.left) + ((v.left and v.right) and 14 or 0) + cw(v.right)
+      local total = cw(v.left) + ((v.left and v.right) and 14 or 0) + cw(v.right) + (v.menu and MENU_W or 0)
       local x, y = x0 + (w - total) / 2, top + band + DROP / 2 - 2
+      if v.menu then menuJ(x, y); x = x + MENU_W end
       for _, c in ipairs({ v.left or false, v.right or false }) do
         if c then
           symbol(els, c.sym, x, y - 7, 14, c.color, 1.5)
@@ -530,6 +557,10 @@ local function place(v, scr)
         end
       end
     else
+      if v.menu then
+        local lx = (v.inBar and 10) or (notched and 12) or 14
+        menuJ(x0 + lx, midY); mx = MENU_W
+      end
       if v.left then chip(v.left, false) end
       if v.right then chip(v.right, true) end
     end

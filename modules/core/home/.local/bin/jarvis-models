@@ -1754,6 +1754,7 @@ def cmd_give(argv):
 
 # ---------------------------------------------------------------------------------------------- running one of them
 LIMIT_WORDS = r"usage limit|rate[ _-]?limit|limit reached|quota|too many requests|resource[ _]exhausted|\b429\b"
+AGY_NO_MODEL = r"invalid model selection|not recognized as a known model"
 SIGNIN_WORDS = r"sign in|signed in|log ?in|logged in|authenticat|unauthori[sz]ed|credential|api key|\b401\b|\b403\b"
 
 
@@ -1840,6 +1841,8 @@ def run_cli(cfg, name, prompt, system, timeout):
             p = call(args)
             if eng == "codex" and p.returncode != 0 and "--ephemeral" in (p.stderr or "") and "unexpected" in (p.stderr or "").lower():
                 p = call([a for a in args if a != "--ephemeral"])   # an older codex doesn't know it
+            if eng == "agy" and model and re.search(AGY_NO_MODEL, f"{p.stdout or ''} {p.stderr or ''}".lower()):
+                p = call([cmd] + args[3:])   # this account doesn't have that model: the one agy itself is set to
         except FileNotFoundError:
             return {"error": f"the {cmd} command isn't installed"}
         except subprocess.TimeoutExpired:

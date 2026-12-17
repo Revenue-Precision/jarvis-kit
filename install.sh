@@ -378,6 +378,7 @@ for m in $MODULES; do
         jarvis-watch.timer) q='Watcher every 10 min: PR conflicts → agent, merges handled, a comment-only review of new agent PRs, disk guardian' ;;
         jarvis-metrics-review.timer) q='Monday 08:00 SEO + conversion review per product (needs ~/.config/jarvis/metrics-review.json)' ;;
         jarvis-seo-daily.timer) q='Daily 07:00 SEO review per product that fills the backlog (needs ~/.config/jarvis/seo-daily.json)' ;;
+        jarvis-liability-scan.timer) q='Liability scan Mon + Thu 08:40: security and business risks in your project repos, fixes sent to each product agent (a PR, never merged)' ;;
         jarvis-parity-daily.timer) q='Daily 07:30 parity check: a product and its sibling sites, drift report + overdue-port tasks in the Hub, no AI (needs ~/.config/jarvis/parity.json)' ;;
         jarvis-spare.timer) q='Spare-capacity offers in the Hub (needs the Hub MCP; hub.enabled in server.json)' ;;
         jarvis-issues.timer) q='GitHub issues labelled jarvis → tasks (github_issues in server.json)' ;;
