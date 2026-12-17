@@ -109,6 +109,37 @@ QString ViewRequests::parseReport(const QStringList &args, QString *error) {
     return path;
 }
 
+bool ViewRequests::isSession(const QString &id) {
+    // Claude Code's session ids are UUIDs; anything of that plain shape is let through, nothing else.
+    static const QRegularExpression shape("^[A-Za-z0-9][A-Za-z0-9_-]{7,79}$");
+    return shape.match(id).hasMatch();
+}
+
+QString ViewRequests::parseConversation(const QStringList &args, QString *error) {
+    QString session;
+    bool asked = false;
+    for (int i = 1; i < args.size(); ++i) {
+        const QString &arg = args.at(i);
+        if (arg == "--conversation") {
+            asked = true;
+            session = args.value(i + 1);
+            ++i;
+        } else if (arg.startsWith("--conversation=")) {
+            asked = true;
+            session = arg.mid(15);
+        }
+    }
+    session = session.trimmed();
+    if (!asked)
+        return {};
+    if (!isSession(session)) {
+        if (error)
+            *error = QStringLiteral("--conversation needs the id of a Claude session.");
+        return {};
+    }
+    return session;
+}
+
 #ifdef Q_OS_UNIX
 namespace {
 // A real folder (not a link), owned by this user, that nobody else can write to.
@@ -163,6 +194,10 @@ bool ViewRequests::forwardAgent(const QString &request, const QString &name, int
 
 bool ViewRequests::forwardReport(const QString &path, const QString &name, int timeoutMs) {
     return isReport(path) && send(QByteArray("report ") + path.toUtf8() + "\n", name, timeoutMs);
+}
+
+bool ViewRequests::forwardConversation(const QString &session, const QString &name, int timeoutMs) {
+    return isSession(session) && send(QByteArray("conversation ") + session.toUtf8() + "\n", name, timeoutMs);
 }
 
 bool ViewRequests::send(const QByteArray &line, const QString &name, int timeoutMs) {
@@ -225,7 +260,10 @@ ViewRequests::Start ViewRequests::start(const QString &name) {
         return HandedOver;
     if (!m_initialReport.isEmpty() && forwardReport(m_initialReport, name))
         return HandedOver;
-    if (m_initialAgent.isEmpty() && m_initialReport.isEmpty() && !m_initialView.isEmpty() && forward(m_initialView, name))
+    if (!m_initialConversation.isEmpty() && forwardConversation(m_initialConversation, name))
+        return HandedOver;
+    if (m_initialAgent.isEmpty() && m_initialReport.isEmpty() && m_initialConversation.isEmpty() && !m_initialView.isEmpty()
+        && forward(m_initialView, name))
         return HandedOver;
     return listen(name) ? Listening : Alone;
 }
@@ -251,6 +289,14 @@ void ViewRequests::readFrom(QLocalSocket *socket) {
         socket->flush();
         socket->disconnectFromServer();
         emit agentRequested(agent.section(':', 0, 0), agent.section(':', 1));
+        return;
+    }
+    const QString session = line.startsWith("conversation ") ? line.mid(13).trimmed() : QString();
+    if (isSession(session)) {
+        socket->write("ok\n");
+        socket->flush();
+        socket->disconnectFromServer();
+        emit conversationRequested(session);
         return;
     }
     const QString view = line.startsWith("view ") ? line.mid(5).trimmed() : QString();
