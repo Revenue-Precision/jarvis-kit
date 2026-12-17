@@ -17,7 +17,9 @@ Merged, deployed or "tests pass" is never proof. `jarvis-better` enforces this: 
 - **One number per project** (`number` in `better.json`, such as "Paid reports"). It is written down only when somebody or a run really saw it: `jarvis-better number <project> <value>`. Until then it says "not measured yet".
 - **Area:** each aim is mostly product, marketing, sales or cost.
 - **Effect on revenue:** one sentence on how the aim reaches money, or "No direct effect". Never an amount nobody measured.
-- **Owner:** one person per project, set on the page or with `jarvis-better owner <project> <name>`. They make sure the aim happens and somebody confirms it.
+- **Main goal:** what the project is for right now: make money, get customers, keep customers happy, prove it works, or spend less. Chosen on the page or with `jarvis-better goal <project> <money|customers|keep|prove|cost>`; each morning's aim works towards it.
+- **Pushed this week:** commits per person from GitHub (the dev branch when there is one). It shows who is working on it, and is never proof that something got better.
+- **Owner:** one person per project, from the `people` in `better.json`, set on the page or with `jarvis-better owner <project> <name>`. They make sure the aim happens and somebody confirms it.
 - **Notes:** anyone can leave one on any day. It doesn't change the mark; the next morning's aim deals with it first.
 
 ## The loop (the same one as Emily's daily report)
