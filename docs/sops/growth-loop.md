@@ -157,7 +157,7 @@ The core (process, roles, test log, measurement, guardrails) is the same everywh
   - an `/admin` with the standard tabs (Overview, Journeys, Demand, Acquisition, SEO/Search, Quality, Feedback, Questions where it fits, Sales).
 - [ ] **A dedicated agent admin account and a read-only agent key** (§3), never a person's email.
 - [ ] **`profiles/server/home/.config/jarvis/growth/<product>.json`** in jarvis-kit, made from `_template.json` (pushed to main, every host gets it with the next update). It names:
-  - `product` and `loop_product` (the jarvis-loop and Hub key), `repo`, `checkout`, `base`, `owner`, `reviewer`;
+  - `product` and `loop_product` (the jarvis-loop and Hub key), `repo`, `checkout`, `base`, `owner`, `reviewer`, and optionally `builder` (the Hub name build cards are assigned to; default Jarvis);
   - `conversion`: what counts, in data terms;
   - `revenue_metric`: the one number the product is judged on;
   - `lanes`: per country or site, with the site, language, read-only DB env var and schema, the Search Console property, and which lane tests first;
