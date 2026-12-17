@@ -26,6 +26,15 @@
         "required": false,
         "bypass_env": "VERCEL_BYPASS_CONSULTAELPGOU"
       }
+    },
+    "atilia": {
+      "owner": "Alex",
+      "repo": "Revenue-Precision/project-atillia"
+    },
+    "hub": {
+      "owner": "Alex",
+      "repo": "Revenue-Precision/rp-builder",
+      "release_branch": "master"
     }
   }
 }

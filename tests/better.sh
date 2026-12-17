@@ -65,6 +65,19 @@ check "pushes are counted by person, under the team's names" "'$B' show --json |
 "$B" show --json > /dev/null
 check "GitHub is asked once an hour, not every time" "[ \$(wc -l < '$T/gh') = 1 ]"
 check "the file's goal counts until a person chooses; choosing none sticks" "'$B' goal two '' && '$B' show --json | python3 -c \"import sys,json;g={p['key']:p['main_goal'] for p in json.load(sys.stdin)['projects']};assert g=={'one':'money','two':''}\""
+python3 - "$T/conf.json" <<'P'
+import json,sys
+c=json.load(open(sys.argv[1])); c["projects"]+=[{"key":k,"title":k,"repo":"acme/"+k} for k in ("three","four","five")]; json.dump(c,open(sys.argv[1],"w"))
+P
+aimcard() { python3 -c "import json;r=[x for x in json.load(open('$T/hub.json')) if str(x.get('source_key')).startswith('aim:$1:')];print(len(r), *([r[0]['stage'],r[0]['product'],r[0]['assignee']] if r else []))"; }
+echo '{"aim":"A buyer can pay on a phone","checks":["The pay button shows at 390 px"],"build":"Move the pay button above the fold on the pricing page, and change nothing else there."}' > "$T/answer"
+"$B" morning three 2>/dev/null
+check "an aim makes no card for the build loop unless that is switched on" "[ \"\$(aimcard three)\" = 0 ]"
+JARVIS_BETTER_BUILD=1 "$B" morning four 2>/dev/null
+check "switched on, an aim an agent can do becomes one Approved card for Jarvis" "[ \"\$(aimcard four)\" = '1 Approved four Jarvis' ]"
+echo '{"aim":"Ask the client whether it helped","checks":["They answered"],"build":""}' > "$T/answer"
+JARVIS_BETTER_BUILD=1 "$B" morning five 2>/dev/null
+check "an aim that needs a person makes no card, and is still set" "[ \"\$(aimcard five)\" = 0 ] && [ \"\$(day five $today \"d['status']\")\" = open ]"
 echo 'sorry' > "$T/answer"
 check "an answer that isn't a record fails and changes nothing" "! '$B' evening two 2>/dev/null && [ \"\$(day two $today d)\" = '{}' ]"
 python3 - "$T/hub.json" <<'P'
