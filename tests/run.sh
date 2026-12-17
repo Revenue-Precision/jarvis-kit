@@ -346,6 +346,7 @@ CR purpose leads-acme none >/dev/null; CR purposes remove Marketing >/dev/null
 check "purpose <id> none takes it out; purposes remove drops one" "CR purposes --json | jq -e '[.purposes[].key] == [\"sales\"] and (.without | length) == 7' >/dev/null"
 rm "$HC/.config/jarvis/agents-view.json"
 # the 30-second view: a change systemd reports shows up only after 30 s, a new job at once, and --fresh always
+CR list --fresh >/dev/null  # a new 30 seconds from here: on a slow computer the checks above can use them up
 sed -i '/^Id=jarvis-kit-update.service/,/^$/ { s/ActiveState=failed/ActiveState=inactive/; s/Result=exit-code/Result=success/; }' "$FX/show.txt"
 check "the view is kept for 30 seconds" "[ \"\$(CR list --json | jq -r '.agents[] | select(.id==\"kit-update\") | .state')\" = failed ]"
 check "...--fresh reads it all again" "[ \"\$(CR list --json --fresh | jq -r '.agents[] | select(.id==\"kit-update\") | .state')\" = ok ]"
