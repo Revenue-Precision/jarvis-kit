@@ -274,6 +274,31 @@ lp.cfg = {'assignee': 'Jarvis'}
 assert mine(assigned_to='jarvis@example.com') and mine(assigned_to=None), 'the bots cards and unassigned ones'
 assert not mine(assigned_to='kim@example.com'), 'a card of a person is left to them'
 assert mine(assigned_to='kim@example.com', qa={'branch': 'loop/x'}) and mine(assigned_to='kim@example.com', loop_attempts=1), 'its own card, back from the reviewer'
+assert m.hub_said('Claimed T26-1 for loop:kim').startswith('Claimed'), 'the old plain answer'
+assert m.hub_said('{\"ok\": true, \"by\": \"k\", \"done\": [\"Claimed T26-1 for loop:kim\"]}').startswith('Claimed'), 'the answer in JSON'
+assert not m.hub_said('{\"ok\": false, \"done\": [\"Claimed\"]}').startswith('Claimed') and not m.hub_said('{\"ok\": true, \"done\": [\"Not claimed: T26-2\"]}').startswith('Claimed'), 'a refusal is never a claim'
+ok = dict(rv={'verdict': 'pass', 'model': 'x'}, pv={'ok': True}, flags=[], human=[])
+def hold(title='Fix the menu on phones', files=('app/menu.tsx',), cfg={'auto_merge': True}, prod={}, **k):
+    a = dict(ok, **k); return m.merge_hold(cfg, prod, {'title': title}, {'title': title, 'files': [{'path': f} for f in files]}, a['rv'], a['pv'], a['flags'], a['human'])
+assert hold() == '' and hold(cfg={}) and hold(prod={'auto_merge': False}), 'only when switched on, and a product can say no'
+assert hold('Change the Pro price') and hold('Send the day-2 email') and hold(files=('lib/stripe/pay.ts',)) and hold('New privacy text'), 'money, law and customer messages wait for a person'
+assert hold(flags=['large change']) and hold(human=[{'text': 'apply it'}]) and hold(pv={'ok': False}), 'flags, steps and a bad preview wait'
+assert hold(rv={'verdict': 'pass'}) and hold(rv={'verdict': 'pass', 'model': 'x', 'second': {'blockers': [1]}}), 'no real review, or a second reviewer who objects, waits'
+calls = []; state = {'r': {'mergeable': 'MERGEABLE', 'statusCheckRollup': [{'conclusion': 'SUCCESS'}]}}
+def fgh(*a, timeout=60):
+    calls.append(a); return json.dumps(state['r']) if 'statusCheckRollup,mergeable' in a else '[]'
+keep = m.gh, m.event, m.log; m.gh = fgh; m.event = m.log = lambda *a, **k: None
+class FH:
+    def stage(self, c, st, **f): c['stage'] = st
+    def comment(self, c, t): pass
+lp.hub = FH(); card = {'code': 'T26-1'}; pull = {'url': 'u', 'number': 1, 'headRefOid': 'abc'}; prod = {'repo': 'o/r'}
+assert m.Loop.merge(lp, prod, card, pull, {}, {}) == '' and card['stage'] == 'Releasing'
+assert any('--match-head-commit' in c and 'abc' in c for c in calls), 'only the commit that was reviewed'
+assert any(c[:2] == ('pr', 'create') for c in calls), 'a release PR is opened when there is none'
+for bad in ([{'conclusion': 'FAILURE'}], []):
+    calls.clear(); state['r']['statusCheckRollup'] = bad; card = {'code': 'T26-1'}
+    assert m.Loop.merge(lp, prod, card, pull, {}, {}) and 'stage' not in card and not any(c[:2] == ('pr', 'merge') for c in calls), 'failed or missing checks are never merged'
+m.gh, m.event, m.log = keep
 import tempfile; hf = tempfile.mktemp(suffix='.json'); os.environ['JARVIS_LOOP_HUB_FAKE'] = hf
 json.dump({'tasks': [{'id': 'a', 'code': 'T26-1', 'product': 'p', 'stage': 'Building', 'claimed_by': 'loop:sam'},
                      {'id': 'b', 'code': 'T26-2', 'product': 'p', 'stage': 'Approved'},
