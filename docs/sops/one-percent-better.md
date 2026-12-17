@@ -22,10 +22,12 @@ Merged, deployed or "tests pass" is never proof. `jarvis-better` enforces this: 
 - **Owner:** one person per project, from the `people` in `better.json`, set on the page or with `jarvis-better owner <project> <name>`. They make sure the aim happens and somebody confirms it.
 - **Notes:** anyone can leave one on any day. It doesn't change the mark; the next morning's aim deals with it first.
 
+- **No filler:** when nothing is worth building, the aim is one question to a named user, or one number read for the first time.
+
 ## The loop (the same one as Emily's daily report)
 1. **Feedback comes in:** a feedback box, unhappy messages, errors, a client's message, a number.
 2. **Morning:** one aim per project with 1 to 4 checks. Anything a person said isn't fixed comes first, then new feedback.
-3. **Day:** the work is built as usual.
+3. **Day:** the work is built as usual. With `JARVIS_BETTER_BUILD=1`, an aim an agent can do alone becomes an Approved card for the build loop, which builds the products in its lane and stops at a review. An aim that needs a person stays with the owner.
 4. **Evening:** each check is ticked or not. A ◐ says who to ask and what to ask.
 5. **A person tests it:** "It worked" makes it ✓, "Not fixed" makes it tomorrow's first job.
 

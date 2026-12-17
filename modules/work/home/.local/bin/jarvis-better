@@ -16,6 +16,8 @@
 
 A day is: open (aim set, not marked yet), better, shipped (done, but nobody confirmed it helped) or none.
 "better" needs every check ticked and proof from a person or a number; without both, this script marks it shipped.
+With JARVIS_BETTER_BUILD=1 in kit.env, an aim an agent can do alone also becomes an Approved card for the build loop
+(jarvis-loop), assigned to Jarvis (JARVIS_BETTER_BUILDER). The loop builds the products that are in its lane.
 Where it's kept: one Hub card per project (source_key better:<project>, the days in its readouts), so everyone sees
 the same record. Projects: better.json in the kit clone's profiles/server/home/.config/jarvis/ (the team's) and
 ~/.config/jarvis/better.json (yours; the same key wins). "people" in it ({"name", "github"}) are who can own a project.
@@ -408,11 +410,13 @@ Write for busy people: short plain sentences, no jargon, no PR numbers in the ai
 Think about where this project is, where it should be going, and the smallest step that moves it there today. Then set ONE aim for today.
 - A good aim is an outcome for a user or client that can happen today, not a task: "the next driver can start when a route was left open", not "work on routes".
 - Order: 1. something marked "Not fixed yet", or a note ("notes") a person left that nobody has dealt with; 2. feedback or a problem from a real user nobody has dealt with; 3. what blocks money or a client; 4. the next step towards what the project is for right now. Getting a shipped fix confirmed by the person who asked for it is a very good aim.
+- Never make something up to fill the day. When nothing here is worth building today, the aim is to find something out: one question to a named user or client, or one number read for the first time. No cosmetic changes, no tidying of code nobody complained about.
 - 1 to 4 checks: facts anyone could tick off as true or false tonight. The last one says who or what number confirms it.
 - "area" is what the aim mostly moves: product (it works better for users), marketing (more people find it), sales (more of them pay), cost (it costs us less).
 - "revenue": how this reaches money, in one short sentence ("a buyer who can't pay on a phone can now pay"). If it doesn't, say "No direct effect". Never invent an amount.
 Answer with only this JSON:
-{"direction": "where it's going and the next milestone, two sentences at most", "aim": "...", "why": "why this today, one sentence", "checks": ["..."], "area": "product|marketing|sales|cost", "revenue": "...", "card": "the Hub code it belongs to, or empty"}"""
+{"direction": "where it's going and the next milestone, two sentences at most", "aim": "...", "why": "why this today, one sentence", "checks": ["..."], "area": "product|marketing|sales|cost", "revenue": "...", "card": "the Hub code it belongs to, or empty", "build": "..."}
+"build": only when an agent could do the whole aim today by changing this project's code and opening a pull request. Say what to change and where, what must not change, and how to see it works, in at most six sentences. Leave it empty when the aim needs a person, a client, hardware, money, a secret or a production database, when it is already being built, or when you aren't sure."""
     return head + """
 Mark today's aim, and look again at every earlier day with status "shipped": has someone or a number confirmed it since?
 - better: every check is true AND there is proof from a person (they said it works, who and when) or a number (before and after). Merged, deployed or "tests pass" is NOT proof.
@@ -456,6 +460,22 @@ def ask_claude(step, p, card, today):
     return json.loads(m.group(0)) if m else {}
 
 
+def queue_build(p, a, today):
+    """The aim as an Approved card for the build loop (opt-in: JARVIS_BETTER_BUILD=1). One a day per project; a person
+    still reviews what the loop builds. Returns whether a card was made."""
+    brief = text(a.get("build"), 1500)
+    if ENV.get("JARVIS_BETTER_BUILD") != "1" or not p.get("repo") or len(brief) < 40:
+        return False
+    card = text(a.get("card"), 20)
+    hub("create_task", {"title": text(a["aim"], 120), "type": "task", "status": "sprint", "stage": "Approved", "size": "S",
+                        "product": p.get("product") or p["key"], "priority": "medium",
+                        "assignee": ENV.get("JARVIS_BETTER_BUILDER") or "Jarvis", "source_key": f"aim:{p['key']}:{today}",
+                        "spec": "\n".join(f"- {text(c, 160)}" for c in a["checks"] if isinstance(c, str)),
+                        "description": f"{brief}\n\nWhy today: {text(a.get('why'))}\n\nThis is {p['title']}'s aim for {today}"
+                                       + (f" (from {card})" if card else "") + ". Build only this."})
+    return True
+
+
 def morning(p, card, today):
     if any(d["date"] == today for d in card["days"]):
         return "today already has an aim"
@@ -469,7 +489,12 @@ def morning(p, card, today):
         c["direction"] = text(a.get("direction"), 400) or c["direction"]
         put_day(c, clean_day({**a, "status": "open", "checks": [{"text": t} for t in a["checks"] if isinstance(t, str)]}, today))
     change(p["key"], fn)
-    return text(a["aim"], 200)
+    queued = False
+    try:   # the aim stands even when its card couldn't be made
+        queued = queue_build(p, a, today)
+    except Exception as e:
+        log(f"morning {p['key']}: the aim is set, but its card wasn't made: {e}")
+    return text(a["aim"], 200) + (" (sent to the build loop)" if queued else "")
 
 
 def evening(p, card, today):
