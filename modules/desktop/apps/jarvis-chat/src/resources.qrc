@@ -13,6 +13,9 @@
         <file alias="CommandPalette.qml">CommandPalette.qml</file>
         <file alias="Hud.qml">Hud.qml</file>
         <file alias="NotificationCenter.qml">NotificationCenter.qml</file>
+        <file alias="ProgressView.qml">ProgressView.qml</file>
+        <file alias="DayMark.qml">DayMark.qml</file>
+        <file alias="DayNotes.qml">DayNotes.qml</file>
         <file alias="TimelineView.qml">TimelineView.qml</file>
         <file alias="ToastStack.qml">ToastStack.qml</file>
         <file alias="ModelSwitcher.qml">ModelSwitcher.qml</file>
@@ -43,6 +46,7 @@
         <file alias="BrandTile.qml">BrandTile.qml</file>
         <file alias="Brands.js">Brands.js</file>
         <file alias="AgentToggle.qml">AgentToggle.qml</file>
+        <file alias="AgentPurposePicker.qml">AgentPurposePicker.qml</file>
         <file alias="Card.qml">Card.qml</file>
         <file alias="FocusRing.qml">FocusRing.qml</file>
         <file alias="Keycap.qml">Keycap.qml</file>

@@ -1070,6 +1070,94 @@ void Kit::loadLoop() {
     });
 }
 
+// ---- 1% better (jarvis-better) ----
+
+QVariantMap Kit::parseBetter(const QByteArray &json) {
+    const QJsonObject o = QJsonDocument::fromJson(json).object();
+    QVariantList projects;
+    for (const auto &value : o.value("projects").toArray()) {
+        const QJsonObject p = value.toObject();
+        if (p.value("key").toString().isEmpty())
+            continue;
+        QVariantMap project = p.toVariantMap();
+        project["days"] = p.value("days").toArray().toVariantList();
+        project["today"] = p.value("today").toObject().toVariantMap();
+        project["number"] = p.value("number").toObject().toVariantMap();
+        projects.append(project);
+    }
+    if (projects.isEmpty())
+        return {};
+    return {{"at", o.value("at").toString()}, {"error", o.value("error").toString()},
+            {"today", o.value("today").toString()}, {"projects", projects}};
+}
+
+void Kit::loadBetter() {
+    if (m_betterBusy || !isProgram("jarvis-better"))
+        return;
+    m_betterBusy = true;
+    emit betterChanged();
+    const auto take = [this](const QByteArray &out) {
+        const QVariantMap parsed = parseBetter(out);
+        if (!parsed.isEmpty())
+            m_better = parsed;
+    };
+    const auto fresh = [this, take] {
+        run("jarvis-better", {"show", "--json"}, 60000, [this, take](const QByteArray &out, bool) {
+            take(out);
+            m_betterBusy = false;
+            emit betterChanged();
+        });
+    };
+    if (!m_better.isEmpty()) {
+        fresh();
+        return;
+    }
+    run("jarvis-better", {"show", "--json", "--cached"}, 15000, [this, take, fresh](const QByteArray &out, bool) {
+        take(out);
+        emit betterChanged();
+        fresh();
+    });
+}
+
+bool Kit::answerBetter(const QString &project, const QString &date, bool worked, const QString &note) {
+    if (project.startsWith('-') || date.startsWith('-'))
+        return false;
+    QStringList args{worked ? "confirm" : "notfixed", project, date};
+    const QString text = note.simplified().left(300);
+    if (!text.isEmpty())
+        args << text;
+    return saveBetter(args);
+}
+
+bool Kit::noteBetter(const QString &project, const QString &date, const QString &note) {
+    const QString text = note.simplified().left(390);
+    if (text.isEmpty() || project.startsWith('-') || date.startsWith('-'))
+        return false;
+    return saveBetter({"note", project, date, text});
+}
+
+bool Kit::ownBetter(const QString &project, const QString &name) {
+    const QString owner = name.simplified().left(40);
+    if (project.startsWith('-') || owner.startsWith('-'))
+        return false;
+    return saveBetter({"owner", project, owner});
+}
+
+bool Kit::saveBetter(const QStringList &args) {
+    if (m_betterBusy || !isProgram("jarvis-better"))
+        return false;
+    m_betterBusy = true;
+    emit betterChanged();
+    run("jarvis-better", args, 90000, [this](const QByteArray &, bool ok) {
+        m_betterBusy = false;
+        emit betterChanged();
+        if (!ok)
+            emit problem(tr("Your answer couldn't be saved on the Hub. Please try again."));
+        loadBetter();
+    });
+    return true;
+}
+
 // ---- the daily question (jarvis-personal interview) ----
 
 bool Kit::hasInterview() const {
@@ -1305,6 +1393,21 @@ QVariantMap Kit::parseAgentsView(const QByteArray &json) {
             groups.append(group);
     }
 
+    // Purposes (Marketing, Sales, ...): the person's own second way to sort the agents. All of
+    // them, also one without agents yet, so it can be picked for an agent.
+    QVariantList purposes;
+    QStringList purposeKeys;
+    for (const auto &value : all.value("purposes").toArray()) {
+        const QJsonObject g = value.toObject();
+        const QString key = g.value("key").toString().trimmed();
+        if (key.isEmpty() || key == "other" || purposeKeys.contains(key) || purposes.size() == 24)
+            continue;
+        purposeKeys << key;
+        const QString title = g.value("title").toString().simplified().left(40);
+        purposes.append(QVariantMap{{"key", key}, {"title", title.isEmpty() ? key : title},
+                                    {"side", g.value("side").toInt() == 1 ? 1 : 0}});
+    }
+
     static const QStringList states{"running", "ok", "failed", "idle", "off"};
     QVariantList agents;
     QStringList seen;
@@ -1323,6 +1426,9 @@ QVariantMap Kit::parseAgentsView(const QByteArray &json) {
         } else {
             perSide[sides.value(group)]++;
         }
+        QString purpose = a.value("purpose").toString();
+        if (!purposeKeys.contains(purpose))
+            purpose.clear();
         QString state = a.value("state").toString();
         if (!states.contains(state))
             state = "idle";
@@ -1337,6 +1443,7 @@ QVariantMap Kit::parseAgentsView(const QByteArray &json) {
                                   {"unit", unit.isEmpty() ? "jarvis-" + id : unit},
                                   {"name", name.isEmpty() ? id : name},
                                   {"group", group},
+                                  {"purpose", purpose},
                                   {"state", state},
                                   {"running", state == "running"},
                                   {"lastMs", epochMs(a.value("lastRun"))},
@@ -1363,6 +1470,8 @@ QVariantMap Kit::parseAgentsView(const QByteArray &json) {
     return QVariantMap{{"ok", true},
                        {"agents", agents},
                        {"groups", groups},
+                       {"purposes", purposes},
+                       {"groupBy", all.value("groupBy").toString() == "purpose" ? "purpose" : "groups"},
                        {"running", runningValue.isDouble() ? runningValue.toInt() : running},
                        {"waiting", waitingValue.isDouble() ? waitingValue.toInt() : questions},
                        {"nextReviewMs", epochMs(all.value("nextReview"))},
@@ -1781,6 +1890,17 @@ void Kit::setAgentsTheme(const QString &theme) {
         --m_themeWrites;
         followConfigTheme();  // kept, or not: the file says which
     });
+}
+
+void Kit::setAgentsGroupBy(const QString &by) {
+    if (by == "groups" || by == "purpose")
+        agentsAction({"settings", "groupby", by});
+}
+
+void Kit::agentPurpose(const QString &id, const QString &name) {
+    const QString purpose = name.simplified().left(40);
+    if (isAgentId(id))
+        agentsAction({"purpose", id, purpose.isEmpty() ? QStringLiteral("none") : asArgument(purpose)});
 }
 
 QString Kit::agentReport(const QString &id) const {

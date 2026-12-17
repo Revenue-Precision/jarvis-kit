@@ -345,6 +345,13 @@ Popup {
                     onClicked: kit.agentOpen(panel.agent.id)
                 }
                 AgentButton {
+                    id: purposeButton
+                    text: tab.purposeTitle(panel.agent).length > 0 ? qsTr("Purpose: %1").arg(tab.purposeTitle(panel.agent)) : qsTr("Purpose…")
+                    tip: qsTr("What this agent does for the business (Marketing, Sales…). Sort by purpose (G) shows your agents under these names.")
+                    onClicked: purposePicker.opened ? purposePicker.close() : purposePicker.open()
+                    AgentPurposePicker { id: purposePicker; agent: panel.agent; y: -height - 6 }
+                }
+                AgentButton {
                     visible: !!panel.agent && !panel.isOff
                     text: isMac ? qsTr("Switch Off") : qsTr("Switch off")
                     tone: tab.dim

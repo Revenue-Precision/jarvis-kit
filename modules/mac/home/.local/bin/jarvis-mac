@@ -396,7 +396,8 @@ def ready():
         state = "ok" if signed_in else "signed-out"
     share = HOME / ".local/share"
     whisper = (shutil.which("whisper-cli") or shutil.which("whisper-cpp")) and any((share / "jarvis/whisper").glob("ggml-*.bin"))
-    stt = bool(shutil.which("superwhisper") or whisper or shutil.which("hear"))
+    typewhisper = (HOME / "Library/Application Support/TypeWhisper/api-discovery.json").exists()
+    stt = bool(shutil.which("superwhisper") or typewhisper or whisper or shutil.which("hear"))
     kokoro = share / "kokoro"
     voice = "kokoro" if (kokoro / "venv/bin/python").exists() and (kokoro / "kokoro-v1.0.onnx").exists() else "mac"
     return {"claude": state, "stt": stt, "voice": voice}

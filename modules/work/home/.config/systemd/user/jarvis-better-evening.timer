@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis 1% better, weekdays 18:30 (runs on next wake if asleep)
+[Timer]
+OnCalendar=Mon..Fri 18:30
+Persistent=true
+[Install]
+WantedBy=timers.target

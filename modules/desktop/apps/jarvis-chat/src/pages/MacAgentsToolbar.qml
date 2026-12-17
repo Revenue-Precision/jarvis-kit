@@ -25,6 +25,15 @@ Row {
         currentIndex: Math.max(0, modes.indexOf(tab.mode))
         onActivated: (index) => { tab.mode = modes[index]; tab.refresh(); tab.forceActiveFocus() }
     }
+    // What the Map's and the Cards' blocks are: the groups, or your purposes (Marketing, Sales…).
+    MacSegmentedControl {
+        objectName: "agentsGroupBy"
+        anchors.verticalCenter: parent.verticalCenter
+        visible: tab.viewMode
+        model: [qsTr("Groups"), qsTr("Purpose")]
+        currentIndex: tab.byPurpose ? 1 : 0
+        onActivated: (index) => { tab.setGroupBy(index === 1 ? "purpose" : "groups"); tab.forceActiveFocus() }
+    }
     MacToolbarButton {
         anchors.verticalCenter: parent.verticalCenter
         visible: tab.viewMode
@@ -63,6 +72,9 @@ Row {
         model: [
             { text: kit.reviewRunning ? qsTr("Reviewing Your Agents…") : qsTr("Get Suggestions"), shortcut: "S", enabled: !kit.reviewRunning },
             { separator: true },
+            { text: qsTr("Sort by Group"), checked: !tab.byPurpose },
+            { text: qsTr("Sort by Purpose"), shortcut: "G", checked: tab.byPurpose },
+            { separator: true },
             { text: qsTr("Plain Look"), checked: !tab.hud },
             { text: qsTr("HUD Look"), shortcut: "H", checked: tab.hud },
             { separator: true },
@@ -71,10 +83,12 @@ Row {
         ]
         onTriggered: (index) => {
             if (index === 0) kit.agentsReview("")
-            else if (index === 2) tab.setTheme("plain")
-            else if (index === 3) tab.setTheme("hud")
-            else if (index === 5) tab.refresh()
-            else if (index === 6) tab.toggleKeys()
+            else if (index === 2) tab.setGroupBy("groups")
+            else if (index === 3) tab.setGroupBy("purpose")
+            else if (index === 5) tab.setTheme("plain")
+            else if (index === 6) tab.setTheme("hud")
+            else if (index === 8) tab.refresh()
+            else if (index === 9) tab.toggleKeys()
             tab.forceActiveFocus()
         }
     }

@@ -79,7 +79,10 @@ Then a line --- then markdown: "# Day wrap, <date>", "## Done", "## Carried over
 W
 fi)
 P
-RES=$(cd ~ && ~/.local/bin/jarvis-claude eod -p "$(cat /tmp/jarvis-eod-$$.txt)" --model "$MODEL" --tools "" < /dev/null 2>/dev/null); rm -f /tmp/jarvis-eod-$$.txt
+RES=$(cd ~ && ~/.local/bin/jarvis-claude eod -p "$(cat /tmp/jarvis-eod-$$.txt)" --model "$MODEL" --tools "" < /dev/null 2>/dev/null); rc=$?; rm -f /tmp/jarvis-eod-$$.txt
+# 75: jarvis-claude said "not now" (paused, at the usage limit, or the Mac woke briefly in its sleep with no network):
+# a skipped wrap, not a failed one (jarvis-claude already logged why)
+[ $rc = 75 ] && exit 0
 [ -z "$RES" ] && exit 1
 SP=$(grep -m1 -iE '^\**SPOKEN:?\**' <<<"$RES" | sed -E 's/^\**SPOKEN:?\**:? *//I')
 if grep -q '^---$' <<<"$RES"; then sed '1,/^---$/d' <<<"$RES" > "$OUT"; else printf '%s\n' "$RES" > "$OUT"; fi

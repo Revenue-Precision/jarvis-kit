@@ -7,6 +7,7 @@ import "."
 // "Default · High ⌄" and "Tue 1 Dec ⌄".
 //   model: a list of strings, or of objects with `text` (and anything else)
 //     MacPopUpButton { model: ["English", "Português"]; currentIndex: 0; onActivated: (i) => ... }
+// An object with `separator: true` is a line between items.
 Item {
     id: root
     property var model: []
@@ -25,7 +26,7 @@ Item {
     function popup() {
         const items = []
         for (let i = 0; i < model.length; ++i)
-            items.push({ text: textAt(i), checked: i === currentIndex })
+            items.push(model[i] && model[i].separator ? { separator: true } : { text: textAt(i), checked: i === currentIndex })
         menu.model = items
         menu.minimumWidth = Math.max(root.menuWidth, root.width + 10)
         menu.popupAt(root, -5, root.plain ? root.height + 4 : -5 - 22 * Math.max(0, currentIndex))

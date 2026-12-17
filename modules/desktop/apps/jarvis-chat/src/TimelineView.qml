@@ -11,16 +11,20 @@ FocusScope {
     // The highlighted entry changed (↑/↓), for the inspector to follow.
     signal currentEntryChanged(var entry)
 
-    readonly property var filters: [
+    // 1% better: each project's aim of the day, when this install has projects.
+    readonly property bool hasProgress: (kit.better.projects || []).length > 0
+    readonly property bool progress: hasProgress && activity.filter === "progress"
+
+    readonly property var filters: (hasProgress ? [{ id: "progress", label: qsTr("Progress") }] : []).concat([
         { id: "all", label: qsTr("All") },
         { id: "runs", label: qsTr("Runs") },
         { id: "prs", label: qsTr("PRs") },
         { id: "alerts", label: qsTr("Alerts") },
         { id: "briefs", label: qsTr("Briefs") },
         { id: "chats", label: qsTr("Chats") }
-    ]
+    ])
 
-    function focusList() { list.forceActiveFocus() }
+    function focusList() { if (progress) { if (progressPage.item) progressPage.item.forceActiveFocus() } else list.forceActiveFocus() }
     function focusSearch() { search.forceActiveFocus(); search.selectAll() }
     function stepFilter(delta) {
         const i = filters.findIndex(f => f.id === activity.filter)
@@ -81,7 +85,7 @@ FocusScope {
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Left && !search.activeFocus) { stepFilter(-1); event.accepted = true }
         else if (event.key === Qt.Key_Right && !search.activeFocus) { stepFilter(1); event.accepted = true }
-        else if (event.key === Qt.Key_Slash && !search.activeFocus) { focusSearch(); event.accepted = true }
+        else if (event.key === Qt.Key_Slash && !search.activeFocus && !progress) { focusSearch(); event.accepted = true }
     }
 
     ColumnLayout {
@@ -91,9 +95,10 @@ FocusScope {
         ViewHeader {
             icon: "timeline"
             title: qsTr("Timeline")
-            subtitle: qsTr("Everything Jarvis and your agents did, newest first.")
-            scrolled: list.contentY - list.originY > 2
+            subtitle: root.progress ? qsTr("One small step per project, every day.") : qsTr("Everything Jarvis and your agents did, newest first.")
+            scrolled: !root.progress && list.contentY - list.originY > 2
             Rectangle {
+                visible: !root.progress
                 Layout.preferredWidth: Math.min(280, root.width * 0.32)
                 Layout.preferredHeight: theme.controlHeight
                 radius: theme.radius
@@ -181,6 +186,7 @@ FocusScope {
                             font.weight: Font.Medium
                         }
                         Text {
+                            visible: tab.modelData.id !== "progress"
                             text: String(tab.count)
                             color: theme.subtle
                             font.pixelSize: theme.textXs
@@ -196,8 +202,18 @@ FocusScope {
 
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.border }
 
+        Loader {
+            id: progressPage
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            active: root.progress
+            visible: active
+            sourceComponent: ProgressView {}
+        }
+
         ListView {
             id: list
+            visible: !root.progress
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
@@ -406,5 +422,5 @@ FocusScope {
         }
     }
 
-    Component.onCompleted: focusList()
+    Component.onCompleted: { kit.loadBetter(); focusList() }
 }

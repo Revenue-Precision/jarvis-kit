@@ -585,6 +585,17 @@ ApplicationWindow {
         function onDone(message) { win.say(message, true) }
     }
     Connections {
+        target: kit
+        // The timeline opens on Progress where this install tracks projects.
+        property bool done: false
+        function onBetterChanged() {
+            if (done || !(kit.better.projects || []).length) return
+            done = true
+            if (activity.filter === "all" && win.view !== "timeline") activity.filter = "progress"
+        }
+        Component.onCompleted: kit.loadBetter()
+    }
+    Connections {
         target: activity
         // Mac: run notifications reach the desktop (the island and Notification Centre), not a toast.
         // On Linux in the Mac look they come as toasts, as in the default look.

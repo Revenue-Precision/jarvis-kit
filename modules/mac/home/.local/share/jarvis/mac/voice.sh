@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Sourced by voice-command on a Mac, after its own functions and prompt are defined: this swaps in the Mac parts.
-#   - speech to text: a `superwhisper` command if you have one, else whisper.cpp on this Mac (jarvis-kit setup-stt),
-#     else macOS's own dictation through `hear` (brew install hear)
+#   - speech to text: a `superwhisper` command if you have one, else the TypeWhisper app when its local API is on
+#     (jarvis-kit setup-typewhisper), else whisper.cpp on this Mac (jarvis-kit setup-stt), else macOS's own dictation through `hear` (brew install hear)
 #   - the prompt and the commands the quick brain may run: jarvis-mac, open, osascript, shortcuts (not hyprctl/omarchy)
 #   - where each step shows: the island, not a notification per step
 # Recording needs no change: voice-command calls pw-record, which is sox here (shims/pw-record).
@@ -47,11 +47,36 @@ print(d.get("text") or "")') && { echo "$text"; return 0; }
   return 1
 }
 
+TW_INFO="$HOME/Library/Application Support/TypeWhisper/api-discovery.json"   # there only while TypeWhisper's API is on
+transcribe_typewhisper() {   # the TypeWhisper app does it, with the engine and model picked there; the audio stays on this Mac
+  local port token out lang=() _i                                            # unless you picked a cloud engine in it
+  if [[ ! -s $TW_INFO ]]; then   # chosen, but not running: start it in the background and give it a moment
+    [[ ${1:-} == start ]] || return 1
+    open -gja TypeWhisper 2>>"$LOG" || return 1
+    for _i in $(seq 24); do [[ -s $TW_INFO ]] && break; sleep 0.25; done
+  fi
+  port=$(jq -r '.port // empty' "$TW_INFO" 2>/dev/null); token=$(jq -r '.token // empty' "$TW_INFO" 2>/dev/null)
+  [[ $port =~ ^[0-9]+$ ]] || return 1
+  [[ ${JARVIS_STT_LANG:-auto} == auto ]] || lang=(-F "language=$JARVIS_STT_LANG")
+  # the token goes in on stdin, so it never shows in the list of running programs
+  out=$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -sS --fail --connect-timeout 2 --max-time 60 -K - \
+          -F "file=@$WAV" ${lang[@]+"${lang[@]}"} "http://127.0.0.1:$port/v1/transcribe" 2>>"$LOG") || return 1
+  jq -e 'has("text")' >/dev/null 2>&1 <<<"$out" || return 1
+  jq -r '.text' <<<"$out" | tr '\n' ' ' | sed -E 's/ +/ /g; s/^ //; s/ $//'
+}
+
 transcribe() {
   local stt=${JARVIS_STT:-auto} bin model out
   if [[ $stt == superwhisper || ( $stt == auto && -n $(command -v superwhisper) ) ]]; then
     transcribe_superwhisper && return 0
     [[ $stt == superwhisper ]] && return 1
+  fi
+  if [[ $stt == typewhisper || $stt == auto ]]; then   # it didn't answer: whisper.cpp below, so the talk key still works
+    if out=$(transcribe_typewhisper "$([[ $stt == typewhisper ]] && echo start)"); then
+      [[ -n $out ]] && { echo "$out"; return 0; }
+      return 1   # it listened and there were no words
+    fi
+    [[ $stt == typewhisper ]] && echo "[$(date '+%F %T')] TypeWhisper didn't answer (is it open, with a model downloaded?): trying whisper.cpp" >> "$LOG"
   fi
   bin=$(command -v whisper-cli || command -v whisper-cpp || true)
   model=$HOME/.local/share/jarvis/whisper/ggml-${JARVIS_STT_MODEL:-base}.bin

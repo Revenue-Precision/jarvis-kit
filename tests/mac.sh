@@ -252,8 +252,14 @@ check "is-enabled / is-active agree" "SC is-enabled --quiet jarvis-eod.timer && 
 check "list-timers shows the schedule" "SC list-timers | grep -q 'jarvis-eod.timer.*Mon..Fri 18:00'"
 SC start jarvis-wake 2>/dev/null   # no suffix = .service, as jarvis-ctl and jarvis-privacy call it
 check "start of a unit that isn't enabled loads it for this login only (not in LaunchAgents)" "[ ! -e '$P/com.jarvis.jarvis-wake.plist' ] && grep -qx com.jarvis.jarvis-wake '$FAKE_STATE/launchctl.loaded' && SC is-active --quiet jarvis-wake"
+env HOME="$H" JARVIS_OS_OVERRIDE=Darwin PATH="$PATHM" FAKE_STATE="$FAKE_STATE" "$B/jarvis-ctl" set gestures on 2> "$T/ctl-gestures-unset.err"; grc=$?
+# before setup-gestures it must refuse with the command to run and switch nothing on (it would fail every 10 s); checked with the next one
+grefused=no; [ $grc != 0 ] && grep -q 'jarvis-kit setup-gestures' "$T/ctl-gestures-unset.err" && ! SC is-enabled --quiet jarvis-gestures.service && [ ! -e "$P/com.jarvis.jarvis-gestures.plist" ] && grefused=yes
+mkdir -p "$H/.local/share/jarvis-gestures/venv/bin" "$H/.local/share/jarvis-wake/venv/bin"   # stand-ins for what setup-gestures / setup-wake make
+printf '#!/bin/sh\nexit 0\n' > "$H/.local/share/jarvis-gestures/venv/bin/python"; cp "$H/.local/share/jarvis-gestures/venv/bin/python" "$H/.local/share/jarvis-wake/venv/bin/python"
+chmod +x "$H/.local/share/jarvis-gestures/venv/bin/python" "$H/.local/share/jarvis-wake/venv/bin/python"
 env HOME="$H" JARVIS_OS_OVERRIDE=Darwin PATH="$PATHM" FAKE_STATE="$FAKE_STATE" "$B/jarvis-ctl" set gestures on
-check "jarvis-ctl set gestures on enables its agent (the panel's switches work)" "SC is-enabled --quiet jarvis-gestures.service && [ -f '$P/com.jarvis.jarvis-gestures.plist' ]"
+check "jarvis-ctl set gestures on refuses before setup-gestures, then enables its agent (the panel's switches work)" "[ $grefused = yes ] && SC is-enabled --quiet jarvis-gestures.service && [ -f '$P/com.jarvis.jarvis-gestures.plist' ]"
 env HOME="$H" JARVIS_OS_OVERRIDE=Darwin PATH="$PATHM" FAKE_STATE="$FAKE_STATE" "$B/jarvis-ctl" set gestures off
 check "...and off removes it" "! SC is-enabled --quiet jarvis-gestures.service && [ ! -e '$P/com.jarvis.jarvis-gestures.plist' ]"
 SC stop jarvis-wake.service; SC disable --now jarvis-eod.timer
