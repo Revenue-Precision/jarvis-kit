@@ -62,7 +62,7 @@ allowed() {   # path → 0 if personal data is intentional there
 echo "== soft checks (names, company, ids, addresses)"
 soft_fail=0; intentional=0
 while IFS= read -r f; do
-  hits=$(grep -nIE -- "$SOFT" "$f" 2>/dev/null | grep -vE 'noreply@anthropic\.com|user@host|you@example\.com|@(example|anthropic)\.com|Revenue Precision–specific' || true)
+  hits=$(grep -nIE -- "$SOFT" "$f" 2>/dev/null | grep -vE 'noreply@anthropic\.com|user@host|you@example\.com|@(example|anthropic)\.com|Revenue Precision–specific|applicationframehost' || true)
   [ -n "$hits" ] || continue
   if allowed "$f"; then intentional=$((intentional + $(wc -l <<<"$hits")))
   else echo "   FAIL $f:"; echo "$hits" | sed 's/^/      /' | cut -c1-200; soft_fail=1; fi

@@ -511,9 +511,9 @@ QStringList Backend::geminiArguments(const QString &sessionId, const QString &pr
 QVariantList Backend::toolChoices(bool codex, bool gemini) {
     QVariantList list;
     if (codex)
-        list.append(QVariantMap{{"id", "tool:codex"}, {"label", "ChatGPT"}, {"engine", "codex"}});
+        list.append(QVariantMap{{"id", "tool:codex"}, {"label", "ChatGPT"}, {"engine", "codex"}, {"group", "Tools"}});
     if (gemini)
-        list.append(QVariantMap{{"id", "tool:gemini"}, {"label", "Gemini"}, {"engine", "gemini"}});
+        list.append(QVariantMap{{"id", "tool:gemini"}, {"label", "Gemini"}, {"engine", "gemini"}, {"group", "Tools"}});
     return list;
 }
 
@@ -903,7 +903,10 @@ void Backend::startRun(ChatSession *chat, const QString &prompt) {
         return;
     }
     chat->runEngine = directEngine(chat->askedModel);
-    chat->runModel = chat->runEngine != "claude" || isRoutedModel(chat->askedModel) ? QString() : chat->askedModel;
+    // Claude and Antigravity run the model as picked (a Gemini family becomes its full id at the
+    // start); ChatGPT and Gemini through their own command lines use their own default model.
+    const bool ownTool = chat->runEngine == "codex" || chat->runEngine == "gemini";
+    chat->runModel = ownTool || isRoutedModel(chat->askedModel) ? QString() : chat->askedModel;
     chat->runEnv.clear();
     chat->runPlain = false;
     launch(chat);

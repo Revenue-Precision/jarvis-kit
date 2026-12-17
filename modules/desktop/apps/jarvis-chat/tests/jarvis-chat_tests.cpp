@@ -909,6 +909,7 @@ private slots:
         context->setContextProperty("activity", &activity);
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         engine.load(QUrl("qrc:/Main.qml"));
         QCOMPARE(engine.rootObjects().size(), 1);
@@ -9647,6 +9648,7 @@ ApplicationWindow {
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
         engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\n"
@@ -9686,6 +9688,7 @@ ApplicationWindow {
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
