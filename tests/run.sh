@@ -1194,6 +1194,7 @@ echo "== 5d. agent loop: backlog dated items, autopilot fair share, Ops watchdog
 
 echo "== 5d2. growth loop: jarvis-growth host guard, lanes, measurement, weekly post, configs, timer, docs (fake claude + Hub)"
 if out=$(bash "$KIT/tests/growth.sh" 2>&1); then ok "growth loop ($(tail -1 <<<"$out"))"; else bad "growth loop:"; grep FAIL <<<"$out" | sed 's/^/    /'; fi
+if out=$(bash "$KIT/tests/manager.sh" 2>&1); then ok "manager ($(tail -1 <<<"$out"))"; else bad "manager:"; grep FAIL <<<"$out" | sed 's/^/    /'; fi
 if out=$(bash "$KIT/tests/better.sh" 2>&1); then ok "1% better ($(tail -1 <<<"$out"))"; else bad "1% better:"; grep FAIL <<<"$out" | sed 's/^/    /'; fi
 
 echo "== 5e. jarvis-human: For you (report steps, own steps, Hub tasks; fake Hub)"
