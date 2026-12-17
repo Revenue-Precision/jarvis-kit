@@ -274,6 +274,9 @@ lp.cfg = {'assignee': 'Jarvis'}
 assert mine(assigned_to='jarvis@example.com') and mine(assigned_to=None), 'the bots cards and unassigned ones'
 assert not mine(assigned_to='kim@example.com'), 'a card of a person is left to them'
 assert mine(assigned_to='kim@example.com', qa={'branch': 'loop/x'}) and mine(assigned_to='kim@example.com', loop_attempts=1), 'its own card, back from the reviewer'
+assert m.hub_said('Claimed T26-1 for loop:kim').startswith('Claimed'), 'the old plain answer'
+assert m.hub_said('{\"ok\": true, \"by\": \"k\", \"done\": [\"Claimed T26-1 for loop:kim\"]}').startswith('Claimed'), 'the answer in JSON'
+assert not m.hub_said('{\"ok\": false, \"done\": [\"Claimed\"]}').startswith('Claimed') and not m.hub_said('{\"ok\": true, \"done\": [\"Not claimed: T26-2\"]}').startswith('Claimed'), 'a refusal is never a claim'
 ok = dict(rv={'verdict': 'pass', 'model': 'x'}, pv={'ok': True}, flags=[], human=[])
 def hold(title='Fix the menu on phones', files=('app/menu.tsx',), cfg={'auto_merge': True}, prod={}, **k):
     a = dict(ok, **k); return m.merge_hold(cfg, prod, {'title': title}, {'title': title, 'files': [{'path': f} for f in files]}, a['rv'], a['pv'], a['flags'], a['human'])
