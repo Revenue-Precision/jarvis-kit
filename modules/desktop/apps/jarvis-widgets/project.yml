@@ -1,0 +1,55 @@
+# Jarvis Widgets: a small Mac app whose only job is to carry the widgets. Made into an Xcode project by xcodegen
+# (bin/build-mac). JARVIS_TEAM_ID comes from the signing certificate the build picks; the shared folder the app and
+# the widget both read is the app group <team>.com.jarvis.widgets.
+name: JarvisWidgets
+options:
+  bundleIdPrefix: com.jarvis
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Manual
+    ENABLE_HARDENED_RUNTIME: YES
+    DEAD_CODE_STRIPPING: YES
+targets:
+  JarvisWidgets:
+    type: application
+    platform: macOS
+    sources: [App, Shared]
+    dependencies:
+      - target: JarvisNeedsWidget
+    settings:
+      base:
+        PRODUCT_NAME: Jarvis Widgets
+        PRODUCT_BUNDLE_IDENTIFIER: com.jarvis.widgets
+        CODE_SIGN_ENTITLEMENTS: App/App.entitlements
+    info:
+      path: App/Info.plist
+      properties:
+        LSUIElement: true
+        LSMultipleInstancesProhibited: true
+        CFBundleDisplayName: Jarvis Widgets
+        JarvisGroup: $(JARVIS_TEAM_ID).com.jarvis.widgets
+        CFBundleURLTypes:
+          - CFBundleURLName: com.jarvis.widgets
+            CFBundleURLSchemes: [jarvis-widgets]
+  JarvisNeedsWidget:
+    type: app-extension
+    platform: macOS
+    sources: [Widget, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jarvis.widgets.needs
+        CODE_SIGN_ENTITLEMENTS: Widget/Widget.entitlements
+        ENABLE_APP_SANDBOX: YES
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Jarvis
+        JarvisGroup: $(JARVIS_TEAM_ID).com.jarvis.widgets
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# jarvis-widgets — Jarvis on the Mac's desktop and in Notification Center: a Needs You widget with its buttons.
+# Opt-in: nothing is built or started until you run `jarvis-widgets install`.
+#
+#   jarvis-widgets install      build Jarvis Widgets.app from the kit, put it in ~/Applications and keep it running.
+#                               Then add the widget yourself: right-click the desktop › Edit Widgets › Jarvis.
+#   jarvis-widgets status       is it installed, running, and is the list it shows fresh
+#   jarvis-widgets refresh      fetch the list again now
+#   jarvis-widgets uninstall    stop it and remove the app (widgets you placed disappear with it)
+#
+# What it needs: Xcode, xcodegen (brew install xcodegen) and a signing certificate, which a free Apple ID gives you
+# (Xcode › Settings › Accounts). With more than one certificate, JARVIS_WIDGETS_IDENTITY in kit.env picks one.
+# How it works: the small app (no window, no Dock icon) writes `jarvis-needs list --json` where the widget can read
+# it, and runs a button you press in the widget as `jarvis-needs act <id> <key>`, the same as the Needs You tray.
+case "${1:-}" in -h|--help|"") awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac
+set -u
+[ "$(uname -s)" = Darwin ] || { echo "jarvis-widgets is for a Mac" >&2; exit 1; }
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
+export JARVIS_WIDGETS_IDENTITY=${JARVIS_WIDGETS_IDENTITY:-}
+KIT_REPO=""; [ -f "$HOME/.local/share/jarvis-kit/source" ] && . "$HOME/.local/share/jarvis-kit/source"
+SRC=${JARVIS_WIDGETS_SRC:-${KIT_REPO:-$HOME/Work/jarvis-kit}/modules/desktop/apps/jarvis-widgets}   # JARVIS_WIDGETS_SRC: build from another copy of the sources
+APP="$HOME/Applications/Jarvis Widgets.app"
+LABEL=com.jarvis-widgets.app                      # not com.jarvis.*: those are made from the kit's unit files
+PLIST=$HOME/Library/LaunchAgents/$LABEL.plist
+LOG=$HOME/.local/state/jarvis/logs/widgets.log
+DOMAIN=gui/$(id -u)
+die() { echo "jarvis-widgets: $*" >&2; exit 1; }
+running() { launchctl print "$DOMAIN/$LABEL" 2>/dev/null | grep -q 'state = running'; }
+stop() { launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null; local i; for i in 1 2 3 4 5 6 7 8 9 10; do launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || break; sleep 0.3; done; }
+group_file() {   # the list as the widget reads it
+  local team; team=$(codesign -dv "$APP" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+  [ -n "$team" ] && echo "$HOME/Library/Group Containers/$team.com.jarvis.widgets/needs.json"
+}
+
+case "$1" in
+install)
+  [ -x "$SRC/bin/build-mac" ] || die "the widget's sources aren't in the kit at $SRC"
+  "$SRC/bin/build-mac" || exit 1
+  stop
+  mkdir -p "$HOME/Applications" "$(dirname "$PLIST")" "$(dirname "$LOG")"
+  rm -rf "$APP"; cp -R "$SRC/build/mac/Jarvis Widgets.app" "$APP" || die "couldn't copy the app to $APP"
+  cat > "$PLIST" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>$LABEL</string>
+	<key>ProgramArguments</key><array><string>$APP/Contents/MacOS/Jarvis Widgets</string></array>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+	<key>ThrottleInterval</key><integer>30</integer>
+	<key>ProcessType</key><string>Background</string>
+	<key>StandardErrorPath</key><string>$LOG</string>
+	<key>StandardOutPath</key><string>$LOG</string>
+</dict>
+</plist>
+PL
+  # tell macOS about the app and its widget, then start it
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" >/dev/null 2>&1 || true
+  pluginkit -a "$APP/Contents/PlugIns/JarvisNeedsWidget.appex" 2>/dev/null || true
+  launchctl bootstrap "$DOMAIN" "$PLIST" || die "couldn't start it: launchctl bootstrap $DOMAIN $PLIST"
+  echo "Installed. Add the widget: right-click the desktop › Edit Widgets › search for Jarvis."
+  ;;
+status)
+  [ -d "$APP" ] || { echo "not installed (jarvis-widgets install)"; exit 1; }
+  ok=0
+  if running; then echo "app: running"; else echo "app: not running (jarvis-widgets install starts it; log: $LOG)"; ok=1; fi
+  if pluginkit -m -p com.apple.widgetkit-extension 2>/dev/null | grep -q com.jarvis.widgets.needs; then echo "widget: known to macOS"
+  else echo "widget: macOS doesn't list it yet (open $APP once, or log out and in)"; ok=1; fi
+  f=$(group_file)
+  if [ -n "$f" ] && [ -f "$f" ]; then
+    age=$(( $(date +%s) - $(stat -f %m "$f") ))
+    echo "list: $(jq -r '"\(.count) on it"' "$f" 2>/dev/null), written ${age}s ago"
+    [ "$age" -gt 600 ] && { echo "      that is old: the app isn't updating it"; ok=1; }
+  else echo "list: nothing written yet"; ok=1; fi
+  exit $ok
+  ;;
+refresh)
+  running || die "the app isn't running (jarvis-widgets status)"
+  launchctl kickstart -k "$DOMAIN/$LABEL" >/dev/null || die "couldn't restart it"   # it fetches the list as it starts
+  ;;
+uninstall)
+  stop; rm -f "$PLIST"
+  [ -d "$APP" ] && { pluginkit -r "$APP/Contents/PlugIns/JarvisNeedsWidget.appex" 2>/dev/null || true; rm -rf "$APP"; }
+  echo "Removed. The list it kept is in ~/Library/Group Containers/*.com.jarvis.widgets (delete it if you like)."
+  ;;
+*) die "unknown command: $1 (jarvis-widgets --help)";;
+esac
