@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# bin/build-mac — build Jarvis Widgets.app into build/mac/. Needs Xcode and xcodegen (brew install xcodegen), and a
+# signing certificate: a widget only loads from a signed app, and the app and its widget share a folder that macOS
+# gives to one team. A free Apple ID is enough (Xcode › Settings › Accounts › add it › Manage Certificates › +).
+#   JARVIS_WIDGETS_IDENTITY   which certificate to sign with (its name or SHA-1), when you have more than one.
+#                             Default: the first "Apple Development" or "Developer ID Application" one.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
+die() { echo "jarvis-widgets: $*" >&2; exit 1; }
+command -v xcodegen >/dev/null || die "xcodegen is missing: brew install xcodegen"
+xcodebuild -version >/dev/null 2>&1 || die "Xcode is missing (the Command Line Tools alone can't build a widget): install Xcode from the App Store, then: sudo xcode-select -s /Applications/Xcode.app"
+
+ids=$(security find-identity -v -p codesigning 2>/dev/null | grep -E '"(Apple Development|Developer ID Application|Mac Developer)' || true)
+if [ -n "${JARVIS_WIDGETS_IDENTITY:-}" ]; then ids=$(grep -F -- "$JARVIS_WIDGETS_IDENTITY" <<<"$ids" || true); fi
+SHA=$(awk 'NR==1 {print $2}' <<<"$ids")
+[ -n "$SHA" ] || die "no signing certificate found${JARVIS_WIDGETS_IDENTITY:+ matching \"$JARVIS_WIDGETS_IDENTITY\"}. Add your Apple ID in Xcode › Settings › Accounts, then Manage Certificates › + › Apple Development."
+# the team is the certificate's organisational unit
+TEAM=$(security find-certificate -a -Z -p | awk -v h="$SHA" '/^SHA-1 hash:/ {on = ($3 == h)} on && /BEGIN CERTIFICATE/,/END CERTIFICATE/' \
+  | openssl x509 -noout -subject -nameopt multiline 2>/dev/null | awk -F' = ' '/organizationalUnitName/ {print $2; exit}')
+[ -n "$TEAM" ] || die "couldn't read the team of certificate $SHA"
+
+mkdir -p build
+xcodegen generate --quiet --spec project.yml
+xcodebuild -project JarvisWidgets.xcodeproj -scheme JarvisWidgets -configuration Release \
+  -derivedDataPath build/derived SYMROOT="$ROOT/build/products" \
+  CODE_SIGN_IDENTITY="$SHA" DEVELOPMENT_TEAM="$TEAM" JARVIS_TEAM_ID="$TEAM" PROVISIONING_PROFILE_SPECIFIER="" \
+  build 2>&1 | tee build/build.log | grep -E '(error|warning: unre|BUILD (SUCCEEDED|FAILED))' || true
+grep -q 'BUILD SUCCEEDED' build/build.log || die "the build failed: see $ROOT/build/build.log"
+rm -rf "build/mac"; mkdir -p build/mac
+cp -R "build/products/Release/Jarvis Widgets.app" build/mac/
+echo "$TEAM" > build/mac/team
+echo "built: $ROOT/build/mac/Jarvis Widgets.app"

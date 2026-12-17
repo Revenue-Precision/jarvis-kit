@@ -297,6 +297,26 @@ Jarvis knows about your Claude Code sessions through hooks the installer adds to
 own settings and hooks are left as they are; `./install.sh --no-claude-hooks` skips this). `jarvis-sessions` lists
 every session with what it's doing; `jarvis-sessions open <id>` brings its terminal forward, or resumes it.
 
+### On the desktop: the Needs You widget
+
+Off until you install it. It puts the same list on your desktop and in Notification Center, as a macOS widget:
+
+```sh
+jarvis-widgets install
+```
+
+Then right-click the desktop › **Edit Widgets** › search for **Jarvis**, and drag the size you want: small (how many,
+and the first one), medium (the first three, each with its main button) or large (six, with Dismiss).
+A button does what the same button does in the tray.
+
+It needs Xcode, `xcodegen` (`brew install xcodegen`) and a signing certificate. A free Apple ID gives you one:
+Xcode › Settings › Accounts › add it › Manage Certificates › **+** › Apple Development. With more than one
+certificate, put `JARVIS_WIDGETS_IDENTITY="<its name or SHA-1>"` in `~/.config/jarvis/kit.env`.
+
+`jarvis-widgets status` says whether the app runs and how fresh the list is; `jarvis-widgets uninstall` removes it.
+A small app without a window (Jarvis Widgets, in `~/Applications`) keeps the list fresh, because a widget may not
+run commands itself. The sources are in `modules/desktop/apps/jarvis-widgets`.
+
 ## Routines
 
 A recurring job, said in one sentence:
