@@ -66,6 +66,10 @@ Config ~/.config/jarvis/loop.json (none → does nothing). Only these are needed
    "max_parallel_builds": 2}, "build_timeout_min": 150, "stuck_days": {"Checking": 1, "PR review": 3, "Releasing": 5},
    "guard": {"max_added_lines": 800, "protected": [...]},  added to the built-in list, never replacing it
    "second_review": {"enabled": false, "command": "agy", "model": "gemini-4-neon-high", "blocking": false},
+   "auto_merge": false,                                   true (here or on a product): a PR that passed its check is
+                                                          merged into base without a person, unless it touches money,
+                                                          the law, customer emails, access, the database, protected
+                                                          paths, is large, or has a question: those wait for the reviewer
    "db_writes": false,                                    true lets agent runs use Supabase apply_migration/execute_sql
    "env": {"VAR": "value"}}                               extra environment for the agent runs
   A product: {"agent", "repo", "base", "reviewer", "owner", "release_branch", "protected": [...],
@@ -583,6 +587,43 @@ def guard(cfg, prod, diff):
     return blockers, flags, migrations
 
 
+# What a person still merges, whatever the reviewer says: money, the law, and anything sent to customers.
+PERSON_RX = re.compile(r"pric(e|es|ing)\b|paywall|checkout|payment|refund|stripe|invoice|legal|\bterms\b|privacy|consent|cookie|"
+                       r"licen[cs]e|e-?mails?\b|mailer|newsletter|resend|unsubscribe|whatsapp|\bsms\b|\bdelet(e|es|ing)\b|"
+                       r"admin access|\bkey\b", re.I)
+
+
+def merge_hold(cfg, prod, card, pr, rv, pv, flags, human):
+    """Why a PR that passed its check still waits for a person, or "" when the loop may merge it into the base branch
+    (opt-in: "auto_merge": true on the lane or the product)."""
+    if not prod.get("auto_merge", cfg.get("auto_merge", False)):
+        return "auto_merge is off"
+    if rv.get("verdict") != "pass" or not rv.get("model"):
+        return "no reviewer read it"
+    if (rv.get("second") or {}).get("blockers"):
+        return "the second reviewer found a problem"
+    if flags:
+        return flags[0]
+    if human:
+        return "it has a step or a question for a person"
+    if not pv.get("ok"):
+        return "the preview isn't right"
+    hit = PERSON_RX.search(" ".join([card.get("title") or "", pr.get("title") or ""] +
+                                    [f.get("path", "") for f in pr.get("files") or []]))
+    return f"it's about “{hit.group(0).strip()}”" if hit else ""
+
+
+def checks_state(pr):
+    """GitHub's own checks on the PR head: "ok", "pending", "failed" or "none"."""
+    d = json.loads(gh("pr", "view", pr["url"], "--json", "statusCheckRollup,mergeable"))
+    got = [str(c.get("conclusion") or c.get("state") or c.get("status") or "").upper() for c in d.get("statusCheckRollup") or []]
+    if d.get("mergeable") == "CONFLICTING" or any(x in ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED") for x in got):
+        return "failed"
+    if d.get("mergeable") != "MERGEABLE" or any(x not in ("SUCCESS", "NEUTRAL", "SKIPPED") for x in got):
+        return "pending"
+    return "ok" if got else "none"
+
+
 def claude_cmd(feature):
     claude = str(BIN / "jarvis-claude") if (BIN / "jarvis-claude").exists() else (shutil.which("claude") or "claude")
     return [claude, feature] if claude.endswith("jarvis-claude") else [claude]
@@ -1096,12 +1137,48 @@ Rules for this run:
             self.hub.comment(card, "🔎 Check failed:\n" + "\n".join(fb) + ("\n\nNotes (not blocking):\n" + "\n".join(notes)
                                                                        if notes else ""))
             return self.send_back(prod, card, "the check found problems", "\n".join(fb))
+        hold = merge_hold(self.cfg, prod, card, pr, rv, pv, flags, human)
+        if not hold:
+            hold = self.merge(prod, card, pr, rv, fields)
+            if not hold:
+                return
         self.hub.stage(card, "PR review", reviewer=reviewer, assignee=reviewer, **fields)
         card["qa"] = qa
+        if hold != "auto_merge is off":
+            log(f"{card['code']}: a person merges this one ({hold})")
         self.hub.comment(card, self.review_card(card, pr, rv, pv))
         notify(f"👀 {card['code']} ready for review", f"{card.get('title', '')[:90]} · {card['pr_url']}", "info")
         event("stage", card["code"], to="PR review", reviewer=reviewer)
         log(f"{card['code']}: passed checks → PR review ({reviewer})")
+
+    def merge(self, prod, card, pr, rv, fields):
+        """Merge a PR nobody needs to look at into the base branch, exactly the commit that was reviewed, and make sure
+        a release PR is open. Returns "" when merged, else why a person has to."""
+        try:
+            for _ in range(6):
+                state = checks_state(pr)
+                if state != "pending":
+                    break
+                time.sleep(10)
+            if state != "ok":   # no checks at all isn't proof of anything
+                return f"GitHub's checks: {state}"
+            gh("pr", "merge", pr["url"], "--merge", "--match-head-commit", pr["headRefOid"], timeout=120)
+        except Exception as e:
+            return f"it couldn't be merged ({scrub(e, 160)})"
+        self.hub.stage(card, "Releasing", **fields)
+        base, main = prod.get("base", "dev"), prod.get("release_branch") or "main"
+        self.hub.comment(card, f"🔀 Reviewed and merged into {base} by the loop: {pr['url']}\n\n{rv.get('summary') or ''}\n\n"
+                               f"Nothing here needed a person. To undo it, revert the PR. Waiting for the release to {main}.")
+        event("auto_merged", card["code"], pr=pr["number"])
+        log(f"{card['code']}: passed, merged into {base} → Releasing")
+        if base != main:
+            try:
+                if not json.loads(gh("pr", "list", "-R", prod["repo"], "--base", main, "--head", base, "--state", "open", "--json", "number")):
+                    gh("pr", "create", "-R", prod["repo"], "--base", main, "--head", base, "--title", f"Release: {base} to {main}",
+                       "--body", "Opened by the build loop after a merge. The merged PRs are in the commit list.")
+            except Exception as e:
+                log(f"{card['code']}: merged, but the release PR couldn't be opened ({scrub(e, 160)})")
+        return ""
 
     def review_card(self, card, pr, rv, pv):
         files = pr.get("files") or []
@@ -1478,8 +1555,8 @@ DEFAULTS = {"hub_server": "hub", "actor": "", "assignee": "", "hours": [8, 20], 
             "stuck_days": {"Checking": 1, "PR review": 3, "Releasing": 5}, "env": {}}
 TOP_KEYS = {"_comment", "enabled", "lane", "me", "hub_server", "actor", "assignee", "hours", "weekends", "model", "review_model",
             "turns", "max_attempts", "max_open_reviews_per_reviewer", "budget", "build_timeout_min", "guard",
-            "second_review", "db_writes", "env", "products", "stuck_days"}
-PRODUCT_KEYS = {"_comment", "agent", "repo", "base", "reviewer", "owner", "release_branch", "protected", "preview"}
+            "second_review", "db_writes", "env", "products", "stuck_days", "auto_merge"}
+PRODUCT_KEYS = {"_comment", "agent", "repo", "base", "reviewer", "owner", "release_branch", "protected", "preview", "auto_merge"}
 
 
 def agents_json():
