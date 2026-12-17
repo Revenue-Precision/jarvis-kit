@@ -101,6 +101,11 @@
      "channels": {"alta-portugal": "92e9f000-2a8d-4daf-a629-ebb3bcbd7192"},
      "main_goal": "keep",
      "goal": "The client's team uses it for their daily work without asking us.",
-     "number": "People at the client using it a week"}
+     "number": "People at the client using it a week"},
+    {"key": "website", "title": "RP website", "repo": "Revenue-Precision/revenue-precision-landing", "checkout": "~/Work/revenue-precision-landing",
+     "channels": {},
+     "main_goal": "customers",
+     "goal": "A company that finds us on the website asks to talk to us.",
+     "number": "Enquiries from the website a week"}
   ]
 }
