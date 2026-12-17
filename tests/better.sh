@@ -46,6 +46,16 @@ echo '{"days":[{"date":"'$today'","status":"better","checks":[{"text":"c1","ok":
 "$B" evening one 2>/dev/null
 check "one check left open: not better, and checks can't be added" "[ \"\$(day one $today \"d['status']+str(len(d['checks']))\")\" = shipped2 ]"
 check "the evening never overrides a person's answer" "[ \$(day one 2026-01-05 \"d['status']\") = better ]"
+"$B" note one $today "the button is hard to find"; "$B" number one 12 2026-01-05; "$B" number one 15 2026-01-06; "$B" owner one Kim
+check "a note is kept with who and when, and judges nothing" "[ \"\$(day one $today \"d['status']+d['notes'][0]['text']\")\" = 'shippedthe button is hard to find' ]"
+check "an empty note, and a number in words, are refused" "! '$B' note one $today ' ' 2>/dev/null && ! '$B' number one lots 2>/dev/null"
+check "the owner and the number from first to last are shown" "'$B' show --json | python3 -c \"import sys,json;p=next(p for p in json.load(sys.stdin)['projects'] if p['key']=='one');assert p['owner']=='Kim' and p['number']['first']==12 and p['number']['last']==15\""
+echo '{"days":[{"date":"'$today'","status":"shipped","checks":[],"area":"sales","revenue":"Buyers can pay","number":99}]}' > "$T/answer"
+"$B" evening one 2>/dev/null
+check "the evening fills area and number, and keeps the note" "[ \"\$(day one $today \"d['area']+str(d['number'])+str(len(d['notes']))\")\" = sales991 ]"
+echo '{"days":[{"date":"'$today'","status":"shipped","area":"cost","number":5}]}' > "$T/answer"
+"$B" evening one 2>/dev/null
+check "a second evening never changes the area or the number" "[ \"\$(day one $today \"d['area']+str(d['number'])\")\" = sales99 ]"
 echo 'sorry' > "$T/answer"
 check "an answer that isn't a record fails and changes nothing" "! '$B' evening two 2>/dev/null && [ \"\$(day two $today d)\" = '{}' ]"
 python3 - "$T/hub.json" <<'P'

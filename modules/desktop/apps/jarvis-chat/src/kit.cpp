@@ -1082,6 +1082,7 @@ QVariantMap Kit::parseBetter(const QByteArray &json) {
         QVariantMap project = p.toVariantMap();
         project["days"] = p.value("days").toArray().toVariantList();
         project["today"] = p.value("today").toObject().toVariantMap();
+        project["number"] = p.value("number").toObject().toVariantMap();
         projects.append(project);
     }
     if (projects.isEmpty())
@@ -1119,14 +1120,34 @@ void Kit::loadBetter() {
 }
 
 bool Kit::answerBetter(const QString &project, const QString &date, bool worked, const QString &note) {
-    if (m_betterBusy || project.startsWith('-') || date.startsWith('-') || !isProgram("jarvis-better"))
+    if (project.startsWith('-') || date.startsWith('-'))
         return false;
-    m_betterBusy = true;
-    emit betterChanged();
     QStringList args{worked ? "confirm" : "notfixed", project, date};
     const QString text = note.simplified().left(300);
     if (!text.isEmpty())
         args << text;
+    return saveBetter(args);
+}
+
+bool Kit::noteBetter(const QString &project, const QString &date, const QString &note) {
+    const QString text = note.simplified().left(390);
+    if (text.isEmpty() || project.startsWith('-') || date.startsWith('-'))
+        return false;
+    return saveBetter({"note", project, date, text});
+}
+
+bool Kit::ownBetter(const QString &project, const QString &name) {
+    const QString owner = name.simplified().left(40);
+    if (project.startsWith('-') || owner.startsWith('-'))
+        return false;
+    return saveBetter({"owner", project, owner});
+}
+
+bool Kit::saveBetter(const QStringList &args) {
+    if (m_betterBusy || !isProgram("jarvis-better"))
+        return false;
+    m_betterBusy = true;
+    emit betterChanged();
     run("jarvis-better", args, 90000, [this](const QByteArray &, bool ok) {
         m_betterBusy = false;
         emit betterChanged();

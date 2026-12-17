@@ -74,7 +74,8 @@ class Kit : public QObject {
     // counts {stage: n}, waiting, cards [{code, title, stage, blocked, pr, product}]}.
     Q_PROPERTY(QVariantMap loop READ loop NOTIFY loopChanged)
     // 1% better (jarvis-better show --json): {at, error, today, projects [{key,
-    // title, direction, stuck, waiting, better, today, days [newest first]}]}.
+    // title, owner, direction, stuck, waiting, better, marked, today,
+    // number {label, first, since, last, count}, days [newest first]}]}.
     // Empty without the program or without projects: the timeline hides it then.
     Q_PROPERTY(QVariantMap better READ better NOTIFY betterChanged)
     Q_PROPERTY(bool betterBusy READ betterBusy NOTIFY betterChanged)
@@ -273,6 +274,9 @@ public:
     Q_INVOKABLE void loadBetter();
     // A person's answer about a day: did it work? Written to the Hub.
     Q_INVOKABLE bool answerBetter(const QString &project, const QString &date, bool worked, const QString &note = QString());
+    // A note on a day, without judging it; and who owns a project ("" for nobody).
+    Q_INVOKABLE bool noteBetter(const QString &project, const QString &date, const QString &note);
+    Q_INVOKABLE bool ownBetter(const QString &project, const QString &name);
     // A Markdown file the views show in the reader: a brief, a job's report.
     Q_INVOKABLE QString readFile(const QString &path) const;
     Q_INVOKABLE QString jobReport(const QString &id) const;
@@ -404,6 +408,7 @@ private:
     QVariantMap m_loop;
     QVariantMap m_better;
     bool m_betterBusy = false;
+    bool saveBetter(const QStringList &args);
     QVariantMap m_question;
     bool m_questionBusy = false;
     bool sendAnswer(const QString &text);

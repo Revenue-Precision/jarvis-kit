@@ -574,12 +574,13 @@ private slots:
         QVERIFY(Kit::parseBetter("not json").isEmpty());
         QVERIFY(Kit::parseBetter(R"({"projects":[]})").isEmpty());   // no projects: the timeline has no Progress tab
         const QVariantMap b = Kit::parseBetter(
-            R"({"at":"2026-01-06 10:00","today":"2026-01-06","projects":[{"title":"no key"},{"key":"one","title":"One","stuck":2,"waiting":1,"today":null,"days":[{"date":"2026-01-05","status":"shipped"}]}]})");
+            R"({"at":"2026-01-06 10:00","today":"2026-01-06","projects":[{"title":"no key"},{"key":"one","title":"One","stuck":2,"waiting":1,"today":null,"number":{"label":"Sales","last":4},"days":[{"date":"2026-01-05","status":"shipped"}]}]})");
         const QVariantList projects = b.value("projects").toList();
         QCOMPARE(projects.size(), 1);
         QCOMPARE(projects[0].toMap().value("stuck").toInt(), 2);
         QCOMPARE(projects[0].toMap().value("days").toList().size(), 1);
         QVERIFY(projects[0].toMap().value("today").toMap().isEmpty());
+        QCOMPARE(projects[0].toMap().value("number").toMap().value("last").toInt(), 4);
         // Behind the Progress tab the feed stays whole, so links into it still work.
         const QVariantMap run{{"id", "a"}, {"group", "runs"}, {"time", 1000}};
         QCOMPARE(Activity::grouped({run}, "progress", "").size(), Activity::grouped({run}, "all", "").size());

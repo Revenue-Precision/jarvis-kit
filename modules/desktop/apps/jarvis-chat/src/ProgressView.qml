@@ -2,46 +2,71 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// 1% better every day (jarvis-better): a ledger with one line per project, the
-// last ten working days as marks and today's aim beside them. Projects without
-// progress come first. A line opens to the aim's checklist, what is waiting
-// for someone to try it, and the days before. ↑/↓ move, Enter opens.
+// 1% better every day (jarvis-better): one line per project with its owner and
+// today's aim, and its working days as a chart of squares beside them.
+// Projects without progress come first. A line opens to what the aim moves
+// (and how it reaches money), its checklist, the project's number, and the days
+// before, each with room for a note. ↑/↓ move, Enter opens.
 FocusScope {
     id: root
     readonly property var projects: kit.better.projects || []
     readonly property var stuck: projects.filter(p => p.stuck >= 2)
-    readonly property int waiting: projects.reduce((n, p) => n + p.waiting, 0)
     readonly property bool narrow: width < 720
     property int current: -1
     property string open: ""
 
-    // The last working days up to today, oldest first ("yyyy-MM-dd").
+    // The last working days up to today, oldest first ("yyyy-MM-dd"): four weeks, two on a narrow window.
     readonly property var dates: {
         const out = []
         const d = new Date((kit.better.today || Qt.formatDate(new Date(), "yyyy-MM-dd")) + "T12:00:00")
-        // From the first day on record: ten at most, five at least.
-        const first = projects.reduce((f, p) => p.days.length && p.days[p.days.length - 1].date < f ? p.days[p.days.length - 1].date : f, "9999")
-        while (out.length < 5 || (!narrow && out.length < 10 && out[0] > first)) {
+        while (out.length < (narrow ? 10 : 20)) {
             if (d.getDay() !== 0 && d.getDay() !== 6) out.unshift(Qt.formatDate(d, "yyyy-MM-dd"))
             d.setDate(d.getDate() - 1)
         }
         return out
     }
-    readonly property int cell: theme.sp(24)
-    readonly property int nameWidth: theme.sp(narrow ? 92 : 128)
+    // Where each day's square starts: a little air before every Monday.
+    readonly property var places: {
+        let x = 0
+        return dates.map((date, i) => {
+            if (i > 0) x += theme.sp(17) + (new Date(date + "T12:00:00").getDay() === 1 ? theme.sp(7) : 0)
+            return x
+        })
+    }
+    readonly property int mark: theme.sp(14)
+    readonly property int chartWidth: places[places.length - 1] + mark
+    readonly property int scoreWidth: theme.sp(54)
+
+    // This week, over every project: what was marked, and what a person or a number confirmed.
+    readonly property var week: {
+        const monday = new Date((kit.better.today || Qt.formatDate(new Date(), "yyyy-MM-dd")) + "T12:00:00")
+        monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7)
+        const from = Qt.formatDate(monday, "yyyy-MM-dd")
+        const days = []
+        for (const p of projects) for (const d of p.days) if (d.date >= from && d.status !== "open") days.push(d)
+        const count = s => days.filter(d => d.status === s).length
+        return { days: days.length, better: count("better"), shipped: count("shipped"), none: count("none") }
+    }
+    function areaName(area) {
+        return { product: qsTr("Product"), marketing: qsTr("Marketing"), sales: qsTr("Sales"), cost: qsTr("Cost") }[area] || ""
+    }
 
     function headline() {
         const a = stuck.length === 0 ? qsTr("Every project is moving.")
                 : stuck.length === 1 ? qsTr("%1 is stuck.").arg(stuck[0].title)
                 : stuck.length === 2 ? qsTr("%1 and %2 are stuck.").arg(stuck[0].title).arg(stuck[1].title)
                 : qsTr("%1 projects are stuck.").arg(stuck.length)
-        const b = waiting === 0 ? "" : waiting === 1 ? qsTr("1 change isn't confirmed yet.")
-                : qsTr("%1 changes aren't confirmed yet.").arg(waiting)
-        return b ? a + " " + b : a
+        return a
     }
     function dayName(date) {
         if (date === kit.better.today) return qsTr("Today")
         return new Date(date + "T12:00:00").toLocaleDateString(Qt.locale(translator.language), "ddd d MMM")
+    }
+    function numberText(n) {
+        if (!n.label) return qsTr("None chosen")
+        if (!n.count) return qsTr("%1: not measured yet").arg(n.label)
+        if (n.count === 1) return qsTr("%1: %2").arg(n.label).arg(n.last)
+        return qsTr("%1: %2, was %3 on %4").arg(n.label).arg(n.last).arg(n.first).arg(dayName(n.since))
     }
     function toggle(i) { current = i; open = open === projects[i].key ? "" : projects[i].key }
     function move(step) {
@@ -82,6 +107,16 @@ FocusScope {
             Text {
                 topPadding: theme.sp(6)
                 width: parent.width
+                visible: root.week.days > 0
+                text: qsTr("This week: %1 of %2 days confirmed better, %3 out but not confirmed, %4 without progress.")
+                      .arg(root.week.better).arg(root.week.days).arg(root.week.shipped).arg(root.week.none)
+                color: theme.muted
+                font.pixelSize: theme.textMd
+                wrapMode: Text.Wrap
+            }
+            Text {
+                topPadding: theme.sp(6)
+                width: parent.width
                 visible: text.length > 0
                 text: kit.better.error ? qsTr("The Hub couldn't be reached. This is the copy from %1.").arg(kit.better.at || "?") : ""
                 color: theme.warn
@@ -89,44 +124,38 @@ FocusScope {
                 wrapMode: Text.Wrap
             }
 
-            // The days, above their column of marks.
+            // The weeks, above their squares.
             Item {
                 width: parent.width
-                height: theme.sp(52)
-                Row {
-                    x: root.nameWidth
+                height: theme.sp(root.narrow ? 16 : 40)
+                Item {
+                    visible: !root.narrow
+                    x: parent.width - root.chartWidth - root.scoreWidth
+                    width: root.chartWidth
                     anchors.bottom: parent.bottom
-                    anchors.bottomMargin: theme.sp(6)
+                    anchors.bottomMargin: theme.sp(6) + Math.ceil(weekText.height)
+                    TextMetrics { id: weekText; font.pixelSize: theme.textXs; text: "0" }
                     Repeater {
                         model: root.dates
-                        Column {
-                            id: dateCell
+                        Text {
                             required property string modelData
-                            readonly property bool now: modelData === kit.better.today
-                            width: root.cell
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: new Date(dateCell.modelData + "T12:00:00").toLocaleDateString(Qt.locale(translator.language), "ddd").charAt(0).toUpperCase()
-                                color: dateCell.now ? theme.strong : theme.subtle
-                                font.pixelSize: theme.textXs
-                            }
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: Number(dateCell.modelData.slice(8))
-                                color: dateCell.now ? theme.strong : theme.subtle
-                                font.pixelSize: theme.textXs
-                                font.weight: dateCell.now ? Font.DemiBold : Font.Normal
-                                font.features: { "tnum": 1 }
-                            }
+                            required property int index
+                            readonly property var day: new Date(modelData + "T12:00:00")
+                            visible: day.getDay() === 1 && index < root.dates.length - 2
+                            x: root.places[index]
+                            text: day.toLocaleDateString(Qt.locale(translator.language), "d MMM")
+                            color: theme.subtle
+                            font.pixelSize: theme.textXs
+                            font.features: { "tnum": 1 }
                         }
                     }
                 }
                 Text {
                     visible: !root.narrow
-                    x: root.nameWidth + root.cell * root.dates.length + theme.sp(20)
+                    anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     anchors.bottomMargin: theme.sp(6)
-                    text: qsTr("Today's aim")
+                    text: qsTr("Better")
                     color: theme.subtle
                     font.pixelSize: theme.textXs
                 }
@@ -149,7 +178,7 @@ FocusScope {
 
                     Item {
                         width: parent.width
-                        height: Math.max(theme.sp(48), aimText.implicitHeight + (root.narrow ? theme.sp(46) : theme.sp(26)))
+                        height: root.narrow ? theme.sp(72) + aimText.implicitHeight : Math.max(theme.sp(64), aimText.implicitHeight + theme.sp(44))
                         Rectangle {
                             anchors.fill: parent
                             anchors.leftMargin: -theme.sp(10)
@@ -159,46 +188,71 @@ FocusScope {
                             radius: theme.radius
                             color: root.activeFocus && root.current === project.index ? theme.selection : lineHover.hovered ? theme.hover : "transparent"
                         }
+                        Row {
+                            id: nameLine
+                            y: theme.sp(12)
+                            spacing: theme.sp(8)
+                            Text {
+                                id: nameText
+                                text: project.p.title
+                                color: theme.strong
+                                font.pixelSize: theme.textBase
+                                font.weight: Font.DemiBold
+                            }
+                            Text {
+                                anchors.baseline: nameText.baseline
+                                text: [project.p.owner || qsTr("No owner"), root.areaName((project.p.today || {}).area)].filter(t => t).join(" · ")
+                                color: project.p.owner ? theme.subtle : theme.warn
+                                font.pixelSize: theme.textSm
+                            }
+                            Text {
+                                anchors.baseline: nameText.baseline
+                                visible: project.isStuck
+                                text: qsTr("%1 days without progress").arg(project.p.stuck)
+                                color: theme.danger
+                                font.pixelSize: theme.textSm
+                            }
+                        }
                         Text {
-                            y: theme.sp(13)
-                            width: root.nameWidth - theme.sp(8)
-                            text: project.p.title
-                            color: theme.strong
-                            font.pixelSize: theme.textBase
-                            font.weight: Font.DemiBold
+                            id: aimText
+                            y: theme.sp(33)
+                            width: root.narrow ? parent.width : parent.width - root.chartWidth - root.scoreWidth - theme.sp(28)
+                            text: project.aim || qsTr("No aim set for today")
+                            color: project.aim ? theme.text : theme.subtle
+                            font.pixelSize: theme.textMd
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
                             elide: Text.ElideRight
                         }
-                        Row {
-                            x: root.nameWidth
-                            y: theme.sp(15)
+                        Item {
+                            id: chart
+                            x: root.narrow ? 0 : parent.width - root.chartWidth - root.scoreWidth
+                            y: root.narrow ? parent.height - theme.sp(27) : (parent.height - height) / 2
+                            width: root.chartWidth
+                            height: root.mark
                             Repeater {
                                 model: root.dates
-                                Item {
+                                DayMark {
                                     required property string modelData
-                                    width: root.cell
-                                    height: 14
-                                    DayMark {
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        status: (project.p.days.find(d => d.date === modelData) || {}).status || ""
-                                        alarm: project.isStuck
-                                    }
+                                    required property int index
+                                    readonly property var d: project.p.days.find(d => d.date === modelData) || {}
+                                    x: root.places[index]
+                                    size: root.mark
+                                    status: d.status || ""
                                 }
                             }
                         }
-                        Column {
-                            x: root.narrow ? 0 : root.nameWidth + root.cell * root.dates.length + theme.sp(20)
-                            y: root.narrow ? theme.sp(36) : theme.sp(13)
-                            width: parent.width - x
-                            Text {
-                                id: aimText
-                                width: parent.width
-                                text: project.aim || qsTr("No aim set for today")
-                                color: project.aim ? theme.text : theme.subtle
-                                font.pixelSize: theme.textBase
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 2
-                                elide: Text.ElideRight
-                            }
+                        Text {
+                            anchors.verticalCenter: chart.verticalCenter
+                            x: chart.x + chart.width
+                            width: root.scoreWidth
+                            horizontalAlignment: Text.AlignRight
+                            visible: project.p.marked > 0
+                            text: project.p.better + "/" + project.p.marked
+                            color: project.p.better > 0 ? theme.strong : theme.subtle
+                            font.pixelSize: theme.textMd
+                            font.weight: Font.Medium
+                            font.features: { "tnum": 1 }
                         }
                         HoverHandler { id: lineHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: { root.forceActiveFocus(); root.toggle(project.index) } }
@@ -208,8 +262,7 @@ FocusScope {
                     Loader {
                         active: project.opened
                         visible: active
-                        x: root.narrow ? 0 : root.nameWidth
-                        width: Math.min(parent.width - x, theme.sp(640))
+                        width: Math.min(parent.width, theme.sp(680))
                         sourceComponent: Column {
                             spacing: theme.sp(18)
                             topPadding: theme.sp(4)
@@ -217,12 +270,46 @@ FocusScope {
 
                             Text {
                                 width: parent.width
-                                text: (project.isStuck ? qsTr("No progress for %1 working days.").arg(project.p.stuck) + " " : "")
-                                      + qsTr("Where it's going: %1").arg(project.p.direction)
+                                text: qsTr("Where it's going: %1").arg(project.p.direction)
                                 color: theme.muted
                                 font.pixelSize: theme.textMd
                                 lineHeight: 1.25
                                 wrapMode: Text.Wrap
+                            }
+
+                            // What it moves, the number that tells, and who owns it.
+                            Grid {
+                                columns: 2
+                                columnSpacing: theme.sp(16)
+                                rowSpacing: theme.sp(6)
+                                readonly property int valueWidth: parent.width - theme.sp(140)
+                                Text { width: theme.sp(124); text: qsTr("Effect on revenue"); color: theme.subtle; font.pixelSize: theme.textMd; wrapMode: Text.Wrap }
+                                Text {
+                                    width: parent.valueWidth
+                                    text: (project.p.today || {}).revenue || qsTr("Not written down yet")
+                                    color: (project.p.today || {}).revenue ? theme.text : theme.subtle
+                                    font.pixelSize: theme.textMd
+                                    wrapMode: Text.Wrap
+                                }
+                                Text { width: theme.sp(124); text: qsTr("Its number"); color: theme.subtle; font.pixelSize: theme.textMd; wrapMode: Text.Wrap }
+                                Text {
+                                    width: parent.valueWidth
+                                    text: root.numberText(project.p.number || {})
+                                    color: (project.p.number || {}).count ? theme.text : theme.subtle
+                                    font.pixelSize: theme.textMd
+                                    font.features: { "tnum": 1 }
+                                    wrapMode: Text.Wrap
+                                }
+                                Text { text: qsTr("Owner"); color: theme.subtle; font.pixelSize: theme.textMd; height: theme.controlHeight; verticalAlignment: Text.AlignVCenter }
+                                Field {
+                                    id: ownerField
+                                    width: theme.sp(190)
+                                    text: project.p.owner || ""
+                                    placeholderText: qsTr("Who owns it?")
+                                    enabled: !kit.betterBusy
+                                    Accessible.name: qsTr("Owner")
+                                    onEditingFinished: if (text.trim() !== (project.p.owner || "")) kit.ownBetter(project.p.key, text)
+                                }
                             }
 
                             // Today's checklist.
@@ -268,29 +355,54 @@ FocusScope {
                                     font.pixelSize: theme.textSm
                                     wrapMode: Text.Wrap
                                 }
+                                DayNotes {
+                                    visible: (project.p.today || {}).status === "open"
+                                    width: parent.width
+                                    project: project.p.key
+                                    day: project.p.today || ({})
+                                }
                             }
 
                             // The days before, newest first.
                             Repeater {
-                                model: project.p.days.filter(d => d.status !== "open")
+                                model: project.p.days.filter(d => d.status !== "open").slice(0, 10)
                                 Row {
                                     id: day
                                     required property var modelData
                                     readonly property var d: modelData
-                                    property bool saying: false
                                     width: parent.width
                                     spacing: theme.sp(10)
-                                    DayMark { y: 2; status: day.d.status }
+                                    DayMark { y: 2; size: 14; status: day.d.status }
                                     Column {
                                         width: parent.width - 14 - parent.spacing
                                         spacing: theme.sp(3)
-                                        Text {
+                                        RowLayout {
                                             width: parent.width
-                                            text: root.dayName(day.d.date) + (day.d.aim ? "  " + day.d.aim : "")
-                                            color: theme.strong
-                                            font.pixelSize: theme.textMd
-                                            font.weight: Font.Medium
-                                            wrapMode: Text.Wrap
+                                            spacing: theme.sp(12)
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: root.dayName(day.d.date) + (day.d.aim ? "  " + day.d.aim : "")
+                                                color: theme.strong
+                                                font.pixelSize: theme.textMd
+                                                font.weight: Font.Medium
+                                                wrapMode: Text.Wrap
+                                            }
+                                            Text {
+                                                id: noteLink
+                                                Layout.alignment: Qt.AlignTop
+                                                visible: day.d.status !== "shipped" && !notes.saying
+                                                text: qsTr("Add a note")
+                                                color: linkHover.hovered || activeFocus ? theme.strong : theme.subtle
+                                                font.pixelSize: theme.textSm
+                                                font.underline: activeFocus
+                                                activeFocusOnTab: true
+                                                Accessible.role: Accessible.Button
+                                                Accessible.name: text
+                                                Keys.onReturnPressed: notes.say("note")
+                                                Keys.onSpacePressed: notes.say("note")
+                                                HoverHandler { id: linkHover; cursorShape: Qt.PointingHandCursor }
+                                                TapHandler { onTapped: notes.say("note") }
+                                            }
                                         }
                                         Text {
                                             width: parent.width
@@ -309,44 +421,21 @@ FocusScope {
                                             font.pixelSize: theme.textMd
                                             wrapMode: Text.Wrap
                                         }
-                                        RowLayout {
-                                            visible: day.d.status === "shipped"
+                                        Text {
                                             width: parent.width
-                                            height: implicitHeight + theme.sp(6)
-                                            spacing: theme.sp(6)
-                                            ActionButton {
-                                                small: true
-                                                visible: !day.saying
-                                                enabled: !kit.betterBusy
-                                                primary: false
-                                                text: qsTr("It worked")
-                                                onClicked: kit.answerBetter(project.p.key, day.d.date, true)
-                                            }
-                                            ActionButton {
-                                                small: true
-                                                visible: !day.saying
-                                                enabled: !kit.betterBusy
-                                                primary: false
-                                                text: qsTr("Not fixed")
-                                                onClicked: { day.saying = true; note.forceActiveFocus() }
-                                            }
-                                            Field {
-                                                id: note
-                                                visible: day.saying
-                                                Layout.fillWidth: true
-                                                placeholderText: qsTr("What's still wrong?")
-                                                onAccepted: send.clicked()
-                                                Keys.onEscapePressed: day.saying = false
-                                            }
-                                            ActionButton {
-                                                id: send
-                                                small: true
-                                                visible: day.saying
-                                                enabled: !kit.betterBusy
-                                                text: qsTr("Save")
-                                                onClicked: if (kit.answerBetter(project.p.key, day.d.date, false, note.text)) day.saying = false
-                                            }
-                                            Item { visible: !day.saying; Layout.fillWidth: true }
+                                            visible: text.length > 0
+                                            text: [root.areaName(day.d.area), day.d.revenue || ""].filter(t => t).join(": ")
+                                            color: theme.subtle
+                                            font.pixelSize: theme.textSm
+                                            wrapMode: Text.Wrap
+                                        }
+                                        DayNotes {
+                                            id: notes
+                                            width: parent.width
+                                            project: project.p.key
+                                            day: day.d
+                                            quiet: day.d.status !== "shipped"
+                                            judge: day.d.status === "shipped"
                                         }
                                     }
                                 }
@@ -369,7 +458,7 @@ FocusScope {
                         id: key
                         required property var modelData
                         spacing: theme.sp(6)
-                        DayMark { anchors.verticalCenter: parent.verticalCenter; size: 11; status: key.modelData[0] }
+                        DayMark { anchors.verticalCenter: parent.verticalCenter; size: 12; status: key.modelData[0] }
                         Text { text: key.modelData[1]; color: theme.subtle; font.pixelSize: theme.textXs }
                     }
                 }
