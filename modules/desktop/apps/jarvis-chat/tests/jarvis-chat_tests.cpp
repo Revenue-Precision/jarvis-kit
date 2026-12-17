@@ -1025,7 +1025,14 @@ private slots:
         QVERIFY(fresh.contains("-p"));
         QVERIFY(fresh.contains("stream-json"));
         QVERIFY(fresh.contains("--verbose"));
-        QCOMPARE(fresh.at(fresh.indexOf("--permission-mode") + 1), QString("auto"));
+        // JARVIS_PERMISSION_MODE picks the mode; anything it doesn't know is auto, as without it.
+        const auto mode = [] { const auto a = Backend::claudeArguments("s"); return a.at(a.indexOf("--permission-mode") + 1); };
+        qputenv("JARVIS_PERMISSION_MODE", "bypassPermissions");
+        QCOMPARE(mode(), QString("bypassPermissions"));
+        QVERIFY(Backend::kitTerminalArguments("claude", "s", "/tmp").contains("bypassPermissions"));
+        qputenv("JARVIS_PERMISSION_MODE", "nonsense");
+        QCOMPARE(mode(), QString("auto"));
+        qunsetenv("JARVIS_PERMISSION_MODE");
         QVERIFY(!fresh.contains("--resume"));
 
         const QStringList resumed = Backend::claudeArguments("abc-123");

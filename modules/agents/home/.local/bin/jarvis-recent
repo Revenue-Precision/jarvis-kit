@@ -22,6 +22,19 @@ TITLE_RE = re.compile(rb'"(customTitle|aiTitle)":"((?:[^"\\]|\\.)*)"')
 CWD_RE = re.compile(rb'"cwd":"((?:[^"\\]|\\.)*)"')
 
 
+def permission_mode():
+    """JARVIS_PERMISSION_MODE (environment, else kit.env): the mode a resumed session starts in; auto without it."""
+    v = os.environ.get("JARVIS_PERMISSION_MODE", "")
+    try:
+        for line in (HOME / ".config/jarvis/kit.env").read_text().splitlines():
+            k, _, x = line.strip().removeprefix("export ").partition("=")
+            if k == "JARVIS_PERMISSION_MODE" and not os.environ.get(k):
+                v = x.strip().strip("\"'")
+    except OSError:
+        pass
+    return v if v in ("bypassPermissions", "acceptEdits", "default") else "auto"
+
+
 def agents():
     try:
         return json.loads(CFG.read_text())
@@ -111,7 +124,7 @@ def open_session(sid):
     env = {k: v for k, v in os.environ.items() if k not in CHILD_ENV}
     env["OMARCHY_AGENT_CLAUDE_HOME"] = ""
     cmd = ["ghostty", "--gtk-single-instance=false", f"--class={cls}", "-e", "claude", "--resume", sid,
-           "--permission-mode", "auto"]
+           "--permission-mode", permission_mode()]
     if title:
         cmd[-3:-3] = ["-n", title]
     subprocess.Popen(cmd, cwd=cwd, env=env, start_new_session=True,

@@ -302,6 +302,7 @@ public:
     static QStringList codexArguments(const QString &threadId, const QString &effort, const QString &access = {},
                                       const QString &rules = {});
     // JARVIS_CHAT_CODEX_ACCESS, from the environment or the kit's settings file.
+    static QString permissionMode();
     static QString codexAccess(const QString &kitConfig);
     // What a codex with the run of the computer reads first: the kit's rules for this computer, if any.
     static QString codexRulesFile();

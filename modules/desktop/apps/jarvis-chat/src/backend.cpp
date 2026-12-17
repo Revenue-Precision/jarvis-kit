@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "kit.h"
 
 #include <algorithm>
 #include <QClipboard>
@@ -409,7 +410,7 @@ QString Backend::promptFor(const QString &text, const QStringList &attachments) 
 QStringList Backend::claudeArguments(const QString &sessionId, const QString &model, const QString &effort,
                                      bool plain) {
     QStringList args{"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-                     "--permission-mode", "auto"};
+                     "--permission-mode", permissionMode()};
     if (plain)
         // --bare: none of the person's CLAUDE.md, memory or hooks either (thousands of tokens a small model
         // reads slowly and is confused by)
@@ -433,6 +434,15 @@ QStringList Backend::agyArguments(const QString &conversationId, const QString &
     // One argument, so a message starting with "-" is never read as a flag.
     args << "--print=" + prompt;
     return args;
+}
+
+QString Backend::permissionMode() {
+    // JARVIS_PERMISSION_MODE in the environment or kit.env: the mode Claude chats and their terminals start in.
+    // The flag overrides permissions.defaultMode in Claude's settings.
+    QString value = qEnvironmentVariable("JARVIS_PERMISSION_MODE");
+    if (value.isEmpty())
+        value = KitPaths::kitEnv(KitPaths::defaults().config, "JARVIS_PERMISSION_MODE");
+    return QStringList{"bypassPermissions", "acceptEdits", "default"}.contains(value) ? value : QString("auto");
 }
 
 QString Backend::codexAccess(const QString &kitConfig) {
@@ -1769,8 +1779,8 @@ QStringList Backend::terminalCommand(const QString &claude, const QString &sessi
     // The same environment and permission mode as the chat and jarvis-session.
     if (mac) {
         auto quote = [](QString s) { return "'" + s.replace("'", "'\\''") + "'"; };
-        QString shell = QString("cd %1 && env -u CLAUDE_CONFIG_DIR %2 --resume %3 --permission-mode auto")
-                            .arg(quote(folder), quote(claude), quote(sessionId));
+        QString shell = QString("cd %1 && env -u CLAUDE_CONFIG_DIR %2 --resume %3 --permission-mode %4")
+                            .arg(quote(folder), quote(claude), quote(sessionId), permissionMode());
         for (const QString &arg : extra)
             shell += " " + quote(arg);
         QString script = shell;
@@ -1779,7 +1789,7 @@ QStringList Backend::terminalCommand(const QString &claude, const QString &sessi
                 "tell application \"Terminal\" to do script \"" + script + "\""};
     }
     return QStringList{"xdg-terminal-exec", "--dir=" + folder, "--", "env", "-u", "CLAUDE_CONFIG_DIR",
-                       "OMARCHY_AGENT_CLAUDE_HOME=", claude, "--resume", sessionId, "--permission-mode", "auto"}
+                       "OMARCHY_AGENT_CLAUDE_HOME=", claude, "--resume", sessionId, "--permission-mode", permissionMode()}
            + extra;
 }
 
@@ -1812,7 +1822,7 @@ QStringList Backend::toolTerminalCommand(const QString &program, const QStringLi
 QStringList Backend::kitTerminalArguments(const QString &claude, const QString &sessionId, const QString &folder) {
     // jarvis-term run "<window title>" <folder> <command> [arguments...]
     return {"run", "Jarvis Chat", folder, "env", "-u", "CLAUDE_CONFIG_DIR", claude, "--resume", sessionId,
-            "--permission-mode", "auto"};
+            "--permission-mode", permissionMode()};
 }
 
 QStringList Backend::loginTerminalCommand(const QString &claude, const QString &folder, bool mac) {
@@ -1913,7 +1923,7 @@ void Backend::openInTerminal() {
         extra << "--effort" << m_effort;
 #ifdef Q_OS_WIN
     const QStringList run = agy ? QStringList{m_paths.agy, "--conversation", session}
-                                : QStringList{m_paths.claude, "--resume", session, "--permission-mode", "auto"} + extra;
+                                : QStringList{m_paths.claude, "--resume", session, "--permission-mode", permissionMode()} + extra;
     if (!WinPlatform::openTerminal(QStringLiteral("Jarvis Chat"), currentFolder(), run))
         emit problem(tr("Couldn't open a terminal."));
     return;
