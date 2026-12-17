@@ -69,7 +69,8 @@ status)
   else echo "widget: macOS doesn't list it yet (open $APP once, or log out and in)"; ok=1; fi
   f=$(group_file)
   if [ -n "$f" ] && [ -f "$f" ]; then
-    age=$(( $(date +%s) - $(stat -f %m "$f") ))
+    # /usr/bin/stat: Jarvis puts Homebrew's GNU tools first on PATH, and GNU stat reads -f differently
+    age=$(( $(date +%s) - $(/usr/bin/stat -f %m "$f") ))
     echo "list: $(jq -r '"\(.count) on it"' "$f" 2>/dev/null), written ${age}s ago"
     [ "$age" -gt 600 ] && { echo "      that is old: the app isn't updating it"; ok=1; }
   else echo "list: nothing written yet"; ok=1; fi
