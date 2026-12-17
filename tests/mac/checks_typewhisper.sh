@@ -21,7 +21,8 @@ PY
 printf ' Open the\ncalendar. ' > "$T/tw/says"
 python3 -I "$T/tw/server.py" "$T/tw" "$TWD/api-discovery.json" & TWPID=$!
 waitfor "[ -s '$TWD/api-discovery.json' ]"
-twhear() { : > "$FAKE_STATE/whisper.log"; M env "$@" bash -c 'WAV=$1; STATE=$2; LOG=$2/log; NOTIFY_ID_FILE=$2/id; . "$3"; transcribe' _ "$T/tw/cmd.wav" "$T/tw" "$MS/voice.sh"; }
+twhear() { : > "$FAKE_STATE/whisper.log"; M env "$@" bash -c 'WAV=$1; STATE=$2; LOG=$2/log; NOTIFY_ID_FILE=$2/id; . "$3"; transcribe' _ "$T/tw/cmd.wav" "$T/tw" "$KIT/modules/mac/home/.local/share/jarvis/mac/voice.sh"; }   # the kit's own: the installed one is gone by now (uninstall was checked before this)
+mkdir -p "$H/.local/share/jarvis/whisper"; [ -s "$H/.local/share/jarvis/whisper/ggml-base.bin" ] || echo model > "$H/.local/share/jarvis/whisper/ggml-base.bin"
 printf 'RIFF' > "$T/tw/cmd.wav"
 check "TypeWhisper's API is on: it turns the speech into text, whisper.cpp isn't asked" "[ \"\$(twhear A=1)\" = 'Open the calendar.' ] && [ ! -s '$FAKE_STATE/whisper.log' ] && grep -q '^/v1/transcribe Bearer tok-1 wav=True pt=False' '$T/tw/asked.log'"
 check "...with the language you set" "twhear JARVIS_STT_LANG=pt && tail -1 '$T/tw/asked.log' | grep -q 'pt=True'"
