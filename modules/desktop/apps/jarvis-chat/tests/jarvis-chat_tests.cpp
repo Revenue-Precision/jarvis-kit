@@ -10658,6 +10658,7 @@ ApplicationWindow {
             context->setContextProperty("isMac", true);
             context->setContextProperty("isWindows", windows);
             context->setContextProperty("macUnifiedTitleBar", !windows);
+            addActivity(context);
             context->setContextProperty("monoFont", QStringLiteral("monospace"));
             engine.loadData(R"(
 import QtQuick
@@ -10719,7 +10720,11 @@ ApplicationWindow {
             for (QObject *child : cap->children())
                 if (child->property("text").isValid())
                     capText = child->property("text").toString();
+#ifdef Q_OS_MACOS
             QCOMPARE(capText, windows ? QString("Ctrl") : QString("⌘"));
+#else
+            QCOMPARE(capText, QString("Ctrl"));   // Keys.js goes by the computer: Linux has no ⌘
+#endif
             QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
         }
     }
