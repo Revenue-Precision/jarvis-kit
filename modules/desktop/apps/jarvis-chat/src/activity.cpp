@@ -411,7 +411,8 @@ QVariantList Activity::grouped(const QList<QVariantMap> &entries, const QString 
     QList<QVariantMap> list;
     const QStringList words = query.simplified().split(' ', Qt::SkipEmptyParts);
     for (const auto &e : entries) {
-        if (filter != "all" && !filter.isEmpty() && e.value("group").toString() != filter)
+        // "progress" is the timeline's own page; the feed behind it stays whole.
+        if (filter != "all" && filter != "progress" && !filter.isEmpty() && e.value("group").toString() != filter)
             continue;
         if (!words.isEmpty()) {
             const QString haystack = e.value("title").toString() + "\n" + e.value("detail").toString() + "\n"

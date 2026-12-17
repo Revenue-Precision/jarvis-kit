@@ -13,6 +13,9 @@
         <file alias="CommandPalette.qml">CommandPalette.qml</file>
         <file alias="Hud.qml">Hud.qml</file>
         <file alias="NotificationCenter.qml">NotificationCenter.qml</file>
+        <file alias="ProgressView.qml">ProgressView.qml</file>
+        <file alias="DayMark.qml">DayMark.qml</file>
+        <file alias="DayNotes.qml">DayNotes.qml</file>
         <file alias="TimelineView.qml">TimelineView.qml</file>
         <file alias="ToastStack.qml">ToastStack.qml</file>
         <file alias="ModelSwitcher.qml">ModelSwitcher.qml</file>
