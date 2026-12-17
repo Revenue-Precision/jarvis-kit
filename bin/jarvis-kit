@@ -821,8 +821,25 @@ update)
   esac
   g rev-parse -q --verify '@{u}' >/dev/null || die "the clone's branch has no upstream"
   BEHIND=$(g rev-list --count 'HEAD..@{u}')
-  [ "$BEHIND" = 0 ] && [ "$BOOT" = 0 ] && { [ "$QUIET" = 1 ] || ok "up to date ($(g log -1 --format='%h %s'))"; exit 0; }
-  if [ "$CHECK" = 1 ]; then say_ "$BEHIND new change(s):"; g log --format='  %h %s' 'HEAD..@{u}'; exit 0; fi
+  # what is installed may be older than the clone even when the clone isn't behind GitHub: a change committed and pushed
+  # from this same clone (as the kit rules ask) moves the clone, not the install. The installer records its commit.
+  INST=$(cat "$KIT_STATE/installed.commit" 2>/dev/null); FROM=""; STALE=0
+  if [ -n "$INST" ]; then
+    [ "$INST" != "$(g rev-parse HEAD)" ] && STALE=1
+    g merge-base --is-ancestor "$INST" HEAD 2>/dev/null && FROM=$INST
+  else   # an install from before the record: compare the kit copy it left with the clone's files
+    (cd "$KIT_REPO" && git ls-files -z | while IFS= read -r -d '' f; do
+       case $f in .claude/*|*/build/*|*.pyc|*/__pycache__/*) continue ;; esac
+       [ -f "$f" ] && [ ! -L "$f" ] || continue
+       cmp -s "$f" "$KIT_STATE/kit/$f" || exit 1
+     done) || STALE=1
+  fi
+  [ "$BEHIND" = 0 ] && [ "$BOOT" = 0 ] && [ "$STALE" = 0 ] && { [ "$QUIET" = 1 ] || ok "up to date ($(g log -1 --format='%h %s'))"; exit 0; }
+  if [ "$CHECK" = 1 ]; then
+    [ "$BEHIND" = 0 ] || { say_ "$BEHIND new change(s):"; g log --format='  %h %s' 'HEAD..@{u}'; }
+    [ "$STALE" = 0 ] || { say_ "The clone has changes that aren't installed yet:"; [ -n "$FROM" ] && g log --format='  %h %s' "$FROM..HEAD"; }
+    exit 0
+  fi
   if [ -n "$(g status --porcelain --untracked-files=no)" ] || [ "$(g rev-list --count '@{u}..HEAD')" != 0 ]; then
     if [ "$(kitlib env-get "$KIT_ENV" JARVIS_TEAM 2>/dev/null || echo 1)" = 0 ]; then   # an outside install can't push to the kit
       tell --title "Jarvis update waiting" --level warn "$BEHIND kit update(s) available, but you've changed files inside $KIT_REPO itself. Set your changes aside there (git stash, or commit them on a branch of your own and go back to the branch you installed from), then run: jarvis-kit update"
@@ -839,6 +856,24 @@ update)
       orig=$(ls "$KIT_STATE"/kit/modules/*/home/"${f#"$HOME"/}" 2>/dev/null | head -1)
       [ -n "$orig" ] && ! cmp -s "$f" "$orig" && echo "$f"
     done > "$KEEP"; fi
+  # A file that is exactly one of the kit's own earlier versions wasn't edited by you: it was only left behind (its
+  # checksum line went stale, so every update since kept it "as yours"). Those take the kit's version again.
+  # (From line 2 on: a Mac install gives each script its own first line. Templates are filled in, so they stay yours.)
+  if [ -s "$KEEP" ]; then
+    KEEP2=$(mktemp)
+    while IFS= read -r f; do
+      rel=${f#"$HOME"/}; src=""; for s in "$KIT_REPO"/modules/*/home/"$rel"; do [ -f "$s" ] && { src=${s#"$KIT_REPO"/}; break; }; done
+      old=0
+      if [ -n "$src" ] && [ -f "$f" ]; then
+        for c in $(g log --format=%h -n 200 -- "$src"); do
+          g cat-file -e "$c:$src" 2>/dev/null || continue   # (the commit that deleted it)
+          if cmp -s <(g show "$c:$src" | tail -n +2) <(tail -n +2 "$f"); then old=1; break; fi
+        done
+      fi
+      [ "$old" = 1 ] || echo "$f"
+    done < "$KEEP" > "$KEEP2"
+    mv "$KEEP2" "$KEEP"
+  fi
   UNITDIR=$HOME/.config/systemd/user; BEFORE=$(ls "$UNITDIR" 2>/dev/null)
   LOG=$KIT_STATE/last-update.log; rm -f "$KIT_STATE/apps/last-run.md"
   # JARVIS_KIT_REPORTS_RETIRED: this report shows what install.sh did with files the kit no longer ships (retired.md)
@@ -858,7 +893,11 @@ update)
     done
   fi
   REPORT=$KIT_STATE/last-update.md
-  { echo "# Jarvis kit updated ($(date '+%-d %b %H:%M'))"; echo; echo "## What changed"; [ "$BEHIND" = 0 ] && echo "- Nothing new on GitHub; this run switched on automatic updates." || g log --format='- %s' "$OLD..HEAD"
+  { echo "# Jarvis kit updated ($(date '+%-d %b %H:%M'))"; echo; echo "## What changed"
+    if [ -n "$FROM" ] && [ "$FROM" != "$(g rev-parse HEAD)" ]; then g log --format='- %s' "$FROM..HEAD"
+    elif [ "$BEHIND" != 0 ]; then g log --format='- %s' "$OLD..HEAD"
+    elif [ "$STALE" = 1 ]; then echo "- The clone's changes that weren't installed yet."
+    else echo "- Nothing new on GitHub; this run switched on automatic updates."; fi
     if [ -s "$KEEP" ]; then echo; echo "## Kept your version of these (you'd edited them)"; sed 's|^'"$HOME"'|- ~|' "$KEEP"
       echo; echo "The kit's new version of each is under $KIT_REPO/modules/<module>/home/ if you want to compare or copy it over."; fi
     if [ "$MAC" = 1 ] && [ -s "$KIT_STATE/kit-new.list" ]; then   # Mac: settings files you edited (install.sh kit_new)
@@ -869,7 +908,8 @@ update)
     if [ -s "$KIT_STATE/apps/last-run.md" ]; then echo; echo "## Desktop apps"; cat "$KIT_STATE/apps/last-run.md"; fi; } > "$REPORT"
   N=$(wc -l < "$KEEP"); rm -f "$KEEP"
   NN=0; [ "$MAC" = 1 ] && [ -s "$KIT_STATE/kit-new.list" ] && NN=$(sort -u "$KIT_STATE/kit-new.list" | wc -l)
-  tell --title "Jarvis updated" --level ok --file "$REPORT" "$BEHIND new kit change(s) applied$([ "$N" -gt 0 ] && echo ", $N file(s) you edited kept as yours")$([ "$NN" -gt 0 ] && echo "; the kit's version of $NN settings file(s) is next to yours as .kit-new")$([ -s "$KIT_STATE/retired.md" ] && echo "; the report says what happened to files the kit no longer ships")."
+  NCH=$BEHIND; [ -n "$FROM" ] && NCH=$(g rev-list --count "$FROM..HEAD")
+  tell --title "Jarvis updated" --level ok --file "$REPORT" "$NCH new kit change(s) applied$([ "$N" -gt 0 ] && echo ", $N file(s) you edited kept as yours")$([ "$NN" -gt 0 ] && echo "; the kit's version of $NN settings file(s) is next to yours as .kit-new")$([ -s "$KIT_STATE/retired.md" ] && echo "; the report says what happened to files the kit no longer ships")."
   [ "$QUIET" = 1 ] || cat "$REPORT" ;;
 
 apps)

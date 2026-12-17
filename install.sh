@@ -1075,6 +1075,9 @@ fi
 # what `jarvis-kit update` needs: where this came from, and each installed file's checksum (so it can tell your edits apart)
 if [ "$DRY" != 1 ]; then
   { [ -d "$KIT_SRC/.git" ] && printf 'KIT_REPO=%q\n' "$KIT_SRC"; [ -n "$PROFILE_DIR" ] && printf 'KIT_PROFILE_DIR=%q\n' "$PROFILE_DIR"; } > "$KIT_STATE/source" 2>/dev/null || true
+  # the commit this install is (jarvis-kit update compares it with the clone: work pushed from this same clone moves the
+  # clone without leaving it behind GitHub, and must still be installed)
+  git -C "$KIT_SRC" rev-parse -q --verify HEAD > "$KIT_STATE/installed.commit" 2>/dev/null || rm -f "$KIT_STATE/installed.commit"
   mf_files=$(grep '^file ' "$MANIFEST" 2>/dev/null | cut -d' ' -f2- | awk '!seen[$0]++')
   old_sums=$(cat "$KIT_STATE/installed.sha256" 2>/dev/null || true)
   while IFS= read -r f; do
