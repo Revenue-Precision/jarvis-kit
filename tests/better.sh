@@ -56,6 +56,15 @@ check "the evening fills area and number, and keeps the note" "[ \"\$(day one $t
 echo '{"days":[{"date":"'$today'","status":"shipped","area":"cost","number":5}]}' > "$T/answer"
 "$B" evening one 2>/dev/null
 check "a second evening never changes the area or the number" "[ \"\$(day one $today \"d['area']+str(d['number'])\")\" = sales99 ]"
+"$B" goal one money
+check "a main goal is kept with the owner, and reaches the morning's question" "'$B' show --json | python3 -c \"import sys,json;p=next(p for p in json.load(sys.stdin)['projects'] if p['key']=='one');assert p['owner']=='Kim' and p['main_goal']=='money'\" && '$B' morning one --dry | grep -q 'above everything else: make money'"
+check "an unknown goal is refused" "! '$B' goal one fame 2>/dev/null"
+echo '{"people":[{"name":"Kim","github":"KimK"}],"projects":[{"key":"one","title":"One","repo":"acme/one","main_goal":"cost"},{"key":"two","title":"Two","main_goal":"cost"}]}' > "$T/conf.json"
+printf '#!/bin/sh\necho x >> "%s/gh"; printf "kimk\\tKim K\\n\\tStranger\\nkimk\\tKim K\\n"\n' "$T" > "$T/bin/gh"; chmod +x "$T/bin/gh"
+check "pushes are counted by person, under the team's names" "'$B' show --json | python3 -c \"import sys,json;v=json.load(sys.stdin);p=next(p for p in v['projects'] if p['key']=='one');assert v['people']==['Kim'] and p['pushes']==[{'name':'Kim','count':2},{'name':'Stranger','count':1}]\""
+"$B" show --json > /dev/null
+check "GitHub is asked once an hour, not every time" "[ \$(wc -l < '$T/gh') = 1 ]"
+check "the file's goal counts until a person chooses; choosing none sticks" "'$B' goal two '' && '$B' show --json | python3 -c \"import sys,json;g={p['key']:p['main_goal'] for p in json.load(sys.stdin)['projects']};assert g=={'one':'money','two':''}\""
 echo 'sorry' > "$T/answer"
 check "an answer that isn't a record fails and changes nothing" "! '$B' evening two 2>/dev/null && [ \"\$(day two $today d)\" = '{}' ]"
 python3 - "$T/hub.json" <<'P'

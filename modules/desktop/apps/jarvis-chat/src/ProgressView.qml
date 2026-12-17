@@ -51,6 +51,22 @@ FocusScope {
         return { product: qsTr("Product"), marketing: qsTr("Marketing"), sales: qsTr("Sales"), cost: qsTr("Cost") }[area] || ""
     }
 
+    // What a project is for right now. The keys are jarvis-better's.
+    readonly property var goals: [
+        { text: qsTr("No main goal"), value: "" }, { text: qsTr("Make money"), value: "money" },
+        { text: qsTr("Get customers"), value: "customers" }, { text: qsTr("Keep customers happy"), value: "keep" },
+        { text: qsTr("Prove it works"), value: "prove" }, { text: qsTr("Spend less"), value: "cost" }]
+    function goalName(goal) { const g = goals.find(g => g.value === goal); return g && goal ? g.text : "" }
+    function pushed(p, name) { const who = (p.pushes || []).find(x => x.name === name); return who ? who.count : 0 }
+    // The team, with what each pushed to this project; an owner who isn't on the list stays choosable.
+    function ownerChoices(p) {
+        const names = (kit.better.people || []).slice()
+        if (p.owner && names.indexOf(p.owner) < 0) names.push(p.owner)
+        return [{ text: qsTr("No owner"), value: "" }].concat(names.map(n => {
+            const count = pushed(p, n)
+            return { text: count ? qsTr("%1, %2 pushed this week").arg(n).arg(count) : n, value: n }
+        }))
+    }
     function headline() {
         const a = stuck.length === 0 ? qsTr("Every project is moving.")
                 : stuck.length === 1 ? qsTr("%1 is stuck.").arg(stuck[0].title)
@@ -201,7 +217,7 @@ FocusScope {
                             }
                             Text {
                                 anchors.baseline: nameText.baseline
-                                text: [project.p.owner || qsTr("No owner"), root.areaName((project.p.today || {}).area)].filter(t => t).join(" · ")
+                                text: [project.p.owner || qsTr("No owner"), root.goalName(project.p.main_goal)].filter(t => t).join(" · ")
                                 color: project.p.owner ? theme.subtle : theme.warn
                                 font.pixelSize: theme.textSm
                             }
@@ -286,7 +302,7 @@ FocusScope {
                                 Text { width: theme.sp(124); text: qsTr("Effect on revenue"); color: theme.subtle; font.pixelSize: theme.textMd; wrapMode: Text.Wrap }
                                 Text {
                                     width: parent.valueWidth
-                                    text: (project.p.today || {}).revenue || qsTr("Not written down yet")
+                                    text: [root.areaName((project.p.today || {}).area), (project.p.today || {}).revenue].filter(t => t).join(": ") || qsTr("Not written down yet")
                                     color: (project.p.today || {}).revenue ? theme.text : theme.subtle
                                     font.pixelSize: theme.textMd
                                     wrapMode: Text.Wrap
@@ -300,9 +316,45 @@ FocusScope {
                                     font.features: { "tnum": 1 }
                                     wrapMode: Text.Wrap
                                 }
+                                Text { width: theme.sp(124); text: qsTr("Pushed this week"); color: theme.subtle; font.pixelSize: theme.textMd; wrapMode: Text.Wrap }
+                                Text {
+                                    width: parent.valueWidth
+                                    text: (project.p.pushes || []).map(x => x.name + " " + x.count).join(", ") || qsTr("Nothing")
+                                    color: (project.p.pushes || []).length ? theme.text : theme.subtle
+                                    font.pixelSize: theme.textMd
+                                    font.features: { "tnum": 1 }
+                                    wrapMode: Text.Wrap
+                                }
+                                Text { text: qsTr("Main goal"); color: theme.subtle; font.pixelSize: theme.textMd; height: theme.controlHeight; verticalAlignment: Text.AlignVCenter }
+                                Select {
+                                    width: theme.sp(260)
+                                    textRole: "text"
+                                    valueRole: "value"
+                                    model: root.goals
+                                    currentIndex: Math.max(0, root.goals.findIndex(g => g.value === (project.p.main_goal || "")))
+                                    enabled: !kit.betterBusy
+                                    Accessible.name: qsTr("Main goal")
+                                    onActivated: (index) => { if (root.goals[index].value !== (project.p.main_goal || "")) kit.aimBetter(project.p.key, root.goals[index].value) }
+                                }
                                 Text { text: qsTr("Owner"); color: theme.subtle; font.pixelSize: theme.textMd; height: theme.controlHeight; verticalAlignment: Text.AlignVCenter }
+                                Select {
+                                    id: ownerSelect
+                                    readonly property var choices: root.ownerChoices(project.p)
+                                    visible: (kit.better.people || []).length > 0
+                                    width: theme.sp(260)
+                                    textRole: "text"
+                                    valueRole: "value"
+                                    model: choices
+                                    currentIndex: Math.max(0, choices.findIndex(c => c.value === (project.p.owner || "")))
+                                    displayText: project.p.owner || qsTr("No owner")
+                                    enabled: !kit.betterBusy
+                                    Accessible.name: qsTr("Owner")
+                                    onActivated: (index) => { if (choices[index].value !== (project.p.owner || "")) kit.ownBetter(project.p.key, choices[index].value) }
+                                }
+                                // Without a list of people, the name is typed.
                                 Field {
                                     id: ownerField
+                                    visible: !ownerSelect.visible
                                     width: theme.sp(190)
                                     text: project.p.owner || ""
                                     placeholderText: qsTr("Who owns it?")

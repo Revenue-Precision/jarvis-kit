@@ -279,6 +279,8 @@ public:
     // A note on a day, without judging it; and who owns a project ("" for nobody).
     Q_INVOKABLE bool noteBetter(const QString &project, const QString &date, const QString &note);
     Q_INVOKABLE bool ownBetter(const QString &project, const QString &name);
+    // What the project is for right now: money, customers, keep, prove, cost, or "" for none.
+    Q_INVOKABLE bool aimBetter(const QString &project, const QString &goal);
     // A Markdown file the views show in the reader: a brief, a job's report.
     Q_INVOKABLE QString readFile(const QString &path) const;
     Q_INVOKABLE QString jobReport(const QString &id) const;

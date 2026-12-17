@@ -1083,12 +1083,14 @@ QVariantMap Kit::parseBetter(const QByteArray &json) {
         project["days"] = p.value("days").toArray().toVariantList();
         project["today"] = p.value("today").toObject().toVariantMap();
         project["number"] = p.value("number").toObject().toVariantMap();
+        project["pushes"] = p.value("pushes").toArray().toVariantList();
         projects.append(project);
     }
     if (projects.isEmpty())
         return {};
     return {{"at", o.value("at").toString()}, {"error", o.value("error").toString()},
-            {"today", o.value("today").toString()}, {"projects", projects}};
+            {"today", o.value("today").toString()},
+            {"people", o.value("people").toArray().toVariantList()}, {"projects", projects}};
 }
 
 void Kit::loadBetter() {
@@ -1141,6 +1143,12 @@ bool Kit::ownBetter(const QString &project, const QString &name) {
     if (project.startsWith('-') || owner.startsWith('-'))
         return false;
     return saveBetter({"owner", project, owner});
+}
+
+bool Kit::aimBetter(const QString &project, const QString &goal) {
+    if (project.startsWith('-') || goal.startsWith('-'))
+        return false;
+    return saveBetter({"goal", project, goal});
 }
 
 bool Kit::saveBetter(const QStringList &args) {
