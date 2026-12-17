@@ -127,6 +127,7 @@ check "learner: minutes vs target" "grep -q 'Robin: 20 min yesterday vs 15-30 mi
 mkdir -p "$HP/.local/state/jarvis/personal"
 echo "{\"date\":\"$(date +%F)\",\"topic\":\"hobbies\",\"questions\":[\"What do you do on Saturdays?\",\"Any old project to revive?\"],\"i\":0,\"tries\":1,\"asked_at\":$(date +%s)}" > "$HP/.local/state/jarvis/personal/interview.json"
 check "interview: a question is waiting" "HOME='$HP' python3 '$JP' pending"
+check "interview: the chat hook is silent unless switched on" "[ -z \"\$(HOME='$HP' python3 '$JP' chat-hook </dev/null)\" ]"
 check "interview: an answer is noted and the next question follows" "HOME='$HP' python3 '$JP' answer 'football and the park' | grep -q 'Any old project'"
 check "interview: skip ends it, answer in the profile, skip not" "HOME='$HP' python3 '$JP' answer skip >/dev/null && ! HOME='$HP' python3 '$JP' pending && grep -q 'football and the park' '$HP/.local/share/jarvis/self/profile.md' && ! grep -q 'Any old project' '$HP/.local/share/jarvis/self/profile.md'"
 
@@ -1193,6 +1194,7 @@ echo "== 5d. agent loop: backlog dated items, autopilot fair share, Ops watchdog
 
 echo "== 5d2. growth loop: jarvis-growth host guard, lanes, measurement, weekly post, configs, timer, docs (fake claude + Hub)"
 if out=$(bash "$KIT/tests/growth.sh" 2>&1); then ok "growth loop ($(tail -1 <<<"$out"))"; else bad "growth loop:"; grep FAIL <<<"$out" | sed 's/^/    /'; fi
+if out=$(bash "$KIT/tests/manager.sh" 2>&1); then ok "manager ($(tail -1 <<<"$out"))"; else bad "manager:"; grep FAIL <<<"$out" | sed 's/^/    /'; fi
 if out=$(bash "$KIT/tests/better.sh" 2>&1); then ok "1% better ($(tail -1 <<<"$out"))"; else bad "1% better:"; grep FAIL <<<"$out" | sed 's/^/    /'; fi
 
 echo "== 5e. jarvis-human: For you (report steps, own steps, Hub tasks; fake Hub)"

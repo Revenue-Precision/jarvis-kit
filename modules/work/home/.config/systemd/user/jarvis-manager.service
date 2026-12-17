@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis manager: next steps and owners on every open deal, late ones chased (only with JARVIS_MANAGER=1)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-manager tick
+TimeoutStartSec=1h
+Nice=10

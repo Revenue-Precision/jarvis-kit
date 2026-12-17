@@ -27,12 +27,14 @@ Commands:
   jarvis-personal winddown          say the wind-down line now
   jarvis-personal interview [--typed]   ask today's questions now (--typed: in this terminal)
   jarvis-personal answer TEXT       answer the question Jarvis just asked (voice-command calls this)
+  jarvis-personal chat-hook         Claude Code UserPromptSubmit hook: with JARVIS_INTERVIEW_CHAT=1, the waiting question is
+                                    asked once a day at the end of a chat reply (never in background agent runs)
   jarvis-personal pending           exit 0 if a question is waiting for an answer right now
   jarvis-personal status            what's on and where things live
 No paid API: the interview's questions come from `claude -p` on your subscription (through jarvis-claude).
 """
 if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
-import json, os, re, shlex, subprocess, sys, time
+import json, os, re, shlex, shutil, subprocess, sys, time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -523,7 +525,7 @@ def make_questions():
     log = read_ilog()
     answered = [r["q"] for r in log if r.get("answer")]
     tp = topics()
-    topic = tp[(len({r.get('date') for r in log if r.get('answer')})) % len(tp)]
+    topic = tp[today().toordinal() % len(tp)]   # a new topic each day, answered or not
     try:
         profile = PROFILE.read_text()[-12000:]
     except OSError:
@@ -560,7 +562,8 @@ def ask_current(p, voice=True):
     speak(line, wait=True)
     if first and voice:
         subprocess.run(["notify-send", "-a", "Jarvis", "-t", "15000", "Jarvis is asking",
-                        "Answer out loud, or say skip / not now. Typed: jarvis-personal answer \"...\""], capture_output=True)
+                        "Answer in Jarvis Chat → For you, or out loud. Skip / Not now work too." if shutil.which("jarvis-chat")
+                        else "Answer out loud, or say skip / not now. Typed: jarvis-personal answer \"...\""], capture_output=True)
     if voice and not quiet():
         trig = HOME / ".local/state/jarvis/wake-trigger"
         trig.parent.mkdir(parents=True, exist_ok=True)
@@ -645,6 +648,41 @@ def answer(text):
     print(("Noted. " if not SKIP_ONE.match(text) else "") + q)   # voice-command says it; the '?' makes it listen again
 
 
+def person_chatting():
+    """True in a terminal session or Jarvis Chat; False in a background `claude -p` run (agents, timers)."""
+    def proc(pid):
+        args = Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").split("\0")
+        return args, int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+    pid = os.getppid()
+    try:
+        while pid > 1:
+            args, parent = proc(pid)
+            if os.path.basename(args[0]) == "claude":    # the session this hook belongs to
+                if "-p" not in args and "--print" not in args:
+                    return True
+                return os.path.basename(proc(parent)[0][0]) == "jarvis-chat"   # started by the app itself
+            pid = parent
+    except (OSError, ValueError, IndexError):
+        pass
+    return False          # can't tell (no /proc): stay quiet
+
+
+def chat_hook():
+    if not on("interview") or S.get("JARVIS_INTERVIEW_CHAT", "0") != "1":
+        return
+    p = pending_load()
+    if not p or p.get("closed") or p.get("chat") or not person_chatting():
+        return
+    p["chat"] = True
+    pending_save(p)
+    q = p["questions"][p["i"]]
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext":
+        f"Jarvis's daily get-to-know-you question for {NAME} is waiting (they switched on being asked in chat): \"{q}\" "
+        "First do what they asked. Then, unless they're stressed or mid-problem, end your reply with this one question, "
+        "in a short line of its own. If a later message answers it, save it with: jarvis-personal answer \"<their answer>\" "
+        "(or \"skip\" if they pass). That command may print a second question: don't ask it now. Never ask twice."}}))
+
+
 def pending():
     p = pending_load()
     return bool(p and not p.get("closed") and time.time() - p.get("asked_at", 0) < ANSWER_WINDOW)
@@ -699,6 +737,11 @@ def main(a):
         interview(force=True, typed="--typed" in a)
     elif cmd == "answer":
         answer(" ".join(a[1:]))
+    elif cmd == "chat-hook":
+        try:
+            chat_hook()
+        except Exception:         # a hook must never get in the way of a message
+            pass
     elif cmd == "pending":
         sys.exit(0 if pending() else 1)
     elif cmd == "status":
