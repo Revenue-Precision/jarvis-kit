@@ -5,12 +5,12 @@ description: Design direction and taste bar for any screen or app (references fr
 
 # Design direction and taste
 
-The bar (Alex, 9 Dec 2026): premium, macOS-level quality, top-tier apps. "Fine" is a fail. The finances v1
+The bar (set 9 Dec 2026): premium, macOS-level quality, top-tier apps. "Fine" is a fail. The finances v1
 dashboard was correct, accessible and responsive, and still "chunky, bland, vibecodey, very AI 2025": nobody
 decided what great looked like before building.
 
 ## 0. The generic AI look (a fail on sight)
-Finances v2 (9 Dec) followed every rule below and still looked "basic, plain, bland, AI-typical" to Alex, while
+Finances v2 (9 Dec) followed every rule below and still looked "basic, plain, bland, AI-typical" to the owner, while
 our own ui-ux agent scored it 4/5. Agents rate the default AI aesthetic as "clean". These tells mean generic; two
 or more on a screen is a BLOCK, whatever else scores well:
 - Inter (or the system stack) everywhere, one weight jump, no display face with character.
@@ -37,7 +37,7 @@ or more on a screen is a BLOCK, whatever else scores well:
   - **Layout:** the first screen, what the eye lands on first, second, third; density; what is NOT on it.
   - **Type:** a characterful sans for display and figures (e.g. Bricolage Grotesque) plus a mono for labels
     and numbers; Inter or Geist only as a quiet UI face, never everywhere; serif is fine for the team
-    (Alex personally dislikes it, so not for his own apps). The scale (sizes and weights for display,
+    (the kit's owner dislikes it, so not for their own apps). The scale (sizes and weights for display,
     title, body, caption), tabular numbers for money.
   - **Colour:** neutrals, one accent, semantic colours (up, down, warning) in light AND dark; no default
     shadcn grey-on-grey; no gradient blobs or decorative glows.
@@ -55,17 +55,17 @@ or more on a screen is a BLOCK, whatever else scores well:
   before any app code. This step is what lifted the finances v3 builds.
 - No request is too small for this: a small app gets a short DESIGN.md, not none.
 
-## 1b. Alex's taste (finances, 9-10 Dec 2026)
+## 1b. The owner's taste (finances, 9-10 Dec 2026)
 - The bar in his words: **unique, modern, clean, premium, macOS-level; nothing standard.** A designer seeing it
   should ask who made it. Put these words in every brief that has a screen.
 - **Research step (always):** a simple search on Dribbble and Behance for the product's space (e.g.
   dribbble.com/search/finance-app, behance.net/search/projects?search=finance+app); they block plain fetches, so
-  screenshot them in the browser. Plus any component/inspiration links Alex adds to this list. Domain leaders
+  screenshot them in the browser. Plus any component/inspiration links the owner adds to this list. Domain leaders
   as extra references where they fit (ClearScore for finance).
-- **Component and inspiration links** (pull good components from these): _(Alex to add)_
+- **Component and inspiration links** (pull good components from these): _(owner to add)_
 - **Worked examples:** the finances v3 builds (9-10 Dec), DESIGN.md + screenshots in `~/Work/briefs/finances-v3-*/`
-  and `loop-run-9-finances-v3-opus-loop/` (Alex's laptop). All were good; the team and our own scoring rated the
-  Gemini ("neon") build highest, Alex personally preferred "Margin" (`finances-v3-opus-direct`). What they share:
+  and `loop-run-9-finances-v3-opus-loop/` (the owner's laptop). All were good; the team and our own scoring rated the
+  Gemini ("neon") build highest, the owner preferred "Margin" (`finances-v3-opus-direct`). What they share:
   - one huge statement or number per screen with a single instrument around it;
   - a custom chart language built from small repeated marks (ticks, hairlines, a needle, hatching), used
     for every chart; no default area fills, donuts or rounded bars; the axis is part of the design;
