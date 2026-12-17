@@ -10682,7 +10682,7 @@ ApplicationWindow {
     readonly property string sentence: Mac.keys("↩ sends, ⇧↩ starts a new line, esc stops Jarvis. ⌘, Settings.")
     readonly property var sidebarCaps: Mac.keycaps(["⌃", "⌘", "S"])
     readonly property string here: Mac.pc("Off on this Mac")
-    CommandPalette { objectName: "palette"; shell: shell }
+    MacCommandPalette { objectName: "palette"; shell: shell }
     HelpOverlay { objectName: "help"; anchors.fill: parent; visible: true }
     ShortcutsPane { objectName: "shortcuts"; width: 560 }
     MacKeycap { objectName: "cap"; text: "⌘" }
