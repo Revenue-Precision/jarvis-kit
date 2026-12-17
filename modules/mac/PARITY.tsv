@@ -58,6 +58,7 @@ agents	jarvis-session	ported	finds the session through Jarvis's Claude Code hook
 work	jarvis-autopilot	shared
 work	jarvis-backlog	shared
 work	jarvis-better	shared	only where JARVIS_BETTER_HOST=1; reads the Hub and pull requests
+work	jarvis-manager	shared	only where JARVIS_MANAGER=1; reads the Hub, writes next steps, notes and posts
 work	jarvis-deploy	shared
 work	jarvis-deploy-status	shared
 work	jarvis-growth	shared	the growth loop; runs only on the release machine; its timer goes through the systemctl stand-in
