@@ -72,5 +72,5 @@ are skipped. Any shared file: run them. App routes under `app/` count as shared:
   screen sheet) and say so. `docs/design/decisions.md` doesn't exist yet.
 
 ## People
-- Alex (CTO) asks for the work. Fil releases and owns Vercel, Stripe and the database. Tomás reads French.
-- Alex, 8 Dec: legal findings never block a job; they go to the next job's list.
+- The CTO asks for the work. The product owner releases and owns Vercel, Stripe and the database. A French speaker on the team reads the French.
+- House rule (8 Dec): legal findings never block a job; they go to the next job's list.
