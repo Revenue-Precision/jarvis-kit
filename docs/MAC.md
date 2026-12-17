@@ -312,7 +312,9 @@ a session's own conversation, an agent's chat, or a new chat that carries on fro
 else opens Jarvis Chat's For You view. `jarvis-needs show <id>` does the same from Terminal. What isn't in Jarvis Chat
 opens where it is: a session that runs in a terminal, a pull request in the browser.
 
-It needs Xcode, `xcodegen` (`brew install xcodegen`) and a signing certificate. A free Apple ID gives you one:
+When the kit has a ready-made app that Apple has checked, `jarvis-widgets install` downloads it and needs nothing
+else. Until then (and with `jarvis-widgets install --build`) it builds the app on your Mac, which
+needs Xcode, `xcodegen` (`brew install xcodegen`) and a signing certificate. A free Apple ID gives you one:
 Xcode › Settings › Accounts › add it › Manage Certificates › **+** › Apple Development. With more than one
 certificate, put `JARVIS_WIDGETS_IDENTITY="<its name or SHA-1>"` in `~/.config/jarvis/kit.env`.
 

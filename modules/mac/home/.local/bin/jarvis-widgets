@@ -2,14 +2,19 @@
 # jarvis-widgets — Jarvis on the Mac's desktop and in Notification Center: a Needs You widget with its buttons.
 # Opt-in: nothing is built or started until you run `jarvis-widgets install`.
 #
-#   jarvis-widgets install      build Jarvis Widgets.app from the kit, put it in ~/Applications and keep it running.
-#                               Then add the widget yourself: right-click the desktop › Edit Widgets › Jarvis.
+#   jarvis-widgets install      put Jarvis Widgets.app in ~/Applications and keep it running: the ready-made app
+#                               that Apple has checked when the kit has one (nothing else to install), otherwise
+#                               built on this Mac. Then add the widget yourself: right-click the desktop ›
+#                               Edit Widgets › Jarvis.
+#   jarvis-widgets install --build   always build it on this Mac
 #   jarvis-widgets status       is it installed, running, and is the list it shows fresh
 #   jarvis-widgets refresh      fetch the list again now
 #   jarvis-widgets uninstall    stop it and remove the app (widgets you placed disappear with it)
 #
-# What it needs: Xcode, xcodegen (brew install xcodegen) and a signing certificate, which a free Apple ID gives you
+# Building it needs Xcode, xcodegen (brew install xcodegen) and a signing certificate, which a free Apple ID gives you
 # (Xcode › Settings › Accounts). With more than one certificate, JARVIS_WIDGETS_IDENTITY in kit.env picks one.
+# The ready-made app needs none of that. It is only used when it is the file the kit names (release.conf: its
+# checksum), signed by the kit's own Apple Developer team, and accepted by macOS as notarized; otherwise it is built.
 # How it works: the small app (no window, no Dock icon) writes `jarvis-needs list --json` where the widget can read
 # it, and runs a button you press in the widget as `jarvis-needs act <id> <key>`, the same as the Needs You tray.
 case "${1:-}" in -h|--help|"") awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac
@@ -32,13 +37,38 @@ group_file() {   # the list as the widget reads it
   [ -n "$team" ] && echo "$HOME/Library/Group Containers/$team.com.jarvis.widgets/needs.json"
 }
 
+# The ready-made app named in release.conf, checked and unpacked into $1 (an empty folder): prints the app's path.
+# Nothing is trusted because of where it came from: the zip must be the one the kit names, the app signed by the
+# kit's team, and macOS must accept it as notarized.
+fetch_ready() {
+  local URL="" SHA256="" TEAM="" VERSION="" tmp=$1 zip got app team
+  [ -f "$SRC/release.conf" ] && . "$SRC/release.conf"
+  [ -n "$URL" ] && [ -n "$SHA256" ] && [ -n "$TEAM" ] || return 1   # no release yet
+  zip=$tmp/app.zip
+  curl -fsSL --max-time 120 -o "$zip" "$URL" || { echo "couldn't download the ready-made app" >&2; return 1; }
+  got=$(shasum -a 256 "$zip" | cut -d' ' -f1)
+  [ "$got" = "$SHA256" ] || { echo "the downloaded app isn't the one the kit names (checksum differs): not using it" >&2; return 1; }
+  ditto -x -k "$zip" "$tmp/out" 2>/dev/null; app="$tmp/out/Jarvis Widgets.app"
+  team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+  if ! codesign --verify --deep --strict "$app" 2>/dev/null || [ "$team" != "$TEAM" ]; then
+    echo "the downloaded app isn't signed by the kit's team: not using it" >&2; return 1; fi
+  spctl -a -t exec "$app" 2>/dev/null || { echo "macOS doesn't accept the downloaded app (not notarized): not using it" >&2; return 1; }
+  echo "$app"
+}
+
 case "$1" in
 install)
-  [ -x "$SRC/bin/build-mac" ] || die "the widget's sources aren't in the kit at $SRC"
-  "$SRC/bin/build-mac" || exit 1
+  NEW=""; DL=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-widgets.XXXXXX") || die "no temporary folder"
+  trap '[ -d "$DL" ] && rm -rf "$DL"' EXIT
+  if [ "${2:-}" != --build ] && NEW=$(fetch_ready "$DL"); then echo "Using the ready-made app Apple has checked."
+  else
+    [ -x "$SRC/bin/build-mac" ] || die "the widget's sources aren't in the kit at $SRC"
+    "$SRC/bin/build-mac" || exit 1
+    NEW="$SRC/build/mac/Jarvis Widgets.app"
+  fi
   stop
   mkdir -p "$HOME/Applications" "$(dirname "$PLIST")" "$(dirname "$LOG")"
-  rm -rf "$APP"; cp -R "$SRC/build/mac/Jarvis Widgets.app" "$APP" || die "couldn't copy the app to $APP"
+  rm -rf "$APP"; cp -R "$NEW" "$APP" || die "couldn't copy the app to $APP"
   cat > "$PLIST" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
