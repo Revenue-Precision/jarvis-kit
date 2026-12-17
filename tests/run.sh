@@ -290,8 +290,8 @@ cat > "$T/agents-contract.py" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 S, I, B, N = str, int, bool, type(None)
-top = {'agents': list, 'groups': list, 'running': I, 'waiting': I, 'nextReview': (I, N), 'reviewRunning': B, 'theme': S, 'you': S}
-agent = {'id': S, 'unit': S, 'name': S, 'group': S, 'state': S, 'running': B, 'lastRun': (I, N), 'nextRun': (I, N),
+top = {'agents': list, 'groups': list, 'purposes': list, 'groupBy': S, 'running': I, 'waiting': I, 'nextReview': (I, N), 'reviewRunning': B, 'theme': S, 'you': S}
+agent = {'id': S, 'unit': S, 'name': S, 'group': S, 'purpose': S, 'state': S, 'running': B, 'lastRun': (I, N), 'nextRun': (I, N),
          'schedule': S, 'summary': S, 'detail': S, 'report': S, 'jobId': S, 'sessionId': S, 'script': S, 'brief': S,
          'tools': list, 'questions': I, 'suggestions': I}
 tool = {'id': S, 'name': S, 'used': B}
@@ -332,6 +332,18 @@ check "settings theme hud: one line; list reports it; the groups are kept" "[ $r
 check "...plain again; anything else is refused with a plain reason" "CR settings theme plain >/dev/null && [ \"\$(CR list --json | jq -r .theme)\" = plain ] && ! CR settings theme blue 2>'$T/theme.err' && grep -q 'usage' '$T/theme.err'"
 echo '{"theme": "neon"}' > "$HC/.config/jarvis/agents-view.json"
 check "...a theme it doesn't know reads as plain" "[ \"\$(CR list --json | jq -r .theme)\" = plain ]"
+rm "$HC/.config/jarvis/agents-view.json"
+# purposes: a second way to sort the same agents (Marketing, Sales...), the person's own
+check "no purposes until you add one: none in list --json, sorted by group, no agent has one" "CR list --json | jq -e '.purposes == [] and .groupBy == \"groups\" and ([.agents[] | select(.purpose != \"\")] | length) == 0' >/dev/null && CR purposes | grep -q 'No purposes yet'"
+out=$(CR purpose leads-acme "Sales"); rc=$?
+check "purpose <id> <name>: makes the purpose, puts the agent under it, says so in one line; the groups stay" "[ $rc = 0 ] && [ \"\$(echo \"\$out\" | grep -c '')\" = 1 ] && echo \"\$out\" | grep -q 'is under Sales now' && CR list --json | jq -e '(.purposes == [{key:\"sales\",title:\"Sales\",side:0}]) and ([.agents[] | select(.id==\"leads-acme\") | .purpose] == [\"sales\"]) and ([.agents[] | select(.id==\"eod\") | .purpose] == [\"\"]) and ([.agents[] | select(.id==\"eod\") | .group] == [\"day\"])' >/dev/null"
+CR purposes add "Marketing" >/dev/null; CR purpose leads-acme marketing >/dev/null
+check "an agent has one purpose: moving it takes it out of the other; a purpose without agents is still listed" "CR purposes --json | jq -e '[.purposes[] | {key, agents}] == [{key:\"sales\",agents:[]},{key:\"marketing\",agents:[\"leads-acme\"]}] and (.without | length) == 6' >/dev/null && CR purposes | grep -q '^Sales: no agents yet'"
+check "purpose: an agent that isn't there, and the name Other, are refused" "! CR purpose nope Sales 2>/dev/null && ! CR purposes add Other 2>/dev/null && [ \"\$(CR purposes --json | jq '.purposes | length')\" = 2 ]"
+CR settings groupby purpose >/dev/null
+check "settings groupby purpose: list --json says so; groups brings it back; anything else is refused" "[ \"\$(CR list --json | jq -r .groupBy)\" = purpose ] && CR settings groupby groups >/dev/null && [ \"\$(CR list --json | jq -r .groupBy)\" = groups ] && ! CR settings groupby nonsense 2>/dev/null"
+CR purpose leads-acme none >/dev/null; CR purposes remove Marketing >/dev/null
+check "purpose <id> none takes it out; purposes remove drops one" "CR purposes --json | jq -e '[.purposes[].key] == [\"sales\"] and (.without | length) == 7' >/dev/null"
 rm "$HC/.config/jarvis/agents-view.json"
 # the 30-second view: a change systemd reports shows up only after 30 s, a new job at once, and --fresh always
 sed -i '/^Id=jarvis-kit-update.service/,/^$/ { s/ActiveState=failed/ActiveState=inactive/; s/Result=exit-code/Result=success/; }' "$FX/show.txt"

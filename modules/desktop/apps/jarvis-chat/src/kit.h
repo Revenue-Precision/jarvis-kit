@@ -216,6 +216,8 @@ public:
     Q_INVOKABLE void suggestionAnswer(const QString &suggestion, const QString &answer);
     Q_INVOKABLE void agentsSetting(const QString &kind, bool on);  // notes | improvements
     Q_INVOKABLE void setAgentsTheme(const QString &theme);        // settings theme plain|hud
+    Q_INVOKABLE void setAgentsGroupBy(const QString &by);         // settings groupby groups|purpose
+    Q_INVOKABLE void agentPurpose(const QString &id, const QString &name);  // purpose <id> <name>; "" for none
     // The agent's last report, as text (at most 256 KB), or empty.
     Q_INVOKABLE QString agentReport(const QString &id) const;
 

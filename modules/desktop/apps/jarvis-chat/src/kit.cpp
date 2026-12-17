@@ -1300,6 +1300,21 @@ QVariantMap Kit::parseAgentsView(const QByteArray &json) {
             groups.append(group);
     }
 
+    // Purposes (Marketing, Sales, ...): the person's own second way to sort the agents. All of
+    // them, also one without agents yet, so it can be picked for an agent.
+    QVariantList purposes;
+    QStringList purposeKeys;
+    for (const auto &value : all.value("purposes").toArray()) {
+        const QJsonObject g = value.toObject();
+        const QString key = g.value("key").toString().trimmed();
+        if (key.isEmpty() || key == "other" || purposeKeys.contains(key) || purposes.size() == 24)
+            continue;
+        purposeKeys << key;
+        const QString title = g.value("title").toString().simplified().left(40);
+        purposes.append(QVariantMap{{"key", key}, {"title", title.isEmpty() ? key : title},
+                                    {"side", g.value("side").toInt() == 1 ? 1 : 0}});
+    }
+
     static const QStringList states{"running", "ok", "failed", "idle", "off"};
     QVariantList agents;
     QStringList seen;
@@ -1318,6 +1333,9 @@ QVariantMap Kit::parseAgentsView(const QByteArray &json) {
         } else {
             perSide[sides.value(group)]++;
         }
+        QString purpose = a.value("purpose").toString();
+        if (!purposeKeys.contains(purpose))
+            purpose.clear();
         QString state = a.value("state").toString();
         if (!states.contains(state))
             state = "idle";
@@ -1332,6 +1350,7 @@ QVariantMap Kit::parseAgentsView(const QByteArray &json) {
                                   {"unit", unit.isEmpty() ? "jarvis-" + id : unit},
                                   {"name", name.isEmpty() ? id : name},
                                   {"group", group},
+                                  {"purpose", purpose},
                                   {"state", state},
                                   {"running", state == "running"},
                                   {"lastMs", epochMs(a.value("lastRun"))},
@@ -1358,6 +1377,8 @@ QVariantMap Kit::parseAgentsView(const QByteArray &json) {
     return QVariantMap{{"ok", true},
                        {"agents", agents},
                        {"groups", groups},
+                       {"purposes", purposes},
+                       {"groupBy", all.value("groupBy").toString() == "purpose" ? "purpose" : "groups"},
                        {"running", runningValue.isDouble() ? runningValue.toInt() : running},
                        {"waiting", waitingValue.isDouble() ? waitingValue.toInt() : questions},
                        {"nextReviewMs", epochMs(all.value("nextReview"))},
@@ -1776,6 +1797,17 @@ void Kit::setAgentsTheme(const QString &theme) {
         --m_themeWrites;
         followConfigTheme();  // kept, or not: the file says which
     });
+}
+
+void Kit::setAgentsGroupBy(const QString &by) {
+    if (by == "groups" || by == "purpose")
+        agentsAction({"settings", "groupby", by});
+}
+
+void Kit::agentPurpose(const QString &id, const QString &name) {
+    const QString purpose = name.simplified().left(40);
+    if (isAgentId(id))
+        agentsAction({"purpose", id, purpose.isEmpty() ? QStringLiteral("none") : asArgument(purpose)});
 }
 
 QString Kit::agentReport(const QString &id) const {
