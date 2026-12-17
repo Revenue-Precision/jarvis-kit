@@ -91,6 +91,14 @@ jq '.watch = [{"repo":"acme/shop","pr":5,"title":"PR 5","sha":"mergeE","merged":
   "$HR/.local/state/jarvis/release-state.json" > "$FR/st" && cp "$FR/st" "$HR/.local/state/jarvis/release-state.json"
 echo ERROR > "$FR/vercel-state"; : > "$FR/gh.log"; out=$(R run)
 check "Error: notification + PR comment" "grep -q 'shop#5 shop-web: Error' '$log' && grep -q 'GH:pr comment 5 -R acme/shop --body .*Error' '$FR/gh.log'"
+jq '.retry_failed_deploys = true' "$HR/.config/jarvis/release.json" > "$FR/c" && cp "$FR/c" "$HR/.config/jarvis/release.json"
+jq '.watch = [{"repo":"acme/shop","pr":6,"title":"PR 6","sha":"mergeF","merged":9999999999,"projects":["shop-web"]}]' \
+  "$HR/.local/state/jarvis/release-state.json" > "$FR/st" && cp "$FR/st" "$HR/.local/state/jarvis/release-state.json"
+: > "$FR/gh.log"; : > "$FR/vercel.log"; out=$(R run)
+check "retry_failed_deploys: an Error is rebuilt once, no PR comment yet, still watched" "grep -q 'VC:redeploy shop-x1-acme.vercel.app --no-wait --scope acme-team' '$FR/vercel.log' && grep -q 'shop#6 shop-web: Error (shop-x1-acme.vercel.app), rebuilding once' '$log' && ! grep -q 'GH:pr comment 6' '$FR/gh.log' && jq -e '.watch[0].retried == [\"shop-web\"]' '$HR/.local/state/jarvis/release-state.json' >/dev/null"
+: > "$FR/vercel.log"; out=$(R run)
+check "retry_failed_deploys: a second Error is reported, no second rebuild" "grep -q 'GH:pr comment 6 -R acme/shop --body .*Error' '$FR/gh.log' && ! grep -q 'VC:redeploy' '$FR/vercel.log'"
+jq '.retry_failed_deploys = false' "$HR/.config/jarvis/release.json" > "$FR/c" && cp "$FR/c" "$HR/.config/jarvis/release.json"
 
 pr 11 sam dev "" false MERGEABLE | jq -s . > "$FR/prs.json"; : > "$FR/gh.log"
 out=$(HOME=$HR FAKE_REL=$FR FAKE_LOGIN=someone-else PATH="$FR:$PATH" "$JR" run 2>&1)

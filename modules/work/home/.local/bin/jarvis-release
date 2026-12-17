@@ -238,6 +238,18 @@ def watch(c, st):
                 notify(f"Couldn't check the deploy: {proj}", f"`vercel ls` kept failing for {w['repo']}#{w['pr']}; check Vercel by hand.", "warn")
             elif state == "?":
                 pending.append(proj)
+            elif state == "ERROR" and url and c.get("retry_failed_deploys") and proj not in w.get("retried", []):
+                # Opt-in (release.json "retry_failed_deploys": true): one rebuild of the same commit, for builds that fail on
+                # something outside the code (a font or package download). A rebuild keeps githubCommitSha, so the next pass
+                # sees the new deployment; a second Error is reported as usual.
+                a = ["vercel", "redeploy", url, "--no-wait"] + (["--scope", c["team"]] if c.get("team") else [])
+                r = run(*a, timeout=180) if not DRY else None
+                ok = DRY or (r is not None and r.returncode == 0)
+                log(f"{'[dry-run] ' if DRY else ''}{w['repo']}#{w['pr']} {proj}: Error ({url}), "
+                    f"{'rebuilding once' if ok else 'rebuild failed to start: ' + ((r.stderr or r.stdout).strip()[:200] if r else '')}",
+                    "release-deploy-retry")
+                w = {**w, "retried": w.get("retried", []) + [proj]}
+                pending.append(proj)
             elif state in ("ERROR", "BLOCKED", "CANCELED") or (not state and age > c.get("watch_minutes", 45)) \
                     or age > 2 * c.get("watch_minutes", 45):
                 word = {"ERROR": "Error", "BLOCKED": "Blocked", "CANCELED": "Canceled"}.get(state, f"not Ready after {int(age)} min" if state else "no deployment")
