@@ -74,7 +74,7 @@ improvements to this repository. `--no-team` at install starts with all of them 
 
 ## More
 
-- Full guides: [Mac](MAC.md) · [Linux](START-HERE.md) · Windows (`docs/WINDOWS.md` on the `windows` branch)
+- Full guides: [Mac](MAC.md) · [Linux](START-HERE.md) · [Windows](WINDOWS.md)
 - Modules, settings, updates and the layout of this repository: [docs/REFERENCE.md](REFERENCE.md)
 - Contributing: [CONTRIBUTING.en.md](CONTRIBUTING.en.md) · [questions and ideas](https://github.com/Revenue-Precision/jarvis-kit/discussions)
 - What changed: [CHANGELOG.md](../CHANGELOG.md)

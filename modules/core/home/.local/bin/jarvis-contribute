@@ -21,6 +21,8 @@ BASE=$(g rev-parse --abbrev-ref HEAD 2>/dev/null) || die "$KIT isn't a git repos
 [ "$BASE" != HEAD ] || die "$KIT isn't on a branch"
 g rev-parse -q --verify "origin/$BASE" >/dev/null || die "the project has no branch '$BASE' (your copy is on a branch of its own: switch back first)"
 url=$(g remote get-url origin 2>/dev/null) || die "$KIT has no 'origin' remote"
+# the project takes changes on dev, and dev goes to main; a project without dev gets them on the branch you follow
+TO=$BASE; g rev-parse -q --verify origin/dev >/dev/null && TO=dev
 UP=${JARVIS_CONTRIBUTE_UPSTREAM:-$(sed -E 's#^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)##; s#\.git$##; s#/$##' <<<"$url")}
 changed() { { g status --porcelain | sed 's/^...//'; g diff --name-only "origin/$BASE...HEAD"; } | sort -u; }
 
@@ -44,7 +46,7 @@ send)
     die "the change has something personal or secret in it (above). Take it out and send again; nothing was sent."
   fi
   rm -f "${TMPDIR:-/tmp}/jarvis-contribute-scrub.$$"
-  echo "To $UP (branch $BASE), as a pull request titled \"$title\":"; changed | sed 's/^/  /'
+  echo "To $UP (branch $TO), as a pull request titled \"$title\":"; changed | sed 's/^/  /'
   if [ $yes = 0 ]; then
     if [ -t 0 ]; then read -r -p "Send it? [y/N] " a; [[ $a =~ ^[yYsS] ]] || { echo "Not sent."; exit 1; }
     else echo "Not sent yet: this needs the person's yes. Ask them, then run the same command with --yes."; exit 4; fi
@@ -74,10 +76,10 @@ send)
   { if [ -n "$body" ]; then cat "$body"; else g log --reverse --format='- %s' "origin/$BASE..$br"; fi
     printf '\n---\nSent with jarvis-contribute from a Jarvis install.\n'
   } | sed -E -e "s#$HOME#~#g" -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+/<email>/g' > "$B"   # nothing personal leaves in the text
-  pr=$(gh pr create --repo "$UP" --base "$BASE" --head "$me:$br" --title "$title" --body-file "$B" 2>&1); rc=$?
+  pr=$(gh pr create --repo "$UP" --base "$TO" --head "$me:$br" --title "$title" --body-file "$B" 2>&1); rc=$?
   pr=$(tail -1 <<<"$pr"); rm -f "$B"; back
   if [ $rc != 0 ] || [ -z "$pr" ]; then
-    echo "$pr" >&2; die "pushed $br to your fork, but couldn't open the pull request. Open it on GitHub: https://github.com/$UP/compare/$BASE...$me:$br"
+    echo "$pr" >&2; die "pushed $br to your fork, but couldn't open the pull request. Open it on GitHub: https://github.com/$UP/compare/$TO...$me:$br"
   fi
   echo "Pull request opened: $pr"
   echo "The maintainers will review it. Your change is kept in $KIT on the branch $br." ;;

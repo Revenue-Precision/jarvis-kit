@@ -782,6 +782,16 @@ update)
   BOOT=0; [ -f "$KIT_STATE/installed.sha256" ] || BOOT=1   # installed before updates existed: compare with the kit copy it came from
   g() { git -C "$KIT_REPO" "$@"; }
   g fetch --quiet 2>/dev/null || { [ "$QUIET" = 1 ] && exit 0; die "couldn't reach GitHub"; }
+  # mac, windows and linux were branches of their own; everything is on main now. A clone that still follows one moves
+  # to main by itself, once main has all of it and nothing here is changed or unpushed.
+  CUR=$(g branch --show-current)
+  case $CUR in mac|windows|linux)
+    if [ "$CHECK" = 0 ] && g merge-base --is-ancestor HEAD origin/main 2>/dev/null && g merge-base --is-ancestor "origin/$CUR" origin/main 2>/dev/null \
+       && [ -z "$(g status --porcelain --untracked-files=no)" ] \
+       && { ! g rev-parse -q --verify refs/heads/main >/dev/null || g merge-base --is-ancestor main origin/main; }; then
+      g branch -q -f main HEAD && g branch -q -u origin/main main && g switch -q main && ok "this clone follows main now ($CUR is part of it)"
+    fi ;;
+  esac
   g rev-parse -q --verify '@{u}' >/dev/null || die "the clone's branch has no upstream"
   BEHIND=$(g rev-list --count 'HEAD..@{u}')
   [ "$BEHIND" = 0 ] && [ "$BOOT" = 0 ] && { [ "$QUIET" = 1 ] || ok "up to date ($(g log -1 --format='%h %s'))"; exit 0; }

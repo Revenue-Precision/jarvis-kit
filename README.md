@@ -74,7 +74,7 @@ desligadas. O que cada uma faz: [docs/OUTSIDE-INSTALL.md](docs/OUTSIDE-INSTALL.m
 
 ## Saber mais
 
-- Guias completos: [Mac](docs/MAC.md) · [Linux](docs/START-HERE.md) · Windows (`docs/WINDOWS.md` no ramo `windows`)
+- Guias completos: [Mac](docs/MAC.md) · [Linux](docs/START-HERE.md) · [Windows](docs/WINDOWS.md)
 - Módulos, definições, atualizações e estrutura do repositório: [docs/REFERENCE.md](docs/REFERENCE.md)
 - Contribuir: [CONTRIBUTING.md](CONTRIBUTING.md) · [perguntas e ideias](https://github.com/Revenue-Precision/jarvis-kit/discussions)
 - O que mudou: [CHANGELOG.md](CHANGELOG.md)
