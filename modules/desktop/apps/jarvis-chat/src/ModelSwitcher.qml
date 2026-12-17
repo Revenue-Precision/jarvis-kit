@@ -109,7 +109,8 @@ Rectangle {
                                 Layout.topMargin: index === 0 ? 2 : 6
                                 Layout.bottomMargin: 2
                                 text: modelData.group === "Antigravity" ? qsTr("Antigravity")
-                                    : modelData.group === "Jarvis" ? qsTr("Your models (jarvis-models)") : qsTr("Claude")
+                                    : modelData.group === "Jarvis" ? qsTr("Your models (jarvis-models)")
+                                    : modelData.group === "Tools" ? qsTr("Other tools") : qsTr("Claude")
                                 color: theme.subtle
                                 font.pixelSize: theme.textXs
                                 font.weight: Font.DemiBold

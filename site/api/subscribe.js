@@ -54,22 +54,26 @@ const WORDS = {
     line: i => 'Obrigado por experimentar o Jarvis. Aqui fica a linha de instalação para ' + i.name + '. Corra-a ' + i.where + ':',
     needs: i => 'Precisa de: ' + i.needs + '. E de uma conta Claude com Claude Code (Pro, Max ou Team).',
     after: 'Depois de instalar, o primeiro ecrã ajuda a entrar no Claude e a ligar o primeiro agente, por exemplo o resumo da manhã.',
+    repo: 'O guia de instalação completo está no repositório:',
     team: 'Equipa Jarvis', why: 'Recebeu este email porque pediu a instalação do Jarvis com este endereço. Se não foi o seu caso, pode ignorá-lo.'},
   en: {subject: 'Your Jarvis install', hello: 'Hello,',
     line: i => 'Thank you for trying Jarvis. Here is the install line for ' + i.name + '. Run it ' + i.whereEn + ':',
     needs: i => 'You need: ' + i.needsEn + '. And a Claude account with Claude Code (Pro, Max or Team).',
     after: 'After installing, the first screen helps you sign in to Claude and switch on your first agent, for example the morning brief.',
+    repo: 'The full installation guide is in the repository:',
     team: 'The Jarvis team', why: 'You are getting this email because someone asked for the Jarvis install with this address. If that was not you, you can ignore it.'}
 };
 function thankYou(os, lang) {
   const i = INSTALL[os], w = WORDS[lang] || WORDS.pt;
-  const text = [w.hello, '', w.line(i), '', i.cmd, '', w.needs(i), '', w.after, '', w.team, 'Revenue Precision', '', w.why].join('\n');
+  const repoUrl = REPO + (os === 'win' ? '/tree/windows' : '');
+  const text = [w.hello, '', w.line(i), '', i.cmd, '', w.needs(i), '', w.repo + ' ' + repoUrl, '', w.after, '', w.team, 'Revenue Precision', '', w.why].join('\n');
   const p = 'margin:0 0 16px;font:16px/1.6 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#1c2421';
   const html = '<div style="max-width:560px;margin:0 auto;padding:24px">'
     + '<p style="' + p + '">' + w.hello + '</p>'
     + '<p style="' + p + '">' + w.line(i) + '</p>'
     + '<pre style="margin:0 0 16px;padding:14px 16px;background:#0b1512;color:#e2f0e9;border-radius:10px;font:13px/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all">' + esc(i.cmd) + '</pre>'
     + '<p style="' + p + '">' + w.needs(i) + '</p>'
+    + '<p style="' + p + '">' + w.repo + ' <a href="' + repoUrl + '">' + repoUrl.replace('https://', '') + '</a></p>'
     + '<p style="' + p + '">' + w.after + '</p>'
     + '<p style="' + p + '">' + w.team + '<br>Revenue Precision</p>'
     + '<p style="margin:24px 0 0;font:13px/1.5 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#6b7a74">' + w.why + '</p>'

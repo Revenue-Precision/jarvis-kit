@@ -268,6 +268,12 @@ raw = 'event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content
 assert m.rpc_answer(raw)['result']['content'][0]['text'] == 'ok'
 assert m.Loop.settle({'waiting_since': 'x', 'human': [{'text': 'q'}], 'answers': [{'text': 'a'}]})['answered'][0]['answers'][0]['text'] == 'a'
 assert 'human' not in m.Loop.settle({'human': [{'text': 'a step'}]})
+lp.lane = 'loop:kim'; mine = lambda **c: m.Loop.for_me(lp, c)
+lp.cfg = {}; assert mine(assigned_to='kim@example.com'), 'no assignee set: who a card is assigned to does not matter'
+lp.cfg = {'assignee': 'Jarvis'}
+assert mine(assigned_to='jarvis@example.com') and mine(assigned_to=None), 'the bots cards and unassigned ones'
+assert not mine(assigned_to='kim@example.com'), 'a card of a person is left to them'
+assert mine(assigned_to='kim@example.com', qa={'branch': 'loop/x'}) and mine(assigned_to='kim@example.com', loop_attempts=1), 'its own card, back from the reviewer'
 import tempfile; hf = tempfile.mktemp(suffix='.json'); os.environ['JARVIS_LOOP_HUB_FAKE'] = hf
 json.dump({'tasks': [{'id': 'a', 'code': 'T26-1', 'product': 'p', 'stage': 'Building', 'claimed_by': 'loop:sam'},
                      {'id': 'b', 'code': 'T26-2', 'product': 'p', 'stage': 'Approved'},

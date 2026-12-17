@@ -145,7 +145,7 @@ SHARED_SCRIPTS = {"jarvis-do", "jarvis-claude", "jarvis-agents", "jarvis-agent",
 # Kit defaults for the kit's own agents; groups in ~/.config/jarvis/agents-view.json replace them.
 DEFAULT_GROUPS = [
     {"key": "day", "title": "Your day", "side": 0, "ids": ["meetings-refresh", "afternoon", "eod", "night", "personal"]},
-    {"key": "reports", "title": "Reports", "side": 0, "ids": ["self-report", "autonomy-report", "metrics-review"]},
+    {"key": "reports", "title": "Reports", "side": 0, "ids": ["self-report", "autonomy-report", "metrics-review", "liability-scan"]},
     {"key": "system", "title": "System", "side": 1,
      "ids": ["kit-update", "release", "watch", "autopilot", "report-fixer", "trust", "seo-daily", "parity-daily"]},
 ]

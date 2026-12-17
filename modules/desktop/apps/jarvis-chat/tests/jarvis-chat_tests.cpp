@@ -89,6 +89,10 @@ class JarvisChatTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase() {
+        qputenv("JARVIS_PERMISSION_MODE", "auto");  // never the kit.env of the computer the tests run on
+    }
+
     // ---- Stream parser ----
 
     void parserStreamsTextAndSession()
@@ -909,6 +913,7 @@ private slots:
         context->setContextProperty("activity", &activity);
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         engine.load(QUrl("qrc:/Main.qml"));
         QCOMPARE(engine.rootObjects().size(), 1);
@@ -1025,7 +1030,14 @@ private slots:
         QVERIFY(fresh.contains("-p"));
         QVERIFY(fresh.contains("stream-json"));
         QVERIFY(fresh.contains("--verbose"));
-        QCOMPARE(fresh.at(fresh.indexOf("--permission-mode") + 1), QString("auto"));
+        // JARVIS_PERMISSION_MODE picks the mode; anything it doesn't know is auto, as without it.
+        const auto mode = [] { const auto a = Backend::claudeArguments("s"); return a.at(a.indexOf("--permission-mode") + 1); };
+        qputenv("JARVIS_PERMISSION_MODE", "bypassPermissions");
+        QCOMPARE(mode(), QString("bypassPermissions"));
+        QVERIFY(Backend::kitTerminalArguments("claude", "s", "/tmp").contains("bypassPermissions"));
+        qputenv("JARVIS_PERMISSION_MODE", "nonsense");
+        QCOMPARE(mode(), QString("auto"));
+        qputenv("JARVIS_PERMISSION_MODE", "auto");
         QVERIFY(!fresh.contains("--resume"));
 
         const QStringList resumed = Backend::claudeArguments("abc-123");
@@ -1489,6 +1501,10 @@ private slots:
             QCOMPARE(backend.effortFor("gemini-5-zinc", "medium"), QString("high"));
             QCOMPARE(backend.modelLabel(), QString("Gemini 5 Zinc · high"));
             QCOMPARE(backend.effortFor("claude-opus-5-5", "medium"), QString("medium"));
+            // The kit's router names a model this account doesn't have: the first it does have, not a refused run.
+            QCOMPARE(backend.agyModelFor("gemini-4-neon-high", ""), QString("gemini-5-zinc-high"));
+            QCOMPARE(backend.agyModelFor("gemini-4-neon-high", "low"), QString("gemini-5-zinc-low"));
+            QCOMPARE(backend.agyModelFor("gemini-5-zinc-low", ""), QString("gemini-5-zinc-low"));  // one it has is kept
         }
         // agy failing now: the cached list stays, so the pick still holds.
         script(paths.agy, "#!/bin/sh\nexit 1\n");
@@ -1504,6 +1520,8 @@ private slots:
         Backend fallback(paths);
         QCOMPARE(fallback.models().size(), 5 + 6);
         QCOMPARE(fallback.model(), QString());  // Zinc isn't offered any more
+        // The built-in list isn't this account's: a full id is passed on as it is.
+        QCOMPARE(fallback.agyModelFor("gemini-5-zinc-high", ""), QString("gemini-5-zinc-high"));
     }
 
     void eachGeminiFamilyRunsWithItsModelId()
@@ -9634,6 +9652,7 @@ ApplicationWindow {
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
         engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\n"
@@ -9673,6 +9692,7 @@ ApplicationWindow {
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -10638,6 +10658,7 @@ ApplicationWindow {
             context->setContextProperty("isMac", true);
             context->setContextProperty("isWindows", windows);
             context->setContextProperty("macUnifiedTitleBar", !windows);
+            addActivity(context);
             context->setContextProperty("monoFont", QStringLiteral("monospace"));
             engine.loadData(R"(
 import QtQuick
@@ -10662,7 +10683,7 @@ ApplicationWindow {
     readonly property string sentence: Mac.keys("↩ sends, ⇧↩ starts a new line, esc stops Jarvis. ⌘, Settings.")
     readonly property var sidebarCaps: Mac.keycaps(["⌃", "⌘", "S"])
     readonly property string here: Mac.pc("Off on this Mac")
-    CommandPalette { objectName: "palette"; shell: shell }
+    MacCommandPalette { objectName: "palette"; shell: shell }
     HelpOverlay { objectName: "help"; anchors.fill: parent; visible: true }
     ShortcutsPane { objectName: "shortcuts"; width: 560 }
     MacKeycap { objectName: "cap"; text: "⌘" }
@@ -10699,7 +10720,11 @@ ApplicationWindow {
             for (QObject *child : cap->children())
                 if (child->property("text").isValid())
                     capText = child->property("text").toString();
+#ifdef Q_OS_MACOS
             QCOMPARE(capText, windows ? QString("Ctrl") : QString("⌘"));
+#else
+            QCOMPARE(capText, QString("Ctrl"));   // Keys.js goes by the computer: Linux has no ⌘
+#endif
             QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
         }
     }

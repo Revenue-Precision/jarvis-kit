@@ -38,4 +38,4 @@ W=${JARVIS_WORK_DIR:-$HOME/Work}; [ -d "$W" ] || W=$HOME
 [ -x "$B/jarvis-trust" ] && "$B/jarvis-trust" -q "$W" 2>/dev/null   # no trust prompt
 exec "$B/jarvis-term" run "$NAME" "$W" env -u CLAUDE_CONFIG_DIR -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID \
   -u CLAUDE_CODE_CHILD_NOTES_DIR -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN -u CLAUDE_CODE_SESSION_ATTENDED -u CLAUDE_CODE_ENTRYPOINT \
-  claude "${open[@]}" -n "$NAME" --permission-mode auto
+  claude "${open[@]}" -n "$NAME" --permission-mode "${JARVIS_PERMISSION_MODE:-auto}"

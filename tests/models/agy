@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # stand-in for the Antigravity command line: supports both stream-json (--output-format stream-json --print=PROMPT)
-# and json (--output-format json -p PROMPT). One JSON line per call, like the codex stand-in. $FX/mode-agy: "fail".
+# and json (--output-format json -p PROMPT). One JSON line per call, like the codex stand-in. $FX/mode-agy: "fail", or
+# "nomodel" (an account without the model asked for: refused until it is run without --model).
 p=""; fmt="stream-json"; prev=""
 for a in "$@"; do
   case $prev in -p|--print) p=$a ;; --output-format) fmt=$a ;; esac
@@ -19,6 +20,10 @@ fi
 if [ "$fmt" = json ]; then
   jq -cn --arg r "agy: ${p:0:80}" '{conversation_id: "c-1", status: "SUCCESS", response: $r, duration_seconds: 0.25, usage: {input_tokens: 10, output_tokens: 4, cache_read_tokens: 2}}'
   exit 0
+fi
+if [ "$(cat "$FX/mode-agy" 2>/dev/null)" = nomodel ] && [ "${1:-}" = --model ]; then
+  echo "Available models:" >&2
+  echo '{"event":"result","result":{"status":"ERROR","response":"","error":"invalid model selection (--model \"x\" --effort \"\"): model x is not recognized as a known model or custom model in settings"}}'; exit 1
 fi
 echo '{"event":"init","conversation_id":"c-1"}'
 echo '{"event":"step_update","step_update":{"step_type":"agent_response","step_index":1,"text_delta":"agy: "}}'

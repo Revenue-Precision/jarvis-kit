@@ -111,7 +111,9 @@ WIN_CHAT_TAG=windows-v1
 WIN_CHAT_ZIP=Jarvis-Chat-0.5.0-windows.zip
 WIN_CHAT_SHA256=2a4e680caacd473986bf355c2ef967f87e941874125cba0b1fcfbdf1a34fc37f
 win_chat_fetch() {   # $1 = where the zip goes. The kit's repository is private: GitHub CLI's sign-in, else a plain download
-  local repo=${JARVIS_CHAT_RELEASE_REPO:-Revenue-Precision/jarvis-kit} out
+  # The releases live on the kit's own GitHub repository (this clone's origin), unless kit.env names another.
+  local repo=${JARVIS_CHAT_RELEASE_REPO:-$(git -C "$KIT_SRC" remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##')} out
+  [ -n "$repo" ] || { warn "set JARVIS_CHAT_RELEASE_REPO (owner/repo) in kit.env: this clone has no GitHub origin"; return 1; }
   out=$(cygpath -w "$1")
   if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
     MSYS2_ARG_CONV_EXCL='*' gh release download "$WIN_CHAT_TAG" -R "$repo" -p "$WIN_CHAT_ZIP" -O "$out" --clobber && return 0
@@ -780,6 +782,16 @@ update)
   BOOT=0; [ -f "$KIT_STATE/installed.sha256" ] || BOOT=1   # installed before updates existed: compare with the kit copy it came from
   g() { git -C "$KIT_REPO" "$@"; }
   g fetch --quiet 2>/dev/null || { [ "$QUIET" = 1 ] && exit 0; die "couldn't reach GitHub"; }
+  # mac, windows and linux were branches of their own; everything is on main now. A clone that still follows one moves
+  # to main by itself, once main has all of it and nothing here is changed or unpushed.
+  CUR=$(g branch --show-current)
+  case $CUR in mac|windows|linux)
+    if [ "$CHECK" = 0 ] && g merge-base --is-ancestor HEAD origin/main 2>/dev/null && g merge-base --is-ancestor "origin/$CUR" origin/main 2>/dev/null \
+       && [ -z "$(g status --porcelain --untracked-files=no)" ] \
+       && { ! g rev-parse -q --verify refs/heads/main >/dev/null || g merge-base --is-ancestor main origin/main; }; then
+      g branch -q -f main HEAD && g branch -q -u origin/main main && g switch -q main && ok "this clone follows main now ($CUR is part of it)"
+    fi ;;
+  esac
   g rev-parse -q --verify '@{u}' >/dev/null || die "the clone's branch has no upstream"
   BEHIND=$(g rev-list --count 'HEAD..@{u}')
   [ "$BEHIND" = 0 ] && [ "$BOOT" = 0 ] && { [ "$QUIET" = 1 ] || ok "up to date ($(g log -1 --format='%h %s'))"; exit 0; }

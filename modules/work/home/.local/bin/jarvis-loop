@@ -57,7 +57,10 @@ Config ~/.config/jarvis/loop.json (none → does nothing). Only these are needed
    "products": {"<key>": {"owner": "<name>", "preview": {...}}}}
   Defaults: a product's agent is its key (agents.json name), base is its agents.json "base" else dev, repo is the
   checkout's origin, reviewer is "me", owner is the reviewer, release_branch main. Everything else:
-  {"hub_server": "hub", "actor": "", "hours": [8, 20], "weekends": false, "model": "claude-opus-5-5",
+  {"hub_server": "hub", "actor": "",
+   "assignee": "",                                        the bot's name on the Hub (e.g. "Jarvis"): cards assigned to
+                                                          a person are then left to them, and builds are assigned to it
+   "hours": [8, 20], "weekends": false, "model": "claude-opus-5-5",
    "review_model": "claude-opus-5-5", "turns": {"build": 80, "review": 25}, "max_attempts": 2,
    "max_open_reviews_per_reviewer": 2, "budget": {"builds_per_day": 8, "reviews_per_day": 16,
    "max_parallel_builds": 2}, "build_timeout_min": 150, "stuck_days": {"Checking": 1, "PR review": 3, "Releasing": 5},
@@ -847,6 +850,8 @@ Rules for this run:
         # doesn't start now ("not now") still gets them next time.
         qa = {k: v for k, v in prev.items() if k != "blocked_reason"}
         extra = {"loop_attempts": 0} if prev.get("blocked_reason") == "attempts" else {}   # a person unblocked it: fresh tries
+        if self.cfg.get("assignee"):   # the board shows who is on it
+            extra["assignee"] = self.cfg["assignee"]
         self.hub.stage(card, "Building", qa=dict(qa, branch=branch), **extra)
         agent = BIN / "jarvis-agent"
         try:
@@ -1309,6 +1314,15 @@ Rules for this run:
             log(f"{code}: the card moved on without its build; stopped it")
             self.forget_run(code)
 
+    def for_me(self, card):
+        """With "assignee" set (the bot's name on the Hub), an Approved card that's a person's is left to them: the loop
+        builds the bot's cards and unassigned ones, and goes on with cards it has already worked on (those sit with the
+        reviewer while they wait). Without it, who a card is assigned to doesn't matter."""
+        bot = str(self.cfg.get("assignee") or "").strip().lower()
+        who = str(card.get("assigned_to") or "").strip().lower()
+        return (not bot or not who or who == bot or who.split("@")[0] == bot or card.get("claimed_by") == self.lane
+                or bool(card.get("loop_attempts")) or bool((card.get("qa") or {}).get("branch")))
+
     def start_new(self, products, cards_by, skip=()):
         running = sum(1 for code, r in self.st["runs"].items() if self.build_state(code)[0] == "running")
         for key, prod in products.items():
@@ -1318,7 +1332,7 @@ Rules for this run:
             if any(c.get("stage") in ("Building", "Checking") for c in cards):
                 continue   # one card in progress per product, whoever's lane it is
             due = [c for c in cards if c.get("stage") == "Approved" and not c.get("blocked") and c.get("code") not in skip
-                   and c.get("claimed_by") in (None, "", self.lane)
+                   and c.get("claimed_by") in (None, "", self.lane) and self.for_me(c)
                    and (not c.get("not_before") or str(c["not_before"])[:10] <= TODAY.isoformat())]
             big = lambda c: (c.get("size") or "").upper() == "L" and (c.get("qa") or {}).get("blocked_reason") != "size"
             for c in [c for c in due if big(c)]:   # once the owner unblocks a flagged L card, it's their call: built as is
@@ -1456,13 +1470,13 @@ def show_log(n=40, card="", as_json=False):
 
 
 # ---------------------------------------------------------------- config: defaults, checks
-DEFAULTS = {"hub_server": "hub", "actor": "", "hours": [8, 20], "weekends": False, "model": "claude-opus-5-5",
+DEFAULTS = {"hub_server": "hub", "actor": "", "assignee": "", "hours": [8, 20], "weekends": False, "model": "claude-opus-5-5",
             "review_model": "claude-opus-5-5", "turns": {"build": 80, "review": 25}, "max_attempts": 2,
             "max_open_reviews_per_reviewer": 2, "budget": {"builds_per_day": 8, "reviews_per_day": 16, "max_parallel_builds": 2},
             "build_timeout_min": 150, "guard": {"max_added_lines": 800, "protected": []}, "db_writes": False,
             "second_review": {"enabled": False, "command": "agy", "model": "gemini-4-neon-high", "blocking": False},
             "stuck_days": {"Checking": 1, "PR review": 3, "Releasing": 5}, "env": {}}
-TOP_KEYS = {"_comment", "enabled", "lane", "me", "hub_server", "actor", "hours", "weekends", "model", "review_model",
+TOP_KEYS = {"_comment", "enabled", "lane", "me", "hub_server", "actor", "assignee", "hours", "weekends", "model", "review_model",
             "turns", "max_attempts", "max_open_reviews_per_reviewer", "budget", "build_timeout_min", "guard",
             "second_review", "db_writes", "env", "products", "stuck_days"}
 PRODUCT_KEYS = {"_comment", "agent", "repo", "base", "reviewer", "owner", "release_branch", "protected", "preview"}

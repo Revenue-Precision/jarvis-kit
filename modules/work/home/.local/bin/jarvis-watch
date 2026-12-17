@@ -185,7 +185,11 @@ for jd in sorted(os.listdir(f"{H}/.local/share/jarvis/jobs")) if os.path.isdir(f
             continue   # stale record
         m = int((now - t0) / 60)
         running.append(f"{(j.get('task') or '?').split(':')[0][:28]} {m // 60}h{m % 60:02d}" if m >= 60 else f"{(j.get('task') or '?').split(':')[0][:28]} {m}m")
-if running and now - st["lastRollup"] >= ROLLUP_EVERY:
+try:   # quiet mode (jarvis-notify): "N runs going" is progress, not something that needs the person
+    QUIET_NOTES = 'JARVIS_NOTIFY_MODE="quiet"' in open(f"{H}/.config/jarvis/kit.env").read()
+except OSError:
+    QUIET_NOTES = False
+if running and now - st["lastRollup"] >= ROLLUP_EVERY and not QUIET_NOTES:
     st["lastRollup"] = now
     tell(f"rollup:{int(now // ROLLUP_EVERY)}", f"{len(running)} agent run(s) going: " + "; ".join(running) + ".", "--ttl", "1")
 

@@ -190,6 +190,9 @@ public:
     // The effort a model really runs at: for Gemini, the nearest level its
     // family has ("" when it has none); for Claude, the effort as picked.
     Q_INVOKABLE QString effortFor(const QString &model, const QString &effort) const;
+    // The full `agy --model` id for a chat's model and effort (a family, a full id, or none). A full id this
+    // account's own listing doesn't have gives way to the first family it does have.
+    QString agyModelFor(const QString &model, const QString &effort) const;
     // Runs `agy models` in the background and updates the list (and the cache).
     Q_INVOKABLE void refreshAgyModels();
     // Ask the last message again (with its files, where they still exist).
@@ -302,6 +305,7 @@ public:
     static QStringList codexArguments(const QString &threadId, const QString &effort, const QString &access = {},
                                       const QString &rules = {});
     // JARVIS_CHAT_CODEX_ACCESS, from the environment or the kit's settings file.
+    static QString permissionMode();
     static QString codexAccess(const QString &kitConfig);
     // What a codex with the run of the computer reads first: the kit's rules for this computer, if any.
     static QString codexRulesFile();
@@ -403,8 +407,6 @@ private:
     static QString &threadOf(Conversation &c, const QString &engine);
     void loadAgyModels();
     const AgyFamily *agyFamily(const QString &model) const;
-    // The full `agy --model` id for a chat's model and effort (a family, a full id, or none).
-    QString agyModelFor(const QString &model, const QString &effort) const;
     bool usesAgy() const { return isAgyModel(m_model) && !m_paths.agy.isEmpty(); }
     virtual void openLocalFile(const QString &path);
 
@@ -430,6 +432,7 @@ private:
     QString m_lastEffort;
     QStringList m_attachments;
     QList<AgyFamily> m_agyFamilies;
+    bool m_agyListed = false;   // the families are this account's own (`agy models`, now or cached), not the built-in list
     QPointer<QProcess> m_agyModelsProcess;
     QTimer m_agyModelsRefresh;
     QVariantList m_kitModels;   // Auto and the local models, from jarvis-models
