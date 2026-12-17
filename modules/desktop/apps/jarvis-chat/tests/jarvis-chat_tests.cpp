@@ -89,6 +89,10 @@ class JarvisChatTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase() {
+        qputenv("JARVIS_PERMISSION_MODE", "auto");  // never the kit.env of the computer the tests run on
+    }
+
     // ---- Stream parser ----
 
     void parserStreamsTextAndSession()
@@ -1033,7 +1037,7 @@ private slots:
         QVERIFY(Backend::kitTerminalArguments("claude", "s", "/tmp").contains("bypassPermissions"));
         qputenv("JARVIS_PERMISSION_MODE", "nonsense");
         QCOMPARE(mode(), QString("auto"));
-        qunsetenv("JARVIS_PERMISSION_MODE");
+        qputenv("JARVIS_PERMISSION_MODE", "auto");
         QVERIFY(!fresh.contains("--resume"));
 
         const QStringList resumed = Backend::claudeArguments("abc-123");

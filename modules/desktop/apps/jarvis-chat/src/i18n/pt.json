@@ -1271,6 +1271,8 @@
   "Connected what was found.": "Ligado o que foi encontrado.",
   "Disconnected.": "Desligado.",
   "The key is kept.": "A chave ficou guardada.",
+  "Other tools": "Outras ferramentas",
+  "Other Tools": "Outras Ferramentas",
   "via Codex": "através do Codex",
   "via Gemini CLI": "através do Gemini CLI",
   "%1 (via Codex)": "%1 (através do Codex)",
