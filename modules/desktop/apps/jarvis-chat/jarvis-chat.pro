@@ -65,7 +65,7 @@ macx {
     RC_ICONS = $$PWD/windows/jarvis-chat.ico
     QMAKE_TARGET_PRODUCT = Jarvis Chat
     QMAKE_TARGET_DESCRIPTION = Jarvis Chat
-    QMAKE_TARGET_COMPANY = Revenue Precision
+    QMAKE_TARGET_COMPANY = Jarvis
     # One release build, the .exe straight in DESTDIR (bin/build-windows looks for it there).
     CONFIG -= debug_and_release debug_and_release_target
 } else {

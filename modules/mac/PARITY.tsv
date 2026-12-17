@@ -57,6 +57,7 @@ agents	jarvis-recent	shared	`open` goes through jarvis-sessions
 agents	jarvis-session	ported	finds the session through Jarvis's Claude Code hooks instead of a window class
 work	jarvis-autopilot	shared
 work	jarvis-backlog	shared
+work	jarvis-better	shared	only where JARVIS_BETTER_HOST=1; reads the Hub and pull requests
 work	jarvis-deploy	shared
 work	jarvis-deploy-status	shared
 work	jarvis-growth	shared	the growth loop; runs only on the release machine; its timer goes through the systemctl stand-in
@@ -64,6 +65,7 @@ work	jarvis-discord	skipped	not yet on a Mac: it reads Omarchy's notification hi
 work	jarvis-loop	shared	the agent loop; on the Mac mini `jarvis-loop launchd --install` sets up its own LaunchAgent (docs/loop-mac-mini.md); ps -o lstart for process identity
 work	jarvis-loop-check	shared	the loop's Stop hook: runs the base branch's checks; only git and the repo's own scripts
 work	jarvis-meetings	shared	pauses Spotify/Music with AppleScript; a live call = some app holding the microphone
+work	jarvis-liability-scan	shared
 work	jarvis-metrics-review	shared
 work	jarvis-night	shared
 work	jarvis-parity-daily	shared

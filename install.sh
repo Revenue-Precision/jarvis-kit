@@ -378,6 +378,7 @@ for m in $MODULES; do
         jarvis-watch.timer) q='Watcher every 10 min: PR conflicts → agent, merges handled, a comment-only review of new agent PRs, disk guardian' ;;
         jarvis-metrics-review.timer) q='Monday 08:00 SEO + conversion review per product (needs ~/.config/jarvis/metrics-review.json)' ;;
         jarvis-seo-daily.timer) q='Daily 07:00 SEO review per product that fills the backlog (needs ~/.config/jarvis/seo-daily.json)' ;;
+        jarvis-liability-scan.timer) q='Liability scan Mon + Thu 08:40: security and business risks in your project repos, fixes sent to each product agent (a PR, never merged)' ;;
         jarvis-parity-daily.timer) q='Daily 07:30 parity check: a product and its sibling sites, drift report + overdue-port tasks in the Hub, no AI (needs ~/.config/jarvis/parity.json)' ;;
         jarvis-spare.timer) q='Spare-capacity offers in the Hub (needs the Hub MCP; hub.enabled in server.json)' ;;
         jarvis-issues.timer) q='GitHub issues labelled jarvis → tasks (github_issues in server.json)' ;;
@@ -1074,6 +1075,9 @@ fi
 # what `jarvis-kit update` needs: where this came from, and each installed file's checksum (so it can tell your edits apart)
 if [ "$DRY" != 1 ]; then
   { [ -d "$KIT_SRC/.git" ] && printf 'KIT_REPO=%q\n' "$KIT_SRC"; [ -n "$PROFILE_DIR" ] && printf 'KIT_PROFILE_DIR=%q\n' "$PROFILE_DIR"; } > "$KIT_STATE/source" 2>/dev/null || true
+  # the commit this install is (jarvis-kit update compares it with the clone: work pushed from this same clone moves the
+  # clone without leaving it behind GitHub, and must still be installed)
+  git -C "$KIT_SRC" rev-parse -q --verify HEAD > "$KIT_STATE/installed.commit" 2>/dev/null || rm -f "$KIT_STATE/installed.commit"
   mf_files=$(grep '^file ' "$MANIFEST" 2>/dev/null | cut -d' ' -f2- | awk '!seen[$0]++')
   old_sums=$(cat "$KIT_STATE/installed.sha256" 2>/dev/null || true)
   while IFS= read -r f; do

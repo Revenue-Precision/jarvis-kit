@@ -290,8 +290,8 @@ cat > "$T/agents-contract.py" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 S, I, B, N = str, int, bool, type(None)
-top = {'agents': list, 'groups': list, 'running': I, 'waiting': I, 'nextReview': (I, N), 'reviewRunning': B, 'theme': S, 'you': S}
-agent = {'id': S, 'unit': S, 'name': S, 'group': S, 'state': S, 'running': B, 'lastRun': (I, N), 'nextRun': (I, N),
+top = {'agents': list, 'groups': list, 'purposes': list, 'groupBy': S, 'running': I, 'waiting': I, 'nextReview': (I, N), 'reviewRunning': B, 'theme': S, 'you': S}
+agent = {'id': S, 'unit': S, 'name': S, 'group': S, 'purpose': S, 'state': S, 'running': B, 'lastRun': (I, N), 'nextRun': (I, N),
          'schedule': S, 'summary': S, 'detail': S, 'report': S, 'jobId': S, 'sessionId': S, 'script': S, 'brief': S,
          'tools': list, 'questions': I, 'suggestions': I}
 tool = {'id': S, 'name': S, 'used': B}
@@ -333,7 +333,20 @@ check "...plain again; anything else is refused with a plain reason" "CR setting
 echo '{"theme": "neon"}' > "$HC/.config/jarvis/agents-view.json"
 check "...a theme it doesn't know reads as plain" "[ \"\$(CR list --json | jq -r .theme)\" = plain ]"
 rm "$HC/.config/jarvis/agents-view.json"
+# purposes: a second way to sort the same agents (Marketing, Sales...), the person's own
+check "no purposes until you add one: none in list --json, sorted by group, no agent has one" "CR list --json | jq -e '.purposes == [] and .groupBy == \"groups\" and ([.agents[] | select(.purpose != \"\")] | length) == 0' >/dev/null && CR purposes | grep -q 'No purposes yet'"
+out=$(CR purpose leads-acme "Sales"); rc=$?
+check "purpose <id> <name>: makes the purpose, puts the agent under it, says so in one line; the groups stay" "[ $rc = 0 ] && [ \"\$(echo \"\$out\" | grep -c '')\" = 1 ] && echo \"\$out\" | grep -q 'is under Sales now' && CR list --json | jq -e '(.purposes == [{key:\"sales\",title:\"Sales\",side:0}]) and ([.agents[] | select(.id==\"leads-acme\") | .purpose] == [\"sales\"]) and ([.agents[] | select(.id==\"eod\") | .purpose] == [\"\"]) and ([.agents[] | select(.id==\"eod\") | .group] == [\"day\"])' >/dev/null"
+CR purposes add "Marketing" >/dev/null; CR purpose leads-acme marketing >/dev/null
+check "an agent has one purpose: moving it takes it out of the other; a purpose without agents is still listed" "CR purposes --json | jq -e '[.purposes[] | {key, agents}] == [{key:\"sales\",agents:[]},{key:\"marketing\",agents:[\"leads-acme\"]}] and (.without | length) == 6' >/dev/null && CR purposes | grep -q '^Sales: no agents yet'"
+check "purpose: an agent that isn't there, and the name Other, are refused" "! CR purpose nope Sales 2>/dev/null && ! CR purposes add Other 2>/dev/null && [ \"\$(CR purposes --json | jq '.purposes | length')\" = 2 ]"
+CR settings groupby purpose >/dev/null
+check "settings groupby purpose: list --json says so; groups brings it back; anything else is refused" "[ \"\$(CR list --json | jq -r .groupBy)\" = purpose ] && CR settings groupby groups >/dev/null && [ \"\$(CR list --json | jq -r .groupBy)\" = groups ] && ! CR settings groupby nonsense 2>/dev/null"
+CR purpose leads-acme none >/dev/null; CR purposes remove Marketing >/dev/null
+check "purpose <id> none takes it out; purposes remove drops one" "CR purposes --json | jq -e '[.purposes[].key] == [\"sales\"] and (.without | length) == 7' >/dev/null"
+rm "$HC/.config/jarvis/agents-view.json"
 # the 30-second view: a change systemd reports shows up only after 30 s, a new job at once, and --fresh always
+CR list --fresh >/dev/null  # a new 30 seconds from here: on a slow computer the checks above can use them up
 sed -i '/^Id=jarvis-kit-update.service/,/^$/ { s/ActiveState=failed/ActiveState=inactive/; s/Result=exit-code/Result=success/; }' "$FX/show.txt"
 check "the view is kept for 30 seconds" "[ \"\$(CR list --json | jq -r '.agents[] | select(.id==\"kit-update\") | .state')\" = failed ]"
 check "...--fresh reads it all again" "[ \"\$(CR list --json --fresh | jq -r '.agents[] | select(.id==\"kit-update\") | .state')\" = ok ]"
@@ -1180,6 +1193,7 @@ echo "== 5d. agent loop: backlog dated items, autopilot fair share, Ops watchdog
 
 echo "== 5d2. growth loop: jarvis-growth host guard, lanes, measurement, weekly post, configs, timer, docs (fake claude + Hub)"
 if out=$(bash "$KIT/tests/growth.sh" 2>&1); then ok "growth loop ($(tail -1 <<<"$out"))"; else bad "growth loop:"; grep FAIL <<<"$out" | sed 's/^/    /'; fi
+if out=$(bash "$KIT/tests/better.sh" 2>&1); then ok "1% better ($(tail -1 <<<"$out"))"; else bad "1% better:"; grep FAIL <<<"$out" | sed 's/^/    /'; fi
 
 echo "== 5e. jarvis-human: For you (report steps, own steps, Hub tasks; fake Hub)"
 . "$KIT/tests/human.sh"
@@ -1215,6 +1229,25 @@ HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd2.log" 2>&1
 check "still yours on the next update" "grep -q '# my own tweak' '$HU/.local/bin/jarvis-eod'"
 HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd3.log" 2>&1
 check "nothing new: up to date" "grep -q 'up to date' '$T/upd3.log'"
+# a change committed and pushed from this same clone (the kit rules ask for that): the clone is never behind GitHub,
+# but what is installed is, so the next update installs it
+git -C "$U/clone" pull -q --ff-only
+echo '# pushed from here' >> "$U/clone/modules/core/home/.local/bin/jarvis-brief"
+git -C "$U/clone" -c user.name=t -c user.email=t@t commit -qam "a fix pushed from this clone" && git -C "$U/clone" push -q origin main
+HOME=$HU "$HU/.local/bin/jarvis-kit" update --check > "$T/upd4-check.log" 2>&1
+HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd4.log" 2>&1; rc=$?
+check "a change pushed from this same clone is installed by the next update (the clone isn't behind; the install is)" "[ $rc = 0 ] && grep -q 'a fix pushed from this clone' '$T/upd4-check.log' && grep -q '# pushed from here' '$HU/.local/bin/jarvis-brief' && grep -q 'a fix pushed from this clone' '$HU/.local/share/jarvis-kit/last-update.md' && [ \"\$(cat '$HU/.local/share/jarvis-kit/installed.commit')\" = \"\$(git -C '$U/clone' rev-parse HEAD)\" ]"
+HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd5.log" 2>&1
+check "...and after that it's up to date again" "grep -q 'up to date' '$T/upd5.log'"
+# a script left at one of the kit's own earlier versions, with a stale checksum line, isn't yours: the update replaces it
+# (your real edit, jarvis-eod, stays yours)
+git -C "$U/clone" show HEAD~2:modules/core/home/.local/bin/jarvis-brief > "$HU/.local/bin/jarvis-brief"
+sed -i "s|^[0-9a-f]\{64\}  $HU/.local/bin/jarvis-brief\$|$(printf '0%.0s' $(seq 64))  $HU/.local/bin/jarvis-brief|" "$HU/.local/share/jarvis-kit/installed.sha256"
+git -C "$U/src" -c user.name=t -c user.email=t@t pull -q "$U/origin.git" main
+echo '# upstream again' >> "$U/src/modules/core/home/.local/bin/jarvis-brief"
+git -C "$U/src" -c user.name=t -c user.email=t@t commit -qam "upstream again" && git -C "$U/src" push -q "$U/origin.git" main
+HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd6.log" 2>&1; rc=$?
+check "a script that is only an older kit version (stale checksum) is updated, not kept as yours; a real edit still is" "[ $rc = 0 ] && grep -q '# upstream again' '$HU/.local/bin/jarvis-brief' && ! grep -q 'jarvis-brief' '$HU/.local/share/jarvis-kit/last-update.md' && grep -q 'jarvis-eod' '$HU/.local/share/jarvis-kit/last-update.md' && grep -q '# my own tweak' '$HU/.local/bin/jarvis-eod'"
 # an install from before updates existed (no checksums, no source file), already pulled: run from the clone once
 HB=$U/home-old; mkdir -p "$HB"
 (cd "$U/clone" && HOME=$HB ./install.sh --modules core --yes --no-systemd --no-plugins --name Sam --voice af_heart > "$T/upd-old.log" 2>&1)

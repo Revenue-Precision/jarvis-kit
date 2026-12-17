@@ -1,0 +1,7 @@
+[Unit]
+Description=Liability scan on Mondays and Thursdays at 08:40 (opt-in: systemctl --user enable --now jarvis-liability-scan.timer)
+[Timer]
+OnCalendar=Mon,Thu 08:40
+Persistent=true
+[Install]
+WantedBy=timers.target

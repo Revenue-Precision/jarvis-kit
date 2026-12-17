@@ -32,7 +32,7 @@ always asks before sending).
 
 ### By hand
 
-1. Fork the repository and branch from `main` (or from `mac` / `windows` if the change is only for that system).
+1. Fork the repository and branch from `dev`.
 2. Change the file under `modules/<module>/home/...`, which mirrors the installed path. New apps go in `modules/desktop/apps/<name>/`.
 3. Run `bash tests/scrub.sh` and `bash tests/run.sh`.
 4. Open the pull request and say what changes for the person using Jarvis and how you tested it.
@@ -54,5 +54,5 @@ By contributing you agree that your contribution is under the project's MIT lice
 
 ## The branches
 
-`main` is the reference version; `mac`, `windows` and `linux` are the branches for each system. Changes reach `main`
-through a pull request.
+One code base for Linux, Mac and Windows. Changes go to `dev` through a pull request, and `dev` goes to `main`, which is
+what everyone installs.

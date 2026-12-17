@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis liability scan: find security and business liabilities in your projects and send the fixes to their product agents
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-liability-scan run
+TimeoutStartSec=4h

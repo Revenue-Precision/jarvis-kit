@@ -190,8 +190,63 @@ FocusScope {
     property string currentId: ""
     property real now: Date.now()
     readonly property bool viewMode: kit.hasAgentsView && mode !== "list" && mode !== "templates"
-    readonly property var agents: kit.agentsView.agents || []
-    readonly property var groups: kit.agentsView.groups || []
+    // The blocks are the groups (Your day, Reports, System...) or, when you sort by purpose,
+    // your purposes (Marketing, Sales...) with the agents that have none under one last block.
+    // Everything that draws blocks reads `groups` and each agent's `group`, whichever it is.
+    readonly property var allAgents: kit.agentsView.agents || []
+    readonly property var purposes: kit.agentsView.purposes || []
+    readonly property string keptGroupBy: kit.agentsView.groupBy || "groups"
+    onKeptGroupByChanged: askedGroupBy = ""
+    property string askedGroupBy: ""     // what you just picked, until jarvis-agents has kept it
+    readonly property string groupBy: askedGroupBy || keptGroupBy
+    readonly property bool byPurpose: groupBy === "purpose"
+    function setGroupBy(by) {
+        if (by === groupBy) return
+        askedGroupBy = by
+        kit.setAgentsGroupBy(by)
+    }
+    readonly property var agents: byPurpose
+        ? allAgents.map(function (a) { return Object.assign({}, a, { group: a.purpose || "other" }) })
+        : allAgents
+    readonly property var groups: {
+        if (!byPurpose) return kit.agentsView.groups || []
+        void translator.language
+        const out = purposes.slice()
+        if (allAgents.some(function (a) { return !a.purpose })) {
+            const left = out.filter(function (g) { return g.side !== 1 }).length
+            out.push({ key: "other", title: qsTr("No purpose yet"), side: left <= out.length - left ? 0 : 1 })
+        }
+        return out
+    }
+    // An agent's purpose, by name ("" without one).
+    function purposeTitle(a) {
+        if (!a || !a.purpose) return ""
+        for (const g of purposes) if (g.key === a.purpose) return g.title
+        return ""
+    }
+    // What the purpose menu offers for an agent: none, your purposes, a few to start
+    // from while you have only a few, and one of your own. `name` is what is kept.
+    function purposeChoices(a) {
+        void translator.language
+        const out = [{ text: qsTr("No Purpose"), name: "", checked: !a || !a.purpose }]
+        if (purposes.length) out.push({ separator: true })
+        for (const g of purposes) out.push({ text: g.title, name: g.title, checked: !!a && a.purpose === g.key })
+        const have = purposes.map(function (g) { return g.title.toLowerCase() })
+        const ideas = purposes.length < 4
+            ? [qsTr("Marketing"), qsTr("Sales"), qsTr("Operations"), qsTr("Finance"), qsTr("Product"), qsTr("Support")]
+                  .filter(function (t) { return have.indexOf(t.toLowerCase()) < 0 })
+            : []
+        if (ideas.length) out.push({ separator: true })
+        for (const t of ideas) out.push({ text: t, name: t, checked: false })
+        out.push({ separator: true })
+        out.push({ text: qsTr("New Purpose…"), own: true, checked: false })
+        return out
+    }
+    // Giving an agent a purpose shows it: the blocks become the purposes.
+    function setPurpose(id, name) {
+        kit.agentPurpose(id, name)
+        if (String(name).trim().length > 0) setGroupBy("purpose")
+    }
     readonly property real nextReviewMs: kit.agentsView.nextReviewMs || 0
     readonly property string you: kit.agentsView.you || ""
     // Suggestions that want something from you (not the ones being applied):
@@ -436,6 +491,7 @@ FocusScope {
         else if (key === Qt.Key_A) approveSelected()
         else if (key === Qt.Key_X) skipSelected()
         else if (key === Qt.Key_M) mode = mode === "map" ? "cards" : "map"
+        else if (key === Qt.Key_G) setGroupBy(byPurpose ? "groups" : "purpose")
         else handled = false
         event.accepted = handled
     }
@@ -521,6 +577,16 @@ FocusScope {
                     current: tab.mode
                     pad: header.narrow ? 12 : 20
                     onPicked: (value) => { tab.mode = value; tab.refresh(); tab.forceActiveFocus() }
+                }
+                // Groups | Purpose: what the blocks are.
+                Segmented {
+                    visible: tab.viewMode && header.width > 760
+                    model: [["groups", qsTr("Groups")], ["purpose", qsTr("Purpose")]]
+                    current: tab.groupBy
+                    pad: header.narrow ? 10 : 14
+                    boxed: true
+                    tip: qsTr("Sort your agents by group, or by what they do for the business: Marketing, Sales… (G). Open an agent to give it a purpose.")
+                    onPicked: (value) => { tab.setGroupBy(value); tab.forceActiveFocus() }
                 }
                 // Plain | HUD: the tab's look.
                 Segmented {
@@ -757,6 +823,7 @@ FocusScope {
                     ["A", qsTr("Approve the picked suggestion (a question takes one of its answers)")],
                     ["X", qsTr("Skip the picked suggestion")],
                     ["M", qsTr("Map or cards")],
+                    ["G", qsTr("Sort by group or by purpose (Marketing, Sales…)")],
                     ["H", qsTr("Plain or HUD look")],
                     ["R", qsTr("Refresh now")],
                     ["Esc", qsTr("Close")],

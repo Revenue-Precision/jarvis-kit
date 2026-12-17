@@ -32,7 +32,7 @@ ligar; ele pergunta sempre antes de enviar).
 
 ### À mão
 
-1. Faça um fork e crie um ramo a partir de `main` (ou de `mac` / `windows` se a alteração for só desse sistema).
+1. Faça um fork e crie um ramo a partir de `dev`.
 2. Altere o ficheiro em `modules/<módulo>/home/...`, que espelha o caminho instalado. Apps novas vão para `modules/desktop/apps/<nome>/`.
 3. Corra `bash tests/scrub.sh` e `bash tests/run.sh`.
 4. Abra o pull request e diga o que muda para quem usa o Jarvis e como testou.
@@ -53,5 +53,5 @@ Ao contribuir, aceita que a sua contribuição fica sob a mesma licença MIT do 
 
 ## Os ramos
 
-`main` é a versão de referência; `mac`, `windows` e `linux` são os ramos de cada sistema. As alterações entram em
-`main` por pull request.
+Um só código para Linux, Mac e Windows. As alterações entram em `dev` por pull request, e `dev` segue para `main`, que é
+o que toda a gente instala.

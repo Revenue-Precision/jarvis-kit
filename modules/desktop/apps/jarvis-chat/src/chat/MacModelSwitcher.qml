@@ -45,7 +45,8 @@ ChatQuietButton {
     // values are what they set. The heading says where a model runs, so the rows are
     // just its name. Too tall for the window, the menu flips below or scrolls (MacMenu).
     function groupName(g) {
-        return g === "Antigravity" ? qsTr("Antigravity") : g === "Jarvis" ? qsTr("Jarvis") : qsTr("Claude")
+        return g === "Antigravity" ? qsTr("Antigravity") : g === "Jarvis" ? qsTr("Jarvis")
+             : g === "Tools" ? qsTr("Other Tools") : qsTr("Claude")
     }
     readonly property var items: {
         const list = []

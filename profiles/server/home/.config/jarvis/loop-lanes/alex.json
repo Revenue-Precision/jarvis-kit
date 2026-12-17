@@ -3,6 +3,7 @@
   "enabled": false,
   "lane": "alex",
   "me": "Alex",
+  "assignee": "Jarvis",
   "second_review": {
     "enabled": true
   },

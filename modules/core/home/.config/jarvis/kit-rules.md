@@ -16,11 +16,13 @@ plugins, systemd user units for Jarvis, keybindings the kit installs, or a new t
    trackpad, Cmd-style shortcuts, a different layout, your theme, your apps) goes behind a kit.env setting or a
    profile (`profiles/<name>/`), with today's behaviour as the default. Never change what other people's
    machines do by default, never remove or rewrite someone else's feature, and say in the commit what is opt-in.
-4. Commit with a plain one-line message saying what it does for the user, then push to the branch your clone
-   follows (usually main): `git pull --rebase && git push`. If the clone is on another branch (a version being
-   tested), push there, never to main, and never while someone else is still changing the same files.
+4. The cycle is the same as any product: feature branch → `dev` → `main`. Branch from `origin/dev`, commit with a plain
+   one-line message saying what it does for the user, push the branch and open a PR into `dev`. `main` only moves by
+   a `dev` → `main` PR, and it is what everyone's machine installs. One code base for Linux, Mac and Windows: never
+   keep a branch per system, and never build or install Jarvis Chat from anywhere but this repository.
+   Afterwards put the clone back on the branch it follows (main), or updates stop.
 5. Add a line to CHANGELOG.md for anything a person would notice.
-6. Tell your person in one line what you pushed.
+6. Tell your person in one line what you opened or merged.
 
 Do this the same day, without being asked. If you made changes in the past that never reached the kit
 (the update notice lists "Kept your version of these", or `git status` in the clone isn't clean), port them now.

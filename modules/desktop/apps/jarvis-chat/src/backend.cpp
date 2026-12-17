@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "kit.h"
 
 #include <algorithm>
 #include <QClipboard>
@@ -409,7 +410,7 @@ QString Backend::promptFor(const QString &text, const QStringList &attachments) 
 QStringList Backend::claudeArguments(const QString &sessionId, const QString &model, const QString &effort,
                                      bool plain) {
     QStringList args{"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-                     "--permission-mode", "auto"};
+                     "--permission-mode", permissionMode()};
     if (plain)
         // --bare: none of the person's CLAUDE.md, memory or hooks either (thousands of tokens a small model
         // reads slowly and is confused by)
@@ -433,6 +434,15 @@ QStringList Backend::agyArguments(const QString &conversationId, const QString &
     // One argument, so a message starting with "-" is never read as a flag.
     args << "--print=" + prompt;
     return args;
+}
+
+QString Backend::permissionMode() {
+    // JARVIS_PERMISSION_MODE in the environment or kit.env: the mode Claude chats and their terminals start in.
+    // The flag overrides permissions.defaultMode in Claude's settings.
+    QString value = qEnvironmentVariable("JARVIS_PERMISSION_MODE");
+    if (value.isEmpty())
+        value = KitPaths::kitEnv(KitPaths::defaults().config, "JARVIS_PERMISSION_MODE");
+    return QStringList{"bypassPermissions", "acceptEdits", "default"}.contains(value) ? value : QString("auto");
 }
 
 QString Backend::codexAccess(const QString &kitConfig) {
@@ -501,9 +511,9 @@ QStringList Backend::geminiArguments(const QString &sessionId, const QString &pr
 QVariantList Backend::toolChoices(bool codex, bool gemini) {
     QVariantList list;
     if (codex)
-        list.append(QVariantMap{{"id", "tool:codex"}, {"label", "ChatGPT"}, {"engine", "codex"}});
+        list.append(QVariantMap{{"id", "tool:codex"}, {"label", "ChatGPT"}, {"engine", "codex"}, {"group", "Tools"}});
     if (gemini)
-        list.append(QVariantMap{{"id", "tool:gemini"}, {"label", "Gemini"}, {"engine", "gemini"}});
+        list.append(QVariantMap{{"id", "tool:gemini"}, {"label", "Gemini"}, {"engine", "gemini"}, {"group", "Tools"}});
     return list;
 }
 
@@ -548,8 +558,13 @@ const AgyFamily *Backend::agyFamily(const QString &model) const {
 QString Backend::agyModelFor(const QString &model, const QString &effort) const {
     if (const AgyFamily *family = agyFamily(model))
         return AgyModels::modelFor(*family, effort);
-    if (!model.isEmpty())
-        return model;   // a full id (the kit's router names one)
+    // A full id (the kit's router names one). Not every account has every model: one this account's own
+    // listing doesn't have gives way to the first it does have, instead of a run that agy refuses.
+    bool listed = !m_agyListed;
+    for (const AgyFamily &family : m_agyFamilies)
+        listed = listed || family.models.values().contains(model);
+    if (!model.isEmpty() && (listed || !isAgyModel(model)))
+        return model;
     if (!m_agyFamilies.isEmpty())
         return AgyModels::modelFor(m_agyFamilies.first(), effort);
     return QStringLiteral("gemini-4-neon-high");
@@ -576,6 +591,7 @@ void Backend::loadAgyModels() {
     QList<AgyFamily> families;
     if (!m_paths.agyModelsCache.isEmpty() && cache.open(QIODevice::ReadOnly))
         families = AgyModels::parse(cache.readAll());
+    m_agyListed = !families.isEmpty();
     m_agyFamilies = families.isEmpty() ? AgyModels::parse(AgyModels::builtIn()) : families;
 }
 
@@ -598,6 +614,7 @@ void Backend::refreshAgyModels() {
             if (cache.open(QIODevice::WriteOnly) && cache.write(output) >= 0)
                 cache.commit();
         }
+        m_agyListed = true;
         if (families == m_agyFamilies)
             return;
         m_agyFamilies = families;
@@ -886,7 +903,10 @@ void Backend::startRun(ChatSession *chat, const QString &prompt) {
         return;
     }
     chat->runEngine = directEngine(chat->askedModel);
-    chat->runModel = chat->runEngine != "claude" || isRoutedModel(chat->askedModel) ? QString() : chat->askedModel;
+    // Claude and Antigravity run the model as picked (a Gemini family becomes its full id at the
+    // start); ChatGPT and Gemini through their own command lines use their own default model.
+    const bool ownTool = chat->runEngine == "codex" || chat->runEngine == "gemini";
+    chat->runModel = ownTool || isRoutedModel(chat->askedModel) ? QString() : chat->askedModel;
     chat->runEnv.clear();
     chat->runPlain = false;
     launch(chat);
@@ -1769,8 +1789,8 @@ QStringList Backend::terminalCommand(const QString &claude, const QString &sessi
     // The same environment and permission mode as the chat and jarvis-session.
     if (mac) {
         auto quote = [](QString s) { return "'" + s.replace("'", "'\\''") + "'"; };
-        QString shell = QString("cd %1 && env -u CLAUDE_CONFIG_DIR %2 --resume %3 --permission-mode auto")
-                            .arg(quote(folder), quote(claude), quote(sessionId));
+        QString shell = QString("cd %1 && env -u CLAUDE_CONFIG_DIR %2 --resume %3 --permission-mode %4")
+                            .arg(quote(folder), quote(claude), quote(sessionId), permissionMode());
         for (const QString &arg : extra)
             shell += " " + quote(arg);
         QString script = shell;
@@ -1779,7 +1799,7 @@ QStringList Backend::terminalCommand(const QString &claude, const QString &sessi
                 "tell application \"Terminal\" to do script \"" + script + "\""};
     }
     return QStringList{"xdg-terminal-exec", "--dir=" + folder, "--", "env", "-u", "CLAUDE_CONFIG_DIR",
-                       "OMARCHY_AGENT_CLAUDE_HOME=", claude, "--resume", sessionId, "--permission-mode", "auto"}
+                       "OMARCHY_AGENT_CLAUDE_HOME=", claude, "--resume", sessionId, "--permission-mode", permissionMode()}
            + extra;
 }
 
@@ -1812,7 +1832,7 @@ QStringList Backend::toolTerminalCommand(const QString &program, const QStringLi
 QStringList Backend::kitTerminalArguments(const QString &claude, const QString &sessionId, const QString &folder) {
     // jarvis-term run "<window title>" <folder> <command> [arguments...]
     return {"run", "Jarvis Chat", folder, "env", "-u", "CLAUDE_CONFIG_DIR", claude, "--resume", sessionId,
-            "--permission-mode", "auto"};
+            "--permission-mode", permissionMode()};
 }
 
 QStringList Backend::loginTerminalCommand(const QString &claude, const QString &folder, bool mac) {
@@ -1913,7 +1933,7 @@ void Backend::openInTerminal() {
         extra << "--effort" << m_effort;
 #ifdef Q_OS_WIN
     const QStringList run = agy ? QStringList{m_paths.agy, "--conversation", session}
-                                : QStringList{m_paths.claude, "--resume", session, "--permission-mode", "auto"} + extra;
+                                : QStringList{m_paths.claude, "--resume", session, "--permission-mode", permissionMode()} + extra;
     if (!WinPlatform::openTerminal(QStringLiteral("Jarvis Chat"), currentFolder(), run))
         emit problem(tr("Couldn't open a terminal."));
     return;

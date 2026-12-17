@@ -89,6 +89,10 @@ class JarvisChatTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase() {
+        qputenv("JARVIS_PERMISSION_MODE", "auto");  // never the kit.env of the computer the tests run on
+    }
+
     // ---- Stream parser ----
 
     void parserStreamsTextAndSession()
@@ -566,6 +570,23 @@ private slots:
         QCOMPARE(b.recap().value("failed").toInt(), 1);
     }
 
+    void betterRecordIsCheckedBeforeItIsShown() {
+        QVERIFY(Kit::parseBetter("not json").isEmpty());
+        QVERIFY(Kit::parseBetter(R"({"projects":[]})").isEmpty());   // no projects: the timeline has no Progress tab
+        const QVariantMap b = Kit::parseBetter(
+            R"({"at":"2026-01-06 10:00","today":"2026-01-06","people":["Kim"],"projects":[{"title":"no key"},{"key":"one","title":"One","stuck":2,"waiting":1,"today":null,"pushes":[{"name":"Kim","count":3}],"number":{"label":"Sales","last":4},"days":[{"date":"2026-01-05","status":"shipped"}]}]})");
+        const QVariantList projects = b.value("projects").toList();
+        QCOMPARE(projects.size(), 1);
+        QCOMPARE(projects[0].toMap().value("stuck").toInt(), 2);
+        QCOMPARE(projects[0].toMap().value("days").toList().size(), 1);
+        QVERIFY(projects[0].toMap().value("today").toMap().isEmpty());
+        QCOMPARE(projects[0].toMap().value("number").toMap().value("last").toInt(), 4);
+        QCOMPARE(projects[0].toMap().value("pushes").toList().size(), 1);
+        QCOMPARE(b.value("people").toList().size(), 1);
+        // Behind the Progress tab the feed stays whole, so links into it still work.
+        const QVariantMap run{{"id", "a"}, {"group", "runs"}, {"time", 1000}};
+        QCOMPARE(Activity::grouped({run}, "progress", "").size(), Activity::grouped({run}, "all", "").size());
+    }
     void loopStatusIsSummedUp()
     {
         QVERIFY(Kit::parseLoop("not json").isEmpty());
@@ -909,6 +930,7 @@ private slots:
         context->setContextProperty("activity", &activity);
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         engine.load(QUrl("qrc:/Main.qml"));
         QCOMPARE(engine.rootObjects().size(), 1);
@@ -1025,7 +1047,14 @@ private slots:
         QVERIFY(fresh.contains("-p"));
         QVERIFY(fresh.contains("stream-json"));
         QVERIFY(fresh.contains("--verbose"));
-        QCOMPARE(fresh.at(fresh.indexOf("--permission-mode") + 1), QString("auto"));
+        // JARVIS_PERMISSION_MODE picks the mode; anything it doesn't know is auto, as without it.
+        const auto mode = [] { const auto a = Backend::claudeArguments("s"); return a.at(a.indexOf("--permission-mode") + 1); };
+        qputenv("JARVIS_PERMISSION_MODE", "bypassPermissions");
+        QCOMPARE(mode(), QString("bypassPermissions"));
+        QVERIFY(Backend::kitTerminalArguments("claude", "s", "/tmp").contains("bypassPermissions"));
+        qputenv("JARVIS_PERMISSION_MODE", "nonsense");
+        QCOMPARE(mode(), QString("auto"));
+        qputenv("JARVIS_PERMISSION_MODE", "auto");
         QVERIFY(!fresh.contains("--resume"));
 
         const QStringList resumed = Backend::claudeArguments("abc-123");
@@ -1489,6 +1518,10 @@ private slots:
             QCOMPARE(backend.effortFor("gemini-5-zinc", "medium"), QString("high"));
             QCOMPARE(backend.modelLabel(), QString("Gemini 5 Zinc · high"));
             QCOMPARE(backend.effortFor("claude-opus-5-5", "medium"), QString("medium"));
+            // The kit's router names a model this account doesn't have: the first it does have, not a refused run.
+            QCOMPARE(backend.agyModelFor("gemini-4-neon-high", ""), QString("gemini-5-zinc-high"));
+            QCOMPARE(backend.agyModelFor("gemini-4-neon-high", "low"), QString("gemini-5-zinc-low"));
+            QCOMPARE(backend.agyModelFor("gemini-5-zinc-low", ""), QString("gemini-5-zinc-low"));  // one it has is kept
         }
         // agy failing now: the cached list stays, so the pick still holds.
         script(paths.agy, "#!/bin/sh\nexit 1\n");
@@ -1504,6 +1537,8 @@ private slots:
         Backend fallback(paths);
         QCOMPARE(fallback.models().size(), 5 + 6);
         QCOMPARE(fallback.model(), QString());  // Zinc isn't offered any more
+        // The built-in list isn't this account's: a full id is passed on as it is.
+        QCOMPARE(fallback.agyModelFor("gemini-5-zinc-high", ""), QString("gemini-5-zinc-high"));
     }
 
     void eachGeminiFamilyRunsWithItsModelId()
@@ -1966,6 +2001,24 @@ private slots:
         QVERIFY(update.value("detail").toString().isEmpty());
         QVERIFY(view.value("reviewRunning").toBool());
         QCOMPARE(view.value("theme").toString(), QString("hud"));
+        // Purposes: none unless jarvis-agents gives some; sorted by group unless it says purpose.
+        QVERIFY(view.value("purposes").toList().isEmpty());
+        QCOMPARE(view.value("groupBy").toString(), QString("groups"));
+        QCOMPARE(eod.value("purpose").toString(), QString());
+        const QVariantMap sorted = Kit::parseAgentsView(R"({"groupBy": "purpose",
+            "agents": [{"id": "leads", "group": "day", "purpose": "sales"}, {"id": "eod", "purpose": "gone"}],
+            "purposes": [{"key": "sales", "title": " Sales ", "side": 1}, {"key": "marketing", "title": "Marketing"},
+                         {"key": "sales", "title": "Twice"}, {"key": "other", "title": "Other"}, {"key": ""}]})");
+        QCOMPARE(sorted.value("groupBy").toString(), QString("purpose"));
+        const QVariantList purposes = sorted.value("purposes").toList();
+        QCOMPARE(purposes.size(), 2);   // a key twice, "other" and no key are dropped; one without agents stays
+        QCOMPARE(purposes.at(0).toMap().value("title").toString(), QString("Sales"));
+        QCOMPARE(purposes.at(0).toMap().value("side").toInt(), 1);
+        QCOMPARE(purposes.at(1).toMap().value("key").toString(), QString("marketing"));
+        QCOMPARE(sorted.value("agents").toList().at(0).toMap().value("purpose").toString(), QString("sales"));
+        // a purpose that isn't listed is no purpose
+        QCOMPARE(sorted.value("agents").toList().at(1).toMap().value("purpose").toString(), QString());
+
         // Plain whenever jarvis-agents doesn't say HUD; no name means "you".
         const QVariantMap bare = Kit::parseAgentsView("{\"agents\": [], \"theme\": \"neon\", \"you\": \"\"}");
         QCOMPARE(bare.value("theme").toString(), QString("plain"));
@@ -9634,6 +9687,7 @@ ApplicationWindow {
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
         engine.loadData("import QtQuick\nimport QtQuick.Controls\nimport \"qrc:/\"\n"
@@ -9673,6 +9727,7 @@ ApplicationWindow {
         context->setContextProperty("models", &models);
         context->setContextProperty("mod", QStringLiteral("Ctrl+"));
         context->setContextProperty("isMac", false);
+        context->setContextProperty("isWindows", false);
         context->setContextProperty("macUnifiedTitleBar", false);
         context->setContextProperty("monoFont", QStringLiteral("monospace"));
         addActivity(context);
@@ -10638,6 +10693,7 @@ ApplicationWindow {
             context->setContextProperty("isMac", true);
             context->setContextProperty("isWindows", windows);
             context->setContextProperty("macUnifiedTitleBar", !windows);
+            addActivity(context);
             context->setContextProperty("monoFont", QStringLiteral("monospace"));
             engine.loadData(R"(
 import QtQuick
@@ -10662,7 +10718,7 @@ ApplicationWindow {
     readonly property string sentence: Mac.keys("↩ sends, ⇧↩ starts a new line, esc stops Jarvis. ⌘, Settings.")
     readonly property var sidebarCaps: Mac.keycaps(["⌃", "⌘", "S"])
     readonly property string here: Mac.pc("Off on this Mac")
-    CommandPalette { objectName: "palette"; shell: shell }
+    MacCommandPalette { objectName: "palette"; shell: shell }
     HelpOverlay { objectName: "help"; anchors.fill: parent; visible: true }
     ShortcutsPane { objectName: "shortcuts"; width: 560 }
     MacKeycap { objectName: "cap"; text: "⌘" }
@@ -10699,7 +10755,11 @@ ApplicationWindow {
             for (QObject *child : cap->children())
                 if (child->property("text").isValid())
                     capText = child->property("text").toString();
+#ifdef Q_OS_MACOS
             QCOMPARE(capText, windows ? QString("Ctrl") : QString("⌘"));
+#else
+            QCOMPARE(capText, QString("Ctrl"));   // Keys.js goes by the computer: Linux has no ⌘
+#endif
             QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
         }
     }

@@ -33,6 +33,12 @@
                                           answer)
   jarvis-agents settings notes|improvements on|off   let notes or improvements go ahead without asking
   jarvis-agents settings theme plain|hud  how Jarvis Chat's Agents tab looks: Plain (the app's own look) or HUD (dark)
+  jarvis-agents settings groupby groups|purpose   what the Agents tab's blocks are: the groups, or your purposes
+  jarvis-agents purposes [--json]         your business purposes (Marketing, Sales, ...) and the agents under each
+  jarvis-agents purpose <id> "<name>"     put an agent under a purpose (a new name makes the purpose); none takes
+                                          it out again. An agent has one purpose, or none
+  jarvis-agents purposes add "<name>"     a purpose with no agents yet
+  jarvis-agents purposes remove "<name>"  drop a purpose (its agents stay, without a purpose)
   jarvis-agents say                       one sentence for the voice: what is running, what is waiting
 
 An agent is a systemd user timer named jarvis-* (on a Mac, the same unit files run by launchd), or a watch-folder
@@ -48,6 +54,11 @@ Groups and the look: ~/.config/jarvis/agents-view.json (both keys optional)
 theme is "plain" (the default) or "hud"; settings theme also writes "themeChosen" (when you chose it), so the kit
 never takes your choice back. side 0 is left of the core, 1 is right. Without groups the kit's own agents are
 grouped as Your day, Reports and System. An agent no group names goes under Other.
+
+Purposes are a second way to sort the same agents, by what they do for the business: "purposes" in the same file,
+  "purposes": [{"key": "marketing", "title": "Marketing", "side": 0, "ids": ["growth"]}]
+written by purpose and purposes above. "groupBy": "purpose" (settings groupby) makes them the tab's blocks; the
+groups stay as they are and come back with settings groupby groups. Nobody has purposes until they add one.
 
 The review: up to 12 short suggestions, at most 2 per agent. Improve (a change to one agent), Note (something one
 agent passes to another) or a question that asks you. Anything that could send, post, message, spend, delete, or
@@ -145,7 +156,7 @@ SHARED_SCRIPTS = {"jarvis-do", "jarvis-claude", "jarvis-agents", "jarvis-agent",
 # Kit defaults for the kit's own agents; groups in ~/.config/jarvis/agents-view.json replace them.
 DEFAULT_GROUPS = [
     {"key": "day", "title": "Your day", "side": 0, "ids": ["meetings-refresh", "afternoon", "eod", "night", "personal"]},
-    {"key": "reports", "title": "Reports", "side": 0, "ids": ["self-report", "autonomy-report", "metrics-review"]},
+    {"key": "reports", "title": "Reports", "side": 0, "ids": ["self-report", "autonomy-report", "metrics-review", "liability-scan"]},
     {"key": "system", "title": "System", "side": 1,
      "ids": ["kit-update", "release", "watch", "autopilot", "report-fixer", "trust", "seo-daily", "parity-daily"]},
 ]
@@ -438,6 +449,20 @@ def set_theme(value):
         cfg["themeChosen"] = iso()
         _write_config(cfg)
     return True
+
+
+def change_config(change):
+    """Reads agents-view.json, lets change(cfg) alter it and writes it back, under the lock. change returns a line
+    to print, or raises ValueError with what to tell the person. False when the file isn't readable."""
+    DATA.mkdir(parents=True, exist_ok=True)
+    with open(DATA / "config.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        cfg = read_config()
+        if cfg is None:
+            return False   # not readable: don't write over the person's groups
+        line = change(cfg)
+        _write_config(cfg)
+    return line
 
 
 def plain_once():
@@ -1172,6 +1197,152 @@ def place(agents):
     return out
 
 
+# ---------------------------------------------------------------------------------------------------- purposes
+# A second way to sort the agents: by what they do for the business (Marketing, Sales, ...). The person's own, in
+# agents-view.json next to the groups; nobody has any until they add one.
+def purpose_key(name):
+    return re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-")[:40]
+
+
+def purpose_title(name):
+    return " ".join(str(name).split())[:40]
+
+
+def purpose_defs(cfg=None):
+    cfg = read_config() if cfg is None else cfg
+    mine = (cfg or {}).get("purposes")
+    out, seen = [], set()
+    for g in mine if isinstance(mine, list) else []:
+        key = purpose_key(g.get("key") or "") if isinstance(g, dict) else ""
+        if not key or key == "other" or key in seen:
+            continue
+        seen.add(key)
+        ids = g.get("ids") if isinstance(g.get("ids"), list) else []
+        side = g.get("side")
+        out.append({"key": key, "title": purpose_title(g.get("title") or g["key"]) or key,
+                    "side": 1 if side in (1, "1", "right") else 0 if side in (0, "0", "left") else len(out) % 2,
+                    "ids": [str(i) for i in ids]})
+    return out
+
+
+def group_by():
+    return "purpose" if (read_config() or {}).get("groupBy") == "purpose" else "groups"
+
+
+def place_purposes(agents):
+    """Gives each agent its purpose ("" for none); returns every purpose, also one without agents (so it can be
+    picked)."""
+    defs = purpose_defs()
+    where = {}
+    for g in defs:
+        for i in g["ids"]:
+            where.setdefault(i, g["key"])
+    for a in agents:
+        a["purpose"] = where.get(a["id"], "")
+    return [{"key": g["key"], "title": g["title"], "side": g["side"]} for g in defs]
+
+
+def find_purpose(defs, name):
+    key = purpose_key(name)
+    return next((g for g in defs if g["key"] == key), None)
+
+
+def set_purpose(aid, name, label=""):
+    """Puts the agent under the purpose (made when new); none, or no name, takes it out of every purpose."""
+    label = label or aid
+    def change(cfg):
+        defs = purpose_defs(cfg)
+        for g in defs:
+            g["ids"] = [i for i in g["ids"] if i != aid]
+        if name.strip().lower() in ("", "none", "-"):
+            line = f"{label} has no purpose now."
+        else:
+            g = find_purpose(defs, name)
+            if not g:
+                g = new_purpose(defs, name)
+            g["ids"].append(aid)
+            line = f'{label} is under {g["title"]} now.'
+        cfg["purposes"] = defs
+        return line
+    return change_config(change)
+
+
+def new_purpose(defs, name):
+    key, title = purpose_key(name), purpose_title(name)
+    if not key:
+        raise ValueError("A purpose needs a name with a letter or a number in it.")
+    if key == "other":
+        raise ValueError("Other is where agents without a purpose go; pick another name.")
+    if len(defs) >= 24:
+        raise ValueError("That is a lot of purposes: remove one first (jarvis-agents purposes remove).")
+    g = {"key": key, "title": title, "side": len(defs) % 2, "ids": []}
+    defs.append(g)
+    return g
+
+
+def cmd_purpose(argv):
+    if len(argv) != 2:
+        return say_err('usage: jarvis-agents purpose <id> "<name>"   (none takes it out)')
+    aid = argv[0]
+    agent = agent_by_id(agents_view(), aid)
+    if not agent:
+        return say_err(f"No agent called {aid} (jarvis-agents list shows them).")
+    try:
+        line = set_purpose(aid, argv[1], agent["name"])
+    except ValueError as e:
+        return say_err(str(e))
+    if line is False:
+        return say_err("~/.config/jarvis/agents-view.json isn't readable, so it was left as it is.")
+    print(line)
+    return 0
+
+
+def cmd_purposes(argv):
+    if argv and argv[0] in ("add", "remove"):
+        if len(argv) != 2:
+            return say_err(f'usage: jarvis-agents purposes {argv[0]} "<name>"')
+
+        def change(cfg):
+            defs = purpose_defs(cfg)
+            g = find_purpose(defs, argv[1])
+            if argv[0] == "add":
+                line = f'{g["title"]} is already one of your purposes.' if g else f'Added {new_purpose(defs, argv[1])["title"]}.'
+            elif not g:
+                raise ValueError(f"No purpose called {purpose_title(argv[1])} (jarvis-agents purposes lists them).")
+            else:
+                defs.remove(g)
+                line = f'Removed {g["title"]}.' + (" Its agents have no purpose now." if g["ids"] else "")
+            cfg["purposes"] = defs
+            return line
+        try:
+            line = change_config(change)
+        except ValueError as e:
+            return say_err(str(e))
+        if line is False:
+            return say_err("~/.config/jarvis/agents-view.json isn't readable, so it was left as it is.")
+        print(line)
+        return 0
+    if [a for a in argv if a != "--json"]:
+        return say_err('usage: jarvis-agents purposes [--json], or purposes add|remove "<name>"')
+    agents = agents_view()
+    defs = place_purposes(agents)
+    names = {a["id"]: a["name"] for a in agents}
+    rows = [{"key": g["key"], "title": g["title"], "side": g["side"],
+             "agents": [a["id"] for a in agents if a["purpose"] == g["key"]]} for g in defs]
+    without = [a["id"] for a in agents if not a["purpose"]]
+    if "--json" in argv:
+        print(json.dumps({"purposes": rows, "without": without, "groupBy": group_by()}, indent=2, ensure_ascii=False))
+        return 0
+    if not rows:
+        print('No purposes yet. jarvis-agents purpose <id> "Marketing" puts an agent under one.')
+        return 0
+    for r in rows:
+        print(f'{r["title"]}: ' + (", ".join(f"{names[i]} ({i})" for i in r["agents"]) or "no agents yet"))
+    if without:
+        print("No purpose: " + ", ".join(f"{names[i]} ({i})" for i in without))
+    return 0
+
+
 # ---------------------------------------------------------------------------------------------------- suggestions store
 class Store:
     """suggestions.json, settings.json and review.json, always changed under a lock and written atomically."""
@@ -1564,9 +1735,11 @@ def list_json(agents):
     items = Store().load_checked()
     pending = [o for o in items if o.get("status") == "pending"]
     groups = place(agents)
+    purposes = place_purposes(agents)
     out = []
     for a in agents:
-        out.append({"id": a["id"], "unit": a["unit"], "name": a["name"], "group": a["group"], "state": a["state"],
+        out.append({"id": a["id"], "unit": a["unit"], "name": a["name"], "group": a["group"],
+                    "purpose": a["purpose"], "state": a["state"],
                     "running": a["running"], "lastRun": a["lastRun"], "nextRun": a["nextRun"], "schedule": a["schedule"],
                     "summary": clip(a["summary"], 300), "detail": clip_text(a.get("detail", ""), 3000),
                     "report": a["report"], "jobId": a["jobId"], "sessionId": a["sessionId"], "script": a["script"],
@@ -1574,7 +1747,7 @@ def list_json(agents):
                     "questions": sum(1 for o in pending if o.get("to") == a["id"] and o.get("kind") == "question"),
                     "suggestions": sum(1 for o in pending if o.get("to") == a["id"] and o.get("kind") != "question")})
     ids = {a["id"] for a in agents}
-    return {"agents": out, "groups": groups, "running": sum(1 for a in agents if a["running"]),
+    return {"agents": out, "groups": groups, "purposes": purposes, "groupBy": group_by(), "running": sum(1 for a in agents if a["running"]),
             "waiting": sum(1 for o in pending if o.get("kind") == "question" and o.get("to") in ids),
             "nextReview": review_next(), "reviewRunning": review_running(), "theme": theme(),
             "you": ENV.get("JARVIS_USER_NAME") or ""}
@@ -2406,8 +2579,20 @@ def cmd_settings(argv):
             return say_err("~/.config/jarvis/agents-view.json isn't readable, so it was left as it is.")
         print("The Agents tab looks plain now." if argv[1] == "plain" else "The Agents tab has the dark HUD look now.")
         return 0
+    if len(argv) == 2 and argv[0] == "groupby":
+        if argv[1] not in ("groups", "purpose"):
+            return say_err("usage: jarvis-agents settings groupby groups|purpose")
+
+        def change(cfg):
+            cfg["groupBy"] = argv[1]
+        if change_config(change) is False:
+            return say_err("~/.config/jarvis/agents-view.json isn't readable, so it was left as it is.")
+        print("The Agents tab sorts your agents by purpose now." if argv[1] == "purpose"
+              else "The Agents tab sorts your agents by group now.")
+        return 0
     if len(argv) != 2 or argv[0] not in ("notes", "improvements") or argv[1] not in ("on", "off"):
-        return say_err("usage: jarvis-agents settings notes|improvements on|off, or settings theme plain|hud")
+        return say_err("usage: jarvis-agents settings notes|improvements on|off, settings theme plain|hud, "
+                       "or settings groupby groups|purpose")
     kind = "note" if argv[0] == "notes" else "improve"
     Store().set_go_ahead(kind, argv[1] == "on")
     what = "Notes" if kind == "note" else "Improvements"
@@ -2488,7 +2673,7 @@ def cmd_log(argv):
 COMMANDS = {"list": cmd_list, "suggestions": cmd_suggestions, "chat": cmd_chat, "ask": cmd_ask, "talk": cmd_talk,
             "resume": cmd_resume, "open": cmd_open, "run": cmd_run, "review": cmd_review, "apply": cmd_apply,
             "skip": cmd_skip, "answer": cmd_answer, "settings": cmd_settings, "say": cmd_say, "enable": cmd_enable,
-            "disable": cmd_disable, "log": cmd_log}
+            "disable": cmd_disable, "log": cmd_log, "purpose": cmd_purpose, "purposes": cmd_purposes}
 
 
 def main(argv):
@@ -2504,7 +2689,7 @@ def main(argv):
     plain_once()
     DATA.mkdir(parents=True, exist_ok=True)
     rc = cmd(argv[1:])
-    if argv[0] in ("ask", "apply", "skip", "answer", "settings", "review", "enable", "disable"):
+    if argv[0] in ("ask", "apply", "skip", "answer", "settings", "review", "enable", "disable", "purpose", "purposes"):
         forget_view()
     return rc
 

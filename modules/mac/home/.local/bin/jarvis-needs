@@ -14,7 +14,8 @@
                                       prints that button's key (nothing if the time runs out: exit 3).
                                       With --id the wait can be picked up again: the same --id keeps the same item and
                                       its first --limit (the whole time allowed); when --wait runs out first it exits 4
-                                      ("still waiting") and the item stays on the list for 15 minutes for the next call
+                                      ("still waiting") and the item stays on the list for an hour for the next call.
+                                      An answer given while nobody is waiting is kept for that next call
   jarvis-needs clear                  drop everything that is only a "you might want to read this"
 
 What's on it:
@@ -152,8 +153,12 @@ def from_queue():
         if not it or "id" not in it:
             continue
         if it.get("wait"):   # someone is waiting on the answer: gone if they stopped waiting (and won't be back)
-            if it.get("expires", 0) < now() or (not alive(it.get("pid")) and it.get("hold", 0) < now()):
+            answered = f.with_suffix(".result").exists()
+            if it.get("expires", 0) < now() or (not answered and not alive(it.get("pid")) and it.get("hold", 0) < now()):
                 f.unlink(missing_ok=True); f.with_suffix(".result").unlink(missing_ok=True); continue
+            if answered:
+                continue   # you answered it: off the list at once, and the answer is kept (up to the question's own
+                           # time limit) for whoever asked, even when they only come back for it later
         elif now() - it.get("ts", 0) > 7 * 86400:
             f.unlink(missing_ok=True); continue
         acts = [{"key": a["key"], "label": a.get("label") or a["key"], "primary": i == 0, "danger": a["key"] in ("reject", "no", "cancel")}
@@ -267,8 +272,23 @@ def from_sessions(sn, asking=()):
     return out
 
 
+def quiet_keep():
+    """Quiet mode (JARVIS_NOTIFY_MODE="quiet" in kit.env): a finished job of an agent or a scheduled job isn't listed;
+    its report stays with the agent. Returns the sources whose finished jobs are still listed, or None when not quiet."""
+    try:
+        env = (HOME / ".config/jarvis/kit.env").read_text()
+    except OSError:
+        return None
+    m = re.search(r'^JARVIS_NOTIFY_MODE="?([^"\n]*)"?', env, re.M)
+    if not m or m.group(1) != "quiet":
+        return None
+    k = re.search(r'^JARVIS_NOTIFY_KEEP="?([^"\n]*)"?', env, re.M)
+    return set((k.group(1) if k else "manual voice ask chat look tell brief").split())
+
+
 def from_jobs(sn):
     out = []
+    keep = quiet_keep()
     if not JOBS.is_dir():
         return out
     if os.access(BIN / "jarvis-jobs", os.X_OK):   # jobs whose process has gone (a crash, a restart) are stopped, not running
@@ -290,6 +310,9 @@ def from_jobs(sn):
         if key in sn:
             continue
         failed = j["status"] != "done"
+        who = re.sub(r"^(do|retry):", "", str(j.get("source", "")))
+        if keep is not None and not failed and who and who not in keep:
+            continue   # it ran and it is done: nothing here needs you
         acts = [{"key": "read", "label": "Read Report", "primary": True, "hide": True}, {"key": "dismiss", "label": "Dismiss"}]
         if failed:
             if not (d / "result.md").exists():
@@ -405,7 +428,8 @@ def act(item_id, key):
     print(f"don't know how to act on {item_id}", file=sys.stderr); return 1
 
 
-HOLD = 900   # a resumable wait (--id) that was cut off stays this long for the caller to come back
+HOLD = 3600   # a resumable wait (--id) that was cut off stays this long for the caller to come back (an agent that asks
+               # several questions waits on them one at a time: the others must not drop off the list meanwhile)
 
 
 def act_one(what, key):
