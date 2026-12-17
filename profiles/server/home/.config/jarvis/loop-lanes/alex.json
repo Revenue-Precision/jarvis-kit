@@ -35,6 +35,15 @@
     "plotrender": {
       "owner": "Alex",
       "repo": "Revenue-Precision/plotrender"
+    },
+    "atilia": {
+      "owner": "Alex",
+      "repo": "Revenue-Precision/project-atillia"
+    },
+    "hub": {
+      "owner": "Alex",
+      "repo": "Revenue-Precision/rp-builder",
+      "release_branch": "master"
     }
   }
 }
