@@ -315,6 +315,21 @@ def rpc_answer(raw):
     raise RuntimeError("the Hub's answer wasn't JSON")
 
 
+def hub_said(out):
+    """What a Hub tool answered, as a line of text. The Hub used to answer in plain text and now wraps it in JSON:
+    {"ok": true, "done": ["Claimed T26-1 for loop:kim"]}."""
+    try:
+        d = json.loads(out)
+    except (TypeError, ValueError):
+        return str(out or "").strip()
+    if not isinstance(d, dict):
+        return str(d)
+    done = d.get("done")
+    if d.get("ok") is False:
+        return "Refused: " + str(d.get("error") or done or "")
+    return str((done[0] if isinstance(done, list) and done else done) or d.get("error") or "").strip()
+
+
 class Hub:
     def __init__(self, cfg):
         self.server, self.actor = cfg.get("hub_server", "hub"), cfg.get("actor") or ""
@@ -421,7 +436,7 @@ class Hub:
 
     def claim(self, card, lane, release=False):
         out = self.call("claim_task", {"taskId": card["code"], "claimer": lane, "release": release})
-        return out.startswith("Released" if release else "Claimed")
+        return hub_said(out).startswith("Released" if release else "Claimed")
 
     def update(self, card, **fields):
         wire = dict(fields)
