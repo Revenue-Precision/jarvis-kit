@@ -68,7 +68,24 @@ Item {
             text: insp.agent ? macAgents.runLine(insp.agent) : ""
             elide: Text.ElideRight
         }
-        Item { width: 1; height: 12 }
+        // Its purpose (Marketing, Sales…): pick one, or name your own.
+        MacPopUpButton {
+            id: purposePick
+            objectName: "agentPurpose"
+            x: 10
+            plain: true
+            model: tab.purposeChoices(insp.agent)
+            currentIndex: Math.max(0, model.findIndex(function (c) { return c.checked }))
+            displayText: tab.purposeTitle(insp.agent).length > 0 ? qsTr("Purpose: %1").arg(tab.purposeTitle(insp.agent)) : qsTr("No Purpose")
+            menuWidth: 180
+            onActivated: (index) => {
+                const choice = model[index]
+                if (!insp.agent || !choice) return
+                if (choice.own) { purposeName.text = ""; newPurpose.open() }
+                else tab.setPurpose(insp.agent.id, choice.name)
+            }
+        }
+        Item { width: 1; height: 8 }
         Row {
             spacing: 8
             MacButton {
@@ -120,6 +137,43 @@ Item {
             else if (index === 2) kit.agentsReview(id)
             else if (index === 3) insp.focusAsk()
             else if (index === 5) { if (insp.isOff) switchOn.open(); else kit.agentDisable(id) }
+        }
+    }
+    // A purpose of your own.
+    MacSheet {
+        id: newPurpose
+        width: 320
+        function add() {
+            if (!insp.agent || purposeName.text.trim().length === 0) return
+            tab.setPurpose(insp.agent.id, purposeName.text.trim())
+            close()
+        }
+        onOpened: purposeName.forceActiveFocus()
+        Column {
+            width: 280
+            spacing: 12
+            MacText { width: parent.width; role: "headline"; wrapMode: Text.Wrap; text: qsTr("New purpose for “%1”").arg(insp.agent ? insp.agent.name : "") }
+            MacText {
+                width: parent.width
+                role: "callout"
+                secondary: true
+                wrapMode: Text.Wrap
+                text: qsTr("What this agent does for the business, in a word or two. Sort by Purpose shows your agents under these names.")
+            }
+            MacTextField {
+                id: purposeName
+                width: parent.width
+                placeholderText: qsTr("Marketing, Sales, Finance…")
+                input.maximumLength: 40
+                onAccepted: newPurpose.add()
+                onEscapePressed: newPurpose.close()
+            }
+            Row {
+                anchors.right: parent.right
+                spacing: 8
+                MacButton { text: qsTr("Cancel"); onClicked: newPurpose.close() }
+                MacButton { kind: "primary"; enabled: purposeName.text.trim().length > 0; text: qsTr("Add"); onClicked: newPurpose.add() }
+            }
         }
     }
     // Switching it on here may mean it runs on two computers: say so first.

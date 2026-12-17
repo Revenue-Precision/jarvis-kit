@@ -53,8 +53,8 @@ check "jarvis-agents list --json on a Mac: contract v2's keys and types" "[ $rc 
 import json, sys
 d = json.load(open(sys.argv[1]))
 S, I, B, N = str, int, bool, type(None)
-top = {'agents': list, 'groups': list, 'running': I, 'waiting': I, 'nextReview': (I, N), 'reviewRunning': B, 'theme': S, 'you': S}
-agent = {'id': S, 'unit': S, 'name': S, 'group': S, 'state': S, 'running': B, 'lastRun': (I, N), 'nextRun': (I, N),
+top = {'agents': list, 'groups': list, 'purposes': list, 'groupBy': S, 'running': I, 'waiting': I, 'nextReview': (I, N), 'reviewRunning': B, 'theme': S, 'you': S}
+agent = {'id': S, 'unit': S, 'name': S, 'group': S, 'purpose': S, 'state': S, 'running': B, 'lastRun': (I, N), 'nextRun': (I, N),
          'schedule': S, 'summary': S, 'detail': S, 'report': S, 'jobId': S, 'sessionId': S, 'script': S, 'brief': S,
          'questions': I, 'suggestions': I, 'tools': list}
 def same(o, spec):

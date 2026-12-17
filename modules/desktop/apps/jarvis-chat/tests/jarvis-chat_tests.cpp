@@ -1999,6 +1999,24 @@ private slots:
         QVERIFY(update.value("detail").toString().isEmpty());
         QVERIFY(view.value("reviewRunning").toBool());
         QCOMPARE(view.value("theme").toString(), QString("hud"));
+        // Purposes: none unless jarvis-agents gives some; sorted by group unless it says purpose.
+        QVERIFY(view.value("purposes").toList().isEmpty());
+        QCOMPARE(view.value("groupBy").toString(), QString("groups"));
+        QCOMPARE(eod.value("purpose").toString(), QString());
+        const QVariantMap sorted = Kit::parseAgentsView(R"({"groupBy": "purpose",
+            "agents": [{"id": "leads", "group": "day", "purpose": "sales"}, {"id": "eod", "purpose": "gone"}],
+            "purposes": [{"key": "sales", "title": " Sales ", "side": 1}, {"key": "marketing", "title": "Marketing"},
+                         {"key": "sales", "title": "Twice"}, {"key": "other", "title": "Other"}, {"key": ""}]})");
+        QCOMPARE(sorted.value("groupBy").toString(), QString("purpose"));
+        const QVariantList purposes = sorted.value("purposes").toList();
+        QCOMPARE(purposes.size(), 2);   // a key twice, "other" and no key are dropped; one without agents stays
+        QCOMPARE(purposes.at(0).toMap().value("title").toString(), QString("Sales"));
+        QCOMPARE(purposes.at(0).toMap().value("side").toInt(), 1);
+        QCOMPARE(purposes.at(1).toMap().value("key").toString(), QString("marketing"));
+        QCOMPARE(sorted.value("agents").toList().at(0).toMap().value("purpose").toString(), QString("sales"));
+        // a purpose that isn't listed is no purpose
+        QCOMPARE(sorted.value("agents").toList().at(1).toMap().value("purpose").toString(), QString());
+
         // Plain whenever jarvis-agents doesn't say HUD; no name means "you".
         const QVariantMap bare = Kit::parseAgentsView("{\"agents\": [], \"theme\": \"neon\", \"you\": \"\"}");
         QCOMPARE(bare.value("theme").toString(), QString("plain"));

@@ -57,6 +57,9 @@ with Fil's logged-in CLI), and reports:
 
 - **Ready**: a notification ("Released emily-assistant").
 - **Error**, **Blocked**, or no deployment after 45 minutes: an error notification and a comment on the PR. It never
+- Opt-in: with `"retry_failed_deploys": true` in `~/.config/jarvis/release.json`, a production deploy that ends in
+  **Error** is rebuilt once from the same commit (`vercel redeploy`) before anyone is told. Builds that fail on a download
+  (Google Fonts, a package) usually pass the second time; a second Error is reported as above. Off by default.
   reverts.
 
 Every merge, deploy result and comment goes to `~/.local/state/jarvis/release.log` and to the Jarvis audit log
