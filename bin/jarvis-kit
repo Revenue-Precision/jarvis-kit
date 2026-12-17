@@ -3,6 +3,7 @@
 #
 #   jarvis-kit doctor [--summary]  check prerequisites, accounts, voice, keys, plugins, units; ends with a numbered list
 #                                  of plain fixes (--summary prints only that list)
+#   jarvis-kit setup-typewhisper   (Mac) better speech-to-text: install the free TypeWhisper app and have Jarvis use it
 #   jarvis-kit setup-stt           (Mac, Windows) download the local speech-to-text model for whisper.cpp (and, on Windows, whisper.cpp)
 #   jarvis-kit render [--dry-run] [--force]
 #                                  refill the config templates from ~/.config/jarvis/kit.env. A file you edited stays as
@@ -295,8 +296,11 @@ doctor)
     note "Jarvis is muted: say \"talk to me\", press the mute key${mk:+ ($mk)} or switch on Voice Replies in the Jarvis menu${sk:+ ($sk only stops it talking)}"
   fi
   chk "sox (records your voice, plays Jarvis's)" "command -v sox" "brew install sox"
-  if command -v superwhisper >/dev/null; then ok "speech to text: superwhisper"
+  stt=$(kitlib env-get "$KIT_ENV" JARVIS_STT 2>/dev/null)
+  if [ "$stt" != typewhisper ] && command -v superwhisper >/dev/null; then ok "speech to text: superwhisper"
+  elif [ -s "$HOME/Library/Application Support/TypeWhisper/api-discovery.json" ]; then ok "speech to text: TypeWhisper"
   else
+    [ "$stt" = typewhisper ] && note "TypeWhisper isn't open, or its API is off: open it, or run jarvis-kit setup-typewhisper. Until then Jarvis uses whisper.cpp"
     chk "whisper.cpp (turns your speech into text, on this Mac)" "command -v whisper-cli || command -v whisper-cpp" "brew install whisper-cpp"
     chk "its speech model is downloaded" "ls '$HOME'/.local/share/jarvis/whisper/ggml-*.bin" "run jarvis-kit setup-stt (about 150 MB, once)"
   fi
@@ -625,6 +629,29 @@ setup-stt)   # Mac, Windows: the local speech-to-text model for whisper.cpp (JAR
   fi
   sum=""; [ "$M" = base ] && sum=60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe   # ggml-base.bin, about 148 MB
   fetch "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$M.bin" "$W/ggml-$M.bin" $sum && ok "speech model ready" ;;
+setup-typewhisper)   # Mac: TypeWhisper (free, open source, github.com/TypeWhisper/typewhisper-mac) turns speech into text for Jarvis
+  [ "$MAC" = 1 ] || die "TypeWhisper here is for Macs"
+  info "TypeWhisper: speech to text on this Mac"
+  if [ -d /Applications/TypeWhisper.app ] || [ -d "$HOME/Applications/TypeWhisper.app" ]; then ok "have TypeWhisper"
+  else
+    [ "$DRY" = 1 ] || command -v brew >/dev/null || die "Homebrew is missing: run ./install-mac.sh, or get TypeWhisper from https://github.com/TypeWhisper/typewhisper-mac/releases"
+    run brew install --cask typewhisper/tap/typewhisper || die "TypeWhisper wasn't installed"
+  fi
+  # its local API, for programs on this Mac only, and always with its token (set first: without it, an API that is
+  # already on counts as one that was set up without a token). It reads these when it starts, so an open one restarts.
+  run osascript -e 'if application "TypeWhisper" is running then tell application "TypeWhisper" to quit' >/dev/null 2>&1; run sleep 2
+  run defaults write com.typewhisper.mac apiServerRequiresAuthentication -bool true
+  run defaults write com.typewhisper.mac apiServerEnabled -bool true
+  if [ "$DRY" = 1 ]; then say_ "  [dry-run] JARVIS_STT=\"typewhisper\" in $KIT_ENV"
+  else
+    if grep -q '^JARVIS_STT=' "$KIT_ENV" 2>/dev/null; then sed -i 's/^JARVIS_STT=.*/JARVIS_STT="typewhisper"/' "$KIT_ENV"
+    else printf 'JARVIS_STT="typewhisper"\n' >> "$KIT_ENV"; fi
+  fi
+  run open -a TypeWhisper || die "couldn't open TypeWhisper"
+  ok "Jarvis uses TypeWhisper now"
+  say_ "  Last step, in TypeWhisper: allow the microphone, pick an engine and download its model."
+  say_ "  Parakeet is a good first choice; Whisper Large v3 Turbo knows more languages. Both run on this Mac."
+  say_ "  Back to the old way: set JARVIS_STT=\"whisper\" in $KIT_ENV" ;;
 setup-wake)
   W=$HOME/.local/share/jarvis-wake
   info "openWakeWord in $W"

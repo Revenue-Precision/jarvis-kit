@@ -26,7 +26,7 @@ chat. Fixes go back into the kit for everyone.
 | HUD and bar panel (Omarchy shell plugins) | The **island** under the notch, the **Jarvis menu** in the menu bar (a dot in two rings), the **Needs you** tray and the set-up window (also Hammerspoon) |
 | `hyprctl`, `omarchy ...` to drive the desktop | **`jarvis-mac`**: windows, apps, buttons and menus inside apps, keys, volume, screen |
 | systemd timers and services | **launchd** agents, made from the kit's own unit files (`systemctl --user ...` works the same) |
-| Superwhisper for speech to text | **whisper.cpp** on the Mac itself (or a `superwhisper` command if you have one) |
+| Superwhisper for speech to text | **whisper.cpp** on the Mac itself (or the **TypeWhisper** app, or a `superwhisper` command if you have one) |
 | Kokoro voice | Kokoro once downloaded; until then the Mac's built-in voice |
 | Jarvis Chat (Qt) | The same app, built with Homebrew's Qt |
 | Alt+Tab switcher, swipes, Super+arrows | Not installed: macOS has its own (optional window snapping, below) |
@@ -137,6 +137,12 @@ The same window has **Install…** and **Sign In…** for Claude if you skipped 
 model (about 150 MB) and for Jarvis's own voice (340 MB; until then it uses your Mac's voice). The speech model
 understands many languages; for better accuracy at the cost of speed, set `JARVIS_STT_MODEL="small"` (or
 `large-v3-turbo`) in `~/.config/jarvis/kit.env` and run `jarvis-kit setup-stt`.
+
+**Jarvis mishears you?** Run `jarvis setup-typewhisper`. It installs [TypeWhisper](https://github.com/TypeWhisper/typewhisper-mac)
+(free, open source, macOS 14 or later) and has Jarvis use it. In TypeWhisper, allow the microphone, pick an engine and
+download its model: Parakeet is a good first choice, Whisper Large v3 Turbo knows more languages, and both run on the
+Mac. Words it keeps getting wrong go in its Dictionary. It also dictates into any app with its own key. If it isn't
+open, Jarvis opens it; if it doesn't answer, Jarvis uses whisper.cpp as before.
 
 **You should see:** a **dot in two rings** in the menu bar. Click it for the Jarvis menu. Can't see it? On a MacBook with a
 notch macOS hides icons that don't fit in the menu bar: quit an app or two that has an icon up there. Meanwhile
@@ -563,6 +569,7 @@ can only be changed there. `jarvis-mac persona add "always answer in one sentenc
 | Where agents open | Jarvis Chat, as a chat (Talk to Agent, Resume Last Run, `jarvis-agent open`). `JARVIS_AGENTS_OPEN="terminal"` in kit.env puts them back in a terminal; `--terminal` on the command does it once |
 | Which terminal agents open in | `JARVIS_TERMINAL="ghostty"` (or `iterm`, `terminal`) in kit.env; unset = Ghostty if installed, else iTerm, else Terminal |
 | The Mac's voice (until Kokoro is downloaded) | `JARVIS_MAC_VOICE="Daniel"` in kit.env (`/usr/bin/say -v '?'` lists them) |
+| What turns speech into text | `JARVIS_STT="typewhisper"`, `"superwhisper"`, `"whisper"` or `"hear"` in kit.env; unset = the first of these that is set up |
 | Speech-to-text model and language | `JARVIS_STT_MODEL`, `JARVIS_STT_LANG` in kit.env |
 | Which model takes which task (fast, balanced, deep, one on this Mac, your other AI tools) | `jarvis-models list`, `set routing on`, `local on`, `rule`, `connect`, `give`, `ask`, `savings`; `~/.config/jarvis/models.json` is yours ([MODELS.md](MODELS.md)) |
 | How much of your Claude plan is used (the 5-hour and the weekly limit) | `jarvis-limits on`, or Show My Claude Limits on Jarvis Chat's Usage page. Off until you switch it on: it sets Claude Code's status line in `~/.claude/settings.json` (a copy is kept, and the status line you had keeps running). `jarvis-limits say`, `status`, `off` |
