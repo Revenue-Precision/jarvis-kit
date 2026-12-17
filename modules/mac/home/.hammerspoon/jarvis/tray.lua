@@ -25,6 +25,18 @@ local function position(h)
 end
 
 function T.act(id, key)
+  -- The click shows at once: the item leaves the list now. If it turns out to be still waiting (the answer didn't
+  -- take), the refresh after the command brings it back. Opening a session that asks permission answers nothing.
+  if not (tostring(id):match("^permission:") and key == "open") then
+    local left = {}
+    for _, it in ipairs(T.items) do if it.id ~= id then left[#left + 1] = it end end
+    if #left ~= #T.items then
+      T.items = left; T.count = math.max(0, (T.count or 1) - 1)
+      if J.hud and J.hud.setNeeds then J.hud.setNeeds(T.count) end
+      if J.menubar and J.menubar.setCount then J.menubar.setCount(T.count) end
+      if T.redraw then T.redraw() end
+    end
+  end
   U.run("jarvis-needs", { "act", tostring(id), tostring(key or "default") }, function(code, out, err)
     if code ~= 0 then U.say("That didn't work: " .. U.trim(err ~= "" and err or out), 5) end
     T.refresh()
@@ -62,6 +74,7 @@ local function push()
   local ok = pcall(function() T.view:evaluateJavaScript("update(" .. T.data() .. ")") end)
   if not ok then local html = page(); if html then T.view:html(html) end end
 end
+T.redraw = push
 
 local function ensureView()
   if T.view then return T.view end

@@ -81,7 +81,10 @@ function N.send(p)
     attrs.alwaysPresent = true
   end
   local n = hs.notify.new(function(note)
-    if #actions == 0 then return end
+    if #actions == 0 then   -- nothing to answer here: a click takes you to what is waiting (an approval's banner has no buttons)
+      if J.tray and (J.tray.count or 0) > 0 and not J.tray.shown and J.tray.toggle then pcall(J.tray.toggle) end
+      return
+    end
     local kind = note:activationType()
     local types = hs.notify.activationTypes
     local key
