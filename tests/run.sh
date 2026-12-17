@@ -127,6 +127,7 @@ check "learner: minutes vs target" "grep -q 'Robin: 20 min yesterday vs 15-30 mi
 mkdir -p "$HP/.local/state/jarvis/personal"
 echo "{\"date\":\"$(date +%F)\",\"topic\":\"hobbies\",\"questions\":[\"What do you do on Saturdays?\",\"Any old project to revive?\"],\"i\":0,\"tries\":1,\"asked_at\":$(date +%s)}" > "$HP/.local/state/jarvis/personal/interview.json"
 check "interview: a question is waiting" "HOME='$HP' python3 '$JP' pending"
+check "interview: the chat hook is silent unless switched on" "[ -z \"\$(HOME='$HP' python3 '$JP' chat-hook </dev/null)\" ]"
 check "interview: an answer is noted and the next question follows" "HOME='$HP' python3 '$JP' answer 'football and the park' | grep -q 'Any old project'"
 check "interview: skip ends it, answer in the profile, skip not" "HOME='$HP' python3 '$JP' answer skip >/dev/null && ! HOME='$HP' python3 '$JP' pending && grep -q 'football and the park' '$HP/.local/share/jarvis/self/profile.md' && ! grep -q 'Any old project' '$HP/.local/share/jarvis/self/profile.md'"
 
