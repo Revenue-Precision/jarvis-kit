@@ -47,7 +47,7 @@ case ${1:-} in
   tips|first|day-one) open_doc FIRST-10-MINUTES-MAC.md ;;
   setup|welcome) exec "$HOME/.local/bin/jarvis-mac" welcome ;;
   mac|start|steps|guide) open_doc MAC.md ;;
-  doctor|update|apps|uninstall|status|render|take|version|setup-voice|setup-stt|setup-wake|setup-gestures) exec jarvis-kit "$@" ;;
+  doctor|update|apps|uninstall|status|render|take|version|setup-voice|setup-stt|setup-typewhisper|setup-wake|setup-gestures) exec jarvis-kit "$@" ;;
   pause|resume) exec jarvis-ctl "$@" ;;
   help|-h|--help) sed -n '2,/^DOCS=/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
   *) exec jarvis-ask "$@" ;;
