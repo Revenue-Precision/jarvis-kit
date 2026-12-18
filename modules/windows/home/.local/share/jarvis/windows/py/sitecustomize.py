@@ -8,7 +8,8 @@ kit's scripts were written to rely on, made true on Windows without changing the
    scripts without a .exe, which Windows can't start by itself. A file that starts with "#!" is run with what its first
    line names (Git Bash's bash, or this Python), the way a POSIX kernel would. pass_fds (POSIX only: Windows Python
    stops on an assert) is dropped; start_new_session is ignored by Windows Python already.
-3. os.killpg (stop a process and what it started): the process tree, through taskkill /T /F.
+3. os.killpg (stop a process and what it started): the process tree, through taskkill /T /F, and for a Git Bash
+   process its whole process group (Git Bash's exec breaks Windows' parent links, so /T alone misses a script's children).
 4. strftime's "%-d" (no leading zero, glibc's) is Windows' "%#d"; without this, time.strftime and datetime's strftime
    raise "Invalid format string"."""
 import os
@@ -43,17 +44,90 @@ if os.name == "nt":
 
     os.kill = _kill
 
+    # Stopping a process and everything it started. taskkill /T follows Windows' parent links, and those break inside a
+    # Git Bash script: its exec moves the process to a new Windows process (same Git Bash pid, new Windows pid), and a
+    # child can outlive the Windows process that made it. Git Bash's process groups don't break. So: the process's
+    # Windows descendants now, then every Git Bash process in their process groups (found and killed by a bash that
+    # reads /proc with builtins only: a fork per entry is slow here), then taskkill /T /F on all of them.
+    class _PE(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_wchar * 260)]
+
+    _k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+
+    def _ctime(pid):
+        h = _k32.OpenProcess(0x1000, False, int(pid))
+        if not h:
+            return None
+        try:
+            t = [wintypes.FILETIME() for _ in range(4)]
+            if not _k32.GetProcessTimes(wintypes.HANDLE(h), *[ctypes.byref(x) for x in t]):
+                return None
+            return (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime
+        finally:
+            _k32.CloseHandle(wintypes.HANDLE(h))
+
+    def _tree(pid):
+        """pid and its Windows descendants; a child counts only if it started after its parent (pids are reused)."""
+        kids = {}
+        snap = _k32.CreateToolhelp32Snapshot(0x2, 0)
+        if snap and snap != wintypes.HANDLE(-1).value:
+            try:
+                e = _PE(); e.dwSize = ctypes.sizeof(e)
+                ok = _k32.Process32FirstW(wintypes.HANDLE(snap), ctypes.byref(e))
+                while ok:
+                    kids.setdefault(e.th32ParentProcessID, []).append(e.th32ProcessID)
+                    ok = _k32.Process32NextW(wintypes.HANDLE(snap), ctypes.byref(e))
+            finally:
+                _k32.CloseHandle(wintypes.HANDLE(snap))
+        out, todo = [], [int(pid)]
+        while todo:
+            p = todo.pop()
+            if p in out:
+                continue
+            out.append(p)
+            born = _ctime(p)
+            for c in kids.get(p, []):
+                cb = _ctime(c)
+                if c not in out and c != 0 and (born is None or cb is None or cb >= born):
+                    todo.append(c)
+        return out
+
+    _GROUPS = ('want=" $* "; gs=" "; for p in /proc/[0-9]*; do x=""; read -r x < "$p/winpid" 2>/dev/null; '
+               'case $want in *" $x "*) g=""; read -r g < "$p/pgid" 2>/dev/null; [ -n "$g" ] && gs="$gs$g "; esac; done; '
+               '[ "$gs" = " " ] && exit 0; for p in /proc/[0-9]*; do y=""; read -r y < "$p/pgid" 2>/dev/null; '
+               'case $gs in *" $y "*) x=""; read -r x < "$p/winpid" 2>/dev/null && echo "$x"; esac; done; '
+               'for g in $gs; do [ "$g" -gt 1 ] && kill -9 -- "-$g" 2>/dev/null; done; exit 0')
+
+    def _groups(pids):
+        try:
+            r = subprocess.run([_bash(), "-c", _GROUPS, "_"] + [str(p) for p in pids], capture_output=True, text=True,
+                               timeout=60)
+            return [int(x) for x in r.stdout.split() if x.isdigit()]
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+
     def _killpg(pgid, sig):
-        r = subprocess.run(["taskkill", "/T", "/F", "/PID", str(int(pgid))], capture_output=True)
-        if r.returncode == 128:   # no such process
+        """Stop a process and everything it started, Git Bash's children included (see above)."""
+        if not _alive(pgid):
             raise ProcessLookupError(3, "No such process")
-        if r.returncode != 0:
-            raise PermissionError(1, "taskkill failed")
+        pids = _tree(pgid)
+        pids += [p for p in _groups(pids) if p not in pids]
+        live = [p for p in pids if _alive(p)]
+        if live:
+            subprocess.run(["taskkill", "/T", "/F"] + [a for p in live for a in ("/PID", str(p))], capture_output=True)
+        if any(_alive(p) for p in live):
+            _time.sleep(0.5)
+            if any(_alive(p) for p in live):
+                raise PermissionError(1, "taskkill failed")
+
+    import time as _time
 
     if not hasattr(os, "killpg"):
         os.killpg = _killpg
 
-    import time as _time
     _strftime = _time.strftime
 
     def _wstrftime(fmt, *a):

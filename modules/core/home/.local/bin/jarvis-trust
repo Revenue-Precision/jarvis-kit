@@ -21,7 +21,8 @@ import fcntl, json, os, re, shlex, sys, tempfile, time, unicodedata
 from pathlib import Path
 
 HOME = Path.home()
-CFG = HOME / ".claude.json"
+# Claude Code keeps it in CLAUDE_CONFIG_DIR when that is set (e.g. jarvis-loop's own Claude home): trust goes where it reads it
+CFG = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else HOME / ".claude.json"
 STATE = HOME / ".local/state/jarvis"
 BACKUPS = STATE / "claude-json-backups"
 SKIP = {".git", "node_modules", ".next", ".nuxt", ".turbo", ".cache", ".venv", "venv", "__pycache__", "dist", "build",

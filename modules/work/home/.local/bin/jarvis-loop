@@ -27,6 +27,18 @@ starts the bots, checks their evidence and moves the cards on. docs/agent-loop.m
                                  still followed). jarvis-ctl pause and Claude's usage limit pause it too
   jarvis-loop launchd [--install]  the macOS LaunchAgent for this lane (prints it; --install loads it)
   jarvis-loop on | off           enable / disable this lane
+  jarvis-loop start [--dry] [--every MIN] [--foreground]
+                                 the runner (Windows, or anywhere without the timer): a pass every every_min (10)
+                                 minutes in the background until `jarvis-loop stop`; switches the lane on. Starts only if
+                                 the loop has its own Claude home (logged in), agents and checkouts (see below). --dry:
+                                 dry passes (no claim, no build, no Hub write; no login needed)
+  jarvis-loop stop               the one off switch: the lane off, the runner ended, its builds stopped (their cards
+                                 back to Approved, not an attempt). Nothing starts it again by itself
+  jarvis-loop running [--json]   the runner's status file: running, pid, card being built, last result
+  jarvis-loop claude [args]      Claude Code in the loop's own home (claude_config_dir): log in there, add the Hub
+  jarvis-loop checkout <product> --from <your checkout>   the loop's own git worktree of it (under worktrees),
+                                 written to agents_file
+  jarvis-loop agent seed <name>  jarvis-agent with the loop's own agents and Claude home
 
 Card stages (the Hub's `stage` field; `status` follows it):
   Approved ──claim──► Building (jarvis-agent run <product>, claude -p, turn cap, JSON out, Stop hook runs the checks)
@@ -76,7 +88,15 @@ Config ~/.config/jarvis/loop.json (none → does nothing). Only these are needed
                                                           merged into base without a person, unless it touches money,
                                                           the law, customer emails, access, the database, protected
                                                           paths, is large, or has a question: those wait for the reviewer
-   "env": {"VAR": "value"}}                               extra environment for the agent runs
+   "env": {"VAR": "value"},                               extra environment for the agent runs
+   "hub_lanes": false, "hub_lane": "<lane>",              true: only products the Hub's products table
+                                                          (rp_builder.products.lane) puts in hub_lane are claimed
+   "every_min": 10,                                       the runner's minutes between passes
+   "claude_config_dir": "", "account": "",                the runner's own Claude home (CLAUDE_CONFIG_DIR for every
+                                                          Claude run; a folder `jarvis-loop claude` made) and the
+                                                          account it must be logged in as ("" = any)
+   "agents_file": "", "agents_dir": "", "worktrees": ""}  the runner's own agents.json, agent notes and checkouts
+                                                          (default ~/.local/share/jarvis/loop/{agents,worktrees})
   A product: {"agent", "repo", "base", "reviewer", "owner", "release_branch", "protected": [...],
               "supabase": "<project ref>" or {"supabase/migrations": "<ref>", "supabase/fr/migrations": "<ref>"}
                           (where its migrations go; default: the folder's ../.temp/project-ref in the checkout),
@@ -89,7 +109,11 @@ Config ~/.config/jarvis/loop.json (none → does nothing). Only these are needed
   as a header only to those hosts, and never printed. The Gemini second opinion gets its prompt as an argument, so
   it is visible in `ps` on that machine while it runs (the diff, never a secret: the guard runs first).
 Files: ~/.local/state/jarvis/loop/ (events.jsonl the log, status.json the last pass, state.json, runs/ each
-build's report, .rc, .json and .log). Hub: the MCP server in ~/.claude.json (needs the agent-loop fields, claim_task
+build's report, .rc, .json and .log, runner.log). The runner's status file, for any program to read:
+~/.local/state/jarvis/loop-status.json (JARVIS_LOOP_STATUS_FILE): running, pid, pid_started, lane, hub_lane,
+products, dry, every_min, started_at, stopped_at, card (being built, or null), builds, last_tick_at, next_tick_at,
+last_result, stopped_builds, claude_config_dir, account, updated_at. Written on start, after every pass, on stop and
+when the runner ends or crashes; running true with a pid that is gone means it was killed (`running` puts it right). Hub: the MCP server in ~/.claude.json (needs the agent-loop fields, claim_task
 and add_task_comment: rp-builder 0158; 0159 adds the stage history). JARVIS_LOOP_HUB_FAKE=<file.json> uses a local
 file instead (tests, simulate).
 """
@@ -240,12 +264,47 @@ def write_atomic(path, text):
 
 def proc_start(pid):
     """When a process started, as ps says (Linux and macOS). With the pid it identifies a build, so a pid the system
-    reused after a reboot is never mistaken for our build, and never killed."""
+    reused after a reboot is never mistaken for our build, and never killed. On Windows (no ps -o lstart there, and
+    a build's pid is a Windows process id) Windows says when the process was created."""
+    if os.name == "nt":
+        return win_proc_start(pid)
     try:
         r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
         return r.stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return ""
+
+
+def win_proc_start(pid):
+    """A Windows process's creation time (GetProcessTimes), as ps -o lstart writes it, or '' when it's gone."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    h = k32.OpenProcess(0x1000, False, int(pid))   # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        t = [wintypes.FILETIME() for _ in range(4)]
+        if not k32.GetProcessTimes(wintypes.HANDLE(h), *[ctypes.byref(x) for x in t]):
+            return ""
+        ticks = (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime   # 100 ns since 1601-01-01 UTC
+        return time.strftime("%a %b %d %H:%M:%S %Y", time.localtime(ticks / 1e7 - 11644473600))
+    finally:
+        k32.CloseHandle(wintypes.HANDLE(h))
+
+
+def claude_home():
+    """Where Claude Code keeps its settings and login for the runs this loop starts: CLAUDE_CONFIG_DIR when set
+    (the loop's own Claude home, `claude_config_dir` in loop.json), else ~/.claude."""
+    d = os.environ.get("CLAUDE_CONFIG_DIR")
+    return Path(d) if d else HOME / ".claude"
+
+
+def claude_json():
+    """Claude Code's own file with the MCP servers (the Hub) and the login: in CLAUDE_CONFIG_DIR when that is set."""
+    d = os.environ.get("CLAUDE_CONFIG_DIR")
+    return Path(d) / ".claude.json" if d else HOME / ".claude.json"
 
 
 def alive(run):
@@ -352,7 +411,7 @@ class Hub:
 
     # MCP over HTTP, as jarvis-watchdog and jarvis-human do
     def _mcp(self, tool, args):
-        conf = json.loads((HOME / ".claude.json").read_text())["mcpServers"][self.server]
+        conf = json.loads(claude_json().read_text())["mcpServers"][self.server]
         req = urllib.request.Request(conf["url"], method="POST",
             data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                              "params": {"name": tool, "arguments": args}}).encode(),
@@ -390,6 +449,9 @@ class Hub:
         out = ""
         if tool == "list_tasks":
             sel = [t for t in rows if all(t.get(k) == a[k] for k in ("status", "product", "stage") if a.get(k))]
+            return json.dumps({"rows": sel[: a.get("limit", 100)]})
+        if tool == "query_table":   # read-only; only the products table is in the fake
+            sel = [r for r in (db.get(a.get("table")) or []) if all(r.get(k) == v for k, v in (a.get("filters") or {}).items())]
             return json.dumps({"rows": sel[: a.get("limit", 100)]})
         t = find(a.get("taskId", ""))
         if tool == "create_task":
@@ -448,6 +510,15 @@ class Hub:
             if not isinstance(r.get("qa"), dict):
                 r["qa"] = {}
         return out
+
+    def lane_products(self, lane):
+        """The product keys the Hub's products table puts in this lane (rp_builder.products.lane), active ones only.
+        Read-only (query_table); raises when the Hub can't say, so the caller claims nothing rather than guessing."""
+        out = self.call("query_table", {"table": "products", "filters": {"lane": lane}, "limit": 500}, write=False)
+        rows = json.loads(out or "{}").get("rows")
+        if not isinstance(rows, list):
+            raise RuntimeError(f"the Hub's products table didn't answer: {scrub(out, 120)}")
+        return {r.get("key") for r in rows if r.get("lane") == lane and r.get("active", True) is not False}
 
     def claim(self, card, lane, release=False):
         out = self.call("claim_task", {"taskId": card["code"], "claimer": lane, "release": release})
@@ -961,7 +1032,8 @@ class Loop:
         check = BIN / "jarvis-loop-check"
         if not check.exists():
             check = Path(__file__).resolve().with_name("jarvis-loop-check")
-        f.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": str(check), "timeout": 1800}]}]}}))
+        # as_posix: on Windows Claude Code runs hooks in Git Bash, where a backslash path would fall apart
+        f.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": check.as_posix(), "timeout": 1800}]}]}}))
         return str(f)
 
     def start_build(self, key, prod, card):
@@ -1080,10 +1152,12 @@ Rules for this run:
         rc = (Path(run["result"] + ".rc").read_text().strip() if state == "done" else "")
         log_tail = rf.with_suffix(".log").read_text(errors="replace")[-600:] if rf.with_suffix(".log").exists() else ""
         last = (log_tail.strip().splitlines() or [""])[-1]
-        if rc == "75" or (state == "died" and re.search(r"stayed busy|^jarvis-claude: |not run \(JARVIS_WEEKEND", last)):
-            # "not now" (agent busy, Jarvis paused, Claude's usage limit): not an attempt; try again later
+        if rc == "75" or (run.get("stopped") and state != "done") or (state == "died" and re.search(r"stayed busy|^jarvis-claude: |not run \(JARVIS_WEEKEND", last)):
+            # "not now" (agent busy, Jarvis paused, Claude's usage limit, `jarvis-loop stop`): not an attempt; try again later
             self.hub.stage(card, "Approved")
             self.forget_run(card["code"])
+            if run.get("stopped") and state != "done":
+                log_tail = f"stopped by jarvis-loop stop at {run['stopped']}"
             event("build_deferred", card["code"], why=log_tail.strip().splitlines()[-1] if log_tail.strip() else "exit 75")
             log(f"{card['code']}: not now ({scrub(log_tail.strip()[-120:], 120)}); back to Approved, will retry")
             return
@@ -1672,6 +1746,16 @@ Rules for this run:
 
     def start_new(self, products, cards_by, skip=()):
         running = sum(1 for code, r in self.st["runs"].items() if self.build_state(code)[0] == "running")
+        if self.cfg.get("hub_lanes"):   # only the products the Hub's products table puts in hub_lane are claimed
+            hub_lane = self.cfg.get("hub_lane") or self.cfg.get("lane")
+            try:
+                ours = self.hub.lane_products(hub_lane)
+            except Exception as e:
+                log(f"no new builds: can't read which products are in the Hub's lane “{hub_lane}” ({scrub(e, 160)})")
+                return
+            for key in [k for k in products if k not in ours]:
+                log(f"{key}: not in the Hub's lane “{hub_lane}” (rp_builder.products); never claimed here")
+            products = {k: v for k, v in products.items() if k in ours}
         for key, prod in products.items():
             cards = cards_by.get(key)
             if cards is None:
@@ -1825,14 +1909,17 @@ DEFAULTS = {"hub_server": "hub", "actor": "", "assignee": "", "hours": [8, 20], 
             "stuck_days": {"Checking": 1, "PR review": 3, "Releasing": 5}, "env": {}}
 TOP_KEYS = {"_comment", "enabled", "lane", "me", "hub_server", "actor", "assignee", "hours", "weekends", "model", "review_model",
             "turns", "max_attempts", "max_open_reviews_per_reviewer", "budget", "build_timeout_min", "guard",
-            "second_review", "env", "products", "stuck_days", "auto_merge"}
+            "second_review", "env", "products", "stuck_days", "auto_merge",
+            # the runner (jarvis-loop start/stop) and its isolation: its own Claude home, agents and checkouts, one lane
+            "claude_config_dir", "account", "agents_file", "agents_dir", "worktrees", "hub_lane", "hub_lanes", "every_min"}
 PRODUCT_KEYS = {"_comment", "agent", "repo", "base", "reviewer", "owner", "release_branch", "protected", "preview", "auto_merge",
                 "supabase"}
 
 
 def agents_json():
+    """The agents the loop's builds run as: agents_file (JARVIS_AGENTS_FILE) when set, else ~/.config/jarvis/agents.json."""
     try:
-        return json.loads((HOME / ".config/jarvis/agents.json").read_text())
+        return json.loads(Path(os.environ.get("JARVIS_AGENTS_FILE") or HOME / ".config/jarvis/agents.json").read_text())
     except (OSError, ValueError):
         return {}
 
@@ -1932,10 +2019,10 @@ def doctor(cfg):
          "install the kit's jarvis-agent (jarvis-kit update, or copy modules/agents/home/.local/bin/jarvis-agent)")
     for t in ("jarvis-loop-check", "jarvis-claude", "jarvis-human"):
         line((BIN / t).exists(), f"{t} installed", "jarvis-kit update")
-    try:
-        agents = json.loads((HOME / ".config/jarvis/agents.json").read_text())
-    except (OSError, ValueError):
-        agents = {}
+    agents = agents_json()
+    if cfg.get("claude_config_dir") or os.name == "nt":   # the runner's isolation (jarvis-loop start checks the same)
+        iso = isolation_problems(cfg)
+        line(not iso, "own Claude home, agents and checkouts (jarvis-loop start)", "; ".join(iso))
     for key, prod in (cfg.get("products") or {}).items():
         a = agents.get(prod.get("agent", ""))
         if not a:
@@ -1957,11 +2044,11 @@ def doctor(cfg):
     else:
         hub = Hub(cfg)
         try:
-            conf = json.loads((HOME / ".claude.json").read_text())["mcpServers"][hub.server]
+            conf = json.loads(claude_json().read_text())["mcpServers"][hub.server]
             line(True, f"Hub MCP server '{hub.server}' configured")
         except (OSError, ValueError, KeyError):
             conf = None
-            line(False, f"Hub MCP server '{hub.server}' in ~/.claude.json", "claude mcp add --transport http hub <url> --header 'Authorization: Bearer rpmcp_…' (your own key)")
+            line(False, f"Hub MCP server '{hub.server}' in {claude_json()}", "claude mcp add --transport http hub <url> --header 'Authorization: Bearer rpmcp_…' (your own key)")
         if conf:
             try:
                 req = urllib.request.Request(conf["url"], method="POST", data=json.dumps(
@@ -2142,11 +2229,14 @@ class World:
         self.hubf = self.simd / "hub.json"
         self.hubf.write_text(json.dumps({"tasks": tasks, "comments": []}, indent=1))
         self.now = start or clock().replace(second=0, microsecond=0)
-        self.env = dict(os.environ, HOME=str(self.home), PATH=f"{fakebin}:{os.environ.get('PATH', '')}",
+        # USERPROFILE: Python's home on Windows (jrun-py sets it the same way for the kit's scripts)
+        self.env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home),
+                        PATH=f"{fakebin}{os.pathsep}{os.environ.get('PATH', '')}",
                         JARVIS_LOOP_HUB_FAKE=str(self.hubf), JARVIS_HUMAN_BIN=self.human_bin, SIM_ME=self.cfg.get("me", "Kim"),
                         JARVIS_DB_MIGRATE_BIN=str(fakebin / "jarvis-db-migrate"))
         (self.simd / "db-token").write_text("")
-        for k in ("JARVIS_LOOP_CONFIG", "JARVIS_LOOP_STATE", "JARVIS_WEEKEND", "JARVIS_LOOP_NOW"):
+        for k in ("JARVIS_LOOP_CONFIG", "JARVIS_LOOP_STATE", "JARVIS_WEEKEND", "JARVIS_LOOP_NOW", "JARVIS_LOOP_STATUS_FILE",
+                  "JARVIS_AGENTS_FILE", "JARVIS_AGENTS_DIR"):
             self.env.pop(k, None)
         self.state = self.home / ".local/state/jarvis/loop"
         self.problems, self.lines = [], []
@@ -2237,7 +2327,7 @@ class World:
         fake.write_text(json.dumps(rows))
         ph = self.root / "person"
         (ph / ".config/jarvis").mkdir(parents=True, exist_ok=True)
-        env = dict(self.env, HOME=str(ph), JARVIS_HUB_FAKE=str(fake), JARVIS_USER_NAME=who, JARVIS_HUMAN_LOOKBACK_DAYS="0")
+        env = dict(self.env, HOME=str(ph), USERPROFILE=str(ph), JARVIS_HUB_FAKE=str(fake), JARVIS_USER_NAME=who, JARVIS_HUMAN_LOOKBACK_DAYS="0")
         r = subprocess.run([sys.executable, self.human_bin, "list", "--json", "--refresh"], env=env, capture_output=True,
                            text=True, timeout=60)
         try:
@@ -2624,6 +2714,335 @@ def rehearse(cfg, as_json=False, keep=False, days=10, source="", approve="agent"
     return 0 if not w.problems else 1
 
 
+# ---------------------------------------------------------------- the runner: start, stop and its status file
+# `jarvis-loop start` is the way to run the loop without a timer (Windows has none for it): one background process that
+# runs a pass (`tick`, as its own process) every every_min minutes until `jarvis-loop stop`. Nothing starts it again by
+# itself: no scheduled task, no login item, no watchdog. Its builds run with the loop's own Claude home
+# (claude_config_dir), its own agents (agents_file, agents_dir) and its own checkouts (git worktrees under worktrees),
+# so a build never touches your own Claude Code settings, sessions or checkouts.
+STATUS_FILE = Path(os.environ.get("JARVIS_LOOP_STATUS_FILE") or STATE_DIR.parent / "loop-status.json")
+STOP_FILE = STATE_DIR / "runner.stop"
+HOME_MARK = ".jarvis-loop-home"   # in a Claude home `jarvis-loop claude` made: the only kind the runner uses
+USER_AGENTS = HOME / ".config/jarvis/agents.json"
+CALLER_CLAUDE = os.environ.get("CLAUDE_CONFIG_DIR", "")   # the Claude home of whoever started this (theirs, not the loop's)
+ISO = lambda: clock().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def expand(p):
+    return Path(os.path.expandvars(os.path.expanduser(str(p)))) if p else None
+
+
+def same_or_inside(a, b):
+    a, b = os.path.normcase(os.path.realpath(str(a))), os.path.normcase(os.path.realpath(str(b)))
+    return a == b or a.startswith(b.rstrip("\\/") + os.sep)
+
+
+def not_own_home(ch):
+    """'' when `ch` can be the loop's own Claude home; else whose it is: ~/.claude, the home folder itself, or the
+    Claude home of whoever started this (CLAUDE_CONFIG_DIR), or a folder holding or inside one of those."""
+    if os.path.normcase(os.path.realpath(str(ch))) == os.path.normcase(os.path.realpath(str(HOME))):
+        return "your home folder"
+    for other, what in ((HOME / ".claude", "~/.claude"), (CALLER_CLAUDE, "the Claude home this terminal uses (CLAUDE_CONFIG_DIR)")):
+        if other and (same_or_inside(ch, other) or same_or_inside(other, ch)):
+            return what
+    return ""
+
+
+def worktrees_dir(cfg):
+    return expand(cfg.get("worktrees")) or HOME / ".local/share/jarvis/loop/worktrees"
+
+
+def loop_env(cfg):
+    """Everything the loop starts (builds, the reviewer, the Stop hook) uses its own Claude home and agents when loop.json
+    names them. Not set (the Mac mini, Linux): as before, the user's own."""
+    if cfg.get("claude_config_dir"):
+        os.environ["CLAUDE_CONFIG_DIR"] = str(expand(cfg["claude_config_dir"]))
+    if cfg.get("agents_file"):
+        os.environ["JARVIS_AGENTS_FILE"] = str(expand(cfg["agents_file"]))
+        os.environ["JARVIS_AGENTS_DIR"] = str(expand(cfg.get("agents_dir")) or HOME / ".local/share/jarvis/loop/agents")
+
+
+def isolation_problems(cfg):
+    """Why the runner may not start here: it needs its own Claude home, its own agents file and, for every product,
+    a checkout of its own under `worktrees` (never one of yours)."""
+    out = []
+    ch = expand(cfg.get("claude_config_dir"))
+    if not ch:
+        out.append("claude_config_dir isn't set: the loop needs a Claude home of its own "
+                   "(e.g. ~/.local/share/jarvis/loop/claude), then `jarvis-loop claude` to log in there")
+    else:
+        whose = not_own_home(ch)
+        if whose:
+            out.append(f"claude_config_dir {ch} is, holds or sits in {whose}: give the loop a folder of its own")
+        elif not (ch / HOME_MARK).exists():
+            out.append(f"claude_config_dir {ch} wasn't made by the loop: run `jarvis-loop claude` once (it makes "
+                       f"the folder; log in there with the account the loop should use)")
+    af = expand(cfg.get("agents_file"))
+    if not af:
+        out.append("agents_file isn't set: the loop's own agents (e.g. ~/.config/jarvis/loop-agents.json), so a build "
+                   "never runs in one of your checkouts")
+        return out
+    if same_or_inside(af, USER_AGENTS):
+        out.append(f"agents_file is your own {USER_AGENTS}: give the loop its own")
+        return out
+    try:
+        agents = json.loads(af.read_text())
+    except (OSError, ValueError):
+        agents = {}
+    try:
+        yours = [expand(a.get("repo")) for a in json.loads(USER_AGENTS.read_text()).values() if a.get("repo")]
+    except (OSError, ValueError, AttributeError):
+        yours = []
+    wt = worktrees_dir(cfg)
+    for key, prod in (cfg.get("products") or {}).items():
+        repo = expand((agents.get(prod.get("agent") or key) or {}).get("repo"))
+        if not repo:
+            out.append(f"{key}: no agent “{prod.get('agent') or key}” in {af}: jarvis-loop checkout {key} --from <your checkout>")
+        elif not same_or_inside(repo, wt) or os.path.normcase(str(repo)) == os.path.normcase(str(wt)):
+            out.append(f"{key}: its checkout {repo} isn't under the loop's worktrees ({wt}): jarvis-loop checkout {key} --from <your checkout>")
+        elif any(y and same_or_inside(repo, y) for y in yours):
+            out.append(f"{key}: its checkout {repo} is one of yours (~/.config/jarvis/agents.json)")
+        elif not repo.is_dir():
+            out.append(f"{key}: its checkout {repo} is missing: jarvis-loop checkout {key} --from <your checkout>")
+    return out
+
+
+def loop_login(cfg):
+    """'' when the loop's Claude home is logged in (as `account`, when set), else what to do."""
+    try:   # by name, as the kit's other scripts start it (on Windows, an extensionless one on PATH comes first)
+        r = subprocess.run(["claude", "auth", "status"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        out = r.stdout + r.stderr
+        a = json.loads(out[out.index("{"):])
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        a = {}
+    if not isinstance(a, dict) or not a.get("loggedIn"):
+        return "the loop's Claude home isn't logged in: run `jarvis-loop claude` and log in with the account it should use"
+    who = str(a.get("email") or (a.get("account") or {}).get("email") or "")
+    want = str(cfg.get("account") or "").strip()
+    if want and who.lower() != want.lower():
+        return f"the loop's Claude home is logged in as {who.split('@')[0]}@…, but account is {want.split('@')[0]}@…"
+    return ""
+
+
+def runner_read():
+    try:
+        return json.loads(STATUS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def runner_write(**fields):
+    d = runner_read()
+    d.update(fields, updated_at=ISO(), status_file=str(STATUS_FILE))
+    STATUS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(STATUS_FILE, json.dumps(d, indent=1, ensure_ascii=False) + "\n")
+    return d
+
+
+def runner_alive(d):
+    return bool(d.get("pid")) and alive({"pid": int(d["pid"]), "lstart": d.get("pid_started") or ""})
+
+
+def builds_now():
+    """The builds state.json says this machine has running: card, product, since, pid."""
+    try:
+        runs = json.loads((STATE_DIR / "state.json").read_text()).get("runs") or {}
+    except (OSError, ValueError, AttributeError):
+        runs = {}
+    return [{"card": code, "product": r.get("product", ""), "since": r.get("started", ""), "pid": r.get("pid")}
+            for code, r in runs.items()
+            if r.get("pid") and not Path(str(r.get("result")) + ".rc").exists() and alive(r)]
+
+
+def lane_enabled():
+    try:
+        return bool(json.loads(CFG_PATH.read_text()).get("enabled"))
+    except (OSError, ValueError):
+        return False
+
+
+def runner(cfg, every, dry):
+    """The runner's own loop (what `start` leaves running): a pass every `every` minutes until stopped."""
+    me = Path(__file__).resolve()
+    LANE["name"] = f"loop:{cfg['lane']}"
+    log_f = STATE_DIR / "runner.log"
+    runner_write(running=True, pid=os.getpid(), pid_started=proc_start(os.getpid()), host=socket.gethostname(),
+                 lane=LANE["name"], hub_lane=(cfg.get("hub_lane") or cfg["lane"]) if cfg.get("hub_lanes") else "",
+                 products=sorted(cfg.get("products") or {}), dry=dry, every_min=every, started_at=ISO(), stopped_at=None,
+                 claude_config_dir=os.environ.get("CLAUDE_CONFIG_DIR", ""), account=cfg.get("account") or "",
+                 card=None, builds=[], last_tick_at=None, next_tick_at=None, last_result="started", stopped_builds=[])
+    if not dry:
+        event("runner_started", every_min=every)
+    result = "stopped"
+
+    def stopping():
+        if STOP_FILE.exists():
+            return "stopped (jarvis-loop stop)"
+        if not dry and not lane_enabled():
+            return "stopped (the lane was switched off)"
+        return ""
+
+    try:
+        while True:
+            why = stopping()
+            if why:
+                result = why; break
+            runner_write(last_tick_at=ISO(), last_result="pass running")
+            if log_f.exists() and log_f.stat().st_size > 5_000_000:
+                log_f.replace(log_f.with_suffix(".1.log"))
+            with open(log_f, "a", encoding="utf-8") as lf:
+                lf.write(f"--- pass {ISO()}{' (dry)' if dry else ''}\n"); lf.flush()
+                p = subprocess.Popen([sys.executable, str(me), "tick"] + (["--dry"] if dry else []), stdout=lf,
+                                     stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+                while p.poll() is None:
+                    time.sleep(1)
+                    if STOP_FILE.exists():   # `stop` gives a pass in progress 30 s, then stops it and what it started
+                        try:
+                            p.wait(30)
+                        except subprocess.TimeoutExpired:
+                            stop_group({"pid": p.pid, "lstart": ""}, grace=5)
+                        break
+            rc = p.poll()
+            builds = builds_now()
+            nxt = clock() + dt.timedelta(minutes=every)
+            runner_write(last_result="pass ok" if rc == 0 else f"pass ended with exit {rc}", builds=builds,
+                         card=builds[0]["card"] if builds else None, next_tick_at=nxt.strftime("%Y-%m-%dT%H:%M:%S"))
+            for _ in range(int(every * 60)):
+                if stopping():
+                    break
+                time.sleep(1)
+    except KeyboardInterrupt:
+        result = "stopped (Ctrl-C)"
+    except BaseException as e:   # a crash still says so in the status file
+        result = f"crashed: {type(e).__name__}: {scrub(e, 160)}"
+        raise
+    finally:
+        builds = builds_now()
+        runner_write(running=False, stopped_at=ISO(), last_result=result, next_tick_at=None, builds=builds,
+                     card=builds[0]["card"] if builds else None)
+        if not dry:
+            event("runner_stopped", why=result)
+    return 0
+
+
+def start(cfg, raw, dry, every, foreground=False):
+    d = runner_read()
+    if runner_alive(d):
+        print(f"already running (pid {d['pid']}, since {d.get('started_at')}); `jarvis-loop stop` first"); return 1
+    problems = isolation_problems(cfg)
+    if not dry:
+        login = loop_login(cfg)
+        problems += [login] if login else []
+    if problems:
+        for p in problems:
+            print(f"✗ {p}")
+        print("not started"); return 1
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    STOP_FILE.unlink(missing_ok=True)
+    if not dry and not raw.get("enabled"):   # start is the on switch, stop the off switch
+        raw["enabled"] = True
+        write_atomic(CFG_PATH, json.dumps(raw, indent=2, ensure_ascii=False) + "\n")
+    if foreground:
+        return runner(cfg, every, dry)
+    args = [sys.executable, str(Path(__file__).resolve()), "runner", "--every", str(every)] + (["--dry"] if dry else [])
+    kw = {"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True}   # DETACHED, own group
+    with open(STATE_DIR / "runner.log", "a", encoding="utf-8") as lf:
+        p = subprocess.Popen(args, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **kw)
+    for _ in range(80):
+        d = runner_read()
+        if d.get("pid") == p.pid and d.get("running"):
+            break
+        if p.poll() is not None:
+            print(f"the runner ended at once (exit {p.returncode}); see {STATE_DIR / 'runner.log'}"); return 1
+        time.sleep(0.25)
+    print(f"started{' (dry: no claims, no builds, no Hub writes)' if dry else ''}: lane loop:{cfg['lane']}, a pass every "
+          f"{every} min, pid {p.pid}\nstatus: {STATUS_FILE}\nstop:   jarvis-loop stop")
+    return 0
+
+
+def stop(cfg, raw):
+    """The one off switch: the lane off, the runner stopped, every build it has running stopped. Their cards go back to
+    Approved (not an attempt), now if the Hub answers, else at the next start. Nothing starts it again by itself."""
+    if raw is not None and raw.get("enabled"):
+        raw["enabled"] = False
+        write_atomic(CFG_PATH, json.dumps(raw, indent=2, ensure_ascii=False) + "\n")
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    STOP_FILE.write_text(ISO())
+    if cfg:
+        LANE["name"] = f"loop:{cfg.get('lane')}"
+    d, killed = runner_read(), False
+    if runner_alive(d):
+        for _ in range(160):   # it looks every second; a pass in progress gets 30 s
+            if not runner_alive(d):
+                break
+            time.sleep(0.25)
+        if runner_alive(d):
+            stop_group({"pid": int(d["pid"]), "lstart": d.get("pid_started") or ""})
+            killed = True
+    lock = open(STATE_DIR / "tick.lock", "a")   # a pass still going (a timer's) finishes before the builds are stopped
+    for _ in range(240):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB); break
+        except BlockingIOError:
+            time.sleep(0.25)
+    stopped = []
+    sf = STATE_DIR / "state.json"
+    try:
+        st = json.loads(sf.read_text())
+    except (OSError, ValueError):
+        st = {}
+    for code, r in (st.get("runs") or {}).items():
+        if r.get("pid") and not Path(str(r.get("result")) + ".rc").exists() and alive(r):
+            stop_group(r)
+            r["stopped"] = NOW()
+            stopped.append(code)
+    if stopped:
+        write_atomic(sf, json.dumps(st, indent=1, ensure_ascii=False))
+        event("builds_stopped", cards=stopped)
+    told = ""
+    if stopped and cfg and not problems_of(cfg):
+        try:   # the cards back to Approved now; if the Hub doesn't answer, the next start does it
+            loop = Loop(cfg)
+            for key, prod in (cfg.get("products") or {}).items():
+                for c in loop.hub.cards(key):
+                    if c.get("code") in stopped and c.get("stage") == "Building" and c.get("claimed_by") == loop.lane:
+                        loop.after_build(key, prod, c)
+            loop.save()
+            told = "their cards are back in Approved"
+        except Exception as e:
+            told = f"the Hub couldn't be told ({scrub(e, 120)}); the next start puts their cards back in Approved"
+    runner_write(running=False, stopped_at=ISO(), next_tick_at=None, card=None, builds=builds_now(), stopped_builds=stopped,
+                 last_result="stopped (jarvis-loop stop" + (", the runner was ended" if killed else "") + ")")
+    lock.close()
+    print("stopped: the lane is off and nothing starts it again until `jarvis-loop start`"
+          + (f"\nbuilds stopped: {', '.join(stopped)}" + (f"; {told}" if told else "") if stopped else "")
+          + f"\nstatus: {STATUS_FILE}")
+    return 0
+
+
+def problems_of(cfg):
+    return effective_config(cfg)[1]
+
+
+def show_runner(as_json=False):
+    """The status file, put right when the runner ended without saying so (a log-off, a reboot, a kill)."""
+    d = runner_read()
+    if d.get("running") and not runner_alive(d):
+        d = runner_write(running=False, stopped_at=d.get("stopped_at") or ISO(), next_tick_at=None,
+                         last_result="ended without saying (log-off, reboot or killed); not restarted")
+    if as_json:
+        print(json.dumps(d, indent=1, ensure_ascii=False)); return 0
+    if not d:
+        print(f"never started here ({STATUS_FILE})"); return 0
+    print(f"{'running' if d.get('running') else 'not running'} · lane {d.get('lane')} · {d.get('last_result')}"
+          + (f" · pid {d['pid']} since {d.get('started_at')}" if d.get("running") else f" · stopped {d.get('stopped_at')}")
+          + (" · dry" if d.get("dry") else ""))
+    for b in d.get("builds") or []:
+        print(f"  building {b['card']} ({b.get('product')}) since {b.get('since')}")
+    print(f"  {STATUS_FILE}")
+    return 0
+
+
 def launchd_plist(cfg):
     lane = cfg.get("lane", "me")
     me = Path(__file__).resolve()
@@ -2672,6 +3091,16 @@ def main():
             pf.unlink(missing_ok=True)
         event(cmd + "d", why=" ".join(ARGS[1:]))
         print("lane paused: running builds finish, nothing new starts" if cmd == "pause" else "lane resumed"); return 0
+    if cmd == "running":
+        return show_runner("--json" in ARGS)
+    if cmd == "stop":   # the off switch works whatever state the config is in
+        try:
+            raw = json.loads(CFG_PATH.read_text())
+        except (OSError, ValueError):
+            raw = None
+        if raw:
+            loop_env(raw)
+        return stop(effective_config(raw)[0] if raw else None, raw)
     if not CFG_PATH.exists():
         print(f"jarvis-loop: no {CFG_PATH}; nothing to do"); return 0
     try:
@@ -2681,7 +3110,59 @@ def main():
     if cmd in ("on", "off"):
         raw["enabled"] = cmd == "on"; write_atomic(CFG_PATH, json.dumps(raw, indent=2, ensure_ascii=False) + "\n")
         print(f"loop {cmd}"); return 0
+    loop_env(raw)   # the loop's own Claude home and agents, when loop.json names them
     cfg, problems, warnings = effective_config(raw)
+    if cmd in ("start", "runner"):
+        if problems:
+            print("\n".join(f"✗ {p}" for p in problems) + "\nnot started"); return 1
+        every = float(opt("--every", str(cfg.get("every_min") or 10)))
+        if cmd == "runner":
+            return runner(cfg, every, DRY)
+        return start(cfg, raw, DRY, every, "--foreground" in ARGS)
+    if cmd == "claude":   # Claude Code in the loop's own home: log in there (/login), add the Hub (mcp add)
+        ch = expand(cfg.get("claude_config_dir"))
+        if not ch:
+            print("set claude_config_dir in loop.json first (a new folder, e.g. ~/.local/share/jarvis/loop/claude)"); return 2
+        if not_own_home(ch):
+            print(f"{ch} is, holds or sits in your own Claude home ({not_own_home(ch)}): give the loop a new folder"); return 2
+        if not (ch / HOME_MARK).exists():
+            if ch.exists() and any(ch.iterdir()):
+                print(f"{ch} already has things in it and wasn't made by the loop: give the loop a new folder"); return 2
+            ch.mkdir(parents=True, exist_ok=True)
+            (ch / HOME_MARK).write_text(f"made by jarvis-loop {ISO()}: the agent loop's own Claude home\n")
+        try:
+            return subprocess.run(["claude", *ARGS[1:]]).returncode
+        except OSError:
+            print("claude isn't on PATH: install Claude Code first"); return 127
+    if cmd == "agent":   # jarvis-agent with the loop's own agents and Claude home (seed, list)
+        if not cfg.get("agents_file"):
+            print("set agents_file in loop.json first (e.g. ~/.config/jarvis/loop-agents.json)"); return 2
+        return subprocess.run([str(BIN / "jarvis-agent"), *ARGS[1:]]).returncode
+    if cmd == "checkout":   # a checkout of the loop's own: a git worktree of yours, under `worktrees`
+        key, src = (ARGS[1] if len(ARGS) > 1 else ""), expand(opt("--from"))
+        prod = (cfg.get("products") or {}).get(key)
+        if not prod or not src or not cfg.get("agents_file"):
+            print("jarvis-loop checkout <product> --from <your checkout of it>  (needs agents_file and the product in loop.json)")
+            return 2
+        wt, base = worktrees_dir(cfg) / key, prod.get("base") or "dev"
+        if wt.exists():
+            print(f"{wt} is already there"); return 1
+        wt.parent.mkdir(parents=True, exist_ok=True)
+        for a in (["fetch", "-q", "origin", base], ["worktree", "add", "--detach", str(wt), f"origin/{base}"]):
+            r = subprocess.run(["git", "-C", str(src), *a], capture_output=True, text=True)
+            if r.returncode:
+                print(f"git {a[0]} failed: {scrub(r.stderr.strip(), 300)}"); return 1
+        af = expand(cfg["agents_file"])
+        try:
+            agents = json.loads(af.read_text())
+        except (OSError, ValueError):
+            agents = {}
+        name = prod.get("agent") or key
+        agents[name] = dict(agents.get(name) or {}, title=(agents.get(name) or {}).get("title") or key, product=key,
+                            repo=wt.as_posix(), base=base)
+        af.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(af, json.dumps(agents, indent=2, ensure_ascii=False) + "\n")
+        print(f"the loop's checkout of {key}: {wt} (origin/{base}); next: jarvis-loop agent seed {name}"); return 0
     if cmd == "config":
         if "--json" in ARGS:
             print(json.dumps({"config": cfg, "problems": problems, "warnings": warnings}, indent=1, ensure_ascii=False))

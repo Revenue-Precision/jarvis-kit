@@ -112,6 +112,45 @@ Steps that don't block the build, like a destructive DB step to run after the me
 5. **Switch it on:** `jarvis-loop on`, then:
    - macOS: `jarvis-loop launchd --install`;
    - Linux: `systemctl --user enable --now jarvis-loop.timer`.
+   - Windows: `jarvis-loop start` (no timer; [below](#on-windows-jarvis-loop-start-and-stop)).
+
+## On Windows: `jarvis-loop start` and `stop`
+Windows has no timer for the loop. One background process, the **runner**, does a pass every `every_min` (10) minutes
+while you work, until you stop it. Nothing starts it again by itself: no Task Scheduler task, no login item, no watchdog.
+- **`jarvis-loop start`** switches the lane on and starts the runner (`--dry`: dry passes that claim, build and write
+  nothing, and need no Claude login; `--foreground` keeps it in this terminal).
+- **`jarvis-loop stop`** is the one off switch: the lane goes off, the runner ends, and every build it has running is
+  stopped with everything it started. Their cards go back to Approved, which isn't an attempt (now if the Hub answers,
+  else at the next start). The loop's checkout is left as the build had it; the next build puts it right.
+- **The status file** for any program to read: `~/.local/state/jarvis/loop-status.json` (`JARVIS_LOOP_STATUS_FILE`
+  moves it). `running`, `pid`, `pid_started`, `lane`, `hub_lane`, `products`, `dry`, `every_min`, `started_at`,
+  `stopped_at`, `card` (the card being built, or null), `builds`, `last_tick_at`, `next_tick_at`, `last_result`,
+  `stopped_builds`, `claude_config_dir`, `account`, `updated_at`. It's written on start, after every pass, on stop and
+  when the runner ends or crashes. `running: true` with a pid that's gone means it was killed (a log-off, a reboot);
+  `jarvis-loop running` puts the file right and prints it.
+
+**It keeps to itself.** `start` refuses until all of this holds:
+- **Its own Claude home:** `claude_config_dir` in loop.json, a new folder made by `jarvis-loop claude` (never `~/.claude`,
+  your home folder, or the Claude home of the terminal that runs it). Every Claude run of the loop uses it
+  (`CLAUDE_CONFIG_DIR`), so your own settings, sessions and logins are never touched. Log in there with
+  `jarvis-loop claude` and `/login`, with the account the loop should spend; `account` (an email) makes `start` check it.
+  Add the Hub there too: `jarvis-loop claude mcp add --scope user --transport http hub <url> --header "Authorization: Bearer rpmcp_…"`.
+- **Its own agents and checkouts:** `agents_file` (e.g. `~/.config/jarvis/loop-agents.json`) and, for every product, a
+  git worktree of its own under `worktrees` (default `~/.local/share/jarvis/loop/worktrees`):
+  `jarvis-loop checkout <product> --from <your checkout>`, then `jarvis-loop agent seed <product>`. A worktree shares
+  its repo's `.git` with your checkout, so Jarvis's one-job-per-checkout lock and the stash list are shared too.
+- **One lane:** `lane` names the loop (its claims are `loop:<lane>`). With `"hub_lanes": true` it claims only products
+  that the Hub's products table (`rp_builder.products.lane`) puts in `hub_lane` (default: `lane`). If the Hub can't
+  say, it claims nothing that pass. Don't reuse a lane name that runs on another machine (the Mac mini's `alex`, `sam`):
+  each machine forgets builds it didn't start.
+
+```json
+{"enabled": false, "lane": "<this machine's lane>", "me": "<reviewer>", "hub_lanes": true, "hub_lane": "<a Hub lane>",
+ "claude_config_dir": "~/.local/share/jarvis/loop/claude", "account": "<email>",
+ "agents_file": "~/.config/jarvis/loop-agents.json", "products": {"<key>": {"repo": "org/name"}}}
+```
+Then `jarvis-loop doctor`, `jarvis-loop start --dry`, `jarvis-loop running`, `jarvis-loop stop`; `jarvis-loop start`
+when you're ready. The runner's own log is `~/.local/state/jarvis/loop/runner.log`.
 
 ## v2: one agent per role, and a report per run
 *(7 Dec 2026, being tried out; the design is in the v2 brief. The dispatcher above still runs v1.)*
@@ -168,9 +207,10 @@ Vercel blocks builds of commits whose author isn't a deploying team member (docs
 ## Files
 | File | What it is |
 |---|---|
-| `jarvis-loop` | the dispatcher (`tick`, `status`, `log`, `config`, `simulate`, `rehearse`, `doctor`, `review`, `pause`/`resume`, `launchd`, `on`/`off`) |
+| `jarvis-loop` | the dispatcher (`tick`, `status`, `log`, `config`, `simulate`, `rehearse`, `doctor`, `review`, `pause`/`resume`, `launchd`, `on`/`off`, and the runner: `start`, `stop`, `running`, `claude`, `checkout`, `agent`) |
 | `jarvis-loop-check` | the Stop hook (checks as defined on the base branch) |
 | `jarvis-human` | For you: loop cards that need you, and steps from agents |
 | `loop.json` | the lane's config |
 | `~/.local/state/jarvis/loop/` | `events.jsonl` (the log), `status.json`, `state.json`, `runs/`, the hook settings |
 | `jarvis-loop.service` / `.timer` | Linux timer (`KillMode=process`, so builds outlive the pass) |
+| `~/.local/state/jarvis/loop-status.json` | the runner's status file (`jarvis-loop start` / `stop`, Windows) |

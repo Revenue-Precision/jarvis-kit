@@ -81,9 +81,9 @@ self	jarvis-autonomy-report	shared
 self	jarvis-personal	shared
 self	jarvis-self-report	shared	app names include Windows programs (chrome, WindowsTerminal, Code ...); the dictation section is empty without a Superwhisper history
 self	jarvis-self-timeline	ported	looks at the window in front and the last input once a second (no Hyprland events); same files, same report
-core	jarvis-human	later	For you: came with main on 14/12/2026 and has not run on Windows yet
-work	jarvis-loop	later	the agent loop: came with main on 14/12/2026 and has not run on Windows yet (it uses ps -o lstart)
-work	jarvis-loop-check	later	the loop's Stop hook: comes with jarvis-loop
+core	jarvis-human	shared	For you; installed because jarvis-loop reads agents' questions with its parser (tested on Windows, tests/windows.sh part 9); the For you list itself has not run on Windows yet
+work	jarvis-loop	shared	the agent loop: on Windows `jarvis-loop start` runs it (a pass every every_min minutes) until `jarvis-loop stop`, the one off switch; no Task Scheduler task, nothing restarts it. Its own Claude home, agents and git worktrees; status file ~/.local/state/jarvis/loop-status.json; a build's start time from Windows (no ps -o lstart). Start, stop, the status file and a dry pass tested (tests/windows.sh part 9); a real build not run on Windows yet
+work	jarvis-loop-check	shared	the loop's Stop hook: Claude Code runs it through Git Bash (the path is written with forward slashes); not run inside a real Windows build yet
 work	jarvis-db-migrate	later	comes with jarvis-loop
 work	jarvis-watchdog	later	the Ops watchdog: came with main on 14/12/2026 and has not run on Windows yet
 core	jarvis-image	later	the Nano Banana picture studio (Node): came with the one code base on 17/12/2026 and has not run on Windows yet

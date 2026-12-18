@@ -9,6 +9,7 @@
 #                                     (if you have its session open, the run works on a copy of it: --fork-session)
 #                                     Stop it: jarvis-jobs stop <id> (jarvis-jobs list shows the id)
 # Agents: ~/.config/jarvis/agents.json  {name: {title, short, repo, product, session, base}}. Notes: ~/.local/share/jarvis/agents/<name>/notes.md
+# (JARVIS_AGENTS_FILE and JARVIS_AGENTS_DIR name others: jarvis-loop's runner keeps its own agents, with their own checkouts)
 # Headless (JARVIS_HEADLESS=1, the server module): no windows; the agent commits on jarvis/* branches but cannot push or
 # open PRs (it has no GitHub credentials); jarvis-server publishes its branches as PRs into dev afterwards. Claude runs
 # with ~/.config/jarvis/server/claude-settings.json (deny rules) and a headless Playwright browser.
@@ -57,8 +58,9 @@ co_restore() {   # idempotent; returns 1 (and says why on stderr) if the checkou
   return 0
 }
 # --- end shared checkout ---
-CFG=~/.config/jarvis/agents.json
-AGROOT=~/.local/share/jarvis/agents
+# JARVIS_AGENTS_FILE / JARVIS_AGENTS_DIR: another set of agents (jarvis-loop's runner has its own, with its own checkouts)
+CFG=${JARVIS_AGENTS_FILE:-$HOME/.config/jarvis/agents.json}
+AGROOT=${JARVIS_AGENTS_DIR:-$HOME/.local/share/jarvis/agents}
 get() { jq -r --arg n "$1" --arg k "$2" '.[$n][$k] // empty' "$CFG"; }
 session_open() {   # is this session open right now: in a terminal (Jarvis's hooks), or as a Claude Code background session?
   if [ -x ~/.local/bin/jarvis-sessions ] &&
@@ -345,7 +347,7 @@ EOF
   # Model: background runs (autopilot, JARVIS_QUIET=1) use Sonnet; tasks you give directly use Opus. JARVIS_AGENT_MODEL overrides.
   MODEL=${JARVIS_AGENT_MODEL:-}; [ -z "$MODEL" ] && { [ "${JARVIS_QUIET:-}" = 1 ] && MODEL=claude-sonnet-5-5 || MODEL=claude-opus-5-5; }
   # Compact a long session before resuming it: live context = bytes since the last compaction boundary.
-  sf=$(ls ~/.claude/projects/*/"$sess".jsonl 2>/dev/null | head -1); live=0
+  sf=$(ls "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$sess".jsonl 2>/dev/null | head -1); live=0
   [ -n "$sf" ] && live=$(tac "$sf" | awk '/"subtype":"compact_boundary"/{exit} {b+=length($0)+1} END{print b+0}')
   if [ "$live" -gt $((15*1024*1024)) ]; then
     (cd "$repo" && JARVIS_CLAUDE_JSON= timeout 900 ~/.local/bin/jarvis-claude "agent-compact:$n" -p "/compact" --resume "$sess" --model claude-sonnet-5-5 </dev/null 8>&- 9>&- >>"$A/compact.log" 2>&1)

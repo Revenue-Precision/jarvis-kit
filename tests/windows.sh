@@ -16,6 +16,8 @@
 #   JARVIS_TEST_KEEP=1 ...      keep the throwaway folder (its path is printed)
 #   JQ_DIR=<folder with jq.exe> use that jq (the job tests are skipped when there is none)
 set -uo pipefail
+# A Claude home of yours named in this terminal (CLAUDE_CONFIG_DIR) is never used here: everything runs in the throwaway HOME
+unset CLAUDE_CONFIG_DIR
 # Everything here is a team install, as every install was before the choice existed (see docs/OUTSIDE-INSTALL.md).
 export JARVIS_TEAM=1
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) echo "tests/windows.sh runs on Windows, in Git Bash"; exit 0 ;; esac
@@ -46,9 +48,10 @@ cat > "$FAKE/claude" <<'EOF'
 #!/bin/bash
 # logs how it was called; answers by what the prompt looks like
 in=""; [ -t 0 ] || in=$(cat)
-{ echo "ARGS $*"; echo "STDIN ${in:0:200}"; } >> "${FAKE_STATE:?}/claude.log"
+{ echo "ARGS $*"; echo "STDIN ${in:0:200}"; echo "CCD ${CLAUDE_CONFIG_DIR:-}"; echo "CWD $PWD"; } >> "${FAKE_STATE:?}/claude.log"
 all="$* $in"
 case $all in
+  *"Hub card"*) sleep 600 ;;   # an agent-loop build: runs until the loop stops it
   *"auth status"*) echo '{"loggedIn": true}'; exit 0 ;;
   *"delegated job"*) res=$'SPOKEN: The job is done, sir.\n---\n# Report\nAll good.' ;;
   *"===MD==="*|*"morning brief"*|*"Morning brief"*) res=$'Good morning. Two things today.\n===MD===\n# Brief\n## Today\'s three\n- one\n===TASKS===\nReview the release notes today | x' ;;
@@ -440,6 +443,92 @@ E "systemctl --user enable jarvis-talkkey.service" >/dev/null 2>&1
 check "...a talk key without its task is something to fix, with the command that makes it" "grep -q 'systemctl --user enable --now jarvis-talkkey.service' '$T/doctor-tk.log' && grep -qE 'thing\\(s\\) to fix' '$T/doctor-tk.log' && E 'systemctl --user is-enabled --quiet jarvis-talkkey.service'"
 bash "$KIT/tests/windows-sandbox.sh" "$T/sbx" > "$T/sbx.log" 2>&1
 check "tests/windows-sandbox.sh: a Sandbox config with the kit, Git and Python mapped read-only, and a start script" "'$PYW' -c 'import sys,xml.etree.ElementTree as E; E.parse(sys.argv[1])' \"\$(cygpath -w '$T/sbx/jarvis-sandbox.wsb')\" && [ \$(grep -c '<ReadOnly>true</ReadOnly>' '$T/sbx/jarvis-sandbox.wsb') = 4 ] && grep -qF '<Command>C:\jarvis-sandbox\start.cmd</Command>' '$T/sbx/jarvis-sandbox.wsb' && grep -q 'install-windows.ps1' '$T/sbx/start.cmd' && [ \$(tr -cd '\r' < '$T/sbx/start.cmd' | wc -c) -gt 0 ]"   # CRLF for cmd.exe (Git Bash's grep hides \r, so count them)
+
+echo "== 7c. the agent loop: start, status file, stop (a pretend Hub and stand-in Claude: no real card, no network)"
+LJ=$H/.config/jarvis; LS=$ST/loop; LSTAT=$ST/loop-status.json; HUBF=$T/loop-hub.json
+git init -q --bare -b dev "$T/shop.git" && git clone -q "$T/shop.git" "$T/shop-yours" 2>/dev/null &&
+  git -C "$T/shop-yours" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one && git -C "$T/shop-yours" push -q origin HEAD:dev 2>/dev/null
+cp -r "$T/shop-yours" "$T/other-yours"
+cat > "$LJ/loop.json" <<'JEOF'
+{"enabled": false, "lane": "test", "me": "Kim", "hours": [0, 24], "weekends": true, "every_min": 0.05,
+ "hub_lanes": true, "hub_lane": "alex", "claude_config_dir": "~/.local/share/jarvis/loop/claude",
+ "agents_file": "~/.config/jarvis/loop-agents.json",
+ "products": {"shop": {"repo": "org/shop", "base": "dev"}, "other": {"repo": "org/other", "base": "dev"}}}
+JEOF
+cat > "$HUBF" <<'JEOF'
+{"tasks": [{"id": "t26-1", "code": "T26-1", "title": "Fix the cart", "product": "shop", "stage": "Approved", "status": "sprint", "size": "S", "loop_attempts": 0},
+           {"id": "t26-2", "code": "T26-2", "title": "Not this lane's", "product": "other", "stage": "Approved", "status": "sprint", "size": "S", "loop_attempts": 0}],
+ "comments": [], "products": [{"key": "shop", "lane": "alex", "active": true}, {"key": "other", "lane": "sam", "active": true}]}
+JEOF
+PYL=$(E 'echo "$JARVIS_PYTHON"')   # the real Python
+LE() { E "JARVIS_LOOP_HUB_FAKE='$(cygpath -w "$HUBF")' JARVIS_WEEKEND=1 $1"; }
+st() { "$PYL" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2], {}, {"d": d}))' "$(cygpath -w "$LSTAT")" "$1" 2>/dev/null; }
+hub() { "$PYL" -c 'import json,sys; d=json.load(open(sys.argv[1])); t={x["code"]: x for x in d["tasks"]}; print(eval(sys.argv[2], {}, {"t": t, "d": d}))' "$(cygpath -w "$HUBF")" "$1" 2>/dev/null; }
+check "jarvis-loop and its Stop hook are installed, through jrun-py" "head -1 '$B/jarvis-loop' | grep -qx '#!/bin/bash $WS/jrun-py' && [ -x '$B/jarvis-loop-check' ] && [ -x '$B/jarvis-human' ]"
+check "...no timer for it on Windows (nothing starts it by itself)" "grep -q 'jarvis-eod\\.timer' '$H/.local/share/jarvis-kit/manifest' && ! grep -q 'jarvis-loop\\.\\(timer\\|service\\)' '$H/.local/share/jarvis-kit/manifest' && ! grep 'enable --now' '$T/install.log' | grep -q jarvis-loop"
+LE "'$B/jarvis-loop' start --dry" > "$T/loop-start0.log" 2>&1; rc=$?
+check "start refuses without the loop's own Claude home, agents and checkouts" "[ $rc != 0 ] && grep -q 'not started' '$T/loop-start0.log' && grep -q \"wasn't made by the loop\" '$T/loop-start0.log' && grep -q 'shop: no agent' '$T/loop-start0.log' && [ ! -e '$LSTAT' ]"
+LE "'$B/jarvis-loop' claude --version" < /dev/null > "$T/loop-claude.log" 2>&1
+check "jarvis-loop claude makes the loop's own Claude home and runs Claude there" "[ -f '$H/.local/share/jarvis/loop/claude/.jarvis-loop-home' ] && grep -q 'ARGS --version' '$T/claude.log'"
+sed 's#~/.local/share/jarvis/loop/claude#~/.claude#' "$LJ/loop.json" > "$T/loop-own.json"
+E "JARVIS_LOOP_CONFIG='$(cygpath -w "$T/loop-own.json")' '$B/jarvis-loop' claude --print-me" < /dev/null > "$T/loop-own.log" 2>&1
+check "...never your own ~/.claude" "grep -q 'your own Claude home' '$T/loop-own.log' && ! grep -q 'print-me' '$T/claude.log'"
+LE "'$B/jarvis-loop' checkout shop --from '$T/shop-yours'" > "$T/loop-co.log" 2>&1
+LE "'$B/jarvis-loop' checkout other --from '$T/other-yours'" >> "$T/loop-co.log" 2>&1
+check "jarvis-loop checkout: a git worktree of its own, written to its own agents file" "[ -d '$H/.local/share/jarvis/loop/worktrees/shop/.git' ] || [ -f '$H/.local/share/jarvis/loop/worktrees/shop/.git' ] && grep -q 'worktrees/shop' '$LJ/loop-agents.json' && git -C '$T/shop-yours' worktree list | grep -q 'worktrees/shop'"
+HSUM=$(sha256sum < "$HUBF")
+LE "'$B/jarvis-loop' start --dry" > "$T/loop-start1.log" 2>&1
+check "start --dry: the runner runs, and says where its status file is" "grep -q 'started (dry' '$T/loop-start1.log' && grep -q 'loop-status.json' '$T/loop-start1.log'"
+check "...the status file: running, its pid, lane, dry, when it started" "[ \"\$(st 'd[\"running\"] and d[\"lane\"] == \"loop:test\" and d[\"dry\"] and bool(d[\"pid\"]) and bool(d[\"started_at\"])')\" = True ]"
+waitfor "[ \"\$(st 'd[\"last_result\"]')\" = 'pass ok' ]"
+check "...a pass ran: it would claim the lane's card, and not the other lane's product" "grep -q 'claim_task.*T26-1' '$LS/runner.log' && grep -q \"other: not in the Hub's lane\" '$LS/runner.log' && ! grep -q 'T26-2' '$LS/runner.log'"
+check "...and wrote nothing to the Hub (dry)" "[ \"\$(sha256sum < '$HUBF')\" = '$HSUM' ]"
+LE "'$B/jarvis-loop' start --dry" > "$T/loop-start2.log" 2>&1
+check "a second start is refused while it runs" "grep -q 'already running' '$T/loop-start2.log'"
+RPID=$(st 'd["pid"]')
+LE "'$B/jarvis-loop' stop" > "$T/loop-stop1.log" 2>&1
+check "jarvis-loop stop: the runner is gone, the status file says so" "grep -q '^stopped' '$T/loop-stop1.log' && [ \"\$(st 'd[\"running\"]')\" = False ] && st 'd[\"last_result\"]' | grep -q stopped && ! tasklist.exe //FI 'PID eq $RPID' //NH | grep -q '$RPID'"
+n1=$(grep -c -- '--- pass' "$LS/runner.log"); sleep 5
+check "...and it stays stopped (no pass after it)" "[ \"\$(grep -c -- '--- pass' '$LS/runner.log')\" = '$n1' ] && [ \"\$(st 'd[\"running\"]')\" = False ] && [ -f '$LS/runner.stop' ]"
+"$PYL" - "$(cygpath -w "$LJ/loop.json")" <<'PYEOF'
+import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["account"] = "someone@example.com"; json.dump(d, open(p, "w"))
+PYEOF
+LE "'$B/jarvis-loop' start" > "$T/loop-start3.log" 2>&1
+check "a real start checks the account the loop's Claude home is logged in as (the setting)" "grep -q 'but account is someone@' '$T/loop-start3.log' && [ \"\$(st 'd[\"running\"]')\" = False ]"
+if [ "$HAVE_JQ" = 1 ]; then
+  "$PYL" - "$(cygpath -w "$LJ/loop.json")" "$(cygpath -w "$LJ/loop-agents.json")" <<'PYEOF'
+import json, sys
+d = json.load(open(sys.argv[1])); d.pop("account"); json.dump(d, open(sys.argv[1], "w"))
+a = json.load(open(sys.argv[2])); [v.update(session="00000000-0000-0000-0000-000000000001") for v in a.values()]; json.dump(a, open(sys.argv[2], "w"))
+PYEOF
+  YOURS_HEAD=$(git -C "$T/shop-yours" rev-parse --abbrev-ref HEAD)
+  LE "'$B/jarvis-loop' start" > "$T/loop-start4.log" 2>&1
+  waitfor "[ \"\$(st 'd[\"card\"]')\" = T26-1 ]" || waitfor "[ \"\$(st 'd[\"card\"]')\" = T26-1 ]"
+  check "a real start (stand-in Claude): the lane is on, the card is claimed and its build runs, the status file names it" "grep -q '\"enabled\": true' '$LJ/loop.json' && [ \"\$(hub 't[\"T26-1\"][\"stage\"], t[\"T26-1\"][\"claimed_by\"]')\" = \"('Building', 'loop:test')\" ] && [ \"\$(st 'd[\"card\"]')\" = T26-1 ]"
+  waitfor "grep -q 'Hub card T26-1' '$T/claude.log'"
+  check "...the build runs Claude in the loop's own home, in the loop's own checkout (yours untouched)" "grep -q 'CCD .*jarvis.loop.claude' '$T/claude.log' && grep -q 'CWD .*worktrees/shop' '$T/claude.log' && [ \"\$(git -C '$T/shop-yours' rev-parse --abbrev-ref HEAD)\" = '$YOURS_HEAD' ]"
+  check "...the other lane's card is never touched" "[ \"\$(hub 't[\"T26-2\"].get(\"claimed_by\")')\" = None ]"
+  BPID=$(st 'd["builds"][0]["pid"]')
+  LE "'$B/jarvis-loop' stop" > "$T/loop-stop2.log" 2>&1
+  sleep 1
+  check "...everything the build started is gone too (Git Bash's own children included)" "! for p in /proc/[0-9]*; do tr '\\0' ' ' < \$p/cmdline 2>/dev/null; echo; done | grep -q '^sleep 600'"
+  check "stop: the build is stopped and its card goes back to Approved (not an attempt)" "grep -q 'builds stopped: T26-1' '$T/loop-stop2.log' && [ \"\$(hub 't[\"T26-1\"][\"stage\"], t[\"T26-1\"].get(\"loop_attempts\") or 0')\" = \"('Approved', 0)\" ] && ! tasklist.exe //FI 'PID eq $BPID' //NH | grep -q '$BPID'"
+  check "...the lane is off, the status file says stopped, with the stopped build" "grep -q '\"enabled\": false' '$LJ/loop.json' && [ \"\$(st 'd[\"running\"], d[\"stopped_builds\"]')\" = \"(False, ['T26-1'])\" ]"
+  sleep 4
+  check "...and nothing starts again by itself" "[ \"\$(st 'd[\"running\"]')\" = False ] && [ \"\$(hub 't[\"T26-1\"][\"stage\"]')\" = Approved ]"
+else
+  skipped "the loop's real start and stop with a build (needs jq for jarvis-agent)"
+fi
+E "'$B/jarvis-loop' simulate" > "$T/loop-sim.log" 2>&1
+check "jarvis-loop simulate: the whole loop on a fake world ends where it should on Windows" "grep -q 'every scenario ended where it should' '$T/loop-sim.log'"
+cat > "$T/human.py" <<'PYEOF'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("jarvis_human", sys.argv[1])
+spec = importlib.util.spec_from_loader("jarvis_human", loader); mod = importlib.util.module_from_spec(spec); loader.exec_module(mod)
+steps = mod.steps_in("SPOKEN: done\n---\n## Decisions (for Kim)\n- Which price? I'd pick 9 EUR.\n", "Kim")
+sys.exit(0 if steps and "Which price" in steps[0][1] else 1)
+PYEOF
+check "jarvis-human's parser (how the loop reads an agent's questions) runs on Windows" "E \"python3 '\$(cygpath -w '$T/human.py')' '\$(cygpath -w '$B/jarvis-human')'\""
 
 echo "== 8. uninstall"
 E "systemctl --user enable jarvis-eod.timer" >/dev/null 2>&1   # a job switched on after the install: uninstall must find it too

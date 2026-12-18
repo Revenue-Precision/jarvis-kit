@@ -31,6 +31,7 @@ The same bash scripts as on Omarchy and the Mac, through the Windows stand-ins.
 | Self: `jarvis-self-report`, `jarvis-personal`, `jarvis-autonomy-report` | the same scripts; the report reads the Windows timeline (Windows program names added) |
 | `voice-command`, `jarvis-hud` | `voice-command` runs as on Omarchy with the Windows part sourced (one-line seam next to the Mac's); `jarvis-hud` writes what Jarvis is doing for the island to come. A spoken command through a pretend Claude: test written, not run yet (no jq) |
 | Agents: `jarvis-agent`, `jarvis-recent` | `open` goes through `jarvis-term` and `jarvis-sessions` (tested); `jarvis-agent list` and `open`: test written, not run yet (no jq) |
+| The agent loop: `jarvis-loop`, `jarvis-loop-check`, `jarvis-human` | no timer on Windows: `jarvis-loop start` runs it until `jarvis-loop stop`, the one off switch (nothing restarts it). Its own Claude home, agents and git worktrees, one lane; a status file for other programs. Tested with a pretend Hub and a stand-in Claude (start, a dry pass, a claimed card's build, stop, stays stopped); a real build not run on Windows yet. See [agent-loop.md](agent-loop.md#on-windows-jarvis-loop-start-and-stop) |
 
 ### A Windows version (ported)
 

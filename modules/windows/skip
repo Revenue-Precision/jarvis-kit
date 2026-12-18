@@ -43,11 +43,10 @@
 .config/systemd/user/jarvis-kit-update.service
 .config/systemd/user/jarvis-kit-update.timer
 # Came with main on 14/12/2026 and not run on Windows yet (PARITY.tsv: later)
-.local/bin/jarvis-human
-.local/bin/jarvis-loop
-.local/bin/jarvis-loop-check
 .local/bin/jarvis-watchdog
 .config/systemd/user/jarvis-watchdog*
+# The agent loop has no timer on Windows: `jarvis-loop start` and `jarvis-loop stop` (docs/agent-loop.md, Windows), so
+# nothing brings it back by itself once stopped
 .config/systemd/user/jarvis-loop*
 .config/systemd/user/jarvis-human*
 # Came with the one code base on 17/12/2026 and not run on Windows yet (PARITY.tsv: later)
