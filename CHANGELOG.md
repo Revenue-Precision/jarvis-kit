@@ -44,6 +44,7 @@
 - **`jarvis-kit setup-local` picks the stronger model on 16 GB.** A computer with 16 to 23 GB now gets `qwen3.5:9b` where it got `qwen3.5:4b`: on a 16 GB M3 it answered 16 of 16 test questions right against 12, at 19 tokens a second against 23. This changes the default for a new `setup-local` run only; a model you already set up stays, and `--model qwen3.5:4b` (or `JARVIS_LOCAL_MODEL`) keeps the smaller one.
 
 ### Fixed
+- **A file path in a Jarvis Chat reply opens the file.** Clicking a link like `/Users/you/report.pdf` or `/Users/you/cards.html` showed "There is no application set to open the URL qrc:/…" on a Mac. It now opens the file with its normal app, or says so if it was moved. Links to web pages are unchanged.
 - **`jarvis-loop doctor` tells you when a product agent was never seeded.** It used to say "ready", and every build then stopped at once with "seed first". The fix it prints is `jarvis-agent seed <name>`.
 - **`jarvis-widgets status` works once installed (Mac).** It stopped with "unbound variable" instead of saying how fresh the widget's list is.
 - **The build loop builds again.** The Hub changed how it answers when a card is claimed, and the loop read every yes as a no: it claimed the approved cards and started none of them.
