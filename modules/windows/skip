@@ -47,3 +47,7 @@
 .config/systemd/user/jarvis-growth*
 .local/bin/jarvis-liability-scan
 .config/systemd/user/jarvis-liability-scan*
+.local/bin/jarvis-better
+.config/systemd/user/jarvis-better*
+.local/bin/jarvis-manager
+.config/systemd/user/jarvis-manager*
