@@ -8,6 +8,14 @@ the commit Vercel builds for production is the owner's and isn't Blocked by the 
   jarvis-release enable              turn it on (records merge_as = your gh login) and start the timer
   jarvis-release disable | pause     turn it off (the timer keeps ticking but does nothing)
   jarvis-release log [N]             the last N log lines (default 30)
+  jarvis-release prune [--dry-run]   delete branches already merged into dev or the production branch, now
+
+Opt-in branch cleanup ("prune_branches": true in release.json; off by default): once a day (prune_every_hours, 24), in
+every repo of the org (prune_scope "org") or only the listed repos ("listed"), a branch is deleted only if ALL hold: it
+isn't dev, main, master, the default branch, a repo's base or dev, or a prune_keep pattern; it isn't protected; no open PR
+uses it as head or base; and either a merged PR's head is exactly its tip, or it has no commit that isn't in dev or the
+production branch and its tip is older than prune_min_age_hours (24). Each deletion is logged with its sha and the command
+that brings it back. Never touches local clones.
 
 Config: ~/.config/jarvis/release.json (repos, production branch, Vercel projects; see its _doc).
 A PR into a repo's production branch merges only if ALL hold: open and not a draft; head is the dev branch of the
@@ -353,11 +361,109 @@ def do_run():
     if not blocker:
         st["skips"] = seen   # (head, reason) per waiting PR, so the log says each reason once
     watch(c, st)
+    if c.get("prune_branches") and not blocker and time.time() - (st.get("last_prune") or 0) > float(c.get("prune_every_hours", 24)) * 3600:
+        do_prune(c, st)
     st["last_run"] = now()
     if not DRY:
         save(ST, st)
     return 0
 
+
+
+# ----------------------------------------------------------------------------------------------------- branch cleanup
+def _ok(r):
+    return r.returncode == 0
+
+
+def prune_repos(c):
+    """[(owner/name, default branch, {configured base, dev})]: every unarchived repo of the org, or the listed ones."""
+    listed = {}
+    for r in c.get("repos", []):
+        s = slug(c, r)
+        if s:
+            listed[s] = {r.get("base") or "", r.get("dev") or c.get("dev_branch") or "dev"}
+    if (c.get("prune_scope") or "org") == "listed" or not c.get("org"):
+        out = []
+        for s, keep in listed.items():
+            try:
+                d = (gh_json("repo", "view", s, "--json", "defaultBranchRef,isArchived") or {})
+            except (RuntimeError, ValueError):
+                continue
+            if not d.get("isArchived"):
+                out.append((s, (d.get("defaultBranchRef") or {}).get("name") or "", keep))
+        return out
+    rows = gh_json("repo", "list", c["org"], "-L", "1000", "--no-archived", "--json", "nameWithOwner,defaultBranchRef") or []
+    return [(x["nameWithOwner"], (x.get("defaultBranchRef") or {}).get("name") or "", listed.get(x["nameWithOwner"], set()))
+            for x in rows]
+
+
+def prune_repo(c, repo, default, keep_extra):
+    """Delete the merged branches of one repo; returns how many went (or would go)."""
+    import calendar, fnmatch, urllib.parse
+    dev = c.get("dev_branch") or "dev"
+    keep = {"dev", "main", "master", dev, default} | {k for k in keep_extra if k}
+    pats = c.get("prune_keep") or []
+    min_age = float(c.get("prune_min_age_hours", 24)) * 3600
+    r = run("gh", "api", "--paginate", f"repos/{repo}/branches?per_page=100", "--jq",
+            '.[] | [.name, .commit.sha, (.protected|tostring)] | @tsv', timeout=120)
+    if not _ok(r):
+        log(f"{repo}: prune: can't list branches: {(r.stderr or r.stdout).strip()[:200]}"); return 0
+    branches = [l.split("\t") for l in r.stdout.splitlines() if l.count("\t") == 2]
+    names = {b[0] for b in branches}
+    cand = [b for b in branches if b[0] not in keep and b[2] != "true" and not any(fnmatch.fnmatchcase(b[0], p) for p in pats)]
+    if not cand:
+        return 0
+    try:
+        busy = set()
+        for p in gh_json("pr", "list", "-R", repo, "--state", "open", "-L", "500", "--json", "headRefName,baseRefName") or []:
+            busy |= {p.get("headRefName"), p.get("baseRefName")}
+        merged = {}
+        for p in gh_json("pr", "list", "-R", repo, "--state", "merged", "-L", "500", "--json", "headRefName,headRefOid") or []:
+            merged.setdefault(p.get("headRefName"), set()).add(p.get("headRefOid"))
+    except (RuntimeError, ValueError) as e:
+        log(f"{repo}: prune: can't list PRs: {e}"); return 0
+    targets = [t for t in dict.fromkeys([dev, default, *sorted(keep_extra)]) if t and t in names]
+    n = 0
+    for name, sha, _ in cand:
+        if name in busy:
+            continue
+        how = "its merged PR's head" if sha in merged.get(name, set()) else ""
+        if not how:
+            into = next((t for t in targets if _ok(x := run("gh", "api", f"repos/{repo}/compare/{urllib.parse.quote(t, safe='')}...{sha}",
+                                                                    "--jq", ".ahead_by", timeout=60)) and x.stdout.strip() == "0"), "")
+            if not into:
+                continue
+            d = run("gh", "api", f"repos/{repo}/commits/{sha}", "--jq", ".commit.committer.date", timeout=60).stdout.strip()
+            try:
+                age = time.time() - calendar.timegm(time.strptime(d[:19], "%Y-%m-%dT%H:%M:%S"))
+            except ValueError:
+                continue
+            if age < min_age:
+                continue
+            how = f"no commits outside {into}"
+        restore = f"gh api repos/{repo}/git/refs -f ref=refs/heads/{name} -f sha={sha}"
+        if DRY:
+            log(f"{repo}: would delete branch {name} ({sha[:10]}, {how})"); n += 1; continue
+        x = run("gh", "api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{urllib.parse.quote(name, safe='/')}", timeout=60)
+        if _ok(x):
+            log(f"{repo}: deleted branch {name} at {sha} ({how}); to bring it back: {restore}", "release-prune")
+            n += 1
+        else:
+            log(f"{repo}: prune: couldn't delete {name}: {(x.stderr or x.stdout).strip()[:200]}")
+    return n
+
+
+def do_prune(c, st=None):
+    """One cleanup pass over every repo (blocked by the same rules as merging)."""
+    try:
+        repos = prune_repos(c)
+    except (RuntimeError, ValueError) as e:
+        log(f"prune: can't list repos: {e}"); return 0
+    total = sum(prune_repo(c, *x) for x in repos)
+    log(f"prune: {'would delete' if DRY else 'deleted'} {total} merged branch(es) in {len(repos)} repo(s)", None if DRY else "release-prune")
+    if st is not None and not DRY:
+        st["last_prune"] = time.time()
+    return total
 
 
 def status():
@@ -371,6 +477,9 @@ def status():
         print(f"not merging: {st['blocker']}")
     reps = [f"{slug(c, r) or r['repo']}→{r['base']}" for r in c.get("repos", []) if r.get("enabled") is not False]
     print(f"{len(reps)} repo(s): " + ", ".join(reps))
+    if c.get("prune_branches"):
+        lp = st.get("last_prune")
+        print(f"branch cleanup: on, every {c.get('prune_every_hours', 24)} h · last " + (time.strftime("%F %T", time.localtime(lp)) if lp else "never"))
     for w in st.get("watch", []):
         print(f"watching: {w['repo']}#{w['pr']} {w['sha'][:8]} → {', '.join(w['projects'])}")
     for k, v in (st.get("skips") or {}).items():
@@ -427,6 +536,19 @@ elif CMD == "enable":
     set_enabled(True)
 elif CMD in ("disable", "pause", "off"):
     set_enabled(False)
+elif CMD == "prune":
+    _c = cfg()
+    _l = gh_login()
+    if os.path.exists(f"{STD}/paused"):
+        sys.exit("jarvis-release: Jarvis is paused (jarvis-ctl resume): not pruning")
+    if not _l or (_c.get("merge_as") and _l != _c["merge_as"]):
+        sys.exit(f"jarvis-release: gh is logged in as {_l or '(nobody / unreachable)'}, not {_c.get('merge_as')}: not pruning")
+    _lock = open(ST + ".lock", "a")
+    fcntl.flock(_lock, fcntl.LOCK_EX)
+    _st = load(ST, {})
+    do_prune(_c, _st)
+    if not DRY:
+        save(ST, _st)
 elif CMD == "log":
     n = int(args[1]) if len(args) > 1 and args[1].isdigit() else 30
     try:
@@ -434,4 +556,4 @@ elif CMD == "log":
     except OSError:
         print("no log yet")
 else:
-    sys.exit(f"jarvis-release: unknown command {CMD} (status, run [--dry-run], enable, disable, log)")
+    sys.exit(f"jarvis-release: unknown command {CMD} (status, run [--dry-run], prune [--dry-run], enable, disable, log)")

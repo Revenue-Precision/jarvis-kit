@@ -110,3 +110,44 @@ out=$(R status)
 check "status shows on/off, login, repos and recent log" "grep -q 'jarvis-release: ON' <<<\"\$out\" && grep -q 'acme/shop→main' <<<\"\$out\" && grep -q 'recent:' <<<\"\$out\""
 out=$(R pause); : > "$FR/gh.log"; out=$(R run)
 check "pause: off again, nothing merges" "jq -e '.enabled == false' '$HR/.config/jarvis/release.json' >/dev/null && ! grep -q 'GH:pr merge' '$FR/gh.log' && grep -q 'disable --now jarvis-release.timer' '$FR/systemctl.log'"
+
+# branch cleanup (prune_branches, opt-in): a separate fake gh with one repo and every kind of branch
+FP=$T/fake-prune; mkdir -p "$FP"
+cat > "$FP/gh" <<'FAKE'
+#!/usr/bin/env bash
+printf 'GH:%s\n' "$*" >> "$FAKE_REL/prune-gh.log"
+case "$*" in
+"api user --jq .login") echo owner ;;
+"repo list acme -L 1000 --no-archived"*) echo '[{"nameWithOwner":"acme/shop","defaultBranchRef":{"name":"main"}}]' ;;
+"api --paginate repos/acme/shop/branches"*) printf '%s\t%s\t%s\n' main s-main false dev s-dev false feat/done s-done false \
+  feat/open s-open false feat/stack s-stack false feat/young s-young false feat/old s-old false feat/work s-work false \
+  release/x s-rel false locked s-lock true ;;
+"pr list -R acme/shop --state open"*) echo '[{"headRefName":"feat/open","baseRefName":"dev"},{"headRefName":"feat/on-stack","baseRefName":"feat/stack"}]' ;;
+"pr list -R acme/shop --state merged"*) echo '[{"headRefName":"feat/done","headRefOid":"s-done"},{"headRefName":"feat/work","headRefOid":"s-older"}]' ;;
+"api repos/acme/shop/compare/"*) case $2 in *s-young|*s-old|*s-stack) echo 0 ;; *) echo 2 ;; esac ;;
+"api repos/acme/shop/commits/s-young --jq"*) date -u +%Y-%m-%dT%H:%M:%SZ ;;
+"api repos/acme/shop/commits/"*) echo 2020-01-01T00:00:00Z ;;
+esac
+exit 0
+FAKE
+chmod +x "$FP/gh"; cp "$FR/vercel" "$FR/systemctl" "$FP/" 2>/dev/null
+P() { HOME=$HR FAKE_REL=$FR PATH="$FP:$PATH" "$JR" "$@" 2>&1 || true; }
+jq '.prune_keep = ["release/*"] | .merge_as = "owner"' "$HR/.config/jarvis/release.json" > "$FR/c" && cp "$FR/c" "$HR/.config/jarvis/release.json"
+: > "$FR/prune-gh.log"; out=$(P prune --dry-run)
+check "prune --dry-run: lists what would go, deletes nothing" "grep -q 'would delete branch feat/done' <<<\"\$out\" && ! grep -q 'GH:api -X DELETE' '$FR/prune-gh.log'"
+: > "$FR/prune-gh.log"; : > "$FR/audit.log"; out=$(P prune)
+gone=$(grep '^GH:api -X DELETE' "$FR/prune-gh.log" | sed 's|.*/heads/||' | sort | tr '\n' ' ')
+check "prune deletes only merged branches: a merged PR's exact tip, or nothing outside dev/main and a day old" "[ '$gone' = 'feat/done feat/old ' ]" || echo "      deleted: $gone"
+check "prune keeps dev/main, protected, prune_keep, open PR heads and bases, young and unmerged branches" "! grep -qE 'heads/(main|dev|locked|release/x|feat/open|feat/stack|feat/young|feat/work)\$' '$FR/prune-gh.log'"
+check "every deleted branch is in the log and audit log with its sha and how to bring it back" "grep -q 'deleted branch feat/old at s-old .*git/refs -f ref=refs/heads/feat/old -f sha=s-old' '$log' && [ \$(grep -c '^release-prune ' '$FR/audit.log') = 3 ]"
+touch "$HR/.local/state/jarvis/paused"; : > "$FR/prune-gh.log"; out=$(P prune)
+check "prune refuses while Jarvis is paused" "! grep -q 'GH:api -X DELETE' '$FR/prune-gh.log' && grep -q paused <<<\"\$out\""
+rm -f "$HR/.local/state/jarvis/paused"
+jq '.enabled = true | .repos = [] | .prune_branches = true' "$HR/.config/jarvis/release.json" > "$FR/c" && cp "$FR/c" "$HR/.config/jarvis/release.json"
+jq '.last_prune = 0' "$HR/.local/state/jarvis/release-state.json" > "$FR/st" && cp "$FR/st" "$HR/.local/state/jarvis/release-state.json"
+: > "$FR/prune-gh.log"; out=$(P run); out2=$(P run)
+check "run: prunes once a day when prune_branches is on, not every tick" "[ \$(grep -c '^GH:repo list' '$FR/prune-gh.log') = 1 ]"
+jq '.prune_branches = false | .last_prune = 0' "$HR/.config/jarvis/release.json" > "$FR/c" && cp "$FR/c" "$HR/.config/jarvis/release.json"
+jq '.last_prune = 0' "$HR/.local/state/jarvis/release-state.json" > "$FR/st" && cp "$FR/st" "$HR/.local/state/jarvis/release-state.json"
+: > "$FR/prune-gh.log"; out=$(P run)
+check "run: no cleanup unless prune_branches is on (the default)" "! grep -q '^GH:repo list' '$FR/prune-gh.log'"
