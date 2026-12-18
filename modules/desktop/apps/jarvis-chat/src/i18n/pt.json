@@ -103,6 +103,7 @@
   "Searching the web for “%1”": "A pesquisar na web por “%1”",
   "Stopped.": "Parado.",
   "That conversation couldn't be opened.": "Não foi possível abrir essa conversa.",
+  "That session isn't one of the conversations here. It may be running in a terminal.": "Essa sessão não é uma das conversas daqui. Pode estar a correr num terminal.",
   "The desktop's file chooser (xdg-desktop-portal) is not available.": "O seletor de ficheiros do ambiente de trabalho (xdg-desktop-portal) não está disponível.",
   "The earlier session couldn't be found, so Jarvis is starting fresh.": "Não foi possível encontrar a sessão anterior, por isso o Jarvis vai começar de novo.",
   "The file chooser failed: %1": "O seletor de ficheiros falhou: %1",
