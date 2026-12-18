@@ -1691,6 +1691,8 @@ def doctor(cfg):
         line(rc == 0 and same, f"{key}: checkout {repo} is {prod.get('repo')}", "clone the repo there, or fix agents.json")
         rc, _ = run("git", "-C", str(repo), "rev-parse", "--verify", "-q", f"origin/{prod.get('base', 'dev')}")
         line(rc == 0, f"{key}: origin/{prod.get('base', 'dev')} exists", f"git -C {repo} fetch origin")
+        line(bool(a.get("session")), f"{key}: agent '{prod.get('agent')}' is seeded (a build stops with \"seed first\" otherwise)",
+             f"jarvis-agent seed {prod.get('agent')}")
         if (prod.get("preview") or {}).get("bypass_env"):
             line(bool(secret(prod["preview"]["bypass_env"])) or None, f"{key}: preview bypass secret {prod['preview']['bypass_env']} set",
                  "optional: Vercel → Settings → Deployment Protection → Protection Bypass for Automation, into ~/.config/jarvis/secrets.env")
