@@ -61,6 +61,12 @@ with Fil's logged-in CLI), and reports:
   **Error** is rebuilt once from the same commit (`vercel redeploy`) before anyone is told. Builds that fail on a download
   (Google Fonts, a package) usually pass the second time; a second Error is reported as above. Off by default.
   reverts.
+- Opt-in: with `"release_scope": "org"` it also covers every other unarchived repo of the org (its default branch is
+  the production branch; no Vercel watch for repos not in the list). `"release_skip"` names repos it must never merge
+  (for example one whose main needs a second person's review).
+- Opt-in: with `"open_release_prs": true`, every 30 minutes a repo whose dev has commits the production branch lacks,
+  and no open dev → production PR, gets one ("Release: dev to production"), which the next pass merges by the same rules.
+  A `hold` label on it stops it. Off by default: then a release still starts with a person opening the PR.
 - Opt-in: with `"prune_branches": true`, once a day it deletes the GitHub branches that are already merged, in every repo
   of the org (`"prune_scope": "listed"` for only the repos in release.json). A branch goes only if its tip is exactly the
   head of a merged PR, or it has no commit outside dev or the production branch and is at least a day old

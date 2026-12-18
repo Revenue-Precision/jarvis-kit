@@ -10,6 +10,11 @@ the commit Vercel builds for production is the owner's and isn't Blocked by the 
   jarvis-release log [N]             the last N log lines (default 30)
   jarvis-release prune [--dry-run]   delete branches already merged into dev or the production branch, now
 
+Opt-in, which repos: "release_scope": "org" also covers every unarchived repo of the org that isn't in repos (base =
+its default branch, no Vercel watch); "release_skip" lists repos never to merge (e.g. one whose main needs a review).
+Opt-in, "open_release_prs": true: every 30 min, a repo whose dev has commits the production branch lacks, and no open
+dev -> production PR, gets one ("Release: dev to production"), which the next pass merges by the rules above.
+
 Opt-in branch cleanup ("prune_branches": true in release.json; off by default): once a day (prune_every_hours, 24), in
 every repo of the org (prune_scope "org") or only the listed repos ("listed"), a branch is deleted only if ALL hold: it
 isn't dev, main, master, the default branch, a repo's base or dev, or a prune_keep pattern; it isn't protected; no open PR
@@ -276,6 +281,55 @@ def watch(c, st):
     st["watch"] = keep
 
 
+# ----------------------------------------------------------------------------------------------------- which repos
+def release_targets(c, st):
+    """The configured repos, plus (release_scope "org") every other unarchived repo of the org, minus release_skip.
+    The org list is cached in the state for an hour."""
+    skip = {x.split("/")[-1].lower() for x in c.get("release_skip") or []}
+    known = {slug(c, r).lower() for r in c.get("repos", []) if slug(c, r)}
+    out = [r for r in c.get("repos", []) if r["repo"].split("/")[-1].lower() not in skip]
+    if (c.get("release_scope") or "listed") != "org" or not c.get("org"):
+        return out
+    cache = st.get("org_repos") or {}
+    if time.time() - cache.get("at", 0) > 3600:
+        try:
+            rows = gh_json("repo", "list", c["org"], "-L", "1000", "--no-archived", "--json", "nameWithOwner,defaultBranchRef") or []
+            cache = {"at": time.time(), "repos": [[x["nameWithOwner"], (x.get("defaultBranchRef") or {}).get("name") or ""] for x in rows]}
+            st["org_repos"] = cache
+        except (RuntimeError, ValueError) as e:
+            log(f"can't list the org's repos: {e}")
+    for name, base in cache.get("repos", []):
+        if base and name.lower() not in known and name.split("/")[-1].lower() not in skip:
+            out.append({"repo": name, "base": base, "vercel": [], "_org": True})
+    return out
+
+
+def open_release_pr(c, r, repo, has_pr):
+    """open_release_prs: a dev -> production PR when dev has commits production lacks and none is open."""
+    dev = r.get("dev") or c.get("dev_branch") or "dev"
+    if has_pr:
+        return
+    x = run("gh", "api", f"repos/{repo}/compare/{r['base']}...{dev}", "--jq", '"\\(.ahead_by) \\(.files|length)"', timeout=60)
+    if x.returncode != 0:
+        return   # no dev branch, or GitHub said no
+    try:
+        ahead, files = (int(v) for v in x.stdout.strip().strip('"').split())
+    except ValueError:
+        return
+    if not ahead or not files:
+        return
+    title = time.strftime("Release: dev to production (%-d %b)")
+    if DRY:
+        log(f"{repo}: would open {title} ({ahead} commit(s) on {dev} not on {r['base']})"); return
+    m = run("gh", "pr", "create", "-R", repo, "--base", r["base"], "--head", dev, "--title", title, "--body",
+            f"{ahead} commit(s) on `{dev}` aren't on `{r['base']}` yet. Opened by jarvis-release (open_release_prs); it merges "
+            f"by the usual rules (collaborator, MERGEABLE, no hold label, the repo's check). Add a `hold` label to stop it.", timeout=60)
+    if m.returncode == 0:
+        log(f"{repo}: opened {m.stdout.strip()} ({ahead} commit(s) on {dev} not on {r['base']})", "release-open-pr")
+    else:
+        log(f"{repo}: couldn't open a release PR: {(m.stderr or m.stdout).strip()[:200]}")
+
+
 # ----------------------------------------------------------------------------------------------------- one pass
 def do_run():
     c = cfg()
@@ -301,7 +355,8 @@ def do_run():
         st["blocker_logged"] = True
     st["blocker"] = blocker
     seen = {}
-    for r in c.get("repos", []) if not blocker else []:
+    check_open = c.get("open_release_prs") and not blocker and time.time() - (st.get("last_open_check") or 0) > 30 * 60
+    for r in release_targets(c, st) if not blocker else []:
         if r.get("enabled") is False:
             continue
         repo = slug(c, r)
@@ -312,6 +367,9 @@ def do_run():
                           "number,title,url,isDraft,author,headRefName,headRefOid,baseRefName,labels,mergeable,isCrossRepository")
         except (RuntimeError, ValueError) as e:
             log(f"{repo}: can't list PRs: {e}"); continue
+        if check_open:
+            dev = r.get("dev") or c.get("dev_branch") or "dev"
+            open_release_pr(c, r, repo, any(p.get("headRefName") == dev and not p.get("isCrossRepository") for p in prs or []))
         order = c.get("release_prs", [])   # PRs named in release_prs merge in list order
         prs = sorted(prs or [], key=lambda p: order.index(f"{repo}#{p['number']}") if f"{repo}#{p['number']}" in order else len(order))
         for p in prs:
@@ -358,6 +416,8 @@ def do_run():
             if sha and r.get("vercel"):
                 st["watch"].append({"repo": repo, "pr": p["number"], "title": p["title"], "sha": sha, "merged": time.time(),
                                     "projects": list(r["vercel"])})
+    if check_open and not DRY:
+        st["last_open_check"] = time.time()
     if not blocker:
         st["skips"] = seen   # (head, reason) per waiting PR, so the log says each reason once
     watch(c, st)
@@ -477,6 +537,12 @@ def status():
         print(f"not merging: {st['blocker']}")
     reps = [f"{slug(c, r) or r['repo']}→{r['base']}" for r in c.get("repos", []) if r.get("enabled") is not False]
     print(f"{len(reps)} repo(s): " + ", ".join(reps))
+    if (c.get("release_scope") or "listed") == "org":
+        n = len((st.get("org_repos") or {}).get("repos", []))
+        print(f"release_scope org: also every other repo of {c.get('org')} ({n} in the org)"
+              + (f" · never: {', '.join(c['release_skip'])}" if c.get("release_skip") else ""))
+    if c.get("open_release_prs"):
+        print("open_release_prs: on (a dev → production PR is opened when dev has unreleased commits)")
     if c.get("prune_branches"):
         lp = st.get("last_prune")
         print(f"branch cleanup: on, every {c.get('prune_every_hours', 24)} h · last " + (time.strftime("%F %T", time.localtime(lp)) if lp else "never"))

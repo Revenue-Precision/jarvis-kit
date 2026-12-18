@@ -151,3 +151,35 @@ jq '.prune_branches = false | .last_prune = 0' "$HR/.config/jarvis/release.json"
 jq '.last_prune = 0' "$HR/.local/state/jarvis/release-state.json" > "$FR/st" && cp "$FR/st" "$HR/.local/state/jarvis/release-state.json"
 : > "$FR/prune-gh.log"; out=$(P run)
 check "run: no cleanup unless prune_branches is on (the default)" "! grep -q '^GH:repo list' '$FR/prune-gh.log'"
+
+# release_scope "org", release_skip and open_release_prs (opt-in): every repo of the org, a release PR when dev is ahead
+FS=$T/fake-scope; mkdir -p "$FS"
+cat > "$FS/gh" <<'FAKE'
+#!/usr/bin/env bash
+printf 'GH:%s\n' "$*" >> "$FAKE_REL/scope-gh.log"
+case "$*" in
+"api user --jq .login") echo owner ;;
+"repo list acme -L 1000 --no-archived"*) echo '[{"nameWithOwner":"acme/shop","defaultBranchRef":{"name":"main"}},{"nameWithOwner":"acme/extra","defaultBranchRef":{"name":"main"}},{"nameWithOwner":"acme/skipme","defaultBranchRef":{"name":"main"}},{"nameWithOwner":"acme/empty","defaultBranchRef":null}]' ;;
+"pr list"*) echo '[]' ;;
+"api repos/acme/extra/compare/main...dev"*) echo '3 2' ;;
+"api repos/acme/shop/compare/main...dev"*) echo '0 0' ;;
+"api repos/"*"/compare/"*) exit 1 ;;
+"pr create"*) echo "https://github.com/acme/extra/pull/9" ;;
+esac
+exit 0
+FAKE
+chmod +x "$FS/gh"; cp "$FR/vercel" "$FR/systemctl" "$FS/" 2>/dev/null
+S() { HOME=$HR FAKE_REL=$FR PATH="$FS:$PATH" "$JR" "$@" 2>&1 || true; }
+jq '.enabled = true | .merge_as = "owner" | .prune_branches = false | .repos = [{"repo":"shop","base":"main","vercel":["shop-web"]}] | .release_scope = "org" | .release_skip = ["skipme"] | .open_release_prs = true' \
+  "$HR/.config/jarvis/release.json" > "$FR/c" && cp "$FR/c" "$HR/.config/jarvis/release.json"
+jq '.last_open_check = 0 | .org_repos = {}' "$HR/.local/state/jarvis/release-state.json" > "$FR/st" && cp "$FR/st" "$HR/.local/state/jarvis/release-state.json"
+: > "$FR/scope-gh.log"; out=$(S run --dry-run)
+check "open_release_prs --dry-run: says it would open one, opens nothing" "grep -q 'acme/extra: would open Release: dev to production' '$log' && ! grep -q '^GH:pr create' '$FR/scope-gh.log'"
+: > "$FR/scope-gh.log"; : > "$FR/audit.log"; out=$(S run)
+check "release_scope org: the org's other repos are checked too, release_skip and repos with no branch are not" "grep -q '^GH:pr list -R acme/extra --base main' '$FR/scope-gh.log' && ! grep -q 'acme/skipme' '$FR/scope-gh.log' && ! grep -q 'acme/empty' '$FR/scope-gh.log'"
+check "open_release_prs: a dev -> main PR where dev is ahead and none is open, none where dev is level" "grep -q '^GH:pr create -R acme/extra --base main --head dev' '$FR/scope-gh.log' && ! grep -q '^GH:pr create -R acme/shop' '$FR/scope-gh.log' && grep -q '^release-open-pr ' '$FR/audit.log'"
+: > "$FR/scope-gh.log"; out=$(S run)
+check "open_release_prs: looks again only every 30 minutes; the org list is cached" "! grep -qE '^GH:(pr create|repo list)' '$FR/scope-gh.log'"
+jq '.release_scope = "listed" | .open_release_prs = false' "$HR/.config/jarvis/release.json" > "$FR/c" && cp "$FR/c" "$HR/.config/jarvis/release.json"
+: > "$FR/scope-gh.log"; out=$(S run)
+check "default (listed): only the repos in release.json" "! grep -q 'acme/extra' '$FR/scope-gh.log'"
