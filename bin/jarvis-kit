@@ -608,10 +608,13 @@ uninstall)
 setup-voice)
   K=$HOME/.local/share/kokoro
   info "Kokoro text-to-speech in $K"
-  venv_setup "$K" --py-max 14 kokoro-onnx==0.6.1   # the version known to work with speak.py
+  venv_setup "$K" --py-max 13 kokoro-onnx==0.6.1   # the version known to work with speak.py
   fetch https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx "$K/kokoro-v1.0.onnx"
   fetch https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin "$K/voices-v1.0.bin"
-  [ "$DRY" = 1 ] || { "$HOME/.local/bin/say" "Hello. Jarvis can talk now." && ok "spoke a test line"; } ;;
+  if [ "$DRY" != 1 ]; then   # the voice itself must answer: say alone can't tell, it falls back to the Mac's voice
+    "$K/venv/bin/python" "$K/speak.py" "${JARVIS_VOICE:-af_heart}" "Hello. Jarvis can talk now." 2>/dev/null | sox -q -t raw -r 24000 -c 1 -e floating-point -b 32 - -d 2>/dev/null \
+      && [ "${PIPESTATUS[0]}" = 0 ] && ok "spoke a test line" || warn "Jarvis's own voice didn't speak: check $K/venv, then run jarvis-kit setup-voice again"
+  fi ;;
 setup-stt)   # Mac, Windows: the local speech-to-text model for whisper.cpp (JARVIS_STT_MODEL in kit.env picks another size)
   W=$HOME/.local/share/jarvis/whisper; [ -f "$KIT_ENV" ] && . "$KIT_ENV"; M=${JARVIS_STT_MODEL:-base}
   info "whisper.cpp model '$M' in $W"

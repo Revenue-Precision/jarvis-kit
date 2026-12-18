@@ -44,6 +44,7 @@
 - **`jarvis-kit setup-local` picks the stronger model on 16 GB.** A computer with 16 to 23 GB now gets `qwen3.5:9b` where it got `qwen3.5:4b`: on a 16 GB M3 it answered 16 of 16 test questions right against 12, at 19 tokens a second against 23. This changes the default for a new `setup-local` run only; a model you already set up stays, and `--model qwen3.5:4b` (or `JARVIS_LOCAL_MODEL`) keeps the smaller one.
 
 ### Fixed
+- **Jarvis's own voice works again, and starts talking sooner (Mac).** `jarvis-kit setup-voice` built its voice with a Python too new for it, so the voice installed empty and Jarvis said nothing at all, yet reported that it had spoken. It now uses Python 3.13 and checks that the voice really speaks. Replies also start playing after the first sentence instead of after the whole reply, markdown and links are no longer read out, and if Jarvis's own voice ever fails again the Mac's voice speaks instead of silence. To get it: `brew install python@3.13`, then `jarvis-kit setup-voice`.
 - **`jarvis-loop doctor` tells you when a product agent was never seeded.** It used to say "ready", and every build then stopped at once with "seed first". The fix it prints is `jarvis-agent seed <name>`.
 - **`jarvis-widgets status` works once installed (Mac).** It stopped with "unbound variable" instead of saying how fresh the widget's list is.
 - **The build loop builds again.** The Hub changed how it answers when a card is claimed, and the loop read every yes as a no: it claimed the approved cards and started none of them.
