@@ -206,6 +206,9 @@ public:
 
     Q_INVOKABLE void newChat();
     Q_INVOKABLE void openConversation(const QString &id);
+    // Opens the conversation that holds this Claude session (jarvis-chat
+    // --conversation); false when none of the conversations here does.
+    Q_INVOKABLE bool openSession(const QString &sessionId);
     Q_INVOKABLE void deleteConversation(const QString &id);
     // While the chat is answering, the message waits in its queue and goes out
     // as soon as the reply is in.

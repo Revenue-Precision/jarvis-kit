@@ -1106,6 +1106,17 @@ private slots:
         reopened.openConversation(reopened.conversations().first().toMap().value("id").toString());
         QCOMPARE(reopened.current().sessionId, kHiSession);
         QCOMPARE(reopened.entries()->count(), 4);
+
+        // jarvis-chat --conversation SESSION: a window that is somewhere else finds the chat by its Claude session.
+        Backend elsewhere(paths);
+        QVERIFY(elsewhere.current().sessionId.isEmpty());
+        QVERIFY(!elsewhere.openSession("00000000-0000-4000-8000-000000000000"));
+        QVERIFY(elsewhere.current().sessionId.isEmpty());
+        QVERIFY(!elsewhere.openSession(QString()));
+        QVERIFY(elsewhere.openSession(kHiSession));
+        QCOMPARE(elsewhere.current().sessionId, kHiSession);
+        QCOMPARE(elsewhere.entries()->count(), 4);
+        QVERIFY(elsewhere.openSession(kHiSession));   // already on it
     }
 
     void retryAsksTheLastMessageAgain()
@@ -2384,6 +2395,38 @@ private slots:
         QVERIFY(handed);
         QCOMPARE(asked.first().first().toString(), report);
         QVERIFY(!ViewRequests::forwardReport(dir.filePath("gone.md"), name, 300));
+        QCOMPARE(asked.size(), 1);
+    }
+
+    void aLaunchCanAskForTheConversationOfASession()
+    {
+        const QString session = "da373f13-ea2a-40e1-ada9-e1f1b0d02d83";
+        QString error;
+        QCOMPARE(ViewRequests::parseConversation({"jarvis-chat"}, &error), QString());
+        QVERIFY(error.isEmpty());
+        QCOMPARE(ViewRequests::parseConversation({"jarvis-chat", "--conversation", session}, &error), session);
+        QCOMPARE(ViewRequests::parseConversation({"jarvis-chat", "--conversation=" + session}, &error), session);
+        QVERIFY(error.isEmpty());
+        // nothing but a plain id gets through
+        QCOMPARE(ViewRequests::parseConversation({"jarvis-chat", "--conversation", "../../etc/passwd"}, &error), QString());
+        QVERIFY(error.contains("--conversation"));
+        QCOMPARE(ViewRequests::parseConversation({"jarvis-chat", "--conversation"}), QString());
+        QVERIFY(!ViewRequests::isSession("a b"));
+        QVERIFY(!ViewRequests::isSession("short"));
+
+        // a second launch hands the session to the open window
+        QTemporaryDir dir;
+        const QString name = dir.filePath("conversation.sock");
+        ViewRequests first;
+        QCOMPARE(first.start(name), ViewRequests::Listening);
+        QSignalSpy asked(&first, &ViewRequests::conversationRequested);
+        bool handed = false;
+        std::thread launch([&] { handed = ViewRequests::forwardConversation(session, name, 3000); });
+        QTRY_COMPARE(asked.size(), 1);
+        launch.join();
+        QVERIFY(handed);
+        QCOMPARE(asked.first().first().toString(), session);
+        QVERIFY(!ViewRequests::forwardConversation("rm -rf /", name, 300));
         QCOMPARE(asked.size(), 1);
     }
 

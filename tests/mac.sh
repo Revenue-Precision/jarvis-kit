@@ -186,6 +186,10 @@ check "...answering it there hands the key back to the waiting script" "grep -qx
 for _ in $(seq 50); do nid=$(M "$B/jarvis-needs" list --json | jq -r '.items[] | select(.kind=="notify") | .id'); [ -n "$nid" ] && break; sleep 0.1; done
 M "$B/jarvis-needs" act "$nid" dismiss; wait
 check "...Dismiss takes one notification off the list, and the waiting script hears no button" "[ ! -s '$T/notify2.out' ] && [ \"\$(M '$B/jarvis-needs' list --json | jq '[.items[] | select(.kind==\"notify\")] | length')\" = 0 ]"
+# jarvis-needs show: where a click on a row lands (the Needs You widget). --print only says where; no Jarvis Chat here,
+# so a session opens where it runs, a pull request in the browser, and the rest falls back to the tray
+check "jarvis-needs show: a session that isn't a Jarvis Chat conversation opens where it runs" "M '$B/jarvis-needs' show session:0f0f0f0f-aaaa-4bbb-8ccc-121212121212 --print | grep -q 'jarvis-sessions open 0f0f0f0f-aaaa-4bbb-8ccc-121212121212$'"
+check "...a pull request opens in the browser, and nothing to show falls back to the tray" "M '$B/jarvis-needs' show pr:https://example.com/pull/1 --print | grep -qx 'open https://example.com/pull/1' && M '$B/jarvis-needs' show --print | grep -q 'jarvis-mac tray$' && M '$B/jarvis-needs' show need:gone --print | grep -q 'jarvis-mac tray$'"
 # Dismiss All Updates: one jarvis-needs per row, all at the same moment
 pids=(); for i in $(seq 12); do M "$B/jarvis-needs" act "job:race-$i" dismiss 2> "$T/race-$i.err" & pids+=($!); done
 rc=0; for p in "${pids[@]}"; do wait "$p" || rc=1; done

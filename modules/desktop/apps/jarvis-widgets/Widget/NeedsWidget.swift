@@ -3,7 +3,9 @@
 //   small    how many, and the first one
 //   medium   the first three, each with its main button
 //   large    the first six, each with its main button and Dismiss
-// A click anywhere else opens the Needs You tray.
+// A click on a row (not on its button) opens where that item lives in Jarvis Chat: a session's conversation, an
+// agent's chat, a chat that carries on from a report. A click anywhere else opens Jarvis Chat's For You view.
+// The app does the opening (`jarvis-needs show`); the widget only says which row.
 import AppIntents
 import SwiftUI
 import WidgetKit
@@ -81,7 +83,8 @@ struct NeedsView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .widgetURL(URL(string: "jarvis-widgets://needs"))   // a click that isn't on a button: the app opens the Needs You tray
+        // a click that isn't on a button or a row. The small widget has no rows to click: it opens its one item.
+        .widgetURL(family == .systemSmall && !stale ? needs.items.first.map(place) ?? home : home)
     }
 
     private var header: some View {
@@ -101,15 +104,29 @@ struct NeedsView: View {
         }
     }
 
+    private var home: URL { URL(string: "jarvis-widgets://show")! }
+
+    private func place(_ item: NeedItem) -> URL {
+        var parts = URLComponents(string: "jarvis-widgets://show")!
+        parts.queryItems = [URLQueryItem(name: "id", value: item.id)]
+        return parts.url ?? home
+    }
+
     private func row(_ item: NeedItem) -> some View {
         HStack(alignment: .center, spacing: 8) {
-            Circle().fill(item.waits ? orange : Color.secondary.opacity(0.4)).frame(width: 6, height: 6)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.title).font(.subheadline).lineLimit(family == .systemSmall ? 3 : 1)
-                Text([item.source, item.age].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            Link(destination: place(item)) {
+                HStack(alignment: .center, spacing: 8) {
+                    Circle().fill(item.waits ? orange : Color.secondary.opacity(0.4)).frame(width: 6, height: 6)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.title).font(.subheadline).lineLimit(family == .systemSmall ? 3 : 1)
+                        Text([item.source, item.age].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 0)
+            .accessibilityLabel("Open in Jarvis Chat: \(item.title)")
             if family != .systemSmall, let main = item.main {
                 Button(intent: PressIntent(item: item.id, key: main.key)) {
                     Text(main.label).font(.caption).lineLimit(1)
