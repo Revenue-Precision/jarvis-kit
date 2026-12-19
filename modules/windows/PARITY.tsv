@@ -78,3 +78,8 @@ core	jarvis-human	later	For you: came with main on 14/12/2026 and has not run on
 work	jarvis-loop	later	the agent loop: came with main on 14/12/2026 and has not run on Windows yet (it uses ps -o lstart)
 work	jarvis-loop-check	later	the loop's Stop hook: comes with jarvis-loop
 work	jarvis-watchdog	later	the Ops watchdog: came with main on 14/12/2026 and has not run on Windows yet
+core	jarvis-image	later	the Nano Banana picture studio (Node): came with the one code base on 17/12/2026 and has not run on Windows yet
+work	jarvis-growth	later	the growth loop: came with the one code base on 17/12/2026 and has not run on Windows yet (its timer would be a task on every team install)
+work	jarvis-liability-scan	later	the liability scan: came with the one code base on 17/12/2026 and has not run on Windows yet
+work	jarvis-better	later	the morning and evening better loop: came with the one code base on 17/12/2026 and has not run on Windows yet (its timers would be tasks on every team install)
+work	jarvis-manager	later	the deals manager: came with the one code base on 17/12/2026 and has not run on Windows yet (off by default; its timer would be a task on every team install)
