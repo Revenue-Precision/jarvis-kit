@@ -136,3 +136,41 @@ check "an answer to a report step: done, kept with the step, and written for tha
   "H list --json | jq -e --arg u '$ask' '.items[] | select(.uid==\$u) | .done != \"\" and .answer == \"Yes, use the short wording\"' >/dev/null && [ \"\$(wc -l < '$HH/.local/share/jarvis/answers/shop.md')\" -eq 1 ] && grep -q 'asked: Approve the refund wording in the email template. Answer: Yes, use the short wording' '$HH/.local/share/jarvis/answers/shop.md'"
 check "asks: a decision or a question opens the answer box, a chore doesn't; your own steps take no answer" \
   "H list --json | jq -e '([.items[] | select(.text | startswith(\"Decide the Tailscale\")) | .asks] == [true]) and ([.items[] | select(.text | startswith(\"merge release\")) | .asks] == [false])' >/dev/null && H done '$own' 'a note' >/dev/null && ! ls '$HH/.local/share/jarvis/answers' | grep -qv '^shop.md$' && H list --json | jq -e --arg u '$own' '.items[] | select(.uid==\$u) | .answer == \"\"' >/dev/null"
+# junk and split steps: "None.", tool output, a paragraph after the list, bare list entries kept with their step
+cat > "$HH/junk.md" <<'MD'
+## For Sam
+- Apply the migrations below, before creating the accounts:
+- PT shop: `supabase/migrations/0032_admin.sql`
+- FR shop: `supabase/fr/migrations/0012_admin.sql`
+- Approve the privacy wording
+  in all five languages.
+  - The French one first.
+
+The full steps are in docs/admin.md.
+
+## Decisions (for Sam)
+- None.
+
+## DB steps
+- **Portugal:** run `supabase/migrations/0030_email.sql`.
+- **France:** run `supabase/fr/migrations/0010_email.sql`.
+- Each adds one column, additive only.
+
+WARNING: co_restore: couldn't restore the stash "jarvis-shop-1" in /tmp/shop; it is still in git stash list
+
+## Manual steps
+- N/A
+- Nothing for you.
+MD
+cat > "$HH/junk.py" <<'PY'
+import importlib.machinery as m, importlib.util as u, sys
+l = m.SourceFileLoader("jh", sys.argv[1]); mod = u.module_from_spec(u.spec_from_loader("jh", l)); l.exec_module(mod)
+s = [(k, t) for k, t, _u, _h in mod.steps_in(open(sys.argv[2]).read(), "Sam")]
+want = [("step", "Apply the migrations below, before creating the accounts: PT shop: supabase/migrations/0032_admin.sql; FR shop: supabase/fr/migrations/0012_admin.sql"),
+        ("step", "Approve the privacy wording in all five languages. The French one first."),
+        ("db", "Portugal: run supabase/migrations/0030_email.sql; France: run supabase/fr/migrations/0010_email.sql."),
+        ("db", "Each adds one column, additive only.")]
+assert s == want, "\n".join(map(repr, s))
+PY
+check "parser: drops None./N/A/Nothing, log lines (WARNING: …) and a trailing paragraph; keeps sub-bullets and list entries with their step" \
+  "HOME=$HH python3 '$HH/junk.py' '$JH' '$HH/junk.md'"

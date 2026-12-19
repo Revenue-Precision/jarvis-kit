@@ -152,6 +152,12 @@ EOF
   [[ ${#ONLY[@]} -gt 0 ]] && echo "The only files you may edit: ${ONLY[*]}."
   [[ $NOSEND = 1 && $READONLY = 0 && ${#ONLY[@]} -eq 0 ]] && echo "The only place you may write files is your own job folder, $J (not job.json there)."
   cat <<EOF
+Progress ("shipped X", a run's summary) goes only in this report: Jarvis shows it in $ME's notifications. Never post it
+to a Hub channel or a chat. A step that truly needs a person goes once under "## For <their name>" in the report (it
+lands in their For you), one bullet with the whole step; if there is none, leave the heading out (never "None.").
+Everything else (migrations, SQL, keys, env vars, merges) you do yourself or leave to Jarvis under "## For Jarvis".
+EOF
+  cat <<EOF
 Finish with a report in exactly this shape:
 SPOKEN: <one or two sentences for $VN to say aloud: the outcome, in persona>
 ---

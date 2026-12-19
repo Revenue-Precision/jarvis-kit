@@ -75,6 +75,6 @@ Link what you based the plan on: file paths with lines, the URLs you looked at, 
 
 ## Ask a person when
 - The goal or the customer is unclear after reading the request and the repo.
-- The job needs paid AI, a new key, a live payment change, a database write, a legal call or a release decision.
+- The job needs paid AI, a live payment change, destructive SQL on customer data, a legal call or a release decision.
 - The job conflicts with another open job.
-Every question gets a recommended default. The loop carries on with the defaults; only money, live systems, database writes, legal calls and releases wait for a person (verdict ASK A PERSON).
+Every question gets a recommended default. The loop carries on with the defaults; only money, live payments, deleting customer data, legal calls and releases wait for a person (verdict ASK A PERSON).

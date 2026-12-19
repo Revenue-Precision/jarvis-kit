@@ -1032,8 +1032,29 @@ if [ "$SETUP_VOICE" = 1 ]; then run "$KIT_SRC/bin/jarvis-kit" setup-voice || war
 # A Mac: speech to text runs on the Mac itself (whisper.cpp); its model is downloaded once, like the voice
 if [ "$MAC" = 1 ] && [ "$INTERACTIVE" = 1 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$UPDATING" = 0 ] && has_module core \
    && ! command -v superwhisper >/dev/null 2>&1 && ! compgen -G "$HOME/.local/share/jarvis/whisper/ggml-*.bin" >/dev/null; then
-  info "Downloading the speech-to-text model (about 150 MB, once)"
+  info "Downloading the speech-to-text model (about 550 MB, once)"
   run "$KIT_SRC/bin/jarvis-kit" setup-stt || warn "the model didn't download: run jarvis-kit setup-stt later"
+fi
+# A Mac that already hears with the small model gets the accurate one on its next update: downloaded in the background
+# (about 550 MB, once, checked against its published checksum), and voice.sh switches to it as soon as it's there.
+# Not when they chose a model themselves (JARVIS_STT_MODEL in kit.env) or don't use whisper.cpp at all.
+STT_W=$HOME/.local/share/jarvis/whisper
+if [ "$MAC" = 1 ] && [ "$UPDATING" = 1 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && has_module core \
+   && compgen -G "$STT_W/ggml-*.bin" >/dev/null && ! compgen -G "$STT_W/ggml-large-v3-turbo*.bin" >/dev/null \
+   && [ -z "$(kitlib env-get "$KIT_ENV" JARVIS_STT_MODEL 2>/dev/null)" ] \
+   && [ -z "$(find "$STT_W" -name 'ggml-large-v3-turbo*.part' -mmin -120 2>/dev/null)" ]; then
+  info "Better speech-to-text: downloading Whisper large-v3-turbo in the background (about 550 MB, once)"
+  mkdir -p "$KIT_STATE"
+  nohup "$KIT_SRC/bin/jarvis-kit" setup-stt > "$KIT_STATE/stt-upgrade.log" 2>&1 < /dev/null &
+  ok "Jarvis switches to it when it's done (log: $KIT_STATE/stt-upgrade.log). To keep the small one: JARVIS_STT_MODEL=base in kit.env"
+fi
+# ...and TypeWhisper, if they want it: its own engines (Parakeet among them) and history; whisper.cpp stays the fallback
+if [ "$MAC" = 1 ] && [ "$INTERACTIVE" = 1 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$UPDATING" = 0 ] && has_module core \
+   && [ ! -d /Applications/TypeWhisper.app ] && [ ! -d "$HOME/Applications/TypeWhisper.app" ] && ! command -v superwhisper >/dev/null 2>&1; then
+  say_ ""
+  if yesno "Also install TypeWhisper (free) for speech to text? You pick its engine in its window; Jarvis falls back to whisper.cpp" y; then
+    run "$KIT_SRC/bin/jarvis-kit" setup-typewhisper || warn "TypeWhisper wasn't set up: run jarvis-kit setup-typewhisper later"
+  fi
 fi
 # The desktop apps (Jarvis Chat, the Alt+Tab switcher, swipes) are built from source: offered once, on a first interactive install
 if [ "$BUILD_APPS" = 0 ] && [ "$INTERACTIVE" = 1 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$UPDATING" = 0 ] && has_module desktop \
@@ -1138,7 +1159,7 @@ elif [ "$DRY" != 1 ]; then
   else
   if [ "$MAC" = 1 ]; then
     [ -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] || say_ "    - Jarvis speaks with the Mac's voice for now. Its own voice (340 MB): the Download button in the Jarvis window, or jarvis-kit setup-voice"
-    compgen -G "$HOME/.local/share/jarvis/whisper/ggml-*.bin" >/dev/null || command -v superwhisper >/dev/null 2>&1 || say_ "    - So it can hear you (150 MB): the Download button in the Jarvis window, or jarvis-kit setup-stt"
+    compgen -G "$HOME/.local/share/jarvis/whisper/ggml-*.bin" >/dev/null || command -v superwhisper >/dev/null 2>&1 || say_ "    - So it can hear you (550 MB): the Download button in the Jarvis window, or jarvis-kit setup-stt"
   elif [ ! -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] && has_module core; then say_ "    - Give Jarvis a voice: jarvis-kit setup-voice"; fi
   if [ "$MAC" = 1 ]; then
     say_ "    - A window called Jarvis has opened (if not: jarvis setup). Allow the three things it lists; it has the keys to try."

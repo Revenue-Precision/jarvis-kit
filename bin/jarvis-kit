@@ -302,7 +302,9 @@ doctor)
   else
     [ "$stt" = typewhisper ] && note "TypeWhisper isn't open, or its API is off: open it, or run jarvis-kit setup-typewhisper. Until then Jarvis uses whisper.cpp"
     chk "whisper.cpp (turns your speech into text, on this Mac)" "command -v whisper-cli || command -v whisper-cpp" "brew install whisper-cpp"
-    chk "its speech model is downloaded" "ls '$HOME'/.local/share/jarvis/whisper/ggml-*.bin" "run jarvis-kit setup-stt (about 150 MB, once)"
+    chk "its speech model is downloaded" "ls '$HOME'/.local/share/jarvis/whisper/ggml-*.bin" "run jarvis-kit setup-stt (about 550 MB, once)"
+    ls "$HOME"/.local/share/jarvis/whisper/ggml-*.bin >/dev/null 2>&1 && ! ls "$HOME"/.local/share/jarvis/whisper/ggml-large-v3-turbo*.bin >/dev/null 2>&1 && [ -z "$(kitlib env-get "$KIT_ENV" JARVIS_STT_MODEL 2>/dev/null)" ] \
+      && note "Jarvis hears you with the small speech model: jarvis-kit setup-stt downloads the more accurate one (about 550 MB)"
   fi
   info "Agents"
   chk "Jarvis sees your Claude Code sessions (hooks in ~/.claude/settings.json)" "grep -q jarvis-session-hook '$HOME/.claude/settings.json'" "run: python3 ~/.local/share/jarvis/mac/claude-hooks.py install"
@@ -613,7 +615,10 @@ setup-voice)
   fetch https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin "$K/voices-v1.0.bin"
   [ "$DRY" = 1 ] || { "$HOME/.local/bin/say" "Hello. Jarvis can talk now." && ok "spoke a test line"; } ;;
 setup-stt)   # Mac, Windows: the local speech-to-text model for whisper.cpp (JARVIS_STT_MODEL in kit.env picks another size)
-  W=$HOME/.local/share/jarvis/whisper; [ -f "$KIT_ENV" ] && . "$KIT_ENV"; M=${JARVIS_STT_MODEL:-base}
+  # a Mac gets Whisper large-v3-turbo (quantized, about 550 MB): far fewer mishearings than base, and quick on Apple
+  # Silicon. Windows keeps base, which its CPU-only build runs fast enough. JARVIS_STT_MODEL=base brings back the small one.
+  W=$HOME/.local/share/jarvis/whisper; [ -f "$KIT_ENV" ] && . "$KIT_ENV"
+  M=${JARVIS_STT_MODEL:-$([ "$MAC" = 1 ] && echo large-v3-turbo-q5_0 || echo base)}
   info "whisper.cpp model '$M' in $W"
   run mkdir -p "$W"
   if is_windows; then
@@ -627,7 +632,12 @@ setup-stt)   # Mac, Windows: the local speech-to-text model for whisper.cpp (JAR
   else
     command -v whisper-cli >/dev/null || command -v whisper-cpp >/dev/null || warn "whisper.cpp isn't installed: $(pkg_cmd) whisper-cpp"
   fi
-  sum=""; [ "$M" = base ] && sum=60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe   # ggml-base.bin, about 148 MB
+  case $M in   # the SHA-256 Hugging Face publishes for each
+    base) sum=60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe ;;                  # about 148 MB
+    large-v3-turbo-q5_0) sum=394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2 ;;   # about 574 MB
+    large-v3-turbo) sum=1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69 ;;        # about 1.6 GB
+    *) sum="" ;;
+  esac
   fetch "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$M.bin" "$W/ggml-$M.bin" $sum && ok "speech model ready" ;;
 setup-typewhisper)   # Mac: TypeWhisper (free, open source, github.com/TypeWhisper/typewhisper-mac) turns speech into text for Jarvis
   [ "$MAC" = 1 ] || die "TypeWhisper here is for Macs"
