@@ -70,9 +70,10 @@ check "the weekly prompt owns the test log and promotes queued tests" "grep -q '
 
 echo "== a product without its checkout is skipped and named once a week"
 rm -rf "$HOME/Work/emily"; rm -f "$FAKE_DIR"/*; echo '{}' > "$T/hub.json"
+mkdir -p "$HOME/.local/bin"; printf '#!/bin/sh\necho "$*" >> "$HOME/notified"\n' > "$HOME/.local/bin/jarvis-notify"; chmod +x "$HOME/.local/bin/jarvis-notify"
 JARVIS_GROWTH_HOST=1 "$G" run followup emily > /dev/null 2>&1
 JARVIS_GROWTH_HOST=1 "$G" run followup emily > /dev/null 2>&1
-check "no run, one #jarvis notice with the clone command" "[ \$(calls) = 0 ] && [ \$(python3 -c \"import json; print(sum(1 for x in json.load(open('$T/hub.json'))['calls'] if x['args'].get('channel')=='jarvis' and 'gh repo clone' in x['args']['message']))\") = 1 ]"
+check "no run, one notice in Jarvis's notifications (not a Hub channel) with the clone command" "[ \$(calls) = 0 ] && [ \$(grep -c 'gh repo clone' \"\$HOME/notified\") = 1 ] && ! grep -q post_message '$T/hub.json'"
 
 echo "== timer, install and docs"
 U=$KIT/modules/work/home/.config/systemd/user

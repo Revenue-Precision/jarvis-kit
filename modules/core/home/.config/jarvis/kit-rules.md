@@ -27,6 +27,21 @@ plugins, systemd user units for Jarvis, keybindings the kit installs, or a new t
 Do this the same day, without being asked. If you made changes in the past that never reached the kit
 (the update notice lists "Kept your version of these", or `git status` in the clone isn't clean), port them now.
 
+## Who works on what
+- Each person has their own Jarvis on their own computer. It works for that person and picks up that person's own Hub
+  cards (the ones assigned to them). It never takes another person's cards.
+- The team's Jarvis is its own account: its own email (`JARVIS_BOT_EMAIL` in kit.env), its own machine (the Mac mini;
+  any other name for "the box", such as a project's name for it, means that same machine, not another one). It works
+  the cards assigned to Jarvis on the Hub.
+- So a card for Jarvis is the Mac mini's, and a card for a person is their own Jarvis's. A scheduled agent runs on one
+  machine only. Anything Jarvis writes or posts is signed as Jarvis, never as another assistant's name.
+- Progress ("shipped X", a run's summary) goes to Jarvis's notifications (the report's SPOKEN line and jarvis-notify),
+  never to a Hub channel. Only a step that truly needs a person goes to that person's For you, once.
+- The database, keys, env vars, accounts, crons, merges and releases are Jarvis's job, not a person's: migrations are
+  applied by Jarvis with a backup first (Supabase MCP or Management API, the secrets manager CLI, scratch files or
+  computer use: whatever gets it done). Only destructive SQL on customer data, live payments and what needs a physical
+  person (Touch ID, signing in in a browser, approving legal text, paying a bill) go to a person.
+
 ## The person's agents
 "My agents" usually means the scheduled agents: the jobs that run on their own (systemd user timers named jarvis-*,
 LaunchAgents on a Mac), such as the day wrap, the night shift and the person's own agents.

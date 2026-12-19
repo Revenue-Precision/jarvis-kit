@@ -77,6 +77,7 @@ self	jarvis-self-timeline	ported	looks at the window in front and the last input
 core	jarvis-human	later	For you: came with main on 14/12/2026 and has not run on Windows yet
 work	jarvis-loop	later	the agent loop: came with main on 14/12/2026 and has not run on Windows yet (it uses ps -o lstart)
 work	jarvis-loop-check	later	the loop's Stop hook: comes with jarvis-loop
+work	jarvis-db-migrate	later	comes with jarvis-loop
 work	jarvis-watchdog	later	the Ops watchdog: came with main on 14/12/2026 and has not run on Windows yet
 core	jarvis-image	later	the Nano Banana picture studio (Node): came with the one code base on 17/12/2026 and has not run on Windows yet
 work	jarvis-growth	later	the growth loop: came with the one code base on 17/12/2026 and has not run on Windows yet (its timer would be a task on every team install)
