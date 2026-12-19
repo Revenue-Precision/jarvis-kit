@@ -104,6 +104,8 @@ templates (persona, names, shortcuts, MCP config) are filled in from it, so afte
 | `JARVIS_WORK_CONTEXT`, `JARVIS_BACKLOG` | optional markdown files: company/people/priorities, and the backlog agents work from |
 | `JARVIS_COMPANY`, `JARVIS_GITHUB_ORG`, `JARVIS_VERCEL_TEAM` | names.md; example backlog repos; the agents' Vercel rule (left out if empty) |
 | `JARVIS_HUB_EMAIL`, `JARVIS_HUB_SERVER`, `JARVIS_HUMAN_LOOKBACK_DAYS` | "For you" (`jarvis-human`): your Hub address (else the assignee whose address starts with your first name), the Hub MCP server's name in `~/.claude.json` (default `hub`, empty = no Hub), how far back the first scan of agent reports goes (default 7 days) |
+| `JARVIS_BOT_EMAIL` | the team Jarvis account's own address on the Hub (the Mac mini): cards assigned to it are Jarvis's, not a person's |
+| `SUPABASE_ACCESS_TOKEN` (secrets.env), `JARVIS_SUPABASE_VAULT_ITEM`, `JARVIS_VAULT_CLI`, `JARVIS_DB_SNAPSHOT_MAX_ROWS` | migrations Jarvis applies himself (`jarvis-db-migrate`, the loop after a merge): the Supabase access token, or the vault item that holds it and the vault CLI that pulls it (default `rp-secrets`); tables bigger than this (default 20000 rows) aren't snapshotted, so a data change on them goes to a person |
 | `JARVIS_OPS_CONTACT` | who agents tell you to ask when they need a key or a billing change |
 | `JARVIS_DISCORD_CONTACT`, `JARVIS_DISCORD_SELF_NAME`, `JARVIS_STYLE_DIR` | Discord: who you DM most, your display name, an optional folder with `style-profile.md` and `archive/typed.jsonl` so replies sound like you |
 | `JARVIS_SESSION_TITLE` | regex for the window title of your main Jarvis Claude session (`jarvis-session`) |

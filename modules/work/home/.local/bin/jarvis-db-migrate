@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""jarvis-db-migrate — Jarvis applies a merged SQL migration to a Supabase project himself.
+
+  jarvis-db-migrate token                      is there a Supabase access token on this machine? (exit 0 yes, 1 no;
+                                               never prints it)
+  jarvis-db-migrate classify FILE [--json]     additive (Jarvis applies it) or destructive (a person does, and why)
+  jarvis-db-migrate apply --project REF FILE [--name PATH] [--snapshot-dir DIR] [--json]
+                                               classify, snapshot the tables it touches (read-only), apply it, then
+                                               check that what it creates is there
+
+How: the Supabase Management API (POST /v1/projects/<ref>/database/query) with a personal access token. The token is
+read from, in order: SUPABASE_ACCESS_TOKEN in the environment, ~/.config/jarvis/secrets.env or
+~/.config/jarvis/secrets/*.env; else the vault item named by JARVIS_SUPABASE_VAULT_ITEM in kit.env, pulled with the
+vault CLI (JARVIS_VAULT_CLI, default rp-secrets).
+
+Destructive SQL never runs here: DROP (a table, column, schema, type…), DELETE, TRUNCATE, RENAME or a column type
+change. Dropping and recreating a policy, trigger, function, view, index or constraint is fine. A data change (UPDATE,
+INSERT) on a table too big to snapshot (JARVIS_DB_SNAPSHOT_MAX_ROWS, default 20000) also stays with a person.
+Snapshots go to ~/.local/state/jarvis/db-snapshots/<project>/<time>-<file>/ (columns, row count and the rows under the
+cap), mode 600.
+
+apply prints one JSON line with --json: {"state": "applied"|"person"|"failed"|"no_token", "reason", "snapshot",
+"checked"}. Exit 0 applied, 3 a person's (destructive), 1 failed, 2 no token. JARVIS_SUPABASE_API overrides the API
+base (tests).
+"""
+import json, os, re, subprocess, sys, tempfile, time, urllib.error, urllib.request
+from pathlib import Path
+
+HOME = Path.home()
+CFG = HOME / ".config/jarvis"
+API = os.environ.get("JARVIS_SUPABASE_API", "https://api.supabase.com").rstrip("/")
+
+
+def kit_env():
+    vals = {}
+    for f in (CFG / "kit.env", CFG / "personal/settings.env"):
+        try:
+            for line in f.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    vals.setdefault(k.strip().removeprefix("export ").strip(), v.strip().strip('"').strip("'"))
+        except OSError:
+            pass
+    vals.update({k: v for k, v in os.environ.items() if k.startswith("JARVIS_")})
+    return vals
+
+
+def env_file_value(path, name):
+    try:
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            k, _, v = line.strip().partition("=")
+            if k.strip().removeprefix("export ").strip() == name:
+                return v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
+def token():
+    """The Supabase access token, or "". Never printed."""
+    name = "SUPABASE_ACCESS_TOKEN"
+    if os.environ.get(name):
+        return os.environ[name]
+    for f in [CFG / "secrets.env"] + sorted((CFG / "secrets").glob("*.env")):
+        v = env_file_value(f, name)
+        if v:
+            return v
+    env = kit_env()
+    item = env.get("JARVIS_SUPABASE_VAULT_ITEM", "").strip()
+    if item:
+        cli = env.get("JARVIS_VAULT_CLI", "rp-secrets").strip() or "rp-secrets"
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "pulled.env"
+            try:
+                subprocess.run([cli, "pull", item, "--out", str(out), "--force"], capture_output=True, timeout=60)
+            except (OSError, subprocess.TimeoutExpired):
+                return ""
+            return env_file_value(out, name)
+    return ""
+
+
+# ---------------------------------------------------------------- reading the SQL
+def strip_sql(sql):
+    """The SQL without comments and string/dollar-quoted bodies (so a word inside a function body or a string isn't
+    read as a statement)."""
+    sql = re.sub(r"/\*.*?\*/", " ", sql, flags=re.S)
+    sql = re.sub(r"--[^\n]*", " ", sql)
+    sql = re.sub(r"(\$[A-Za-z_]*\$).*?\1", " $body$ ", sql, flags=re.S)
+    sql = re.sub(r"'(?:[^']|'')*'", "''", sql)
+    return sql
+
+
+SOFT_DROP = r"(?:policy|trigger|function|procedure|view|index|rule|publication|constraint|default|not null|identity)"
+IDENT = r'(?:"[^"]+"|[\w$]+)(?:\.(?:"[^"]+"|[\w$]+))?'
+DESTRUCTIVE = [
+    (r"\balter table [^;]*?\bdrop (?:column )?(?!" + SOFT_DROP + r"\b)(?:if exists )?([\w\"]+)", "drops column {0}"),
+    (r"\bdrop (?!" + SOFT_DROP + r"\b)(?:materialized view |foreign table )?(\w+)", "drops a {0}"),
+    (r"\bdelete from\b", "deletes rows (DELETE)"),
+    (r"\btruncate\b", "empties a table (TRUNCATE)"),
+    (r"\brename\b", "renames something (RENAME)"),
+    (r"\balter (?:column )?[\w\"]+ (?:set data )?type\b", "changes a column's type"),
+]
+
+
+def classify(sql):
+    """(destructive, reason). Destructive SQL stays a person's step. The statements are read without comments, strings
+    and function bodies; a DO block's body is code that runs, so it is read too."""
+    nocomments = re.sub(r"--[^\n]*", " ", re.sub(r"/\*.*?\*/", " ", sql, flags=re.S))
+    texts = [strip_sql(sql)] + [re.sub(r"'(?:[^']|'')*'", "''", m.group(2))
+                                for m in re.finditer(r"(?is)\bdo\s+(\$[A-Za-z_]*\$)(.*?)\1", nocomments)]
+    for text in texts:
+        low = re.sub(r"\s+", " ", text.lower())
+        for rx, why in DESTRUCTIVE:
+            m = re.search(rx, low)
+            if m:
+                return True, why.format(*[g.replace('"', "") for g in m.groups()])
+    return False, "additive"
+
+
+def qualified(name):
+    name = name.replace('"', "")
+    return name if "." in name else "public." + name
+
+
+def tables_touched(sql):
+    """{"schema.table": writes_data} for the tables the SQL alters, writes or indexes (not ones it creates fresh)."""
+    s = re.sub(r"\s+", " ", strip_sql(sql))
+    out = {}
+
+    def add(name, writes):
+        name = qualified(name)
+        out[name] = out.get(name, False) or writes
+    for m in re.finditer(r"(?i)\balter table (?:if exists )?(?:only )?(" + IDENT + ")", s):
+        add(m.group(1), False)
+    for m in re.finditer(r"(?i)\b(?:update (?:only )?|insert into )(" + IDENT + ")", s):
+        add(m.group(1), True)
+    for m in re.finditer(r"(?i)\bcreate (?:unique )?index (?:concurrently )?(?:if not exists )?[\w\"]* ?on (?:only )?(" + IDENT + ")", s):
+        add(m.group(1), False)
+    created = {qualified(m.group(1)) for m in re.finditer(r"(?i)\bcreate table (?!if not exists)(" + IDENT + ")", s)}
+    return {k: v for k, v in out.items() if k not in created}
+
+
+def lit(v):
+    return "'" + v.replace("'", "''") + "'"
+
+
+def expectations(sql):
+    """What should exist afterwards, as (what, SQL boolean) pairs."""
+    s = re.sub(r"\s+", " ", strip_sql(sql))
+    exp = []
+    for m in re.finditer(r"(?i)\bcreate (?:unlogged )?table (?:if not exists )?(" + IDENT + ")", s):
+        exp.append((f"table {qualified(m.group(1))}", f"to_regclass({lit(qualified(m.group(1)))}) is not null"))
+    for m in re.finditer(r"(?i)\balter table (?:if exists )?(?:only )?(" + IDENT + r")([^;]*)", s):
+        t = qualified(m.group(1))
+        sch, tbl = t.split(".", 1)
+        for c in re.finditer(r"(?i)\badd (?:column )?(?:if not exists )?([\w\"]+)", m.group(2)):
+            col = c.group(1).replace('"', "")
+            if col.lower() in ("constraint", "primary", "foreign", "unique", "check", "exclude"):
+                continue
+            exp.append((f"column {t}.{col}", "exists (select 1 from information_schema.columns where table_schema = "
+                        f"{lit(sch)} and table_name = {lit(tbl)} and column_name = {lit(col)})"))
+    for m in re.finditer(r"(?i)\bcreate (?:unique )?index (?:concurrently )?(?:if not exists )?([\w\"]+) on (?:only )?(" + IDENT + ")", s):
+        name = f"{qualified(m.group(2)).split('.', 1)[0]}.{m.group(1).replace(chr(34), '')}"
+        exp.append((f"index {name}", f"to_regclass({lit(name)}) is not null"))
+    for m in re.finditer(r"(?i)\bcreate (?:or replace )?function (" + IDENT + r")\s*\(", s):
+        sch, fn = qualified(m.group(1)).split(".", 1)
+        exp.append((f"function {sch}.{fn}", "exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace "
+                    f"where n.nspname = {lit(sch)} and p.proname = {lit(fn)})"))
+    return exp
+
+
+# ---------------------------------------------------------------- the API
+class ApiError(Exception):
+    pass
+
+
+def query(ref, sql, tok):
+    req = urllib.request.Request(f"{API}/v1/projects/{ref}/database/query", method="POST",
+                                 data=json.dumps({"query": sql}).encode(),
+                                 headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json",
+                                          "User-Agent": "jarvis-db-migrate"})
+    try:
+        raw = urllib.request.urlopen(req, timeout=300).read().decode()
+    except urllib.error.HTTPError as e:
+        raise ApiError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:400]}") from None
+    except (urllib.error.URLError, OSError) as e:
+        raise ApiError(f"can't reach the Supabase API: {e}") from None
+    try:
+        return json.loads(raw) if raw.strip() else []
+    except ValueError:
+        return []
+
+
+def snapshot(ref, tok, tables, folder, max_rows):
+    """Read-only: columns, row count and (under the cap) the rows of each table. Returns (ok, why)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    os.chmod(folder, 0o700)
+    for t, writes in sorted(tables.items()):
+        sch, tbl = t.split(".", 1)
+        ident = '"' + sch.replace('"', '""') + '"."' + tbl.replace('"', '""') + '"'
+        exists = query(ref, f"select to_regclass({lit(t)}) is not null as ok", tok)
+        if not (exists and exists[0].get("ok")):
+            continue
+        cols = query(ref, "select column_name, data_type, is_nullable, column_default from information_schema.columns "
+                          f"where table_schema = {lit(sch)} and table_name = {lit(tbl)} order by ordinal_position", tok)
+        n = int((query(ref, f"select count(*)::bigint as n from {ident}", tok) or [{"n": 0}])[0].get("n") or 0)
+        snap = {"table": t, "columns": cols, "rows_count": n, "taken": time.strftime("%F %T")}
+        if n <= max_rows:
+            got = query(ref, f"select coalesce(json_agg(x), '[]'::json) as rows from (select * from {ident}) x", tok)
+            snap["rows"] = (got or [{"rows": []}])[0].get("rows") or []
+        elif writes:
+            return False, f"it changes rows in {t} ({n} rows), too many to snapshot first"
+        f = folder / f"{t}.json"
+        f.write_text(json.dumps(snap, ensure_ascii=False, default=str))
+        os.chmod(f, 0o600)
+    return True, ""
+
+
+def apply(ref, path, name, snap_root, max_rows):
+    sql = Path(path).read_text(encoding="utf-8")
+    name = name or Path(path).name
+    bad, why = classify(sql)
+    if bad:
+        return {"state": "person", "reason": f"{why}: a person applies it, after a backup"}
+    tok = token()
+    if not tok:
+        return {"state": "no_token", "reason": "no Supabase access token on this machine"}
+    folder = snap_root / ref / f"{time.strftime('%Y%m%d-%H%M%S')}-{re.sub(r'[^A-Za-z0-9._-]+', '_', name)[-80:]}"
+    try:
+        ok, why = snapshot(ref, tok, tables_touched(sql), folder, max_rows)
+        if not ok:
+            return {"state": "person", "reason": why + ": a person applies it, after a backup", "snapshot": str(folder)}
+        query(ref, sql, tok)
+        exp = expectations(sql)
+        checked = []
+        if exp:
+            got = query(ref, "select " + ", ".join(f"({cond}) as c{i}" for i, (_w, cond) in enumerate(exp)), tok)
+            row = got[0] if got else {}
+            checked = [{"what": w, "ok": bool(row.get(f"c{i}"))} for i, (w, _c) in enumerate(exp)]
+        missing = [c["what"] for c in checked if not c["ok"]]
+        if missing:
+            return {"state": "failed", "reason": "applied, but not there afterwards: " + ", ".join(missing),
+                    "snapshot": str(folder), "checked": checked}
+        return {"state": "applied", "reason": "", "snapshot": str(folder), "checked": checked}
+    except ApiError as e:
+        return {"state": "failed", "reason": re.sub(r"sbp_[A-Za-z0-9]+", "***", str(e))[:400],
+                "snapshot": str(folder) if folder.exists() else ""}
+
+
+def main(a):
+    if not a or a[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    cmd, rest = a[0], a[1:]
+    as_json = "--json" in rest
+    rest = [x for x in rest if x != "--json"]
+    if cmd == "token":
+        ok = bool(token())
+        print("a Supabase access token is set here" if ok else
+              "no Supabase access token here: SUPABASE_ACCESS_TOKEN in ~/.config/jarvis/secrets.env, or "
+              "JARVIS_SUPABASE_VAULT_ITEM in kit.env naming the vault item that holds it")
+        return 0 if ok else 1
+    if cmd == "classify" and rest:
+        bad, why = classify(Path(rest[0]).read_text(encoding="utf-8"))
+        print(json.dumps({"destructive": bad, "reason": why}) if as_json else ("destructive: " if bad else "") + why)
+        return 3 if bad else 0
+    if cmd == "apply":
+        opts, files, i = {}, [], 0
+        while i < len(rest):
+            if rest[i] in ("--project", "--name", "--snapshot-dir") and i + 1 < len(rest):
+                opts[rest[i]] = rest[i + 1]
+                i += 2
+            else:
+                files.append(rest[i])
+                i += 1
+        ref = opts.get("--project", "")
+        if not ref or len(files) != 1 or not re.match(r"^[a-z0-9]{8,40}$", ref):
+            print("usage: jarvis-db-migrate apply --project REF FILE [--name PATH] [--snapshot-dir DIR]", file=sys.stderr)
+            return 1
+        root = Path(opts.get("--snapshot-dir") or HOME / ".local/state/jarvis/db-snapshots")
+        max_rows = int(kit_env().get("JARVIS_DB_SNAPSHOT_MAX_ROWS", "20000") or 20000)
+        r = apply(ref, files[0], opts.get("--name", ""), root, max_rows)
+        if as_json:
+            print(json.dumps(r, ensure_ascii=False))
+        else:
+            print(r["state"] + (f": {r['reason']}" if r.get("reason") else "")
+                  + (f" (snapshot {r['snapshot']})" if r.get("snapshot") else ""))
+        return {"applied": 0, "person": 3, "no_token": 2}.get(r["state"], 1)
+    print(__doc__.strip(), file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
