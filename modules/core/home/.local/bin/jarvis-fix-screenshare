@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# jarvis-fix-screenshare — screen sharing broken in a call (Chrome only offers tabs, or nothing)? Run this.
+#   jarvis-fix-screenshare            restart the screen-share portals (not audio), then say if sharing works
+#   jarvis-fix-screenshare check      say if screen sharing is wired up; exit 1 if not (changes nothing)
+#   jarvis-fix-screenshare wait-env   used at login by xdg-desktop-portal.service.d/jarvis-wait-for-desktop.conf
+# Why it broke (27 Nov and 4 Dec 2026): at login the desktop portal was started before Hyprland's
+# environment (XDG_CURRENT_DESKTOP, WAYLAND_DISPLAY) reached systemd, so it never used the Hyprland
+# backend and offered no ScreenCast for the whole session. The drop-in makes the portal wait for it.
+# After a fix: in the call, stop sharing and click Share again (reload the tab if no picker shows).
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac
+set -u
+P=org.freedesktop.portal.Desktop O=/org/freedesktop/portal/desktop
+
+has_env() { systemctl --user show-environment 2>/dev/null | grep -q "^$1="; }
+portal_env_ok() {   # the running portal was started knowing it's on a Wayland desktop
+  local pid; pid=$(systemctl --user show -p MainPID --value xdg-desktop-portal.service 2>/dev/null)
+  [ -n "$pid" ] && [ "$pid" != 0 ] && tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -q '^XDG_CURRENT_DESKTOP=.'
+}
+screencast_ok() {   # the portal offers ScreenCast with window/screen sources
+  local t; t=$(busctl --user get-property "$P" "$O" org.freedesktop.portal.ScreenCast AvailableSourceTypes 2>/dev/null | awk '{print $2}')
+  [ -n "$t" ] && [ "$t" -gt 0 ] && portal_env_ok
+}
+
+case "${1:-fix}" in
+  wait-env)
+    # Only on desktops started by uwsm (Omarchy); never delay a headless login. Waits at most 10 s.
+    command -v uwsm >/dev/null 2>&1 || exit 0
+    for _ in $(seq 40); do
+      has_env XDG_CURRENT_DESKTOP && has_env WAYLAND_DISPLAY && exit 0
+      sleep 0.25
+    done
+    echo "jarvis-fix-screenshare: no Wayland desktop environment after 10 s; starting the portal anyway" >&2
+    exit 0 ;;
+  check)
+    if screencast_ok; then echo "Screen sharing is ready."; exit 0; fi
+    echo "Screen sharing is not wired up: run jarvis-fix-screenshare"; exit 1 ;;
+  fix)
+    if ! has_env WAYLAND_DISPLAY; then
+      echo "No Wayland desktop in this session (run it from your desktop, not over SSH)."; exit 1
+    fi
+    # Portals only. Never restart PipeWire or WirePlumber here: that would cut the call's audio.
+    systemctl --user restart xdg-desktop-portal-hyprland.service 2>/dev/null
+    sleep 1
+    systemctl --user restart xdg-desktop-portal.service
+    for _ in $(seq 20); do screencast_ok && break; sleep 0.25; done
+    if screencast_ok; then
+      echo "Screen sharing fixed. In the call, stop sharing and click Share again."
+      exit 0
+    fi
+    echo "Still broken after restarting the portals. Check: journalctl --user -u xdg-desktop-portal -u xdg-desktop-portal-hyprland -n 30"
+    exit 1 ;;
+  *) echo "usage: jarvis-fix-screenshare [check|wait-env]" >&2; exit 2 ;;
+esac

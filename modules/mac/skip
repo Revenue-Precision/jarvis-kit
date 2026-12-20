@@ -7,6 +7,8 @@
 # Linux-only scripts
 .local/bin/jarvis-crashfix
 .local/bin/jarvis-close-app
+.local/bin/jarvis-fix-screenshare
+.config/systemd/user/xdg-desktop-portal.service.d/*
 .local/bin/jarvis-gh-token-env
 .local/bin/jarvis-sweep
 .local/bin/jarvis-kit-automerge

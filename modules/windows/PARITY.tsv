@@ -16,6 +16,7 @@ core	jarvis-brief	shared	the reader is mdview's browser page (one-line seam: JAR
 core	jarvis-claude	shared	the slot lock goes through the flock stand-in (tested); test written (tests/windows.sh part 7), not run yet: this PC has no jq
 core	jarvis-clip-hook	later	clipboard watcher: needs a Windows clipboard listener
 core	jarvis-close-app	skipped	closes windows through Hyprland
+core	jarvis-fix-screenshare	skipped	restarts the Hyprland screen-share portals
 core	jarvis-crashfix	skipped	reads systemd's journal and core dumps
 core	jarvis-agents	shared	installed, not yet checked on Windows: schedules come from the systemctl stand-in (Task Scheduler)
 core	jarvis-contribute	shared	sends a change to the project as a pull request from the person's fork (git and gh from Git Bash); asks first; not run on Windows yet
