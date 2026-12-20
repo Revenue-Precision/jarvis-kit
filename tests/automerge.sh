@@ -12,7 +12,9 @@ gq clone -q "$ORIGIN" "$FA/seed"; S=$FA/seed
 mkdir -p "$S/tests"
 # the kit's own tests, as the PR's export runs them: they fail when the PR adds a file named FAIL, and count runs
 printf '#!/usr/bin/env bash\nexit 0\n' > "$S/tests/scrub.sh"
-printf '#!/usr/bin/env bash\necho run >> "%s/runs.log"\n[ ! -e FAIL ] || { echo "1 failed"; exit 1; }\necho "RESULT: ok"\n' "$FA" > "$S/tests/run.sh"
+# they also fail when an export-ignore path is missing: `git archive` drops those, and 88 kit tests failed that way
+printf '#!/usr/bin/env bash\necho run >> "%s/runs.log"\n[ -e private/keep.txt ] || { echo "export dropped private/"; exit 1; }\n[ ! -e FAIL ] || { echo "1 failed"; exit 1; }\necho "RESULT: ok"\n' "$FA" > "$S/tests/run.sh"
+mkdir -p "$S/private"; echo kept > "$S/private/keep.txt"; echo 'private/ export-ignore' > "$S/.gitattributes"
 echo base > "$S/x.txt"
 gq -C "$S" add -A; gq -C "$S" commit -qm base; gq -C "$S" push -q origin HEAD:dev
 br() { gq -C "$S" switch -q -c "$1" origin/dev 2>/dev/null || gq -C "$S" switch -q -c "$1" dev; eval "$2"; gq -C "$S" add -A; gq -C "$S" commit -qm "$1"; gq -C "$S" push -q origin "$1"; gq -C "$S" switch -q dev; }
@@ -52,6 +54,7 @@ check "off unless kit.env says JARVIS_KIT_AUTOMERGE=1: gh is never asked, nothin
 printf 'JARVIS_KIT_AUTOMERGE="1"\n' >> "$HA/.config/jarvis/kit.env"
 AMR; L=$HA/.local/share/jarvis/jarvis-kit-automerge.log
 check "the repository comes from the checkout's origin (no setting needed)" "grep -q '^api repos/example/kit/collaborators' '$FA/gh.log' && grep -q '^pr list -R example/kit' '$FA/gh.log'"
+check "the tested copy is the whole tree, export-ignore paths included (not a git archive)" "! grep -q 'export dropped' '$HA/.local/share/jarvis/jarvis-kit-automerge.log' && grep -q '#1 by alice: tests passed, merged' '$L'"
 check "a team PR whose tests pass is merged (and its branch deleted)" "grep -qx 'pr merge -R example/kit 1 --merge --delete-branch' '$FA/gh.log' && grep -q '#1 by alice: tests passed, merged' '$L'"
 check "a team PR whose tests fail isn't merged and gets one comment with the last line" "! grep -q '^pr merge -R example/kit 2' '$FA/gh.log' && grep -qx 'automerge: tests failed, so not merged. Last line: 1 failed' '$FA/comments-2'"
 check "a PR that conflicts with its base isn't tested or merged and gets the conflicts comment" "! grep -q '^pr merge -R example/kit 3' '$FA/gh.log' && grep -q '^automerge: conflicts with dev' '$FA/comments-3' && grep -q '#3: conflicts with dev' '$L'"

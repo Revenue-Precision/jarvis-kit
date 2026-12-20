@@ -91,7 +91,10 @@ check "link.sh --remove takes away only its own links" "[ -z \"\$(find '$CL' -ty
 # The loop's tools (modules/loop/bin): run folder, step numbering, evidence check, guard, baseline
 LB=$LR/bin; RF=$T/loop-run
 export LOOP_QUIET=1 LOOP_STATUS_FILE=$T/loop-status.tsv
-"$LB/loop-run" init "$RF" --title "Test job" --repo "$KIT" --branch HEAD --base HEAD~1 --from tests > /dev/null 2>&1
+# its own two-commit repo, not the kit's history: the tests must pass on a copy of the kit with no .git (kit automerge)
+LRR=$T/loop-run-repo; mkdir -p "$LRR" && git -C "$LRR" init -q && echo one > "$LRR/f.txt" && git -C "$LRR" add . &&
+  git -C "$LRR" -c user.name=t -c user.email=t@t commit -qm one && echo two >> "$LRR/f.txt" && git -C "$LRR" -c user.name=t -c user.email=t@t commit -qam two
+"$LB/loop-run" init "$RF" --title "Test job" --repo "$LRR" --branch HEAD --base HEAD~1 --from tests > /dev/null 2>&1
 check "loop-run init: JOB.md, REPORT.md with summary markers, PROGRESS.md, evidence/ and screens/" "[ -f '$RF/JOB.md' ] && grep -q 'summary:start' '$RF/REPORT.md' && [ -f '$RF/PROGRESS.md' ] && [ -d '$RF/evidence' ] && [ -d '$RF/screens' ]"
 n=$("$LB/loop-run" start "$RF" copy "first review")
 printf 'Own file body, see evidence/missing.txt\n<!-- report -->\n## 7. Copy (review): fine\n- **Started / ended:** whatever\n- **Input:** x\n- **Verdict:** PASS WITH NOTES\n- **Problems:** None.\n' > "$T/msg.md"

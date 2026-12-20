@@ -153,7 +153,9 @@ def units_signals(days=7):
                 if ts > NOW - DAY:
                     u["cpu24"] += c
                 u["runs"].append({"at": ts, "cpu": c, "out": hashlib.sha1("\n".join(current.get(unit, [])).encode()).hexdigest()[:10]
-                                  if current.get(unit) else ""})
+                                  if current.get(unit) else "",
+                                  # it started but declined to work ("weekend: x not run"): a job that only ever does this never runs
+                                  "skipped": any(re.search(r"\bnot run\b", x) for x in current.get(unit, []))})
                 current.pop(unit, None)
             if msg.startswith("Starting ") or re.search(r"Main process exited", msg):
                 u["exit"] = msg
@@ -189,6 +191,11 @@ def units_signals(days=7):
         if u["cpu24"] >= 600:
             found.append({"key": f"unit-cpu:{unit}", "unit": unit, "last": runs24[-1]["at"] if runs24 else NOW,
                           "line": f"{unit} used {round(u['cpu24'] / 60)} min of CPU in 24 h over {len(runs24)} runs"})
+        if len(u["runs"]) >= 1 and all(r.get("skipped") for r in u["runs"]):
+            found.append({"key": f"unit-never-runs:{unit}", "unit": unit, "last": u["runs"][-1]["at"],
+                          "line": f"{unit} started {len(u['runs'])}× in 7 days and each time printed 'not run': it is scheduled "
+                                  f"for when it isn't allowed to work (e.g. a weekend job under weekends-off), so it never runs: "
+                                  f"{short(u['out'][-1] if u['out'] else '', 140)}"})
         outs = [r["out"] for r in runs24 if r["out"]]   # a quiet check that prints nothing is fine; work that prints is not
         if len(runs24) >= 8 and u["cpu24"] >= 10 * len(runs24):
             same = Counter(outs).most_common(1)[0][1] if outs else 0
