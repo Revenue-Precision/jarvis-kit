@@ -38,6 +38,8 @@ Open agent PRs:
 __PRS__
 What Jarvis already said unprompted (last 24 h):
 __TOLD__
+The agent loop, measured from its run files (how long its jobs took, tokens, the slowest step). Unless it says none, put it in '## Where we are' as one line exactly as given (the numbers are the answer to "why is the loop slow", so never round them away or drop the slowest step):
+__LOOP__
 Server deploys, checked just now (the commit running on each self-hosted server vs origin/main). This is the truth about deploys: it overrides anything an agent report or the night-shift notes say about a server being stale or "not deployed since <day>"; never infer deploy staleness from CI runs:
 __DEPLOYS__
 If a server is behind, say it plainly in '## Where we are' (e.g. "API server is 2 changes behind main: needs a deploy"); if it's up to date, don't raise a deploy problem anywhere (at most "<server> is up to date with main, deployed <when>"). If the check couldn't run, say so in one line.
