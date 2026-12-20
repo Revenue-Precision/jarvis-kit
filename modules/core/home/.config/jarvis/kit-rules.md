@@ -36,7 +36,9 @@ Do this the same day, without being asked. If you made changes in the past that 
 - So a card for Jarvis is the Mac mini's, and a card for a person is their own Jarvis's. A scheduled agent runs on one
   machine only. Anything Jarvis writes or posts is signed as Jarvis, never as another assistant's name.
 - Progress ("shipped X", a run's summary) goes to Jarvis's notifications (the report's SPOKEN line and jarvis-notify),
-  never to a Hub channel. Only a step that truly needs a person goes to that person's For you, once.
+  or to a channel's Notifications tab with `jarvis-hub-notify <channel> "<line>" --link <url>`, never into a Hub
+  channel's conversation (no post_message or reply for status lines; the conversation is for people). A scheduled
+  agent's `claude -p` can enforce this with `--disallowedTools mcp__hub__post_message mcp__hub__reply_to_hub_message`. Only a step that truly needs a person goes to that person's For you, once.
 - The database, keys, env vars, accounts, crons, merges and releases are Jarvis's job, not a person's: migrations are
   applied by Jarvis with a backup first (Supabase MCP or Management API, the secrets manager CLI, scratch files or
   computer use: whatever gets it done). Only destructive SQL on customer data, live payments and what needs a physical
