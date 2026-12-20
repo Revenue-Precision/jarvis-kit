@@ -37,6 +37,7 @@ core	jarvis-models	shared	which model does a job (docs/MODELS.md): plain Python,
 core	jarvis-notify	shared	a Windows toast (notify-send stand-in tested; the toast itself only shows on a real install); a decision also goes on the Needs-you list
 core	jarvis-nudge	later	follows window titles (Hyprland's socket on Omarchy)
 core	jarvis-privacy	ported	microphone off/on for Jarvis: nothing listens all the time on Windows, so off = the talk key does nothing (tested)
+core	jarvis-progress	shared	reads Claude Code's transcripts and the jobs folder; Python only; a job's process isn't checked on Windows (24-hour rule instead)
 core	jarvis-return	shared	jarvis-locked (LogonUI.exe) tells it when you come back; runs at logon from Task Scheduler
 core	jarvis-said	shared	opens in the reading page
 core	jarvis-spotify	later	MPRIS on Linux; Windows media keys later

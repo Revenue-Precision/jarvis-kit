@@ -1216,6 +1216,9 @@ echo "== 5e1b. jarvis-kit-automerge: team PRs merged once tests pass, checkout u
 echo "== 5e2. agent-loop roles and skills (modules/loop): frontmatter, sections, no edit tools for reviewers, link.sh"
 . "$KIT/tests/roles.sh"
 
+echo "== 5e3. jarvis-progress: running agents with a measured estimate, the bar line, history and back-test (made-up transcripts)"
+. "$KIT/tests/progress.sh"
+
 echo "== 5f. Jarvis for Mac on a pretend Mac (tests/mac.sh: installer, stand-ins, launchd, hooks, Needs you, routines, Hammerspoon mock)"
 if env -u JARVIS_NOTIFY_DRYRUN bash "$KIT/tests/mac.sh" > "$T/mac.log" 2>&1; then macrc=0; else macrc=1; fi
 grep -E '^  FAIL|^  SKIP|^RESULT' "$T/mac.log" | sed 's/^/   /'
