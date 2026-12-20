@@ -81,7 +81,7 @@ work	jarvis-night	shared
 work	jarvis-parity-daily	shared
 work	jarvis-pr-review	shared
 work	jarvis-release	shared	its timer goes through the systemctl stand-in
-work	jarvis-reply	skipped	not yet on a Mac: it drives the Discord window key by key through wtype and grim
+work	jarvis-reply	skipped	not yet on a Mac: it drives the Discord window key by key through wtype, grim and wl-copy
 work	jarvis-report-fixer	shared
 work	jarvis-seo-daily	shared
 work	jarvis-watch	shared	the disk clean-up steps that need pacman/journalctl do nothing on a Mac
