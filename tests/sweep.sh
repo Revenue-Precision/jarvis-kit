@@ -29,6 +29,10 @@ for k in range(12):
     t = now - 80000 + k * 6000
     sysd("jarvis-c.service", "Starting C...", t); proc("jarvis-c.service", f"PR #7: running the tests again ({k} of 12, 41 passed)", t + 5)
     sysd("jarvis-c.service", "jarvis-c.service: Consumed 45.5s CPU time.", t + 70)
+sysd("jarvis-e.service", "Starting E...", now - 600)   # E is stopped by hand (SIGTERM): not a failure
+sysd("jarvis-e.service", "jarvis-e.service: Main process exited, code=killed, status=15/TERM", now - 580)
+sysd("jarvis-e.service", "jarvis-e.service: Failed with result 'signal'.", now - 580)
+sysd("jarvis-e.service", "jarvis-e.service: Consumed 5.2s CPU time.", now - 580)
 sysd("jarvis-quiet.service", "Starting Q...", now - 100); sysd("jarvis-quiet.service", "jarvis-quiet.service: Consumed 15ms CPU time.", now - 99)
 open(out, "w").write("\n".join(json.dumps(e) for e in E) + "\n")
 json.dump([{"index": -1, "boot_id": "b1", "first_entry": int(us(now - 900000)), "last_entry": int(us(now - 5100))},
@@ -83,6 +87,7 @@ SWR signals --json > "$FS/signals.json" 2>"$FS/signals.err"
 keys=$(jq -r '.found[].key' "$FS/signals.json" 2>/dev/null | sort | paste -sd' ')
 check "signals: a job failing again and again, one failing right after a boot, one repeating the same work, one failed now" "grep -q 'unit-failing:jarvis-a.service' <<<'$keys' && grep -q 'unit-boot-race:jarvis-b.service' <<<'$keys' && grep -q 'unit-repeat:jarvis-c.service' <<<'$keys' && grep -q 'unit-failing:jarvis-d.service' <<<'$keys'"
 check "...a quiet job that prints nothing is not 'repeating work', and C's 9 min of CPU stays under the CPU alarm" "! grep -q 'jarvis-quiet' <<<'$keys' && ! grep -q 'unit-cpu:jarvis-c' <<<'$keys' && jq -e '.units[] | select(.unit == \"jarvis-c.service\") | .runs24 == 12 and .cpu24_s == 546' '$FS/signals.json' >/dev/null"
+check "...a job stopped on purpose (SIGTERM) is not counted as failing" "! grep -q 'jarvis-e' <<<'$keys' && jq -e '.units[] | select(.unit == \"jarvis-e.service\") | .fails48 == 0' '$FS/signals.json' >/dev/null"
 check "...the boot failure is explained by its own run's line (the missing script)" "jq -e '.found[] | select(.key == \"unit-boot-race:jarvis-b.service\") | .why | test(\"Work/tool/run.sh: No such file\")' '$FS/signals.json' >/dev/null"
 check "signals: a checkout switched under the person 12 times today (and nothing claimed about the installed scripts in a fresh HOME)" "grep -q 'checkout-churn:shop' <<<'$keys' && ! grep -q 'kit-drift' <<<'$keys'"
 check "signals: For you copies and a pile of steps" "grep -q 'foryou-dup:' <<<'$keys' && grep -q 'foryou-pile' <<<'$keys'"
@@ -153,7 +158,27 @@ print(f"{a}|{b}|{c}")
 PYEOF
 )
 check "kit clone: idle for 2 hours stays idle after the sweep's own look; a fresh branch switch makes it busy" "[ '$KR' = 'no gh command|no gh command|someone used the kit clone in the last 20 minutes' ]"
+# Shipping the run's fix: the sweep (not Claude) checks the scrub, pushes, opens the PR into dev and merges it
+git init -q --bare "$HS/origin.git" && git -C "$HS/kitclone" remote add origin "$HS/origin.git" && git -C "$HS/kitclone" push -q origin dev
+mkdir -p "$HS/kitclone/tests" && printf '#!/bin/sh\nexit 0\n' > "$HS/kitclone/tests/scrub.sh"
+git -C "$HS/kitclone" switch -q -c jarvis/sweep-x && git -C "$HS/kitclone" add tests && git -C "$HS/kitclone" -c user.name=t -c user.email=t@example.com commit -q -m "Job X stops repeating itself"
+git -C "$HS/kitclone" switch -q -c jarvis/sweep-y && git -C "$HS/kitclone" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "Y"
+printf '#!/bin/sh\necho "$*" >> "%s/gh.log"\ncase "$*" in "pr create"*) echo https://github.com/example/kit/pull/77 ;; esac\n' "$FS" > "$FS/bin/gh"; chmod +x "$FS/bin/gh"
+SH=$(HOME=$HS PATH="$FS/bin:$PATH" python3 -I -B - "$SW" "$HS/kitclone" <<'PYEOF'
+import importlib.machinery, importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_loader("sw", importlib.machinery.SourceFileLoader("sw", sys.argv[1])); S = importlib.util.module_from_spec(spec); spec.loader.exec_module(S)
+repo = Path(sys.argv[2]); S.git(repo, "fetch", "-q", "origin")
+good = {"fixed": [{"key": "unit-repeat:x", "what": "X stops repeating", "tests": "unrelated", "note": "mac.sh"}]}
+bad = {"fixed": [{"key": "unit-repeat:y", "what": "Y", "tests": "failed"}]}
+S.kit_ship(repo, "jarvis/sweep-x", good); S.kit_ship(repo, "jarvis/sweep-y", bad)
+g, b = good["fixed"][0], bad["fixed"][0]
+print(f"{g['pr']}|{g['merged']}|{b.get('pr')}|{b.get('merged')}|{'not merged' in b['what']}")
+PYEOF
+)
+check "ship: a fix with passing (or only unrelated failing) tests is pushed, opened into dev and merged; a failed one stays on its branch" "[ '$SH' = 'https://github.com/example/kit/pull/77|True||False|True' ] && git -C '$HS/origin.git' rev-parse -q --verify jarvis/sweep-x >/dev/null && ! git -C '$HS/origin.git' rev-parse -q --verify jarvis/sweep-y >/dev/null && grep -q '^pr create --base dev --head jarvis/sweep-x --title Job X stops repeating itself' '$FS/gh.log' && grep -q '^pr merge https://github.com/example/kit/pull/77 --merge' '$FS/gh.log'"
+check "...and the Claude run itself may not push or use gh" "grep -q '\"Bash(git push:\*)\", \"Bash(gh:\*)\"' '$SW'"
 printf 'JARVIS_SWEEP="0"\n' >> "$HS/.config/jarvis/kit.env"; rm -f "$FS/claude-args.txt"
 check "JARVIS_SWEEP=0 switches it off" "SWR run | grep -q 'switched off' && [ ! -e '$FS/claude-args.txt' ]"
 check "the timer is on by default (core module), daily, low priority, and the Agents tab finds its note" "grep -q 'jarvis-sweep.timer' '$KIT/modules/core/module.conf' && grep -q '^Persistent=true' '$KIT/modules/core/home/.config/systemd/user/jarvis-sweep.timer' && grep -q '^CPUWeight=10' '$KIT/modules/core/home/.config/systemd/user/jarvis-sweep.service' && grep -q '\"sweep\": str(BRIEFS / \"jarvis/\\*-sweep.md\")' '$KIT/modules/core/home/.local/bin/jarvis-agents'"
-unset KR HS FS SW NOWS DAYS TS OLD N FX DROP keys
+unset SH KR HS FS SW NOWS DAYS TS OLD N FX DROP keys
