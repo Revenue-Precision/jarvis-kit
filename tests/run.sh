@@ -1203,6 +1203,9 @@ echo "== 5e. jarvis-human: For you (report steps, own steps, Hub tasks; fake Hub
 echo "== 5e1. jarvis-sweep: friction found, small fixes, the guess at today, did the fixes hold (fake journal + Claude)"
 . "$KIT/tests/sweep.sh"
 
+echo "== 5e1b. jarvis-kit-automerge: team PRs merged once tests pass, checkout untouched, one machine only (fake gh)"
+. "$KIT/tests/automerge.sh"
+
 echo "== 5e2. agent-loop roles and skills (modules/loop): frontmatter, sections, no edit tools for reviewers, link.sh"
 . "$KIT/tests/roles.sh"
 

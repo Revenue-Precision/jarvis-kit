@@ -191,7 +191,8 @@ fi
 TEAM=${CFG[JARVIS_TEAM]}
 on_by_team() { local v=${CFG[$1]:-}; [[ $v =~ ^[01]$ ]] || v=$TEAM; [ "$v" = 1 ]; }   # on_by_team KEY: its own setting, else what the install is
 team_unit_on() {   # team_unit_on UNIT: is this one of a module's UNITS_TEAM switched on here?
-  case $1 in jarvis-kit-update.*) on_by_team JARVIS_AUTO_UPDATE ;; jarvis-trust.*) on_by_team JARVIS_TRUST_ALL ;; *) [ "$TEAM" = 1 ] ;; esac
+  case $1 in jarvis-kit-automerge.*) [ "${CFG[JARVIS_KIT_AUTOMERGE]:-0}" = 1 ] ;;   # one machine only: kit.env says which, never the team default
+    jarvis-kit-update.*) on_by_team JARVIS_AUTO_UPDATE ;; jarvis-trust.*) on_by_team JARVIS_TRUST_ALL ;; *) [ "$TEAM" = 1 ] ;; esac
 }
 # A first install made from now on may be asked once, at the end, for an email for Jarvis news (jarvis-hello). Installs
 # that were already here, a profile and the server are never asked.
@@ -366,6 +367,7 @@ for m in $MODULES; do
   for u in $(module_conf "$m" UNITS_OPTIONAL) $(for t in $(module_conf "$m" UNITS_TEAM); do team_unit_on "$t" || printf '%s ' "$t"; done); do
     { [ "$MAC" = 1 ] || [ "$WIN" = 1 ]; } && mac_skipped ".config/systemd/user/$u" && continue
     if [[ ",$ARG_WITH," == *",$u,"* ]]; then OPT_UNITS+=("$u")
+    elif [ "$u" = jarvis-kit-automerge.timer ]; then continue   # not asked: JARVIS_KIT_AUTOMERGE=1 in kit.env on the one machine
     elif [ -z "$ARG_WITH" ] && [ "$YES" != 1 ] && [ -t 0 ] && [ "$SIMPLE" != 1 ]; then
       case $u in
         jarvis-wake.service) q='"Hey Jarvis" wake word (always-on mic, local; needs jarvis-kit setup-wake)' ;;
