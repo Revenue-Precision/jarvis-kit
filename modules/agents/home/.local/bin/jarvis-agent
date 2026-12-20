@@ -214,7 +214,7 @@ run)
     echo "weekend: $n not run (JARVIS_WEEKEND=1 to run anyway)"; exit 0
   fi
   if [ "${4:-}" != --now ]; then   # detach: run as its own systemd job so it outlives whoever asked
-    u="jarvis-agent-$n-$(date +%H%M%S)"   # recorded in the job, so jarvis-jobs can stop it and see when it has gone
+    u="jarvis-agent-$n-$(date +%H%M%S)-$$"   # the PID too: two runs started in the same second got the same name ("already loaded"); recorded in the job, so jarvis-jobs can stop it and see when it has gone
     exec systemd-run --user --quiet --collect --unit="$u" -p TimeoutStartSec=2h -E JARVIS_UNIT="$u" -E JARVIS_QUIET="${JARVIS_QUIET:-}" -E JARVIS_WEEKEND="${JARVIS_WEEKEND:-}" -E JARVIS_ITEM="${JARVIS_ITEM:-}" -E JARVIS_AGENT_MODEL="${JARVIS_AGENT_MODEL:-}" -E JARVIS_MAX_TURNS="${JARVIS_MAX_TURNS:-}" -E JARVIS_AGENT_SETTINGS="${JARVIS_AGENT_SETTINGS:-}" -E JARVIS_RESULT_FILE="${JARVIS_RESULT_FILE:-}" "$0" run "$n" "$task" --now
   fi
   A=$AGROOT/$n; STAMP=$(date +%F-%H%M); mkdir -p "$A/runs"

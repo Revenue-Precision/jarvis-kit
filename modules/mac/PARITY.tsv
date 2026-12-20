@@ -39,6 +39,7 @@ core	jarvis-return	shared
 core	jarvis-said	ported	opens in the reading window
 core	jarvis-spotify	ported	AppleScript instead of MPRIS
 core	jarvis-stats	shared
+core	jarvis-sweep	skipped	reads systemd's journal for failing and busy jobs; a Mac version would read launchd's logs
 core	jarvis-tell	shared
 core	jarvis-theme	ported	island / overlay / behind the windows
 core	jarvis-trust	shared
