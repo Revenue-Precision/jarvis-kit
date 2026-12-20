@@ -9,6 +9,9 @@
 #   jarvis-reply cancel                                         drop it                 (voice: "don't send")
 #   jarvis-reply show                                           print the pending draft
 #   jarvis-reply read "<person>"                                what did they say? (reads the chat, types nothing)
+#   jarvis-reply alias add "<name>" "<Discord name>"           call someone by a name that isn't their Discord name
+#   jarvis-reply alias list                                     the names it knows (~/.config/jarvis/discord-aliases.tsv:
+#                       one "name<TAB>Discord display name" per line; matched without caring about capitals)
 # Asking is the confirmation; it only refuses if Discord opened a different chat than the one named.
 # Files are pasted into the message box (like copying them in a file manager and pressing Ctrl+V), and it sends only
 # once their names can be read in the Discord window (needs tesseract; without it, it says it couldn't check).
@@ -36,6 +39,26 @@ open_chat() {  # $1 = discord address, $2 = person
   wtype -k Return; sleep 1.1
 }
 norm() { tr 'A-Z' 'a-z' <<<"$1" | tr -cd 'a-z0-9'; }
+
+# ---- name aliases: the name you say -> the name Discord shows ("Robin" -> "~zed42")
+ALIASES=${JARVIS_DISCORD_ALIASES:-$HOME/.config/jarvis/discord-aliases.tsv}
+# resolve_name NAME: prints the Discord name for NAME from the aliases file (case-insensitive), or NAME itself
+resolve_name() {
+  local r=""
+  [ -f "$ALIASES" ] && r=$(W="$1" awk -F'\t' '
+    function t(x) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", x); return x }
+    /^[ \t]*#/ || NF < 2 { next }
+    tolower(t($1)) == tolower(t(ENVIRON["W"])) && t($2) != "" { print t($2); exit }' "$ALIASES")
+  printf '%s\n' "${r:-$1}"
+}
+# searched_note PERSON DNAME: " (searched Discord for "DNAME")" when an alias changed the name, else ""
+# names_match SHOWN WANTED: 0 if the chat name shown contains the wanted name (letters and digits, any capitals); a name
+# with no letters or digits (all symbols) must appear as it is, so it can never match every chat
+names_match() {
+  local n; n=$(norm "$2")
+  if [ -n "$n" ]; then [[ "$(norm "$1")" == *"$n"* ]]; else [ -n "$2" ] && [[ "$(tr 'A-Z' 'a-z' <<<"$1")" == *"$(tr 'A-Z' 'a-z' <<<"$2")"* ]]; fi
+}
+searched_note() { [ "$1" = "$2" ] || printf ' (searched Discord for "%s")' "$2"; }
 
 # ---- attachments
 UPLOAD_MB=${JARVIS_DISCORD_UPLOAD_MB:-10}   # Discord's limit per file without Nitro
@@ -102,8 +125,9 @@ discord)
     mapfile -t files <<<"$abs"
     [ -n "$gist" ] || gist="here are the files"
   fi
+  dname=$(resolve_name "$person")
   if [ "$dry" = 1 ]; then
-    echo "Would open the Discord chat with \"$person\", write in your style: \"$gist\""
+    echo "Would open the Discord chat with \"$person\"$(searched_note "$person" "$dname"), write in your style: \"$gist\""
     [ "${#files[@]}" -gt 0 ] && echo "and attach: $(file_list "${files[@]}")"
     if [ -n "$(discord_win)" ]; then echo "Discord is open. Nothing was sent (dry run)."; else echo "Discord isn't open, so a real send would fail. Nothing was sent (dry run)."; fi
     exit 0
@@ -111,7 +135,7 @@ discord)
   w=$(discord_win); [ -n "$w" ] || { echo "Discord isn't open."; exit 1; }
   addr=$(jq -r .address <<<"$w")
   back=$(focused)
-  open_chat "$addr" "$person"
+  open_chat "$addr" "$dname"
   w=$(discord_win)   # geometry may have changed when its workspace came into view
   geo=$(jq -r '"\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' <<<"$w")
   grim -g "$geo" "$SHOT"
@@ -145,17 +169,17 @@ Output ONLY one JSON object: {\"chat\": \"<name in the chat header>\", \"last\":
   res=$(~/.local/bin/jarvis-claude reply-draft -p "$prompt" --model claude-haiku-5-5 --tools Read --allowedTools "Read(/$SHOT)" --strict-mcp-config --disable-slash-commands --no-session-persistence 2>/dev/null)
   json=$(grep -o '{.*}' <<<"$(tr '\n' ' ' <<<"$res")" | head -1)
   chat=$(jq -r '.chat // empty' <<<"$json" 2>/dev/null); reply=$(jq -r '.reply // empty' <<<"$json" 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//')
-  log "draft person=$person chat=$chat reply=$reply"
+  log "draft person=$person searched=$dname chat=$chat reply=$reply"
   if [ -z "$reply" ]; then note "Couldn't write that one."; echo "I couldn't draft that, sorry."; exit 1; fi
-  # make sure we opened the right chat: the header should contain what was asked for
-  if [[ "$(norm "$chat")" != *"$(norm "$person")"* ]]; then
-    note "Opened \"$chat\", not \"$person\". Nothing sent." 8000
-    echo "That opened $chat instead of $person, so I've left it."; exit 1
+  # make sure we opened the right chat: the header should contain the name searched for (the alias's Discord name)
+  if ! names_match "$chat" "$dname"; then
+    note "Opened \"$chat\", not \"$dname\". Nothing sent." 8000
+    echo "That opened ${chat:-an unknown chat} instead of $person (searched Discord for \"$dname\"), so I've left it."; exit 1
   fi
   token="$(date +%s%N)"
   fj='[]'; [ "${#files[@]}" -gt 0 ] && fj=$(printf '%s\n' "${files[@]}" | jq -R . | jq -sc .)
-  jq -n --arg person "$person" --arg chat "$chat" --arg reply "$reply" --arg addr "$addr" --argjson ts "$(date +%s)" --arg token "$token" \
-    --argjson files "$fj" '{person:$person, chat:$chat, reply:$reply, addr:$addr, ts:$ts, token:$token, files:$files}' > "$P"
+  jq -n --arg person "$person" --arg name "$dname" --arg chat "$chat" --arg reply "$reply" --arg addr "$addr" --argjson ts "$(date +%s)" --arg token "$token" \
+    --argjson files "$fj" '{person:$person, name:$name, chat:$chat, reply:$reply, addr:$addr, ts:$ts, token:$token, files:$files}' > "$P"
   # Auto-send (default): asking Jarvis to send it IS the confirmation. `touch ~/.config/jarvis/reply-confirm` to get
   # Send/Cancel buttons instead. The chat-name check above still stops a message going to the wrong person.
   if [ ! -e ~/.config/jarvis/reply-confirm ]; then
@@ -172,8 +196,8 @@ Output ONLY one JSON object: {\"chat\": \"<name in the chat header>\", \"last\":
 read)  # "what did Sam say?" — open the chat, read the latest messages, tell $ME (nothing is typed)
   person=${2:-}; [ -n "$person" ] || { echo "usage: jarvis-reply read <person>"; exit 2; }
   w=$(discord_win); [ -n "$w" ] || { echo "Discord isn't open."; exit 1; }
-  addr=$(jq -r .address <<<"$w"); back=$(focused)
-  open_chat "$addr" "$person"
+  addr=$(jq -r .address <<<"$w"); back=$(focused); dname=$(resolve_name "$person")
+  open_chat "$addr" "$dname"
   w=$(discord_win); geo=$(jq -r '"\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' <<<"$w")
   grim -g "$geo" "$SHOT"; wtype -k Escape
   [ -n "$back" ] && [ "$back" != "$addr" ] && focus "$back"
@@ -186,7 +210,7 @@ Output ONLY one JSON object: {\"chat\": \"<name in the chat header>\", \"spoken\
   json=$(grep -o '{.*}' <<<"$(tr '\n' ' ' <<<"$res")" | head -1)
   chat=$(jq -r '.chat // empty' <<<"$json" 2>/dev/null); spoken=$(jq -r '.spoken // empty' <<<"$json" 2>/dev/null)
   if [ -z "$spoken" ]; then echo "I couldn't read that chat."; exit 1; fi
-  if [[ "$(norm "$chat")" != *"$(norm "$person")"* ]]; then echo "That opened ${chat:-something else}, not $person."; exit 1; fi
+  if ! names_match "$chat" "$dname"; then echo "That opened ${chat:-something else}, not $person (searched Discord for \"$dname\")."; exit 1; fi
   log "read person=$person chat=$chat -> $spoken"
   echo "$spoken" ;;
 await)  # $2 = token: show the notification for THAT draft; its buttons only ever act on that draft
@@ -207,18 +231,18 @@ send)
   d=$(cat "$P.sending"); rm -f "$P.sending"
   age=$(( $(date +%s) - $(jq -r .ts <<<"$d") ))
   [ "$age" -lt 900 ] || { echo "That draft is over 15 minutes old, so I dropped it."; exit 0; }
-  person=$(jq -r .person <<<"$d"); chat=$(jq -r .chat <<<"$d"); reply=$(jq -r .reply <<<"$d")
+  person=$(jq -r .person <<<"$d"); dname=$(jq -r '.name // .person' <<<"$d"); chat=$(jq -r .chat <<<"$d"); reply=$(jq -r .reply <<<"$d")
   mapfile -t files < <(jq -r '(.files // [])[]' <<<"$d")
   if [ "${#files[@]}" -gt 0 ]; then check_files "${files[@]}" >/dev/null 2>"$ST/reply-files.err" || { echo "Nothing sent: $(tr '\n' ' ' < "$ST/reply-files.err")"; exit 1; }; fi
   w=$(discord_win); [ -n "$w" ] || { echo "Discord's closed."; exit 1; }
   addr=$(jq -r .address <<<"$w"); back=$(focused)
-  open_chat "$addr" "$person"
+  open_chat "$addr" "$dname"
   giveup() { wtype -k Escape; [ -n "$back" ] && [ "$back" != "$addr" ] && focus "$back"; log "not sent to=$chat: $1"; echo "Nothing sent: $1"; exit 1; }
   checked=""
   if [ "${#files[@]}" -gt 0 ]; then
     # files are a bigger mistake to send to the wrong person: the window title must name them too (when it names a DM)
     tc=$(title_chat)
-    [ -z "$tc" ] || [[ "$(norm "$tc")" == *"$(norm "$person")"* ]] || giveup "Discord opened @$tc, not $person."
+    [ -z "$tc" ] || names_match "$tc" "$dname" || giveup "Discord opened @$tc, not $person (searched Discord for \"$dname\")."
     attach_files "$addr" "${files[@]}" || giveup "the Discord window lost focus before the files went in."
     files_shown "${files[@]}"; rc=$?
     [ "$rc" = 1 ] && giveup "the files didn't show up in Discord's message box. Check Discord: if they're there, they're unsent; remove them or press Enter yourself."
@@ -230,7 +254,24 @@ send)
   sleep 0.3; [ -n "$back" ] && [ "$back" != "$addr" ] && focus "$back"
   note "Sent to $chat ✓" 3000
   echo "Sent.$checked" ;;
+alias)  # jarvis-reply alias add "<name>" "<Discord name>" | alias list
+  case "${2:-list}" in
+    add)
+      name=${3:-}; disp=${4:-}
+      [ -n "$name" ] && [ -n "$disp" ] && [ "$#" -le 4 ] || { echo "usage: jarvis-reply alias add \"<name>\" \"<Discord name>\""; exit 2; }
+      case "$name$disp" in *$'\t'*|*$'\n'*|*$'\r'*) echo "Names can't contain tabs or line breaks."; exit 2 ;; esac
+      mkdir -p "$(dirname -- "$ALIASES")"; tmp="$ALIASES.tmp.$$"
+      # replace an existing line for the same name (any capitals), keep everything else as it was
+      { [ -f "$ALIASES" ] && W="$name" awk -F'\t' '{ k = $1; gsub(/^[ \t\r]+|[ \t\r]+$/, "", k) }
+          !/^[ \t]*#/ && tolower(k) == tolower(ENVIRON["W"]) { next } { print }' "$ALIASES"
+        printf '%s\t%s\n' "$name" "$disp"; } > "$tmp" && mv -f "$tmp" "$ALIASES" || { rm -f "$tmp"; echo "Couldn't write $ALIASES."; exit 1; }
+      echo "\"$name\" now opens the Discord chat with \"$disp\"." ;;
+    list|ls)
+      out=""; [ -f "$ALIASES" ] && out=$(awk -F'\t' '!/^[ \t]*#/ && NF >= 2 && $1 != "" && $2 != "" { printf "%s → %s\n", $1, $2 }' "$ALIASES")
+      if [ -n "$out" ]; then printf '%s\n' "$out"; else echo "No aliases yet. Add one: jarvis-reply alias add \"<name>\" \"<Discord name>\""; fi ;;
+    *) echo "usage: jarvis-reply alias add \"<name>\" \"<Discord name>\" | jarvis-reply alias list"; exit 2 ;;
+  esac ;;
 cancel) rm -f "$P"; echo "Dropped it." ;;
 show) [ -f "$P" ] && jq -r '"To \(.chat): \(.reply)" + (if (.files // []) | length > 0 then " + " + ([.files[] | split("/") | last] | join(", ")) else "" end)' "$P" || echo "No draft waiting." ;;
-*) sed -n '2,10p' "$0"; exit 2 ;;
+*) sed -n '2,14p' "$0"; exit 2 ;;
 esac
