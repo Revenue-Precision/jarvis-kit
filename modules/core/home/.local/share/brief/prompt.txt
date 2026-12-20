@@ -18,6 +18,9 @@ __TOLD__
 __PERSONAL__
 3d. Jarvis's own sweep (what Jarvis fixed in itself overnight, and its guess at what __NAME__ wants today). If there's something below, add a '## Jarvis got better' section with these lines as they are, and give one spoken line only if something was fixed or there's a guess for today:
 __SWEEP__
+3e. How __NAME__ works (Jarvis's notes on their hours, how they phrase things, what they keep having to repeat, and a "before they ask" list), if any. Background for tone and for judging what matters today; don't quote it back:
+__HOWME__
+If there are notes above, add a '## Before you ask' section right after '## Where we are' with exactly ONE concrete thing Jarvis will do today without being asked, picked from that list and fitted to today (calendar, tasks, agent runs, open PRs). Something Jarvis does itself, not a task for __NAME__; never anything that sends, spends or deletes. Give it one short spoken line. If it says none, leave the section out.
 
 4. __NAME__'s work context (products, people, priorities), if any. Use it to suggest today's top 3 tasks (add a '## Today's three' section and mention them in one spoken line):
 __WORKCTX__
