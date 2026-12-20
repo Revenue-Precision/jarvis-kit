@@ -17,7 +17,7 @@
 # Exit: 0 posted (or already posted: same --id), 2 usage, 3 channel not connected (no token), 1 the Hub refused.
 set -uo pipefail
 
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
 SECRETS=${JARVIS_SECRETS_FILE:-$HOME/.config/jarvis/secrets.env}
 KIT_ENV=${JARVIS_KIT_ENV:-$HOME/.config/jarvis/kit.env}
 
@@ -45,7 +45,7 @@ except Exception: sys.exit(1)' 2>/dev/null) || return 1
 DRY=0 CHECK=0 KIND=info BODY="" LINK="" ID="" ARGS=()
 while (($#)); do
   case $1 in
-    -h|--help) usage ;;
+    -h|--help) usage 0 ;;
     --dry-run) DRY=1 ;;
     --check) CHECK=1 ;;
     --body) BODY=${2-}; shift ;;
