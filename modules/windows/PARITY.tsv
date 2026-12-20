@@ -38,6 +38,7 @@ core	jarvis-return	shared	jarvis-locked (LogonUI.exe) tells it when you come bac
 core	jarvis-said	shared	opens in the reading page
 core	jarvis-spotify	later	MPRIS on Linux; Windows media keys later
 core	jarvis-stats	shared
+core	jarvis-sweep	skipped	reads systemd's journal for failing and busy jobs
 core	jarvis-tell	shared
 core	jarvis-theme	ported	keeps the island mode and motion (Controls switches) for the island to come; nothing shows it on Windows yet (tested)
 core	jarvis-trust	shared	tested: its Task Scheduler task (logon + every 30 min) and folder watch

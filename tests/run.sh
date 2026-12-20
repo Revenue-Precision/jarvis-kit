@@ -1200,6 +1200,9 @@ if out=$(bash "$KIT/tests/better.sh" 2>&1); then ok "1% better ($(tail -1 <<<"$o
 echo "== 5e. jarvis-human: For you (report steps, own steps, Hub tasks; fake Hub)"
 . "$KIT/tests/human.sh"
 
+echo "== 5e1. jarvis-sweep: friction found, small fixes, the guess at today, did the fixes hold (fake journal + Claude)"
+. "$KIT/tests/sweep.sh"
+
 echo "== 5e2. agent-loop roles and skills (modules/loop): frontmatter, sections, no edit tools for reviewers, link.sh"
 . "$KIT/tests/roles.sh"
 

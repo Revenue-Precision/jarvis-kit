@@ -56,6 +56,9 @@ PROMPT=${PROMPT//__DISCORD_CONTACT__/${JARVIS_DISCORD_CONTACT:-nobody in particu
 # 1 day before, a learner's minutes vs a daily target, and a short personal review on Sundays. See docs/PERSONAL.md.
 PERSONAL=$([ -x ~/.local/bin/jarvis-personal ] && timeout 120 ~/.local/bin/jarvis-personal brief $([ $DRY = 1 ] && echo --dry) 2>>"$LOG")
 PROMPT=${PROMPT//__PERSONAL__/${PERSONAL:-nothing}}
+# What Jarvis's own sweep fixed overnight and its guess at today (jarvis-sweep: at most 3 lines plus the fixes)
+SWEEP=$([ -x ~/.local/bin/jarvis-sweep ] && timeout 30 ~/.local/bin/jarvis-sweep brief 2>>"$LOG")
+PROMPT=${PROMPT//__SWEEP__/${SWEEP:-nothing}}
 # Email gets its own focused pass (work module): it opens every real unread email and reads the body; inside the big
 # brief prompt, small details (one person's expired login in a long report) got lost. Opus: Sonnet still dropped them.
 if [ "$PF" = ~/.local/share/brief/prompt-work.txt ]; then
