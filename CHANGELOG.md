@@ -3,6 +3,7 @@
 ## [Unreleased] - 2026-11-16
 
 ### Added
+- **The morning sweep spots jobs that never actually run.** A scheduled job that starts but only ever says "not run" (for example a Sunday job while agents take weekends off) is flagged, so it doesn't sit silent for weeks.
 - **Kit automerge tests the whole kit.** It now writes the PR out through a throwaway index instead of `git archive`, which left out the team-only folders (server profile, agent loop) and made 88 tests fail on a release that was fine.
 - **The kit's auto-merge is part of the kit, and stays on one machine.** `jarvis-kit-automerge` (every 15 minutes) merges the team's pull requests into dev or main once `tests/scrub.sh` and `tests/run.sh` pass on the PR merged with its base. It tests an exported copy, so it never switches or resets your kit checkout, and it doesn't re-test a PR whose code hasn't changed. Off everywhere by default (Linux only): set `JARVIS_KIT_AUTOMERGE=1` in kit.env on the one machine that should merge; `JARVIS_KIT_AUTOMERGE_REPO` and `JARVIS_KIT_AUTOMERGE_CHECKOUT` override the repository and clone it uses.
 - **The morning sweep stops repeating solved problems.** Its "today" lines only raise a complaint you made if no later message, commit or fix has settled it, so the brief never tells you about something Jarvis already fixed.

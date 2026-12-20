@@ -33,6 +33,8 @@ sysd("jarvis-e.service", "Starting E...", now - 600)   # E is stopped by hand (S
 sysd("jarvis-e.service", "jarvis-e.service: Main process exited, code=killed, status=15/TERM", now - 580)
 sysd("jarvis-e.service", "jarvis-e.service: Failed with result 'signal'.", now - 580)
 sysd("jarvis-e.service", "jarvis-e.service: Consumed 5.2s CPU time.", now - 580)
+sysd("jarvis-sun.service", "Starting S...", now - 7200); proc("jarvis-sun.service", "weekend: learn-earn not run (JARVIS_WEEKEND=1 to run anyway)", now - 7199)   # S only ever declines to run
+sysd("jarvis-sun.service", "jarvis-sun.service: Consumed 20ms CPU time.", now - 7198)
 sysd("jarvis-quiet.service", "Starting Q...", now - 100); sysd("jarvis-quiet.service", "jarvis-quiet.service: Consumed 15ms CPU time.", now - 99)
 open(out, "w").write("\n".join(json.dumps(e) for e in E) + "\n")
 json.dump([{"index": -1, "boot_id": "b1", "first_entry": int(us(now - 900000)), "last_entry": int(us(now - 5100))},
@@ -86,6 +88,7 @@ SWR() { HOME=$HS PATH="$FS/bin:$PATH" JARVIS_SWEEP_STATE="$HS/state" timeout 60 
 SWR signals --json > "$FS/signals.json" 2>"$FS/signals.err"
 keys=$(jq -r '.found[].key' "$FS/signals.json" 2>/dev/null | sort | paste -sd' ')
 check "signals: a job failing again and again, one failing right after a boot, one repeating the same work, one failed now" "grep -q 'unit-failing:jarvis-a.service' <<<'$keys' && grep -q 'unit-boot-race:jarvis-b.service' <<<'$keys' && grep -q 'unit-repeat:jarvis-c.service' <<<'$keys' && grep -q 'unit-failing:jarvis-d.service' <<<'$keys'"
+check "signals: a job that starts but only ever prints 'not run' (a weekend job under weekends-off) never runs" "grep -q 'unit-never-runs:jarvis-sun.service' <<<'$keys' && ! grep -q 'unit-never-runs:jarvis-quiet' <<<'$keys' && ! grep -q 'unit-never-runs:jarvis-c' <<<'$keys'"
 check "...a quiet job that prints nothing is not 'repeating work', and C's 9 min of CPU stays under the CPU alarm" "! grep -q 'jarvis-quiet' <<<'$keys' && ! grep -q 'unit-cpu:jarvis-c' <<<'$keys' && jq -e '.units[] | select(.unit == \"jarvis-c.service\") | .runs24 == 12 and .cpu24_s == 546' '$FS/signals.json' >/dev/null"
 check "...a job stopped on purpose (SIGTERM) is not counted as failing" "! grep -q 'jarvis-e' <<<'$keys' && jq -e '.units[] | select(.unit == \"jarvis-e.service\") | .fails48 == 0' '$FS/signals.json' >/dev/null"
 check "...the boot failure is explained by its own run's line (the missing script)" "jq -e '.found[] | select(.key == \"unit-boot-race:jarvis-b.service\") | .why | test(\"Work/tool/run.sh: No such file\")' '$FS/signals.json' >/dev/null"
