@@ -538,18 +538,20 @@ def kit_ready():
     repo = kit_repo()
     if not repo:
         return None, "", None, "no kit clone found"
+    _, gd, _ = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    gd = Path(gd.strip() or repo / ".git")
+    # idle: before anything below runs `git status` (which refreshes the index); a branch switch, commit, pull or
+    # reset moves HEAD's log, and an add or edit-and-stage moves the index
+    recent = max((p.stat().st_mtime for p in (gd / "index", gd / "HEAD", gd / "logs/HEAD") if p.exists()), default=0)
+    if NOW - recent < 20 * 60:
+        return None, "", None, "someone used the kit clone in the last 20 minutes"
     _, br, _ = git(repo, "branch", "--show-current")
     br = br.strip()
     if br not in ("dev", "main"):
         return None, "", None, f"the kit clone is on {br or 'a detached commit'}, not dev or main"
-    _, st, _ = git(repo, "status", "--porcelain", "--untracked-files=no")
+    _, st, _ = git(repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no")
     if st.strip():
         return None, "", None, "the kit clone has uncommitted changes"
-    _, gd, _ = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    gd = Path(gd.strip() or repo / ".git")
-    recent = max((p.stat().st_mtime for p in (gd / "index", gd / "HEAD", gd / "logs/HEAD") if p.exists()), default=0)
-    if NOW - recent < 20 * 60:
-        return None, "", None, "someone used the kit clone in the last 20 minutes"
     if shutil.which("gh"):
         rc, perm, _ = run(["gh", "repo", "view", "--json", "viewerPermission", "-q", ".viewerPermission"], timeout=30, cwd=repo)
         if perm.strip() not in ("WRITE", "MAINTAIN", "ADMIN"):

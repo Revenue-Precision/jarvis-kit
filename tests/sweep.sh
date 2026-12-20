@@ -139,7 +139,21 @@ SWR undo "${FX##* }" > "$FS/undo.out" 2>&1
 check "...undo takes the drop-in back and the log says so" "[ ! -e '$DROP' ] && jq -s -e '.[] | select(.id == \"${FX##* }\") | .status == \"undone\"' '$HS/state/ledger.jsonl' >/dev/null"
 check "...undo refuses a kit change (that's reverted in the kit)" "! SWR undo s1201-1 >/dev/null 2>&1"
 
+# The idle check comes before anything that refreshes the index: the sweep's own look must not make the clone "busy"
+git init -q -b dev "$HS/kitclone" && git -C "$HS/kitclone" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m one
+touch -d '-2 hours' "$HS/kitclone/.git/index" "$HS/kitclone/.git/HEAD" "$HS/kitclone/.git/logs/HEAD"
+KR=$(HOME=$HS python3 -I -B - "$SW" "$HS/kitclone" <<'PYEOF'
+import importlib.machinery, importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_loader("sw", importlib.machinery.SourceFileLoader("sw", sys.argv[1])); S = importlib.util.module_from_spec(spec); spec.loader.exec_module(S)
+S.kit_repo = lambda: Path(sys.argv[2]); S.shutil.which = lambda c: None; S.ENV["JARVIS_SWEEP_KIT_PR"] = "1"
+a = S.kit_ready()[3]; b = S.kit_ready()[3]
+Path(sys.argv[2], ".git/logs/HEAD").touch(); c = S.kit_ready()[3]
+print(f"{a}|{b}|{c}")
+PYEOF
+)
+check "kit clone: idle for 2 hours stays idle after the sweep's own look; a fresh branch switch makes it busy" "[ '$KR' = 'no gh command|no gh command|someone used the kit clone in the last 20 minutes' ]"
 printf 'JARVIS_SWEEP="0"\n' >> "$HS/.config/jarvis/kit.env"; rm -f "$FS/claude-args.txt"
 check "JARVIS_SWEEP=0 switches it off" "SWR run | grep -q 'switched off' && [ ! -e '$FS/claude-args.txt' ]"
 check "the timer is on by default (core module), daily, low priority, and the Agents tab finds its note" "grep -q 'jarvis-sweep.timer' '$KIT/modules/core/module.conf' && grep -q '^Persistent=true' '$KIT/modules/core/home/.config/systemd/user/jarvis-sweep.timer' && grep -q '^CPUWeight=10' '$KIT/modules/core/home/.config/systemd/user/jarvis-sweep.service' && grep -q '\"sweep\": str(BRIEFS / \"jarvis/\\*-sweep.md\")' '$KIT/modules/core/home/.local/bin/jarvis-agents'"
-unset HS FS SW NOWS DAYS TS OLD N FX DROP keys
+unset KR HS FS SW NOWS DAYS TS OLD N FX DROP keys
