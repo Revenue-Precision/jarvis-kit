@@ -10,6 +10,7 @@
 # Linux-only scripts
 .local/bin/jarvis-crashfix
 .local/bin/jarvis-sweep
+.local/bin/jarvis-kit-automerge
 .local/bin/jtask-menu
 # Not on Windows yet: the desktop-bound helpers
 .local/bin/jarvis-clip-hook
@@ -19,6 +20,7 @@
 # ...and their units. Every other unit file is installed as it is: Task Scheduler tasks are made from them.
 .config/systemd/user/jarvis-crashfix.service
 .config/systemd/user/jarvis-sweep.*
+.config/systemd/user/jarvis-kit-automerge.*
 .config/systemd/user/jarvis-wake.service
 .config/systemd/user/jarvis-gestures.service
 .config/systemd/user/jarvis-power.service

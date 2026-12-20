@@ -7,12 +7,14 @@
 # Linux-only scripts
 .local/bin/jarvis-crashfix
 .local/bin/jarvis-sweep
+.local/bin/jarvis-kit-automerge
 .local/bin/jtask-menu
 .local/bin/jarvis-self-timeline
 .config/jarvis/self-idle/*
 # ...and their units. (Every other unit file is installed as it is: launchd agents are made from them.)
 .config/systemd/user/jarvis-crashfix.service
 .config/systemd/user/jarvis-sweep.*
+.config/systemd/user/jarvis-kit-automerge.*
 .config/systemd/user/jarvis-self-timeline.service
 .config/systemd/user/service.d/*
 .config/systemd/user/jarvis-agent-.service.d/*
