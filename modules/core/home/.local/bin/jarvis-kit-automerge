@@ -30,7 +30,9 @@ prs=$(gh pr list -R "$REPO" --state open --json number,author,headRefName,baseRe
 [ -n "$prs" ] || exit 0
 # Never touch the checkout: people and other sessions work in it, and switching it to a PR head and resetting it back
 # once wiped someone's uncommitted edit. The PR merged with its base is built with `git merge-tree` (objects only),
-# exported to a scratch folder with `git archive` (no .git: not a worktree or a clone) and tested there, then deleted.
+# written out to a scratch folder through a throwaway index (`read-tree` + `checkout-index`: no .git, not a worktree
+# or a clone) and tested there, then deleted. Not `git archive`: it drops the export-ignore paths (profiles/server,
+# modules/loop…) meant for the public copy, and 88 tests failed on a tree that was fine (20 Dec 2026).
 # Only `git fetch` runs in the clone, which moves remote-tracking refs and nothing you work on.
 # A PR already tested at the same head and base isn't tested again: re-running the full suite every 15 minutes on an
 # unchanged PR heated the laptop for nothing.
@@ -54,7 +56,7 @@ while read -r n who head base; do
   fi
   # tests/run.sh keeps a ~250 MB scratch dir on purpose; give it one that is deleted after the round.
   TT=$(mktemp -d -t jkm-tests.XXXXXX); mkdir -p "$TT/kit" "$TT/tmp"
-  g archive "$tree" | tar -x -C "$TT/kit"
+  GIT_INDEX_FILE="$TT/index" g read-tree "$tree" && GIT_INDEX_FILE="$TT/index" g checkout-index -a -q --prefix="$TT/kit/"
   out=$TT/tests.log
   if (cd "$TT/kit" && nice -n 19 bash tests/scrub.sh >"$out" 2>&1 && TEST_TMP=$TT/tmp nice -n 19 bash tests/run.sh >>"$out" 2>&1); then
     if gh pr merge -R "$REPO" "$n" --merge $del >/dev/null 2>&1; then
