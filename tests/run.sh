@@ -1216,6 +1216,9 @@ echo "== 5e1b. jarvis-kit-automerge: team PRs merged once tests pass, checkout u
 echo "== 5e2. agent-loop roles and skills (modules/loop): frontmatter, sections, no edit tools for reviewers, link.sh"
 . "$KIT/tests/roles.sh"
 
+echo "== 5e2b. jarvis-reply discord with files: arguments, the 10 MB limit, dry run, paste + check before Enter (stand-ins for the window, keys, clipboard, OCR)"
+. "$KIT/tests/reply.sh"
+
 echo "== 5e3. jarvis-progress: running agents with a measured estimate, the bar line, history and back-test (made-up transcripts)"
 . "$KIT/tests/progress.sh"
 
