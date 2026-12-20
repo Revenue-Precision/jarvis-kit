@@ -3,9 +3,15 @@
 # → spoken + saved to $JARVIS_BRIEFS_DIR/DATE.md. Run once a day by brief-watch (first unlock after 07:00).
 # morning-brief --dry-run [FILE]: build the brief into FILE (default /tmp/brief-dry.md) and print it; no notifications,
 # no voice, no new tasks, today's brief untouched.
+# morning-brief --print-prompt: build the prompt (everything but the email pass) and print it; no Claude, nothing sent.
+# Your own add-ons: ~/.config/jarvis/brief.d (JARVIS_BRIEF_D). Each *.sh there runs (30 s each, JARVIS_BRIEF_D_TIMEOUT)
+# and what it prints becomes a section of the prompt headed by its file name; each *.md is added as is (instructions).
+# Files run in name order (10-x.md before 10-x.sh). A script that fails, hangs or prints nothing is left out and noted
+# in the brief log; it never stops the brief. On a dry run or --print-prompt the scripts get JARVIS_BRIEF_DRY=1.
 set -u
 shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2+: an "&" in a replacement (e.g. "R&D" in the work context) would otherwise turn into the placeholder name
-DRY=0; [ "${1:-}" = --dry-run ] && { DRY=1; DRYOUT=${2:-/tmp/brief-dry.md}; }
+DRY=0; PRINT=0; [ "${1:-}" = --dry-run ] && { DRY=1; DRYOUT=${2:-/tmp/brief-dry.md}; }
+[ "${1:-}" = --print-prompt ] && { DRY=1; PRINT=1; DRYOUT=/dev/null; }
 notify-send() { [ $DRY = 1 ] || command notify-send "$@"; }
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 ME=${JARVIS_USER_NAME:-the user}; BRIEFS=${JARVIS_BRIEFS_DIR:-$HOME/Work/briefs}; WORKDIR=${JARVIS_WORK_DIR:-$HOME/Work}
@@ -62,6 +68,22 @@ PROMPT=${PROMPT//__PERSONAL__/${PERSONAL:-nothing}}
 # What Jarvis's own sweep fixed overnight and its guess at today (jarvis-sweep: at most 3 lines plus the fixes)
 SWEEP=$([ -x ~/.local/bin/jarvis-sweep ] && timeout 30 ~/.local/bin/jarvis-sweep brief 2>>"$LOG")
 PROMPT=${PROMPT//__SWEEP__/${SWEEP:-nothing}}
+# Your own add-ons (brief.d): sections from your scripts and notes, filled in last so nothing in them is replaced.
+BRIEFD=${JARVIS_BRIEF_D:-$HOME/.config/jarvis/brief.d}
+EXTRA=$(for f in "$BRIEFD"/*.sh "$BRIEFD"/*.md; do [ -f "$f" ] && printf '%s\n' "$f"; done | sort | while IFS= read -r f; do
+  name=$(basename "$f"); name=${name%.*}; name=${name#[0-9]*-}
+  case $f in
+    *.md) body=$(cat "$f" 2>/dev/null) ;;
+    *.sh) run=(bash "$f"); [ -x "$f" ] && run=("$f")   # output to a file, not a pipe: a hung script's children can't hold the brief
+          bt=$(mktemp); JARVIS_BRIEF_DRY=$DRY timeout -k 2 "${JARVIS_BRIEF_D_TIMEOUT:-30}" "${run[@]}" >"$bt" 2>>"$LOG" </dev/null
+          rc=$?; body=$(cat "$bt"); rm -f "$bt"
+          [ $rc = 0 ] || { echo "brief.d: $(basename "$f") left out (exit $rc)" >> "$LOG"; continue; } ;;
+  esac
+  [ -n "${body//[[:space:]]/}" ] && printf '### %s (%s)\n%s\n\n' "$name" "$(basename "$f")" "$body"
+done)
+if [[ $PROMPT == *__EXTRA__* ]]; then PROMPT=${PROMPT//__EXTRA__/${EXTRA:-none}}   # (a prompt of your own without the
+elif [ -n "$EXTRA" ]; then PROMPT+=$'\n\n'"Add-ons (follow each note's instruction; each section is context):"$'\n'"$EXTRA"; fi   # placeholder gets them at the end)
+[ $PRINT = 1 ] && { printf '%s\n' "$PROMPT"; exit 0; }
 # Email gets its own focused pass (work module): it opens every real unread email and reads the body; inside the big
 # brief prompt, small details (one person's expired login in a long report) got lost. Opus: Sonnet still dropped them.
 if [ "$PF" = ~/.local/share/brief/prompt-work.txt ]; then
