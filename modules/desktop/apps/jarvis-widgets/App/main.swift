@@ -5,8 +5,9 @@
 //                rhythm as the Needs You tray. The widget is reloaded only when the list is different.
 //   a press      a file the widget leaves in presses/: run as `jarvis-needs act <id> <key>`, but only for an item and a
 //                button that are on the list the app last wrote, so the folder can't be used to run anything else.
-//   a click      on the widget itself, not on a button: macOS opens the app, which opens the Needs You tray
-//                (`jarvis-mac tray`), as a click on the island does.
+//   a click      on a row, or on the widget itself: macOS opens the app with jarvis-widgets://show?id=<item>. The
+//                app runs `jarvis-needs show <id>`, which opens where that item lives in Jarvis Chat (a session's
+//                conversation, an agent's chat, a report) and changes nothing; without an item, the For You view.
 // `jarvis-widgets` starts it (a LaunchAgent keeps it running) and says whether it is working.
 import AppKit
 import WidgetKit
@@ -100,23 +101,25 @@ timer.setEventHandler { runPresses() }   // also picks up a press whose folder e
 timer.resume()
 work.async { runPresses() }
 
-// macOS "opens" the app for a click on the widget that isn't on a button (with the widget's URL, or as a plain reopen).
-// The app has no window, so show the list the click was on: the Needs You tray.
+// macOS "opens" the app for a click on the widget that isn't on a button: with the row's URL, or as a plain reopen.
+// The app has no window of its own, so it shows where the click points: the item's place in Jarvis Chat.
 final class Clicks: NSObject, NSApplicationDelegate {
     private var last = Date.distantPast
-    private func showTray() {
+    private func show(_ id: String?) {
         guard Date().timeIntervalSince(last) > 1 else { return }   // one click can arrive as both a URL and a reopen
         last = Date()
         work.async {
-            let task = Process()
-            task.executableURL = home.appendingPathComponent(".local/bin/jarvis-mac")
-            task.arguments = ["tray"]
-            task.standardOutput = FileHandle.nullDevice
-            do { try task.run() } catch { log("can't open the tray: \(error.localizedDescription)") }
+            // only an item that is on the list the app last wrote; anything else opens the For You view
+            let known = id.flatMap { id in shown?.items.contains(where: { $0.id == id }) == true ? id : nil }
+            if needsCommandRun(["show"] + (known.map { [$0] } ?? [])) == nil { log("jarvis-needs show failed") }
         }
     }
-    func application(_ application: NSApplication, open urls: [URL]) { showTray() }
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showTray(); return false }
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let id = urls.first.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?
+            .queryItems?.first(where: { $0.name == "id" })?.value
+        show(id)
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { show(nil); return false }
 }
 
 let app = NSApplication.shared

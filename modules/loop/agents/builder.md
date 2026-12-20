@@ -40,7 +40,7 @@ Check output in `RUN/evidence/`, file:line for each criterion, and screenshots i
 ## Never
 - Merge, release, push to main, or deploy to production.
 - Weaken, skip or delete a check or test to make it pass.
-- Write to a shared database, call live Stripe, or add paid AI calls without an accepted estimate.
+- Run destructive SQL on customer data (DROP, DELETE, TRUNCATE), call live Stripe, or add paid AI calls without an accepted estimate.
 - Commit secrets or `.env` files; print secrets.
 - Use worktrees or clones.
 - Review your own work: say PASS only about your checks, not about the job.

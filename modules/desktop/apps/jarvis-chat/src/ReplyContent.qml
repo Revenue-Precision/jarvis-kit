@@ -28,8 +28,16 @@ ColumnLayout {
                     selectionColor: Qt.alpha(theme.accent, 0.35)
                     font.pixelSize: isMac ? 14 : theme.textReading
                     onLinkActivated: (link) => {
-                        if (link.startsWith("jtask:")) root.taskClicked(parseInt(link.slice(6)))
-                        else Qt.openUrlExternally(link)
+                        if (link.startsWith("jtask:")) { root.taskClicked(parseInt(link.slice(6))); return }
+                        // A bare path such as /Users/me/report.pdf has no scheme, so Qt
+                        // resolves it against the app's resources ("qrc:/Users/...") and
+                        // macOS finds nothing to open it with. Open it as the local file it is.
+                        const path = link.startsWith("qrc:/") ? link.slice(4) : (link.startsWith("/") ? link : "")
+                        if (path.length > 0) {
+                            let decoded = path
+                            try { decoded = decodeURIComponent(path) } catch (e) {}
+                            backend.openFile(decoded)
+                        } else Qt.openUrlExternally(link)
                     }
                     HoverHandler { cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor }
                 }

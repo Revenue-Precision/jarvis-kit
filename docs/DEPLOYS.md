@@ -61,6 +61,18 @@ with Fil's logged-in CLI), and reports:
   **Error** is rebuilt once from the same commit (`vercel redeploy`) before anyone is told. Builds that fail on a download
   (Google Fonts, a package) usually pass the second time; a second Error is reported as above. Off by default.
   reverts.
+- Opt-in: with `"release_scope": "org"` it also covers every other unarchived repo of the org (its default branch is
+  the production branch; no Vercel watch for repos not in the list). `"release_skip"` names repos it must never merge
+  (for example one whose main needs a second person's review).
+- Opt-in: with `"open_release_prs": true`, every 30 minutes a repo whose dev has commits the production branch lacks,
+  and no open dev → production PR, gets one ("Release: dev to production"), which the next pass merges by the same rules.
+  A `hold` label on it stops it. Off by default: then a release still starts with a person opening the PR.
+- Opt-in: with `"prune_branches": true`, once a day it deletes the GitHub branches that are already merged, in every repo
+  of the org (`"prune_scope": "listed"` for only the repos in release.json). A branch goes only if its tip is exactly the
+  head of a merged PR, or it has no commit outside dev or the production branch and is at least a day old
+  (`prune_min_age_hours`). Never dev, main, master, the default branch, a protected branch, a `prune_keep` pattern, or a
+  branch an open PR uses as head or base. Each deletion is logged with the sha and the `gh api` command that brings it
+  back. Local clones are untouched. Off by default.
 
 Every merge, deploy result and comment goes to `~/.local/state/jarvis/release.log` and to the Jarvis audit log
 (`~/.local/state/jarvis/audit.jsonl`). jarvis-kit has no Hub notifier on laptops yet, so nothing is posted to the Hub.
@@ -73,6 +85,7 @@ It also refuses to merge if `gh` is logged in as anyone other than the account t
 | `jarvis-release status` | on/off, gh login, repos, deploys being watched, PRs waiting and why, recent log |
 | `jarvis-release run --dry-run` | what it would merge right now, and why each other PR waits; changes nothing |
 | `jarvis-release log` | the last 30 log lines |
+| `jarvis-release prune [--dry-run]` | deletes branches already merged into dev or the production branch, now |
 | `jarvis-release pause` | turns it off (same as `disable`) |
 
 **Fil, to switch it on** (once, on your laptop, with `gh auth login` and `vercel login` done):
