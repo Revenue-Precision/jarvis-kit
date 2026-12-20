@@ -95,8 +95,8 @@ L() { HOME=$HH JARVIS_HUB_FAKE=$FH/loop.json "$JH" "$@" 2>&1; }
 lo=$(L list --json --refresh)
 check "loop cards: Unblock (with the agent's question) and Review and merge (with the PR); cards being built don't show" \
   "jq -e '([.items[] | select(.uid==\"hub:T26-20\") | select(.kind==\"unblock\" and (.text|startswith(\"Unblock T26-20\")) and (.detail|contains(\"Ver plano\")))] | length==1) and ([.items[] | select(.uid==\"hub:T26-21\") | select(.kind==\"review\" and .url==\"https://github.com/example/shop/pull/7\")] | length==1) and ([.items[] | select(.uid==\"hub:T26-22\")] | length==0)' <<<\"\$lo\" >/dev/null"
-check "loop steps for you are copied into your list once (they stay after the card is done)" \
-  "jq -e '[.items[] | select(.uid==\"hub:T26-21:d1\" and .kind==\"db\")] | length==1' <<<\"\$lo\" >/dev/null && [ \"\$(jq '[.tasks[] | select(.uid==\"hub:T26-21:d1\")] | length' '$HH/.local/share/jarvis/tasks.json')\" = 1 ] && L list --json >/dev/null && [ \"\$(jq '[.tasks[] | select(.uid==\"hub:T26-21:d1\")] | length' '$HH/.local/share/jarvis/tasks.json')\" = 1 ]"
+check "loop steps (DB steps, keys, merges) are Jarvis's own work: never copied into a person's For you" \
+  "jq -e '[.items[] | select(.uid==\"hub:T26-21:d1\")] | length==0' <<<\"\$lo\" >/dev/null && [ \"\$(jq '[.tasks[] | select(.uid==\"hub:T26-21:d1\")] | length' '$HH/.local/share/jarvis/tasks.json')\" = 0 ]"
 L done hub:T26-20 "Go with Ver plano" >/dev/null
 check "done on a blocked loop card unblocks it on the Hub with your answer (no move to Done)" \
   "jq -e 'select(.tool==\"update_task\" and .taskId==\"T26-20\") | .blocked==false and (.qa|fromjson|.answers[0].text)==\"Go with Ver plano\"' '$FH/loop.json.log' >/dev/null && ! jq -e 'select(.tool==\"move_task\")' '$FH/loop.json.log' >/dev/null"
@@ -116,8 +116,8 @@ cat > "$FH/loop2.json" <<'JSON'
 JSON
 L2() { HOME=$HH JARVIS_HUB_FAKE=$FH/loop2.json "$JH" "$@" 2>&1; }
 lo2=$(L2 list --json --refresh)
-check "loop steps: qa as a JSON string is read; a hold's question and a decision never become loose steps" \
-  "jq -e '([.items[] | select(.uid==\"hub:T26-31:q3\")] | length==1) and ([.items[] | select(.uid==\"hub:T26-30:q1\" or .uid==\"hub:T26-31:q2\")] | length==0) and ([.items[] | select(.uid==\"hub:T26-31\" and .loop.stage==\"PR review\")] | length==1)' <<<\"\$lo2\" >/dev/null"
+check "loop cards: qa as a JSON string is read; no question or step on a card becomes a loose item" \
+  "jq -e '([.items[] | select(.uid==\"hub:T26-31:q3\")] | length==0) and ([.items[] | select(.uid==\"hub:T26-30:q1\" or .uid==\"hub:T26-31:q2\")] | length==0) and ([.items[] | select(.uid==\"hub:T26-31\" and .loop.stage==\"PR review\")] | length==1)' <<<\"\$lo2\" >/dev/null"
 L2 done hub:T26-31 >/dev/null
 python3 - "$FH/loop2.json" <<'PY'
 import json, sys; rows = json.load(open(sys.argv[1])); rows[1]["qa"] = json.dumps(dict(json.loads(rows[1]["qa"]), sha="s2")); json.dump(rows, open(sys.argv[1], "w"))
