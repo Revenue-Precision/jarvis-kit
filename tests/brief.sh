@@ -32,3 +32,5 @@ mkdir -p "$HB/.local/share/jarvis"
 printf '{"tasks":[{"id":1,"text":"old one","added":"2026-01-01","done":true},{"id":2,"text":"fresh one","added":"%s","done":"%s"}]}' "$(date +%F)" "$(date '+%F %H:%M')" > "$HB/.local/share/jarvis/tasks.json"
 out=$(HOME=$HB python3 "$KIT/modules/core/home/.local/bin/jtask" recent 2>&1); rc=$?
 check "jtask recent copes with old tasks ticked off without a time" "[ $rc = 0 ] && grep -q 'fresh one' <<<\"\$out\" && ! grep -q 'old one' <<<\"\$out\""
+out=$(HOME=$HB PATH="$HB/.local/bin:$PATH" timeout 10 bash "$MB" --help 2>&1); rc=$?; out2=$(HOME=$HB PATH="$HB/.local/bin:$PATH" timeout 10 bash "$MB" --helpp 2>&1); rc2=$?
+check "--help prints usage and runs nothing; an unknown flag stops instead of running the real brief" "[ $rc = 0 ] && grep -q '^usage: morning-brief' <<<\"\$out\" && [ $rc2 = 2 ] && grep -q 'nothing was run' <<<\"\$out2\" && [ ! -e '$HB/Work/briefs/'\$(date +%F).md ]"

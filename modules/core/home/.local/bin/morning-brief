@@ -10,6 +10,11 @@
 # in the brief log; it never stops the brief. On a dry run or --print-prompt the scripts get JARVIS_BRIEF_DRY=1.
 set -u
 shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2+: an "&" in a replacement (e.g. "R&D" in the work context) would otherwise turn into the placeholder name
+case "${1:-}" in
+  ""|--dry-run|--print-prompt) ;;
+  -h|--help) echo "usage: morning-brief [--dry-run [FILE] | --print-prompt]   (no argument: today's real brief, spoken)"; exit 0 ;;
+  *) echo "morning-brief: unknown option '$1' (try --help); nothing was run" >&2; exit 2 ;;
+esac   # an unknown flag (even --help) used to run the real brief: email pass, task adds and speech
 DRY=0; PRINT=0; [ "${1:-}" = --dry-run ] && { DRY=1; DRYOUT=${2:-/tmp/brief-dry.md}; }
 [ "${1:-}" = --print-prompt ] && { DRY=1; PRINT=1; DRYOUT=/dev/null; }
 notify-send() { [ $DRY = 1 ] || command notify-send "$@"; }
