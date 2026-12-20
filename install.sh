@@ -763,7 +763,7 @@ fi
 if [ "$SERVER" = 1 ]; then
   info "Server data and secrets"
   DD=$(kitlib env-get "$KIT_ENV" JARVIS_DATA_DIR 2>/dev/null); DD=${DD:-$HOME/jarvis-data}
-  [ "$DRY" = 1 ] && DD=${CFG[JARVIS_DATA_DIR]//\$HOME/$HOME}
+  [ "$DRY" = 1 ] && DD=${CFG[JARVIS_DATA_DIR]//\$HOME/"$HOME"}
   # everything Jarvis remembers (agent notes, sessions' data, queue, reports, logs) lives under one dir: easy to back up
   for pair in "share:.local/share/jarvis" "state:.local/state/jarvis"; do
     sub=${pair%%:*}; lnk=$HOME/${pair#*:}

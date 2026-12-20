@@ -4,11 +4,13 @@
 # morning-brief --dry-run [FILE]: build the brief into FILE (default /tmp/brief-dry.md) and print it; no notifications,
 # no voice, no new tasks, today's brief untouched.
 set -u
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2+: an "&" in a replacement (e.g. "R&D" in the work context) would otherwise turn into the placeholder name
 DRY=0; [ "${1:-}" = --dry-run ] && { DRY=1; DRYOUT=${2:-/tmp/brief-dry.md}; }
 notify-send() { [ $DRY = 1 ] || command notify-send "$@"; }
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 ME=${JARVIS_USER_NAME:-the user}; BRIEFS=${JARVIS_BRIEFS_DIR:-$HOME/Work/briefs}; WORKDIR=${JARVIS_WORK_DIR:-$HOME/Work}
 WORKCTX=${JARVIS_WORK_CONTEXT:-$HOME/Work/JARVIS-WORK.md}; BACKLOG=${JARVIS_BACKLOG:-$HOME/Work/BACKLOG.md}
+SELFP=${JARVIS_SELF_PROFILE:-$HOME/.local/share/jarvis/self/how-i-work.md}   # optional: how you work + a "before you ask" list
 has_work() { [[ " ${JARVIS_MODULES:-} " == *" work "* ]]; }
 [ $DRY = 0 ] && [ -x ~/.local/bin/jarvis-backlog ] && { ~/.local/bin/jarvis-backlog sync >/dev/null 2>&1 || true; }   # tick backlog items whose PRs merged
 mkdir -p "$BRIEFS" ~/.local/state/brief ~/.local/state/jarvis
@@ -28,6 +30,7 @@ if has_work && [ -f ~/.local/share/brief/prompt-work.txt ]; then
 fi
 PROMPT=$(cat "$PF")
 PROMPT=${PROMPT//__NAME__/$ME}
+PROMPT=${PROMPT//__HOWME__/"$(cat "$SELFP" 2>/dev/null || echo none)"}
 PROMPT=${PROMPT//__PERSONA__/$(cat ~/.config/jarvis/persona.md 2>/dev/null)}
 PROMPT=${PROMPT//__DATE__/$(date '+%A %-d %B %Y')}
 PROMPT=${PROMPT//__WORK__/${WORK:-nothing changed}}

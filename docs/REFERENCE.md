@@ -102,6 +102,7 @@ templates (persona, names, shortcuts, MCP config) are filled in from it, so afte
 | `JARVIS_MODULES`, `JARVIS_PROFILE` | what's installed (morning-brief uses the Gmail/Calendar version only with `work`) |
 | `JARVIS_WORK_DIR`, `JARVIS_BRIEFS_DIR` | where your repos are (default `$HOME/Work`), where briefs go (default `$HOME/Work/briefs`) |
 | `JARVIS_WORK_CONTEXT`, `JARVIS_BACKLOG` | optional markdown files: company/people/priorities, and the backlog agents work from |
+| `JARVIS_SELF_PROFILE` | optional markdown file (default `~/.local/share/jarvis/self/how-i-work.md`): how you work and a "before you ask" list; the morning brief reads it and suggests one thing Jarvis will do unprompted each day |
 | `JARVIS_COMPANY`, `JARVIS_GITHUB_ORG`, `JARVIS_VERCEL_TEAM` | names.md; example backlog repos; the agents' Vercel rule (left out if empty) |
 | `JARVIS_HUB_EMAIL`, `JARVIS_HUB_SERVER`, `JARVIS_HUMAN_LOOKBACK_DAYS` | "For you" (`jarvis-human`): your Hub address (else the assignee whose address starts with your first name), the Hub MCP server's name in `~/.claude.json` (default `hub`, empty = no Hub), how far back the first scan of agent reports goes (default 7 days) |
 | `JARVIS_BOT_EMAIL` | the team Jarvis account's own address on the Hub (the Mac mini): cards assigned to it are Jarvis's, not a person's |

@@ -21,6 +21,9 @@ __PERSONAL__
 
 7s. Jarvis's own sweep (what Jarvis fixed in itself overnight, and its guess at what __NAME__ wants today). If there's something below, add a '## Jarvis got better' section with these lines as they are, and give one spoken line only if something was fixed or there's a guess for today:
 __SWEEP__
+7t. How __NAME__ works (Jarvis's notes on their hours, how they phrase things, what they keep having to repeat, and a "before they ask" list), if any. Background for tone and for judging what matters today; don't quote it back:
+__HOWME__
+If there are notes above, add a '## Before you ask' section right after '## Where we are' with exactly ONE concrete thing Jarvis will do today without being asked, picked from that list and fitted to today (calendar, tasks, agent runs, open PRs). Something Jarvis does itself, not a task for __NAME__; never anything that sends, spends or deletes. Give it one short spoken line. If it says none, leave the section out.
 
 7b. WHERE WE ARE (so __NAME__ never has to ask "where are we"): add a '## Where we are' section right after '## Today': agent runs since yesterday (what each finished, PR links, any DECISION waiting), PRs waiting for __NAME__ (check status; conflicts called out), and what's already merged. Use EXACTLY these two labels so they can't be confused:
    - "**Open PRs waiting for you:**" only PRs still open that need __NAME__'s review/merge (from "Open agent PRs" below), with check status and conflicts called out; "none" if there are none.
