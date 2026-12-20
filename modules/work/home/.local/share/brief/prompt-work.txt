@@ -18,6 +18,8 @@ __DISCORD__
 
 7p. Personal (__NAME__'s own life, not work; only if there's something below; follow each block's instruction, short and warm, never preachy):
 __PERSONAL__
+7p2. Add-ons (sections from __NAME__'s own scripts and notes in brief.d; skip if none): follow each note's instruction, use each script's section as context, and keep what you add short:
+__EXTRA__
 
 7s. Jarvis's own sweep (what Jarvis fixed in itself overnight, and its guess at what __NAME__ wants today). If there's something below, add a '## Jarvis got better' section with these lines as they are, and give one spoken line only if something was fixed or there's a guess for today:
 __SWEEP__
