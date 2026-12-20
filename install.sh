@@ -373,6 +373,7 @@ for m in $MODULES; do
         jarvis-wake.service) q='"Hey Jarvis" wake word (always-on mic, local; needs jarvis-kit setup-wake)' ;;
         jarvis-gestures.service) q='Hand gestures (webcam, local; needs jarvis-kit setup-gestures)' ;;
         jarvis-power.service) q='Battery saver (pauses gestures while unplugged)' ;;
+        jarvis-gh-token-env.service) q="GitHub token for background jobs: gh's token is read once at login into the user services' memory, so gh stops asking gnome-keyring on every call (that can crash the keyring)" ;;
         jarvis-crashfix.service) q='Crash fixer (Claude diagnoses and fixes crashes; replaces Omarchy crash toasts)' ;;
         jarvis-agents-review.timer) q='Agents review on weekdays at 12:15: a read-only look at your scheduled agents that suggests small improvements (questions always wait for you)' ;;
         jarvis-autopilot.timer) q='Autopilot (hands backlog items to agents every 10 min)' ;;

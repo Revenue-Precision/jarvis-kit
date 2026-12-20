@@ -8,12 +8,14 @@
 # Slice 1 (03/12/2026) installs the core module; slice 2 adds agents; slice 3 work and self; slice 4 the voice; "tested" in a note means tests/windows.sh ran it on Windows and it passed.
 # module <tab> script <tab> class <tab> note
 core	brief-watch	shared	asks jarvis-locked (LogonUI.exe, tested) whether the screen is locked; runs at logon from Task Scheduler; test written (tests/windows.sh part 7), not run yet: this PC has no jq
+core	claude-usage-tokens	shared	reads Claude Code's transcripts under ~/.claude; Python only
 core	jarvis	ported	opens Jarvis Chat from %LOCALAPPDATA%\Programs (jarvis agents: on its Agents tab), else the Jarvis session or Claude Code; tips and the Windows guide in the reading page (tested)
 core	jarvis-afternoon	shared
 core	jarvis-ask	shared
 core	jarvis-brief	shared	the reader is mdview's browser page (one-line seam: JARVIS_OS=windows); test written (tests/windows.sh part 7), not run yet: this PC has no jq
 core	jarvis-claude	shared	the slot lock goes through the flock stand-in (tested); test written (tests/windows.sh part 7), not run yet: this PC has no jq
 core	jarvis-clip-hook	later	clipboard watcher: needs a Windows clipboard listener
+core	jarvis-close-app	skipped	closes windows through Hyprland
 core	jarvis-crashfix	skipped	reads systemd's journal and core dumps
 core	jarvis-agents	shared	installed, not yet checked on Windows: schedules come from the systemctl stand-in (Task Scheduler)
 core	jarvis-contribute	shared	sends a change to the project as a pull request from the person's fork (git and gh from Git Bash); asks first; not run on Windows yet
@@ -22,6 +24,7 @@ core	jarvis-dismiss	ported	the stop key: stops the voice, throws away a recordin
 core	jarvis-do	shared	a background job, its record, report, notification and spoken line; the checkout lock through the flock stand-in; test written (tests/windows.sh part 7), not run yet: this PC has no jq
 core	jarvis-eod	shared	tested: its Task Scheduler task (weekdays 18:00), enable and disable
 core	jarvis-focus	ported	minimizes the programs in focus-distractions (jarvis-win park) and brings them back, Jarvis and the nudges quiet, the end through the systemd-run stand-in; no Windows Do Not Disturb (no public API) and no lo-fi yet (tested with pretend windows)
+core	jarvis-gh-token-env	skipped	works around gnome-keyring on Linux
 core	jarvis-hello	shared	the optional "news about Jarvis" email question of a first install (curl from Git Bash); not run on Windows yet
 core	jarvis-limits	shared	Claude's 5-hour and weekly limits from Claude Code's status line (bash and jq from Git Bash); off until switched on; not run on Windows yet
 core	jarvis-hud	shared	writes what Jarvis is doing (listening, thinking, speaking) to hud.json; nothing shows it on Windows until the tray/island slice; needs jq
