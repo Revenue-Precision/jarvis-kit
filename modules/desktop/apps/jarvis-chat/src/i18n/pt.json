@@ -1811,5 +1811,15 @@
   "Marketing, Sales, Finance…": "Marketing, Vendas, Finanças…",
   "Purpose…": "Finalidade…",
   "What this agent does for the business (Marketing, Sales…). Sort by purpose (G) shows your agents under these names.": "O que este agente faz pelo negócio (Marketing, Vendas…). Ordenar por finalidade (G) mostra os seus agentes sob estes nomes.",
-  "Your own… (Enter)": "A sua… (Enter)"
+  "Your own… (Enter)": "A sua… (Enter)",
+  "%1 in": "há %1",
+  "Estimates from how long past jobs of the same kind took": "Estimativas a partir do tempo que levaram trabalhos do mesmo tipo",
+  "~%1 left": "faltam ~%1",
+  "%n min": "%n min",
+  "+%n more": "+%n mais",
+  "no estimate yet": "ainda sem estimativa",
+  "%n tool calls": "%n chamadas a ferramentas",
+  "running long": "a demorar mais",
+  "Show fewer": "Mostrar menos",
+  "under a minute": "menos de um minuto"
 }

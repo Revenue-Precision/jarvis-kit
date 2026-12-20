@@ -35,6 +35,7 @@
         <file alias="AgentBadge.qml">AgentBadge.qml</file>
         <file alias="AgentButton.qml">AgentButton.qml</file>
         <file alias="AgentCard.qml">AgentCard.qml</file>
+        <file alias="AgentsProgress.qml">AgentsProgress.qml</file>
         <file alias="AgentDot.qml">AgentDot.qml</file>
         <file alias="AgentIconButton.qml">AgentIconButton.qml</file>
         <file alias="AgentsMap.qml">AgentsMap.qml</file>
