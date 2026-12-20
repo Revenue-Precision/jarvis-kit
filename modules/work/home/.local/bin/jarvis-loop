@@ -7,6 +7,8 @@ starts the bots, checks their evidence and moves the cards on. docs/agent-loop.m
   jarvis-loop status [--json] [--cached]   the lane: on/paused, today's budget, cards by stage, builds running here
                                  (--json for Jarvis Chat; --cached reads the last pass's status.json, no Hub call)
   jarvis-loop log [N] [T26-5] [--json]     the last N steps (all cards, or one card) from events.jsonl
+  jarvis-loop report [--days N] [--json]   how long each job took, its tokens, rounds and verdict, totals and medians
+                                 and the slowest steps, for this lane's cards and the loop's run folders (loop-report)
   jarvis-loop config [--json]    the lane's config with every default filled in, and what's wrong or unknown in it
   jarvis-loop simulate [--json] [--keep]   the whole loop on a fake world (fake Hub, gh, agent, reviewer, preview):
                                  a reviewer block and rebuild, a question for a person, a secret caught by the guard,
@@ -737,12 +739,27 @@ def claude_cmd(feature):
     return [claude, feature] if claude.endswith("jarvis-claude") else [claude]
 
 
+def run_tokens(d):
+    """Tokens a claude -p run used (input + cache writes + output, every model), from its JSON result; None if unknown.
+    loop-report counts tokens the same way."""
+    mu = d.get("modelUsage") if isinstance(d, dict) else None
+    if isinstance(mu, dict) and mu:
+        return sum(int(v.get(k) or 0) for v in mu.values() if isinstance(v, dict)
+                   for k in ("inputTokens", "cacheCreationInputTokens", "outputTokens"))
+    u = d.get("usage") if isinstance(d, dict) else None
+    if isinstance(u, dict) and u:
+        return sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "output_tokens"))
+    return None
+
+
 def claude_result(stdout):
     """claude -p --output-format json → (text, meta); plain text passes through."""
     try:
         d = json.loads(stdout)
         if isinstance(d, dict) and "result" in d:
-            return str(d.get("result") or ""), {k: d.get(k) for k in ("num_turns", "subtype", "is_error", "duration_ms")}
+            meta = {k: d.get(k) for k in ("num_turns", "subtype", "is_error", "duration_ms")}
+            meta["tokens"] = run_tokens(d)
+            return str(d.get("result") or ""), meta
     except ValueError:
         pass
     return stdout, {}
@@ -768,7 +785,9 @@ def review(cfg, prod, card, pr, diff=None):
         "--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}']
     # JARVIS_NO_ROUTE: the loop picks its own models; models.json routing never moves a review to another tool
     env = dict(os.environ, JARVIS_NO_ROUTE="1")
+    t_start = time.time()
     r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=1800, cwd=str(STATE_DIR), env=env)
+    took = round(time.time() - t_start)
     if r.returncode == 75:
         return {"verdict": "skipped", "why": scrub(r.stderr.strip(), 200)}
     text, meta = claude_result(r.stdout)
@@ -778,7 +797,7 @@ def review(cfg, prod, card, pr, diff=None):
     blockers, notes = validate(v, diff)
     out = {"verdict": "block" if blockers else "pass", "blockers": blockers, "notes": notes,
            "summary": scrub(v.get("summary", ""), 600), "model": cfg.get("review_model", "claude-opus-5-5"),
-           "turns": meta.get("num_turns")}
+           "turns": meta.get("num_turns"), "tokens": meta.get("tokens"), "seconds": took}
     sr = cfg.get("second_review") or {}
     agy = shutil.which(sr.get("command", "agy")) if sr.get("enabled") else None
     if agy:   # headless agy can't ask for tool permissions: everything it needs is in the prompt (diff inlined)
@@ -1099,7 +1118,8 @@ Rules for this run:
         if done_sql:   # migrations the build applied itself: the loop doesn't apply them again
             card["qa"]["applied"] = sorted(set((card["qa"].get("applied") or []) + done_sql))
         event("build_finished", card["code"], outcome="pr" if pr else "no_pr", rc=rc, turns=meta.get("num_turns"),
-              stop=meta.get("subtype"), pr=pr, human=len(human))
+              stop=meta.get("subtype"), pr=pr, human=len(human), tokens=run_tokens(meta),
+              minutes=round(meta["duration_ms"] / 60000, 1) if isinstance(meta.get("duration_ms"), (int, float)) else None)
         # Comment, move the card, then forget the run: a crash in between repeats a comment at worst, never a build.
         self.hub.comment(card, "\n".join(lines))
         if pr:
@@ -1248,7 +1268,7 @@ Rules for this run:
         if pv.get("url") and pv.get("found"):
             fields["preview_url"] = pv["url"]
         event("review_done", card["code"], verdict=rv["verdict"], blockers=len(rv.get("blockers") or []),
-              model=rv.get("model"), turns=rv.get("turns"), preview="ok" if pv["ok"] and pv.get("found") else
+              model=rv.get("model"), turns=rv.get("turns"), tokens=rv.get("tokens"), seconds=rv.get("seconds"), preview="ok" if pv["ok"] and pv.get("found") else
               ("failed" if not pv["ok"] else "not checked"), flags=flags,
               second=(rv.get("second") or {}).get("model"))
         if rv["verdict"] == "block" or not pv["ok"]:
@@ -2630,6 +2650,11 @@ def main():
     if cmd == "simulate":
         return simulate("--json" in ARGS, "--keep" in ARGS)
     opt = lambda name, default="": ARGS[ARGS.index(name) + 1] if name in ARGS and ARGS.index(name) + 1 < len(ARGS) else default
+    if cmd == "report":   # loop-report (modules/loop): time, tokens, rounds and verdict per job, and the slowest steps
+        for lr in (HOME / ".claude/loop-bin/loop-report", Path(__file__).resolve().parents[4] / "loop/bin/loop-report"):
+            if lr.exists():
+                os.execv(sys.executable, [sys.executable, str(lr)] + ARGS[1:])
+        print("jarvis-loop report needs the agent loop's tools (modules/loop/link.sh links them)", file=sys.stderr); return 2
     if cmd == "log":
         n = next((int(a) for a in ARGS[1:] if a.isdigit()), 40)
         card = next((a for a in ARGS[1:] if re.match(r"^T\d+-\d+$", a)), "")
