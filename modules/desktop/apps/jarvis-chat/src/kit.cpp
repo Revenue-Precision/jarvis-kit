@@ -1084,6 +1084,8 @@ QVariantMap Kit::parseBetter(const QByteArray &json) {
         project["today"] = p.value("today").toObject().toVariantMap();
         project["number"] = p.value("number").toObject().toVariantMap();
         project["pushes"] = p.value("pushes").toArray().toVariantList();
+        project["done"] = p.value("done").toArray().toVariantList();
+        project["used"] = p.value("used").toArray().toVariantList();
         projects.append(project);
     }
     if (projects.isEmpty())
@@ -1156,11 +1158,15 @@ bool Kit::saveBetter(const QStringList &args) {
         return false;
     m_betterBusy = true;
     emit betterChanged();
-    run("jarvis-better", args, 90000, [this](const QByteArray &, bool ok) {
+    runFull("jarvis-better", args, 150000, [this](const QByteArray &, const QByteArray &err, bool ok) {
         m_betterBusy = false;
         emit betterChanged();
-        if (!ok)
-            emit problem(tr("Your answer couldn't be saved on the Hub. Please try again."));
+        if (!ok) {
+            // The last line says why; without it, only that it didn't work.
+            const QString why = QString::fromUtf8(err).trimmed().section('\n', -1).section("jarvis-better: ", -1).left(160);
+            emit problem(why.isEmpty() ? tr("Your answer couldn't be saved on the Hub. Please try again.")
+                                       : tr("Your answer couldn't be saved on the Hub: %1").arg(why));
+        }
         loadBetter();
     });
     return true;
