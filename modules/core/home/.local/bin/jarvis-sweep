@@ -672,6 +672,9 @@ The latest messages:
 - "today": at most 2 lines. From what {me} worked on, when, where focus went and what was asked for, what will {me}
   most likely want today? Name the actual thing (a project, a PR, a person, a step). If Jarvis can have it ready, say
   what you prepared or what to run; you may not send or spend anything.
+- A complaint or question from {me} is only worth a line if nothing later settled it: check the latest messages, the
+  commits in the last 30 hours and the fixes above. Never tell {me} about a problem a later commit or message says
+  is fixed (that reads as Jarvis not knowing what it did); say what is new or what still needs {me} instead.
 - "try": one concrete change to how {me} works, backed by a number from above (a window pair confused 20 times, a job
   that failed 6 times, 40 messages after 23:00). Never generic advice ("take breaks", "stay focused"). If it's a
   setting on {me}'s own computer (a key, a Hyprland option), name it exactly; don't change it, it's {me}'s call.
