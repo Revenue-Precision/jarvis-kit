@@ -29,6 +29,10 @@ for k in range(12):
     t = now - 80000 + k * 6000
     sysd("jarvis-c.service", "Starting C...", t); proc("jarvis-c.service", f"PR #7: running the tests again ({k} of 12, 41 passed)", t + 5)
     sysd("jarvis-c.service", "jarvis-c.service: Consumed 45.5s CPU time.", t + 70)
+sysd("jarvis-e.service", "Starting E...", now - 600)   # E is stopped by hand (SIGTERM): not a failure
+sysd("jarvis-e.service", "jarvis-e.service: Main process exited, code=killed, status=15/TERM", now - 580)
+sysd("jarvis-e.service", "jarvis-e.service: Failed with result 'signal'.", now - 580)
+sysd("jarvis-e.service", "jarvis-e.service: Consumed 5.2s CPU time.", now - 580)
 sysd("jarvis-quiet.service", "Starting Q...", now - 100); sysd("jarvis-quiet.service", "jarvis-quiet.service: Consumed 15ms CPU time.", now - 99)
 open(out, "w").write("\n".join(json.dumps(e) for e in E) + "\n")
 json.dump([{"index": -1, "boot_id": "b1", "first_entry": int(us(now - 900000)), "last_entry": int(us(now - 5100))},
@@ -83,6 +87,7 @@ SWR signals --json > "$FS/signals.json" 2>"$FS/signals.err"
 keys=$(jq -r '.found[].key' "$FS/signals.json" 2>/dev/null | sort | paste -sd' ')
 check "signals: a job failing again and again, one failing right after a boot, one repeating the same work, one failed now" "grep -q 'unit-failing:jarvis-a.service' <<<'$keys' && grep -q 'unit-boot-race:jarvis-b.service' <<<'$keys' && grep -q 'unit-repeat:jarvis-c.service' <<<'$keys' && grep -q 'unit-failing:jarvis-d.service' <<<'$keys'"
 check "...a quiet job that prints nothing is not 'repeating work', and C's 9 min of CPU stays under the CPU alarm" "! grep -q 'jarvis-quiet' <<<'$keys' && ! grep -q 'unit-cpu:jarvis-c' <<<'$keys' && jq -e '.units[] | select(.unit == \"jarvis-c.service\") | .runs24 == 12 and .cpu24_s == 546' '$FS/signals.json' >/dev/null"
+check "...a job stopped on purpose (SIGTERM) is not counted as failing" "! grep -q 'jarvis-e' <<<'$keys' && jq -e '.units[] | select(.unit == \"jarvis-e.service\") | .fails48 == 0' '$FS/signals.json' >/dev/null"
 check "...the boot failure is explained by its own run's line (the missing script)" "jq -e '.found[] | select(.key == \"unit-boot-race:jarvis-b.service\") | .why | test(\"Work/tool/run.sh: No such file\")' '$FS/signals.json' >/dev/null"
 check "signals: a checkout switched under the person 12 times today (and nothing claimed about the installed scripts in a fresh HOME)" "grep -q 'checkout-churn:shop' <<<'$keys' && ! grep -q 'kit-drift' <<<'$keys'"
 check "signals: For you copies and a pile of steps" "grep -q 'foryou-dup:' <<<'$keys' && grep -q 'foryou-pile' <<<'$keys'"

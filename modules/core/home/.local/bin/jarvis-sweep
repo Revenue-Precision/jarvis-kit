@@ -155,8 +155,13 @@ def units_signals(days=7):
                 u["runs"].append({"at": ts, "cpu": c, "out": hashlib.sha1("\n".join(current.get(unit, [])).encode()).hexdigest()[:10]
                                   if current.get(unit) else ""})
                 current.pop(unit, None)
+            if msg.startswith("Starting ") or re.search(r"Main process exited", msg):
+                u["exit"] = msg
             if "Failed with result" in msg or re.search(r"Failed at step|status=203/EXEC", msg):
-                if "Failed with result" in msg:
+                # stopped on purpose (systemctl stop, a newer run replacing it: SIGTERM/INT/HUP) is not the job failing
+                if "result 'signal'" in msg and re.search(r"status=(1/HUP|2/INT|15/TERM)\b", u.get("exit", "")):
+                    pass
+                elif "Failed with result" in msg:
                     bs = boot_start.get(e.get("_BOOT_ID"))
                     ctx = [x for x in u["out"][-4:]]
                     u["fails"].append({"at": ts, "boot": bool(bs and 0 <= ts - bs < 300), "why": short(" | ".join(ctx), 300)})
