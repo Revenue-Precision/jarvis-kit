@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# jarvis-close-app <window-class-pattern> [process-name]
+# Close an app the way clicking X would, so it shuts down cleanly.
+#
+# Why not `pkill -x spotify`: Chromium/CEF apps (Spotify, Electron apps) name every helper
+# process the same as the app. pkill SIGTERMs the GPU helper at the same moment as the main
+# process; the main process sees its GPU process vanish, hits a fatal CHECK ("GPU process isn't
+# usable. Goodbye.") and dumps core with SIGTRAP, which fires a crash notification.
+# And `pkill -f discord` also kills Jarvis's own jarvis-discord watcher.
+#
+# 1) Close every window whose class matches (case-insensitive regex), via Hyprland.
+# 2) Wait up to 8s for the app to exit.
+# 3) Fallback: SIGTERM only the OLDEST process with that exact name (the parent), never helpers.
+#
+# Examples: jarvis-close-app spotify
+#           jarvis-close-app 'discord' (Discord is a Chrome web app: closing the window is all it takes)
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
+set -u
+pat="${1:?usage: jarvis-close-app <window-class-pattern> [process-name]}"
+proc="${2:-}"
+
+mapfile -t addrs < <(hyprctl clients -j | jq -r --arg p "$pat" '.[] | select(.class | test($p; "i")) | .address')
+for a in "${addrs[@]}"; do
+  hyprctl dispatch "hl.dsp.window.close({ window = \"address:$a\" })" >/dev/null
+done
+
+if [[ -z "$proc" ]]; then
+  echo "closed ${#addrs[@]} window(s) matching '$pat'"
+  exit 0
+fi
+
+for _ in $(seq 1 16); do
+  pgrep -x "$proc" >/dev/null || { echo "$proc closed"; exit 0; }
+  sleep 0.5
+done
+
+# Still running (e.g. minimised to tray): ask the parent alone to quit.
+pkill -o -TERM -x "$proc" && sleep 2
+pgrep -x "$proc" >/dev/null && echo "$proc still running" || echo "$proc closed"

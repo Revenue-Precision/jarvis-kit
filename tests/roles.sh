@@ -97,6 +97,9 @@ LRR=$T/loop-run-repo; mkdir -p "$LRR" && git -C "$LRR" init -q && echo one > "$L
 "$LB/loop-run" init "$RF" --title "Test job" --repo "$LRR" --branch HEAD --base HEAD~1 --from tests > /dev/null 2>&1
 check "loop-run init: JOB.md, REPORT.md with summary markers, PROGRESS.md, evidence/ and screens/" "[ -f '$RF/JOB.md' ] && grep -q 'summary:start' '$RF/REPORT.md' && [ -f '$RF/PROGRESS.md' ] && [ -d '$RF/evidence' ] && [ -d '$RF/screens' ]"
 n=$("$LB/loop-run" start "$RF" copy "first review")
+mkdir -p "$T/ls-runs" && ln -s "$RF" "$T/ls-runs/loop-run-test"
+LS=$(HOME=$T/ls-home "$LB/loop-status" "$T/ls-runs" 2>&1); lsrc=$?
+check "loop-status: lists the run folder in progress with its repo and branch, and the latest step from the status file" "[ $lsrc = 0 ] && grep -q 'loop-run-test' <<<\"\$LS\" && grep -q 'in progress' <<<\"\$LS\" && grep -qF '$LRR on HEAD' <<<\"\$LS\" && grep -q 'Latest step per run' <<<\"\$LS\""
 printf 'Own file body, see evidence/missing.txt\n<!-- report -->\n## 7. Copy (review): fine\n- **Started / ended:** whatever\n- **Input:** x\n- **Verdict:** PASS WITH NOTES\n- **Problems:** None.\n' > "$T/msg.md"
 "$LB/loop-run" finish "$RF" "$n" "$T/msg.md" --own COPY.md --tokens "10k in / 1k out" > /dev/null
 check "loop-run finish: own file saved, section renumbered, times and tokens filled" "grep -q 'Own file body' '$RF/COPY.md' && grep -q '^## 1. Copy (review): fine' '$RF/REPORT.md' && grep -q 'Tokens / cost:\*\* 10k in / 1k out' '$RF/REPORT.md' && ! grep -q 'whatever' '$RF/REPORT.md'"

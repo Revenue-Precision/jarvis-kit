@@ -4,6 +4,10 @@ export JARVIS_WEEKEND=1   # agent-run tests must not depend on the day of the we
 # ~/.local/bin when a test's install didn't happen) only writes files. tests/mac.sh has its own stand-ins for the
 # notifications and checks the desktop sink with them, so it runs without this.
 export JARVIS_NOTIFY_DRYRUN=1
+# Run from inside Claude Code (the morning sweep's `claude -p`, an agent's Bash tool), the tests would inherit that
+# session's variables: CLAUDE_CODE_ENTRYPOINT=sdk-cli makes the hooks under test treat every pretend session as a
+# headless job, so the Needs-you and permission checks failed only there. The tests start from no Claude session.
+unset CLAUDECODE CLAUDE_PID CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ATTENDED
 export PYTHONDONTWRITEBYTECODE=1   # tests import kit scripts (jarvis-human, jarvis-loop): no __pycache__ left in the kit
 # tests/run.sh — dry run, then real installs into throwaway HOMEs (never your own): core only, then everything with
 # a private profile folder (if present), then the headless server profile (tests/server.sh). Checks templates are filled, no /home/<you> path or
@@ -1341,7 +1345,9 @@ check "bug catcher: error lines are picked up, a report sentence that mentions a
 HB=""; for f in "$KIT"/modules/*/home*/.local/bin/jarvis*; do
   case $f in "$KIT"/modules/windows/*) continue ;; esac   # Windows' own versions only run there (tests/windows.sh)
   HH=$(mktemp -d); out=$(HOME=$HH timeout 10 "$f" --help </dev/null 2>&1); rc=$?
-  { [ $rc = 0 ] && [ -n "$out" ] && [ -z "$(find "$HH" -mindepth 1 -not -type d)" ]; } || HB="$HB ${f##*/}(rc=$rc)"; rm -rf "$HH"
+  # (mise's own files don't count: where its shims come before /usr/bin on PATH, as in a systemd user job, `node`
+  # is mise, which sets up its shims folder in the throwaway HOME before it runs the real node)
+  { [ $rc = 0 ] && [ -n "$out" ] && [ -z "$(find "$HH" -mindepth 1 -not -type d -not -path "$HH/.local/share/mise/*" -not -path "$HH/.local/state/mise/*" -not -path "$HH/.cache/mise/*")" ]; } || HB="$HB ${f##*/}(rc=$rc)"; rm -rf "$HH"
 done
 check "--help on every jarvis-* command prints its usage and starts nothing${HB:+:$HB}" "[ -z '$HB' ]"
 

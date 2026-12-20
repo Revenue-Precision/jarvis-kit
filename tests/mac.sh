@@ -18,6 +18,9 @@ set -uo pipefail
 # Everything here is a team install (work module, kit rules, automatic updates, folder trust), as every install was
 # before the choice existed. tests/mac/checks_outside.sh installs the other kind, an outside install.
 export JARVIS_TEAM=1
+# Started from inside Claude Code (the sweep's `claude -p`), CLAUDE_CODE_ENTRYPOINT=sdk-cli would make the session and
+# permission hooks under test treat every pretend session as a headless job: start from no Claude session.
+unset CLAUDECODE CLAUDE_PID CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ATTENDED
 export PYTHONDONTWRITEBYTECODE=1   # the Lua checks import tests/mac/luaenv.py: no __pycache__ left in the kit
 KIT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-mac-test.XXXXXX"); H=$T/home; FAKE=$T/fake; mkdir -p "$H" "$FAKE"
