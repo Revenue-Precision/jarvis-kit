@@ -583,17 +583,48 @@ def kit_branch(repo):
     return name if rc == 0 else ""
 
 
+def kit_ship(repo, branch, A):
+    """The Claude run committed a fix on the branch: check it once more, push it, open the PR into dev and merge it."""
+    fx = next((f for f in A.get("fixed") or [] if f.get("what")), None)
+    _, ahead, _ = git(repo, "rev-list", "--count", f"origin/dev..{branch}")
+    if not fx or ahead.strip() in ("", "0"):
+        return
+    fx["pr"], fx["merged"] = "", False
+    if fx.get("tests") not in ("passed", "unrelated"):
+        fx["what"] = short(fx["what"], 180) + " (kept on the branch, not merged: its tests failed)"
+        return
+    rc, out, _ = run(["bash", "tests/scrub.sh"], timeout=600, cwd=repo)
+    if rc:
+        fx["what"] = short(fx["what"], 180) + " (kept on the branch, not merged: the scrub found something)"
+        return
+    _, title, _ = git(repo, "log", "-1", "--format=%s", branch)
+    rc, _, err = git(repo, "push", "-q", "-u", "origin", branch, timeout=180)
+    if rc:
+        fx["what"] = short(fx["what"], 180) + f" (kept on the branch, not pushed: {short(err, 80)})"
+        return
+    body = (f"{fx['what']}\n\nWhy: the daily sweep saw `{fx.get('key', '')}`.\n\nTested: `bash tests/scrub.sh` passed; "
+            f"`bash tests/run.sh`: {fx.get('tests')}{' (' + short(fx.get('note'), 300) + ')' if fx.get('note') else ''}.\n\n"
+            "Made by jarvis-sweep. 🤖 Generated with [Claude Code](https://claude.com/claude-code)")
+    rc, url, err = run(["gh", "pr", "create", "--base", "dev", "--head", branch, "--title", title.strip(), "--body", body],
+                       timeout=120, cwd=repo)
+    url = (re.findall(r"https://\S+/pull/\d+", url) or [""])[-1]
+    if not url:
+        fx["what"] = short(fx["what"], 180) + f" (pushed as {branch}; the pull request didn't open)"
+        return
+    fx["pr"] = url
+    rc, _, _ = run(["gh", "pr", "merge", url, "--merge"], timeout=120, cwd=repo)
+    fx["merged"] = rc == 0
+
+
 def kit_restore(repo, prev, branch):
     _, st, _ = git(repo, "status", "--porcelain")
     if st.strip():   # never lose work: what the run left uncommitted is set aside
         git(repo, "stash", "push", "-u", "-q", "-m", f"jarvis-sweep-leftover {TODAY}")
     git(repo, "switch", "-q", prev)
-    if branch:
-        _, ahead, _ = git(repo, "rev-list", "--count", f"origin/dev..{branch}")
-        if ahead.strip() in ("", "0"):
-            git(repo, "branch", "-q", "-D", branch)
     if prev == "dev":
         git(repo, "pull", "-q", "--ff-only", timeout=120)
+    if branch:   # gone once it is in what you're on (merged, or nothing was made); kept otherwise, so nothing is lost
+        git(repo, "branch", "-q", "-d", branch)
 
 
 # ------------------------------------------------------------------ the Claude run
@@ -647,8 +678,8 @@ The latest messages:
 - Each line under 200 characters, plain words, no markdown.
 
 End your answer with ONE JSON object and nothing after it:
-{{"fixed": [{{"key": "<the friction key>", "what": "<what changed, for {me}, one line>", "pr": "<PR url or empty>",
-  "merged": true}}],
+{{"fixed": [{{"key": "<the friction key>", "what": "<what changed, for {me}, one line>",
+  "tests": "passed | unrelated | failed", "note": "<which tests failed, if any>"}}],
  "today": ["...", "..."], "try": "...",
  "friction": [{{"key": "<key>", "line": "<one line: the problem, and what happens next: fixed / suggested / watching>"}}]}}
 """
@@ -666,10 +697,10 @@ copies). Read the script and its tests first. Rules:
 - Run `bash tests/scrub.sh` and `bash tests/run.sh` (it takes a while); both must pass. If they fail because of your
   change, fix it or drop the change (git restore .). Failures that were there before you don't block you: compare
   with what fails without your change if unsure.
-- Then: git add the files, git commit -m "<what it does for the user, one line>" (end the message with a line
-  "Co-Authored-By: Claude <noreply@anthropic.com>"), git push -u origin {branch}, gh pr create --base dev --title
-  "<same line>" --body "<what, why (the signal you saw), how it was tested>", and gh pr merge --merge when the tests
-  passed. Report the PR url in "fixed".
+- Then: git add the files and git commit -m "<what it does for the user, one line>" (end the message with a line
+  "Co-Authored-By: Claude <noreply@anthropic.com>"). Don't push: the sweep pushes the branch, opens the pull request
+  and merges it after you finish, when the scrub passes again and your "tests" says "passed" or "unrelated"
+  (only failures outside what you changed; name them in "note").
 - If nothing is small and safe, change nothing and say why in friction. Doing nothing is fine."""
 
 KIT_OFF = """Don't change any files this time ({why}). For the friction item that matters most, write in "friction"
@@ -701,13 +732,11 @@ def ask_claude(S, rows, repo, branch):
     if repo and branch:
         r = str(repo).lstrip("/")
         tools += [f"Edit(//{r}/**)", f"Write(//{r}/**)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)",
-                  "Bash(git add:*)", "Bash(git commit:*)", f"Bash(git push -u origin {branch}:*)",
-                  f"Bash(git push origin {branch}:*)", "Bash(git restore:*)", "Bash(bash tests/scrub.sh:*)",
-                  "Bash(bash tests/run.sh:*)", "Bash(gh pr create:*)", "Bash(gh pr merge:*)", "Bash(gh pr view:*)",
-                  "Bash(gh pr checks:*)"]
+                  "Bash(git add:*)", "Bash(git commit:*)", "Bash(git restore:*)", "Bash(bash tests/scrub.sh:*)",
+                  "Bash(bash tests/run.sh:*)"]
     cmd = [str(BIN / "jarvis-claude"), "sweep", "-p", "--model", MODEL, "--setting-sources", "",
            "--permission-mode", "default", "--allowedTools", *tools,
-           "--disallowedTools", "mcp__*", "WebFetch", "WebSearch", "Bash(git push --force:*)", "Bash(git push -f:*)",
+           "--disallowedTools", "mcp__*", "WebFetch", "WebSearch", "Bash(git push:*)", "Bash(gh:*)",
            "Bash(git reset:*)", "Bash(rm:*)",
            "--add-dir", str(H / ".config/systemd/user"), "--add-dir", str(BIN)]
     (STATE / f"{TODAY}.prompt.txt").write_text(prompt, encoding="utf-8")
@@ -843,6 +872,8 @@ def cmd_run(dry, no_ai):
                 if not branch:
                     S["kit_why"], repo = "couldn't make a branch from origin/dev", None
             A = ask_claude(S, rows, repo, branch)
+            if repo and branch:
+                kit_ship(repo, branch, A)
         finally:
             if repo:
                 kit_restore(repo, prev, branch)
