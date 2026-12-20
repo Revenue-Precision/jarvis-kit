@@ -33,7 +33,7 @@ sysd("jarvis-e.service", "Starting E...", now - 600)   # E is stopped by hand (S
 sysd("jarvis-e.service", "jarvis-e.service: Main process exited, code=killed, status=15/TERM", now - 580)
 sysd("jarvis-e.service", "jarvis-e.service: Failed with result 'signal'.", now - 580)
 sysd("jarvis-e.service", "jarvis-e.service: Consumed 5.2s CPU time.", now - 580)
-sysd("jarvis-sun.service", "Starting S...", now - 7200); proc("jarvis-sun.service", "weekend: learn-earn not run (JARVIS_WEEKEND=1 to run anyway)", now - 7199)   # S only ever declines to run
+sysd("jarvis-sun.service", "Starting S...", now - 7200); proc("jarvis-sun.service", "weekend: shop not run (JARVIS_WEEKEND=1 to run anyway)", now - 7199)   # S only ever declines to run
 sysd("jarvis-sun.service", "jarvis-sun.service: Consumed 20ms CPU time.", now - 7198)
 sysd("jarvis-quiet.service", "Starting Q...", now - 100); sysd("jarvis-quiet.service", "jarvis-quiet.service: Consumed 15ms CPU time.", now - 99)
 open(out, "w").write("\n".join(json.dumps(e) for e in E) + "\n")
