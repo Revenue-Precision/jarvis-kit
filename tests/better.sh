@@ -63,8 +63,54 @@ echo '{"people":[{"name":"Kim","github":"KimK"}],"projects":[{"key":"one","title
 printf '#!/bin/sh\necho x >> "%s/gh"; printf "kimk\\tKim K\\n\\tStranger\\nkimk\\tKim K\\n"\n' "$T" > "$T/bin/gh"; chmod +x "$T/bin/gh"
 check "pushes are counted by person, under the team's names" "'$B' show --json | python3 -c \"import sys,json;v=json.load(sys.stdin);p=next(p for p in v['projects'] if p['key']=='one');assert v['people']==['Kim'] and p['pushes']==[{'name':'Kim','count':2},{'name':'Stranger','count':1}]\""
 "$B" show --json > /dev/null
-check "GitHub is asked once an hour, not every time" "[ \$(wc -l < '$T/gh') = 1 ]"
+check "GitHub is asked once an hour (commits and merges), not every time" "[ \$(wc -l < '$T/gh') = 2 ]"
 check "the file's goal counts until a person chooses; choosing none sticks" "'$B' goal two '' && '$B' show --json | python3 -c \"import sys,json;g={p['key']:p['main_goal'] for p in json.load(sys.stdin)['projects']};assert g=={'one':'money','two':''}\""
+now=$(date -u +%FT%TZ)
+cat > "$T/bin/gh" <<G
+#!/bin/sh
+case "\$*" in
+  *pulls*) printf '$now\tfix/map\tFaster map\n$now\tdev\tdev to production\n$now\tr/1\tRelease: 2 fixes\n2026-01-05T10:00:00Z\tfix/old\tOld fix\n' ;;
+  *) printf 'kimk\tKim K\n' ;;
+esac
+G
+rm -f "$T/state/pushes.json"
+check "what was merged today is shown without an aim, and releases and older work aren't" "'$B' show --json | python3 -c \"import sys,json;p=next(p for p in json.load(sys.stdin)['projects'] if p['key']=='one');assert p['done']==['Faster map'],p['done']\""
+echo '{"days":[{"date":"'$today'","status":"none","outcome":"The aim is still open.","reason":"missed"}]}' > "$T/answer"
+"$B" evening one 2>/dev/null
+check "a day with merged work is never 'no progress'" "[ \"\$(day one $today \"d['status']+' '+d['outcome']\")\" = 'shipped The aim is still open. Merged today: Faster map.' ] && grep -q 'Faster map' '$T/prompt'"
+cat > "$T/api.py" <<'P'
+import http.server,json,datetime as dt,sys
+now=dt.datetime.now(dt.timezone.utc); U="00000000-0000-0000-0000-00000000000"
+class S(http.server.BaseHTTPRequestHandler):
+    def do_GET(s):
+        ok=s.headers.get("apikey")=="k" and (s.path.startswith("/auth") or s.headers.get("Accept-Profile")=="app")
+        b={"email":"kim@example.com" if s.path.endswith("1") else "ana@client.test"} if s.path.startswith("/auth") else \
+          [{"signed_at":now.isoformat(),"owner":U+"1"},{"signed_at":now.isoformat(),"owner":U+"2"},{"signed_at":(now-dt.timedelta(days=3)).isoformat(),"owner":U+"2"}]
+        s.send_response(200 if ok else 401); s.end_headers(); s.wfile.write(json.dumps(b).encode())
+    def log_message(s,*a): pass
+h=http.server.HTTPServer(("127.0.0.1",0),S); open(sys.argv[1],"w").write(str(h.server_port)); h.serve_forever()
+P
+python3 "$T/api.py" "$T/port" & api=$!
+for _ in $(seq 50); do [ -s "$T/port" ] && break; sleep 0.1; done
+printf 'SUPABASE_URL=http://127.0.0.1:%s\nSUPABASE_SECRET_KEY="k"\n' "$(cat "$T/port")" > "$T/app.env"
+export JARVIS_BETTER_DATA=$T/data.json
+echo '{"team":["example.com"],"projects":{"one":{"env":"'$T'/app.env","schema":"app","counts":[{"label":"signed","table":"docs","at":"signed_at","owner":"owner"}]}}}' > "$T/data.json"
+rm -f "$T/state/pushes.json"
+check "use is counted, ours apart from everyone else's, and no email is kept" "'$B' show --json | python3 -c \"import sys,json;v=sys.stdin.read();p=next(p for p in json.loads(v)['projects'] if p['key']=='one');assert p['used']==[{'label':'signed','today':{'others':1,'team':1},'week':{'others':1,'team':0}}],p['used'];assert 'client.test' not in v\" && ! grep -rq client.test '$T/state'"
+"$B" evening one 2>/dev/null
+check "the evening sees the use" "grep -q '\"others\": 1, \"team\": 1' '$T/prompt'"
+echo '{"days":[{"date":"'$today'","status":"none"}]}' > "$T/answer"
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"; "$B" evening one 2>/dev/null
+check "a day the product was used is never 'no progress'" "[ \"\$(day one $today \"d['status']+d['outcome']\")\" = 'shippedUsed today: signed.' ]"
+kill $api; unset JARVIS_BETTER_DATA
+echo 2 > "$T/hub.json.fail"
+check "a short Hub outage doesn't lose an answer" "'$B' confirm one 2026-01-05 again && [ \"\$(day one 2026-01-05 \"d['proof']\")\" = again ]"
+echo 9 > "$T/hub.json.fail"
+check "a longer one fails and says why" "! '$B' confirm one 2026-01-05 2>\"$T/err\" && grep -q 'Hub is down' '$T/err' '$T/state/better.log'"
+rm -f "$T/hub.json.fail"
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"
+"$B" evening one 2>/dev/null
+check "without GitHub's answer the evening's mark stands" "[ \"\$(day one $today \"d['status']\")\" = none ]"
 python3 - "$T/conf.json" <<'P'
 import json,sys
 c=json.load(open(sys.argv[1])); c["projects"]+=[{"key":k,"title":k,"repo":"acme/"+k} for k in ("three","four","five")]; json.dump(c,open(sys.argv[1],"w"))
