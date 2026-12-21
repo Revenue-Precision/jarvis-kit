@@ -119,7 +119,7 @@ file instead (tests, simulate).
 """
 import datetime as dt, fcntl, fnmatch, hashlib, importlib.machinery, importlib.util, json, os, platform, re, shutil
 import signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 os.environ.setdefault("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "0")   # claude -p: don't stop background subagents after 10 min
 
 HOME = Path.home()
@@ -443,7 +443,7 @@ class Hub:
 
     def _fake(self, tool, a):
         p = Path(self.fake)
-        db = json.loads(p.read_text()) if p.exists() else {"tasks": [], "comments": []}
+        db = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"tasks": [], "comments": []}
         rows = db["tasks"]
         find = lambda ref: next((t for t in rows if ref in (t.get("code"), t.get("id"))), None)
         out = ""
@@ -483,7 +483,8 @@ class Hub:
             t["status"] = a["status"]; out = f"Moved {t['code']}"
         elif tool == "add_task_comment":
             db["comments"].append({"task": t["code"], "content": a["content"]}); out = f"Commented on {t['code']}"
-        p.write_text(json.dumps(db, indent=1, ensure_ascii=False))
+        # utf-8: the cards carry ✂ « » “ ”, which Windows' own encoding (cp1252) can't write; it would leave the file empty
+        p.write_text(json.dumps(db, indent=1, ensure_ascii=False), encoding="utf-8")
         return out
 
     def call(self, tool, args, write=True):
@@ -750,7 +751,7 @@ def migration_kind(prod, path, sha):
 def db_project(prod, path):
     """The Supabase project ref a migration goes to: the product's "supabase" setting (one ref, or {folder: ref}), else
     the folder's linked project in the product's checkout (supabase/migrations → supabase/.temp/project-ref)."""
-    folder = str(Path(path).parent)
+    folder = str(PurePosixPath(path).parent)   # a repo path: / on Windows too, as in the "supabase" setting
     conf = prod.get("supabase")
     if isinstance(conf, str):
         ref = conf
@@ -1528,8 +1529,16 @@ Rules for this run:
                 self.notice(key, None)
             return
         tool = kit_tool("jarvis-db-migrate")
-        if not tool or DRY:
+        if DRY:
             return
+        if not tool:   # not installed here (Windows, for now): each merged migration is a person's step, as destructive SQL
+            why = f"jarvis-db-migrate isn't installed on {socket.gethostname()}, so a person applies it"
+            for m in pending.values():
+                m.update(state="person", why=why)
+                self.hub.comment({"code": m["card"]}, f"🗄 Jarvis didn't apply `{m['file']}`: {why}.")
+                self.person_db_step(m, f"DB step: `{m['file']}` ({m['card']}, PR #{m['pr']}): {why}")
+                event("db_person", m["card"], file=m["file"], why=why)
+            return self.save()
         if subprocess.run([tool, "token"], capture_output=True, timeout=90).returncode != 0:
             return self.notice("db-token", f"Jarvis can't apply database migrations on {socket.gethostname()}: there's no "
                                "Supabase access token here. Merged migrations wait until there is one (SUPABASE_ACCESS_TOKEN "
@@ -1540,7 +1549,7 @@ Rules for this run:
             prod = products.get(m["product"]) or next((p for p in products.values() if p.get("repo") == m["repo"]), None)
             ref = db_project(prod, m["file"]) if prod else ""
             if not ref:
-                unknown.add(f"{m['product'] or m['repo']} {Path(m['file']).parent}")
+                unknown.add(f"{m['product'] or m['repo']} {PurePosixPath(m['file']).parent}")
                 continue
             try:
                 sql = fetch_file(m["repo"], m["file"], m["sha"])
@@ -2287,12 +2296,12 @@ class World:
 
     # the board, as the person sees it
     def board(self):
-        return {t["code"]: t for t in json.loads(self.hubf.read_text())["tasks"]}
+        return {t["code"]: t for t in json.loads(self.hubf.read_text(encoding="utf-8"))["tasks"]}
 
     def edit(self, fn):
-        db = json.loads(self.hubf.read_text())
+        db = json.loads(self.hubf.read_text(encoding="utf-8"))
         fn(db)
-        self.hubf.write_text(json.dumps(db, indent=1))
+        self.hubf.write_text(json.dumps(db, indent=1), encoding="utf-8")
 
     def pr(self, n):
         f = self.simd / f"pr-{n}.json"
@@ -2423,7 +2432,7 @@ def simulate(as_json=False, keep=False):
             "T26-101: a reviewer blocker with evidence sends it back once; the made-up one is only a note; the rebuild "
             "gets the blockers": st("T26-101") == "Done" and b["T26-101"]["loop_attempts"] == 1
             and any(r["card"] == "T26-101" and r["got_feedback"] for r in runs)
-            and "unverified, not blocking" in json.dumps(json.loads(w.hubf.read_text())["comments"], ensure_ascii=False),
+            and "unverified, not blocking" in json.dumps(json.loads(w.hubf.read_text(encoding="utf-8"))["comments"], ensure_ascii=False),
             "T26-102: a question waits for the person, isn't an attempt, and the answer reaches the next build; its "
             "additive migration is applied by Jarvis after the merge, not left for a person": st("T26-102") == "Done"
             and b["T26-102"]["loop_attempts"] == 0 and any(r["card"] == "T26-102" and r["got_answer"] for r in runs)

@@ -59,3 +59,7 @@
 .config/systemd/user/jarvis-better*
 .local/bin/jarvis-manager
 .config/systemd/user/jarvis-manager*
+# Came with dev on 21/12/2026 and not run on Windows yet (PARITY.tsv: later). jarvis-db-migrate: migrations stay a
+# person's step on Windows for now (jarvis-loop finds no tool and leaves them pending)
+.local/bin/jarvis-db-migrate
+.local/bin/jarvis-hub-notify
