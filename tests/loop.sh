@@ -134,7 +134,7 @@ lt() {   # one tick, then wait for the (fake) build it started
 }
 card() { python3 -c 'import json,sys; t=[t for t in json.load(open(sys.argv[1]))["tasks"] if t["code"]==sys.argv[2]][0]; print(t.get(sys.argv[3]))' "$R/hub.json" "$1" "$2"; }
 lt
-check "loop: claims the due card and starts a build (Opus, turn cap, Stop hook, database not shut off)" "[ \"\$(card T26-1 stage)\" = Building ] && [ \"\$(card T26-1 claimed_by)\" = loop:kim ] && grep -q 'turns=80 settings=.*stop-hook.json model=claude-opus-5-5 nodb=$' '$RH/agent-tasks'"
+check "loop: claims the due card and starts a build (Opus, turn cap, Stop hook, database not shut off)" "[ \"\$(card T26-1 stage)\" = Building ] && [ \"\$(card T26-1 claimed_by)\" = loop:kim ] && grep -q 'turns=80 settings=.*stop-hook.json model=claude-opus-5-6 nodb=$' '$RH/agent-tasks'"
 check "loop: leaves not_before, blocked and other products' cards alone" "[ \"\$(card T26-2 stage)\" = Approved ] && [ \"\$(card T26-2 claimed_by)\" = None ] && [ \"\$(card T26-3 claimed_by)\" = None ] && [ \"\$(card T26-4 claimed_by)\" = None ]"
 lt
 check "loop: PR found, human steps posted (jarvis-human's parser), review blocked on evidence, back to Build" "[ \"\$(card T26-1 pr_url)\" = https://github.com/org/shop/pull/7 ] && grep -q 'Approve the new button copy' '$R/hub.json' && [ \"\$(card T26-1 loop_attempts)\" = 1 ] && grep -q 'app.ts:3' '$R/hub.json'"

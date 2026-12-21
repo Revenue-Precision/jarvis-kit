@@ -1222,10 +1222,10 @@ private slots:
         const QString first = backend.currentId();
 
         backend.newChat();
-        backend.setModel("claude-opus-5-5");
+        backend.setModel("claude-opus-5-6");
         backend.setEffort("high");
         backend.setModel("no-such-model");  // ignored
-        QCOMPARE(backend.model(), QString("claude-opus-5-5"));
+        QCOMPARE(backend.model(), QString("claude-opus-5-6"));
         QCOMPARE(backend.modelLabel(), QString("Opus 5.5 · high"));
         QVERIFY(backend.send("second"));
         QVERIFY(finished.wait(5000));
@@ -1233,7 +1233,7 @@ private slots:
 
         QStringList calls = QString::fromUtf8(readFile(argsLog)).trimmed().split('\n');
         QVERIFY(!calls[0].contains("--model"));
-        QVERIFY(calls[1].contains("--model claude-opus-5-5"));
+        QVERIFY(calls[1].contains("--model claude-opus-5-6"));
         QVERIFY(calls[1].contains("--effort high"));
 
         // The first chat keeps its own (the default); the second keeps Opus.
@@ -1251,7 +1251,7 @@ private slots:
         QCOMPARE(reopened.model(), QString("claude-haiku-5-5"));
         QCOMPARE(reopened.effort(), QString("high"));
         reopened.openConversation(second);
-        QCOMPARE(reopened.model(), QString("claude-opus-5-5"));
+        QCOMPARE(reopened.model(), QString("claude-opus-5-6"));
         reopened.openConversation(first);
         QCOMPARE(reopened.model(), QString("claude-haiku-5-5"));
     }
@@ -1529,7 +1529,7 @@ private slots:
             backend.setEffort("medium");
             QCOMPARE(backend.effortFor("gemini-5-zinc", "medium"), QString("high"));
             QCOMPARE(backend.modelLabel(), QString("Gemini 5 Zinc · high"));
-            QCOMPARE(backend.effortFor("claude-opus-5-5", "medium"), QString("medium"));
+            QCOMPARE(backend.effortFor("claude-opus-5-6", "medium"), QString("medium"));
             // The kit's router names a model this account doesn't have: the first it does have, not a refused run.
             QCOMPARE(backend.agyModelFor("gemini-4-neon-high", ""), QString("gemini-5-zinc-high"));
             QCOMPARE(backend.agyModelFor("gemini-4-neon-high", "low"), QString("gemini-5-zinc-low"));
@@ -2963,8 +2963,8 @@ private slots:
         QCOMPARE(kit.at(kit.indexOf("-u") + 1), QString("CLAUDE_CONFIG_DIR"));
         QCOMPARE(kit.mid(kit.indexOf("/opt/claude"), 5),
                  QStringList({"/opt/claude", "--resume", "abc", "--permission-mode", "auto"}));
-        const QStringList withModel = Backend::terminalCommand("/usr/bin/claude", "abc", "/w", false, {"--model", "claude-opus-5-5"});
-        QCOMPARE(withModel.mid(withModel.size() - 2), QStringList({"--model", "claude-opus-5-5"}));
+        const QStringList withModel = Backend::terminalCommand("/usr/bin/claude", "abc", "/w", false, {"--model", "claude-opus-5-6"});
+        QCOMPARE(withModel.mid(withModel.size() - 2), QStringList({"--model", "claude-opus-5-6"}));
         const QStringList gemini = Backend::agyTerminalCommand("/usr/bin/agy", "conv", "/w", false);
         QCOMPARE(gemini.mid(gemini.indexOf("--") + 1), QStringList({"/usr/bin/agy", "--conversation", "conv"}));
         QVERIFY(Backend::agyTerminalCommand("/opt/agy", "conv", "/w", true).last().contains("--conversation 'conv'"));
@@ -7250,12 +7250,12 @@ ApplicationWindow {
         };
         const QString list = pick("list.json", json("{'routing': 'off', 'models': [ "
             "{'name': 'fast', 'label': 'Fast (Claude Haiku)', 'engine': 'claude', 'model': 'claude-haiku-5-5', 'enabled': true, 'available': true}, "
-            "{'name': 'deep', 'label': 'Deep (Claude Opus)', 'engine': 'claude', 'model': 'claude-opus-5-5', 'enabled': true, 'available': true}, "
+            "{'name': 'deep', 'label': 'Deep (Claude Opus)', 'engine': 'claude', 'model': 'claude-opus-5-6', 'enabled': true, 'available': true}, "
             "{'name': 'local', 'label': 'Local (qwen3-coder, on this computer)', 'engine': 'local', 'model': 'qwen3-coder', 'enabled': true, 'available': true}]}"));
         const QString fast = pick("fast.json", json("{'name': 'fast', 'label': 'Fast (Claude Haiku)', 'engine': 'claude', "
             "'model': 'claude-haiku-5-5', 'env': {}, 'why': 'a short prompt', 'changed': true}"));
         const QString deep = pick("deep.json", json("{'name': 'deep', 'label': 'Deep (Claude Opus)', 'engine': 'claude', "
-            "'model': 'claude-opus-5-5', 'env': {}, 'why': 'heavy work (refactor)', 'changed': true}"));
+            "'model': 'claude-opus-5-6', 'env': {}, 'why': 'heavy work (refactor)', 'changed': true}"));
         const QString local = pick("local.json", json("{'name': 'local', 'label': 'Local (qwen3-coder, on this computer)', "
             "'engine': 'local', 'model': 'qwen3-coder', 'why': 'the model asked for', 'asked': 'local', 'changed': true, "
             "'env': {'ANTHROPIC_BASE_URL': 'http://localhost:11434', 'ANTHROPIC_AUTH_TOKEN': 'local', 'ANTHROPIC_MODEL': 'qwen3-coder'}}"));
@@ -7313,7 +7313,7 @@ ApplicationWindow {
 
         // Heavy work moves to the strong one, inside the same engine so the thread is kept.
         QVERIFY(say("refactor the billing module"));
-        QVERIFY(claudeRuns().last().contains("--model claude-opus-5-5"));
+        QVERIFY(claudeRuns().last().contains("--model claude-opus-5-6"));
         QVERIFY(claudeRuns().last().contains("--resume " + kHiSession));
         QCOMPARE(routeRuns().last(), QString("route --feature chat --tools some --json --engine claude"));
         QCOMPARE(notices().size(), 2);
