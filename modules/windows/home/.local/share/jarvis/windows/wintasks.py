@@ -115,7 +115,7 @@ def bash():
 
 def bash_argv(argv):
     """argv run by Git Bash with the kit's environment (env.sh); exec honours the target's own first line."""
-    return [bash(), "-c", '. "$1"; shift; exec "$@"', "jarvis", posix(HERE / "env.sh"), *argv]
+    return [bash(), "-c", 'PATH="/usr/bin:$PATH"; . "$1"; shift; exec "$@"', "jarvis", posix(HERE / "env.sh"), *argv]
 
 
 def child_env(extra=None):
