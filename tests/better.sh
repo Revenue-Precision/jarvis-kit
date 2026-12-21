@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # tests/better.sh — jarvis-better (docs/sops/one-percent-better.md) with a fake Hub and a fake Claude: the host guard,
-# the rule that "better" needs proof, a person's answer, the order (stuck first), and what the evening may not change.
+# the rule that "better" needs proof, a person's answer, the order (stuck first), what the evening may not change, and
+# which Claude Code sessions count (only a project's own repo).
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 KIT=$PWD; B=$KIT/modules/work/home/.local/bin/jarvis-better; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -111,6 +112,32 @@ rm -f "$T/hub.json.fail"
 printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"
 "$B" evening one 2>/dev/null
 check "without GitHub's answer the evening's mark stands" "[ \"\$(day one $today \"d['status']\")\" = none ]"
+# Claude Code sessions (the Hub's coding_sessions; fake rows): only a project's own repo counts, by person, never proof
+python3 - "$T/conf.json" <<'P'
+import json,sys
+c=json.load(open(sys.argv[1])); c["people"][0]["email"]="kk@example.com"; json.dump(c,open(sys.argv[1],"w"))
+P
+python3 - "$T/hub.json.sessions" <<'P'
+import json,sys,datetime as dt
+now=dt.datetime.now(dt.timezone.utc).isoformat()
+row=lambda who,repo,what,at=now,prompts=2: {"user_email":who,"repo":repo,"summary":what,"last_event_at":at,"prompts":prompts,"state":"ended"}
+json.dump([row("kim@example.com","acme/one","Faster map on phones"), row("kk@example.com","ACME/One","Map legend"),
+           row("lee@example.com","acme/one","Map legend"), row("kim@example.com","kim/personal-game","Secret side project"),
+           row("kim@example.com",None,"Notes in a folder"), row("kim@example.com","acme/one","Old work","2026-01-05T10:00:00Z"),
+           row("kim@example.com","acme/one","Opened and left",now,0)],open(sys.argv[1],"w"))
+P
+rm -f "$T/state/sessions.json"
+check "today's sessions on a project's repo are counted by person; old, empty and other repos' aren't" "'$B' show --json | python3 -c \"import sys,json;v=json.load(sys.stdin);s={p['key']:p['sessions'] for p in v['projects']};assert s=={'one':[{'name':'Kim','count':2,'what':['Faster map on phones','Map legend']},{'name':'lee','count':1,'what':['Map legend']}],'two':[]},s\""
+"$B" evening one 2>/dev/null
+check "a day with Claude Code work is never 'no progress', and the evening sees it" "[ \"\$(day one $today \"d['status']+' '+d['outcome']\")\" = 'shipped Worked on in Claude Code today: Kim (2 sessions), lee (1 session).' ] && grep -q 'Faster map on phones' '$T/prompt'"
+check "work on other repos is never counted, kept or shown" "! grep -rqE 'Secret side project|personal-game|Notes in a folder' '$T/prompt' '$T/state' '$T/hub.json' && ! '$B' show --json | grep -qE 'Secret side|personal-game'"
+echo '{"days":[{"date":"'$today'","status":"better","checks":[],"proof":"p"}]}' > "$T/answer"
+"$B" evening one 2>/dev/null
+check "sessions are never proof: better without a person or a number stays shipped" "[ \"\$(day one $today \"d['status']\")\" = shipped ]"
+rm -f "$T/hub.json.sessions" "$T/state/sessions.json"
+echo '{"days":[{"date":"'$today'","status":"none","reason":"missed"}]}' > "$T/answer"
+"$B" evening one 2>/dev/null
+check "without sessions the evening's mark stands" "[ \"\$(day one $today \"d['status']\")\" = none ]"
 python3 - "$T/conf.json" <<'P'
 import json,sys
 c=json.load(open(sys.argv[1])); c["projects"]+=[{"key":k,"title":k,"repo":"acme/"+k} for k in ("three","four","five")]; json.dump(c,open(sys.argv[1],"w"))
