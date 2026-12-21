@@ -96,7 +96,7 @@ elif [ -n "$EXTRA" ]; then PROMPT+=$'\n\n'"Add-ons (follow each note's instructi
 # brief prompt, small details (one person's expired login in a long report) got lost. Opus: Sonnet still dropped them.
 if [ "$PF" = ~/.local/share/brief/prompt-work.txt ]; then
   EP=$(cat ~/.local/share/brief/prompt-email.txt 2>/dev/null); EP=${EP//__NAME__/$ME}; EP=${EP//__DATE__/$(date '+%A %-d %B %Y')}
-  cd ~ && EMAIL=$(timeout 300 ~/.local/bin/jarvis-claude brief-email -p --model claude-opus-5-5 \
+  cd ~ && EMAIL=$(timeout 300 ~/.local/bin/jarvis-claude brief-email -p --model claude-opus-5-6 \
     --allowedTools "ToolSearch" "mcp__claude_ai_Gmail__search_threads" "mcp__claude_ai_Gmail__get_thread" "mcp__claude_ai_Gmail__get_message" <<<"$EP" 2>>"$LOG")
   PROMPT=${PROMPT//__EMAIL__/${EMAIL:-Gmail unavailable this morning (the email pass failed; see the brief log).}}
 fi

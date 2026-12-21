@@ -46,7 +46,7 @@ GOALS = {"money": "make money", "customers": "get customers", "keep": "keep cust
 PUSHES_FOR = 3600    # seconds a project's pushes are kept before GitHub is asked again
 SESSIONS_FOR = 600   # seconds today's Claude Code sessions are kept before the Hub is asked again
 AREAS = ("product", "marketing", "sales", "cost")
-MODEL = {"morning": os.environ.get("JARVIS_BETTER_MODEL", "claude-opus-5-5"),
+MODEL = {"morning": os.environ.get("JARVIS_BETTER_MODEL", "claude-opus-5-6"),
          "evening": os.environ.get("JARVIS_BETTER_EVENING_MODEL", "claude-sonnet-5-5")}
 # All a run may use. Files: only its own project folder (Claude reads there without a rule).
 TOOLS = "Read,Glob,Grep,Bash,ToolSearch"

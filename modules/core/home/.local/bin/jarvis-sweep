@@ -35,7 +35,7 @@ Agents tab shows it). The log is ~/.local/state/jarvis/sweep/ledger.jsonl: a fix
 
 Settings (kit.env): JARVIS_SWEEP=0 switches it off; JARVIS_SWEEP_FIX=0 only reports (no fixes); JARVIS_SWEEP_KIT_PR=0
 makes no kit pull requests; JARVIS_SWEEP_CHATS=0 doesn't read your Claude Code messages; JARVIS_SWEEP_MODEL (default
-claude-opus-5-5). Nothing leaves this computer except the one Claude run on your own account.
+claude-opus-5-6). Nothing leaves this computer except the one Claude run on your own account.
 """
 import datetime as dt, difflib, fcntl, hashlib, json, os, re, shutil, subprocess, sys, time
 from collections import Counter, defaultdict
@@ -69,7 +69,7 @@ ENV = kit_env()
 ME = ENV.get("JARVIS_USER_NAME") or "you"
 WORK = Path(ENV.get("JARVIS_WORK_DIR") or H / "Work")
 BRIEFS = Path(ENV.get("JARVIS_BRIEFS_DIR") or WORK / "briefs")
-MODEL = ENV.get("JARVIS_SWEEP_MODEL") or "claude-opus-5-5"
+MODEL = ENV.get("JARVIS_SWEEP_MODEL") or "claude-opus-5-6"
 
 
 def on(name, default="1"):

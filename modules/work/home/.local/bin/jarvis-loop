@@ -71,8 +71,8 @@ Config ~/.config/jarvis/loop.json (none → does nothing). Only these are needed
    "assignee": "",                                        the bot's name on the Hub (e.g. "Jarvis"): this lane builds
                                                           the bot's cards for any active Hub product, leaves a person's
                                                           cards to them, and assigns its builds to the bot
-   "hours": [8, 20], "weekends": false, "model": "claude-opus-5-5",
-   "review_model": "claude-opus-5-5", "turns": {"build": 80, "review": 25}, "max_attempts": 2,
+   "hours": [8, 20], "weekends": false, "model": "claude-opus-5-6",
+   "review_model": "claude-opus-5-6", "turns": {"build": 80, "review": 25}, "max_attempts": 2,
    "max_open_reviews_per_reviewer": 2, "budget": {"builds_per_day": 8, "reviews_per_day": 16,
    "max_parallel_builds": 2}, "build_timeout_min": 150, "stuck_days": {"Checking": 1, "PR review": 3, "Releasing": 5},
    "guard": {"max_added_lines": 800, "protected": [...]},  added to the built-in list, never replacing it
@@ -794,7 +794,7 @@ def review(cfg, prod, card, pr, diff=None):
     # Everything the reviewer needs is in the prompt, so it gets no tools and no MCP servers at all: a PR or card that
     # tries to talk it into reading files, the Hub or the database has nothing to do it with.
     cmd = claude_cmd(f"loop-review:{card.get('product')}") + [
-        "-p", "--model", cfg.get("review_model", "claude-opus-5-5"), "--output-format", "json",
+        "-p", "--model", cfg.get("review_model", "claude-opus-5-6"), "--output-format", "json",
         "--max-turns", str(cfg.get("turns", {}).get("review", 25)), "--tools", "",
         "--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}']
     # JARVIS_NO_ROUTE: the loop picks its own models; models.json routing never moves a review to another tool
@@ -810,7 +810,7 @@ def review(cfg, prod, card, pr, diff=None):
         return {"verdict": "error", "why": f"no verdict (exit {r.returncode}): {scrub(text.strip()[-300:] or r.stderr.strip()[-300:], 300)}"}
     blockers, notes = validate(v, diff)
     out = {"verdict": "block" if blockers else "pass", "blockers": blockers, "notes": notes,
-           "summary": scrub(v.get("summary", ""), 600), "model": cfg.get("review_model", "claude-opus-5-5"),
+           "summary": scrub(v.get("summary", ""), 600), "model": cfg.get("review_model", "claude-opus-5-6"),
            "turns": meta.get("num_turns"), "tokens": meta.get("tokens"), "seconds": took}
     sr = cfg.get("second_review") or {}
     agy = shutil.which(sr.get("command", "agy")) if sr.get("enabled") else None
@@ -1024,7 +1024,7 @@ Rules for this run:
 """
         rf = STATE_DIR / "runs" / f"{card['code']}-{clock().strftime('%Y%m%d-%H%M%S')}.md"
         env = dict(os.environ, **{k: str(v) for k, v in (self.cfg.get("env") or {}).items()},
-                   JARVIS_AGENT_MODEL=self.cfg.get("model", "claude-opus-5-5"),
+                   JARVIS_AGENT_MODEL=self.cfg.get("model", "claude-opus-5-6"),
                    JARVIS_MAX_TURNS=str(self.cfg.get("turns", {}).get("build", 80)),
                    JARVIS_AGENT_SETTINGS=self.hook_settings(), JARVIS_RESULT_FILE=str(rf), JARVIS_QUIET="1",
                    JARVIS_AGENT_WAIT="60", JARVIS_LOOP_BASE=base, JARVIS_LOOP_CARD=card["code"], JARVIS_LOOP_BRANCH=branch,
@@ -1057,9 +1057,9 @@ Rules for this run:
                                          "product": key}
         self.save()
         event("build_started", card["code"], product=key, agent=prod["agent"], branch=branch,
-              attempt=int(card.get("loop_attempts") or 0) + 1, model=self.cfg.get("model", "claude-opus-5-5"))
+              attempt=int(card.get("loop_attempts") or 0) + 1, model=self.cfg.get("model", "claude-opus-5-6"))
         self.hub.comment(card, f"🔨 Build started by {self.lane} on {socket.gethostname()}: `{prod['agent']}` agent, "
-                               f"branch `{branch}`, {self.cfg.get('model', 'claude-opus-5-5')}, max "
+                               f"branch `{branch}`, {self.cfg.get('model', 'claude-opus-5-6')}, max "
                                f"{self.cfg.get('turns', {}).get('build', 80)} turns.")
         log(f"{card['code']}: build started ({prod['agent']}, pid {p.pid})")
         return True
@@ -1887,8 +1887,8 @@ def show_log(n=40, card="", as_json=False):
 
 
 # ---------------------------------------------------------------- config: defaults, checks
-DEFAULTS = {"hub_server": "hub", "actor": "", "assignee": "", "hours": [8, 20], "weekends": False, "model": "claude-opus-5-5",
-            "review_model": "claude-opus-5-5", "turns": {"build": 80, "review": 25}, "max_attempts": 2,
+DEFAULTS = {"hub_server": "hub", "actor": "", "assignee": "", "hours": [8, 20], "weekends": False, "model": "claude-opus-5-6",
+            "review_model": "claude-opus-5-6", "turns": {"build": 80, "review": 25}, "max_attempts": 2,
             "max_open_reviews_per_reviewer": 2, "budget": {"builds_per_day": 8, "reviews_per_day": 16, "max_parallel_builds": 2},
             "build_timeout_min": 150, "guard": {"max_added_lines": 800, "protected": []},
             "second_review": {"enabled": False, "command": "agy", "model": "gemini-4-neon-high", "blocking": False},
