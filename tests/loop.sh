@@ -269,10 +269,14 @@ assert m.rpc_answer(raw)['result']['content'][0]['text'] == 'ok'
 assert m.Loop.settle({'waiting_since': 'x', 'human': [{'text': 'q'}], 'answers': [{'text': 'a'}]})['answered'][0]['answers'][0]['text'] == 'a'
 assert 'human' not in m.Loop.settle({'human': [{'text': 'a step'}]})
 lp.lane = 'loop:kim'; mine = lambda **c: m.Loop.for_me(lp, c)
-lp.cfg = {}; assert mine(assigned_to='kim@example.com'), 'no assignee set: who a card is assigned to does not matter'
+lp.cfg = {'lane': 'kim', 'me': 'Kim'}
+assert mine(assigned_to='kim@example.com') and mine(assigned_to=None), 'a persons lane: its own cards and unassigned ones'
+assert not mine(assigned_to='jarvis@example.com') and not mine(assigned_to='lee@example.com', loop_attempts=1), 'never the bots or someone elses'
+assert mine(assigned_to='jarvis@example.com', claimed_by='loop:kim'), 'a card it already holds'
 lp.cfg = {'assignee': 'Jarvis'}
 assert mine(assigned_to='jarvis@example.com') and mine(assigned_to=None), 'the bots cards and unassigned ones'
 assert not mine(assigned_to='kim@example.com'), 'a card of a person is left to them'
+assert m.Loop.for_me(lp, {'assigned_to': 'jarvis@example.com'}, table_only=True) and not m.Loop.for_me(lp, {'assigned_to': None}, table_only=True), 'a table-only product: only the bots cards'
 assert mine(assigned_to='kim@example.com', qa={'branch': 'loop/x'}) and mine(assigned_to='kim@example.com', loop_attempts=1), 'its own card, back from the reviewer'
 assert m.hub_said('Claimed T26-1 for loop:kim').startswith('Claimed'), 'the old plain answer'
 assert m.hub_said('{\"ok\": true, \"by\": \"k\", \"done\": [\"Claimed T26-1 for loop:kim\"]}').startswith('Claimed'), 'the answer in JSON'
@@ -424,3 +428,48 @@ assert 'Jarvis applied' in open(d + '/hub.json').read()
 PY
 check "loop: no Supabase token → one item in For you (not one per migration), closed once there is a token; then applied" \
   "python3 '$DM/notice.py' '$RB/jarvis-loop' '$DM' '$KIT'"
+
+# --- jarvis-loop: assignment decides who builds (a bot lane takes the bot's cards of any Hub product; a person's lane
+#     only its person's). Fake Hub with a products table, fake agent; the bot lane has a checkout of one table repo.
+A=$L/assign; mkdir -p "$A/repos/rent"; git -C "$A/repos/rent" init -q && git -C "$A/repos/rent" remote add origin https://github.com/org/rent.git
+cat > "$A/hub.json" <<'JSON'
+{"products": [
+  {"key": "rent", "repo": "org/rent", "owner_email": "robin@example.com", "reviewer_email": "robin@example.com", "lane": "mini", "active": true},
+  {"key": "farm", "repo": "org/farm", "owner_email": "robin@example.com", "reviewer_email": "robin@example.com", "lane": "mini", "active": true},
+  {"key": "old", "repo": "org/old", "active": false},
+  {"key": "elsewhere", "repo": "org/rent", "lane": "other", "active": true}],
+ "tasks": [
+  {"id": "r1", "code": "T26-11", "title": "Rent: bot card", "product": "rent", "stage": "Approved", "status": "sprint", "assigned_to": "jarvis@example.com", "blocked": false, "loop_attempts": 0},
+  {"id": "r2", "code": "T26-12", "title": "Rent: Kim's card", "product": "rent", "stage": "Approved", "status": "sprint", "assigned_to": "kim@example.com", "blocked": false, "loop_attempts": 0},
+  {"id": "f1", "code": "T26-13", "title": "Farm: bot card", "product": "farm", "stage": "Approved", "status": "sprint", "assigned_to": "jarvis@example.com", "blocked": false, "loop_attempts": 0},
+  {"id": "o1", "code": "T26-14", "title": "Old: bot card", "product": "old", "stage": "Approved", "status": "sprint", "assigned_to": "jarvis@example.com", "blocked": false, "loop_attempts": 0},
+  {"id": "e1", "code": "T26-17", "title": "Elsewhere: bot card", "product": "elsewhere", "stage": "Approved", "status": "sprint", "assigned_to": "jarvis@example.com", "blocked": false, "loop_attempts": 0},
+  {"id": "s1", "code": "T26-15", "title": "Shop: Lee's card", "product": "shop", "stage": "Approved", "status": "sprint", "priority": "high", "assigned_to": "lee@example.com", "blocked": false, "loop_attempts": 0},
+  {"id": "s2", "code": "T26-16", "title": "Shop: Kim's card", "product": "shop", "stage": "Approved", "status": "sprint", "assigned_to": "kim@example.com", "blocked": false, "loop_attempts": 0}],
+ "comments": []}
+JSON
+alane() {   # $1 = name, $2 = loop.json: a throwaway HOME with a fake agent and a For you that records what it's told
+  local h=$A/$1; mkdir -p "$h/.config/jarvis" "$h/.local/bin"
+  cp "$W/jarvis-loop" "$W/jarvis-loop-check" "$h/.local/bin/"; printf '#!/bin/sh\nexit 0\n' > "$h/.local/bin/jarvis-log"
+  printf '#!/bin/sh\nexit 0\n' > "$h/.local/bin/jarvis-notify"; printf '#!/bin/sh\nexec sleep 4\n' > "$h/.local/bin/jarvis-agent"
+  printf '#!/bin/sh\n[ "$1" = add ] && echo "$2" >> "$HOME/foryou" && echo "added u1: $2"\nexit 0\n' > "$h/.local/bin/jarvis-human"
+  chmod +x "$h/.local/bin/"*; echo "$2" > "$h/.config/jarvis/loop.json"
+  echo "{\"rent\": {\"repo\": \"$A/repos/rent\"}, \"rentdesk\": {\"repo\": \"$A/repos/rent\"}}" > "$h/.config/jarvis/agents.json"
+}
+atick() { HOME=$A/$1 JARVIS_HUMAN_BIN=$A/$1/.local/bin/jarvis-human JARVIS_LOOP_HUB_FAKE=$A/hub.json python3 "$A/$1/.local/bin/jarvis-loop" tick >> "$A/ticks.log" 2>&1; }
+acard() { python3 -c 'import json,sys; t=[t for t in json.load(open(sys.argv[1]))["tasks"] if t["code"]==sys.argv[2]][0]; print(t.get(sys.argv[3]))' "$A/hub.json" "$1" "$2"; }
+alane kim '{"enabled": true, "lane": "kim", "me": "Kim", "hours": [0, 24], "weekends": true, "products": {"shop": {"repo": "org/shop"}, "rent": {"repo": "org/rent"}}}'
+alane mini '{"enabled": true, "lane": "mini", "me": "Robin", "assignee": "Jarvis", "hours": [0, 24], "weekends": true, "budget": {"max_parallel_builds": 4}}'
+atick kim
+check "loop assign: a person's lane leaves a bot-assigned card alone, even for its own product" "[ \"\$(acard T26-11 claimed_by)\" = None ] && [ \"\$(acard T26-11 stage)\" = Approved ]"
+check "loop assign: a person's lane claims its person's card, never someone else's" "[ \"\$(acard T26-16 claimed_by)\" = loop:kim ] && [ \"\$(acard T26-15 claimed_by)\" = None ] && [ \"\$(acard T26-12 claimed_by)\" = loop:kim ]"
+python3 - "$A/hub.json" <<'PY'
+import json, sys; d = json.load(open(sys.argv[1]))
+for t in d["tasks"]:   # Kim's rent card back to waiting, so the product is free for the bot
+    if t["code"] == "T26-12": t.update(stage="Approved", status="sprint", claimed_by=None, assigned_to="kim@example.com")
+json.dump(d, open(sys.argv[1], "w"))
+PY
+atick mini; atick mini
+check "loop assign: the bot lane claims the bot's card of a product only in the Hub's products table" "[ \"\$(acard T26-11 claimed_by)\" = loop:mini ] && [ \"\$(acard T26-11 stage)\" = Building ] && grep -q 'Build started by loop:mini' '$A/hub.json'"
+check "loop assign: the bot lane leaves a person's card, inactive products, another lane's products and products it has no checkout of" "[ \"\$(acard T26-12 claimed_by)\" = None ] && [ \"\$(acard T26-17 claimed_by)\" = None ] && [ \"\$(acard T26-14 claimed_by)\" = None ] && [ \"\$(acard T26-13 claimed_by)\" = None ] && [ \"\$(acard T26-15 claimed_by)\" = None ]"
+check "loop assign: no checkout is said once in For you" "[ \"\$(grep -c \"can't build farm: no checkout of org/farm on this machine; add agents.json entry or clone\" '$A/mini/foryou')\" = 1 ] && [ \"\$(wc -l < '$A/mini/foryou')\" = 1 ]"
