@@ -132,6 +132,17 @@ def product_agents():
     return out
 
 
+def listdir(path):
+    """The names in a folder, or none when it can't be read (on a Mac, privacy protection keeps a timer's job out of
+    Documents, Desktop and Downloads until it is allowed): one unreadable folder skips that folder, not the scan."""
+    try:
+        return sorted(os.listdir(path))
+    except OSError as e:
+        print(f"can't read {path} ({e.strerror}); skipped. On a Mac: allow it in System Settings > Privacy & Security, "
+              f"or leave it out of JARVIS_LIABILITY_ROOTS", file=sys.stderr)
+        return []
+
+
 def projects():
     """[{name, repo, agent}] — the git repos in the roots (two levels deep) and every product agent's repo."""
     agents, found = product_agents(), {}
@@ -139,13 +150,13 @@ def projects():
         if not os.path.isdir(root):
             continue
         cands = [root]
-        for d in sorted(os.listdir(root)):
+        for d in listdir(root):
             p = os.path.join(root, d)
             if d.startswith(".") or d == "node_modules" or not os.path.isdir(p):
                 continue
             cands.append(p)
             if not os.path.isdir(p + "/.git"):
-                cands += [os.path.join(p, e) for e in sorted(os.listdir(p)) if not e.startswith(".") and e != "node_modules"]
+                cands += [os.path.join(p, e) for e in listdir(p) if not e.startswith(".") and e != "node_modules"]
         for c in cands:
             if os.path.isdir(c + "/.git"):
                 found[os.path.realpath(c)] = None

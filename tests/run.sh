@@ -1331,6 +1331,14 @@ PYEOF
 )
 check "bug catcher: error lines are picked up, a report sentence that mentions a failure is not" "[ '$BCM' = ok ]"
 
+# The liability scan skips a folder it can't read (macOS privacy keeps timers out of Documents) instead of crashing
+if [ "$(id -u)" != 0 ]; then
+  LH=$(mktemp -d); mkdir -p "$LH/.config/jarvis" "$LH/r/locked" "$LH/r/open/app"; git -C "$LH/r/open/app" init -q; chmod 000 "$LH/r/locked"
+  echo "JARVIS_LIABILITY_ROOTS=\"$LH/r/locked:$LH/r/open\"" > "$LH/.config/jarvis/kit.env"
+  HOME=$LH "$KIT/modules/work/home/.local/bin/jarvis-liability-scan" due > "$LH/out" 2>&1; lrc=$?; chmod 755 "$LH/r/locked"
+  check "liability scan: an unreadable folder is skipped and said, the other projects are still found" "[ $lrc = 0 ] && grep -q \"can't read .*locked\" '$LH/out' && grep -q ' app ' '$LH/out' && ! grep -q Traceback '$LH/out'"
+fi
+
 # --help on every jarvis-* command prints its usage and starts nothing (no job, no sign-in, no run, no file written)
 HB=""; for f in "$KIT"/modules/*/home*/.local/bin/jarvis*; do
   case $f in "$KIT"/modules/windows/*) continue ;; esac   # Windows' own versions only run there (tests/windows.sh)
