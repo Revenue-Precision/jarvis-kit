@@ -50,7 +50,11 @@ migrations itself (backup first, "APPLIED: <file>" in its report), and any the P
 by the loop once the PR merges (jarvis-db-migrate: Supabase Management API, read-only snapshot of the tables first, then
 a check), on the machine that runs the lane. Only destructive SQL (DROP, DELETE, TRUNCATE, RENAME, type changes) is a
 "DB step" for the reviewer. No token or no known project on this machine is said once, as one item in For you. A lane
-only touches cards it has claimed (claimed_by = "loop:<lane>"), and only for the products in its config. "Not now" (agent busy, Jarvis
+only touches cards it has claimed (claimed_by = "loop:<lane>"). Assignment decides who builds: a bot lane ("assignee"
+set) builds the bot's cards for every active product in the Hub's products table whose lane is this lane or empty
+(repo, owner, reviewer from the table, base dev; loop.json's products win), plus unassigned cards of its own products; with no checkout of a table product's
+repo here it says so once in For you and leaves the card. A person's lane builds only cards assigned to its person
+("me") and unassigned cards of its own products, never the bot's or someone else's. "Not now" (agent busy, Jarvis
 paused, usage limit: exit 75) is never an attempt. A check waits up to 30 min for a preview that's still building,
 and runs again only on new commits. A card stuck in Checking, PR review or Releasing longer than stuck_days gets
 one nudge to the person it waits on. A PR that can't be read for 6 passes in a row goes to a person. A corrupt
@@ -64,8 +68,9 @@ Config ~/.config/jarvis/loop.json (none → does nothing). Only these are needed
   Defaults: a product's agent is its key (agents.json name), base is its agents.json "base" else dev, repo is the
   checkout's origin, reviewer is "me", owner is the reviewer, release_branch main. Everything else:
   {"hub_server": "hub", "actor": "",
-   "assignee": "",                                        the bot's name on the Hub (e.g. "Jarvis"): cards assigned to
-                                                          a person are then left to them, and builds are assigned to it
+   "assignee": "",                                        the bot's name on the Hub (e.g. "Jarvis"): this lane builds
+                                                          the bot's cards for any active Hub product, leaves a person's
+                                                          cards to them, and assigns its builds to the bot
    "hours": [8, 20], "weekends": false, "model": "claude-opus-5-5",
    "review_model": "claude-opus-5-5", "turns": {"build": 80, "review": 25}, "max_attempts": 2,
    "max_open_reviews_per_reviewer": 2, "budget": {"builds_per_day": 8, "reviews_per_day": 16,
@@ -388,6 +393,9 @@ class Hub:
         rows = db["tasks"]
         find = lambda ref: next((t for t in rows if ref in (t.get("code"), t.get("id"))), None)
         out = ""
+        if tool == "query_table":
+            sel = [r for r in db.get(a.get("table"), []) if all(r.get(k) == v for k, v in (a.get("filters") or {}).items())]
+            return json.dumps({"rows": sel[: a.get("limit", 100)]})
         if tool == "list_tasks":
             sel = [t for t in rows if all(t.get(k) == a[k] for k in ("status", "product", "stage") if a.get(k))]
             return json.dumps({"rows": sel[: a.get("limit", 100)]})
@@ -448,6 +456,12 @@ class Hub:
             if not isinstance(r.get("qa"), dict):
                 r["qa"] = {}
         return out
+
+    def products(self):
+        """The Hub's active products (rp_builder.products): key, repo, owner_email, reviewer_email."""
+        rows = json.loads(self.call("query_table", {"table": "products", "filters": {"active": True}, "limit": self.LIMIT},
+                                    write=False) or "{}").get("rows", [])
+        return [r for r in rows if r.get("active", True) and re.match(r"^[a-z0-9][a-z0-9_-]{0,40}$", str(r.get("key") or ""))]
 
     def claim(self, card, lane, release=False):
         out = self.call("claim_task", {"taskId": card["code"], "claimer": lane, "release": release})
@@ -1418,11 +1432,11 @@ Rules for this run:
             event("db_queued", card["code"], file=m["file"])
         self.save()
 
-    def notice(self, key, text):
-        """One item in this machine's person's For you about something Jarvis can't do here (no token, no project): added
-        once, replaced if the text changes, ticked off when it's fixed (text None)."""
+    def notice(self, key, text, title="🗄 Jarvis can't apply a migration", kind="db_waiting"):
+        """One item in this machine's person's For you about something Jarvis can't do here (no token, no project, no
+        checkout): added once, replaced if the text changes, ticked off when it's fixed (text None)."""
         old = self.st["notices"].get(key)
-        if old and old.get("text") == text:
+        if (old and old.get("text") == text) or (not old and not text):
             return
         hb = human_bin()
         if old and hb and not DRY:
@@ -1433,9 +1447,9 @@ Rules for this run:
             m = re.search(r"added (\S+):", r.stdout or "")
             if m:
                 self.st["notices"][key] = {"uid": m.group(1), "text": text, "at": NOW()}
-                notify("🗄 Jarvis can't apply a migration", text[:160], "warn")
+                notify(title, text[:160], "warn")
         if text:
-            event("db_waiting", why=key)
+            event(kind, why=key)
         self.save()
 
     def person_db_step(self, m, text):
@@ -1450,7 +1464,7 @@ Rules for this run:
         after 3 tries, and a missing token or project end up with a person, each said once."""
         pending = {k: v for k, v in self.st["db"].items() if v.get("state") == "pending"}
         if not pending:
-            for key in list(self.st["notices"]):
+            for key in [k for k in self.st["notices"] if k.startswith("db-")]:
                 self.notice(key, None)
             return
         tool = kit_tool("jarvis-db-migrate")
@@ -1461,7 +1475,7 @@ Rules for this run:
                                "Supabase access token here. Merged migrations wait until there is one (SUPABASE_ACCESS_TOKEN "
                                "in ~/.config/jarvis/secrets.env, or the vault item named in JARVIS_SUPABASE_VAULT_ITEM).")
         self.notice("db-token", None)
-        products, unknown = self.cfg.get("products") or {}, set()
+        products, unknown = getattr(self, "products", None) or self.cfg.get("products") or {}, set()
         for k, m in sorted(pending.items(), key=lambda kv: kv[1].get("since", "")):
             prod = products.get(m["product"]) or next((p for p in products.values() if p.get("repo") == m["repo"]), None)
             ref = db_project(prod, m["file"]) if prod else ""
@@ -1577,7 +1591,7 @@ Rules for this run:
         """One pass, in an order that keeps slow work from starving the rest: read the board; collect finished
         builds, follow PRs and stop orphans (no Claude, any hour); start new builds; then check up to
         CHECKS_PER_TICK PRs. Claude runs (builds, reviews) only in hours, on weekdays, and when not paused."""
-        products = self.cfg.get("products") or {}
+        products = self.products = dict(self.cfg.get("products") or {}, **self.table_products())
         cards_by, errors = {}, []
         for key in products:
             try:
@@ -1661,14 +1675,62 @@ Rules for this run:
             log(f"{code}: the card moved on without its build; stopped it")
             self.forget_run(code)
 
-    def for_me(self, card):
-        """With "assignee" set (the bot's name on the Hub), an Approved card that's a person's is left to them: the loop
-        builds the bot's cards and unassigned ones, and goes on with cards it has already worked on (those sit with the
-        reviewer while they wait). Without it, who a card is assigned to doesn't matter."""
-        bot = str(self.cfg.get("assignee") or "").strip().lower()
-        who = str(card.get("assigned_to") or "").strip().lower()
-        return (not bot or not who or who == bot or who.split("@")[0] == bot or card.get("claimed_by") == self.lane
-                or bool(card.get("loop_attempts")) or bool((card.get("qa") or {}).get("branch")))
+    def for_me(self, card, table_only=False):
+        """Assignment decides who builds. A bot lane ("assignee" set: the bot's name on the Hub) builds the bot's cards
+        and unassigned ones, and goes on with cards it has already worked on (those sit with the reviewer while they
+        wait); a person's card is left to them. For a product only in the Hub's products table (table_only), only the
+        bot's own cards. A person's lane (no "assignee") builds cards assigned to its person ("me") and unassigned ones,
+        never a card assigned to the bot or to someone else, unless this lane already holds it."""
+        bot = str(self.cfg.get("assignee") or "").strip()
+        who = str(card.get("assigned_to") or "").strip()
+        if card.get("claimed_by") == self.lane:
+            return True
+        if bot:
+            is_bot = bool(who) and (who.lower() == bot.lower() or same_person(bot, who))
+            if table_only:
+                return is_bot
+            return (not who or is_bot or bool(card.get("loop_attempts")) or bool((card.get("qa") or {}).get("branch")))
+        me = str(self.cfg.get("me") or "").strip()
+        return not who or same_person(me, who) or same_person(self.cfg.get("lane", ""), who)
+
+    def table_products(self):
+        """A bot lane builds the bot's cards for every active product in the Hub's products table that names this lane
+        (or no lane), not only those in loop.json: repo, owner and reviewer come from the table (base dev, release
+        main), and the agent is the agents.json entry whose checkout is that repo ("" when this machine has none).
+        loop.json's products win. A product the table gives to another lane is left to that lane."""
+        if not str(self.cfg.get("assignee") or "").strip():
+            return {}
+        try:
+            rows = self.hub.products()
+        except Exception as e:
+            log(f"can't read the Hub's products table: {scrub(e, 200)}")
+            return {}
+        mine = self.cfg.get("products") or {}
+        agents, out = agents_json(), {}
+        origins = {}
+        for row in rows:
+            key, repo = row["key"], str(row.get("repo") or "")
+            if str(row.get("lane") or "").strip() not in ("", self.cfg.get("lane")):
+                continue
+            if key in mine or not re.match(r"^[\w.-]+/[\w.-]+$", repo):
+                continue
+            agent = ""
+            names = ([key] if key in agents else []) + [n for n in agents if n != key]
+            for name in names:
+                path = (agents.get(name) or {}).get("repo") or ""
+                if not path:
+                    continue
+                if path not in origins:
+                    origins[path] = origin_repo(path).lower()
+                if origins[path] == repo.lower():
+                    agent = name
+                    break
+            reviewer = row.get("reviewer_email") or row.get("owner_email") or self.cfg.get("me", "")
+            prod = {"agent": agent, "repo": repo, "base": (agents.get(agent) or {}).get("base") or "dev",
+                    "reviewer": reviewer, "owner": row.get("owner_email") or reviewer, "release_branch": "main",
+                    "_table": True}
+            out[key] = prod
+        return out
 
     def start_new(self, products, cards_by, skip=()):
         running = sum(1 for code, r in self.st["runs"].items() if self.build_state(code)[0] == "running")
@@ -1679,8 +1741,15 @@ Rules for this run:
             if any(c.get("stage") in ("Building", "Checking") for c in cards):
                 continue   # one card in progress per product, whoever's lane it is
             due = [c for c in cards if c.get("stage") == "Approved" and not c.get("blocked") and c.get("code") not in skip
-                   and c.get("claimed_by") in (None, "", self.lane) and self.for_me(c)
+                   and c.get("claimed_by") in (None, "", self.lane) and self.for_me(c, table_only=bool(prod.get("_table")))
                    and (not c.get("not_before") or str(c["not_before"])[:10] <= TODAY.isoformat())]
+            if prod.get("_table"):   # a product only in the Hub's table: this machine needs a checkout of its repo
+                gone = "" if not due or prod.get("agent") else (
+                    f"can't build {key}: no checkout of {prod['repo']} on this machine; add agents.json entry or clone")
+                self.notice(f"checkout-{key}", gone or None, title=f"Jarvis can't build {key} here", kind="no_checkout")
+                if gone:
+                    log(gone)
+                    continue
             big = lambda c: (c.get("size") or "").upper() == "L" and (c.get("qa") or {}).get("blocked_reason") != "size"
             for c in [c for c in due if big(c)]:   # once the owner unblocks a flagged L card, it's their call: built as is
                 self.flag_once(c, "size-L", f"✂ This card is size L, and the loop doesn't build an L in one go. "
@@ -1741,7 +1810,7 @@ Rules for this run:
              "running": [{"card": code, "since": r["started"], "pid": r["pid"], "state": self.build_state(code, act=False)[0],
                           "product": r.get("product", "")} for code, r in self.st["runs"].items()],
              "products": {}}
-        for key in self.cfg.get("products") or {}:
+        for key in (list(cards_by) if cards_by is not None else self.cfg.get("products") or {}):
             cards = (cards_by or {}).get(key)
             if cards is None and cards_by is None:
                 try:
@@ -1766,7 +1835,8 @@ Rules for this run:
                        "waiting": len((c.get("qa") or {}).get("human") or []) if c.get("blocked") else 0}
                       for c in cards if c.get("stage") in ("Approved", "Building", "Checking", "PR review", "Releasing")
                       and (c.get("stage") != "Approved" or c.get("claimed_by") or c.get("blocked"))]
-            d["products"][key] = {"stages": stages, "active": active}
+            if active or key in (self.cfg.get("products") or {}):   # the Hub table's other products: only when busy
+                d["products"][key] = {"stages": stages, "active": active}
         return d
 
     def write_status(self, cards_by):
