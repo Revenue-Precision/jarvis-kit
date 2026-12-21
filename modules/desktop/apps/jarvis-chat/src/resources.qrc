@@ -114,6 +114,7 @@
         <file>mac/MacToolTip.qml</file>
         <file>mac/MacToolbarButton.qml</file>
         <file>mac/MacToolbarDivider.qml</file>
+        <file>mac/MacWindowDrag.qml</file>
         <file>mac/qmldir</file>
         <file>chat/ChatLayout.qml</file>
         <file>chat/ChatQuietButton.qml</file>
