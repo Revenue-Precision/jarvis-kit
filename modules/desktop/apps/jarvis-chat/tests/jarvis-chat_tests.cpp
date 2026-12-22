@@ -2077,10 +2077,11 @@ private slots:
         const QByteArray json = R"({"count": 2, "summary": {"text": "2 running · next ~25 min"}, "running": [
             {"id": "a1", "source": "subagent", "description": "Build the pricing page", "kindLabel": "app build",
              "elapsedMin": 10.2, "toolCalls": 14, "lastAction": "Bash: Run the tests", "state": "running",
-             "progress": 0.29, "leftMin": 25.0, "history": {"n": 6, "text": "like 6 past app builds, median 35 min"}},
+             "progress": 0.29, "leftMin": 25.0, "leftLowMin": 8, "history": {"n": 6, "text": "like 6 past app builds, median 35 min"}},
             {"id": "l1", "source": "loop", "description": "Loop job", "kindLabel": "loop job", "elapsedMin": 70,
              "toolCalls": null, "lastAction": "", "state": "long", "progress": 7, "leftMin": null,
-             "history": {"text": "like 9 past loop jobs, median 47 min"}}]})";
+             "history": {"text": "like 9 past loop jobs, median 47 min"}}],
+            "accuracy": {"days": 14, "n": 120, "withinPct": 78, "missMin": 6.5}})";
         const QVariantMap parsed = Kit::parseProgress(json);
         QVERIFY(parsed.value("ok").toBool());
         QCOMPARE(parsed.value("count").toInt(), 2);
@@ -2089,13 +2090,18 @@ private slots:
         QCOMPARE(a.value("description").toString(), QString("Build the pricing page"));
         QCOMPARE(a.value("toolCalls").toInt(), 14);
         QCOMPARE(a.value("leftMin").toDouble(), 25.0);
+        QCOMPARE(a.value("leftLowMin").toDouble(), 8.0);
+        QCOMPARE(parsed.value("scored").toInt(), 120);
+        QCOMPARE(parsed.value("withinPct").toInt(), 78);
         QCOMPARE(a.value("history").toString(), QString("like 6 past app builds, median 35 min"));
         const QVariantMap l = parsed.value("running").toList().at(1).toMap();
         QCOMPARE(l.value("toolCalls").toInt(), -1);     // a loop job has no tool count
-        QCOMPARE(l.value("leftMin").toDouble(), -1.0);  // running long: no time
+        QCOMPARE(l.value("leftMin").toDouble(), -1.0);  // too few ever ran this long: no time
+        QCOMPARE(l.value("leftLowMin").toDouble(), -1.0);
         QCOMPARE(l.value("progress").toDouble(), 1.0);  // kept inside the bar
         QVERIFY(!Kit::parseProgress("not json").value("ok").toBool());
         QCOMPARE(Kit::parseProgress("{}").value("count").toInt(), 0);
+        QCOMPARE(Kit::parseProgress("{}").value("scored").toInt(), 0);  // a kit from before the log
     }
 
     void agentSuggestionsAndChatFollowTheContract()

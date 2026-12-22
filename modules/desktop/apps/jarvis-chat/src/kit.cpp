@@ -1678,10 +1678,13 @@ QVariantMap Kit::parseProgress(const QByteArray &json) {
                                    {"state", r.value("state").toString()},
                                    {"progress", qBound(0.0, r.value("progress").toDouble(), 1.0)},
                                    {"leftMin", r.value("leftMin").isDouble() ? r.value("leftMin").toDouble() : -1.0},
+                                   {"leftLowMin", r.value("leftLowMin").isDouble() ? r.value("leftLowMin").toDouble() : -1.0},
                                    {"history", r.value("history").toObject().value("text").toString()}});
     }
+    const QJsonObject accuracy = o.value("accuracy").toObject();
     return {{"ok", true}, {"count", running.size()}, {"running", running},
-            {"summary", o.value("summary").toObject().value("text").toString()}};
+            {"summary", o.value("summary").toObject().value("text").toString()},
+            {"scored", accuracy.value("n").toInt()}, {"withinPct", accuracy.value("withinPct").toInt()}};
 }
 
 void Kit::loadProgress() {

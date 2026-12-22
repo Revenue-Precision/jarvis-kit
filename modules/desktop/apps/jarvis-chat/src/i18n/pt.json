@@ -1819,7 +1819,9 @@
   "+%n more": "+%n mais",
   "no estimate yet": "ainda sem estimativa",
   "%n tool calls": "%n chamadas a ferramentas",
-  "running long": "a demorar mais",
+  "longer than usual": "mais do que o habitual",
+  "~%1 more": "mais ~%1",
+  "%1% of the last %2 jobs finished within the time shown": "%1% dos últimos %2 trabalhos acabaram dentro do tempo mostrado",
   "Show fewer": "Mostrar menos",
   "under a minute": "menos de um minuto"
 }
