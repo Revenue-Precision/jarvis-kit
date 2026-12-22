@@ -384,7 +384,37 @@ jarvis-models ask --why "Summarise this in a line: ..."            # only say wh
 `ask` hands one question to whichever of your models fits (or the one you name), and prints the answer. It works
 whatever `routing` is set to: asking is the switch. A model you name is never swapped for another one.
 
-### 6. See what it saved
+### 6. Let ChatGPT do a code job
+
+Everything above is about calls that need nothing but an answer. One tool can do more: the Codex command line can
+edit files and run commands, so a background code job can run on your ChatGPT plan instead of Claude.
+
+```sh
+jarvis-do --engine codex --cwd ~/Work/shop "fix the failing checkout test"
+```
+
+**You should see** the job id, and later the same spoken line, notification and report as any other job, with
+"ChatGPT (codex) made the change; Jarvis committed it" at the end. `jarvis-jobs log <id>` shows its steps.
+
+- It works on the job's own fresh branch, like a Claude job. Nothing is pushed or merged.
+- It runs inside Codex's own sandbox: it can write in the repository (and each `--add-dir`) and nowhere else, and it
+  has **no network**. A job that has to install packages or fetch something says so in its report instead.
+- It has no mail, calendar, Mac control or approvals. It can't commit either (the sandbox keeps `.git` read-only), so
+  Jarvis commits what it leaves when it finishes. What a failed or stopped run left is set aside as a git stash.
+- It only takes a job in a git repository. `--no-send`, `--only-edit`, `--read-only`, `--tools` and `--deny` are rules
+  for Claude's tools, so a job with one of them is refused with `--engine codex` and nothing starts.
+- If codex fails (not signed in, its plan's limit), the job fails and says why. It is not run on Claude instead.
+
+To send every code job that fits to ChatGPT without the option, add this to `~/.config/jarvis/kit.env`:
+
+```sh
+JARVIS_DO_ENGINE="codex"
+```
+
+Research jobs, narrow jobs and jobs outside a repository still go to Claude, and so does everything while ChatGPT
+isn't connected. `--engine claude` keeps one job on Claude. Without the setting nothing changes.
+
+### 7. See what it saved
 
 ```sh
 jarvis-models savings          # the last 7 days (jarvis-models savings 30 for a month)
@@ -400,7 +430,7 @@ when a tool reports them); it can't know how much of your Claude plan's allowanc
   account with them. A model on this computer is the one that keeps everything here; `give` and your rules decide
   who gets what. A call that asks for the local model by name is never sent anywhere else.
 - **Each tool runs in an empty folder of its own**, and codex in its read-only mode: it is handed the prompt, not
-  your files.
+  your files. The one exception is a code job you hand to ChatGPT yourself (section 6).
 - **Jarvis Chat's model menu** still offers Claude, Gemini (Antigravity) and a local model run through Claude Code.
   The other tools answer one prompt at a time, with no thread for a chat to stay on, so they aren't in that menu.
 - **A local model, two ways.** `jarvis-models connect ollama` talks to it directly: light and quick, for answers

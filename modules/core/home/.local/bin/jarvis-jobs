@@ -72,6 +72,11 @@ case "${1:-list}" in
         if .type=="text" then "- " + (.text|gsub("\\s+";" "))[0:200]
         elif .type=="tool_use" then "- ran " + .name + " " + ((.input.command // .input.file_path // .input.query // .input.url // .input.pattern // "")|tostring|gsub("\\s+";" "))[0:120]
         else empty end' 2>/dev/null | tail -n "${3:-15}"
+    elif [ -s "$J/codex.jsonl" ]; then   # a job ChatGPT did (jarvis-do --engine codex): what it said and ran
+      tail -n 400 "$J/codex.jsonl" | jq -r 'select(.type=="item.completed") | .item |
+        if .type=="agent_message" then "- " + ((.text // "")|gsub("\\s+";" "))[0:200]
+        elif .type=="command_execution" then "- ran " + ((.command // "")|gsub("\\s+";" "))[0:120]
+        else empty end' 2>/dev/null | tail -n "${3:-15}"
     elif [ -s "$J/log.txt" ]; then tail -n "${3:-15}" "$J/log.txt"
     else echo "No steps to show yet."; fi ;;
   retry)

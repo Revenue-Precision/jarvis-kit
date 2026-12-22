@@ -36,6 +36,10 @@
                                           what that model takes ahead of Claude
   jarvis-models run <name> [--system-file F] [--timeout S] [--json]
                                           hand the prompt on stdin (or --prompt-file) to that model, print its answer
+        [--cwd DIR] [--add-dir D]... [--image F] [--log FILE]
+                                          ChatGPT through codex only: let it work in that folder. It reads and edits
+                                          files there (and in each --add-dir), runs commands, has no network and can't
+                                          commit; --log keeps its steps, one JSON line each (jarvis-do --engine codex)
   jarvis-models ask [--model NAME] [--system TEXT] [--feature F] [--why] "<question>"
                                           ask whichever of your models fits best, and print its answer. More text on
                                           stdin goes after the question (git diff | jarvis-models ask "Review this").
@@ -134,6 +138,7 @@ COSTS = ("free", "plan", "metered")   # on this computer; a subscription with it
 KEYS = HOME / ".config/jarvis/keys"   # one file per model that needs an API key, readable by you only
 REST_SECONDS = 3600                 # after a tool said its own limit was reached, leave it alone this long
 RUN_TIMEOUT = 300
+WORK_TIMEOUT = 14400   # run --cwd: one of your tools at work in a folder (a jarvis-do job)
 HERE = ("localhost", "127.0.0.1", "::1", "0.0.0.0")
 REACH_SECONDS = 60
 DOWN_SECONDS = 300                  # after a call to a local model failed, leave it alone this long
@@ -1799,7 +1804,27 @@ def run_api(cfg, name, prompt, system, timeout):
     return {"error": f"it answered with an error ({status}): {detail}"}
 
 
-def run_cli(cfg, name, prompt, system, timeout):
+def codex_events(raw):
+    """What `codex exec --json` printed: (tokens in, tokens out, the last thing it said)."""
+    tin = tout = 0
+    said = ""
+    for line in (raw or "").splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        if ev.get("type") == "turn.completed" and isinstance(ev.get("usage"), dict):
+            u = ev["usage"]
+            tin += u.get("input_tokens", 0) if isinstance(u.get("input_tokens"), int) else 0
+            tout += u.get("output_tokens", 0) if isinstance(u.get("output_tokens"), int) else 0
+        elif ev.get("type") == "item.completed" and isinstance(ev.get("item"), dict) and ev["item"].get("type") == "agent_message":
+            said = str(ev["item"].get("text") or "")
+    return tin, tout, said
+
+
+def run_cli(cfg, name, prompt, system, timeout, work=None):
     import subprocess
     import tempfile
     eng, mid, m = cfg.engine(name), cfg.model_id(name), cfg.models[name]
@@ -1808,10 +1833,22 @@ def run_cli(cfg, name, prompt, system, timeout):
     model = [] if mid == "default" else [mid]
     with tempfile.TemporaryDirectory(prefix="jarvis-run-") as d:
         # it runs in an empty folder of its own: what it is handed is the prompt, not your files
-        work, answer = os.path.join(d, "work"), os.path.join(d, "answer.txt")
-        os.mkdir(work)
-        stdin, reads = full, "stdout"
-        if eng == "codex":      # codex exec: the prompt on stdin ("-"), the last message written to a file
+        d = os.path.realpath(d)   # codex refuses an answer file whose path goes through a link (macOS: /var, /tmp)
+        workdir, answer = os.path.join(d, "work"), os.path.join(d, "answer.txt")
+        os.mkdir(workdir)
+        stdin, reads, logf = full, "stdout", None
+        if eng == "codex" and work:
+            # codex exec at work in a folder of yours: its own sandbox lets it write there (and in each --add-dir) and
+            # nowhere else, without network; it can't commit (the sandbox keeps .git read-only), so the caller does.
+            workdir = os.path.realpath(work["cwd"])
+            args = [cmd, "exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "workspace-write", "-C", workdir]
+            for a in work.get("add") or []:
+                args += ["--add-dir", os.path.realpath(a)]
+            if work.get("image"):
+                args += ["-i", os.path.realpath(work["image"])]
+            args += (["-m", mid] if model else []) + ["--json", "-o", answer, "-"]
+            reads, logf = "codex-work", work.get("log")
+        elif eng == "codex":    # codex exec: the prompt on stdin ("-"), the last message written to a file
             args = [cmd, "exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only"]
             args += (["-m", mid] if model else []) + ["-o", answer, "-"]
             reads = "file"
@@ -1835,8 +1872,15 @@ def run_cli(cfg, name, prompt, system, timeout):
                         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(k)) and isinstance(v, (str, int, float))})
 
         def call(argv):
+            if logf:   # its steps go to that file as they happen (jarvis-jobs log reads it), and are read back after
+                with open(logf, "w", encoding="utf-8") as lf:
+                    p = subprocess.run(argv, input=stdin, stdout=lf, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                                       errors="replace", timeout=timeout, cwd=workdir, env=env)
+                with open(logf, encoding="utf-8", errors="replace") as lf:
+                    p.stdout = lf.read()
+                return p
             return subprocess.run(argv, input=stdin, stdin=None if stdin is not None else subprocess.DEVNULL, capture_output=True,
-                                  text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=work, env=env)
+                                  text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=workdir, env=env)
         try:
             p = call(args)
             if eng == "codex" and p.returncode != 0 and "--ephemeral" in (p.stderr or "") and "unexpected" in (p.stderr or "").lower():
@@ -1848,12 +1892,15 @@ def run_cli(cfg, name, prompt, system, timeout):
         except subprocess.TimeoutExpired:
             return {"error": f"it didn't answer in {int(timeout)} seconds"}
         text, err, tin, tout = "", "", 0, 0
-        if reads == "file":
+        if reads in ("file", "codex-work"):
             try:
                 with open(answer, encoding="utf-8", errors="replace") as f:
                     text = f.read()
             except OSError:
                 text = ""
+            if reads == "codex-work":
+                tin, tout, said = codex_events(p.stdout)
+                text = text or said
         elif reads == "gemini":
             raw = (p.stdout or "").strip()
             try:
@@ -1905,16 +1952,20 @@ def run_cli(cfg, name, prompt, system, timeout):
         return out
 
 
-def run_model(cfg, name, prompt, system="", timeout=RUN_TIMEOUT):
+def run_model(cfg, name, prompt, system="", timeout=RUN_TIMEOUT, work=None):
     """Hand one prompt to a model that isn't Claude Code's to run. {"ok", "text", "error", "in", "out", "ms", ...}."""
     eng = cfg.engine(name)
     out = {"ok": False, "text": "", "error": "", "in": 0, "out": 0, "name": name, "engine": eng, "model": cfg.model_id(name)}
     t0 = time.time()
     try:
-        if eng == "api":
+        if work and eng != "codex":
+            r = {"error": f"{name} only reads a prompt and answers: of your other tools, only ChatGPT through codex can work in a folder"}
+        elif work and not os.path.isdir(work["cwd"]):
+            r = {"error": f"there is no folder {work['cwd']}"}
+        elif eng == "api":
             r = run_api(cfg, name, prompt, system, timeout)
         elif eng in RUN_ENGINES:
-            r = run_cli(cfg, name, prompt, system, timeout)
+            r = run_cli(cfg, name, prompt, system, timeout, work)
         else:
             r = {"error": f"{name} is run by Claude Code (jarvis-models ask --model {name} \"...\" asks it)"}
     except Exception as e:
@@ -1929,7 +1980,17 @@ def run_model(cfg, name, prompt, system="", timeout=RUN_TIMEOUT):
 
 
 def cmd_run(argv):
-    o, rest_ = take(argv, "--system-file", "--timeout", "--prompt-file", flags=("--json",))
+    adds, argv_ = [], []   # --add-dir may come more than once
+    for i, a in enumerate(argv):
+        if a == "--add-dir" or (i and argv[i - 1] == "--add-dir"):
+            if a != "--add-dir":
+                adds.append(a)
+        elif a.startswith("--add-dir="):
+            adds.append(a.partition("=")[2])
+        else:
+            argv_.append(a)
+    o, rest_ = take(argv_, "--system-file", "--timeout", "--prompt-file", "--cwd", "--image", "--log", flags=("--json",))
+    work = {"cwd": o["cwd"], "add": adds, "image": o.get("image"), "log": o.get("log")} if o.get("cwd") else None
     cfg = Config()
     if not rest_ or cfg.error or rest_[0] not in cfg.models:
         msg = cfg.error or (f"There's no model called {rest_[0]} (jarvis-models list shows yours)." if rest_
@@ -1946,16 +2007,16 @@ def cmd_run(argv):
             system = Path(o["system-file"]).read_text(encoding="utf-8", errors="replace")
         except OSError:
             system = ""
-    try:
-        timeout = max(5.0, float(o.get("timeout", RUN_TIMEOUT)))
+    try:   # work in a folder takes as long as it takes: four hours unless told otherwise
+        timeout = max(5.0, float(o.get("timeout", WORK_TIMEOUT if work else RUN_TIMEOUT)))
     except ValueError:
-        timeout = RUN_TIMEOUT
+        timeout = WORK_TIMEOUT if work else RUN_TIMEOUT
     if not prompt.strip():
         r = {"ok": False, "text": "", "error": "there is no prompt", "name": name}
     elif not cfg.enabled(name):
         r = {"ok": False, "text": "", "error": f"{name} is switched off", "name": name}
     else:
-        r = run_model(cfg, name, prompt, system, timeout)
+        r = run_model(cfg, name, prompt, system, timeout, work)
         if not r["ok"] and cfg.engine(name) in RUN_ENGINES:
             rest(cfg, name, limit=bool(r.get("limit")))
     if "--json" in argv:
