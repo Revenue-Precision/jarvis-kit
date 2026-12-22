@@ -1084,6 +1084,8 @@ QVariantMap Kit::parseBetter(const QByteArray &json) {
         project["today"] = p.value("today").toObject().toVariantMap();
         project["number"] = p.value("number").toObject().toVariantMap();
         project["pushes"] = p.value("pushes").toArray().toVariantList();
+        project["done"] = p.value("done").toArray().toVariantList();
+        project["used"] = p.value("used").toArray().toVariantList();
         projects.append(project);
     }
     if (projects.isEmpty())
@@ -1156,11 +1158,15 @@ bool Kit::saveBetter(const QStringList &args) {
         return false;
     m_betterBusy = true;
     emit betterChanged();
-    run("jarvis-better", args, 90000, [this](const QByteArray &, bool ok) {
+    runFull("jarvis-better", args, 150000, [this](const QByteArray &, const QByteArray &err, bool ok) {
         m_betterBusy = false;
         emit betterChanged();
-        if (!ok)
-            emit problem(tr("Your answer couldn't be saved on the Hub. Please try again."));
+        if (!ok) {
+            // The last line says why; without it, only that it didn't work.
+            const QString why = QString::fromUtf8(err).trimmed().section('\n', -1).section("jarvis-better: ", -1).left(160);
+            emit problem(why.isEmpty() ? tr("Your answer couldn't be saved on the Hub. Please try again.")
+                                       : tr("Your answer couldn't be saved on the Hub: %1").arg(why));
+        }
         loadBetter();
     });
     return true;
@@ -1652,6 +1658,44 @@ void Kit::loadAgentsView() {
                 loadAgentsView();
         });
     }
+}
+
+QVariantMap Kit::parseProgress(const QByteArray &json) {
+    const QJsonDocument doc = QJsonDocument::fromJson(json);
+    if (!doc.isObject())
+        return {{"ok", false}};
+    const QJsonObject o = doc.object();
+    QVariantList running;
+    for (const auto &value : o.value("running").toArray()) {
+        const QJsonObject r = value.toObject();
+        running.append(QVariantMap{{"id", r.value("id").toString()},
+                                   {"source", r.value("source").toString()},
+                                   {"description", r.value("description").toString()},
+                                   {"kindLabel", r.value("kindLabel").toString()},
+                                   {"elapsedMin", r.value("elapsedMin").toDouble()},
+                                   {"toolCalls", r.value("toolCalls").isDouble() ? r.value("toolCalls").toInt() : -1},
+                                   {"lastAction", r.value("lastAction").toString()},
+                                   {"state", r.value("state").toString()},
+                                   {"progress", qBound(0.0, r.value("progress").toDouble(), 1.0)},
+                                   {"leftMin", r.value("leftMin").isDouble() ? r.value("leftMin").toDouble() : -1.0},
+                                   {"history", r.value("history").toObject().value("text").toString()}});
+    }
+    return {{"ok", true}, {"count", running.size()}, {"running", running},
+            {"summary", o.value("summary").toObject().value("text").toString()}};
+}
+
+void Kit::loadProgress() {
+    if (!hasProgress() || m_progressLoading)
+        return;
+    m_progressLoading = true;
+    run("jarvis-progress", {"--json"}, 30000, [this](const QByteArray &out, bool) {
+        m_progressLoading = false;
+        const QVariantMap parsed = parseProgress(out);
+        if (parsed.value("ok").toBool() && parsed != m_progress) {
+            m_progress = parsed;
+            emit progressChanged();
+        }
+    });
 }
 
 void Kit::loadAgentChat(const QString &id) {

@@ -151,7 +151,7 @@ def ask(words):
     with open(os.open(mcp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
         json.dump({"mcpServers": {} if os.environ.get("JARVIS_MANAGER_HUB_FAKE") else {"hub": server()}}, f)
     cmd = [claude] + (["manager"] if claude.endswith("jarvis-claude") else []) + [
-        "-p", "--model", ENV.get("JARVIS_MANAGER_MODEL") or "claude-opus-5-5", "--max-turns", "80", "--setting-sources", "",
+        "-p", "--model", ENV.get("JARVIS_MANAGER_MODEL") or "claude-opus-5-6", "--max-turns", "80", "--setting-sources", "",
         "--strict-mcp-config", "--mcp-config", str(mcp), "--permission-mode", "dontAsk", "--tools", TOOLS, "--allowedTools", *ALLOWED]
     try:
         r = subprocess.run(cmd, input=words, capture_output=True, text=True, timeout=1800, cwd=STATE / "empty", env={**env, "JARVIS_QUIET": "1"})

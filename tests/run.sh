@@ -4,6 +4,10 @@ export JARVIS_WEEKEND=1   # agent-run tests must not depend on the day of the we
 # ~/.local/bin when a test's install didn't happen) only writes files. tests/mac.sh has its own stand-ins for the
 # notifications and checks the desktop sink with them, so it runs without this.
 export JARVIS_NOTIFY_DRYRUN=1
+# Run from inside Claude Code (the morning sweep's `claude -p`, an agent's Bash tool), the tests would inherit that
+# session's variables: CLAUDE_CODE_ENTRYPOINT=sdk-cli makes the hooks under test treat every pretend session as a
+# headless job, so the Needs-you and permission checks failed only there. The tests start from no Claude session.
+unset CLAUDECODE CLAUDE_PID CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ATTENDED
 export PYTHONDONTWRITEBYTECODE=1   # tests import kit scripts (jarvis-human, jarvis-loop): no __pycache__ left in the kit
 # tests/run.sh — dry run, then real installs into throwaway HOMEs (never your own): core only, then everything with
 # a private profile folder (if present), then the headless server profile (tests/server.sh). Checks templates are filled, no /home/<you> path or
@@ -1172,7 +1176,7 @@ check "profile switches opt-in settings on (Antigravity panel button)" "grep -q 
 check "mcp config rendered with this HOME" "grep -q '$H3/.local/share/jarvis/browser' '$H3/.config/jarvis/mcp-browser.json'"
 check "self module files present" "[ -x '$H3/.local/bin/jarvis-self-timeline' ] && [ -f '$H3/.config/jarvis/self-idle/shell.qml' ] && [ -x '$H3/.local/bin/jarvis-personal' ] && [ -f '$H3/.config/systemd/user/jarvis-personal.timer' ]"
 l=$(leftovers "$H3"); check "no author paths / placeholders / secrets left" "[ -z \"\$l\" ]" || echo "$l" | sed 's/^/      /'
-check "python scripts compile" "for f in jtask jarvis-backlog jarvis-autopilot jarvis-self-report jarvis-self-timeline jarvis-personal jarvis-whereami jarvis-insights jarvis-stats jarvis-models jarvis-nudge jarvis-parity-daily jarvis-watchdog jarvis-loop jarvis-loop-check; do python3 -c 'import ast,sys;ast.parse(open(sys.argv[1]).read())' '$H3/.local/bin/'\$f || exit 1; done"
+check "python scripts compile" "for f in jtask jarvis-backlog jarvis-autopilot jarvis-self-report jarvis-self-timeline jarvis-personal jarvis-whereami jarvis-insights jarvis-stats jarvis-models jarvis-nudge jarvis-parity-daily jarvis-watchdog jarvis-loop jarvis-loop-check jarvis-db-migrate; do python3 -c 'import ast,sys;ast.parse(open(sys.argv[1]).read())' '$H3/.local/bin/'\$f || exit 1; done"
 check "bash scripts parse" "for f in \$(grep -lE '^#!.*bash' '$H3'/.local/bin/*); do bash -n \"\$f\" || exit 1; done"
 check "jarvis-backlog reads backlog.json" "HOME='$H3' python3 '$H3/.local/bin/jarvis-backlog' list --json | grep -qx '\\[\\]'"
 check "report fixer exits quietly when its repo is missing" "HOME='$H3' '$H3/.local/bin/jarvis-report-fixer' 2>&1 | grep -q \"isn't configured\""
@@ -1200,8 +1204,23 @@ if out=$(bash "$KIT/tests/better.sh" 2>&1); then ok "1% better ($(tail -1 <<<"$o
 echo "== 5e. jarvis-human: For you (report steps, own steps, Hub tasks; fake Hub)"
 . "$KIT/tests/human.sh"
 
+echo "== 5e1. jarvis-sweep: friction found, small fixes, the guess at today, did the fixes hold (fake journal + Claude)"
+. "$KIT/tests/sweep.sh"
+
+echo "== 5e1a. morning-brief add-ons (brief.d) with --print-prompt (throwaway HOME, no Claude)"
+. "$KIT/tests/brief.sh"
+
+echo "== 5e1b. jarvis-kit-automerge: team PRs merged once tests pass, checkout untouched, one machine only (fake gh)"
+. "$KIT/tests/automerge.sh"
+
 echo "== 5e2. agent-loop roles and skills (modules/loop): frontmatter, sections, no edit tools for reviewers, link.sh"
 . "$KIT/tests/roles.sh"
+
+echo "== 5e2b. jarvis-reply discord with files: arguments, the 10 MB limit, dry run, paste + check before Enter (stand-ins for the window, keys, clipboard, OCR)"
+. "$KIT/tests/reply.sh"
+
+echo "== 5e3. jarvis-progress: running agents with a measured estimate, the bar line, history and back-test (made-up transcripts)"
+. "$KIT/tests/progress.sh"
 
 echo "== 5f. Jarvis for Mac on a pretend Mac (tests/mac.sh: installer, stand-ins, launchd, hooks, Needs you, routines, Hammerspoon mock)"
 if env -u JARVIS_NOTIFY_DRYRUN bash "$KIT/tests/mac.sh" > "$T/mac.log" 2>&1; then macrc=0; else macrc=1; fi
@@ -1335,7 +1354,9 @@ check "bug catcher: error lines are picked up, a report sentence that mentions a
 HB=""; for f in "$KIT"/modules/*/home*/.local/bin/jarvis*; do
   case $f in "$KIT"/modules/windows/*) continue ;; esac   # Windows' own versions only run there (tests/windows.sh)
   HH=$(mktemp -d); out=$(HOME=$HH timeout 10 "$f" --help </dev/null 2>&1); rc=$?
-  { [ $rc = 0 ] && [ -n "$out" ] && [ -z "$(find "$HH" -mindepth 1 -not -type d)" ]; } || HB="$HB ${f##*/}(rc=$rc)"; rm -rf "$HH"
+  # (mise's own files don't count: where its shims come before /usr/bin on PATH, as in a systemd user job, `node`
+  # is mise, which sets up its shims folder in the throwaway HOME before it runs the real node)
+  { [ $rc = 0 ] && [ -n "$out" ] && [ -z "$(find "$HH" -mindepth 1 -not -type d -not -path "$HH/.local/share/mise/*" -not -path "$HH/.local/state/mise/*" -not -path "$HH/.cache/mise/*")" ]; } || HB="$HB ${f##*/}(rc=$rc)"; rm -rf "$HH"
 done
 check "--help on every jarvis-* command prints its usage and starts nothing${HB:+:$HB}" "[ -z '$HB' ]"
 

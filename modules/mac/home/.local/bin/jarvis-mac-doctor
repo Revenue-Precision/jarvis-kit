@@ -14,13 +14,13 @@
 # A run works on a throwaway branch from origin/$JARVIS_MAC_BRANCH and pushes it there, then puts the clone back; so the
 # local branch falls behind its upstream until `apply` fast-forwards and installs it.
 # One long-lived Claude session (resumed every run), notes in ~/.local/share/jarvis/agents/mac-doctor/.
-# Settings (kit.env): JARVIS_MAC_BRANCH (default mac), JARVIS_MAC_DOCTOR_MODEL (default claude-opus-5-5).
+# Settings (kit.env): JARVIS_MAC_BRANCH (default mac), JARVIS_MAC_DOCTOR_MODEL (default claude-opus-5-6).
 case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
 KIT_REPO=""; [ -f "$HOME/.local/share/jarvis-kit/source" ] && . "$HOME/.local/share/jarvis-kit/source"
 REPO=${KIT_REPO:-$HOME/Work/jarvis-kit}
-BRANCH=${JARVIS_MAC_BRANCH:-mac}; MODEL=${JARVIS_MAC_DOCTOR_MODEL:-claude-opus-5-5}
+BRANCH=${JARVIS_MAC_BRANCH:-mac}; MODEL=${JARVIS_MAC_DOCTOR_MODEL:-claude-opus-5-6}
 ME=${JARVIS_USER_NAME:-the user}; VN=${JARVIS_VOICE_NAME:-Jarvis}
 ID=mac-doctor; AG=$HOME/.local/share/jarvis/agents/$ID; mkdir -p "$AG/runs" "$AG/scratch"
 STAMP=$(date +%F-%H%M); LOG=$AG/runs/$STAMP.log
