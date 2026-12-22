@@ -1242,6 +1242,15 @@ HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd4.log" 2>&1; rc=$?
 check "a change pushed from this same clone is installed by the next update (the clone isn't behind; the install is)" "[ $rc = 0 ] && grep -q 'a fix pushed from this clone' '$T/upd4-check.log' && grep -q '# pushed from here' '$HU/.local/bin/jarvis-brief' && grep -q 'a fix pushed from this clone' '$HU/.local/share/jarvis-kit/last-update.md' && [ \"\$(cat '$HU/.local/share/jarvis-kit/installed.commit')\" = \"\$(git -C '$U/clone' rev-parse HEAD)\" ]"
 HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd5.log" 2>&1
 check "...and after that it's up to date again" "grep -q 'up to date' '$T/upd5.log'"
+# a Jarvis job working in the clone holds its checkout lock: the timer's update waits for the next run, by hand it says why
+if command -v flock >/dev/null; then
+  CL=$(git -C "$U/clone" rev-parse --path-format=absolute --git-common-dir)/jarvis-checkout.lock; : > "$CL"
+  python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"w"); fcntl.flock(f,fcntl.LOCK_EX); time.sleep(30)' "$CL" & LKP=$!; sleep 1
+  HOME=$HU "$HU/.local/bin/jarvis-kit" update --quiet > "$T/upd-busy-q.log" 2>&1; brq=$?
+  HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd-busy.log" 2>&1; brc=$?
+  kill $LKP 2>/dev/null; wait $LKP 2>/dev/null
+  check "a job working in the clone: the timer's update skips quietly, by hand it says a job is working there" "[ $brq = 0 ] && [ ! -s '$T/upd-busy-q.log' ] && [ $brc != 0 ] && grep -q 'a Jarvis job is working' '$T/upd-busy.log'"
+fi
 # a script left at one of the kit's own earlier versions, with a stale checksum line, isn't yours: the update replaces it
 # (your real edit, jarvis-eod, stays yours)
 git -C "$U/clone" show HEAD~2:modules/core/home/.local/bin/jarvis-brief > "$HU/.local/bin/jarvis-brief"

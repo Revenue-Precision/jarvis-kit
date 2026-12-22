@@ -806,6 +806,14 @@ update)
   [ -z "$KIT_REPO" ] && [ -d "$KIT_SRC/.git" ] && KIT_REPO=$KIT_SRC   # first update, run from the clone itself
   [ -d "$KIT_REPO/.git" ] || die "don't know where your jarvis-kit clone is: run $HOME/Work/jarvis-kit/bin/jarvis-kit update once"
   [ -f "$MANIFEST" ] || die "nothing installed yet: run ./install.sh"
+  # a Jarvis job (jarvis-do, the bug catcher) working in the clone holds this lock, and may have it on another branch or
+  # a bare commit for a while: update later instead of failing ("no upstream") or switching the job's checkout under it.
+  # Only tested, not held: services the update restarts would inherit it.
+  CO_LOCK=$(git -C "$KIT_REPO" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/jarvis-checkout.lock
+  if [ -e "$CO_LOCK" ] && command -v flock >/dev/null && ! flock -n "$CO_LOCK" true 2>/dev/null; then
+    [ "$QUIET" = 1 ] && exit 0
+    die "a Jarvis job is working in $KIT_REPO right now; try again when it has finished (jarvis-jobs list)"
+  fi
   BOOT=0; [ -f "$KIT_STATE/installed.sha256" ] || BOOT=1   # installed before updates existed: compare with the kit copy it came from
   g() { git -C "$KIT_REPO" "$@"; }
   g fetch --quiet 2>/dev/null || { [ "$QUIET" = 1 ] && exit 0; die "couldn't reach GitHub"; }
