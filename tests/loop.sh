@@ -134,7 +134,7 @@ lt() {   # one tick, then wait for the (fake) build it started
 }
 card() { python3 -c 'import json,sys; t=[t for t in json.load(open(sys.argv[1]))["tasks"] if t["code"]==sys.argv[2]][0]; print(t.get(sys.argv[3]))' "$R/hub.json" "$1" "$2"; }
 lt
-check "loop: claims the due card and starts a build (Opus, turn cap, Stop hook, no DB writes)" "[ \"\$(card T26-1 stage)\" = Building ] && [ \"\$(card T26-1 claimed_by)\" = loop:kim ] && grep -q 'turns=80 settings=.*stop-hook.json model=claude-opus-5-5 nodb=1' '$RH/agent-tasks'"
+check "loop: claims the due card and starts a build (Opus, turn cap, Stop hook, database not shut off)" "[ \"\$(card T26-1 stage)\" = Building ] && [ \"\$(card T26-1 claimed_by)\" = loop:kim ] && grep -q 'turns=80 settings=.*stop-hook.json model=claude-opus-5-6 nodb=$' '$RH/agent-tasks'"
 check "loop: leaves not_before, blocked and other products' cards alone" "[ \"\$(card T26-2 stage)\" = Approved ] && [ \"\$(card T26-2 claimed_by)\" = None ] && [ \"\$(card T26-3 claimed_by)\" = None ] && [ \"\$(card T26-4 claimed_by)\" = None ]"
 lt
 check "loop: PR found, human steps posted (jarvis-human's parser), review blocked on evidence, back to Build" "[ \"\$(card T26-1 pr_url)\" = https://github.com/org/shop/pull/7 ] && grep -q 'Approve the new button copy' '$R/hub.json' && [ \"\$(card T26-1 loop_attempts)\" = 1 ] && grep -q 'app.ts:3' '$R/hub.json'"
@@ -192,7 +192,7 @@ assert len(b) == 1 and b[0]['file'] == 'lib/pay.ts' and b[0]['line'] == 2, b
 assert key not in repr(b) and key not in repr(flags), 'leaked'
 assert mig == ['supabase/migrations/0042_x.sql'] and any('protected' in f for f in flags), (mig, flags)
 PY"
-check "loop simulate: every scenario ends where it should, and the run keeps its promises (no key past the guard, no DB writes, reviewer without tools)" "(cd / && HOME='$RH' python3 '$RB/jarvis-loop' simulate --json) > '$R/sim.json' && python3 - '$R/sim.json' <<'PY'
+check "loop simulate: every scenario ends where it should, and the run keeps its promises (no key past the guard, reviewer without tools)" "(cd / && HOME='$RH' python3 '$RB/jarvis-loop' simulate --json) > '$R/sim.json' && python3 - '$R/sim.json' <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d['ok'] and len(d['checks']) >= 11 and all(d['checks'].values()), [k for k, v in d['checks'].items() if not v]
@@ -269,10 +269,14 @@ assert m.rpc_answer(raw)['result']['content'][0]['text'] == 'ok'
 assert m.Loop.settle({'waiting_since': 'x', 'human': [{'text': 'q'}], 'answers': [{'text': 'a'}]})['answered'][0]['answers'][0]['text'] == 'a'
 assert 'human' not in m.Loop.settle({'human': [{'text': 'a step'}]})
 lp.lane = 'loop:kim'; mine = lambda **c: m.Loop.for_me(lp, c)
-lp.cfg = {}; assert mine(assigned_to='kim@example.com'), 'no assignee set: who a card is assigned to does not matter'
+lp.cfg = {'lane': 'kim', 'me': 'Kim'}
+assert mine(assigned_to='kim@example.com') and mine(assigned_to=None), 'a persons lane: its own cards and unassigned ones'
+assert not mine(assigned_to='jarvis@example.com') and not mine(assigned_to='lee@example.com', loop_attempts=1), 'never the bots or someone elses'
+assert mine(assigned_to='jarvis@example.com', claimed_by='loop:kim'), 'a card it already holds'
 lp.cfg = {'assignee': 'Jarvis'}
 assert mine(assigned_to='jarvis@example.com') and mine(assigned_to=None), 'the bots cards and unassigned ones'
 assert not mine(assigned_to='kim@example.com'), 'a card of a person is left to them'
+assert m.Loop.for_me(lp, {'assigned_to': 'jarvis@example.com'}, table_only=True) and not m.Loop.for_me(lp, {'assigned_to': None}, table_only=True), 'a table-only product: only the bots cards'
 assert mine(assigned_to='kim@example.com', qa={'branch': 'loop/x'}) and mine(assigned_to='kim@example.com', loop_attempts=1), 'its own card, back from the reviewer'
 assert m.hub_said('Claimed T26-1 for loop:kim').startswith('Claimed'), 'the old plain answer'
 assert m.hub_said('{\"ok\": true, \"by\": \"k\", \"done\": [\"Claimed T26-1 for loop:kim\"]}').startswith('Claimed'), 'the answer in JSON'
@@ -327,3 +331,145 @@ check "loop rehearse: real-looking cards through the real dispatcher on a fake c
 import json,sys; d=json.load(open(sys.argv[1]))
 assert d[\"approved\"]==2 and len(d[\"not_for_the_loop\"])==1 and not d[\"problems\"], d[\"problems\"]
 assert d[\"done\"]>=1 and d[\"builds\"]>=2, (d[\"done\"], d[\"builds\"])' '$R/reh.json'"
+
+# --- migrations are Jarvis's job: jarvis-db-migrate (classify, snapshot, apply, check) and the loop applying them
+DM=$L/dbm; DMH=$DM/home; mkdir -p "$DMH/.config/jarvis" "$DMH/.local/bin"
+DBM=$KIT/$W/jarvis-db-migrate
+printf 'alter table purchases add column if not exists day2_sent_at timestamptz;\ncreate table if not exists email_optouts (id uuid primary key, buyer uuid references buyers(id) on delete cascade);\ncreate index if not exists eo_buyer on email_optouts (buyer);\ndrop policy if exists p on email_optouts;\n-- drop table purchases; (a comment)\n' > "$DM/add.sql"
+check "db-migrate classify: additive SQL (add column, create table/index, on delete cascade, drop policy, comments) is Jarvis's" \
+  "HOME='$DMH' python3 '$DBM' classify '$DM/add.sql' --json | jq -e '.destructive == false' >/dev/null"
+for sql in "drop table old_orders;" "alter table t drop column c;" "delete from t where x;" "truncate t;" "alter table t rename to u;" "alter table t alter column c type text;" "do \$\$ begin delete from t; end \$\$;"; do
+  printf '%s\n' "$sql" > "$DM/bad.sql"
+  check "db-migrate classify: '$sql' stays a person's, with why" "! HOME='$DMH' python3 '$DBM' classify '$DM/bad.sql' --json > '$DM/c.json'; jq -e '.destructive == true and (.reason | length > 5)' '$DM/c.json' >/dev/null"
+done
+check "db-migrate: no token on the machine → exit 2, nothing sent" "env -u SUPABASE_ACCESS_TOKEN HOME='$DMH' JARVIS_SUPABASE_API=http://127.0.0.1:9 python3 '$DBM' apply --project abcdefghij '$DM/add.sql' --json > '$DM/nt.json'; [ \$? = 2 ] && jq -e '.state == \"no_token\"' '$DM/nt.json' >/dev/null"
+cat > "$DM/api.py" <<'PY'
+import http.server, json, sys
+log = open(sys.argv[1], "a")
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["query"]
+        log.write(json.dumps({"path": self.path, "auth": self.headers.get("Authorization"), "q": q}) + "\n"); log.flush()
+        if "to_regclass" in q and " as ok" in q: out = [{"ok": "purchases" in q}]
+        elif "count(*)" in q: out = [{"n": 2}]
+        elif "json_agg" in q: out = [{"rows": [{"id": 1}, {"id": 2}]}]
+        elif "order by ordinal_position" in q: out = [{"column_name": "id"}]
+        elif q.startswith("select ("): out = [{f"c{i}": True for i in range(20)}]
+        else: out = []
+        b = json.dumps(out).encode(); self.send_response(201); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H); print(s.server_address[1], flush=True); s.serve_forever()
+PY
+python3 "$DM/api.py" "$DM/api.log" > "$DM/port" & APID=$!
+for _ in $(seq 50); do [ -s "$DM/port" ] && break; sleep 0.1; done
+echo 'SUPABASE_ACCESS_TOKEN=sbp_testtoken0000' > "$DMH/.config/jarvis/secrets.env"
+cat > "$DM/order.py" <<'PY'
+import json, sys
+qs = [json.loads(l) for l in open(sys.argv[1])]
+i = next(n for n, x in enumerate(qs) if x['q'].startswith('alter table purchases'))
+assert all(x['q'].lstrip().lower().startswith('select') for x in qs[:i]), 'only reads before the migration'
+assert any('json_agg' in x['q'] for x in qs[:i]) and qs[-1]['q'].startswith('select (')
+assert all(x['path'] == '/v1/projects/abcdefghij/database/query' and x['auth'] == 'Bearer sbp_testtoken0000' for x in qs)
+PY
+HOME=$DMH JARVIS_SUPABASE_API=http://127.0.0.1:$(cat "$DM/port") python3 "$DBM" apply --project abcdefghij "$DM/add.sql" --name supabase/migrations/0030_x.sql --json > "$DM/ap.json"; rc=$?
+SNAP=$(find "$DMH/.local/state/jarvis/db-snapshots/abcdefghij" -name 'public.purchases.json' 2>/dev/null | head -1)
+check "db-migrate apply: snapshot first (read-only), then the SQL, then a check; token from secrets.env, never printed" \
+  "[ $rc = 0 ] && jq -e '.state == \"applied\" and ([.checked[] | select(.ok)] | length) == 3' '$DM/ap.json' >/dev/null && python3 '$DM/order.py' '$DM/api.log' && [ -n '$SNAP' ] && [ \"\$(stat -c %a '$SNAP')\" = 600 ] && jq -e '.rows_count == 2 and (.rows | length) == 2' '$SNAP' >/dev/null && ! grep -q sbp_ '$DM/ap.json'"
+kill "$APID" 2>/dev/null
+cat > "$DM/covers.py" <<'PY'
+import sys, importlib.machinery, importlib.util
+l = importlib.machinery.SourceFileLoader('jl', sys.argv[1]); m = importlib.util.module_from_spec(importlib.util.spec_from_loader('jl', l)); l.exec_module(m)
+mig = ['supabase/migrations/0030_day2_email.sql', 'supabase/fr/migrations/0010_day2_email.sql']
+for t in ['Portugal: run supabase/migrations/0030_day2_email.sql.', 'Apply the migrations after merging #105 (see DB steps).',
+          'Apply the four migrations listed under DB steps.', 'Each adds purchases.day2_sent_at, additive only. Back up first.',
+          'PT pdm_explorer: supabase/migrations/0030_day2_email.sql; FR plu_explorer: supabase/fr/migrations/0010_day2_email.sql',
+          'Review and merge PR #612, then release it to production.']:
+    assert m.loop_covers(t, mig), t
+for t in ['Approve the new privacy-notice text in all five languages.', 'Run supabase/migrations/0099_other.sql by hand.',
+          'Delete the test customer rows from orders.']:
+    assert not m.loop_covers(t, mig), t
+assert not m.loop_covers('Each adds a column, additive only.', [])
+PY
+check "loop: a report step the loop already does isn't listed twice (merge the PR, apply the migrations, the files, 'additive')" \
+  "python3 '$DM/covers.py' '$RB/jarvis-loop'"
+cat > "$DM/fake-dbm" <<'SH'
+#!/bin/sh
+case $1 in
+  token) [ -e "$HOME/tok" ] ;;
+  apply) echo "$*" >> "$HOME/applied"; echo '{"state": "applied", "checked": []}' ;;
+esac
+SH
+chmod +x "$DM/fake-dbm"
+cat > "$DM/notice.py" <<'PY'
+import json, os, subprocess, sys, importlib.machinery, importlib.util
+loop, d, kit = sys.argv[1:4]
+home = d + '/lhome'; os.makedirs(home + '/.config/jarvis', exist_ok=True)
+open(home + '/.config/jarvis/kit.env', 'w').write('JARVIS_USER_NAME=Kim\n')
+os.environ.update(HOME=home, JARVIS_LOOP_STATE=home + '/state', JARVIS_LOOP_HUB_FAKE=d + '/hub.json', JARVIS_HUB_SERVER='',
+                  JARVIS_HUMAN_BIN=kit + '/modules/core/home/.local/bin/jarvis-human', JARVIS_DB_MIGRATE_BIN=d + '/fake-dbm')
+json.dump({'tasks': [{'id': 'x9', 'code': 'T26-9', 'product': 'shop', 'stage': 'Done'}], 'comments': []}, open(d + '/hub.json', 'w'))
+l = importlib.machinery.SourceFileLoader('jl', loop); m = importlib.util.module_from_spec(importlib.util.spec_from_loader('jl', l)); l.exec_module(m)
+m.gh = lambda *a, **k: 'alter table t add column c int;'
+m.notify = lambda *a, **k: None
+lp = m.Loop({'lane': 'kim', 'me': 'Kim', 'products': {'shop': {'repo': 'org/shop', 'supabase': {'supabase/migrations': 'shopproject1'}}}})
+for i in range(3):
+    lp.st['db'][f'org/shop:supabase/migrations/00{i}_x.sql'] = {'card': 'T26-9', 'product': 'shop', 'repo': 'org/shop', 'pr': 5,
+        'file': f'supabase/migrations/00{i}_x.sql', 'sha': 's', 'state': 'pending', 'since': '2026-12-19 10:00', 'tries': 0}
+lp.apply_db(); lp.apply_db()
+jh = lambda: json.loads(subprocess.run([os.environ['JARVIS_HUMAN_BIN'], 'list', '--json', '--no-scan'], capture_output=True, text=True).stdout)
+opened = [i for i in jh()['items'] if i['open'] and 'access token' in i['text']]
+assert len(opened) == 1, opened
+assert not os.path.exists(home + '/applied')
+open(home + '/tok', 'w').close(); lp.apply_db()
+assert not [i for i in jh()['items'] if i['open'] and 'access token' in i['text']], 'the notice is ticked off'
+assert open(home + '/applied').read().count('--project shopproject1') == 3
+assert all(v['state'] == 'applied' for v in lp.st['db'].values())
+assert 'Jarvis applied' in open(d + '/hub.json').read()
+PY
+check "loop: no Supabase token → one item in For you (not one per migration), closed once there is a token; then applied" \
+  "python3 '$DM/notice.py' '$RB/jarvis-loop' '$DM' '$KIT'"
+
+# --- jarvis-loop: assignment decides who builds (a bot lane takes the bot's cards of any Hub product; a person's lane
+#     only its person's). Fake Hub with a products table, fake agent; the bot lane has a checkout of one table repo.
+A=$L/assign; mkdir -p "$A/repos/rent"; git -C "$A/repos/rent" init -q && git -C "$A/repos/rent" remote add origin https://github.com/org/rent.git
+cat > "$A/hub.json" <<'JSON'
+{"products": [
+  {"key": "rent", "repo": "org/rent", "owner_email": "robin@example.com", "reviewer_email": "robin@example.com", "lane": "mini", "active": true},
+  {"key": "farm", "repo": "org/farm", "owner_email": "robin@example.com", "reviewer_email": "robin@example.com", "lane": "mini", "active": true},
+  {"key": "old", "repo": "org/old", "active": false},
+  {"key": "elsewhere", "repo": "org/rent", "lane": "other", "active": true}],
+ "tasks": [
+  {"id": "r1", "code": "T26-11", "title": "Rent: bot card", "product": "rent", "stage": "Approved", "status": "sprint", "assigned_to": "jarvis@example.com", "blocked": false, "loop_attempts": 0},
+  {"id": "r2", "code": "T26-12", "title": "Rent: Kim's card", "product": "rent", "stage": "Approved", "status": "sprint", "assigned_to": "kim@example.com", "blocked": false, "loop_attempts": 0},
+  {"id": "f1", "code": "T26-13", "title": "Farm: bot card", "product": "farm", "stage": "Approved", "status": "sprint", "assigned_to": "jarvis@example.com", "blocked": false, "loop_attempts": 0},
+  {"id": "o1", "code": "T26-14", "title": "Old: bot card", "product": "old", "stage": "Approved", "status": "sprint", "assigned_to": "jarvis@example.com", "blocked": false, "loop_attempts": 0},
+  {"id": "e1", "code": "T26-17", "title": "Elsewhere: bot card", "product": "elsewhere", "stage": "Approved", "status": "sprint", "assigned_to": "jarvis@example.com", "blocked": false, "loop_attempts": 0},
+  {"id": "s1", "code": "T26-15", "title": "Shop: Lee's card", "product": "shop", "stage": "Approved", "status": "sprint", "priority": "high", "assigned_to": "lee@example.com", "blocked": false, "loop_attempts": 0},
+  {"id": "s2", "code": "T26-16", "title": "Shop: Kim's card", "product": "shop", "stage": "Approved", "status": "sprint", "assigned_to": "kim@example.com", "blocked": false, "loop_attempts": 0}],
+ "comments": []}
+JSON
+alane() {   # $1 = name, $2 = loop.json: a throwaway HOME with a fake agent and a For you that records what it's told
+  local h=$A/$1; mkdir -p "$h/.config/jarvis" "$h/.local/bin"
+  cp "$W/jarvis-loop" "$W/jarvis-loop-check" "$h/.local/bin/"; printf '#!/bin/sh\nexit 0\n' > "$h/.local/bin/jarvis-log"
+  printf '#!/bin/sh\nexit 0\n' > "$h/.local/bin/jarvis-notify"; printf '#!/bin/sh\nexec sleep 4\n' > "$h/.local/bin/jarvis-agent"
+  printf '#!/bin/sh\n[ "$1" = add ] && echo "$2" >> "$HOME/foryou" && echo "added u1: $2"\nexit 0\n' > "$h/.local/bin/jarvis-human"
+  chmod +x "$h/.local/bin/"*; echo "$2" > "$h/.config/jarvis/loop.json"
+  echo "{\"rent\": {\"repo\": \"$A/repos/rent\"}, \"rentdesk\": {\"repo\": \"$A/repos/rent\"}}" > "$h/.config/jarvis/agents.json"
+}
+atick() { HOME=$A/$1 JARVIS_HUMAN_BIN=$A/$1/.local/bin/jarvis-human JARVIS_LOOP_HUB_FAKE=$A/hub.json python3 "$A/$1/.local/bin/jarvis-loop" tick >> "$A/ticks.log" 2>&1; }
+acard() { python3 -c 'import json,sys; t=[t for t in json.load(open(sys.argv[1]))["tasks"] if t["code"]==sys.argv[2]][0]; print(t.get(sys.argv[3]))' "$A/hub.json" "$1" "$2"; }
+alane kim '{"enabled": true, "lane": "kim", "me": "Kim", "hours": [0, 24], "weekends": true, "products": {"shop": {"repo": "org/shop"}, "rent": {"repo": "org/rent"}}}'
+alane mini '{"enabled": true, "lane": "mini", "me": "Robin", "assignee": "Jarvis", "hours": [0, 24], "weekends": true, "budget": {"max_parallel_builds": 4}}'
+atick kim
+check "loop assign: a person's lane leaves a bot-assigned card alone, even for its own product" "[ \"\$(acard T26-11 claimed_by)\" = None ] && [ \"\$(acard T26-11 stage)\" = Approved ]"
+check "loop assign: a person's lane claims its person's card, never someone else's" "[ \"\$(acard T26-16 claimed_by)\" = loop:kim ] && [ \"\$(acard T26-15 claimed_by)\" = None ] && [ \"\$(acard T26-12 claimed_by)\" = loop:kim ]"
+python3 - "$A/hub.json" <<'PY'
+import json, sys; d = json.load(open(sys.argv[1]))
+for t in d["tasks"]:   # Kim's rent card back to waiting, so the product is free for the bot
+    if t["code"] == "T26-12": t.update(stage="Approved", status="sprint", claimed_by=None, assigned_to="kim@example.com")
+json.dump(d, open(sys.argv[1], "w"))
+PY
+atick mini; atick mini
+check "loop assign: the bot lane claims the bot's card of a product only in the Hub's products table" "[ \"\$(acard T26-11 claimed_by)\" = loop:mini ] && [ \"\$(acard T26-11 stage)\" = Building ] && grep -q 'Build started by loop:mini' '$A/hub.json'"
+check "loop assign: the bot lane leaves a person's card, inactive products, another lane's products and products it has no checkout of" "[ \"\$(acard T26-12 claimed_by)\" = None ] && [ \"\$(acard T26-17 claimed_by)\" = None ] && [ \"\$(acard T26-14 claimed_by)\" = None ] && [ \"\$(acard T26-13 claimed_by)\" = None ] && [ \"\$(acard T26-15 claimed_by)\" = None ]"
+check "loop assign: no checkout is said once in For you" "[ \"\$(grep -c \"can't build farm: no checkout of org/farm on this machine; add agents.json entry or clone\" '$A/mini/foryou')\" = 1 ] && [ \"\$(wc -l < '$A/mini/foryou')\" = 1 ]"

@@ -16,6 +16,9 @@
   loop-run status RUN                       Steps so far, with times, verdicts and tokens.
   loop-run stats DIR...                     Time and tokens per step, role, job and size, from every run folder found
                                             under DIR (steps.tsv): wall time, agents, agent minutes, rounds.
+  loop-run stats RUN                        One job's record: each step's start, end, minutes, tokens (from its own
+                                            transcript when found), verdict; rounds, BLOCKs, score (loop-report job).
+                                            The summary over many jobs and days: loop-report.
   loop-run shared RUN                       Files the diff changes outside the profile's country-only paths. Exit 0 and
                                             "none" means no shared code changed: skip the other country's build.
   loop-run later DIR add JOB_ID "ITEM" [--from ROLE] | list   The programme's one LATER.md list for non-blocking notes.
@@ -496,7 +499,9 @@ def tok(s):
     return int(n * mult)
 
 def cmd_stats(a):
-    if not a: die("usage: loop-run stats DIR...")
+    if not a: die("usage: loop-run stats DIR... | loop-run stats RUN")
+    if len(a) == 1 and os.path.exists(steps_file(a[0])):   # one run folder: its per-job record (loop-report job)
+        os.execv(sys.executable, [sys.executable, os.path.join(os.path.dirname(os.path.realpath(__file__)), "loop-report"), "job", a[0]])
     runs = sorted({os.path.dirname(os.path.dirname(p)) for d in a for p in glob.glob(os.path.join(d, "**", ".loop", "steps.tsv"), recursive=True)})
     sizes = {}
     for d in a:

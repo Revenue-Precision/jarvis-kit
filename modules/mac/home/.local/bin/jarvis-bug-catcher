@@ -20,13 +20,13 @@
 # or asked, names, addresses and paths stay here (the full report is in the agent's own folder).
 # One long-lived Claude session (resumed every run), notes in ~/.local/share/jarvis/agents/bug-catcher/.
 # Settings (kit.env): JARVIS_BUG_CATCHER_BASE (default: JARVIS_MAC_BRANCH, else mac), JARVIS_BUG_CATCHER_MODEL
-# (default claude-opus-5-5), JARVIS_BUG_CATCHER_FORGET_DAYS (default 7).
+# (default claude-opus-5-6), JARVIS_BUG_CATCHER_FORGET_DAYS (default 7).
 case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
 KIT_REPO=""; [ -f "$HOME/.local/share/jarvis-kit/source" ] && . "$HOME/.local/share/jarvis-kit/source"
 REPO=${KIT_REPO:-$HOME/Work/jarvis-kit}
-BASE=${JARVIS_BUG_CATCHER_BASE:-${JARVIS_MAC_BRANCH:-mac}}; MODEL=${JARVIS_BUG_CATCHER_MODEL:-claude-opus-5-5}
+BASE=${JARVIS_BUG_CATCHER_BASE:-${JARVIS_MAC_BRANCH:-mac}}; MODEL=${JARVIS_BUG_CATCHER_MODEL:-claude-opus-5-6}
 FORGET=${JARVIS_BUG_CATCHER_FORGET_DAYS:-7}
 ME=${JARVIS_USER_NAME:-the user}; VN=${JARVIS_VOICE_NAME:-Jarvis}
 ID=bug-catcher; AG=$HOME/.local/share/jarvis/agents/$ID; mkdir -p "$AG/runs" "$AG/scratch" "$AG/inbox/done"

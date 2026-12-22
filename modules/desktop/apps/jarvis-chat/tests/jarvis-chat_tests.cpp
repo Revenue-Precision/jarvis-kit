@@ -574,7 +574,7 @@ private slots:
         QVERIFY(Kit::parseBetter("not json").isEmpty());
         QVERIFY(Kit::parseBetter(R"({"projects":[]})").isEmpty());   // no projects: the timeline has no Progress tab
         const QVariantMap b = Kit::parseBetter(
-            R"({"at":"2026-01-06 10:00","today":"2026-01-06","people":["Kim"],"projects":[{"title":"no key"},{"key":"one","title":"One","stuck":2,"waiting":1,"today":null,"pushes":[{"name":"Kim","count":3}],"number":{"label":"Sales","last":4},"days":[{"date":"2026-01-05","status":"shipped"}]}]})");
+            R"({"at":"2026-01-06 10:00","today":"2026-01-06","people":["Kim"],"projects":[{"title":"no key"},{"key":"one","title":"One","stuck":2,"waiting":1,"today":null,"pushes":[{"name":"Kim","count":3}],"done":["Faster map"],"number":{"label":"Sales","last":4},"days":[{"date":"2026-01-05","status":"shipped"}]}]})");
         const QVariantList projects = b.value("projects").toList();
         QCOMPARE(projects.size(), 1);
         QCOMPARE(projects[0].toMap().value("stuck").toInt(), 2);
@@ -582,6 +582,7 @@ private slots:
         QVERIFY(projects[0].toMap().value("today").toMap().isEmpty());
         QCOMPARE(projects[0].toMap().value("number").toMap().value("last").toInt(), 4);
         QCOMPARE(projects[0].toMap().value("pushes").toList().size(), 1);
+        QCOMPARE(projects[0].toMap().value("done").toList().size(), 1);
         QCOMPARE(b.value("people").toList().size(), 1);
         // Behind the Progress tab the feed stays whole, so links into it still work.
         const QVariantMap run{{"id", "a"}, {"group", "runs"}, {"time", 1000}};
@@ -1106,6 +1107,17 @@ private slots:
         reopened.openConversation(reopened.conversations().first().toMap().value("id").toString());
         QCOMPARE(reopened.current().sessionId, kHiSession);
         QCOMPARE(reopened.entries()->count(), 4);
+
+        // jarvis-chat --conversation SESSION: a window that is somewhere else finds the chat by its Claude session.
+        Backend elsewhere(paths);
+        QVERIFY(elsewhere.current().sessionId.isEmpty());
+        QVERIFY(!elsewhere.openSession("00000000-0000-4000-8000-000000000000"));
+        QVERIFY(elsewhere.current().sessionId.isEmpty());
+        QVERIFY(!elsewhere.openSession(QString()));
+        QVERIFY(elsewhere.openSession(kHiSession));
+        QCOMPARE(elsewhere.current().sessionId, kHiSession);
+        QCOMPARE(elsewhere.entries()->count(), 4);
+        QVERIFY(elsewhere.openSession(kHiSession));   // already on it
     }
 
     void retryAsksTheLastMessageAgain()
@@ -1210,10 +1222,10 @@ private slots:
         const QString first = backend.currentId();
 
         backend.newChat();
-        backend.setModel("claude-opus-5-5");
+        backend.setModel("claude-opus-5-6");
         backend.setEffort("high");
         backend.setModel("no-such-model");  // ignored
-        QCOMPARE(backend.model(), QString("claude-opus-5-5"));
+        QCOMPARE(backend.model(), QString("claude-opus-5-6"));
         QCOMPARE(backend.modelLabel(), QString("Opus 5.5 · high"));
         QVERIFY(backend.send("second"));
         QVERIFY(finished.wait(5000));
@@ -1221,7 +1233,7 @@ private slots:
 
         QStringList calls = QString::fromUtf8(readFile(argsLog)).trimmed().split('\n');
         QVERIFY(!calls[0].contains("--model"));
-        QVERIFY(calls[1].contains("--model claude-opus-5-5"));
+        QVERIFY(calls[1].contains("--model claude-opus-5-6"));
         QVERIFY(calls[1].contains("--effort high"));
 
         // The first chat keeps its own (the default); the second keeps Opus.
@@ -1239,7 +1251,7 @@ private slots:
         QCOMPARE(reopened.model(), QString("claude-haiku-5-5"));
         QCOMPARE(reopened.effort(), QString("high"));
         reopened.openConversation(second);
-        QCOMPARE(reopened.model(), QString("claude-opus-5-5"));
+        QCOMPARE(reopened.model(), QString("claude-opus-5-6"));
         reopened.openConversation(first);
         QCOMPARE(reopened.model(), QString("claude-haiku-5-5"));
     }
@@ -1517,7 +1529,7 @@ private slots:
             backend.setEffort("medium");
             QCOMPARE(backend.effortFor("gemini-5-zinc", "medium"), QString("high"));
             QCOMPARE(backend.modelLabel(), QString("Gemini 5 Zinc · high"));
-            QCOMPARE(backend.effortFor("claude-opus-5-5", "medium"), QString("medium"));
+            QCOMPARE(backend.effortFor("claude-opus-5-6", "medium"), QString("medium"));
             // The kit's router names a model this account doesn't have: the first it does have, not a refused run.
             QCOMPARE(backend.agyModelFor("gemini-4-neon-high", ""), QString("gemini-5-zinc-high"));
             QCOMPARE(backend.agyModelFor("gemini-4-neon-high", "low"), QString("gemini-5-zinc-low"));
@@ -2059,6 +2071,33 @@ private slots:
         QVERIFY(Kit::parseAgentsView("{\"agents\": []}").value("ok").toBool());
     }
 
+    void progressFollowsTheContract()
+    {
+        // jarvis-progress --json: the running agents with a measured estimate, or none
+        const QByteArray json = R"({"count": 2, "summary": {"text": "2 running · next ~25 min"}, "running": [
+            {"id": "a1", "source": "subagent", "description": "Build the pricing page", "kindLabel": "app build",
+             "elapsedMin": 10.2, "toolCalls": 14, "lastAction": "Bash: Run the tests", "state": "running",
+             "progress": 0.29, "leftMin": 25.0, "history": {"n": 6, "text": "like 6 past app builds, median 35 min"}},
+            {"id": "l1", "source": "loop", "description": "Loop job", "kindLabel": "loop job", "elapsedMin": 70,
+             "toolCalls": null, "lastAction": "", "state": "long", "progress": 7, "leftMin": null,
+             "history": {"text": "like 9 past loop jobs, median 47 min"}}]})";
+        const QVariantMap parsed = Kit::parseProgress(json);
+        QVERIFY(parsed.value("ok").toBool());
+        QCOMPARE(parsed.value("count").toInt(), 2);
+        QCOMPARE(parsed.value("summary").toString(), QString("2 running · next ~25 min"));
+        const QVariantMap a = parsed.value("running").toList().at(0).toMap();
+        QCOMPARE(a.value("description").toString(), QString("Build the pricing page"));
+        QCOMPARE(a.value("toolCalls").toInt(), 14);
+        QCOMPARE(a.value("leftMin").toDouble(), 25.0);
+        QCOMPARE(a.value("history").toString(), QString("like 6 past app builds, median 35 min"));
+        const QVariantMap l = parsed.value("running").toList().at(1).toMap();
+        QCOMPARE(l.value("toolCalls").toInt(), -1);     // a loop job has no tool count
+        QCOMPARE(l.value("leftMin").toDouble(), -1.0);  // running long: no time
+        QCOMPARE(l.value("progress").toDouble(), 1.0);  // kept inside the bar
+        QVERIFY(!Kit::parseProgress("not json").value("ok").toBool());
+        QCOMPARE(Kit::parseProgress("{}").value("count").toInt(), 0);
+    }
+
     void agentSuggestionsAndChatFollowTheContract()
     {
         const QVariantMap parsed = Kit::parseAgentSuggestions(fixture("agents/suggestions.json"));
@@ -2384,6 +2423,38 @@ private slots:
         QVERIFY(handed);
         QCOMPARE(asked.first().first().toString(), report);
         QVERIFY(!ViewRequests::forwardReport(dir.filePath("gone.md"), name, 300));
+        QCOMPARE(asked.size(), 1);
+    }
+
+    void aLaunchCanAskForTheConversationOfASession()
+    {
+        const QString session = "da373f13-ea2a-40e1-ada9-e1f1b0d02d83";
+        QString error;
+        QCOMPARE(ViewRequests::parseConversation({"jarvis-chat"}, &error), QString());
+        QVERIFY(error.isEmpty());
+        QCOMPARE(ViewRequests::parseConversation({"jarvis-chat", "--conversation", session}, &error), session);
+        QCOMPARE(ViewRequests::parseConversation({"jarvis-chat", "--conversation=" + session}, &error), session);
+        QVERIFY(error.isEmpty());
+        // nothing but a plain id gets through
+        QCOMPARE(ViewRequests::parseConversation({"jarvis-chat", "--conversation", "../../etc/passwd"}, &error), QString());
+        QVERIFY(error.contains("--conversation"));
+        QCOMPARE(ViewRequests::parseConversation({"jarvis-chat", "--conversation"}), QString());
+        QVERIFY(!ViewRequests::isSession("a b"));
+        QVERIFY(!ViewRequests::isSession("short"));
+
+        // a second launch hands the session to the open window
+        QTemporaryDir dir;
+        const QString name = dir.filePath("conversation.sock");
+        ViewRequests first;
+        QCOMPARE(first.start(name), ViewRequests::Listening);
+        QSignalSpy asked(&first, &ViewRequests::conversationRequested);
+        bool handed = false;
+        std::thread launch([&] { handed = ViewRequests::forwardConversation(session, name, 3000); });
+        QTRY_COMPARE(asked.size(), 1);
+        launch.join();
+        QVERIFY(handed);
+        QCOMPARE(asked.first().first().toString(), session);
+        QVERIFY(!ViewRequests::forwardConversation("rm -rf /", name, 300));
         QCOMPARE(asked.size(), 1);
     }
 
@@ -2892,8 +2963,8 @@ private slots:
         QCOMPARE(kit.at(kit.indexOf("-u") + 1), QString("CLAUDE_CONFIG_DIR"));
         QCOMPARE(kit.mid(kit.indexOf("/opt/claude"), 5),
                  QStringList({"/opt/claude", "--resume", "abc", "--permission-mode", "auto"}));
-        const QStringList withModel = Backend::terminalCommand("/usr/bin/claude", "abc", "/w", false, {"--model", "claude-opus-5-5"});
-        QCOMPARE(withModel.mid(withModel.size() - 2), QStringList({"--model", "claude-opus-5-5"}));
+        const QStringList withModel = Backend::terminalCommand("/usr/bin/claude", "abc", "/w", false, {"--model", "claude-opus-5-6"});
+        QCOMPARE(withModel.mid(withModel.size() - 2), QStringList({"--model", "claude-opus-5-6"}));
         const QStringList gemini = Backend::agyTerminalCommand("/usr/bin/agy", "conv", "/w", false);
         QCOMPARE(gemini.mid(gemini.indexOf("--") + 1), QStringList({"/usr/bin/agy", "--conversation", "conv"}));
         QVERIFY(Backend::agyTerminalCommand("/opt/agy", "conv", "/w", true).last().contains("--conversation 'conv'"));
@@ -7179,12 +7250,12 @@ ApplicationWindow {
         };
         const QString list = pick("list.json", json("{'routing': 'off', 'models': [ "
             "{'name': 'fast', 'label': 'Fast (Claude Haiku)', 'engine': 'claude', 'model': 'claude-haiku-5-5', 'enabled': true, 'available': true}, "
-            "{'name': 'deep', 'label': 'Deep (Claude Opus)', 'engine': 'claude', 'model': 'claude-opus-5-5', 'enabled': true, 'available': true}, "
+            "{'name': 'deep', 'label': 'Deep (Claude Opus)', 'engine': 'claude', 'model': 'claude-opus-5-6', 'enabled': true, 'available': true}, "
             "{'name': 'local', 'label': 'Local (qwen3-coder, on this computer)', 'engine': 'local', 'model': 'qwen3-coder', 'enabled': true, 'available': true}]}"));
         const QString fast = pick("fast.json", json("{'name': 'fast', 'label': 'Fast (Claude Haiku)', 'engine': 'claude', "
             "'model': 'claude-haiku-5-5', 'env': {}, 'why': 'a short prompt', 'changed': true}"));
         const QString deep = pick("deep.json", json("{'name': 'deep', 'label': 'Deep (Claude Opus)', 'engine': 'claude', "
-            "'model': 'claude-opus-5-5', 'env': {}, 'why': 'heavy work (refactor)', 'changed': true}"));
+            "'model': 'claude-opus-5-6', 'env': {}, 'why': 'heavy work (refactor)', 'changed': true}"));
         const QString local = pick("local.json", json("{'name': 'local', 'label': 'Local (qwen3-coder, on this computer)', "
             "'engine': 'local', 'model': 'qwen3-coder', 'why': 'the model asked for', 'asked': 'local', 'changed': true, "
             "'env': {'ANTHROPIC_BASE_URL': 'http://localhost:11434', 'ANTHROPIC_AUTH_TOKEN': 'local', 'ANTHROPIC_MODEL': 'qwen3-coder'}}"));
@@ -7242,7 +7313,7 @@ ApplicationWindow {
 
         // Heavy work moves to the strong one, inside the same engine so the thread is kept.
         QVERIFY(say("refactor the billing module"));
-        QVERIFY(claudeRuns().last().contains("--model claude-opus-5-5"));
+        QVERIFY(claudeRuns().last().contains("--model claude-opus-5-6"));
         QVERIFY(claudeRuns().last().contains("--resume " + kHiSession));
         QCOMPARE(routeRuns().last(), QString("route --feature chat --tools some --json --engine claude"));
         QCOMPARE(notices().size(), 2);

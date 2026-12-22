@@ -188,6 +188,9 @@ FocusScope {
                     readonly property bool opened: root.open === p.key
                     readonly property bool isStuck: p.stuck >= 2
                     readonly property string aim: p.today && p.today.aim ? p.today.aim : ""
+                    // Without an aim the line says what was done today instead.
+                    readonly property string did: p.today && p.today.outcome ? p.today.outcome
+                        : (p.done || []).length ? qsTr("Done today: %1").arg(p.done.join("; ")) : ""
                     width: body.width
 
                     Rectangle { width: parent.width; height: 1; color: theme.border }
@@ -233,8 +236,8 @@ FocusScope {
                             id: aimText
                             y: theme.sp(33)
                             width: root.narrow ? parent.width : parent.width - root.chartWidth - root.scoreWidth - theme.sp(28)
-                            text: project.aim || qsTr("No aim set for today")
-                            color: project.aim ? theme.text : theme.subtle
+                            text: project.aim || project.did || qsTr("No aim set for today")
+                            color: project.aim || project.did ? theme.text : theme.subtle
                             font.pixelSize: theme.textMd
                             wrapMode: Text.Wrap
                             maximumLineCount: 2
@@ -323,6 +326,32 @@ FocusScope {
                                     color: (project.p.pushes || []).length ? theme.text : theme.subtle
                                     font.pixelSize: theme.textMd
                                     font.features: { "tnum": 1 }
+                                    wrapMode: Text.Wrap
+                                }
+                                Text { width: theme.sp(124); text: qsTr("Merged today"); color: theme.subtle; font.pixelSize: theme.textMd; wrapMode: Text.Wrap }
+                                Text {
+                                    width: parent.valueWidth
+                                    readonly property var done: project.p.done || []
+                                    text: done.slice(0, 8).concat(done.length > 8 ? [qsTr("and %1 more").arg(done.length - 8)] : []).join("\n") || qsTr("Nothing")
+                                    textFormat: Text.PlainText
+                                    color: done.length ? theme.text : theme.subtle
+                                    font.pixelSize: theme.textMd
+                                    lineHeight: 1.2
+                                    wrapMode: Text.Wrap
+                                }
+                                Text { width: theme.sp(124); visible: used.visible; text: qsTr("Used today"); color: theme.subtle; font.pixelSize: theme.textMd; wrapMode: Text.Wrap }
+                                Text {
+                                    id: used
+                                    width: parent.valueWidth
+                                    visible: (project.p.used || []).length > 0
+                                    readonly property var rows: (project.p.used || []).filter(u => u.today.others + u.today.team > 0)
+                                    text: rows.map(u => u.today.team ? qsTr("%1: %2, and %3 by us").arg(u.label).arg(u.today.others).arg(u.today.team)
+                                                                     : u.label + ": " + u.today.others).join("\n") || qsTr("Nothing")
+                                    textFormat: Text.PlainText
+                                    color: rows.length ? theme.text : theme.subtle
+                                    font.pixelSize: theme.textMd
+                                    font.features: { "tnum": 1 }
+                                    lineHeight: 1.2
                                     wrapMode: Text.Wrap
                                 }
                                 Text { text: qsTr("Main goal"); color: theme.subtle; font.pixelSize: theme.textMd; height: theme.controlHeight; verticalAlignment: Text.AlignVCenter }

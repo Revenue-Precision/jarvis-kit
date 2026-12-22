@@ -54,7 +54,6 @@ are skipped. Any shared file: run them. App routes under `app/` count as shared:
 
 ## Things you can't do here (say so, don't work around)
 - A Stripe test-mode purchase: no test keys on this machine. Use the journey test and the device cookie.
-- Any database: France's migrations (`supabase/fr/migrations`) are not applied anywhere. Write SQL; never apply.
 - A paid model call: none, ever, before a customer pays. The guard log must show no `"bad":true` line.
 
 ## "Portugal unchanged" check

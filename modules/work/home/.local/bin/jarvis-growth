@@ -40,8 +40,8 @@ STATE = Path(os.environ.get("JARVIS_GROWTH_STATE", H / ".local/state/jarvis/grow
 NOTES = Path(os.environ.get("JARVIS_GROWTH_NOTES", H / ".local/share/jarvis/growth"))
 STEPS = ("lane", "measure", "weekly", "followup")
 REPORT_CHANNEL = os.environ.get("JARVIS_GROWTH_CHANNEL", "development")
-OPS_CHANNEL = os.environ.get("JARVIS_GROWTH_OPS_CHANNEL", "jarvis")
-MODEL = os.environ.get("JARVIS_GROWTH_MODEL", "claude-opus-5-5")
+OPS_CHANNEL = os.environ.get("JARVIS_GROWTH_OPS_CHANNEL", "")   # "" = Jarvis's notifications, not a Hub channel
+MODEL = os.environ.get("JARVIS_GROWTH_MODEL", "claude-opus-5-6")
 TURNS = {"lane": 120, "measure": 80, "weekly": 160, "followup": 100}
 TIMEOUT_MIN = {"lane": 60, "measure": 40, "weekly": 90, "followup": 60}
 
@@ -368,16 +368,21 @@ def post_weekly(files, today):
 
 
 def ops_notice(key, msg):
-    """One Hub #jarvis notice per key per week (e.g. a checkout missing on the host)."""
+    """One notice per key per week (e.g. a checkout missing on the host), in Jarvis's notifications (or the Hub channel
+    JARVIS_GROWTH_OPS_CHANNEL names)."""
     st = load_state()
     seen = st.setdefault("notices", {})
     week = time.strftime("%G-W%V")
     if seen.get(key) == week:
         return
     if DRY:
-        log(f"would tell #{OPS_CHANNEL}: {msg}"); return
+        log(f"would tell {'#' + OPS_CHANNEL if OPS_CHANNEL else 'the notifications'}: {msg}"); return
     try:
-        hub("post_message", {"channel": OPS_CHANNEL, "message": msg})
+        if OPS_CHANNEL:
+            hub("post_message", {"channel": OPS_CHANNEL, "message": msg})
+        else:
+            subprocess.run([str(Path.home() / ".local/bin/jarvis-notify"), "--title", "Growth loop", "--level", "warn",
+                            "--source", "growth", msg], check=True, capture_output=True, timeout=30)
         seen[key] = week; save_state(st)
     except Exception as e:
         log(f"notice not posted ({e}): {msg}")

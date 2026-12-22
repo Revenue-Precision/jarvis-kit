@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""claude-usage-tokens [SINCE] — sum the Claude tokens used on this computer since a time, from Claude Code's transcripts.
+
+  SINCE   an ISO date or time (2026-12-14, 2026-12-14T09:00); default: 7 days ago
+Prints one JSON line: since, now, inp, out, cache_read, cache_write. Each message is counted once. Reads only.
+Use it to see what a usage-limit percentage means in tokens: note the % left and the total at two moments.
+"""
+if __import__("sys").argv[1:2] in (["-h"], ["--help"]): print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
+import json,glob,os,sys,datetime as dt
+since=dt.datetime.fromisoformat(sys.argv[1]) if len(sys.argv)>1 else dt.datetime.now()-dt.timedelta(days=7)
+if since.tzinfo is None: since=since.astimezone()
+tot=dict(inp=0,out=0,cache_read=0,cache_write=0); seen=set()
+for f in glob.glob(os.path.expanduser('~/.claude/projects/**/*.jsonl'),recursive=True):
+    if dt.datetime.fromtimestamp(os.path.getmtime(f)).astimezone()<since: continue
+    for l in open(f,errors='ignore'):
+        try:o=json.loads(l)
+        except:continue
+        m=o.get('message');ts=o.get('timestamp')
+        if not isinstance(m,dict) or not m.get('usage') or not ts: continue
+        if dt.datetime.fromisoformat(ts.replace('Z','+00:00'))<since: continue
+        if m.get('id') in seen: continue
+        seen.add(m.get('id')); u=m['usage']
+        tot['inp']+=u.get('input_tokens',0);tot['out']+=u.get('output_tokens',0)
+        tot['cache_read']+=u.get('cache_read_input_tokens',0);tot['cache_write']+=u.get('cache_creation_input_tokens',0)
+print(json.dumps({'since':since.isoformat(),'now':dt.datetime.now().astimezone().isoformat(timespec='seconds'),**tot}))

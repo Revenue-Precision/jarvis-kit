@@ -139,8 +139,8 @@ out=$(JC brief-say -p "What's the capital of Portugal?" --model claude-haiku-5-5
 check "Claude at its limit: a call that only needs an answer goes to another model instead of waiting, and the usage line says it spilled" "[ $rc = 0 ] && [ \"\$out\" = \"local: What's the capital of Portugal?\" ] && [ \"\$(( \$(tcalls claude) - n0 ))\" = 0 ] && [ \"\$(mulast '[.route, .spill, .routed_from] | join(\" \")')\" = 'ollama true claude-haiku-5-5' ]"
 out=$(JC ask -p "$HARD" --tools "" </dev/null); rc=$?
 check "...heavy work too, on the strongest of the others rather than not at all" "[ $rc = 0 ] && [ \"\$out\" = \"codex: $HARD\" ] && [ \"\$(mulast '[.route, .spill, .tier] | join(\" \")')\" = 'codex true complex' ]"
-JC do:voice -p "rules... JOB: tidy my Downloads" --model claude-opus-5-5 --permission-mode acceptEdits --allowedTools Read Edit </dev/null > /dev/null 2> "$T/tools-limit.err"; rc1=$?
-JC agent:shop -p "$SUM" --model claude-opus-5-5 --tools "" </dev/null >/dev/null 2>&1; rc2=$?
+JC do:voice -p "rules... JOB: tidy my Downloads" --model claude-opus-5-6 --permission-mode acceptEdits --allowedTools Read Edit </dev/null > /dev/null 2> "$T/tools-limit.err"; rc1=$?
+JC agent:shop -p "$SUM" --model claude-opus-5-6 --tools "" </dev/null >/dev/null 2>&1; rc2=$?
 check "...a call that needs tools still waits for Claude (exit 75), and so does a pinned agent" "[ $rc1 = 75 ] && grep -q 'usage limit until' '$T/tools-limit.err' && [ $rc2 = 75 ] && [ \"\$(( \$(tcalls claude) - n0 ))\" = 0 ]"
 jq '.spill = false' "$MJF" > "$MJF.n" && mv "$MJF.n" "$MJF"; JC ask -p "$SUM" --tools "" </dev/null >/dev/null 2>&1; rc1=$?
 jq 'del(.spill)' "$MJF" > "$MJF.n" && mv "$MJF.n" "$MJF"; JM set routing off >/dev/null; JC ask -p "$SUM" --tools "" </dev/null >/dev/null 2>&1; rc2=$?; JM set routing on >/dev/null
@@ -192,10 +192,10 @@ out=$(MR env JARVIS_AGY_FEATURES="voice:*,look,whereami,do:voice" "$MB/jarvis-cl
 check "JARVIS_AGY_FEATURES: matching voice call runs via agy with permissions even while Claude is at its limit" "[ $rc = 0 ] && [[ \"\$out\" == agy:* ]] && [ \"\$(( \$(tcalls claude) - n0 ))\" = 0 ] && [ \"\$(( \$(tcalls agy) - a0 ))\" = 1 ] && [ \"\$(tlast agy '.args | index(\"--dangerously-skip-permissions\") != null')\" = true ] && [ \"\$(tlast agy '.args | index(\"--model\") as \$i | .[\$i+1]')\" = gemini-4-hydrogen-low ] && [ \"\$(mulast '[.feature, .engine, .model, .ok] | join(\" \")')\" = 'voice:wake agy gemini-4-hydrogen-low true' ]"
 out=$(MR env JARVIS_AGY_FEATURES="voice:*,whereami" "$MB/jarvis-claude" whereami -p "recap" --model claude-haiku-5-5 --tools "" </dev/null); rc=$?
 check "...a text-only feature (--tools \"\") runs via agy without --dangerously-skip-permissions" "[ $rc = 0 ] && [ \"\$(tlast agy '.args | index(\"--dangerously-skip-permissions\") == null')\" = true ]"
-out=$(MR env JARVIS_AGY_FEATURES="voice:*,do:voice" "$MB/jarvis-claude" do:voice -p "research" --model claude-opus-5-5 --allowedTools "WebSearch" </dev/null); rc=$?
+out=$(MR env JARVIS_AGY_FEATURES="voice:*,do:voice" "$MB/jarvis-claude" do:voice -p "research" --model claude-opus-5-6 --allowedTools "WebSearch" </dev/null); rc=$?
 check "...an opus job maps to gemini-4-neon-high" "[ $rc = 0 ] && [ \"\$(tlast agy '.args | index(\"--model\") as \$i | .[\$i+1]')\" = gemini-4-neon-high ]"
 tclear; n0=$(tcalls claude); a0=$(tcalls agy)
-out=$(MR env JARVIS_AGY_FEATURES="voice:*" "$MB/jarvis-claude" agent:app -p "check" --model claude-opus-5-5 --tools Bash </dev/null); rc=$?
+out=$(MR env JARVIS_AGY_FEATURES="voice:*" "$MB/jarvis-claude" agent:app -p "check" --model claude-opus-5-6 --tools Bash </dev/null); rc=$?
 check "...a non-matching feature stays on Claude" "[ $rc = 0 ] && [ \"\$(( \$(tcalls claude) - n0 ))\" = 1 ] && [ \"\$(( \$(tcalls agy) - a0 ))\" = 0 ]"
 n0=$(tcalls claude); a0=$(tcalls agy)
 out=$(MR env JARVIS_AGY_FEATURES="voice:*" "$MB/jarvis-claude" voice:wake --resume sess-1 -p "hi" </dev/null); rc=$?
