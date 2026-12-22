@@ -72,6 +72,7 @@ W bash "$KIT/install.sh" --yes --no-setup-voice --name Sam --modules core,agents
 check "install.sh finishes" "grep -q 'Done. Backups and the manifest' '$T/install.log'"
 check "...core, agents, work, self and the windows module" "grep -q 'Modules: core agents work self windows' '$T/install.log'"
 check "...a test HOME: files only, no scheduled tasks" "grep -q \"isn't your login home: files only\" '$T/install.log' && [ ! -e '$WS/../../../state/jarvis/windows/tasks/schtasks.log' ]"
+check "where the kit came from is a C:/ path, which Windows Python can read (never /c/...)" "! grep -q '^KIT_[A-Z_]*=/' '$H/.local/share/jarvis-kit/source'"
 check "kit.env says Windows" "grep -qx 'JARVIS_OS=\"windows\"' '$H/.config/jarvis/kit.env'"
 check "the real Python is remembered (not the Store placeholder)" "[ -x \"\$(cat '$H/.config/jarvis/windows-python')\" ] && ! grep -q WindowsApps '$H/.config/jarvis/windows-python'"
 check "bash scripts start through jrun" "head -1 '$B/jarvis-do' | grep -qx '#!/bin/bash $WS/jrun'"

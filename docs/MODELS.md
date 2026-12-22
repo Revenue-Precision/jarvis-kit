@@ -126,7 +126,7 @@ Your models have names of your own:
 |---|---|---|
 | `fast` | quick and cheap, for small things | Claude Haiku (`claude-haiku-5-5`) |
 | `balanced` | the everyday model | Claude Sonnet (`claude-sonnet-5-5`) |
-| `deep` | the strongest, for hard work | Claude Opus (`claude-opus-5-5`) |
+| `deep` | the strongest, for hard work | Claude Opus (`claude-opus-5-6`) |
 | `local` | a model on this computer | `qwen3-coder` through Ollama, **switched off** |
 
 A local model is still run by Claude Code: Jarvis points Claude Code at a server on your computer instead of at
