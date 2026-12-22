@@ -1004,6 +1004,10 @@ fi
 if [ "$DO_SYSTEMD" = 1 ]; then
   run systemctl --user daemon-reload
   for u in "${UNITS[@]}"; do
+    # Switched off by the person after an earlier install: it stays off. Only --with <unit> switches it back on.
+    if grep -qxF "unit $u" "$MANIFEST" 2>/dev/null && ! unit_on "$u" && [[ " ${OPT_UNITS[*]} " != *" $u "* ]]; then
+      say_ "  kept off $u: you switched it off (--with $u switches it back on)"; continue
+    fi
     if en_out=$(run systemctl --user enable --now "$u" 2>&1); then
       grep -qxF "unit $u" "$MANIFEST" 2>/dev/null || manifest_add unit "$u"; ok "enabled $u"
     elif [ "$MAC" = 1 ] && systemctl --user is-enabled --quiet "$u" 2>/dev/null; then
