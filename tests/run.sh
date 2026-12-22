@@ -10,6 +10,7 @@ export PYTHONDONTWRITEBYTECODE=1   # tests import kit scripts (jarvis-human, jar
 # secret is left, doctor runs, uninstall restores, and the server's guardrails actually hold.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
+for _v in $(compgen -e | grep -E '^CLAUDE'); do unset "$_v"; done   # run from inside Claude Code (an agent, the bug catcher), its variables (CLAUDE_CODE_ENTRYPOINT=sdk-cli, CLAUDE_PID) made the hooks see every test session as a headless run
 KIT=$PWD; ME_HOME=$HOME; pass=0; failn=0
 # The installs below are team installs (work module, kit rules for Claude, automatic updates, folder trust), as every
 # install was before the choice existed (install.sh --team). An outside install is checked in tests/mac/checks_outside.sh.
