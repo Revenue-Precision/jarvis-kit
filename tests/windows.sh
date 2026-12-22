@@ -439,8 +439,12 @@ PYEOF
 check "a console tool's own code page (850: the ã of não is byte C6) is read as such, even in Python's UTF-8 mode" "[ \"\$(E \"python3 '\$(cygpath -w '$T/oem.py')' '\$(cygpath -w '$WS')'\")\" = '1 não' ]"
 E "systemctl --user disable jarvis-talkkey.service" >/dev/null 2>&1
 E "jarvis-kit doctor" > "$T/doctor-tk.log" 2>&1
+printf 'unit jarvis-talkkey.service\n' >> "$H/.local/share/jarvis-kit/manifest"
+E "jarvis-kit doctor" > "$T/doctor-tk-off.log" 2>&1
+sed -i '/^unit jarvis-talkkey.service$/d' "$H/.local/share/jarvis-kit/manifest"
 E "systemctl --user enable jarvis-talkkey.service" >/dev/null 2>&1
 check "...a talk key without its task is something to fix, with the command that makes it" "grep -q 'systemctl --user enable --now jarvis-talkkey.service' '$T/doctor-tk.log' && grep -qE 'thing\\(s\\) to fix' '$T/doctor-tk.log' && E 'systemctl --user is-enabled --quiet jarvis-talkkey.service'"
+check "...one the install had switched on and the person switched off is a note, with the command that puts it back" "grep -q 'the talk key is switched off' '$T/doctor-tk-off.log' && grep -q 'systemctl --user enable --now jarvis-talkkey.service' '$T/doctor-tk-off.log' && ! grep -q 'the talk key has its task' '$T/doctor-tk-off.log'"
 bash "$KIT/tests/windows-sandbox.sh" "$T/sbx" > "$T/sbx.log" 2>&1
 check "tests/windows-sandbox.sh: a Sandbox config with the kit, Git and Python mapped read-only, and a start script" "'$PYW' -c 'import sys,xml.etree.ElementTree as E; E.parse(sys.argv[1])' \"\$(cygpath -w '$T/sbx/jarvis-sandbox.wsb')\" && [ \$(grep -c '<ReadOnly>true</ReadOnly>' '$T/sbx/jarvis-sandbox.wsb') = 4 ] && grep -qF '<Command>C:\jarvis-sandbox\start.cmd</Command>' '$T/sbx/jarvis-sandbox.wsb' && grep -q 'install-windows.ps1' '$T/sbx/start.cmd' && [ \$(tr -cd '\r' < '$T/sbx/start.cmd' | wc -c) -gt 0 ]"   # CRLF for cmd.exe (Git Bash's grep hides \r, so count them)
 

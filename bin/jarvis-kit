@@ -218,7 +218,11 @@ doctor)
       || fail "jobs without a task: $(tr '\n' ';' <<<"$bad_t" | sed 's/;$//; s/;/; /g')" "run ./install.sh again; if a task is refused, ~/.local/state/jarvis/windows/tasks/schtasks.log says why"
   else note "this HOME isn't your Windows login profile (or JARVIS_WIN_TASKS=off): no tasks are registered from it"; fi
   # the talk key is the one job every install switches on: if its task was never made, nothing else says so
-  if [ -f "$HOME/.config/systemd/user/jarvis-talkkey.service" ]; then
+  # (switched off after the install put it on, which the manifest remembers: that was a choice, so only a note)
+  if [ -f "$HOME/.config/systemd/user/jarvis-talkkey.service" ] && ! systemctl --user is-enabled --quiet jarvis-talkkey.service 2>/dev/null \
+     && grep -qxF "unit jarvis-talkkey.service" "$MANIFEST" 2>/dev/null; then
+    note "the talk key is switched off (you switched it off; on again: systemctl --user enable --now jarvis-talkkey.service)"
+  elif [ -f "$HOME/.config/systemd/user/jarvis-talkkey.service" ]; then
     chk "the talk key has its task (it starts at each login)" "systemctl --user is-enabled --quiet jarvis-talkkey.service"       "run: systemctl --user enable --now jarvis-talkkey.service   (if that fails, it says why)"
   fi
   info "Voice"
