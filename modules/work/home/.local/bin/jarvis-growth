@@ -41,7 +41,7 @@ NOTES = Path(os.environ.get("JARVIS_GROWTH_NOTES", H / ".local/share/jarvis/grow
 STEPS = ("lane", "measure", "weekly", "followup")
 REPORT_CHANNEL = os.environ.get("JARVIS_GROWTH_CHANNEL", "development")
 OPS_CHANNEL = os.environ.get("JARVIS_GROWTH_OPS_CHANNEL", "")   # "" = Jarvis's notifications, not a Hub channel
-MODEL = os.environ.get("JARVIS_GROWTH_MODEL", "claude-opus-5-5")
+MODEL = os.environ.get("JARVIS_GROWTH_MODEL", "claude-opus-5-6")
 TURNS = {"lane": 120, "measure": 80, "weekly": 160, "followup": 100}
 TIMEOUT_MIN = {"lane": 60, "measure": 40, "weekly": 90, "followup": 60}
 

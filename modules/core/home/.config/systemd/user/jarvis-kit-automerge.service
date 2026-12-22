@@ -1,0 +1,6 @@
+[Unit]
+Description=Merge the team's jarvis-kit pull requests once the kit's tests pass (one machine only: JARVIS_KIT_AUTOMERGE=1)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-kit-automerge

@@ -20,8 +20,8 @@ check "models.json is seeded as the kit ships it: routing off, three Claude mode
 M "$B/jarvis-kit" doctor > "$T/doctor-models-mac.log" 2>&1
 check "doctor on a Mac has the line about models" "grep -A1 'Models' '$T/doctor-models-mac.log' | grep -q 'routing off (every call uses the model its script asks for); no local model switched on'"
 : > "$MMF/claude.jsonl"
-MM "$B/jarvis-claude" ask -p "What's the capital of Portugal?" --model claude-opus-5-5 --tools "" </dev/null > "$T/models-mac-off.out" 2>&1
-check "routing off on a Mac: claude is run exactly as asked" "[ \"\$(cat '$T/models-mac-off.out')\" = ok ] && [ \"\$(mmlast '.args | tojson')\" = '[\"-p\",\"What'\\''s the capital of Portugal?\",\"--model\",\"claude-opus-5-5\",\"--tools\",\"\",\"--output-format\",\"json\"]' ] && [ \"\$(mmlast .base)\" = '' ] && [ \"\$(tail -1 '$ST/usage.jsonl' | jq -r 'has(\"route\") or has(\"suggest\")')\" = false ]"
+MM "$B/jarvis-claude" ask -p "What's the capital of Portugal?" --model claude-opus-5-6 --tools "" </dev/null > "$T/models-mac-off.out" 2>&1
+check "routing off on a Mac: claude is run exactly as asked" "[ \"\$(cat '$T/models-mac-off.out')\" = ok ] && [ \"\$(mmlast '.args | tojson')\" = '[\"-p\",\"What'\\''s the capital of Portugal?\",\"--model\",\"claude-opus-5-6\",\"--tools\",\"\",\"--output-format\",\"json\"]' ] && [ \"\$(mmlast .base)\" = '' ] && [ \"\$(tail -1 '$ST/usage.jsonl' | jq -r 'has(\"route\") or has(\"suggest\")')\" = false ]"
 python3 "$KIT/tests/models/local-server.py" "$MMF/port" & MMSRV=$!
 waitfor "[ -s '$MMF/port' ]"; MMURL="http://127.0.0.1:$(cat "$MMF/port" 2>/dev/null)"
 MM "$B/jarvis-models" set routing on >/dev/null 2>&1; MM "$B/jarvis-models" local on --model tiny --url "$MMURL" > "$T/models-mac-local.out" 2>&1
@@ -33,9 +33,9 @@ MM "$B/jarvis-claude" look -p "Read /tmp/shot.png and tell me what the error say
 MM "$B/jarvis-claude" routine -p "Turn this sentence into a recurring job: every Monday chase invoices" --model claude-haiku-5-5 --tools "" </dev/null >/dev/null 2>&1; mm2="$(mmmodel)|$(mmlast .base)"
 check "...a call with tools stays on Claude, and a script that names its model (a routine being set up) keeps it" "[ '$mm1' = 'claude-sonnet-5-5|' ] && [ '$mm2' = 'claude-haiku-5-5|' ]"
 MM "$B/jarvis-models" rule 'do:routine:*' deep >/dev/null 2>&1
-JARVIS_ROUTE_TEXT='Routine "Chase invoices" (every Monday at 09:00): list who has not paid' MM "$B/jarvis-claude" do:routine:chase-invoices-ab12c -p "rules... JOB: list who has not paid" --model claude-opus-5-5 --permission-mode acceptEdits --allowedTools Read </dev/null >/dev/null 2>&1; mm3=$(mmmodel)
-JARVIS_ROUTE_TEXT='tidy the Downloads folder' MM "$B/jarvis-claude" do:voice -p "rules... JOB: tidy the Downloads folder" --model claude-opus-5-5 --permission-mode acceptEdits --allowedTools Read </dev/null >/dev/null 2>&1; mm4=$(mmmodel)
-check "a rule gives one agent its model (do:routine:* → deep) while other background jobs are judged one by one" "[ '$mm3' = claude-opus-5-5 ] && [ \"\$(tail -2 '$ST/usage.jsonl' | head -1 | jq -r '[.feature, .route] | join(\" \")')\" = 'do:routine:chase-invoices-ab12c deep' ] && [ '$mm4' = claude-sonnet-5-5 ]"
+JARVIS_ROUTE_TEXT='Routine "Chase invoices" (every Monday at 09:00): list who has not paid' MM "$B/jarvis-claude" do:routine:chase-invoices-ab12c -p "rules... JOB: list who has not paid" --model claude-opus-5-6 --permission-mode acceptEdits --allowedTools Read </dev/null >/dev/null 2>&1; mm3=$(mmmodel)
+JARVIS_ROUTE_TEXT='tidy the Downloads folder' MM "$B/jarvis-claude" do:voice -p "rules... JOB: tidy the Downloads folder" --model claude-opus-5-6 --permission-mode acceptEdits --allowedTools Read </dev/null >/dev/null 2>&1; mm4=$(mmmodel)
+check "a rule gives one agent its model (do:routine:* → deep) while other background jobs are judged one by one" "[ '$mm3' = claude-opus-5-6 ] && [ \"\$(tail -2 '$ST/usage.jsonl' | head -1 | jq -r '[.feature, .route] | join(\" \")')\" = 'do:routine:chase-invoices-ab12c deep' ] && [ '$mm4' = claude-sonnet-5-5 ]"
 kill "$MMSRV" 2>/dev/null; wait "$MMSRV" 2>/dev/null
 MM "$B/jarvis-models" local on --url "$MMURL" > "$T/models-mac-gone.out" 2>&1
 MM "$B/jarvis-claude" ask -p "Resume isto numa frase: correu tudo bem hoje." --tools "" </dev/null >/dev/null 2>&1
@@ -49,7 +49,7 @@ mmc0=$(wc -l < "$MMF/claude.jsonl"); mmout=$(MM "$B/jarvis-claude" ask -p "Resum
 check "a call that only needs an answer goes to the tool that takes it (a summary: Gemini), and claude isn't started" "[ \"\$mmout\" = 'gemini: Resume isto numa frase: correu tudo bem hoje.' ] && [ \"\$(wc -l < '$MMF/claude.jsonl')\" = '$mmc0' ] && [ \"\$(tail -1 '$ST/usage.jsonl' | jq -r '[.route, .engine, .cost] | join(\" \")')\" = 'gemini-flash gemini 0' ]"
 jq -cn --argjson u "$(( $(date +%s) + 3600 ))" '{until: $u, reason: "limit"}' > "$ST/limited"
 mmout=$(MM "$B/jarvis-claude" ask -p "Explain what this function does: def f(x): return x*2" --model claude-haiku-5-5 --tools "" </dev/null 2>/dev/null); mmrc=$?
-MM "$B/jarvis-claude" do:voice -p "rules... JOB: tidy the Downloads folder" --model claude-opus-5-5 --permission-mode acceptEdits --allowedTools Read </dev/null >/dev/null 2>&1; mmrc2=$?
+MM "$B/jarvis-claude" do:voice -p "rules... JOB: tidy the Downloads folder" --model claude-opus-5-6 --permission-mode acceptEdits --allowedTools Read </dev/null >/dev/null 2>&1; mmrc2=$?
 rm -f "$ST/limited"
 check "Claude at its limit on a Mac: a question goes to another model (ChatGPT) instead of waiting; a job with tools still waits" "[ $mmrc = 0 ] && [ \"\$mmout\" = 'codex: Explain what this function does: def f(x): return x*2' ] && [ $mmrc2 = 75 ] && [ \"\$(wc -l < '$MMF/claude.jsonl')\" = '$mmc0' ]"
 check "ask and savings on a Mac" "[ \"\$(MM '$B/jarvis-models' ask --model agy 'Olá' </dev/null 2>/dev/null)\" = 'agy: Olá' ] && MM '$B/jarvis-models' savings | grep -Eq '^  [0-9]+ never touched Claude:'"

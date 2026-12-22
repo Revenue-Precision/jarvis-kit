@@ -506,8 +506,16 @@ def loop_view(r):
     return None
 
 
+# Agent-loop steps (migrations, keys, merges, release checks) are Jarvis's own work since 19 Dec 2026: he applies
+# migrations and releases himself, so they no longer land in a person's For you. A loop card that truly needs a
+# person still shows once, as its "Unblock" or "Review and merge" item (loop_view).
+LOOP_STEPS_IN_FOR_YOU = False
+
+
 def loop_steps(d, rows, who):
     """Copy the agent's steps for you on loop cards (qa.human) into your list once. Returns how many."""
+    if not LOOP_STEPS_IN_FOR_YOU:
+        return 0
     seen, added = set(d["scanned"]), 0
     for r in rows:
         qa = qa_of(r)
@@ -539,6 +547,8 @@ def items(d, rows):
     out = []
     for t in d["tasks"]:
         if t.get("owner") == "claude":
+            continue
+        if t.get("source") == "loop" and not LOOP_STEPS_IN_FOR_YOU:
             continue
         out.append({"uid": uid_of(t), "text": t["text"], "source": t.get("source", "manual"), "kind": t.get("kind", "step"),
                     "project": t.get("project", ""), "ref": t.get("ref", ""), "url": t.get("url", ""),

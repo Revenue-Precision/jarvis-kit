@@ -61,9 +61,14 @@ py_minor() { "$1" -c 'import sys; print(sys.version_info[1])' 2>/dev/null; }
 pick_py() {   # pick_py [max minor]: python3, or the newest python3.N <= max when python3 is newer (wheels lag new Pythons)
   local max=${1:-99} n
   command -v python3 >/dev/null || return 1
-  n=$(py_minor python3); [ -n "$n" ] && [ "$n" -le "$max" ] && { echo python3; return; }
-  for ((n = max; n >= 9; n--)); do command -v "python3.$n" >/dev/null && { echo "python3.$n"; return; }; done
+  n=$(py_minor python3); [ -n "$n" ] && [ "$n" -le "$max" ] && py_native python3 && { echo python3; return; }
+  for ((n = max; n >= 9; n--)); do command -v "python3.$n" >/dev/null && py_native "python3.$n" && { echo "python3.$n"; return; }; done
   return 1
+}
+py_native() {   # py_native <python>: false for an Intel Python on an Apple Silicon Mac (an old /usr/local Homebrew under
+  # Rosetta): pip finds no wheels for most packages there, so the venv would be made but stay empty
+  [ "$(uname -m)" = arm64 ] || return 0
+  "$1" -c 'import platform, sys; sys.exit(platform.machine() != "arm64")' 2>/dev/null
 }
 venv_setup() {   # venv_setup <dir> [--py-max N] <pip packages...>
   local d=$1 max=99 py; shift
@@ -74,9 +79,16 @@ venv_setup() {   # venv_setup <dir> [--py-max N] <pip packages...>
   local vpy=$d/venv/bin/python; is_windows && vpy=$d/venv/Scripts/python.exe   # Windows venvs keep it in Scripts
   if [ -x "$vpy" ] && [ "$(py_minor "$vpy")" -gt "$max" ]; then
     info "rebuilding $d/venv with $py (its Python is too new for these packages)"; run rm -rf "$d/venv"
+  elif [ -x "$vpy" ] && ! py_native "$vpy"; then
+    info "rebuilding $d/venv with $py (its Python is an Intel one, running under Rosetta)"; run rm -rf "$d/venv"
   fi
-  [ -x "$vpy" ] || run "$py" -m venv "$(is_windows && cygpath -w "$d/venv" || echo "$d/venv")"
-  run "$vpy" -m pip install --upgrade "$@"
+  local fresh=0
+  [ -x "$vpy" ] || { run "$py" -m venv "$(is_windows && cygpath -w "$d/venv" || echo "$d/venv")" && fresh=1; }
+  if ! run "$vpy" -m pip install --upgrade "$@"; then
+    # a venv without its packages looks set up (its python is there) and its service would fail at every start
+    [ "$fresh" = 1 ] && run rm -rf "$d/venv"
+    die "couldn't install $* with $py (see pip's message above)"
+  fi
 }
 fetch() {   # fetch <url> <dest> [sha256]: with a checksum, a download that doesn't match it is deleted, not used
   [ -s "$2" ] && { ok "have $(basename "$2")"; return 0; }
@@ -610,10 +622,13 @@ uninstall)
 setup-voice)
   K=$HOME/.local/share/kokoro
   info "Kokoro text-to-speech in $K"
-  venv_setup "$K" --py-max 14 kokoro-onnx==0.6.1   # the version known to work with speak.py
+  venv_setup "$K" --py-max 13 kokoro-onnx==0.6.1   # the version known to work with speak.py
   fetch https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx "$K/kokoro-v1.0.onnx"
   fetch https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin "$K/voices-v1.0.bin"
-  [ "$DRY" = 1 ] || { "$HOME/.local/bin/say" "Hello. Jarvis can talk now." && ok "spoke a test line"; } ;;
+  if [ "$DRY" != 1 ]; then   # the voice itself must answer: say alone can't tell, it falls back to the Mac's voice
+    "$K/venv/bin/python" "$K/speak.py" "${JARVIS_VOICE:-af_heart}" "Hello. Jarvis can talk now." 2>/dev/null | sox -q -t raw -r 24000 -c 1 -e floating-point -b 32 - -d 2>/dev/null \
+      && [ "${PIPESTATUS[0]}" = 0 ] && ok "spoke a test line" || warn "Jarvis's own voice didn't speak: check $K/venv, then run jarvis-kit setup-voice again"
+  fi ;;
 setup-stt)   # Mac, Windows: the local speech-to-text model for whisper.cpp (JARVIS_STT_MODEL in kit.env picks another size)
   # a Mac gets Whisper large-v3-turbo (quantized, about 550 MB): far fewer mishearings than base, and quick on Apple
   # Silicon. Windows keeps base, which its CPU-only build runs fast enough. JARVIS_STT_MODEL=base brings back the small one.
@@ -837,13 +852,25 @@ take)
 
 update)
   QUIET=0; CHECK=0; for a in "$@"; do case $a in --quiet|-q) QUIET=1 ;; --check) CHECK=1 ;; esac; done
-  tell() { [ "$QUIET" = 1 ] && command -v jarvis-notify >/dev/null && jarvis-notify --source jarvis-kit "$@" || say_ "${@: -1}"; }
+  tell() { [ "$QUIET" = 1 ] && command -v jarvis-notify >/dev/null && jarvis-notify --source jarvis-kit "$@" 7>&- || say_ "${@: -1}"; }
   KIT_REPO=""; KIT_PROFILE_DIR=""; [ -f "$KIT_STATE/source" ] && . "$KIT_STATE/source"
   [ -z "$KIT_REPO" ] && [ -d "$KIT_SRC/.git" ] && KIT_REPO=$KIT_SRC   # first update, run from the clone itself
   [ -d "$KIT_REPO/.git" ] || die "don't know where your jarvis-kit clone is: run $HOME/Work/jarvis-kit/bin/jarvis-kit update once"
   [ -f "$MANIFEST" ] || die "nothing installed yet: run ./install.sh"
   BOOT=0; [ -f "$KIT_STATE/installed.sha256" ] || BOOT=1   # installed before updates existed: compare with the kit copy it came from
   g() { git -C "$KIT_REPO" "$@"; }
+  # Jarvis's own jobs (bug catcher, report fixer, Mac doctor, jarvis-do/agent on the kit) hold this lock while they have
+  # the clone on a branch or commit of their own. An update then would find no upstream there, or pull into their branch:
+  # wait for them (a scheduled update just leaves it to its next run). Held until the update ends; what it starts gets 7>&-
+  # so nothing that outlives it keeps the clone locked.
+  if command -v flock >/dev/null; then
+    exec 7>"$(g rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$KIT_REPO/.git")/jarvis-checkout.lock" || true
+    if ! flock -n 7 2>/dev/null; then
+      [ "$QUIET" = 1 ] && { say_ "the kit clone is in use by a Jarvis job: this update waits for the next run"; exit 0; }
+      say_ "  the kit clone is in use by a Jarvis job: waiting for it (up to 15 min)"
+      flock -w 900 7 2>/dev/null || die "the kit clone is still in use by a Jarvis job: try again later"
+    fi
+  fi
   g fetch --quiet 2>/dev/null || { [ "$QUIET" = 1 ] && exit 0; die "couldn't reach GitHub"; }
   # mac, windows and linux were branches of their own; everything is on main now. A clone that still follows one moves
   # to main by itself, once main has all of it and nothing here is changed or unpushed.
@@ -914,7 +941,7 @@ update)
   LOG=$KIT_STATE/last-update.log; rm -f "$KIT_STATE/apps/last-run.md"
   # JARVIS_KIT_REPORTS_RETIRED: this report shows what install.sh did with files the kit no longer ships (retired.md)
   if ! JARVIS_KIT_KEEP=$KEEP JARVIS_KIT_REPORTS_RETIRED=1 "$KIT_REPO/install.sh" --yes --no-systemd --no-plugins --no-live-background \
-        ${KIT_PROFILE_DIR:+--profile "$KIT_PROFILE_DIR"} > "$LOG" 2>&1; then
+        ${KIT_PROFILE_DIR:+--profile "$KIT_PROFILE_DIR"} > "$LOG" 2>&1 7>&-; then
     g reset --quiet --hard "$OLD"; rm -f "$KEEP"
     tell --title "Jarvis update failed" --level error --file "$LOG" "The kit update didn't apply; nothing changed. The log has why."
     exit 1
@@ -924,7 +951,7 @@ update)
     systemctl --user daemon-reload
     . "$KIT_ENV" 2>/dev/null; for m in ${JARVIS_MODULES:-core}; do
       for u in $(. "$KIT_SRC/modules/$m/module.conf" 2>/dev/null; echo "${UNITS_ENABLE:-}"); do
-        grep -qxF "$u" <<<"$BEFORE" || { systemctl --user enable --now "$u" >/dev/null 2>&1 && ok "switched on $u"; }
+        grep -qxF "$u" <<<"$BEFORE" || { systemctl --user enable --now "$u" >/dev/null 2>&1 7>&- && ok "switched on $u"; }
       done
     done
   fi
