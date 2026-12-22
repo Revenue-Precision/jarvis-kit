@@ -70,6 +70,22 @@ check "...says how fast it is here, and leaves routing for you to switch on" "gr
 check "...a chat that picks it is told it only answers (plain)" "echo 2x5 | MM '$B/jarvis-models' route --json --feature chat --tools some --asked local | jq -e '.name == \"local\" and .plain == true' >/dev/null"
 MM env JARVIS_OLLAMA="$MMF/bin/ollama-standin" "$B/jarvis-kit" setup-local --url "$MMOURL" --model small:1b --routing > "$T/setup-local-routing.out" 2>&1
 check "setup-local --routing switches the router on: a plain simple question goes to this computer, a spoken one stays on Claude" "jq -e '.routing == \"on\" and .features[\"voice:*\"] == \"fast\"' '$MJM' >/dev/null && echo 'What is churn?' | MM '$B/jarvis-models' route --json --feature ask --tools none --runs all | jq -e '.name == \"ollama\" and .run == \"direct\"' >/dev/null && echo 'What is churn?' | MM '$B/jarvis-models' route --json --feature voice:key --tools none --runs all | jq -e '.name == \"fast\"' >/dev/null"
+check "...and sends the text-only calls (brief read aloud, day wrap, where was I, tips, daily question) to it" "jq -e '[.features[\"brief-say\",\"eod\",\"whereami\",\"insights\",\"interview\"]] | all(. == \"ollama\")' '$MJM' >/dev/null"
+MM "$B/jarvis-models" rule eod fast >/dev/null 2>&1
+MM env JARVIS_OLLAMA="$MMF/bin/ollama-standin" "$B/jarvis-kit" setup-local --url "$MMOURL" --model small:1b --routing > /dev/null 2>&1
+check "...but keeps a rule you set yourself for one of them" "jq -e '.features.eod == \"fast\" and .features.whereami == \"ollama\"' '$MJM' >/dev/null"
+kill "$MMOLL" 2>/dev/null
+# a size it picked that is slow here (it doesn't fit beside what is open) steps down, and is measured again
+LOCAL_SERVER_OLLAMA=1 LOCAL_SERVER_SLOW_FIRST=1 python3 "$KIT/tests/models/local-server.py" "$MMF/port-ollama2" & MMOLL=$!
+waitfor "[ -s '$MMF/port-ollama2' ]"; MMOURL2="http://127.0.0.1:$(cat "$MMF/port-ollama2" 2>/dev/null)"; : > "$MMF/ollama.log"
+MM env JARVIS_OLLAMA="$MMF/bin/ollama-standin" JARVIS_TEST_MEM_GB=16 JARVIS_LOCAL_MODEL= "$B/jarvis-kit" setup-local --url "$MMOURL2" > "$T/setup-local-step.out" 2>&1
+check "setup-local: the 9B it picked for 16 GB is slow here, so it takes the 4B and measures that" "grep -qx '$MMOURL2 pull qwen3.5:9b' '$MMF/ollama.log' && grep -qx '$MMOURL2 pull qwen3.5:4b' '$MMF/ollama.log' && grep -q 'trying qwen3.5:4b' '$T/setup-local-step.out' && grep -q 'about 25 tokens a second' '$T/setup-local-step.out'"
+: > "$MMF/ollama.log"; kill "$MMOLL" 2>/dev/null
+LOCAL_SERVER_OLLAMA=1 LOCAL_SERVER_SLOW_FIRST=1 python3 "$KIT/tests/models/local-server.py" "$MMF/port-ollama3" & MMOLL=$!
+waitfor "[ -s '$MMF/port-ollama3' ]"; MMOURL3="http://127.0.0.1:$(cat "$MMF/port-ollama3" 2>/dev/null)"
+MM env JARVIS_OLLAMA="$MMF/bin/ollama-standin" "$B/jarvis-kit" setup-local --url "$MMOURL3" --model qwen3.5:9b > "$T/setup-local-mine.out" 2>&1
+check "...but a model you named stays, with a warning" "! grep -q 'pull qwen3.5:4b' '$MMF/ollama.log' && grep -q 'which is slow' '$T/setup-local-mine.out'"
+for f in brief-say eod whereami insights interview; do MM "$B/jarvis-models" rule "$f" none >/dev/null 2>&1; done
 kill "$MMOLL" 2>/dev/null
 MM "$B/jarvis-models" disconnect ollama >/dev/null 2>&1; MM "$B/jarvis-models" rule 'voice:*' none >/dev/null 2>&1
 MM "$B/jarvis-models" local on --model tiny --url "$MMURL" >/dev/null 2>&1

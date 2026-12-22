@@ -710,10 +710,12 @@ setup-local)
   JM=$HOME/.local/bin/jarvis-models; [ -x "$JM" ] || die "jarvis-models isn't installed: run ./install.sh first"
   if [ "$MAC" = 1 ]; then memb=$(sysctl -n hw.memsize 2>/dev/null || echo 0)
   else memb=$(awk '/^MemTotal:/ {print $2 * 1024}' /proc/meminfo 2>/dev/null || echo 0); fi
-  memgb=$(( (${memb:-0} + 536870912) / 1073741824 ))
+  memgb=$(( (${memb:-0} + 536870912) / 1073741824 )); memgb=${JARVIS_TEST_MEM_GB:-$memgb}   # (tests: pretend memory)
+  LAUTO=0
   if [ -z "$LMODEL" ]; then
     LMODEL=${JARVIS_LOCAL_MODEL:-}
     if [ -z "$LMODEL" ]; then   # what fits beside everything else that is open, not what fits in an empty machine
+      LAUTO=1
       # 16 GB takes the 9B: measured on a 16 GB M3 with the usual apps open, it got 16 of 16 short questions
       # right where the 4B got 12, at 19 tokens a second against 23 (docs/MODELS.md). --model picks another.
       if [ "$memgb" -lt 12 ]; then LMODEL=qwen3.5:2b; elif [ "$memgb" -lt 16 ]; then LMODEL=qwen3.5:4b
@@ -749,11 +751,34 @@ setup-local)
     answers || die "Ollama isn't answering at $LURL. Start it (ollama serve, or open the Ollama app), then run this again"
   fi
   # -- the model, with room for a conversation (Ollama's default window is 4,096 tokens)
-  say_ "  Downloading $LMODEL (a few GB: this is the slow part)"
-  run env OLLAMA_HOST="$LURL" "$OLL" pull "$LMODEL" || die "couldn't download $LMODEL (another one: jarvis-kit setup-local --model NAME; the list is on ollama.com/library)"
-  mfile=$(mktemp "${TMPDIR:-/tmp}/jarvis-local.XXXXXX"); printf 'FROM %s\nPARAMETER num_ctx 32768\n' "$LMODEL" > "$mfile"
-  run env OLLAMA_HOST="$LURL" "$OLL" create jarvis-local -f "$mfile" >/dev/null 2>&1 || { rm -f "$mfile"; die "couldn't prepare the model (ollama create jarvis-local)"; }
-  rm -f "$mfile"
+  local_make() {   # download $LMODEL and make jarvis-local from it
+    say_ "  Downloading $LMODEL (a few GB: this is the slow part)"
+    run env OLLAMA_HOST="$LURL" "$OLL" pull "$LMODEL" || die "couldn't download $LMODEL (another one: jarvis-kit setup-local --model NAME; the list is on ollama.com/library)"
+    mfile=$(mktemp "${TMPDIR:-/tmp}/jarvis-local.XXXXXX"); printf 'FROM %s\nPARAMETER num_ctx 32768\n' "$LMODEL" > "$mfile"
+    run env OLLAMA_HOST="$LURL" "$OLL" create jarvis-local -f "$mfile" >/dev/null 2>&1 || { rm -f "$mfile"; die "couldn't prepare the model (ollama create jarvis-local)"; }
+    rm -f "$mfile"
+  }
+  local_speed() {   # tokens a second jarvis-local writes here, now (the number that decides whether it is any use)
+    curl -s -m 300 "$LURL/api/generate" -d '{"model":"jarvis-local","prompt":"Write three sentences about why follow-up emails matter.","stream":false,"think":false}' 2>/dev/null |
+      python3 -I -c 'import json,sys
+try:
+    d=json.load(sys.stdin); print(round(d["eval_count"]/(d["eval_duration"]/1e9)))
+except Exception: print("")' 2>/dev/null
+  }
+  local_make
+  speed=""
+  if [ "$DRY" != 1 ]; then
+    speed=$(local_speed)
+    # Picked by total memory, but what matters is FREE memory: a 16 GB Mac with a browser, agents and a few
+    # services open had room for the 4B, not the 9B (4 tokens a second and the whole Mac swapping, against 21 and
+    # the same answers on short checks; an M6, December 2026). So a size we picked that turns out slow steps down.
+    while [ "$LAUTO" = 1 ] && [ -n "$speed" ] && [ "$speed" -lt 12 ]; do
+      case $LMODEL in qwen3.5:35b) smaller=qwen3.5:9b ;; qwen3.5:9b) smaller=qwen3.5:4b ;; qwen3.5:4b) smaller=qwen3.5:2b ;; *) break ;; esac
+      warn "$LMODEL writes only about $speed tokens a second here (it doesn't fit beside what is open): trying $smaller"
+      env OLLAMA_HOST="$LURL" "$OLL" stop jarvis-local >/dev/null 2>&1 || true
+      LMODEL=$smaller; local_make; speed=$(local_speed)
+    done
+  fi
   # -- Jarvis: spoken to directly for plain questions (fast), and "answers only" in Jarvis Chat's model menu
   if [ "$DRY" = 1 ]; then
     say_ "  [dry-run] connect it to Jarvis (jarvis-models connect ollama, local on), thinking off, answers only in Jarvis Chat"
@@ -786,12 +811,6 @@ with open(path, "w", encoding="utf-8") as f:
     json.dump(d, f, indent=2, ensure_ascii=False); f.write("\n")
 PY
   ok "Connected: simple questions that need nothing but an answer can go to it"
-  # -- how fast is it here? (the number that decides whether it is any use)
-  speed=$(curl -s -m 300 "$LURL/api/generate" -d '{"model":"jarvis-local","prompt":"Write three sentences about why follow-up emails matter.","stream":false,"think":false}' 2>/dev/null |
-          python3 -I -c 'import json,sys
-try:
-    d=json.load(sys.stdin); print(round(d["eval_count"]/(d["eval_duration"]/1e9)))
-except Exception: print("")' 2>/dev/null)
   if [ -n "$speed" ]; then
     if [ "$speed" -ge 12 ]; then ok "It writes about $speed tokens a second here: a short answer takes a few seconds"
     else warn "It writes only about $speed tokens a second here, which is slow. A smaller one: jarvis-kit setup-local --model qwen3.5:4b, or qwen3.5:2b (and close heavy apps: a model needs free memory)"; fi
@@ -800,6 +819,13 @@ except Exception: print("")' 2>/dev/null)
     "$JM" set routing on >/dev/null 2>&1 && ok "Routing is on: simple questions go to this computer, everything else stays on Claude"
     # a spoken answer shouldn't wait on a model that may be loading
     "$JM" rule 2>/dev/null | grep -q '^ *voice:' || "$JM" rule 'voice:*' fast >/dev/null 2>&1 || true
+    # the calls that are only text (no tools, nothing sent) and fine for a small model: the brief read aloud, the
+    # day wrap, "where was I?", the usage tips and the daily question. They stay on this computer, and go to Claude as
+    # before when it isn't running or fails. A rule someone already set for one of them is kept.
+    for f in brief-say eod whereami insights interview; do
+      "$JM" rule 2>/dev/null | grep -qE "^ *$f[[:space:]]" || "$JM" rule "$f" ollama >/dev/null 2>&1 || true
+    done
+    ok "On this computer from now on: the brief read aloud, the day wrap, \"where was I?\", usage tips, the daily question"
   else
     say_ "  Next: let the router use it:   jarvis-models set routing on   (off again: jarvis-models set routing off)"
   fi

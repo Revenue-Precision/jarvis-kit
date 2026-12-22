@@ -20,6 +20,10 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
         if OLLAMA and self.path == "/api/generate":
+            # LOCAL_SERVER_SLOW_FIRST=N: the first N timed answers come at 5 tokens a second (a model that doesn't fit)
+            H.timed = getattr(H, "timed", 0) + 1
+            if H.timed <= int(os.environ.get("LOCAL_SERVER_SLOW_FIRST") or 0):
+                return self.send(200, {"response": "ok", "eval_count": 10, "eval_duration": 2000000000})
             return self.send(200, {"response": "ok", "eval_count": 50, "eval_duration": 2000000000})
         if self.path == "/v1/chat/completions":
             if LOG:
