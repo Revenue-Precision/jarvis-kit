@@ -35,7 +35,7 @@ Then finish these by hand. The script prints the same list:
 3. Install the packages it lists (`react-markdown`, `remark-gfm`, `sharp`).
 4. Make the docs readable on the server. In `next.config`, set `outputFileTracingIncludes` for
    `/api/admin/marketing/**` to `./docs/**`.
-5. Back up the schema, then apply the migration (for apps whose DB a person runs, list it as a DB step).
+5. Back up the schema, then apply the migration yourself (Jarvis's job, never a person's).
 6. Write `docs/marketing/` (the agents' job). Use PlotRender's as the model.
 7. Run the checks, take screenshots of all five tabs at 1280 and 390 px, and open the PR.
 

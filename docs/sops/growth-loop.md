@@ -67,7 +67,7 @@ The commands: `jarvis-growth status | doctor | config | run <step> [product] [la
   - Its credentials live in the vault as `growth-agent-<product>-<lane>`.
 - **Plus a read-only agent key for `/api/admin/*` GET endpoints** (`Authorization: Bearer $RP_AGENT_ADMIN_KEY`). Every call is logged; the key can't write anything.
 - Both are built by the loop as the first cards ("Agent admin access" for Terrain and for PlotRender).
-  - Creating the account row is a DB step for a person.
+  - Jarvis creates the account and its row himself (backup first).
   - The key goes into `~/.config/jarvis/secrets/growth.env` on the growth host (chmod 600).
 - **Until that exists,** agents read the same numbers from the database. Every session is read-only: the script sets `PGOPTIONS=-c default_transaction_read_only=on`. They say in the report which tab they couldn't open.
 - **Never:** tabs that spend money or touch clients (Terrain `/admin/render-lab`, any "generate" button, Emily's ERP tests).
@@ -140,7 +140,7 @@ The script posts it itself (no AI in the post). If posting fails, the file stays
 - **Install:** `jarvis-kit update` brings the script, the timer, the product configs (`profiles/server/home/.config/jarvis/growth/*.json` in the kit clone; a file of the same name in `~/.config/jarvis/growth/` overrides it) and the skill. It also switches the timer on by itself (it's in the work module's `UNITS_ENABLE`).
   - The first run links the loop skills (`modules/loop/link.sh`) and makes its folders.
   - It never edits `loop.json`, `agents.json` or a repo.
-- **One-off steps on the host** (`jarvis-growth doctor` lists them; a missing checkout is also posted once a week to Hub #jarvis):
+- **One-off steps on the host** (`jarvis-growth doctor` lists them; a missing checkout is also a notice in Jarvis's notifications once a week):
   1. Clone the product repos it names (`gh repo clone …`).
   2. Make sure `~/.config/jarvis/secrets/db-urls.env` holds read-only DB URLs (`RP_DB_URL`, `LAND_TOOLS_POOLER_URL`, …).
   3. Add the products to the jarvis-loop lane that builds them (`terrain`, `plotrender` in Alex's lane; `contratos` is already in Sam's), so `Approved` cards get built.

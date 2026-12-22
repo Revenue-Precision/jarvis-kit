@@ -20,15 +20,15 @@ mulast() { tail -1 "$MU" | jq -r "$1"; }                                   # of 
 mroute() { printf '%s' "$1" | JM route --json "${@:2}"; }                  # mroute PROMPT [options]
 mset() { cp "$KIT/modules/core/home/.config/jarvis/models.json" "$MJF"; rm -f "$HR/.local/state/jarvis/models-reach.json"; for m in "$@"; do JM $m >/dev/null; done; }
 OLDKEYS='["cache_read","cache_write","cost","feature","in","model","ms","ok","out","ts"]'
-ASIS='["-p","hello there","--model","claude-opus-5-5","--tools","","--output-format","json"]'
+ASIS='["-p","hello there","--model","claude-opus-5-6","--tools","","--output-format","json"]'
 
 # ---- what is installed, and the kit's defaults
 check "core installs jarvis-models and seeds models.json with routing off" "[ -x '$H1/.local/bin/jarvis-models' ] && [ \"\$(jq -r .routing '$H1/.config/jarvis/models.json')\" = off ] && grep -qxF 'file $H1/.config/jarvis/models.json' '$H1/.local/share/jarvis-kit/manifest'"
 JM list --json > "$T/models-none.json"; mset; JM list --json > "$T/models-list.json"
 check "the shipped models.json says what the script's own defaults say (with no file, the same list)" "diff <(jq -S 'del(.file)' '$T/models-none.json') <(jq -S 'del(.file)' '$T/models-list.json')"
-check "list --json: routing off; fast, balanced and deep are Claude Haiku, Sonnet and Opus; one local model, switched off" "jq -e '.routing == \"off\" and ([.models[] | [.name, .engine, .model] | join(\" \")] | contains([\"fast claude claude-haiku-5-5\", \"balanced claude claude-sonnet-5-5\", \"deep claude claude-opus-5-5\"])) and (.models[] | select(.name == \"local\") | .engine == \"local\" and .model == \"qwen3-coder\" and .url == \"http://localhost:11434\" and .enabled == false and .available == false) and .table.default == {simple: \"fast\", standard: \"balanced\", complex: \"deep\"}' '$T/models-list.json' >/dev/null"
+check "list --json: routing off; fast, balanced and deep are Claude Haiku, Sonnet and Opus; one local model, switched off" "jq -e '.routing == \"off\" and ([.models[] | [.name, .engine, .model] | join(\" \")] | contains([\"fast claude claude-haiku-5-5\", \"balanced claude claude-sonnet-5-5\", \"deep claude claude-opus-5-6\"])) and (.models[] | select(.name == \"local\") | .engine == \"local\" and .model == \"qwen3-coder\" and .url == \"http://localhost:11434\" and .enabled == false and .available == false) and .table.default == {simple: \"fast\", standard: \"balanced\", complex: \"deep\"}' '$T/models-list.json' >/dev/null"
 check "...every model has the keys Jarvis Chat reads" "jq -e '[.models[] | has(\"name\") and has(\"label\") and has(\"engine\") and has(\"model\") and has(\"enabled\") and has(\"available\")] | all' '$T/models-list.json' >/dev/null"
-check "list in words names the models, the table and the file" "JM list | grep -q 'Routing is off' && JM list | grep -Eq '^  deep +claude +claude-opus-5-5 +ready' && JM list | grep -q 'models.json'"
+check "list in words names the models, the table and the file" "JM list | grep -q 'Routing is off' && JM list | grep -Eq '^  deep +claude +claude-opus-5-6 +ready' && JM list | grep -q 'models.json'"
 HOME=$H1 "$H1/.local/bin/jarvis-models" set routing suggest >/dev/null
 HOME=$H1 ./install.sh --modules core --yes --no-systemd --no-plugins --name Sam --voice af_heart > "$T/core-models-again.log" 2>&1
 check "installing again never replaces your models.json" "[ \"\$(jq -r .routing '$H1/.config/jarvis/models.json')\" = suggest ]"
@@ -38,9 +38,9 @@ HOME=$H1 "$H1/.local/bin/jarvis-models" set routing off >/dev/null
 
 # ---- routing off (as shipped): claude is run exactly as asked
 rm -f "$MJF" "$MB/jarvis-models.away"; mv "$MB/jarvis-models" "$MB/jarvis-models.away"; : > "$MFX/claude.jsonl"
-out=$(JC t-none -p "hello there" --model claude-opus-5-5 --tools "" </dev/null); a0=$(mlast '.args | tojson'); k0=$(mulast 'keys | tojson')
+out=$(JC t-none -p "hello there" --model claude-opus-5-6 --tools "" </dev/null); a0=$(mlast '.args | tojson'); k0=$(mulast 'keys | tojson')
 mv "$MB/jarvis-models.away" "$MB/jarvis-models"; mset
-out1=$(JC t-off -p "hello there" --model claude-opus-5-5 --tools "" </dev/null); a1=$(mlast '.args | tojson'); k1=$(mulast 'keys | tojson')
+out1=$(JC t-off -p "hello there" --model claude-opus-5-6 --tools "" </dev/null); a1=$(mlast '.args | tojson'); k1=$(mulast 'keys | tojson')
 check "without jarvis-models: the arguments are the caller's, and the usage line has the keys it always had" "[ \"\$out\" = ok ] && [ '$a0' = '$ASIS' ] && [ '$k0' = '$OLDKEYS' ]"
 check "routing off: the same arguments, the same usage keys, nothing in claude's environment" "[ \"\$out1\" = ok ] && [ '$a1' = '$a0' ] && [ '$k1' = '$OLDKEYS' ] && [ \"\$(mlast '[.base, .token, .key, .model_env] | join(\"|\")')\" = '||unset|' ]"
 printf 'line one\n  line two\n\n' > "$T/models-stdin.txt"
@@ -51,37 +51,37 @@ check "...the router's hint (JARVIS_ROUTE_TEXT) never reaches claude" "[ \"\$(ml
 
 # ---- suggest: nothing changes, the usage line says what it would have picked
 mset "set routing suggest" "rule t-* auto"
-JC t-sug -p "What's the capital of Portugal?" --model claude-opus-5-5 --tools "" </dev/null >/dev/null
-check "suggest: claude runs as asked; the usage line adds suggest, suggest_model, tier and type" "[ \"\$(mmodel)\" = claude-opus-5-5 ] && [ \"\$(mulast '[.suggest, .suggest_model, .tier, .type, .ok] | join(\" \")')\" = 'fast claude-haiku-5-5 simple chat true' ] && [ \"\$(mulast 'has(\"route\") or has(\"routed_from\")')\" = false ]"
+JC t-sug -p "What's the capital of Portugal?" --model claude-opus-5-6 --tools "" </dev/null >/dev/null
+check "suggest: claude runs as asked; the usage line adds suggest, suggest_model, tier and type" "[ \"\$(mmodel)\" = claude-opus-5-6 ] && [ \"\$(mulast '[.suggest, .suggest_model, .tier, .type, .ok] | join(\" \")')\" = 'fast claude-haiku-5-5 simple chat true' ] && [ \"\$(mulast 'has(\"route\") or has(\"routed_from\")')\" = false ]"
 
 # ---- on: calls that name no model are judged, in English and in Portuguese
 mset "set routing on"
 mjudge() { JC "$1" -p "$2" --tools "" </dev/null >/dev/null; echo "$(mmodel) $(mulast '[.route, .tier, .type] | join(" ")')"; }
 check "on, English: a short question goes to the fast model" "[ \"\$(mjudge ask \"What's the capital of Portugal?\")\" = 'claude-haiku-5-5 fast simple chat' ]"
 check "on, English: a task with one heavy word goes to the balanced model" "[ \"\$(mjudge ask 'Plan my week around the three client meetings')\" = 'claude-sonnet-5-5 balanced standard chat' ]"
-check "on, English: a refactor with a design goes to the deep model" "[ \"\$(mjudge ask 'Refactor the billing module to separate invoice generation from tax calculation, and design the new interfaces')\" = 'claude-opus-5-5 deep complex code' ]"
+check "on, English: a refactor with a design goes to the deep model" "[ \"\$(mjudge ask 'Refactor the billing module to separate invoice generation from tax calculation, and design the new interfaces')\" = 'claude-opus-5-6 deep complex code' ]"
 check "on, Portuguese: a two-sentence summary goes to the fast model" "[ \"\$(mjudge ask 'Resume este email em duas frases: Olá, a reunião passou para sexta às 10h.')\" = 'claude-haiku-5-5 fast simple summarise' ]"
 check "on, Portuguese: a proposal to write from notes goes to the balanced model" "[ \"\$(mjudge ask 'Escreve uma proposta para o cliente novo com âmbito, prazos e preços, com base nestas notas: o cliente quer um site novo com loja online, integração com o sistema de faturação que já usa, formação para a equipa de três pessoas e manutenção mensal durante o primeiro ano; o orçamento ronda os quinze mil euros e gostava de arrancar em janeiro, com uma primeira versão pronta antes da feira de março, e pediu duas opções de preço para comparar com a outra agência que já lhe enviou a proposta dela.')\" = 'claude-sonnet-5-5 balanced standard write' ]"
-check "on, Portuguese: why it fails, investigate and fix goes to the deep model" "[ \"\$(mjudge ask 'Porque é que o deploy falha? Investiga e corrige.')\" = 'claude-opus-5-5 deep complex code' ]"
-check "...a routed call that named no model: --model is added, and the usage line says what was picked (routed_from is empty)" "[ \"\$(mlast '.args | tojson')\" = '[\"-p\",\"Porque é que o deploy falha? Investiga e corrige.\",\"--tools\",\"\",\"--model\",\"claude-opus-5-5\",\"--output-format\",\"json\"]' ] && [ \"\$(mulast '[.route, .routed_model, .routed_from, .engine, .model] | join(\"|\")')\" = 'deep|claude-opus-5-5||claude|claude-opus-5-5' ]"
+check "on, Portuguese: why it fails, investigate and fix goes to the deep model" "[ \"\$(mjudge ask 'Porque é que o deploy falha? Investiga e corrige.')\" = 'claude-opus-5-6 deep complex code' ]"
+check "...a routed call that named no model: --model is added, and the usage line says what was picked (routed_from is empty)" "[ \"\$(mlast '.args | tojson')\" = '[\"-p\",\"Porque é que o deploy falha? Investiga e corrige.\",\"--tools\",\"\",\"--model\",\"claude-opus-5-6\",\"--output-format\",\"json\"]' ] && [ \"\$(mulast '[.route, .routed_model, .routed_from, .engine, .model] | join(\"|\")')\" = 'deep|claude-opus-5-6||claude|claude-opus-5-6' ]"
 printf 'Refactor the billing module and design the new interfaces.\n' | JC ask -p --tools "" >/dev/null
-check "the prompt on stdin is judged too, and still reaches claude unchanged" "[ \"\$(mmodel)\" = claude-opus-5-5 ] && [ \"\$(mlast .stdin)\" = 'Refactor the billing module and design the new interfaces.' ]"
-JC eod -p "What's the capital of Portugal?" --model claude-opus-5-5 --tools "" </dev/null >/dev/null
-check "on: a script that names a model keeps it when no rule covers it (the arguments are untouched)" "[ \"\$(mlast '.args | tojson')\" = '[\"-p\",\"What'\\''s the capital of Portugal?\",\"--model\",\"claude-opus-5-5\",\"--tools\",\"\",\"--output-format\",\"json\"]' ] && [ \"\$(mulast '[.route, .tier, has(\"routed_from\")] | join(\" \")')\" = 'deep simple false' ]"
+check "the prompt on stdin is judged too, and still reaches claude unchanged" "[ \"\$(mmodel)\" = claude-opus-5-6 ] && [ \"\$(mlast .stdin)\" = 'Refactor the billing module and design the new interfaces.' ]"
+JC eod -p "What's the capital of Portugal?" --model claude-opus-5-6 --tools "" </dev/null >/dev/null
+check "on: a script that names a model keeps it when no rule covers it (the arguments are untouched)" "[ \"\$(mlast '.args | tojson')\" = '[\"-p\",\"What'\\''s the capital of Portugal?\",\"--model\",\"claude-opus-5-6\",\"--tools\",\"\",\"--output-format\",\"json\"]' ] && [ \"\$(mulast '[.route, .tier, has(\"routed_from\")] | join(\" \")')\" = 'deep simple false' ]"
 JM rule 'eod*' fast >/dev/null
-JC eod -p "Wrap up my day: what got done, what is still open, what is first tomorrow" --model claude-opus-5-5 --tools "" </dev/null >/dev/null
-check "a feature rule sends those calls to the model it names, in place" "[ \"\$(mlast '.args[2:4] | tojson')\" = '[\"--model\",\"claude-haiku-5-5\"]' ] && [ \"\$(mulast '[.route, .routed_from] | join(\" \")')\" = 'fast claude-opus-5-5' ] && JM rule | grep -qx 'eod\\*	fast'"
-JC eod -p "hi" --model=claude-opus-5-5 --tools "" </dev/null >/dev/null
+JC eod -p "Wrap up my day: what got done, what is still open, what is first tomorrow" --model claude-opus-5-6 --tools "" </dev/null >/dev/null
+check "a feature rule sends those calls to the model it names, in place" "[ \"\$(mlast '.args[2:4] | tojson')\" = '[\"--model\",\"claude-haiku-5-5\"]' ] && [ \"\$(mulast '[.route, .routed_from] | join(\" \")')\" = 'fast claude-opus-5-6' ] && JM rule | grep -qx 'eod\\*	fast'"
+JC eod -p "hi" --model=claude-opus-5-6 --tools "" </dev/null >/dev/null
 check "...also when the model was given as --model=NAME" "[ \"\$(mlast '.args[2]')\" = '--model=claude-haiku-5-5' ]"
 JM rule 'eod*' none >/dev/null; JM rule 'brief*' auto >/dev/null
-JC brief-say -p "Resume isto numa frase: correu tudo bem hoje." --model claude-opus-5-5 --tools "" </dev/null >/dev/null
+JC brief-say -p "Resume isto numa frase: correu tudo bem hoje." --model claude-opus-5-6 --tools "" </dev/null >/dev/null
 check "a rule can say auto: those calls are judged one by one (rule ... none drops a rule)" "[ \"\$(mmodel)\" = claude-haiku-5-5 ] && ! JM rule | grep -q '^eod'"
 check "a rule for a model that doesn't exist is refused, in plain words" "! JM rule 'x*' turbo 2>'$T/models-rule.err' && grep -q \"There's no model called turbo\" '$T/models-rule.err'"
 JM set override on >/dev/null
-JC whereami -p "What's the capital of Portugal?" --model claude-opus-5-5 --tools "" </dev/null >/dev/null; mo1=$(mmodel)
-JC agent:shop -p "What's the capital of Portugal?" --model claude-opus-5-5 --tools "" </dev/null >/dev/null; mo2=$(mmodel)
+JC whereami -p "What's the capital of Portugal?" --model claude-opus-5-6 --tools "" </dev/null >/dev/null; mo1=$(mmodel)
+JC agent:shop -p "What's the capital of Portugal?" --model claude-opus-5-6 --tools "" </dev/null >/dev/null; mo2=$(mmodel)
 JC agent:shop -p "Refactor the importer and design the new schema" --model claude-haiku-5-5 --tools "" </dev/null >/dev/null; mo3=$(mmodel)
-check "override on: every call is judged; a pinned feature never gets less than its script asks for (more is fine)" "[ '$mo1' = claude-haiku-5-5 ] && [ '$mo2' = claude-opus-5-5 ] && [ '$mo3' = claude-opus-5-5 ]"
+check "override on: every call is judged; a pinned feature never gets less than its script asks for (more is fine)" "[ '$mo1' = claude-haiku-5-5 ] && [ '$mo2' = claude-opus-5-6 ] && [ '$mo3' = claude-opus-5-6 ]"
 JM set override off >/dev/null
 JC ask -p "What's the capital of Portugal?" --resume 123e4567-e89b-12d3-a456-426614174000 </dev/null >/dev/null
 check "a call with tools and one that resumes a conversation stay on Claude" "[ \"\$(mmodel)\" = claude-haiku-5-5 ] && [ \"\$(mlast .base)\" = '' ]"
@@ -94,13 +94,13 @@ check "route --json has every key, and names the engine as list does" "jq -e 'ha
 check "route: sonnet, opus and haiku are understood as the models you list (no change when the pick is the same)" "[ \"\$(mroute 'Plan my week around the three client meetings' --asked sonnet --feature brief | jq -r '[.name, .changed] | join(\" \")')\" = 'balanced false' ]"
 check "explain says it in words: the model, the task, why, and that routing is off when it is" "JM explain 'Resume este email em duas frases: está tudo bem.' | grep -q '^Model: fast: Fast (Claude Haiku) \\[claude-haiku-5-5\\]' && JM explain 'Resume este email em duas frases: está tudo bem.' | grep -q '^Task:  summarise, simple' && JM explain 'open Safari' | grep -q '^Why:   simple ops task' && (mset; JM explain hi | grep -q 'Routing is off')"
 mset "set routing on"; echo '{"routing": "on", "models": ' > "$MJF"
-mroute "Refactor it all" --asked claude-opus-5-5 --feature x > "$T/models-broken.json"; rc=$?
-check "a models.json that can't be read: route still exits 0 with the model asked for, unchanged, and says why" "[ $rc = 0 ] && jq -e '.model == \"claude-opus-5-5\" and .changed == false and .env == {} and (.why | test(\"models.json can.t be read\"))' '$T/models-broken.json' >/dev/null"
-: > "$MFX/claude.jsonl"; JC ask -p "hello there" --model claude-opus-5-5 --tools "" </dev/null >/dev/null
+mroute "Refactor it all" --asked claude-opus-5-6 --feature x > "$T/models-broken.json"; rc=$?
+check "a models.json that can't be read: route still exits 0 with the model asked for, unchanged, and says why" "[ $rc = 0 ] && jq -e '.model == \"claude-opus-5-6\" and .changed == false and .env == {} and (.why | test(\"models.json can.t be read\"))' '$T/models-broken.json' >/dev/null"
+: > "$MFX/claude.jsonl"; JC ask -p "hello there" --model claude-opus-5-6 --tools "" </dev/null >/dev/null
 check "...and jarvis-claude runs claude exactly as asked" "[ \"\$(mlast '.args | tojson')\" = '$ASIS' ] && [ \"\$(mulast 'keys | tojson')\" = '$OLDKEYS' ]"
 check "...list says what is wrong and shows the kit's defaults; set refuses to write over it" "JM list --json | jq -e '.routing == \"off\" and (.error | test(\"can.t be read\")) and (.models | length == 4)' >/dev/null && ! JM set routing on 2>'$T/models-set.err' && grep -q 'Fix it, or move it away' '$T/models-set.err' && grep -q '\"routing\": \"on\", \"models\": \$' '$MJF'"
 mset "set routing on"
-check "route with a prompt file that isn't there, or options it doesn't know: exit 0 and the model asked for" "[ \"\$(JM route --json --asked claude-opus-5-5 --prompt-file '$T/nope.txt' --what ever </dev/null | jq -r '[.model, .changed] | join(\" \")')\" = 'claude-opus-5-5 false' ]"
+check "route with a prompt file that isn't there, or options it doesn't know: exit 0 and the model asked for" "[ \"\$(JM route --json --asked claude-opus-5-6 --prompt-file '$T/nope.txt' --what ever </dev/null | jq -r '[.model, .changed] | join(\" \")')\" = 'claude-opus-5-6 false' ]"
 t0=$(date +%s%N); for _ in 1 2 3 4 5; do mroute "What's the capital of Portugal?" --tools none >/dev/null; done; mms=$(( ($(date +%s%N) - t0) / 5000000 ))
 check "route is quick (${mms} ms a call here; the aim is under 150, the check allows a busy machine 600)" "[ $mms -lt 600 ]"
 
@@ -120,11 +120,11 @@ JC ask -p "What's the capital of Portugal?" </dev/null >/dev/null; ml1="$(mmodel
 JC ask -p "What's the capital of Portugal?" --tools "" --allowedTools mcp__claude_ai_Gmail__search_threads </dev/null >/dev/null; ml2="$(mmodel)|$(mlast .base)"
 JC ask -p "Refactor the billing module and design the new interfaces" --tools "" </dev/null >/dev/null; ml3="$(mmodel)|$(mlast .base)"
 JC ask -p "What is in the screenshot at /tmp/shot.png?" --tools "" </dev/null >/dev/null; ml4="$(mmodel)|$(mlast .base)"
-check "...but not a call that may use tools or a connector, has something attached, or is heavy work: those stay on Claude" "[ '$ml1' = 'claude-haiku-5-5|' ] && [ '$ml2' = 'claude-haiku-5-5|' ] && [ '$ml3' = 'claude-opus-5-5|' ] && [ '$ml4' = 'claude-haiku-5-5|' ]"
-JARVIS_ROUTE_TEXT="What's the capital of Portugal?" JC do:voice -p "long rules... JOB: What's the capital of Portugal?" --model claude-opus-5-5 --permission-mode acceptEdits --allowedTools Read Edit </dev/null >/dev/null
-check "a background job (do:*) is judged by the job itself, never goes to a model without tools, and never below balanced" "[ \"\$(mmodel)\" = claude-sonnet-5-5 ] && [ \"\$(mlast .base)\" = '' ] && [ \"\$(mulast '[.route, .routed_from] | join(\" \")')\" = 'balanced claude-opus-5-5' ]"
-JARVIS_ROUTE_TEXT="review my agents" JC do:agents-review -p "rules... JOB: review my agents" --model claude-opus-5-5 --allowedTools Read </dev/null >/dev/null
-check "...and the agents review and its changes (do:agents-*) keep the model their script asks for" "[ \"\$(mmodel)\" = claude-opus-5-5 ]"
+check "...but not a call that may use tools or a connector, has something attached, or is heavy work: those stay on Claude" "[ '$ml1' = 'claude-haiku-5-5|' ] && [ '$ml2' = 'claude-haiku-5-5|' ] && [ '$ml3' = 'claude-opus-5-6|' ] && [ '$ml4' = 'claude-haiku-5-5|' ]"
+JARVIS_ROUTE_TEXT="What's the capital of Portugal?" JC do:voice -p "long rules... JOB: What's the capital of Portugal?" --model claude-opus-5-6 --permission-mode acceptEdits --allowedTools Read Edit </dev/null >/dev/null
+check "a background job (do:*) is judged by the job itself, never goes to a model without tools, and never below balanced" "[ \"\$(mmodel)\" = claude-sonnet-5-5 ] && [ \"\$(mlast .base)\" = '' ] && [ \"\$(mulast '[.route, .routed_from] | join(\" \")')\" = 'balanced claude-opus-5-6' ]"
+JARVIS_ROUTE_TEXT="review my agents" JC do:agents-review -p "rules... JOB: review my agents" --model claude-opus-5-6 --allowedTools Read </dev/null >/dev/null
+check "...and the agents review and its changes (do:agents-*) keep the model their script asks for" "[ \"\$(mmodel)\" = claude-opus-5-6 ]"
 # one engine only (Jarvis Chat: each engine keeps its own conversation)
 check "route --engine claude keeps the choice among the Claude models, tier by tier" "[ \"\$(mroute \"What's the capital of Portugal?\" --tools none --engine claude | jq -r '[.name, .engine] | join(\" \")')\" = 'fast claude' ] && [ \"\$(mroute 'Refactor the billing module and design the new interfaces' --tools none --engine claude --asked claude-haiku-5-5 | jq -r '[.name, .engine, .changed] | join(\" \")')\" = 'deep claude true' ]"
 check "route --engine local keeps even heavy work, and a thread that uses tools, on the local model" "[ \"\$(mroute 'Refactor the billing module and design the new interfaces' --tools none --engine local | jq -r '[.name, .engine, .tier, .env.ANTHROPIC_BASE_URL] | join(\" \")')\" = 'local local complex $MURL' ] && [ \"\$(mroute 'And now fix the bug' --tools some --engine local --asked tiny | jq -r '[.name, .engine, .changed] | join(\" \")')\" = 'local local false' ]"
@@ -167,7 +167,7 @@ check "local off: nothing goes there any more" "jq -e '.models.local.enabled == 
 # ---- the usage log still reads, and says what was picked
 MR "$MB/jarvis-stats" --json all > "$T/models-stats.json" 2>/dev/null
 check "jarvis-stats still reads usage.jsonl with the new fields in it" "jq -e --argjson n \"\$(wc -l < '$MU')\" '.claudeCalls == \$n and (.features | length) > 3' '$T/models-stats.json' >/dev/null && MR '$MB/jarvis-stats' all | grep -q 'By feature'"
-check "jarvis-models log shows the last calls it looked at" "JM log 50 | grep -Eq 'do:voice +standard chat +balanced instead of claude-opus-5-5' && JM log 50 | grep -q 'local (the call named no model); that failed, so it ran as the caller asked' && JM log --json | jq -e 'length > 5' >/dev/null"
+check "jarvis-models log shows the last calls it looked at" "JM log 50 | grep -Eq 'do:voice +standard chat +balanced instead of claude-opus-5-6' && JM log 50 | grep -q 'local (the call named no model); that failed, so it ran as the caller asked' && JM log --json | jq -e 'length > 5' >/dev/null"
 
 # ---- jarvis-do: with routing on, the job decides the model; off, it is Opus as before
 mset; printf 'JARVIS_USER_NAME="Sam"\n' > "$HR/.config/jarvis/kit.env"; : > "$MFX/claude.jsonl"
@@ -177,9 +177,9 @@ JM set routing on >/dev/null
 MDO "research the cheapest 1TB NVMe in the UK"; md1="$(mmodel) $(mlast .base)"
 MDO "find out why the importer fails on big files, refactor it and design a streaming version"; md2=$(mmodel)
 MDO --read-only --no-send "summarise the notes in this folder"; md3="$(mmodel) $(mlast '.args | index("--permission-mode") as $i | .[$i + 1]')"
-check "jarvis-do, routing off: Opus, as before" "[ '$md0' = claude-opus-5-5 ]"
-check "jarvis-do, routing on: a lookup runs on the balanced model, a hard job on the deep one, a light read-only one never below balanced" "[ '$md1' = 'claude-sonnet-5-5 ' ] && [ '$md2' = claude-opus-5-5 ] && [ '$md3' = 'claude-sonnet-5-5 default' ]"
-check "...and the job's usage line says where it came from" "[ \"\$(mulast '[.feature, .route, .routed_from] | join(\" \")')\" = 'do:manual balanced claude-opus-5-5' ]"
+check "jarvis-do, routing off: Opus, as before" "[ '$md0' = claude-opus-5-6 ]"
+check "jarvis-do, routing on: a lookup runs on the balanced model, a hard job on the deep one, a light read-only one never below balanced" "[ '$md1' = 'claude-sonnet-5-5 ' ] && [ '$md2' = claude-opus-5-6 ] && [ '$md3' = 'claude-sonnet-5-5 default' ]"
+check "...and the job's usage line says where it came from" "[ \"\$(mulast '[.feature, .route, .routed_from] | join(\" \")')\" = 'do:manual balanced claude-opus-5-6' ]"
 
 # ---- how a task is judged: a table of prompts, English and Portuguese
 cat > "$T/models-judge.py" <<'PY'

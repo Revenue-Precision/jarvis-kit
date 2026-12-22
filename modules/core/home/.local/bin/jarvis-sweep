@@ -1,0 +1,976 @@
+#!/usr/bin/env python3
+"""jarvis-sweep — Jarvis gets 1% better every day: it looks for what got in your way, fixes the small safe things
+itself, keeps a log of whether each fix held, and guesses what you'll want next.
+
+  jarvis-sweep run [--dry] [--no-ai]   the daily sweep (jarvis-sweep.timer, 05:00; on the next wake if asleep)
+                                       --dry: look and print, change nothing, no Claude run; --no-ai: no Claude run
+  jarvis-sweep signals [--json]        only gather what it looks at, and print it (reads only)
+  jarvis-sweep brief                   the lines for this morning's brief (empty when no sweep ran in the last 24 h)
+  jarvis-sweep show                    the latest sweep note
+  jarvis-sweep log [--json]            what it fixed, and whether each fix held
+  jarvis-sweep undo <id>               take back a fix it made on this computer (a unit drop-in)
+
+What it looks at (all on this computer, read only):
+  - the jarvis-* systemd user jobs: failures (and failures right after a boot), CPU time, and jobs that do the same
+    work over and over (journalctl --user);
+  - For you (jarvis-human): steps that pile up, repeat or go stale;
+  - what you typed to Claude Code in the last day (~/.claude/projects/*/*.jsonl, your own messages only): when you
+    corrected or complained ("stop", "why", "again", "still broken"), and what you worked on, and when;
+  - yesterday's window and focus timeline, when self-tracking is on (jarvis-self-report day);
+  - your open tasks and yesterday's commits, for the guess at today.
+
+What it may fix by itself:
+  - on this computer: a job that fails after a boot because the drive it needs isn't mounted yet gets a drop-in that
+    waits for it (backed up in the log; jarvis-sweep undo takes it back);
+  - in the kit: one small, safe change per day, made by a Claude run on a branch of the kit clone, checked with
+    tests/scrub.sh and tests/run.sh, and merged into dev as a pull request when they pass. Only when the clone is
+    clean, on dev or main, nobody has touched it for 20 minutes, and you can push to it.
+  Never: anything that sends a message, spends money, deletes data, or changes what other people's computers do by
+  default. Anything bigger is written down as a suggestion.
+
+Where it goes: the morning brief reads `jarvis-sweep brief` (at most 3 short lines and what was fixed); if the
+brief is already made, the lines are added to it. The note is <briefs>/jarvis/<date>-sweep.md (Jarvis Chat's
+Agents tab shows it). The log is ~/.local/state/jarvis/sweep/ledger.jsonl: a fix whose problem comes back is marked
+"came back" and is not made again the same way.
+
+Settings (kit.env): JARVIS_SWEEP=0 switches it off; JARVIS_SWEEP_FIX=0 only reports (no fixes); JARVIS_SWEEP_KIT_PR=0
+makes no kit pull requests; JARVIS_SWEEP_CHATS=0 doesn't read your Claude Code messages; JARVIS_SWEEP_MODEL (default
+claude-opus-5-6). Nothing leaves this computer except the one Claude run on your own account.
+"""
+import datetime as dt, difflib, fcntl, hashlib, json, os, re, shutil, subprocess, sys, time
+from collections import Counter, defaultdict
+from pathlib import Path
+
+H = Path.home()
+BIN = H / ".local/bin"
+UNITS = H / ".config/systemd/user"
+STATE = Path(os.environ.get("JARVIS_SWEEP_STATE") or H / ".local/state/jarvis/sweep")
+LEDGER = STATE / "ledger.jsonl"
+NOW = time.time()
+TODAY = dt.date.today()
+DAY = 86400
+
+
+def kit_env():
+    env = {}
+    for f in (H / ".config/jarvis/kit.env",):
+        try:
+            for line in f.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    env[k.strip()] = os.path.expandvars(v.strip().strip('"').strip("'"))
+        except OSError:
+            pass
+    return env
+
+
+ENV = kit_env()
+ME = ENV.get("JARVIS_USER_NAME") or "you"
+WORK = Path(ENV.get("JARVIS_WORK_DIR") or H / "Work")
+BRIEFS = Path(ENV.get("JARVIS_BRIEFS_DIR") or WORK / "briefs")
+MODEL = ENV.get("JARVIS_SWEEP_MODEL") or "claude-opus-5-6"
+
+
+def on(name, default="1"):
+    return (os.environ.get(name) or ENV.get(name) or default) != "0"
+
+
+def run(cmd, timeout=60, cwd=None):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd)
+        return p.returncode, p.stdout, p.stderr
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, "", str(e)
+
+
+def short(s, n=200):
+    s = " ".join(str(s or "").split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def iso(t):
+    return dt.datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M")
+
+
+# ------------------------------------------------------------------ the jobs (systemd user units)
+def cpu_seconds(text):
+    """'1min 2.345s' / '123ms' / '1h 4min' / '4.5s' → seconds."""
+    total = 0.0
+    for num, unit in re.findall(r"([\d.]+)\s*(ms|us|µs|s|min|h)\b", text):
+        total += float(num) * {"ms": 0.001, "us": 1e-6, "µs": 1e-6, "s": 1, "min": 60, "h": 3600}[unit]
+    return total
+
+
+def message(e):
+    m = e.get("MESSAGE", "")
+    if isinstance(m, list):   # journald gives non-UTF-8 messages as a list of bytes
+        m = bytes(x for x in m if isinstance(x, int) and 0 <= x < 256).decode("utf-8", "replace")
+    return str(m)
+
+
+def journal(days=7):
+    if not shutil.which("journalctl"):
+        return [], []
+    _, out, _ = run(["journalctl", "--user", "-o", "json", "--no-pager", "--since", f"@{int(NOW - days * DAY)}",
+                     "--user-unit=jarvis-*", "--user-unit=brief-watch*"], timeout=120)
+    entries = []
+    for line in out.splitlines():
+        try:
+            entries.append(json.loads(line))
+        except ValueError:
+            pass
+    _, bout, _ = run(["journalctl", "--user", "--list-boots", "-o", "json", "--no-pager"], timeout=30)
+    try:
+        boots = json.loads(bout or "[]")
+    except ValueError:
+        boots = []
+    return entries, boots
+
+
+def units_signals(days=7):
+    """Per jarvis-* unit: runs, CPU, failures (and right after boot), and whether its runs print the same thing."""
+    entries, boots = journal(days)
+    boot_start = {b.get("boot_id"): int(b.get("first_entry", 0)) / 1e6 for b in boots if isinstance(b, dict)}
+    U = defaultdict(lambda: {"runs": [], "fails": [], "cpu24": 0.0, "cpu7": 0.0, "out": []})
+    current = {}
+    for e in entries:
+        ts = int(e.get("__REALTIME_TIMESTAMP", 0)) / 1e6
+        own = e.get("_SYSTEMD_USER_UNIT", "")
+        unit = e.get("USER_UNIT") or own
+        if not unit or not re.match(r"^(jarvis-|brief-watch)", unit):
+            continue
+        unit = re.sub(r"-\d{6}(-\d+)?\.service$", ".service", unit)   # one agent's runs (jarvis-agent-<name>-<time>-<pid>) count together
+        u, msg = U[unit], message(e)
+        from_systemd = bool(e.get("USER_UNIT")) or e.get("SYSLOG_IDENTIFIER") == "systemd"
+        if from_systemd:
+            if msg.startswith("Starting "):
+                current[unit], u["out"] = [], []   # a failure is explained by its own run's lines
+            m = re.search(r"Consumed (.+?) CPU time", msg)
+            if m:
+                c = cpu_seconds(m.group(1))
+                u["cpu7"] += c
+                if ts > NOW - DAY:
+                    u["cpu24"] += c
+                u["runs"].append({"at": ts, "cpu": c, "out": hashlib.sha1("\n".join(current.get(unit, [])).encode()).hexdigest()[:10]
+                                  if current.get(unit) else "",
+                                  # it started but declined to work ("weekend: x not run"): a job that only ever does this never runs
+                                  "skipped": any(re.search(r"\bnot run\b", x) for x in current.get(unit, []))})
+                current.pop(unit, None)
+            if msg.startswith("Starting ") or re.search(r"Main process exited", msg):
+                u["exit"] = msg
+            if "Failed with result" in msg or re.search(r"Failed at step|status=203/EXEC", msg):
+                # stopped on purpose (systemctl stop, a newer run replacing it: SIGTERM/INT/HUP) is not the job failing
+                if "result 'signal'" in msg and re.search(r"status=(1/HUP|2/INT|15/TERM)\b", u.get("exit", "")):
+                    pass
+                elif "Failed with result" in msg:
+                    bs = boot_start.get(e.get("_BOOT_ID"))
+                    ctx = [x for x in u["out"][-4:]]
+                    u["fails"].append({"at": ts, "boot": bool(bs and 0 <= ts - bs < 300), "why": short(" | ".join(ctx), 300)})
+                else:
+                    u["out"].append(msg)
+        else:
+            txt = re.sub(r"\d", "0", msg)   # the same work prints the same lines, give or take numbers and times
+            current.setdefault(unit, []).append(txt)
+            u["out"] = (u["out"] + [msg])[-6:]
+    found, table = [], []
+    for unit, u in sorted(U.items()):
+        f48 = [f for f in u["fails"] if f["at"] > NOW - 2 * DAY]
+        runs24 = [r for r in u["runs"] if r["at"] > NOW - DAY]
+        table.append({"unit": unit, "runs24": len(runs24), "cpu24_s": round(u["cpu24"]), "cpu7_s": round(u["cpu7"]),
+                      "fails48": len(f48), "fails7": len(u["fails"])})
+        if f48:
+            last = f48[-1]
+            boot = [f for f in f48 if f["boot"]]
+            if boot:
+                found.append({"key": f"unit-boot-race:{unit}", "unit": unit, "last": last["at"], "why": boot[-1]["why"],
+                              "line": f"{unit} failed {len(boot)}× right after a boot: {short(boot[-1]['why'], 160)}"})
+            if len(f48) >= 2 or not boot:
+                found.append({"key": f"unit-failing:{unit}", "unit": unit, "last": last["at"], "why": last["why"],
+                              "line": f"{unit} failed {len(f48)}× in 48 h (7 days: {len(u['fails'])}): {short(last['why'], 160)}"})
+        if u["cpu24"] >= 600:
+            found.append({"key": f"unit-cpu:{unit}", "unit": unit, "last": runs24[-1]["at"] if runs24 else NOW,
+                          "line": f"{unit} used {round(u['cpu24'] / 60)} min of CPU in 24 h over {len(runs24)} runs"})
+        if len(u["runs"]) >= 1 and all(r.get("skipped") for r in u["runs"]):
+            found.append({"key": f"unit-never-runs:{unit}", "unit": unit, "last": u["runs"][-1]["at"],
+                          "line": f"{unit} started {len(u['runs'])}× in 7 days and each time printed 'not run': it is scheduled "
+                                  f"for when it isn't allowed to work (e.g. a weekend job under weekends-off), so it never runs: "
+                                  f"{short(u['out'][-1] if u['out'] else '', 140)}"})
+        outs = [r["out"] for r in runs24 if r["out"]]   # a quiet check that prints nothing is fine; work that prints is not
+        if len(runs24) >= 8 and u["cpu24"] >= 10 * len(runs24):
+            same = Counter(outs).most_common(1)[0][1] if outs else 0
+            if same >= len(runs24) * 0.8:
+                found.append({"key": f"unit-repeat:{unit}", "unit": unit, "last": runs24[-1]["at"],
+                              "line": f"{unit} ran {len(runs24)}× in 24 h printing the same thing each time and used "
+                                      f"{round(u['cpu24'] / 60, 1)} min of CPU: probably repeating identical work"})
+    if shutil.which("systemctl"):
+        _, out, _ = run(["systemctl", "--user", "--failed", "--plain", "--no-legend", "--no-pager"], timeout=20)
+        for line in out.splitlines():
+            unit = line.split()[0] if line.split() else ""
+            if unit.startswith("jarvis-") and not any(f.get("unit") == unit for f in found):
+                found.append({"key": f"unit-failing:{unit}", "unit": unit, "last": NOW, "line": f"{unit} is in the failed state now"})
+    table.sort(key=lambda r: -r["cpu24_s"])
+    return found, table[:15]
+
+
+# ------------------------------------------------------------------ For you
+def norm(t):
+    return re.sub(r"[^a-z ]+", " ", (t or "").lower()).split()
+
+
+def foryou_signals():
+    if not (BIN / "jarvis-human").exists():
+        return [], {}
+    rc, out, _ = run([str(BIN / "jarvis-human"), "list", "--json", "--no-scan"], timeout=90)
+    try:
+        items = [i for i in json.loads(out).get("items", []) if i.get("open")]
+    except (ValueError, AttributeError):
+        return [], {}
+    found = []
+    def age(i):
+        try:
+            return (NOW - dt.datetime.strptime(i.get("added", "")[:16], "%Y-%m-%d %H:%M").timestamp()) / DAY
+        except ValueError:
+            return 0
+    stale = [i for i in items if age(i) > 7 and not i.get("snooze")]
+    groups, seen = [], set()
+    for a in range(len(items)):
+        if a in seen:
+            continue
+        g = [items[a]]
+        na = " ".join(norm(items[a].get("text"))[:30])
+        for b in range(a + 1, len(items)):
+            if b not in seen and difflib.SequenceMatcher(None, na, " ".join(norm(items[b].get("text"))[:30])).ratio() >= 0.8:
+                g.append(items[b]); seen.add(b)
+        if len(g) >= 2:
+            groups.append(g)
+    for g in groups:
+        k = hashlib.sha1(" ".join(norm(g[0].get("text"))[:12]).encode()).hexdigest()[:8]
+        found.append({"key": f"foryou-dup:{k}", "last": NOW, "ids": [i.get("uid") for i in g],
+                      "line": f"For you has {len(g)} near-identical steps: \"{short(g[0].get('text'), 90)}\""})
+    reports = Counter(i.get("report") for i in items if i.get("report"))
+    for r, n in reports.items():
+        if n >= 6:
+            found.append({"key": f"foryou-burst:{hashlib.sha1(r.encode()).hexdigest()[:8]}", "last": NOW,
+                          "line": f"{n} open For you steps came from one report ({short(r, 80)})"})
+    if len(items) >= 25:
+        found.append({"key": "foryou-pile", "last": NOW, "line": f"For you has {len(items)} open steps ({len(stale)} older than a week)"})
+    elif len(stale) >= 5:
+        found.append({"key": "foryou-stale", "last": NOW, "line": f"{len(stale)} For you steps are older than a week"})
+    top = [{"id": i.get("uid"), "text": short(i.get("text"), 140), "added": i.get("added", ""), "source": i.get("source")}
+           for i in items[:12]]
+    return found, {"open": len(items), "stale": len(stale), "top": top}
+
+
+# ------------------------------------------------------------------ what you typed to Claude Code
+CORRECTION = re.compile(
+    r"\b(stop\b|why (is|are|did|does|do|isn'?t|didn'?t|doesn'?t|don'?t|has|hasn'?t|was|were)|again\b|still (not|no|broken|"
+    r"failing|showing|there|happening)|don'?t|do not|not what i|wrong\b|annoying|broken|keeps? (on |happening|failing|"
+    r"coming|doing)|every time|i (said|asked|told)|you forgot|didn'?t work|not working|doesn'?t work|isn'?t working|"
+    r"ffs|wtf|ugh|instead of)", re.I)
+AUTOMATED = re.compile(r"^(<|\[Request interrupted|Another Claude session|Caveat:|This session is being continued|"
+                       r"You are |Write Jarvis|HARD RULE|Base directory for this skill)")
+
+
+def tail_lines(path, since):
+    """Lines of a (possibly huge) .jsonl from the end back to `since`, newest first."""
+    try:
+        f = open(path, "rb")
+    except OSError:
+        return
+    with f:
+        f.seek(0, 2)
+        pos, rest = f.tell(), b""
+        while pos > 0:
+            step = min(8 << 20, pos)
+            pos -= step
+            f.seek(pos)
+            buf = f.read(step) + rest
+            lines = buf.split(b"\n")
+            rest = lines.pop(0) if pos > 0 else b""
+            older = False
+            for raw in reversed(lines):
+                if b'"type":"user"' not in raw:
+                    continue
+                m = re.search(rb'"timestamp":"([^"]+)"', raw)
+                if m:
+                    try:
+                        t = dt.datetime.fromisoformat(m.group(1).decode().replace("Z", "+00:00")).timestamp()
+                    except ValueError:
+                        t = None
+                    if t is not None and t < since:
+                        older = True
+                        continue
+                yield raw
+            if older:
+                return
+
+
+def typed(o):
+    if o.get("type") != "user" or o.get("isMeta") or o.get("isSidechain") or o.get("userType") not in (None, "external"):
+        return ""
+    c = o.get("message", {}).get("content")
+    if isinstance(c, list):
+        c = "\n".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
+    if not isinstance(c, str) or not c.strip() or AUTOMATED.match(c.strip()) or len(c) > 4000:
+        return ""
+    return c.strip()
+
+
+def chats_signals(hours=26):
+    root = H / ".claude/projects"
+    if not on("JARVIS_SWEEP_CHATS") or not root.is_dir():
+        return [], {}
+    since = NOW - hours * 3600
+    msgs = []
+    for f in root.glob("*/*.jsonl"):
+        if "-local-share-jarvis-jobs-" in f.parent.name:   # Jarvis's own jobs: their prompts aren't you typing
+            continue
+        try:
+            if f.stat().st_mtime < since:
+                continue
+        except OSError:
+            continue
+        rows = []
+        for raw in tail_lines(f, since):
+            try:
+                o = json.loads(raw)
+            except ValueError:
+                continue
+            t = typed(o)
+            if t:
+                rows.append((o.get("timestamp", ""), o.get("cwd") or "", o.get("entrypoint") or "", t))
+        rows.sort()
+        if rows and rows[0][2] != "cli":
+            rows = rows[1:]   # a job or app session starts with its own prompt: only what follows was typed
+        msgs += rows
+    msgs.sort()
+    found, corrections = [], []
+    for ts, cwd, _, t in msgs:
+        if CORRECTION.search(t[:600]):
+            corrections.append({"at": ts[:16].replace("T", " "), "where": Path(cwd).name or "~", "said": short(t, 260)})
+    hours_ = Counter()
+    for ts, *_ in msgs:
+        try:
+            hours_[dt.datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone().hour] += 1
+        except ValueError:
+            pass
+    where = Counter(Path(c).name or "~" for _, c, _, _ in msgs)
+    if len(corrections) >= 3:
+        found.append({"key": "chat-corrections", "last": NOW,
+                      "line": f"{len(corrections)} of your {len(msgs)} messages in the last day corrected or pushed back on Jarvis"})
+    info = {"messages": len(msgs), "by_hour": dict(sorted(hours_.items())), "by_folder": dict(where.most_common(8)),
+            "corrections": corrections[-25:], "latest": [short(t, 160) for *_, t in msgs[-15:]]}
+    return found, info
+
+
+# ------------------------------------------------------------------ the rest of the day's picture
+def self_signals():
+    exe = BIN / "jarvis-self-report"
+    if not exe.exists():
+        return ""
+    y = (TODAY - dt.timedelta(days=1)).isoformat()
+    rc, out, _ = run([str(exe), "day", "--date", y], timeout=120)
+    return out[:3500] if rc == 0 else ""
+
+
+def work_signals():
+    commits = []
+    if WORK.is_dir():
+        for d in sorted(WORK.iterdir()):
+            if (d / ".git").exists():
+                rc, out, _ = run(["git", "-C", str(d), "log", "--since=30 hours ago", "--oneline", "--no-merges"], timeout=20)
+                commits += [f"{d.name}: {short(l, 110)}" for l in out.splitlines()[:5]]
+    tasks = ""
+    if (BIN / "jtask").exists():
+        _, tasks, _ = run([str(BIN / "jtask"), "list"], timeout=30)
+    return {"commits": commits[:25], "tasks": tasks[:2500]}
+
+
+def checkout_signals():
+    """A checkout that keeps being switched or reset under the person (a job working in the repo people work in)."""
+    found = []
+    if not WORK.is_dir():
+        return found
+    for d in sorted(WORK.iterdir()):
+        if not (d / ".git").is_dir():
+            continue
+        rc, out, _ = run(["git", "-C", str(d), "reflog", "--date=unix", "--format=%gd %gs", "-n", "400"], timeout=20)
+        moves = 0
+        for line in out.splitlines():
+            m = re.match(r"HEAD@\{(\d+)\} (checkout: moving|reset: moving)", line)
+            if m and int(m.group(1)) > NOW - DAY:
+                moves += 1
+        if moves >= 12:
+            found.append({"key": f"checkout-churn:{d.name}", "last": NOW,
+                          "line": f"the {d.name} checkout was switched or reset {moves}× in 24 h: if a job does that, it "
+                                  f"changes the files under whoever works there; jobs should test in a temporary copy"})
+    return found
+
+
+def drift_signals():
+    """Installed Jarvis scripts that differ from the kit clone's (report only: never installs anything)."""
+    repo = kit_repo()
+    if not repo:
+        return []
+    kit = {}
+    for f in repo.glob("modules/*/home*/.local/bin/*"):
+        if f.is_file() and "/modules/mac/" not in str(f) and "/modules/windows/" not in str(f):
+            kit.setdefault(f.name, []).append(f)
+    differ = []
+    for name, srcs in sorted(kit.items()):
+        mine = BIN / name
+        if mine.is_file() and not mine.is_symlink():
+            try:
+                b = mine.read_bytes()
+                if all(b != s_.read_bytes() for s_ in srcs):
+                    differ.append(name)
+            except OSError:
+                pass
+    if len(differ) >= 5:
+        return [{"key": "kit-drift", "last": NOW, "names": differ,
+                 "line": f"{len(differ)} installed Jarvis scripts differ from the kit clone ({', '.join(differ[:6])}"
+                         f"{', …' if len(differ) > 6 else ''}): local edits that never reached the kit, or an install that is behind"}]
+    return []
+
+
+# ------------------------------------------------------------------ the log of fixes
+def ledger():
+    out = []
+    try:
+        for line in LEDGER.read_text(encoding="utf-8").splitlines():
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+    except OSError:
+        pass
+    return out
+
+
+def save_ledger(rows):
+    STATE.mkdir(parents=True, exist_ok=True)
+    tmp = LEDGER.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    tmp.replace(LEDGER)
+
+
+def check_held(rows, found):
+    """A fix held when its problem hasn't come back since; it came back when the same key shows up after it."""
+    last = {f["key"]: f.get("last", NOW) for f in found}
+    changed = []
+    for r in rows:
+        if r.get("status") not in ("applied", "merged") or r.get("held") is False:
+            continue
+        at = r.get("ts", 0)
+        if r["key"] in last and last[r["key"]] > at + 60:
+            r["held"], r["checked"] = False, iso(NOW)
+            changed.append(r)
+        elif NOW - at > 3 * DAY and r.get("held") is not True:
+            r["held"], r["checked"] = True, iso(NOW)
+            changed.append(r)
+    return changed
+
+
+def add_fix(rows, key, kind, what, where="", undo="", status="applied"):
+    n = sum(1 for r in rows if r.get("id", "").startswith(f"s{TODAY:%m%d}-")) + 1
+    r = {"id": f"s{TODAY:%m%d}-{n}", "ts": NOW, "at": iso(NOW), "key": key, "kind": kind, "what": what,
+         "where": where, "undo": undo, "status": status, "held": None}
+    rows.append(r)
+    return r
+
+
+def tried_before(rows, key):
+    return [r for r in rows if r.get("key") == key and r.get("status") in ("applied", "merged")]
+
+
+# ------------------------------------------------------------------ fixes on this computer
+def mount_of(path):
+    p = Path(path)
+    while p != p.parent:
+        if os.path.ismount(p):
+            return p
+        p = p.parent
+    return None
+
+
+def fix_boot_race(f, rows, dry):
+    """A job that fails right after boot because a path on another drive isn't there yet: wait for that drive."""
+    unit = f["unit"]
+    # the file that was missing then ("…: No such file or directory") and is there now, on a drive mounted after boot
+    # (one inside the home folder, or under /mnt, /media or /run/media; never / or /home themselves)
+    paths = re.findall(r"(/[^\s:'\"]+):? No such file or directory", f.get("why", ""))
+    def late(m):
+        return m and (str(m).startswith(str(H) + "/") or str(m).startswith(("/mnt/", "/media/", "/run/media/")))
+    mnt = next((m for m in (mount_of(p) for p in paths if Path(p).exists()) if late(m)), None)
+    if mnt is None or not unit.endswith(".service"):
+        return None
+    d = UNITS / f"{unit}.d"
+    for c in d.glob("*.conf") if d.is_dir() else []:
+        if "mountpoint -q" in c.read_text(errors="replace"):
+            return None   # already waits (made by hand or an earlier sweep)
+    if tried_before(rows, f["key"]):
+        return None
+    conf = d / "sweep-wait-for-mount.conf"
+    text = (f"# jarvis-sweep {TODAY}: after a boot this job ran before {mnt} was mounted and failed.\n"
+            f"# Wait up to two minutes for it. Take it back: jarvis-sweep undo <id> (jarvis-sweep log).\n"
+            f"[Service]\nExecStartPre=/bin/sh -c 'for i in $(seq 60); do mountpoint -q \"{mnt}\" && exit 0; sleep 2; done; exit 1'\n")
+    what = f"{unit} waits for {mnt} to be mounted after a boot (it failed before the drive was there)"
+    if dry:
+        return {"what": what, "dry": True}
+    d.mkdir(parents=True, exist_ok=True)
+    conf.write_text(text, encoding="utf-8")
+    if shutil.which("systemctl"):
+        run(["systemctl", "--user", "daemon-reload"], timeout=60)
+    return add_fix(rows, f["key"], "machine", what, str(conf), f"rm {conf} && systemctl --user daemon-reload")
+
+
+# ------------------------------------------------------------------ the kit clone (for a pull request)
+def kit_repo():
+    try:
+        for line in (H / ".local/share/jarvis-kit/source").read_text().splitlines():
+            if line.startswith("KIT_REPO="):
+                return Path(os.path.expandvars(line.split("=", 1)[1].strip().strip('"')))
+    except OSError:
+        pass
+    for c in [*Path(__file__).resolve().parents, WORK / "jarvis-kit"]:
+        if (c / "tests/scrub.sh").is_file() and (c / ".git").exists():
+            return c
+    return None
+
+
+def git(repo, *a, timeout=60):
+    return run(["git", "-C", str(repo), "-c", "user.name=Jarvis", "-c", "user.email=jarvis@localhost", *a], timeout=timeout)
+
+
+def kit_ready():
+    """(repo, branch, lockfile, why_not): a kit pull request is only made from a clean, idle clone you can push to."""
+    if not on("JARVIS_SWEEP_FIX") or not on("JARVIS_SWEEP_KIT_PR"):
+        return None, "", None, "switched off in kit.env"
+    repo = kit_repo()
+    if not repo:
+        return None, "", None, "no kit clone found"
+    _, gd, _ = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    gd = Path(gd.strip() or repo / ".git")
+    # idle: before anything below runs `git status` (which refreshes the index); a branch switch, commit, pull or
+    # reset moves HEAD's log, and an add or edit-and-stage moves the index
+    recent = max((p.stat().st_mtime for p in (gd / "index", gd / "HEAD", gd / "logs/HEAD") if p.exists()), default=0)
+    if NOW - recent < 20 * 60:
+        return None, "", None, "someone used the kit clone in the last 20 minutes"
+    _, br, _ = git(repo, "branch", "--show-current")
+    br = br.strip()
+    if br not in ("dev", "main"):
+        return None, "", None, f"the kit clone is on {br or 'a detached commit'}, not dev or main"
+    _, st, _ = git(repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no")
+    if st.strip():
+        return None, "", None, "the kit clone has uncommitted changes"
+    if shutil.which("gh"):
+        rc, perm, _ = run(["gh", "repo", "view", "--json", "viewerPermission", "-q", ".viewerPermission"], timeout=30, cwd=repo)
+        if perm.strip() not in ("WRITE", "MAINTAIN", "ADMIN"):
+            return None, "", None, "you can't push to the kit's repository (send changes with jarvis-contribute)"
+    else:
+        return None, "", None, "no gh command"
+    lock = open(gd / "jarvis-checkout.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        return None, "", None, "another Jarvis job holds the kit clone"
+    return repo, br, lock, ""
+
+
+def kit_branch(repo):
+    rc, _, err = git(repo, "fetch", "-q", "origin", "dev", timeout=120)
+    if rc:
+        return ""
+    name = f"jarvis/sweep-{TODAY}"
+    if git(repo, "rev-parse", "-q", "--verify", name)[0] == 0:
+        name += time.strftime("-%H%M")
+    rc, _, _ = git(repo, "switch", "-q", "-c", name, "origin/dev")
+    return name if rc == 0 else ""
+
+
+def kit_ship(repo, branch, A):
+    """The Claude run committed a fix on the branch: check it once more, push it, open the PR into dev and merge it."""
+    fx = next((f for f in A.get("fixed") or [] if f.get("what")), None)
+    _, ahead, _ = git(repo, "rev-list", "--count", f"origin/dev..{branch}")
+    if not fx or ahead.strip() in ("", "0"):
+        return
+    fx["pr"], fx["merged"] = "", False
+    if fx.get("tests") not in ("passed", "unrelated"):
+        fx["what"] = short(fx["what"], 180) + " (kept on the branch, not merged: its tests failed)"
+        return
+    rc, out, _ = run(["bash", "tests/scrub.sh"], timeout=600, cwd=repo)
+    if rc:
+        fx["what"] = short(fx["what"], 180) + " (kept on the branch, not merged: the scrub found something)"
+        return
+    _, title, _ = git(repo, "log", "-1", "--format=%s", branch)
+    rc, _, err = git(repo, "push", "-q", "-u", "origin", branch, timeout=180)
+    if rc:
+        fx["what"] = short(fx["what"], 180) + f" (kept on the branch, not pushed: {short(err, 80)})"
+        return
+    body = (f"{fx['what']}\n\nWhy: the daily sweep saw `{fx.get('key', '')}`.\n\nTested: `bash tests/scrub.sh` passed; "
+            f"`bash tests/run.sh`: {fx.get('tests')}{' (' + short(fx.get('note'), 300) + ')' if fx.get('note') else ''}.\n\n"
+            "Made by jarvis-sweep. 🤖 Generated with [Claude Code](https://claude.com/claude-code)")
+    rc, url, err = run(["gh", "pr", "create", "--base", "dev", "--head", branch, "--title", title.strip(), "--body", body],
+                       timeout=120, cwd=repo)
+    url = (re.findall(r"https://\S+/pull/\d+", url) or [""])[-1]
+    if not url:
+        fx["what"] = short(fx["what"], 180) + f" (pushed as {branch}; the pull request didn't open)"
+        return
+    fx["pr"] = url
+    rc, _, _ = run(["gh", "pr", "merge", url, "--merge"], timeout=120, cwd=repo)
+    fx["merged"] = rc == 0
+
+
+def kit_restore(repo, prev, branch):
+    _, st, _ = git(repo, "status", "--porcelain")
+    if st.strip():   # never lose work: what the run left uncommitted is set aside
+        git(repo, "stash", "push", "-u", "-q", "-m", f"jarvis-sweep-leftover {TODAY}")
+    git(repo, "switch", "-q", prev)
+    if prev == "dev":
+        git(repo, "pull", "-q", "--ff-only", timeout=120)
+    if branch:   # gone once it is in what you're on (merged, or nothing was made); kept otherwise, so nothing is lost
+        git(repo, "branch", "-q", "-d", branch)
+
+
+# ------------------------------------------------------------------ the Claude run
+PROMPT = """You are Jarvis's daily sweep for {me}. Today is {today}. Your job: make Jarvis 1% better today, for {me}.
+Three parts: fix one small thing that got in the way, guess what {me} will want today, and suggest one concrete
+improvement to how {me} works. Everything below was gathered on {me}'s own computer; keep it there (no web, no posts).
+
+## What got in the way (found by the sweep's own checks)
+{friction}
+
+Patterns worth the most, wherever they show up: a job that switches or resets a checkout people work in (it should
+work in a temporary copy), a job that re-runs the same heavy work when nothing changed (it should remember what it
+already did), a job that fails at every boot, and the same step reaching For you more than once.
+
+## Fixes made before, and whether they held ("came back" means the same problem returned after the fix)
+{ledger}
+
+## The jobs: runs, CPU seconds and failures (24 h / 7 days)
+{units}
+
+## For you (steps waiting on {me}): {foryou_n} open, {foryou_stale} older than a week
+{foryou}
+
+## What {me} typed to Claude Code in the last day: {n_msgs} messages
+Corrections and complaints (most recent last):
+{corrections}
+By hour (local): {by_hour}
+By folder: {by_folder}
+The latest messages:
+{latest}
+
+## Yesterday's window and focus timeline (self-tracking)
+{selfrep}
+
+## Open tasks
+{tasks}
+
+## Commits in the last 30 hours
+{commits}
+
+## Part 1: fix one thing (or none)
+{kitpart}
+
+## Part 2 and 3: today, and one improvement
+- "today": at most 2 lines. From what {me} worked on, when, where focus went and what was asked for, what will {me}
+  most likely want today? Name the actual thing (a project, a PR, a person, a step). If Jarvis can have it ready, say
+  what you prepared or what to run; you may not send or spend anything.
+- A complaint or question from {me} is only worth a line if nothing later settled it: check the latest messages, the
+  commits in the last 30 hours and the fixes above. Never tell {me} about a problem a later commit or message says
+  is fixed (that reads as Jarvis not knowing what it did); say what is new or what still needs {me} instead.
+- "try": one concrete change to how {me} works, backed by a number from above (a window pair confused 20 times, a job
+  that failed 6 times, 40 messages after 23:00). Never generic advice ("take breaks", "stay focused"). If it's a
+  setting on {me}'s own computer (a key, a Hyprland option), name it exactly; don't change it, it's {me}'s call.
+- Each line under 200 characters, plain words, no markdown.
+
+End your answer with ONE JSON object and nothing after it:
+{{"fixed": [{{"key": "<the friction key>", "what": "<what changed, for {me}, one line>",
+  "tests": "passed | unrelated | failed", "note": "<which tests failed, if any>"}}],
+ "today": ["...", "..."], "try": "...",
+ "friction": [{{"key": "<key>", "line": "<one line: the problem, and what happens next: fixed / suggested / watching>"}}]}}
+"""
+
+KIT_ON = """You may make ONE small, safe fix in the Jarvis kit, in the clone at {repo}, on the branch {branch} (already
+checked out from origin/dev; stay on it). Pick the friction item that costs {me} the most and that a small change in
+the kit's own code stops for everyone (a job that repeats identical work, a job that fails, For you filling up with
+copies). Read the script and its tests first. Rules:
+- Small and general: no names, emails, hosts, keys or machine paths; anything that only suits one machine goes behind
+  a kit.env setting with today's behaviour as the default. Never change what other people's computers do by default
+  in a way they'd notice, never remove someone's feature, never anything that sends, spends or deletes data.
+- Don't make a fix that already "came back" the same way again; say so in friction instead.
+- Add or adjust a check in the kit's tests where the script is tested, and a line in CHANGELOG.md under the top
+  "### Added" list if a person would notice.
+- Run `bash tests/scrub.sh` and `bash tests/run.sh` (it takes a while); both must pass. If they fail because of your
+  change, fix it or drop the change (git restore .). Failures that were there before you don't block you: compare
+  with what fails without your change if unsure.
+- Then: git add the files and git commit -m "<what it does for the user, one line>" (end the message with a line
+  "Co-Authored-By: Claude <noreply@anthropic.com>"). Don't push: the sweep pushes the branch, opens the pull request
+  and merges it after you finish, when the scrub passes again and your "tests" says "passed" or "unrelated"
+  (only failures outside what you changed; name them in "note").
+- If nothing is small and safe, change nothing and say why in friction. Doing nothing is fine."""
+
+KIT_OFF = """Don't change any files this time ({why}). For the friction item that matters most, write in "friction"
+what the fix would be, in one line."""
+
+
+def ask_claude(S, rows, repo, branch):
+    fr = "\n".join(f"- [{f['key']}] {f['line']}" for f in S["found"]) or "- nothing found by the checks"
+    led = "\n".join(f"- {r['at']} [{r['key']}] {r['what']} → "
+                    + {None: "too early to tell", True: "held", False: "CAME BACK"}[r.get("held")]
+                    for r in rows[-20:]) or "- none yet (first sweep)"
+    U = "\n".join(f"- {u['unit']}: {u['runs24']} runs/24 h, CPU {u['cpu24_s']} s/24 h, {u['cpu7_s']} s/7 d, "
+                  f"failures {u['fails48']}/48 h, {u['fails7']}/7 d" for u in S["units"]) or "- (no systemd journal here)"
+    fy = S["foryou"]; ch = S["chats"]
+    kitpart = (KIT_ON.format(repo=repo, branch=branch, me=ME) if repo and branch
+               else KIT_OFF.format(why=S.get("kit_why") or "no kit clone to change"))
+    prompt = PROMPT.format(
+        me=ME, today=f"{TODAY:%A %-d %B %Y}", friction=fr, ledger=led, units=U,
+        foryou_n=fy.get("open", 0), foryou_stale=fy.get("stale", 0),
+        foryou="\n".join(f"- {i['added']} {i['text']}" for i in fy.get("top", [])) or "- none",
+        n_msgs=ch.get("messages", 0),
+        corrections="\n".join(f"- {c['at']} ({c['where']}): {c['said']}" for c in ch.get("corrections", [])) or "- none",
+        by_hour=ch.get("by_hour", {}), by_folder=ch.get("by_folder", {}),
+        latest="\n".join(f"- {t}" for t in ch.get("latest", [])) or "- none",
+        selfrep=S.get("self") or "(self-tracking is off)", tasks=S["work"].get("tasks") or "none",
+        commits="\n".join(S["work"].get("commits", [])) or "none", kitpart=kitpart)
+    tools = ["Read", "Grep", "Glob", "Bash(journalctl --user:*)", "Bash(systemctl --user status:*)",
+             "Bash(systemctl --user cat:*)", "Bash(systemctl --user list-timers:*)"]
+    if repo and branch:
+        r = str(repo).lstrip("/")
+        tools += [f"Edit(//{r}/**)", f"Write(//{r}/**)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)",
+                  "Bash(git add:*)", "Bash(git commit:*)", "Bash(git restore:*)", "Bash(bash tests/scrub.sh:*)",
+                  "Bash(bash tests/run.sh:*)"]
+    cmd = [str(BIN / "jarvis-claude"), "sweep", "-p", "--model", MODEL, "--setting-sources", "",
+           "--permission-mode", "default", "--allowedTools", *tools,
+           "--disallowedTools", "mcp__*", "WebFetch", "WebSearch", "Bash(git push:*)", "Bash(gh:*)",
+           "Bash(git reset:*)", "Bash(rm:*)",
+           "--add-dir", str(H / ".config/systemd/user"), "--add-dir", str(BIN)]
+    (STATE / f"{TODAY}.prompt.txt").write_text(prompt, encoding="utf-8")
+    try:
+        p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=5400,
+                           cwd=str(repo) if repo else str(H))
+        out = p.stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"error": short(str(e), 200)}
+    (STATE / f"{TODAY}.answer.txt").write_text(out, encoding="utf-8")
+    return parse_answer(out) or {"error": short(out or "no answer", 200)}
+
+
+def parse_answer(text):
+    """The last {...} in the answer that parses as JSON."""
+    for m in reversed(list(re.finditer(r"\{", text or ""))):
+        chunk = text[m.start():]
+        try:
+            obj, _ = json.JSONDecoder().raw_decode(chunk)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and ("today" in obj or "fixed" in obj):
+            return obj
+    return None
+
+
+# ------------------------------------------------------------------ the note and the brief
+def note(S, A, machine, held_changes):
+    L = [f"# Jarvis sweep, {TODAY:%a %-d %b %Y}", ""]
+    fixed = [m["what"] for m in machine] + [
+        short(f.get("what"), 200) + (f" ({f['pr']}{', merged' if f.get('merged') else ', open'})" if f.get("pr") else "")
+        for f in (A.get("fixed") or []) if f.get("what")]
+    L += ["## What I fixed overnight", *([f"- {x}" for x in fixed] or ["- nothing this time"]), ""]
+    today = [short(x, 220) for x in (A.get("today") or [])[:2] if x]
+    if today or A.get("try"):
+        L += ["## Today", *[f"- {x}" for x in today], *([f"- Try: {short(A['try'], 220)}"] if A.get("try") else []), ""]
+    fr = A.get("friction") or [{"key": f["key"], "line": f["line"]} for f in S["found"]]
+    if fr:
+        L += ["## Friction I saw", *[f"- {short(f.get('line'), 240)}" for f in fr[:10]], ""]
+    if held_changes:
+        L += ["## Did earlier fixes hold", *[f"- {r['what']}: {'held' if r['held'] else 'came back'}" for r in held_changes], ""]
+    if A.get("error"):
+        L += [f"_The Claude part didn't finish: {A['error']}_", ""]
+    if S.get("kit_why"):
+        L += [f"_No kit change today: {S['kit_why']}._", ""]
+    return "\n".join(L).rstrip() + "\n", fixed, today
+
+
+def brief_lines(path=None):
+    """The section for the morning brief from today's (or the last 24 h's) note."""
+    f = path or latest_note()
+    if not f or NOW - f.stat().st_mtime > DAY:
+        return ""
+    txt = f.read_text(encoding="utf-8", errors="replace")
+    sec = lambda name: re.findall(r"^- (.+)$", (re.search(rf"^## {name}\n(.*?)(?=^## |\Z)", txt, re.M | re.S) or [None, ""])[1], re.M)
+    fixed = [x for x in sec("What I fixed overnight") if x != "nothing this time"][:3]
+    out = [f"- {x}" for x in sec("Today")[:3]]
+    if fixed:
+        out.append("- Fixed overnight: " + "; ".join(fixed))
+    return "\n".join(out)
+
+
+def latest_note():
+    files = sorted((BRIEFS / "jarvis").glob("*-sweep.md")) if (BRIEFS / "jarvis").is_dir() else []
+    return files[-1] if files else None
+
+
+def add_to_brief(lines):
+    """The brief was already made this morning: add the section to it."""
+    b = BRIEFS / f"{TODAY}.md"
+    if not lines or not b.exists():
+        return False
+    t = b.read_text(encoding="utf-8", errors="replace")
+    if "## Jarvis got better" in t:
+        return False
+    b.write_text(t.rstrip() + "\n\n## Jarvis got better\n" + lines + "\n", encoding="utf-8")
+    return True
+
+
+# ------------------------------------------------------------------ commands
+def gather():
+    found, units = units_signals()
+    f2, foryou = foryou_signals()
+    f3, chats = chats_signals()
+    f4 = checkout_signals() + drift_signals()
+    return {"found": found + f2 + f3 + f4, "units": units, "foryou": foryou, "chats": chats,
+            "self": self_signals(), "work": work_signals()}
+
+
+def wait_for_work(limit=120):
+    """After a boot the work folder may be on a drive that isn't mounted yet."""
+    end = time.time() + limit
+    while not WORK.is_dir() and time.time() < end:
+        time.sleep(5)
+
+
+def cmd_run(dry, no_ai):
+    if not on("JARVIS_SWEEP"):
+        print("jarvis-sweep is switched off (JARVIS_SWEEP=0 in kit.env)")
+        return 0
+    wait_for_work()
+    STATE.mkdir(parents=True, exist_ok=True)
+    lockf = open(STATE / "run.lock", "w")
+    try:
+        fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("a sweep is already running")
+        return 0
+    S = gather()
+    rows = ledger()
+    held = check_held(rows, S["found"]) if not dry else []
+    machine = []
+    if on("JARVIS_SWEEP_FIX"):
+        for f in S["found"]:
+            if f["key"].startswith("unit-boot-race:"):
+                r = fix_boot_race(f, rows, dry)
+                if r:
+                    machine.append(r)
+    if dry:
+        print(json.dumps({"found": S["found"], "would_fix": machine, "units": S["units"],
+                          "foryou": {k: v for k, v in S["foryou"].items() if k != "top"},
+                          "chats": {k: v for k, v in S["chats"].items() if k in ("messages", "by_hour", "by_folder")},
+                          "corrections": len(S["chats"].get("corrections", []))}, indent=1, ensure_ascii=False))
+        return 0
+    A = {}
+    if not no_ai:
+        repo, prev, lock, why = kit_ready()
+        S["kit_why"] = why
+        branch = ""
+        try:
+            if repo:
+                branch = kit_branch(repo)
+                if not branch:
+                    S["kit_why"], repo = "couldn't make a branch from origin/dev", None
+            A = ask_claude(S, rows, repo, branch)
+            if repo and branch:
+                kit_ship(repo, branch, A)
+        finally:
+            if repo:
+                kit_restore(repo, prev, branch)
+            if lock:
+                lock.close()
+        for f in A.get("fixed") or []:
+            if f.get("what"):
+                add_fix(rows, f.get("key") or "kit", "kit", short(f["what"], 240), f.get("pr", ""),
+                        status="merged" if f.get("merged") else ("pr-open" if f.get("pr") else "applied"))
+    save_ledger(rows)
+    text, fixed, today = note(S, A, machine, held)
+    out = BRIEFS / "jarvis" / f"{TODAY}-sweep.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
+    (STATE / f"{TODAY}.json").write_text(json.dumps({"signals": S, "answer": A}, ensure_ascii=False, default=str), encoding="utf-8")
+    lines = brief_lines(out)
+    if add_to_brief(lines) and (BIN / "jarvis-tell").exists():
+        head = (today[:1] or fixed[:1] or ["Jarvis swept for friction"])[0]
+        run([str(BIN / "jarvis-tell"), f"sweep:{TODAY}", short(head, 200), "--file", str(out), "--title", "Jarvis got better"], timeout=30)
+    print(lines or "Sweep done: nothing to say today.")
+    return 0
+
+
+def cmd_log(as_json):
+    rows = ledger()
+    if as_json:
+        print(json.dumps(rows, indent=1, ensure_ascii=False))
+        return 0
+    if not rows:
+        print("No fixes yet.")
+    for r in rows:
+        h = {None: "too early to tell", True: "held", False: "came back"}[r.get("held")]
+        print(f"{r['id']}  {r['at']}  [{r['kind']}] {r['what']}  → {h}{'  ' + r['where'] if r.get('where') else ''}")
+    return 0
+
+
+def cmd_undo(fid):
+    rows = ledger()
+    r = next((x for x in rows if x.get("id") == fid), None)
+    if not r:
+        print(f"No fix {fid} (jarvis-sweep log lists them)")
+        return 1
+    if r.get("kind") != "machine":
+        print(f"{fid} is a kit change ({r.get('where') or 'no PR'}): revert it there")
+        return 1
+    p = Path(r.get("where", ""))
+    if p.is_file() and p.name.startswith("sweep-") and str(p).startswith(str(UNITS)):
+        p.unlink()
+        if shutil.which("systemctl"):
+            run(["systemctl", "--user", "daemon-reload"], timeout=60)
+    r["status"] = "undone"
+    save_ledger(rows)
+    print(f"Took back {fid}: {r['what']}")
+    return 0
+
+
+def main(a):
+    cmd = a[0] if a else "run"
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    if cmd == "run":
+        return cmd_run("--dry" in a, "--no-ai" in a)
+    if cmd == "signals":
+        S = gather()
+        if "--json" in a:
+            print(json.dumps(S, indent=1, ensure_ascii=False, default=str))
+        else:
+            for f in S["found"]:
+                print(f"- [{f['key']}] {f['line']}")
+            if not S["found"]:
+                print("Nothing found.")
+        return 0
+    if cmd == "brief":
+        print(brief_lines())
+        return 0
+    if cmd == "show":
+        f = latest_note()
+        print(f.read_text(encoding="utf-8") if f else "No sweep yet.")
+        return 0
+    if cmd == "log":
+        return cmd_log("--json" in a)
+    if cmd == "undo" and len(a) == 2:
+        return cmd_undo(a[1])
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

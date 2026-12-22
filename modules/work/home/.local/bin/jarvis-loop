@@ -7,6 +7,8 @@ starts the bots, checks their evidence and moves the cards on. docs/agent-loop.m
   jarvis-loop status [--json] [--cached]   the lane: on/paused, today's budget, cards by stage, builds running here
                                  (--json for Jarvis Chat; --cached reads the last pass's status.json, no Hub call)
   jarvis-loop log [N] [T26-5] [--json]     the last N steps (all cards, or one card) from events.jsonl
+  jarvis-loop report [--days N] [--json]   how long each job took, its tokens, rounds and verdict, totals and medians
+                                 and the slowest steps, for this lane's cards and the loop's run folders (loop-report)
   jarvis-loop config [--json]    the lane's config with every default filled in, and what's wrong or unknown in it
   jarvis-loop simulate [--json] [--keep]   the whole loop on a fake world (fake Hub, gh, agent, reviewer, preview):
                                  a reviewer block and rebuild, a question for a person, a secret caught by the guard,
@@ -43,8 +45,16 @@ max_open_reviews_per_reviewer cards in PR review; budget per day (builds, review
 stopped after build_timeout_min; size L cards are never built (the owner splits them, or unblocks one to build it as
 it is); one agent per repo; not_before; hours (e.g. [8, 20]; [22, 6] wraps past midnight); weekdays only
 (JARVIS_WEEKEND=1 or "weekends": true to override). Outside hours it still collects builds and follows PRs and
-merges, but starts no build or review. Agent runs can't write to the database unless db_writes is true. A lane
-only touches cards it has claimed (claimed_by = "loop:<lane>"), and only for the products in its config. "Not now" (agent busy, Jarvis
+merges, but starts no build or review. The database is Jarvis's job, never a person's: a build applies its additive
+migrations itself (backup first, "APPLIED: <file>" in its report), and any the PR adds that it didn't apply are applied
+by the loop once the PR merges (jarvis-db-migrate: Supabase Management API, read-only snapshot of the tables first, then
+a check), on the machine that runs the lane. Only destructive SQL (DROP, DELETE, TRUNCATE, RENAME, type changes) is a
+"DB step" for the reviewer. No token or no known project on this machine is said once, as one item in For you. A lane
+only touches cards it has claimed (claimed_by = "loop:<lane>"). Assignment decides who builds: a bot lane ("assignee"
+set) builds the bot's cards for every active product in the Hub's products table whose lane is this lane or empty
+(repo, owner, reviewer from the table, base dev; loop.json's products win), plus unassigned cards of its own products; with no checkout of a table product's
+repo here it says so once in For you and leaves the card. A person's lane builds only cards assigned to its person
+("me") and unassigned cards of its own products, never the bot's or someone else's. "Not now" (agent busy, Jarvis
 paused, usage limit: exit 75) is never an attempt. A check waits up to 30 min for a preview that's still building,
 and runs again only on new commits. A card stuck in Checking, PR review or Releasing longer than stuck_days gets
 one nudge to the person it waits on. A PR that can't be read for 6 passes in a row goes to a person. A corrupt
@@ -58,10 +68,11 @@ Config ~/.config/jarvis/loop.json (none → does nothing). Only these are needed
   Defaults: a product's agent is its key (agents.json name), base is its agents.json "base" else dev, repo is the
   checkout's origin, reviewer is "me", owner is the reviewer, release_branch main. Everything else:
   {"hub_server": "hub", "actor": "",
-   "assignee": "",                                        the bot's name on the Hub (e.g. "Jarvis"): cards assigned to
-                                                          a person are then left to them, and builds are assigned to it
-   "hours": [8, 20], "weekends": false, "model": "claude-opus-5-5",
-   "review_model": "claude-opus-5-5", "turns": {"build": 80, "review": 25}, "max_attempts": 2,
+   "assignee": "",                                        the bot's name on the Hub (e.g. "Jarvis"): this lane builds
+                                                          the bot's cards for any active Hub product, leaves a person's
+                                                          cards to them, and assigns its builds to the bot
+   "hours": [8, 20], "weekends": false, "model": "claude-opus-5-6",
+   "review_model": "claude-opus-5-6", "turns": {"build": 80, "review": 25}, "max_attempts": 2,
    "max_open_reviews_per_reviewer": 2, "budget": {"builds_per_day": 8, "reviews_per_day": 16,
    "max_parallel_builds": 2}, "build_timeout_min": 150, "stuck_days": {"Checking": 1, "PR review": 3, "Releasing": 5},
    "guard": {"max_added_lines": 800, "protected": [...]},  added to the built-in list, never replacing it
@@ -70,9 +81,10 @@ Config ~/.config/jarvis/loop.json (none → does nothing). Only these are needed
                                                           merged into base without a person, unless it touches money,
                                                           the law, customer emails, access, the database, protected
                                                           paths, is large, or has a question: those wait for the reviewer
-   "db_writes": false,                                    true lets agent runs use Supabase apply_migration/execute_sql
    "env": {"VAR": "value"}}                               extra environment for the agent runs
   A product: {"agent", "repo", "base", "reviewer", "owner", "release_branch", "protected": [...],
+              "supabase": "<project ref>" or {"supabase/migrations": "<ref>", "supabase/fr/migrations": "<ref>"}
+                          (where its migrations go; default: the folder's ../.temp/project-ref in the checkout),
               "preview": {"url_template": "https://<project>-git-{branch}-<team>.vercel.app",
                           "paths": [{"path": "/", "expect": 200}, {"path": "/api/x", "json": "key"}],
                           "required": false, "bypass_env": "VERCEL_BYPASS_<KEY>", "hosts": ["extra.host"]}}
@@ -274,22 +286,30 @@ def same_person(a, b):
     return a == b or (len(short) >= 3 and long_.startswith(short))
 
 
-def human_steps(report, who):
-    """Human steps in an agent report, through jarvis-human's parser (one parser for the whole kit)."""
+def human_bin():
+    """jarvis-human: JARVIS_HUMAN_BIN, the installed one, or the kit's."""
     here = Path(__file__).resolve()
     kit = here.parents[4] / "core/home/.local/bin/jarvis-human" if len(here.parents) > 4 else None
     for p in (os.environ.get("JARVIS_HUMAN_BIN"), BIN / "jarvis-human", kit):
         if p and Path(p).exists():
-            try:
-                loader = importlib.machinery.SourceFileLoader("jarvis_human", str(p))
-                spec = importlib.util.spec_from_loader("jarvis_human", loader)
-                mod = importlib.util.module_from_spec(spec)
-                loader.exec_module(mod)
-                return mod.steps_in(report, who)
-            except Exception as e:
-                log(f"jarvis-human parser failed: {type(e).__name__}")
-                event("error", where="human_steps", error=f"jarvis-human parser failed: {type(e).__name__}")
-                return []
+            return str(p)
+    return ""
+
+
+def human_steps(report, who):
+    """Human steps in an agent report, through jarvis-human's parser (one parser for the whole kit)."""
+    p = human_bin()
+    if p:
+        try:
+            loader = importlib.machinery.SourceFileLoader("jarvis_human", str(p))
+            spec = importlib.util.spec_from_loader("jarvis_human", loader)
+            mod = importlib.util.module_from_spec(spec)
+            loader.exec_module(mod)
+            return mod.steps_in(report, who)
+        except Exception as e:
+            log(f"jarvis-human parser failed: {type(e).__name__}")
+            event("error", where="human_steps", error=f"jarvis-human parser failed: {type(e).__name__}")
+            return []
     event("error", where="human_steps", error="jarvis-human isn't installed: questions in reports can't be read")
     return []
 
@@ -373,6 +393,9 @@ class Hub:
         rows = db["tasks"]
         find = lambda ref: next((t for t in rows if ref in (t.get("code"), t.get("id"))), None)
         out = ""
+        if tool == "query_table":
+            sel = [r for r in db.get(a.get("table"), []) if all(r.get(k) == v for k, v in (a.get("filters") or {}).items())]
+            return json.dumps({"rows": sel[: a.get("limit", 100)]})
         if tool == "list_tasks":
             sel = [t for t in rows if all(t.get(k) == a[k] for k in ("status", "product", "stage") if a.get(k))]
             return json.dumps({"rows": sel[: a.get("limit", 100)]})
@@ -433,6 +456,12 @@ class Hub:
             if not isinstance(r.get("qa"), dict):
                 r["qa"] = {}
         return out
+
+    def products(self):
+        """The Hub's active products (rp_builder.products): key, repo, owner_email, reviewer_email."""
+        rows = json.loads(self.call("query_table", {"table": "products", "filters": {"active": True}, "limit": self.LIMIT},
+                                    write=False) or "{}").get("rows", [])
+        return [r for r in rows if r.get("active", True) and re.match(r"^[a-z0-9][a-z0-9_-]{0,40}$", str(r.get("key") or ""))]
 
     def claim(self, card, lane, release=False):
         out = self.call("claim_task", {"taskId": card["code"], "claimer": lane, "release": release})
@@ -559,7 +588,7 @@ def guard(cfg, prod, diff):
     """Cheap checks on the PR diff, before any model looks at it.
     Returns (blockers, flags, migrations): a key-shaped string added anywhere is a hard blocker (file + line, the
     value itself never repeated); a large diff and protected paths are flags on the review card; new SQL migrations
-    become a "DB steps" item for the reviewer when agents can't write to the database."""
+    are listed for the build or the loop to apply (destructive ones become a "DB step" for the reviewer)."""
     blockers, added, cur, line, touched, scripts = [], {}, None, 0, set(), set()
     for raw in diff.splitlines():
         if cur and cur.endswith("package.json") and CHECK_SCRIPT.match(raw):
@@ -600,6 +629,86 @@ def guard(cfg, prod, diff):
         flags.append("changes the check scripts in package.json: " + ", ".join(sorted(scripts)))
     migrations = [f for f in added if re.search(r"(^|/)migrations/[^/]+\.sql$", f)]
     return blockers, flags, migrations
+
+
+
+# ---------------------------------------------------------------- migrations: Jarvis's job (jarvis-db-migrate)
+MIGRATION_RX = re.compile(r"[\w./-]*migrations/[\w.-]+\.sql")
+GENERIC_APPLY = re.compile(r"^(?:please\s+)?(?:apply|run)\s+(?:all\s+|the\s+|these\s+|both\s+)?(?:\w+\s+)?(?:db\s+|sql\s+)?"
+                           r"migrations?\b", re.I)
+MIGRATION_NOTE = re.compile(r"\b(?:additive|safe to run (?:it )?twice|nothing (?:here )?is destructive)\b", re.I)
+MERGE_STEP = re.compile(r"^(?:review and |then )?(?:merge|release)\b.*?(?:\bPR\b|#\d+|\bmain\b|production)", re.I)
+
+
+def loop_covers(text, migrations):
+    """A step from the agent's report that the loop already does, so it isn't listed for a person twice: "Review and
+    merge PR #5" (the card's own review step), and with migrations in the PR: a step naming those files, "Apply the
+    migrations (see DB steps)", or a note that they're additive."""
+    t = text.strip().lstrip("-*• ").replace("`", "").replace("*", "")
+    if MERGE_STEP.match(t):
+        return True
+    if not migrations:
+        return False
+    named = MIGRATION_RX.findall(t)
+    if named and all(any(m.endswith(n) or n.endswith(m) for m in migrations) for n in named):
+        return True
+    return bool(GENERIC_APPLY.match(t) or (MIGRATION_NOTE.search(t) and not named and len(t) < 240))
+
+
+def kit_tool(name):
+    """A kit script: JARVIS_<NAME>_BIN, the one next to this file, or the installed one."""
+    for p in (os.environ.get("JARVIS_" + name.upper().replace("JARVIS-", "").replace("-", "_") + "_BIN"),
+              Path(__file__).resolve().with_name(name), BIN / name):
+        if p and Path(p).exists():
+            return str(p)
+    return ""
+
+
+def fetch_file(repo, path, sha):
+    """A file's text at a commit, from GitHub (the checkout belongs to whichever agent is using it)."""
+    return gh("api", "-H", "Accept: application/vnd.github.raw", f"repos/{repo}/contents/{path}?ref={sha}", timeout=60)
+
+
+def migration_kind(prod, path, sha):
+    """(destructive, why) for a migration in a PR. Unreadable → treated as additive here; apply_db reads it again."""
+    tool = kit_tool("jarvis-db-migrate")
+    if not tool:
+        return False, "additive"
+    try:
+        sql = fetch_file(prod["repo"], path, sha)
+    except Exception:
+        return False, "additive"
+    with tempfile.NamedTemporaryFile("w", suffix=".sql", delete=False) as f:
+        f.write(sql)
+    try:
+        r = subprocess.run([tool, "classify", f.name, "--json"], capture_output=True, text=True, timeout=60)
+        v = json.loads(r.stdout or "{}")
+        return bool(v.get("destructive")), v.get("reason") or "additive"
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False, "additive"
+    finally:
+        os.unlink(f.name)
+
+
+def db_project(prod, path):
+    """The Supabase project ref a migration goes to: the product's "supabase" setting (one ref, or {folder: ref}), else
+    the folder's linked project in the product's checkout (supabase/migrations → supabase/.temp/project-ref)."""
+    folder = str(Path(path).parent)
+    conf = prod.get("supabase")
+    if isinstance(conf, str):
+        ref = conf
+    elif isinstance(conf, dict):
+        ref = conf.get(folder) or conf.get(folder + "/") or ""
+    else:
+        ref = ""
+    if not ref:
+        checkout = (agents_json().get(prod.get("agent") or "") or {}).get("repo") or ""
+        if checkout:
+            try:
+                ref = (Path(checkout).expanduser() / folder / ".." / ".temp/project-ref").read_text().strip()
+            except OSError:
+                ref = ""
+    return ref if re.match(r"^[a-z0-9]{8,40}$", ref or "") else ""
 
 
 # What a person still merges, whatever the reviewer says: money, the law, and anything sent to customers.
@@ -644,12 +753,27 @@ def claude_cmd(feature):
     return [claude, feature] if claude.endswith("jarvis-claude") else [claude]
 
 
+def run_tokens(d):
+    """Tokens a claude -p run used (input + cache writes + output, every model), from its JSON result; None if unknown.
+    loop-report counts tokens the same way."""
+    mu = d.get("modelUsage") if isinstance(d, dict) else None
+    if isinstance(mu, dict) and mu:
+        return sum(int(v.get(k) or 0) for v in mu.values() if isinstance(v, dict)
+                   for k in ("inputTokens", "cacheCreationInputTokens", "outputTokens"))
+    u = d.get("usage") if isinstance(d, dict) else None
+    if isinstance(u, dict) and u:
+        return sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "output_tokens"))
+    return None
+
+
 def claude_result(stdout):
     """claude -p --output-format json → (text, meta); plain text passes through."""
     try:
         d = json.loads(stdout)
         if isinstance(d, dict) and "result" in d:
-            return str(d.get("result") or ""), {k: d.get(k) for k in ("num_turns", "subtype", "is_error", "duration_ms")}
+            meta = {k: d.get(k) for k in ("num_turns", "subtype", "is_error", "duration_ms")}
+            meta["tokens"] = run_tokens(d)
+            return str(d.get("result") or ""), meta
     except ValueError:
         pass
     return stdout, {}
@@ -670,12 +794,14 @@ def review(cfg, prod, card, pr, diff=None):
     # Everything the reviewer needs is in the prompt, so it gets no tools and no MCP servers at all: a PR or card that
     # tries to talk it into reading files, the Hub or the database has nothing to do it with.
     cmd = claude_cmd(f"loop-review:{card.get('product')}") + [
-        "-p", "--model", cfg.get("review_model", "claude-opus-5-5"), "--output-format", "json",
+        "-p", "--model", cfg.get("review_model", "claude-opus-5-6"), "--output-format", "json",
         "--max-turns", str(cfg.get("turns", {}).get("review", 25)), "--tools", "",
         "--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}']
     # JARVIS_NO_ROUTE: the loop picks its own models; models.json routing never moves a review to another tool
-    env = dict(os.environ, JARVIS_NO_DB_WRITES="1", JARVIS_NO_ROUTE="1")
+    env = dict(os.environ, JARVIS_NO_ROUTE="1")
+    t_start = time.time()
     r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=1800, cwd=str(STATE_DIR), env=env)
+    took = round(time.time() - t_start)
     if r.returncode == 75:
         return {"verdict": "skipped", "why": scrub(r.stderr.strip(), 200)}
     text, meta = claude_result(r.stdout)
@@ -684,8 +810,8 @@ def review(cfg, prod, card, pr, diff=None):
         return {"verdict": "error", "why": f"no verdict (exit {r.returncode}): {scrub(text.strip()[-300:] or r.stderr.strip()[-300:], 300)}"}
     blockers, notes = validate(v, diff)
     out = {"verdict": "block" if blockers else "pass", "blockers": blockers, "notes": notes,
-           "summary": scrub(v.get("summary", ""), 600), "model": cfg.get("review_model", "claude-opus-5-5"),
-           "turns": meta.get("num_turns")}
+           "summary": scrub(v.get("summary", ""), 600), "model": cfg.get("review_model", "claude-opus-5-6"),
+           "turns": meta.get("num_turns"), "tokens": meta.get("tokens"), "seconds": took}
     sr = cfg.get("second_review") or {}
     agy = shutil.which(sr.get("command", "agy")) if sr.get("enabled") else None
     if agy:   # headless agy can't ask for tool permissions: everything it needs is in the prompt (diff inlined)
@@ -830,7 +956,7 @@ class Loop:
                     self.sf.replace(self.sf.with_name(f"state.corrupt-{clock().strftime('%Y%m%d-%H%M%S')}.json"))
                     notify("⚠ Agent loop: state.json was unreadable", "Moved aside; no new builds this pass.", "warn")
                 self.st = {"corrupt": True}
-        for k in ("runs", "review_errors", "flagged", "seen", "preview_wait", "gh_errors"):
+        for k in ("runs", "review_errors", "flagged", "seen", "preview_wait", "gh_errors", "db", "notices"):
             self.st.setdefault(k, {})
         old = (clock() - dt.timedelta(days=90)).strftime("%Y-%m-%d")
         self.st["flagged"] = {k: v for k, v in self.st["flagged"].items() if str(v)[:10] >= old}
@@ -884,19 +1010,26 @@ Rules for this run:
 - Your Stop hook runs the repo's typecheck, lint and tests: you can't finish while they fail. Fix them.
 - Side work or a second opinion may go to Gemini: agy -p "<everything it needs, pasted in>" --model gemini-4-neon-high
   (headless agy can't ask for tool permissions, so give it the content, not paths). You stay responsible for the result.
-- In your report, put anything only a person can do under "## For {reviewer}" (one bullet each), and questions under
-  "## Decisions (for {reviewer})" with your recommendation. Don't guess on product, pricing or copy direction.
+- Migrations are yours, not a person's: add the file to the PR (additive, safe to run twice), apply it yourself with a
+  backup of the tables it touches first, and write "APPLIED: <file> → <project>" in your report. What you can't apply,
+  the loop applies after the merge, so never list it as a step. Only destructive SQL on customer data (DROP, DELETE,
+  TRUNCATE, RENAME, a type change) goes under "## DB steps", one bullet saying why.
+- Do the rest yourself or leave it to Jarvis under "## For Jarvis": keys (openssl), env vars, agent accounts, vault
+  saves, crons on the team server. Merging and releasing is the loop's job. Features ship on: no "set X=on when you
+  want it" steps. Progress ("shipped X") goes in the report, never as a step.
+- Under "## For {reviewer}" put only what truly needs a person (deleting customer data, live payments, signing in
+  in a browser, Touch ID, approving legal text or wording, paying a bill): one bullet per step, the whole step in it.
+  Questions go under "## Decisions (for {reviewer})" with your recommendation. Don't guess on product, pricing or copy
+  direction. No section when there's nothing for it: never write "None."
 """
         rf = STATE_DIR / "runs" / f"{card['code']}-{clock().strftime('%Y%m%d-%H%M%S')}.md"
         env = dict(os.environ, **{k: str(v) for k, v in (self.cfg.get("env") or {}).items()},
-                   JARVIS_AGENT_MODEL=self.cfg.get("model", "claude-opus-5-5"),
+                   JARVIS_AGENT_MODEL=self.cfg.get("model", "claude-opus-5-6"),
                    JARVIS_MAX_TURNS=str(self.cfg.get("turns", {}).get("build", 80)),
                    JARVIS_AGENT_SETTINGS=self.hook_settings(), JARVIS_RESULT_FILE=str(rf), JARVIS_QUIET="1",
                    JARVIS_AGENT_WAIT="60", JARVIS_LOOP_BASE=base, JARVIS_LOOP_CARD=card["code"], JARVIS_LOOP_BRANCH=branch,
                    JARVIS_NO_ROUTE="1")
         env.pop("JARVIS_ITEM", None)
-        if not self.cfg.get("db_writes", False):   # loop runs never touch the database; a migration is a "DB steps" item
-            env["JARVIS_NO_DB_WRITES"] = "1"
         if DRY:
             log(f"[dry] would start {prod['agent']} on {card['code']} ({branch})")
             event("build_started", card["code"], product=key, dry=True)
@@ -924,9 +1057,9 @@ Rules for this run:
                                          "product": key}
         self.save()
         event("build_started", card["code"], product=key, agent=prod["agent"], branch=branch,
-              attempt=int(card.get("loop_attempts") or 0) + 1, model=self.cfg.get("model", "claude-opus-5-5"))
+              attempt=int(card.get("loop_attempts") or 0) + 1, model=self.cfg.get("model", "claude-opus-5-6"))
         self.hub.comment(card, f"🔨 Build started by {self.lane} on {socket.gethostname()}: `{prod['agent']}` agent, "
-                               f"branch `{branch}`, {self.cfg.get('model', 'claude-opus-5-5')}, max "
+                               f"branch `{branch}`, {self.cfg.get('model', 'claude-opus-5-6')}, max "
                                f"{self.cfg.get('turns', {}).get('build', 80)} turns.")
         log(f"{card['code']}: build started ({prod['agent']}, pid {p.pid})")
         return True
@@ -995,8 +1128,12 @@ Rules for this run:
         human = [{"id": hashlib.sha1(t.encode()).hexdigest()[:8], "kind": k, "text": scrub(t, 500), "for": reviewer}
                  for k, t, _u, _h in steps]
         card["qa"] = self.settle(card.get("qa") or {})
+        done_sql = re.findall(r"^\W*APPLIED:\s*`?([\w./-]+\.sql)", report, re.M)
+        if done_sql:   # migrations the build applied itself: the loop doesn't apply them again
+            card["qa"]["applied"] = sorted(set((card["qa"].get("applied") or []) + done_sql))
         event("build_finished", card["code"], outcome="pr" if pr else "no_pr", rc=rc, turns=meta.get("num_turns"),
-              stop=meta.get("subtype"), pr=pr, human=len(human))
+              stop=meta.get("subtype"), pr=pr, human=len(human), tokens=run_tokens(meta),
+              minutes=round(meta["duration_ms"] / 60000, 1) if isinstance(meta.get("duration_ms"), (int, float)) else None)
         # Comment, move the card, then forget the run: a crash in between repeats a comment at worst, never a build.
         self.hub.comment(card, "\n".join(lines))
         if pr:
@@ -1123,20 +1260,29 @@ Rules for this run:
             else:
                 return
         self.st["review_errors"].pop(card["code"], None)
-        human = list((card.get("qa") or {}).get("human") or [])
-        if migrations and not self.cfg.get("db_writes", False):
-            for m in migrations:
-                t = f"DB step: apply `{m}` (in PR #{pr['number']}) after it merges; agents don't write to the database"
+        human = [h for h in (card.get("qa") or {}).get("human") or [] if not loop_covers(h.get("text", ""), migrations)]
+        mig = list((card.get("qa") or {}).get("migrations") or [])
+        applied = (card.get("qa") or {}).get("applied") or []
+        for m in migrations:
+            # The build applied what it could ("APPLIED: <file>"); the loop applies the rest once the PR merges
+            # (apply_db). Destructive ones stay a person's.
+            bad, why = migration_kind(prod, m, pr["headRefOid"])
+            state = "person" if bad else "applied" if any(m.endswith(a) or a.endswith(m) for a in applied) else "auto"
+            mig = [x for x in mig if x.get("file") != m] + [{"file": m, "pr": pr["number"], "state": state, "why": why}]
+            if bad:
+                t = (f"DB step: `{m}` (PR #{pr['number']}) {why}, so Jarvis won't run it: apply it by hand after the "
+                     "merge, after a backup")
                 h = {"id": hashlib.sha1(t.encode()).hexdigest()[:8], "kind": "db", "text": t, "for": reviewer}
                 if all(x["id"] != h["id"] for x in human):
                     human.append(h)
-        qa = dict(card.get("qa") or {}, sha=pr["headRefOid"], at=NOW(), review=rv, preview=pv, flags=flags, human=human)
+        qa = dict(card.get("qa") or {}, sha=pr["headRefOid"], at=NOW(), review=rv, preview=pv, flags=flags, human=human,
+                  migrations=mig)
         qa.pop("feedback", None)
         fields = {"qa": qa}
         if pv.get("url") and pv.get("found"):
             fields["preview_url"] = pv["url"]
         event("review_done", card["code"], verdict=rv["verdict"], blockers=len(rv.get("blockers") or []),
-              model=rv.get("model"), turns=rv.get("turns"), preview="ok" if pv["ok"] and pv.get("found") else
+              model=rv.get("model"), turns=rv.get("turns"), tokens=rv.get("tokens"), seconds=rv.get("seconds"), preview="ok" if pv["ok"] and pv.get("found") else
               ("failed" if not pv["ok"] else "not checked"), flags=flags,
               second=(rv.get("second") or {}).get("model"))
         if rv["verdict"] == "block" or not pv["ok"]:
@@ -1181,6 +1327,7 @@ Rules for this run:
         except Exception as e:
             return f"it couldn't be merged ({scrub(e, 160)})"
         self.hub.stage(card, "Releasing", **fields)
+        self.queue_migrations(prod, card, pr, pr["headRefOid"])
         base, main = prod.get("base", "dev"), prod.get("release_branch") or "main"
         self.hub.comment(card, f"🔀 Reviewed and merged into {base} by the loop: {pr['url']}\n\n{rv.get('summary') or ''}\n\n"
                                f"Nothing here needed a person. To undo it, revert the PR. Waiting for the release to {main}.")
@@ -1234,6 +1381,7 @@ Rules for this run:
         self.st["gh_errors"].pop(card["code"], None)
         if pr["state"] == "MERGED" and card.get("stage") in ("Checking", "PR review"):
             self.hub.stage(card, "Releasing")
+            self.queue_migrations(prod, card, pr, (pr.get("mergeCommit") or {}).get("oid") or pr.get("headRefOid"))
             event("stage", card["code"], to="Releasing", merged=(pr.get("mergedAt") or "")[:16])
             self.hub.comment(card, f"🔀 Merged into {pr['baseRefName']} {(pr.get('mergedAt') or '')[:16]}. Waiting for the release to main.")
             log(f"{card['code']}: merged → Releasing")
@@ -1265,6 +1413,122 @@ Rules for this run:
                 self.hub.comment(card, f"🚀 On {main}: released." + (" Measuring next (day 3/7/14 readouts)." if nxt == "Measuring" else ""))
                 event("stage", card["code"], to=nxt, released=main)
                 log(f"{card['code']}: on {main} → {nxt}")
+
+    # ---- migrations (Jarvis's job, not a person's)
+    def queue_migrations(self, prod, card, pr, sha):
+        """A merged PR's additive migrations the build didn't apply wait in state.json until apply_db runs them (also
+        after the card is done)."""
+        todo = [m for m in (card.get("qa") or {}).get("migrations") or [] if m.get("state") == "auto"]
+        if not todo:
+            return
+        db = self.st.setdefault("db", {})
+        for m in todo:
+            k = f"{prod['repo']}:{m['file']}"
+            if k in db and db[k].get("sha") == sha:
+                continue
+            db[k] = {"card": card["code"], "product": card.get("product") or "", "repo": prod["repo"],
+                                "file": m["file"], "sha": sha, "pr": pr.get("number"), "state": "pending", "since": NOW(),
+                                "tries": 0}
+            event("db_queued", card["code"], file=m["file"])
+        self.save()
+
+    def notice(self, key, text, title="🗄 Jarvis can't apply a migration", kind="db_waiting"):
+        """One item in this machine's person's For you about something Jarvis can't do here (no token, no project, no
+        checkout): added once, replaced if the text changes, ticked off when it's fixed (text None)."""
+        old = self.st["notices"].get(key)
+        if (old and old.get("text") == text) or (not old and not text):
+            return
+        hb = human_bin()
+        if old and hb and not DRY:
+            subprocess.run([hb, "done", old["uid"]], capture_output=True, timeout=30)
+        self.st["notices"].pop(key, None)
+        if text and hb and not DRY:
+            r = subprocess.run([hb, "add", text], capture_output=True, text=True, timeout=30)
+            m = re.search(r"added (\S+):", r.stdout or "")
+            if m:
+                self.st["notices"][key] = {"uid": m.group(1), "text": text, "at": NOW()}
+                notify(title, text[:160], "warn")
+        if text:
+            event(kind, why=key)
+        self.save()
+
+    def person_db_step(self, m, text):
+        hb = human_bin()
+        if hb and not DRY:
+            subprocess.run([hb, "add", text], capture_output=True, timeout=30)
+        notify(f"🗄 {m['card']}: a migration needs a person", text[:160], "warn")
+
+    def apply_db(self):
+        """Apply merged additive migrations with jarvis-db-migrate (Supabase Management API): a read-only snapshot of the
+        tables they touch first, then the SQL, then a check that what it creates is there. Destructive SQL, a failure
+        after 3 tries, and a missing token or project end up with a person, each said once."""
+        pending = {k: v for k, v in self.st["db"].items() if v.get("state") == "pending"}
+        if not pending:
+            for key in [k for k in self.st["notices"] if k.startswith("db-")]:
+                self.notice(key, None)
+            return
+        tool = kit_tool("jarvis-db-migrate")
+        if not tool or DRY:
+            return
+        if subprocess.run([tool, "token"], capture_output=True, timeout=90).returncode != 0:
+            return self.notice("db-token", f"Jarvis can't apply database migrations on {socket.gethostname()}: there's no "
+                               "Supabase access token here. Merged migrations wait until there is one (SUPABASE_ACCESS_TOKEN "
+                               "in ~/.config/jarvis/secrets.env, or the vault item named in JARVIS_SUPABASE_VAULT_ITEM).")
+        self.notice("db-token", None)
+        products, unknown = getattr(self, "products", None) or self.cfg.get("products") or {}, set()
+        for k, m in sorted(pending.items(), key=lambda kv: kv[1].get("since", "")):
+            prod = products.get(m["product"]) or next((p for p in products.values() if p.get("repo") == m["repo"]), None)
+            ref = db_project(prod, m["file"]) if prod else ""
+            if not ref:
+                unknown.add(f"{m['product'] or m['repo']} {Path(m['file']).parent}")
+                continue
+            try:
+                sql = fetch_file(m["repo"], m["file"], m["sha"])
+            except Exception as e:
+                m["tries"] = m.get("tries", 0) + 1
+                event("error", m["card"], where="apply_db", error=f"can't read {m['file']}: {scrub(e, 160)}")
+                continue
+            with tempfile.NamedTemporaryFile("w", suffix=".sql", delete=False) as f:
+                f.write(sql)
+            try:
+                r = subprocess.run([tool, "apply", "--project", ref, f.name, "--name", m["file"], "--json"],
+                                   capture_output=True, text=True, timeout=1800)
+                res = json.loads((r.stdout or "").strip().splitlines()[-1] if (r.stdout or "").strip() else "{}")
+            except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+                res = {"state": "failed", "reason": f"{type(e).__name__}"}
+            finally:
+                os.unlink(f.name)
+            state, why = res.get("state", "failed"), scrub(res.get("reason") or "", 300)
+            card = {"code": m["card"]}
+            if state == "applied":
+                m.update(state="applied", at=NOW(), project=ref)
+                ok = ", ".join(c["what"] for c in res.get("checked") or []) or "it ran without errors"
+                self.hub.comment(card, f"🗄 Jarvis applied `{m['file']}` (PR #{m['pr']}) to project `{ref}`. "
+                                       f"Checked: {ok}. A snapshot of the tables it touched is kept on {socket.gethostname()}.")
+                event("db_applied", m["card"], file=m["file"], project=ref)
+                log(f"{m['card']}: applied {m['file']} to {ref}")
+            elif state == "person":
+                m.update(state="person", why=why)
+                self.hub.comment(card, f"🗄 Jarvis didn't apply `{m['file']}`: {why}.")
+                self.person_db_step(m, f"DB step: `{m['file']}` ({m['card']}, PR #{m['pr']}): {why}")
+                event("db_person", m["card"], file=m["file"], why=why)
+            elif state == "no_token":
+                break
+            else:
+                m["tries"] = m.get("tries", 0) + 1
+                event("db_failed", m["card"], file=m["file"], why=why, tries=m["tries"])
+                log(f"{m['card']}: {m['file']} didn't apply ({why})")
+                if m["tries"] >= 3:
+                    m.update(state="failed", why=why)
+                    self.hub.comment(card, f"🗄 `{m['file']}` didn't apply after 3 tries: {why}")
+                    self.person_db_step(m, f"Jarvis couldn't apply `{m['file']}` ({m['card']}, PR #{m['pr']}) after 3 tries: {why}")
+            self.save()
+        self.notice("db-project", ("Jarvis doesn't know which Supabase project these migration folders go to: "
+                                   + "; ".join(sorted(unknown)) + ". Add \"supabase\": {\"<folder>\": \"<project ref>\"} to "
+                                   "the product in ~/.config/jarvis/loop.json.") if unknown else None)
+        old = (clock() - dt.timedelta(days=60)).strftime("%Y-%m-%d")
+        self.st["db"] = {k: v for k, v in self.st["db"].items()
+                         if v.get("state") == "pending" or str(v.get("at") or v.get("since"))[:10] >= old}
 
     # ---- budgets
     BUDGET = {"builds_per_day": 8, "reviews_per_day": 16, "max_parallel_builds": 2}
@@ -1327,7 +1591,7 @@ Rules for this run:
         """One pass, in an order that keeps slow work from starving the rest: read the board; collect finished
         builds, follow PRs and stop orphans (no Claude, any hour); start new builds; then check up to
         CHECKS_PER_TICK PRs. Claude runs (builds, reviews) only in hours, on weekdays, and when not paused."""
-        products = self.cfg.get("products") or {}
+        products = self.products = dict(self.cfg.get("products") or {}, **self.table_products())
         cards_by, errors = {}, []
         for key in products:
             try:
@@ -1354,6 +1618,11 @@ Rules for this run:
                 log(f"{c.get('code')}: {type(e).__name__}: {scrub(e, 200)}")
         if not errors:
             self.st["seen"] = {k: v for k, v in self.st["seen"].items() if k in {c["code"] for _k, _p, c in mine}}
+        try:   # merged migrations: applied whatever the hours, like merges are followed
+            self.apply_db()
+        except Exception as e:
+            event("error", where="apply_db", error=f"{type(e).__name__}: {scrub(e, 200)}")
+            log(f"apply_db: {type(e).__name__}: {scrub(e, 200)}")
         why_not = self.not_now_here()
         if why_not:
             log(f"no new builds or reviews: {why_not}")
@@ -1406,14 +1675,62 @@ Rules for this run:
             log(f"{code}: the card moved on without its build; stopped it")
             self.forget_run(code)
 
-    def for_me(self, card):
-        """With "assignee" set (the bot's name on the Hub), an Approved card that's a person's is left to them: the loop
-        builds the bot's cards and unassigned ones, and goes on with cards it has already worked on (those sit with the
-        reviewer while they wait). Without it, who a card is assigned to doesn't matter."""
-        bot = str(self.cfg.get("assignee") or "").strip().lower()
-        who = str(card.get("assigned_to") or "").strip().lower()
-        return (not bot or not who or who == bot or who.split("@")[0] == bot or card.get("claimed_by") == self.lane
-                or bool(card.get("loop_attempts")) or bool((card.get("qa") or {}).get("branch")))
+    def for_me(self, card, table_only=False):
+        """Assignment decides who builds. A bot lane ("assignee" set: the bot's name on the Hub) builds the bot's cards
+        and unassigned ones, and goes on with cards it has already worked on (those sit with the reviewer while they
+        wait); a person's card is left to them. For a product only in the Hub's products table (table_only), only the
+        bot's own cards. A person's lane (no "assignee") builds cards assigned to its person ("me") and unassigned ones,
+        never a card assigned to the bot or to someone else, unless this lane already holds it."""
+        bot = str(self.cfg.get("assignee") or "").strip()
+        who = str(card.get("assigned_to") or "").strip()
+        if card.get("claimed_by") == self.lane:
+            return True
+        if bot:
+            is_bot = bool(who) and (who.lower() == bot.lower() or same_person(bot, who))
+            if table_only:
+                return is_bot
+            return (not who or is_bot or bool(card.get("loop_attempts")) or bool((card.get("qa") or {}).get("branch")))
+        me = str(self.cfg.get("me") or "").strip()
+        return not who or same_person(me, who) or same_person(self.cfg.get("lane", ""), who)
+
+    def table_products(self):
+        """A bot lane builds the bot's cards for every active product in the Hub's products table that names this lane
+        (or no lane), not only those in loop.json: repo, owner and reviewer come from the table (base dev, release
+        main), and the agent is the agents.json entry whose checkout is that repo ("" when this machine has none).
+        loop.json's products win. A product the table gives to another lane is left to that lane."""
+        if not str(self.cfg.get("assignee") or "").strip():
+            return {}
+        try:
+            rows = self.hub.products()
+        except Exception as e:
+            log(f"can't read the Hub's products table: {scrub(e, 200)}")
+            return {}
+        mine = self.cfg.get("products") or {}
+        agents, out = agents_json(), {}
+        origins = {}
+        for row in rows:
+            key, repo = row["key"], str(row.get("repo") or "")
+            if str(row.get("lane") or "").strip() not in ("", self.cfg.get("lane")):
+                continue
+            if key in mine or not re.match(r"^[\w.-]+/[\w.-]+$", repo):
+                continue
+            agent = ""
+            names = ([key] if key in agents else []) + [n for n in agents if n != key]
+            for name in names:
+                path = (agents.get(name) or {}).get("repo") or ""
+                if not path:
+                    continue
+                if path not in origins:
+                    origins[path] = origin_repo(path).lower()
+                if origins[path] == repo.lower():
+                    agent = name
+                    break
+            reviewer = row.get("reviewer_email") or row.get("owner_email") or self.cfg.get("me", "")
+            prod = {"agent": agent, "repo": repo, "base": (agents.get(agent) or {}).get("base") or "dev",
+                    "reviewer": reviewer, "owner": row.get("owner_email") or reviewer, "release_branch": "main",
+                    "_table": True}
+            out[key] = prod
+        return out
 
     def start_new(self, products, cards_by, skip=()):
         running = sum(1 for code, r in self.st["runs"].items() if self.build_state(code)[0] == "running")
@@ -1424,8 +1741,15 @@ Rules for this run:
             if any(c.get("stage") in ("Building", "Checking") for c in cards):
                 continue   # one card in progress per product, whoever's lane it is
             due = [c for c in cards if c.get("stage") == "Approved" and not c.get("blocked") and c.get("code") not in skip
-                   and c.get("claimed_by") in (None, "", self.lane) and self.for_me(c)
+                   and c.get("claimed_by") in (None, "", self.lane) and self.for_me(c, table_only=bool(prod.get("_table")))
                    and (not c.get("not_before") or str(c["not_before"])[:10] <= TODAY.isoformat())]
+            if prod.get("_table"):   # a product only in the Hub's table: this machine needs a checkout of its repo
+                gone = "" if not due or prod.get("agent") else (
+                    f"can't build {key}: no checkout of {prod['repo']} on this machine; add agents.json entry or clone")
+                self.notice(f"checkout-{key}", gone or None, title=f"Jarvis can't build {key} here", kind="no_checkout")
+                if gone:
+                    log(gone)
+                    continue
             big = lambda c: (c.get("size") or "").upper() == "L" and (c.get("qa") or {}).get("blocked_reason") != "size"
             for c in [c for c in due if big(c)]:   # once the owner unblocks a flagged L card, it's their call: built as is
                 self.flag_once(c, "size-L", f"✂ This card is size L, and the loop doesn't build an L in one go. "
@@ -1486,7 +1810,7 @@ Rules for this run:
              "running": [{"card": code, "since": r["started"], "pid": r["pid"], "state": self.build_state(code, act=False)[0],
                           "product": r.get("product", "")} for code, r in self.st["runs"].items()],
              "products": {}}
-        for key in self.cfg.get("products") or {}:
+        for key in (list(cards_by) if cards_by is not None else self.cfg.get("products") or {}):
             cards = (cards_by or {}).get(key)
             if cards is None and cards_by is None:
                 try:
@@ -1511,7 +1835,8 @@ Rules for this run:
                        "waiting": len((c.get("qa") or {}).get("human") or []) if c.get("blocked") else 0}
                       for c in cards if c.get("stage") in ("Approved", "Building", "Checking", "PR review", "Releasing")
                       and (c.get("stage") != "Approved" or c.get("claimed_by") or c.get("blocked"))]
-            d["products"][key] = {"stages": stages, "active": active}
+            if active or key in (self.cfg.get("products") or {}):   # the Hub table's other products: only when busy
+                d["products"][key] = {"stages": stages, "active": active}
         return d
 
     def write_status(self, cards_by):
@@ -1562,16 +1887,17 @@ def show_log(n=40, card="", as_json=False):
 
 
 # ---------------------------------------------------------------- config: defaults, checks
-DEFAULTS = {"hub_server": "hub", "actor": "", "assignee": "", "hours": [8, 20], "weekends": False, "model": "claude-opus-5-5",
-            "review_model": "claude-opus-5-5", "turns": {"build": 80, "review": 25}, "max_attempts": 2,
+DEFAULTS = {"hub_server": "hub", "actor": "", "assignee": "", "hours": [8, 20], "weekends": False, "model": "claude-opus-5-6",
+            "review_model": "claude-opus-5-6", "turns": {"build": 80, "review": 25}, "max_attempts": 2,
             "max_open_reviews_per_reviewer": 2, "budget": {"builds_per_day": 8, "reviews_per_day": 16, "max_parallel_builds": 2},
-            "build_timeout_min": 150, "guard": {"max_added_lines": 800, "protected": []}, "db_writes": False,
+            "build_timeout_min": 150, "guard": {"max_added_lines": 800, "protected": []},
             "second_review": {"enabled": False, "command": "agy", "model": "gemini-4-neon-high", "blocking": False},
             "stuck_days": {"Checking": 1, "PR review": 3, "Releasing": 5}, "env": {}}
 TOP_KEYS = {"_comment", "enabled", "lane", "me", "hub_server", "actor", "assignee", "hours", "weekends", "model", "review_model",
             "turns", "max_attempts", "max_open_reviews_per_reviewer", "budget", "build_timeout_min", "guard",
-            "second_review", "db_writes", "env", "products", "stuck_days", "auto_merge"}
-PRODUCT_KEYS = {"_comment", "agent", "repo", "base", "reviewer", "owner", "release_branch", "protected", "preview", "auto_merge"}
+            "second_review", "env", "products", "stuck_days", "auto_merge"}
+PRODUCT_KEYS = {"_comment", "agent", "repo", "base", "reviewer", "owner", "release_branch", "protected", "preview", "auto_merge",
+                "supabase"}
 
 
 def agents_json():
@@ -1672,7 +1998,7 @@ def doctor(cfg):
     line(rc == 0, "gh logged in", "gh auth login")
     agent = BIN / "jarvis-agent"
     txt = agent.read_text(errors="replace") if agent.exists() else ""
-    line(all(k in txt for k in ("JARVIS_MAX_TURNS", "JARVIS_RESULT_FILE", "JARVIS_NO_DB_WRITES", "not_now()")), "jarvis-agent is the kit version (turn cap, result file, Stop hook, no DB writes, not-now exit)",
+    line(all(k in txt for k in ("JARVIS_MAX_TURNS", "JARVIS_RESULT_FILE", "JARVIS_LOOP_BRANCH", "not_now()")), "jarvis-agent is the kit version (turn cap, result file, Stop hook, loop branch, not-now exit)",
          "install the kit's jarvis-agent (jarvis-kit update, or copy modules/agents/home/.local/bin/jarvis-agent)")
     for t in ("jarvis-loop-check", "jarvis-claude", "jarvis-human"):
         line((BIN / t).exists(), f"{t} installed", "jarvis-kit update")
@@ -1691,6 +2017,8 @@ def doctor(cfg):
         line(rc == 0 and same, f"{key}: checkout {repo} is {prod.get('repo')}", "clone the repo there, or fix agents.json")
         rc, _ = run("git", "-C", str(repo), "rev-parse", "--verify", "-q", f"origin/{prod.get('base', 'dev')}")
         line(rc == 0, f"{key}: origin/{prod.get('base', 'dev')} exists", f"git -C {repo} fetch origin")
+        line(bool(a.get("session")), f"{key}: agent '{prod.get('agent')}' is seeded (a build stops with \"seed first\" otherwise)",
+             f"jarvis-agent seed {prod.get('agent')}")
         if (prod.get("preview") or {}).get("bypass_env"):
             line(bool(secret(prod["preview"]["bypass_env"])) or None, f"{key}: preview bypass secret {prod['preview']['bypass_env']} set",
                  "optional: Vercel → Settings → Deployment Protection → Protection Bypass for Automation, into ~/.config/jarvis/secrets.env")
@@ -1742,7 +2070,7 @@ step = plan["builds"][min(n, len(plan["builds"]) - 1)]
 rf = os.environ["JARVIS_RESULT_FILE"]
 with open(f"{W}/agent.log", "a") as f:
     f.write(json.dumps({"card": code, "build": n + 1, "at": os.environ.get("JARVIS_LOOP_NOW", ""),
-                        "turns": os.environ.get("JARVIS_MAX_TURNS"), "nodb": os.environ.get("JARVIS_NO_DB_WRITES"),
+                        "turns": os.environ.get("JARVIS_MAX_TURNS"), "nodb": os.environ.get("JARVIS_NO_DB_WRITES", ""),
                         "hook": bool(os.environ.get("JARVIS_AGENT_SETTINGS")), "branch": os.environ.get("JARVIS_LOOP_BRANCH"),
                         "got_feedback": "Fix exactly this" in task, "got_answer": "Their answer" in task}) + "\n")
 if step.get("not_now"):   # the agent was busy: jarvis-agent's exit 75
@@ -1796,6 +2124,9 @@ elif a[:2] == ["pr", "diff"]:
     print(f"diff --git a/{f} b/{f}\n--- a/{f}\n+++ b/{f}\n@@ -1,1 +1,{len(lines)} @@\n" + "".join(f"+{l}\n" for l in lines), end="")
 elif a[:2] == ["pr", "list"]:
     print("[]")
+elif a[:1] == ["api"] and any("/contents/" in x for x in a):
+    path = next(x for x in a if "/contents/" in x).split("/contents/", 1)[1].split("?")[0]
+    print("\n".join(next((l for f, l in DIFFS.values() if f == path), [])))
 elif a[:1] == ["api"] and "/compare/" in a[1]:
     p = json.load(open(f"{W}/pr-{a[1].split('merge-')[-1]}.json"))
     print(json.dumps({"status": "behind" if p.get("released") else "ahead"}))
@@ -1816,6 +2147,19 @@ else:
     v = {"verdict": "pass", "blockers": [], "notes": ["small and to the point"], "summary": "Does what the card asks."}
 print(json.dumps({"result": "```json\n" + json.dumps(v) + "\n```", "num_turns": 1, "subtype": "success"}))
 '''
+FAKE_DB = r'''#!/usr/bin/env python3
+import json, os, sys
+a = sys.argv[1:]
+if a[:1] == ["token"]:
+    sys.exit(0 if os.path.exists(os.environ["HOME"] + "/sim/db-token") else 1)
+if a[:1] == ["classify"]:
+    bad = "drop table" in open(a[1]).read().lower()
+    print(json.dumps({"destructive": bad, "reason": "drops a table" if bad else "additive"})); sys.exit(3 if bad else 0)
+if a[:1] == ["apply"]:
+    open(os.environ["HOME"] + "/sim/db.log", "a").write(json.dumps({"project": a[a.index("--project") + 1],
+                                                                    "file": a[a.index("--name") + 1]}) + "\n")
+    print(json.dumps({"state": "applied", "reason": "", "snapshot": "/sim", "checked": [{"what": "column plans.cta", "ok": True}]}))
+'''
 FAKE_AGY = r'''#!/usr/bin/env python3
 import json
 print("```json\n" + json.dumps({"verdict": "pass", "blockers": [], "notes": ["second opinion: reads fine"],
@@ -1835,7 +2179,7 @@ class World:
         for d in (self.simd / "pending", sbin, fakebin, self.home / ".config/jarvis"):
             d.mkdir(parents=True, exist_ok=True)
         for path, body in ((sbin / "jarvis-agent", FAKE_AGENT), (sbin / "jarvis-claude", FAKE_REVIEWER),
-                           (fakebin / "gh", FAKE_GH), (fakebin / "agy", FAKE_AGY)):
+                           (fakebin / "gh", FAKE_GH), (fakebin / "agy", FAKE_AGY), (fakebin / "jarvis-db-migrate", FAKE_DB)):
             path.write_text(body)
             path.chmod(0o755)
         here = Path(__file__).resolve()
@@ -1869,7 +2213,9 @@ class World:
         self.hubf.write_text(json.dumps({"tasks": tasks, "comments": []}, indent=1))
         self.now = start or clock().replace(second=0, microsecond=0)
         self.env = dict(os.environ, HOME=str(self.home), PATH=f"{fakebin}:{os.environ.get('PATH', '')}",
-                        JARVIS_LOOP_HUB_FAKE=str(self.hubf), JARVIS_HUMAN_BIN=self.human_bin, SIM_ME=self.cfg.get("me", "Kim"))
+                        JARVIS_LOOP_HUB_FAKE=str(self.hubf), JARVIS_HUMAN_BIN=self.human_bin, SIM_ME=self.cfg.get("me", "Kim"),
+                        JARVIS_DB_MIGRATE_BIN=str(fakebin / "jarvis-db-migrate"))
+        (self.simd / "db-token").write_text("")
         for k in ("JARVIS_LOOP_CONFIG", "JARVIS_LOOP_STATE", "JARVIS_WEEKEND", "JARVIS_LOOP_NOW"):
             self.env.pop(k, None)
         self.state = self.home / ".local/state/jarvis/loop"
@@ -1944,6 +2290,10 @@ class World:
         f = self.simd / "agent.log"
         return [json.loads(l) for l in f.read_text().splitlines()] if f.exists() else []
 
+    def db_applied(self):
+        f = self.simd / "db.log"
+        return [json.loads(l) for l in f.read_text().splitlines()] if f.exists() else []
+
     def reviews(self):
         f = self.simd / "reviews.log"
         return [json.loads(l) for l in f.read_text().splitlines()] if f.exists() else []
@@ -2000,7 +2350,8 @@ def simulate(as_json=False, keep=False):
            "second_review": {"enabled": True, "command": "agy", "blocking": False},
            "products": {k: {"agent": k, "repo": f"sim/{k}", "base": "dev", "reviewer": "Kim", "owner": "Robin",
                             "preview": {"required": True, "paths": [{"path": "/", "expect": 200},
-                                                                    {"path": "/status.json", "json": "plans"}]}}
+                                                                    {"path": "/status.json", "json": "plans"}]},
+                            "supabase": {"supabase/migrations": "simproject01"}}
                         for k in ("shop", "blog", "api", "docs")}}
     pr_b = lambda d, **k: dict(out="pr", diff=d, **k)
     scen = [   # code, product, title, size, extra, builds, what the person does with its PR
@@ -2054,9 +2405,11 @@ def simulate(as_json=False, keep=False):
             and any(r["card"] == "T26-101" and r["got_feedback"] for r in runs)
             and "unverified, not blocking" in json.dumps(json.loads(w.hubf.read_text())["comments"], ensure_ascii=False),
             "T26-102: a question waits for the person, isn't an attempt, and the answer reaches the next build; its "
-            "migration becomes a DB step": st("T26-102") == "Done" and b["T26-102"]["loop_attempts"] == 0
-            and any(r["card"] == "T26-102" and r["got_answer"] for r in runs)
-            and any(h.get("kind") == "db" for h in (b["T26-102"].get("qa") or {}).get("human") or []),
+            "additive migration is applied by Jarvis after the merge, not left for a person": st("T26-102") == "Done"
+            and b["T26-102"]["loop_attempts"] == 0 and any(r["card"] == "T26-102" and r["got_answer"] for r in runs)
+            and not any(h.get("kind") == "db" for h in (b["T26-102"].get("qa") or {}).get("human") or [])
+            and [(d["project"], d["file"]) for d in w.db_applied()] == [("simproject01", "supabase/migrations/0042_change.sql")]
+            and any(e.get("event") == "db_applied" and e.get("card") == "T26-102" for e in evs),
             "T26-103: the guard stops a key-shaped string before any model sees it": st("T26-103") == "Done"
             and any(e.get("event") == "review_done" and e.get("card") == "T26-103" and e.get("model") == "guard" for e in evs)
             and not any(r["secret"] for r in w.reviews()) and not w.leaked(key + "SIMULATED"),
@@ -2071,8 +2424,8 @@ def simulate(as_json=False, keep=False):
             "T26-108: a closed PR goes back to Idea with a clean slate; the payments change was flagged":
             st("T26-108") == "Idea" and not b["T26-108"].get("pr_url") and b["T26-108"]["loop_attempts"] == 0
             and any("protected" in json.dumps(e.get("flags") or "") for e in evs if e.get("card") == "T26-108"),
-            "every build had the turn cap, the Stop hook and no DB writes": bool(runs)
-            and all(r["turns"] and r["hook"] and r["nodb"] == "1" and r["branch"] for r in runs),
+            "every build had the turn cap and the Stop hook, and nothing shut the database off": bool(runs)
+            and all(r["turns"] and r["hook"] and not r["nodb"] and r["branch"] for r in runs),
             "the reviewer had no tools and no MCP servers": bool(w.reviews()) and all(r["tools"] and r["mcp"] for r in w.reviews()),
             "every pass ran without an error": not w.problems and not any(e.get("event") == "error" for e in evs),
         }
@@ -2367,6 +2720,11 @@ def main():
     if cmd == "simulate":
         return simulate("--json" in ARGS, "--keep" in ARGS)
     opt = lambda name, default="": ARGS[ARGS.index(name) + 1] if name in ARGS and ARGS.index(name) + 1 < len(ARGS) else default
+    if cmd == "report":   # loop-report (modules/loop): time, tokens, rounds and verdict per job, and the slowest steps
+        for lr in (HOME / ".claude/loop-bin/loop-report", Path(__file__).resolve().parents[4] / "loop/bin/loop-report"):
+            if lr.exists():
+                os.execv(sys.executable, [sys.executable, str(lr)] + ARGS[1:])
+        print("jarvis-loop report needs the agent loop's tools (modules/loop/link.sh links them)", file=sys.stderr); return 2
     if cmd == "log":
         n = next((int(a) for a in ARGS[1:] if a.isdigit()), 40)
         card = next((a for a in ARGS[1:] if re.match(r"^T\d+-\d+$", a)), "")

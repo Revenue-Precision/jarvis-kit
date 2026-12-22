@@ -284,6 +284,28 @@ void Backend::openConversation(const QString &id) {
     show(chat);
 }
 
+bool Backend::openSession(const QString &sessionId) {
+    if (sessionId.isEmpty())
+        return false;
+    if (m_cur->conversation.sessionId == sessionId)
+        return true;
+    // A chat that is answering has its newest session id in memory, not yet on disk.
+    for (ChatSession *running : std::as_const(m_running)) {
+        if (running->conversation.sessionId == sessionId) {
+            show(running);
+            return true;
+        }
+    }
+    const QList<Conversation> known = m_store.summaries();
+    for (const Conversation &c : known) {
+        if (c.sessionId == sessionId) {
+            openConversation(c.id);
+            return m_cur->conversation.id == c.id;
+        }
+    }
+    return false;
+}
+
 void Backend::deleteConversation(const QString &id) {
     // A chat that is still answering is stopped first: nothing is left to write to.
     if (ChatSession *chat = m_running.take(id)) {
@@ -532,7 +554,7 @@ QVariantList Backend::modelChoices(const QList<AgyFamily> &gemini) {
     };
     QVariantList list{
         claude("", tr("Default")),
-        claude("claude-opus-5-5", "Opus 5.5"),
+        claude("claude-opus-5-6", "Opus 5.6"),
         claude("claude-sonnet-5-5", "Sonnet 5.5"),
         claude("claude-haiku-5-5", "Haiku 5.5"),
         claude("claude-fable-5-2", "Fable 5.2"),

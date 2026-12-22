@@ -20,6 +20,11 @@
 // report (a job's result, a brief): the report is attached and the chat works
 // in the job's folder. The Mac reading window's Continue in Chat uses it.
 //
+// "jarvis-chat --conversation SESSION" brings the window forward on the
+// conversation that holds that Claude session (the id Claude Code gave it).
+// The kit's jarvis-needs uses it, so a click on a session that needs you lands
+// in its chat.
+//
 // The socket lives in a folder only this user can write to: $XDG_RUNTIME_DIR
 // on Linux, the per-user temporary folder on a Mac, else a folder of its own
 // (mode 700) under the temporary folder. Never a guessable name in a shared
@@ -31,6 +36,8 @@ class ViewRequests : public QObject {
     Q_PROPERTY(QString initialAgent READ initialAgent CONSTANT)
     // The report given with --continue-report, else empty.
     Q_PROPERTY(QString initialReport READ initialReport CONSTANT)
+    // The Claude session given with --conversation, else empty.
+    Q_PROPERTY(QString initialConversation READ initialConversation CONSTANT)
 
 public:
     // The views --view can name.
@@ -49,6 +56,10 @@ public:
     // readable Markdown or text file.
     static QString parseReport(const QStringList &args, QString *error = nullptr);
     static bool isReport(const QString &path);
+    // The Claude session asked for ("--conversation ID" or "--conversation=ID");
+    // empty when none, with `error` set when it isn't shaped like a session id.
+    static QString parseConversation(const QStringList &args, QString *error = nullptr);
+    static bool isSession(const QString &id);
     // The socket's full path, in a folder only this user can write to; empty
     // when there is no such folder (then each launch opens its own window).
     static QString defaultName();
@@ -62,6 +73,8 @@ public:
     static bool forwardAgent(const QString &request, const QString &name = defaultName(), int timeoutMs = 15000);
     // The same for a report to continue from.
     static bool forwardReport(const QString &path, const QString &name = defaultName(), int timeoutMs = 15000);
+    // The same for the conversation of a Claude session.
+    static bool forwardConversation(const QString &session, const QString &name = defaultName(), int timeoutMs = 15000);
 
     enum Start { Listening, HandedOver, Alone };
 
@@ -70,6 +83,8 @@ public:
     QString initialAgent() const { return m_initialAgent; }
     void setInitialReport(const QString &path) { m_initialReport = path; }
     QString initialReport() const { return m_initialReport; }
+    void setInitialConversation(const QString &session) { m_initialConversation = session; }
+    QString initialConversation() const { return m_initialConversation; }
     // Starts listening for later launches; false when another window already
     // listens (this one is then a second window, as before).
     bool listen(const QString &name = defaultName());
@@ -86,6 +101,7 @@ signals:
     void viewRequested(const QString &view);
     void agentRequested(const QString &kind, const QString &id);
     void reportRequested(const QString &path);
+    void conversationRequested(const QString &session);
 
 private:
     void readFrom(class QLocalSocket *socket);
@@ -94,5 +110,6 @@ private:
     QString m_initialView;
     QString m_initialAgent;
     QString m_initialReport;
+    QString m_initialConversation;
     QLocalServer m_server;
 };
