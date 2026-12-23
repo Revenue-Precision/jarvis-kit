@@ -297,7 +297,10 @@ cmd_run() {
 
   git -C "$REPO" fetch -q origin 2>>"$LOG" || { finish_job failed "Couldn't reach GitHub."; exit 1; }
   git -C "$REPO" rev-parse -q --verify "refs/remotes/origin/$BASE" >/dev/null || { finish_job failed "The kit has no branch $BASE on GitHub."; exit 1; }
-  BR=jarvis/$ID-$STAMP
+  # every install runs at the same minute: a random id of this install (made once, never the computer's name) keeps two
+  # Macs from naming their branches alike, where the second push was rejected and its fixes never reached a pull request
+  [ -s "$AG/install-id" ] || od -An -N3 -tx1 /dev/urandom | tr -d ' \n' > "$AG/install-id"
+  BR=jarvis/$ID-$STAMP-$(tr -cd '0-9a-f' < "$AG/install-id" | head -c 6)
   co_lock "$REPO" 3600 || { finish_job failed "The kit clone stayed busy for an hour."; exit 1; }
   { co_save "$REPO" "jarvis-$ID-$STAMP" && git -C "$REPO" switch -q -c "$BR" "origin/$BASE"; } 2>>"$LOG" ||
     { co_restore 2>>"$LOG"; finish_job failed "Couldn't switch the kit clone to a fresh branch."; exit 1; }

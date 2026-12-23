@@ -11,8 +11,28 @@ Pause:  touch ~/.config/jarvis/gestures-paused   (voice: "gestures off" / "gestu
 import os, subprocess, sys, time
 from collections import deque
 from pathlib import Path
-import cv2
-import mediapipe as mp
+
+def wait_for_setup(what, cmd, check, err):
+    """Its packages aren't in the venv (a setup that stopped half-way): say so once and wait, instead of crashing and
+    being restarted every few seconds (Restart=always, KeepAlive) with the same traceback filling the log. Starts
+    itself again once the setup has installed them."""
+    msg = f"{what} can't start: {err}. Run: jarvis-kit {cmd} (or switch it off)"
+    print(time.strftime("%H:%M:%S"), msg, flush=True)
+    try:
+        subprocess.Popen([str(Path.home() / ".local/bin/jarvis-notify"), "--source", f"jarvis-{cmd[6:]}", "--level", "warn",
+                          "--title", "Not set up yet", msg], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+    while True:
+        time.sleep(300)
+        if subprocess.run([sys.executable, "-c", check], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            os.execv(sys.executable, [sys.executable] + sys.argv)
+
+try:
+    import cv2
+    import mediapipe as mp
+except ImportError as e:
+    wait_for_setup("Hand gestures", "setup-gestures", "import cv2, mediapipe", e)
 
 HOME = Path.home()
 HERE = Path(__file__).parent
