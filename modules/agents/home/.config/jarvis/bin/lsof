@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# lsof wrapper: works round a crash in lsof 4.99.7 (https://github.com/lsof-org/lsof/issues/413).
+# A port list with a protocol, `lsof -ti tcp:3200,3201`, frees the word "tcp" once per port and aborts with a core
+# dump, before it prints anything. Fixed upstream after 4.99.7. This asks for the same ports one by one
+# (`-ti tcp:3200 -i tcp:3201`), which means the same and doesn't crash. Everything else goes to the real lsof untouched.
+# Only used where ~/.config/jarvis/bin is on the PATH before the real lsof. Remove: delete this file once lsof is
+# newer than 4.99.7.
+real=""
+IFS=: read -ra dirs <<<"$PATH"
+for d in "${dirs[@]}"; do
+  if [ -x "$d/lsof" ] && [ ! "$d/lsof" -ef "$0" ]; then real="$d/lsof"; break; fi
+done
+[ -n "$real" ] || { echo "lsof wrapper: real lsof not found on PATH" >&2; exit 127; }
+
+flags='-[abClnNOPRtUvVwX]*i'                                       # -i, -ti, -nPi: -i last, after flags that take no value
+spec='([46]?([Tt][Cc][Pp]|[Uu][Dd][Pp])(@.+)?):([^:]*,[^:]*)'      # tcp:1,2  4udp:1,2  tcp@host:1,2
+args=() prev=""
+for a in "$@"; do
+  if [[ $a =~ ^($flags)$spec$ ]]; then                             # -itcp:1,2
+    first=${BASH_REMATCH[1]} base=${BASH_REMATCH[2]} ports=${BASH_REMATCH[5]}; joined=1
+  elif [[ $prev =~ ^$flags$ && $a =~ ^$spec$ ]]; then              # -i tcp:1,2
+    first="" base=${BASH_REMATCH[1]} ports=${BASH_REMATCH[4]}; joined=""
+  else
+    args+=("$a"); prev=$a; continue
+  fi
+  prev=""
+  IFS=, read -ra list <<<"$ports"
+  for p in "${list[@]}"; do
+    [ -n "$p" ] || continue
+    if [ -n "$joined" ]; then args+=("$first$base:$p"); joined=""
+    elif [ -z "$first" ]; then args+=("$base:$p"); first="done"
+    else args+=("-i$base:$p"); fi
+  done
+done
+exec "$real" "${args[@]}"
