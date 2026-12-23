@@ -473,3 +473,69 @@ atick mini; atick mini
 check "loop assign: the bot lane claims the bot's card of a product only in the Hub's products table" "[ \"\$(acard T26-11 claimed_by)\" = loop:mini ] && [ \"\$(acard T26-11 stage)\" = Building ] && grep -q 'Build started by loop:mini' '$A/hub.json'"
 check "loop assign: the bot lane leaves a person's card, inactive products, another lane's products and products it has no checkout of" "[ \"\$(acard T26-12 claimed_by)\" = None ] && [ \"\$(acard T26-17 claimed_by)\" = None ] && [ \"\$(acard T26-14 claimed_by)\" = None ] && [ \"\$(acard T26-13 claimed_by)\" = None ] && [ \"\$(acard T26-15 claimed_by)\" = None ]"
 check "loop assign: no checkout is said once in For you" "[ \"\$(grep -c \"can't build farm: no checkout of org/farm on this machine; add agents.json entry or clone\" '$A/mini/foryou')\" = 1 ] && [ \"\$(wc -l < '$A/mini/foryou')\" = 1 ]"
+
+# --- without reviewers ("reviewers": false): what passes merges by itself, only money waits for an approver
+if out=$(python3 "$KIT/modules/work/home/.local/bin/jarvis-loop" simulate --no-reviewers 2>&1); then ok "simulate --no-reviewers: $(grep -c '✓ ' <<<"$out") promises kept on a fake world"; else bad "simulate --no-reviewers:"; grep '✗\|!' <<<"$out" | sed 's/^/    /'; fi
+check "simulate --no-reviewers: a passing PR with an open question merges, and a price change waits" "grep -q '✓ T26-201: a passing PR with an open question merges' <<<\"\$out\" && grep -q '✓ T26-202: a changed price waits' <<<\"\$out\""
+if out=$(HOME=$T/loop-alone python3 - "$KIT/modules/work/home/.local/bin/jarvis-loop" 2>&1 <<'PY'
+import importlib.machinery, importlib.util, json, sys
+l = importlib.machinery.SourceFileLoader("lp", sys.argv[1]); sp = importlib.util.spec_from_loader("lp", l); m = importlib.util.module_from_spec(sp); sys.argv = ["x"]; l.exec_module(m)
+D = lambda f, *ls: f"diff --git a/{f} b/{f}\n--- a/{f}\n+++ b/{f}\n@@ -1,2 +1,2 @@\n" + "\n".join(ls) + "\n"
+for f, a, b in (("lib/prices.ts", "  monthly: 19.99,", "  monthly: 24.99,"), ("app/pt/pricing/page.tsx", "<b>19 €</b>", "<b>24 €</b>"), ("lib/credits.ts", "price_cents: 900 // pro", "price_cents: 1200 // pro")):
+    assert len(m.price_changes(D(f, "-" + a, "+" + b))) == 1, f
+for f, a, b in (("lib/prices.ts", "  monthly: 19.99,", "    monthly: 19.99,"), ("app/a.tsx", 'className="mt-4"', 'className="mt-6"'), ("tests/prices.test.ts", "price: 19", "price: 24"), ("docs/prices.md", "19 €", "24 €"),
+                ("package.json", '"plan": "1.2.3"', '"plan": "1.2.4"'), ("lib/marketing/prices.ts", "price: 1", "price: 2")):
+    assert not m.price_changes(D(f, "-" + a, "+" + b)), f
+assert not m.price_changes(D("lib/prices.ts", "+  yearly: 199,")), "a price that is only added is for the review to flag"
+big = "".join(D(f"f{i}.ts", *(f"+line {i} {j}" for j in range(400))) for i in range(12)) + D("one.ts", *(f"+long {j} " + "x" * 90 for j in range(3000)))
+parts = m.diff_parts(big, 60_000); joined = "".join(parts)
+assert len(parts) > 3 and all(len(p) <= 60_000 for p in parts), [len(p) for p in parts]
+assert all(l in joined for l in big.splitlines() if l.startswith("+")), "every line is in some part"
+assert m.diff_parts("") == [""] and m.diff_parts("diff --git a/x b/x\n+1\n") == ["diff --git a/x b/x\n+1\n"]
+says = {}; m.gh = lambda *a, **k: json.dumps(says); V = m.Loop.VERCEL
+def state(merge="MERGEABLE", *checks): says.update(mergeable=merge, statusCheckRollup=list(checks)); return m.checks_state({"url": "u"}, skip=V)
+assert state() == "none" and state("CONFLICTING") == "conflict", "a conflict goes back to the builder"
+assert state("MERGEABLE", {"context": "Vercel", "state": "FAILURE"}, {"name": "test", "conclusion": "SUCCESS"}) == "ok", "a blocked deploy says nothing about the code"
+assert state("MERGEABLE", {"name": "test", "conclusion": "FAILURE"}) == "failed" and state("MERGEABLE", {"name": "test", "status": "IN_PROGRESS"}) == "pending"
+calls = []
+def rv(cfg, prod, card, pr, part, extra=""):
+    calls.append(part); return {"verdict": "error", "why": "x"} if "BOOM" in part else {"verdict": "pass", "blockers": [], "notes": [], "summary": "s", "money": "", "model": "m"}
+m.review = rv
+assert m.review_parts({}, {}, {}, {}, "x", [])["verdict"] == "pass"
+half = "".join(D(f"g{i}.ts", "+" + "y" * 90_000) for i in range(2)) + D("z.ts", "+BOOM " + "y" * 90_000)
+assert m.review_parts({}, {}, {}, {}, half, [])["verdict"] == "error", "one part unread: no verdict"
+m.review = lambda *a, **k: {"verdict": "pass", "blockers": [], "notes": [], "summary": "", "model": "m", "second": {"blockers": [{"file": "a", "line": 1, "quote": "q", "trigger": "t", "breaks": "b"}]}}
+assert m.review_parts({}, {}, {}, {}, "x", [])["verdict"] == "block", "the second reviewer's evidence goes back to the builder"
+assert m.section("## Questions\n- One?\n- None\n\n## Other\n- no", "Questions") == ["One?"] and m.section("nothing", "Questions") == []
+for t in ("Raise the monthly price", "It costs 12 € a month", "a paid plan of the maps service"): assert m.MONEY_RX.search(t), t
+for t in ("Which label is clearer?", "Use the left or the right menu?"): assert not m.MONEY_RX.search(t), t
+for y in ("Yes", "yes, go", "ok", "Sim", "👍 yes"): assert m.YES_RX.match(y) and not m.NO_RX.match(y), y
+for n in ("No", "não", "Don't"): assert m.NO_RX.match(n), n
+assert not m.YES_RX.match("Is this a yes?") and not m.YES_RX.match("💶 Waiting for a yes from Kim")
+print("fine")
+PY
+) && [ "$out" = fine ]; then ok "without reviewers: price lines, large diffs in parts, GitHub's checks, a yes and a no"; else bad "without reviewers: $(tail -3 <<<"$out")"; fi
+Q=$KIT/modules/work/home/.local/bin/jarvis-db-migrate; mkdir -p "$T/sql"
+sqlq() { echo "$2" > "$T/sql/m.sql"; python3 "$Q" classify "$T/sql/m.sql" --additive-only > /dev/null; [ $? = "$1" ]; }
+check "jarvis-db-migrate --additive-only: adding passes" "sqlq 0 'create table a.x(id int); alter table a.x enable row level security; revoke all on a.x from anon;' && sqlq 0 'alter table a.x add column n int; update a.x set n = 1 where n is null; alter table a.x alter column n set not null;' && sqlq 0 'drop policy if exists p on a.x; create policy p on a.x for select using (true);' && sqlq 0 'insert into a.x values (1) on conflict do nothing;'"
+check "jarvis-db-migrate --additive-only: rewriting, taking away and dropping don't" "sqlq 3 'update a.x set price = 2;' && sqlq 3 'drop policy if exists p on a.x;' && sqlq 3 'revoke all on a.x from anon;' && sqlq 3 'alter table a.x alter column n set not null;' && sqlq 3 'insert into a.x values (1) on conflict (id) do update set n = 2;' && sqlq 3 'drop table a.x;'"
+check "jarvis-agent: a product whose database isn't ours gets no migration rule, and a lane without reviewers no steps for a person" "grep -q 'JARVIS_NO_DB_WRITES:-}\" = 1 ] && DB_RULE=' '$KIT/modules/agents/home/.local/bin/jarvis-agent' && grep -q 'JARVIS_NO_REVIEWERS:-}\" = 1 ] && PERSON_RULE=' '$KIT/modules/agents/home/.local/bin/jarvis-agent'"
+HC=$T/hook-alone; mkdir -p "$HC/home" "$HC/repo/.jarvis"; (cd "$HC/repo" && git init -q -b dev && echo 'test -f ok.txt' > .jarvis/checks && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm a && git update-ref refs/remotes/origin/dev HEAD && git switch -qc loop/x && echo 1 > ok.txt && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm b)
+hookrun() { echo "{\"session_id\":\"$1\",\"cwd\":\"$HC/repo\"}" | env -u JARVIS_RESULT_FILE -u JARVIS_LOOP_STATE HOME="$HC/home" JARVIS_LOOP_CARD=T26-7 JARVIS_NO_REVIEWERS=1 python3 "$KIT/modules/work/home/.local/bin/jarvis-loop-check" > /dev/null 2>&1; echo $?; }
+rec() { python3 -c "import json; d=json.load(open('$HC/home/.local/state/jarvis/loop/tests/T26-7.json')); print(d['sha'][:7], d['ok'])"; }
+check "stop hook: a pass is written down for exactly that commit" "[ \"\$(hookrun a)\" = 0 ] && [ \"\$(rec)\" = \"\$(git -C '$HC/repo' rev-parse --short=7 HEAD) True\" ]"
+check "stop hook: uncommitted work has to be committed first in a lane without reviewers" "echo 2 > '$HC/repo/ok.txt'; [ \"\$(hookrun b)\" = 2 ]; git -C '$HC/repo' checkout -q ok.txt"
+check "stop hook: a failing check is written down as one" "git -C '$HC/repo' rm -q ok.txt && git -C '$HC/repo' -c user.name=t -c user.email=t@example.com commit -qm c; [ \"\$(hookrun c)\" = 2 ] && rec | grep -q False"
+check "without reviewers: the product that has waited longest builds next, so a long queue never starves the others" "[ \"\$(HOME=$T/loop-turn python3 - '$KIT/modules/work/home/.local/bin/jarvis-loop' <<'PY'
+import importlib.machinery, importlib.util, sys
+l = importlib.machinery.SourceFileLoader('lp', sys.argv[1]); sp = importlib.util.spec_from_loader('lp', l); m = importlib.util.module_from_spec(sp); sys.argv = ['x']; l.exec_module(m)
+m.log = m.event = lambda *a, **k: None
+def order(cfg):
+    got = []; lp = m.Loop.__new__(m.Loop); lp.cfg = {'budget': {}, **cfg}; lp.lane = 'loop:x'; lp.st = {'runs': {}, 'last_build': {'a': 20, 'b': 10}}
+    lp.used_today = lambda e: 0; lp.budget = lambda k: 1; lp.for_me = lambda c, table_only=False: True; lp.reviewer_load = lambda *a: 0
+    lp.hub = type('H', (), {'claim': lambda self, c, lane: True})(); lp.start_build = lambda k, p, c: got.append(k) or True
+    card = lambda k: {'code': 'T26-' + k, 'stage': 'Approved', 'product': k}
+    lp.start_new({k: {'repo': 'o/' + k} for k in 'abc'}, {k: [card(k)] for k in 'abc'}); return got
+print(order({'reviewers': False}), order({}))
+PY
+)\" = \"['c'] ['a']\" ]"

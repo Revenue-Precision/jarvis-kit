@@ -10,7 +10,7 @@ starts the bots, checks their evidence and moves the cards on. docs/agent-loop.m
   jarvis-loop report [--days N] [--json]   how long each job took, its tokens, rounds and verdict, totals and medians
                                  and the slowest steps, for this lane's cards and the loop's run folders (loop-report)
   jarvis-loop config [--json]    the lane's config with every default filled in, and what's wrong or unknown in it
-  jarvis-loop simulate [--json] [--keep]   the whole loop on a fake world (fake Hub, gh, agent, reviewer, preview):
+  jarvis-loop simulate [--no-reviewers] [--json] [--keep]   the whole loop on a fake world (fake Hub, gh, agent, reviewer, preview):
                                  a reviewer block and rebuild, a question for a person, a secret caught by the guard,
                                  an L card, a dated card, "not now", a build with no PR, a closed PR. Nothing real is
                                  read or written. Exit 0 = all ended right
@@ -62,6 +62,24 @@ state.json is set aside and no build starts that pass. The reviewer is `claude -
 servers: the card, PR and diff are inlined as data. The Stop hook (jarvis-loop-check) runs the checks as defined
 on the base branch, so a run can't weaken them.
 
+Without reviewers ("reviewers": false; the default is true, everything above). Nobody reviews or merges by hand:
+- A PR merges into base when its automatic checks pass: the secrets guard, the AI review (a large diff is read in parts,
+  whole), and tests: GitHub's own checks when the repo has them, else the Stop hook's recorded pass for exactly that
+  commit. Nothing unread or untested merges: a reviewer that fails is asked again, and never counts as a pass.
+- There is no cap on open reviews and no hold for size, protected paths, keywords or open questions. Questions are posted
+  on the card and don't hold the merge; a build that stops on one is told to take its own recommendation.
+- A real defect, a failing check or a conflict goes back to the builder. After max_attempts the card rests until the next
+  day; after 3 such days it goes back to Idea. It is never handed to a person.
+- Only money waits: a changed price, or something that would spend, stays in PR review, blocked and assigned to the first of
+  "approvers", with a notice to all of them. Only an approver's answer in For you or their comment "yes" lets it go on; one that starts with
+  "no" sends it back to Idea.
+- Databases: only additive migrations are applied (new tables, columns, indexes, and filling a column the same file adds).
+  Anything else in a PR goes back to the builder. A product with "db": "hands_off" gets no database change at all.
+- Before a build, base is brought up to date with the release branch if that has something base lacks, and is made from it
+  if the repo has none, so nothing is ever merged straight into production.
+- "release_pr": false: no release PR after a merge (jarvis-release opens one a week).
+A project that is paused or retired in better.json (jarvis-better) is off here as well, and never gets a build.
+
 Config ~/.config/jarvis/loop.json (none → does nothing). Only these are needed; `jarvis-loop config` shows the rest:
   {"enabled": false, "lane": "<you>", "me": "<your name>",
    "products": {"<key>": {"owner": "<name>", "preview": {...}}}}
@@ -77,12 +95,17 @@ Config ~/.config/jarvis/loop.json (none → does nothing). Only these are needed
    "max_parallel_builds": 2}, "build_timeout_min": 150, "stuck_days": {"Checking": 1, "PR review": 3, "Releasing": 5},
    "guard": {"max_added_lines": 800, "protected": [...]},  added to the built-in list, never replacing it
    "second_review": {"enabled": false, "command": "agy", "model": "gemini-4-neon-high", "blocking": false},
+   "reviewers": true,                                     false: nobody reviews or merges by hand (see above)
+   "approvers": [], "money_channel": "",                  who says yes to a price or to spending, and the Hub channel
+                                                          that is told too
+   "release_pr": true,                                    false: no release PR after each merge
    "auto_merge": false,                                   true (here or on a product): a PR that passed its check is
                                                           merged into base without a person, unless it touches money,
                                                           the law, customer emails, access, the database, protected
                                                           paths, is large, or has a question: those wait for the reviewer
    "env": {"VAR": "value"}}                               extra environment for the agent runs
   A product: {"agent", "repo", "base", "reviewer", "owner", "release_branch", "protected": [...],
+              "db": "hands_off"         (no database change of any kind by the loop),
               "supabase": "<project ref>" or {"supabase/migrations": "<ref>", "supabase/fr/migrations": "<ref>"}
                           (where its migrations go; default: the folder's ../.temp/project-ref in the checkout),
               "preview": {"url_template": "https://<project>-git-{branch}-<team>.vercel.app",
@@ -394,11 +417,16 @@ class Hub:
         find = lambda ref: next((t for t in rows if ref in (t.get("code"), t.get("id"))), None)
         out = ""
         if tool == "query_table":
-            sel = [r for r in db.get(a.get("table"), []) if all(r.get(k) == v for k, v in (a.get("filters") or {}).items())]
+            src = [dict(c, task_id=c.get("task_id") or str(c.get("task", "")).lower()) for c in db["comments"]] if a.get("table") == "task_comments" else db.get(a.get("table"), [])
+            sel = [r for r in src if all(r.get(k) == v for k, v in (a.get("filters") or {}).items())]
             return json.dumps({"rows": sel[: a.get("limit", 100)]})
         if tool == "list_tasks":
             sel = [t for t in rows if all(t.get(k) == a[k] for k in ("status", "product", "stage") if a.get(k))]
             return json.dumps({"rows": sel[: a.get("limit", 100)]})
+        if tool == "post_message":
+            db.setdefault("messages", []).append(a)
+            p.write_text(json.dumps(db, indent=1, ensure_ascii=False))
+            return "Posted"
         t = find(a.get("taskId", ""))
         if tool == "create_task":
             code = f"T26-{900 + len(rows)}"
@@ -428,7 +456,7 @@ class Hub:
         elif tool == "move_task":
             t["status"] = a["status"]; out = f"Moved {t['code']}"
         elif tool == "add_task_comment":
-            db["comments"].append({"task": t["code"], "content": a["content"]}); out = f"Commented on {t['code']}"
+            db["comments"].append({"task": t["code"], "content": a["content"], "created_at": NOW()}); out = f"Commented on {t['code']}"
         p.write_text(json.dumps(db, indent=1, ensure_ascii=False))
         return out
 
@@ -637,7 +665,19 @@ MIGRATION_RX = re.compile(r"[\w./-]*migrations/[\w.-]+\.sql")
 GENERIC_APPLY = re.compile(r"^(?:please\s+)?(?:apply|run)\s+(?:all\s+|the\s+|these\s+|both\s+)?(?:\w+\s+)?(?:db\s+|sql\s+)?"
                            r"migrations?\b", re.I)
 MIGRATION_NOTE = re.compile(r"\b(?:additive|safe to run (?:it )?twice|nothing (?:here )?is destructive)\b", re.I)
+YES_RX = re.compile(r"(?i)\W*(?:yes|yep|sim|si|sí|ok|okay|approved|do it)\b")
+NO_RX = re.compile(r"(?i)\W*(?:no|não|nao|nope|not|don.?t|stop)\b")
+MONEY_RX = re.compile(r"(?i)\bpric(?:e|es|ing)\b|\bpaywall\b|\brefund|\bsubscri(?:be|ption)|\bspend|\bbudget\b|\bpaid (?:plan|service|tier)|[€$£]\s?\d|\d\s?(?:€|eur\b|euros?\b|usd\b|gbp\b)")
 MERGE_STEP = re.compile(r"^(?:review and |then )?(?:merge|release)\b.*?(?:\bPR\b|#\d+|\bmain\b|production)", re.I)
+
+
+def section(report, title):
+    """The bullets under "## <title>" in an agent's report."""
+    m = re.search(rf"(?ims)^#+\s*{re.escape(title)}\b[^\n]*\n(.*?)(?=^#|\Z)", report or "")
+    if not m:
+        return []
+    out = [re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*(?:\[.\]\s*)?", "", l).strip() for l in m.group(1).splitlines() if re.match(r"\s*(?:[-*•]|\d+[.)])\s", l)]
+    return [t for t in out if len(t) > 3 and t.lower().strip(" .") != "none"]
 
 
 def loop_covers(text, migrations):
@@ -669,23 +709,28 @@ def fetch_file(repo, path, sha):
     return gh("api", "-H", "Accept: application/vnd.github.raw", f"repos/{repo}/contents/{path}?ref={sha}", timeout=60)
 
 
-def migration_kind(prod, path, sha):
-    """(destructive, why) for a migration in a PR. Unreadable → treated as additive here; apply_db reads it again."""
+def migration_kind(prod, path, sha, strict=False):
+    """(destructive, why) for a migration in a PR. Unreadable → treated as additive here; apply_db reads it again.
+    strict: anything that isn't purely additive counts, and an unreadable one raises."""
     tool = kit_tool("jarvis-db-migrate")
     if not tool:
         return False, "additive"
     try:
         sql = fetch_file(prod["repo"], path, sha)
     except Exception:
+        if strict:
+            raise
         return False, "additive"
     with tempfile.NamedTemporaryFile("w", suffix=".sql", delete=False) as f:
         f.write(sql)
     try:
-        r = subprocess.run([tool, "classify", f.name, "--json"], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([tool, "classify", f.name, "--json", *(["--additive-only"] if strict else [])], capture_output=True, text=True, timeout=60)
         v = json.loads(r.stdout or "{}")
+        if strict and "destructive" not in v:
+            return True, "couldn't be read as additive"
         return bool(v.get("destructive")), v.get("reason") or "additive"
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        return False, "additive"
+        return (True, "couldn't be read as additive") if strict else (False, "additive")
     finally:
         os.unlink(f.name)
 
@@ -737,10 +782,95 @@ def merge_hold(cfg, prod, card, pr, rv, pv, flags, human):
     return f"it's about “{hit.group(0).strip()}”" if hit else ""
 
 
-def checks_state(pr):
-    """GitHub's own checks on the PR head: "ok", "pending", "failed" or "none"."""
+def wanted(card):
+    """What the card asks for: its description and its definition of done, when it has both."""
+    what, done = str(card.get("description") or "").strip(), str(card.get("spec") or "").strip()
+    return f"{what}\n\nDone when:\n{done}" if what and done and what != done else done or what or str(card.get("title") or "")
+
+
+def solo(cfg):
+    """Nobody reviews or merges by hand ("reviewers": false)."""
+    return cfg.get("reviewers", True) is False
+
+
+def switched_off():
+    """{repo, lower case: why} for the projects better.json pauses or retires (jarvis-better): one switch for every loop."""
+    conf = os.environ.get("JARVIS_BETTER_CONF")
+    files = [Path(conf)] if conf else []
+    if not conf:
+        try:
+            for line in (HOME / ".local/share/jarvis-kit/source").read_text().splitlines():
+                if line.startswith("KIT_REPO="):
+                    files.append(Path(os.path.expandvars(line.split("=", 1)[1].strip().strip('"'))) / "profiles/server/home/.config/jarvis/better.json")
+        except OSError:
+            files.append(HOME / "Work/jarvis-kit/profiles/server/home/.config/jarvis/better.json")
+        files.append(HOME / ".config/jarvis/better.json")
+    seen = {}
+    for f in files:
+        try:
+            for p in json.loads(f.read_text()).get("projects", []):
+                seen[p.get("key")] = {**seen.get(p.get("key"), {}), **p}
+        except (OSError, ValueError, AttributeError):
+            continue
+    out = {}
+    for p in seen.values():
+        why = f"retired: {p['retired']}" if p.get("retired") else "paused in better.json" if p.get("enabled") is False else ""
+        for r in [p.get("repo"), *[e.get("repo") for e in p.get("extra_repos") or []], *(p.get("retired_repos") or [])]:
+            if why and r:
+                out[str(r).lower()] = why
+    return out
+
+
+PRICE_KEY = re.compile(r"(?i)(?:\b|_)(?:price|prices|pricing|amount|unit_?amount|cents|fee|tarifa|preco|preço|precio|prix|preis|monthly|yearly|annual|"
+                       r"month|year|lookup|plan|pack|credits?)\w*[\"']?\s*[:=]|[€$£]\s?\d|\d\s?(?:€|eur\b|usd\b|gbp\b)")
+NOT_SOLD = re.compile(r"(?:^|/)(?:tests?|__tests__|__fixtures__|fixtures|e2e|docs|node_modules)/|\.(?:test|spec)\.|\.(?:md|mdx|sql|css|svg|lock)$|package(?:-lock)?\.json$|"
+                      r"(?:^|/)lib/marketing/prices\.")
+
+
+def price_changes(diff):
+    """Lines that change a price that was there: in one file, a removed and an added line that differ only in their
+    numbers and read like a price. ["file: old → new"]. New prices and prices in words are for the AI review to flag."""
+    out, cur, gone = [], None, []
+    shape = lambda l: re.sub(r"\d[\d.,_]*", "#", re.sub(r"\s+", " ", l.strip()))
+    for raw in diff.splitlines():
+        if raw.startswith("--- "):
+            continue
+        if raw.startswith("+++ "):
+            cur, gone = raw[6:] if raw.startswith("+++ b/") else None, []
+            continue
+        if not cur or NOT_SOLD.search(cur):
+            continue
+        code = re.split(r"\s//|\s#", raw[1:])[0]
+        if raw.startswith("-") and PRICE_KEY.search(code) and re.search(r"\d", code):
+            gone.append(code)
+        elif raw.startswith("+") and re.search(r"\d", code):
+            old = next((g for g in gone if shape(g) == shape(code) and g.strip() != code.strip()), None)
+            if old:
+                gone.remove(old)
+                out.append(scrub(f"{cur}: {old.strip()[:90]} → {code.strip()[:90]}", 260))
+    return out
+
+
+def tested(card, sha):
+    """The Stop hook's record for this commit: (True, what ran) when the repo's checks passed on it, else (False, why)."""
+    try:
+        d = json.loads((STATE_DIR / "tests" / f"{card['code']}.json").read_text())
+    except (OSError, ValueError):
+        return False, "the repo's checks have no recorded pass on this commit"
+    if d.get("sha") != sha:
+        return False, "the repo's checks last ran on another commit"
+    if not d.get("ok"):
+        return False, f"the repo's checks fail: {scrub(d.get('failed') or '', 300)}"
+    return True, ", ".join(d.get("ran") or []) or "this repo has no checks of its own"
+
+
+def checks_state(pr, skip=None):
+    """GitHub's own checks on the PR head: "ok", "pending", "failed" or "none". skip: a pattern of check names left out."""
     d = json.loads(gh("pr", "view", pr["url"], "--json", "statusCheckRollup,mergeable"))
-    got = [str(c.get("conclusion") or c.get("state") or c.get("status") or "").upper() for c in d.get("statusCheckRollup") or []]
+    if skip and d.get("mergeable") == "CONFLICTING":
+        return "conflict"
+    got = [str(c.get("conclusion") or c.get("state") or c.get("status") or "").upper() for c in d.get("statusCheckRollup") or []
+           if not (skip and skip.search(str(c.get("name") or c.get("context") or "")))]
     if d.get("mergeable") == "CONFLICTING" or any(x in ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED") for x in got):
         return "failed"
     if d.get("mergeable") != "MERGEABLE" or any(x not in ("SUCCESS", "NEUTRAL", "SKIPPED") for x in got):
@@ -782,11 +912,65 @@ def claude_result(stdout):
 AGY_MAX = 100_000   # Linux caps one argument at 128 kB, and headless agy takes the prompt as an argument
 
 
-def review(cfg, prod, card, pr, diff=None):
+SOLO_RULES = """
+Nobody looks at this change after you: a pass merges it. So read all of it, and look hardest at what is named under "Look closely".
+Questions, open choices, size and legal wording are never blockers by themselves; a real defect is. Give one more field in the JSON:
+"money": "" when the change alters no price, plan, paywall or refund and starts no spending; otherwise what exactly changes or would cost (a new paid service, AI calls in bulk or on every visit, ads). A price list for a model's own cost, a price shown in a test or a document, and refactors that keep every amount don't count.
+"""
+
+
+def diff_parts(diff, size=150_000):
+    """The diff in parts of at most `size`, split between files (a bigger file between lines), so every line is read."""
+    files, parts, cur = re.split(r"(?m)^(?=diff --git )", diff), [], ""
+    for f in [x for x in files if x]:
+        head = f[:f.find("\n@@")] if "\n@@" in f else ""
+        pieces = [f]
+        if len(f) > size:
+            pieces, buf = [], ""
+            for line in f.splitlines(keepends=True):
+                if len(buf) + len(line) > size - len(head) - 2:
+                    pieces.append(buf); buf = head + "\n"
+                buf += line[:size // 2]
+            pieces.append(buf)
+        for p in pieces:
+            if cur and len(cur) + len(p) > size:
+                parts.append(cur); cur = ""
+            cur += p
+    return parts + ([cur] if cur or not parts else [])
+
+
+def review_parts(cfg, prod, card, pr, diff, flags):
+    """The review without a person behind it: every part of the diff is read, and one part that isn't means no verdict."""
+    parts, out = diff_parts(diff), None
+    for i, part in enumerate(parts, 1):
+        look = "; ".join(flags) or "nothing in particular"
+        rv = review(cfg, prod, card, pr, part, extra=SOLO_RULES + f"Look closely: {look}\n"
+                    + (f"This is part {i} of {len(parts)} of the diff; the other parts are reviewed the same way.\n" if len(parts) > 1 else ""))
+        if rv["verdict"] in ("skipped", "error"):
+            return rv
+        second = rv.get("second") or {}
+        if second.get("blockers"):   # evidence found in the diff, whoever found it: the builder's to fix
+            have = {(b.get("file"), str(b.get("line"))) for b in rv["blockers"]}
+            rv["blockers"] = rv["blockers"] + [dict(b, by="second review") for b in second["blockers"] if (b.get("file"), str(b.get("line"))) not in have]
+            rv["verdict"] = "block"
+        if out is None:
+            out = rv
+            continue
+        out["blockers"] += rv["blockers"]
+        out["notes"] = (out["notes"] + rv["notes"])[:15]
+        out["summary"] = scrub(f"{out['summary']} {rv['summary']}".strip(), 900)
+        out["money"] = "; ".join(x for x in (out.get("money"), rv.get("money")) if x)
+        for k in ("turns", "tokens", "seconds"):
+            out[k] = (out.get(k) or 0) + (rv.get(k) or 0)
+        out["verdict"] = "block" if "block" in (out["verdict"], rv["verdict"]) else "pass"
+    return out
+
+
+def review(cfg, prod, card, pr, diff=None, extra=""):
     diff = gh("pr", "diff", pr["url"], timeout=120) if diff is None else diff
     cut = len(diff) > 150_000
-    prompt = (REVIEW_RULES + f"\n## The card ({card['code']})\nTitle: {card.get('title')}\n"
-              f"Spec / definition of done:\n{card.get('spec') or card.get('description') or '(none)'}\n"
+    prompt = (REVIEW_RULES + extra + f"\n## The card ({card['code']})\nTitle: {card.get('title')}\n"
+              f"Spec / definition of done:\n{wanted(card) if card.get('spec') or card.get('description') else '(none)'}\n"
               f"Metric: {card.get('metric') or '(none)'}\n\n## The pull request\n{pr['title']}\n{(pr.get('body') or '')[:4000]}\n"
               f"Files: {', '.join(f.get('path', '') for f in (pr.get('files') or [])[:60])}\n\n"
               f"## The diff{' (cut at 150 kB: say so in a note)' if cut else ''}\n```diff\n{diff[:150_000]}\n```\n")
@@ -809,7 +993,8 @@ def review(cfg, prod, card, pr, diff=None):
     if not v:
         return {"verdict": "error", "why": f"no verdict (exit {r.returncode}): {scrub(text.strip()[-300:] or r.stderr.strip()[-300:], 300)}"}
     blockers, notes = validate(v, diff)
-    out = {"verdict": "block" if blockers else "pass", "blockers": blockers, "notes": notes,
+    money = scrub(v.get("money") or "", 300) if extra and isinstance(v.get("money"), str) else ""
+    out = {"verdict": "block" if blockers else "pass", "blockers": blockers, "notes": notes, "money": "" if money.lower().strip(" .") in ("no", "none", "nothing") else money,
            "summary": scrub(v.get("summary", ""), 600), "model": cfg.get("review_model", "claude-opus-5-6"),
            "turns": meta.get("num_turns"), "tokens": meta.get("tokens"), "seconds": took}
     sr = cfg.get("second_review") or {}
@@ -968,6 +1153,42 @@ class Loop:
             write_atomic(self.sf, json.dumps(self.st, indent=1, ensure_ascii=False))
 
     # ---- build
+    def ready_base(self, prod):
+        """Without reviewers everything merges into base, so base has to be there and to have what production has. Makes it
+        from the release branch when the repo has none, and brings it up to date when production has files it lacks: moved
+        forward when it has nothing of its own, else merged by GitHub. Never forced. Returns a line for the builder when
+        only they can settle it (a conflict)."""
+        repo, base, main = prod["repo"], prod.get("base", "dev"), prod.get("release_branch") or "main"
+        if base == main:
+            return ""
+        try:
+            head = json.loads(gh("api", f"repos/{repo}/git/ref/heads/{main}"))["object"]["sha"]
+        except Exception as e:
+            raise RuntimeError(f"can't read {main} of {repo}: {scrub(e, 160)}")
+        try:
+            cmp_ = json.loads(gh("api", f"repos/{repo}/compare/{base}...{main}"))
+        except Exception as e:
+            if "404" not in str(e) and "Not Found" not in str(e):
+                raise
+            gh("api", f"repos/{repo}/git/refs", "-f", f"ref=refs/heads/{base}", "-f", f"sha={head}")
+            event("base_made", repo=repo, base=base, sha=head)
+            log(f"{repo}: made {base} from {main}")
+            return ""
+        if not cmp_.get("ahead_by") or not cmp_.get("files"):   # only release merge commits, or nothing
+            return ""
+        try:
+            if not cmp_.get("behind_by"):
+                gh("api", "-X", "PATCH", f"repos/{repo}/git/refs/heads/{base}", "-f", f"sha={head}", "-F", "force=false")
+            else:
+                gh("api", f"repos/{repo}/merges", "-f", f"base={base}", "-f", f"head={main}", "-f", f"commit_message=Bring {base} up to date with {main}")
+            event("base_updated", repo=repo, base=base, commits=cmp_["ahead_by"])
+            log(f"{repo}: {base} brought up to date with {main} ({cmp_['ahead_by']} commits)")
+            return ""
+        except Exception as e:
+            log(f"{repo}: {base} couldn't be brought up to date: {scrub(e, 160)}")
+            return (f"{main} has {cmp_['ahead_by']} commits {base} lacks, and they conflict: first merge origin/{main} into your branch and settle the "
+                    "conflicts, keeping what production does today.")
+
     def hook_settings(self):
         f = STATE_DIR / "stop-hook.json"
         if DRY:
@@ -993,12 +1214,41 @@ class Loop:
                 "\n".join(f"- {h['text']}" for h in asked) + "\nTheir answer:\n" + \
                 ("\n".join(f"- {a.get('by', '')}: {a['text']}" for a in answers if a.get("text")) or
                  "- (they marked it done; read the card's description and comments for anything they added)")
-        base = prod.get("base", "dev")
+        base, alone, no_db = prod.get("base", "dev"), solo(self.cfg), prod.get("db") == "hands_off"
+        note = self.ready_base(prod) if alone and not DRY else ""
+        big = alone and (card.get("size") or "").upper() == "L"
+        migrations = ("""- This product's database is never ours to change: no migration file, no schema change, no data change, no SQL that writes.
+  A PR with one is sent back. If the job needs one, build what works without it and say in the PR what a table would add.""" if no_db else
+                      """- Migrations are yours, not a person's: add the file to the PR (additive, safe to run twice), apply it yourself with a
+  backup of the tables it touches first, and write "APPLIED: <file> → <project>" in your report. What you can't apply,
+  the loop applies after the merge, so never list it as a step. Additive only: new tables, columns, indexes, and filling a
+  column the same file adds. A file that drops, renames, deletes, retypes or rewrites what is there is sent back.""" if alone else
+                      """- Migrations are yours, not a person's: add the file to the PR (additive, safe to run twice), apply it yourself with a
+  backup of the tables it touches first, and write "APPLIED: <file> → <project>" in your report. What you can't apply,
+  the loop applies after the merge, so never list it as a step. Only destructive SQL on customer data (DROP, DELETE,
+  TRUNCATE, RENAME, a type change) goes under "## DB steps", one bullet saying why.""")
+        yes = " or ".join(self.cfg.get("approvers") or []) or "a person"
+        people = (f"""- Nobody reviews this: the repo's checks and an AI review decide the merge. So don't stop to ask. When something is open, take the
+  choice you'd recommend, build it, and write the question and what you chose under "## Questions" in your report and the PR.
+- Only money needs a person: never change a price, a plan, a paywall or a refund rule, and never spend or start spending (a paid
+  service, ads, AI calls in bulk or on every visit), unless this card says exactly that. If the job can't be done without it, do the
+  rest and put it under "## Questions": {yes} decides.
+- Legal wording is yours: write it with the loop-legal checklist. Never send an email or a message to anyone.""" if alone else
+                  f"""- Under "## For {reviewer}" put only what truly needs a person (deleting customer data, live payments, signing in
+  in a browser, Touch ID, approving legal text or wording, paying a bill): one bullet per step, the whole step in it.
+  Questions go under "## Decisions (for {reviewer})" with your recommendation. Don't guess on product, pricing or copy
+  direction. No section when there's nothing for it: never write "None.\"""")
+        if big:
+            people += """
+- This card is large. Build the first part that is useful and complete on its own, as one PR under about 800 lines, and list what is
+  left under "## Next parts" in your report, one bullet per part: the loop makes the next card from it."""
+        if note:
+            people += "\n- " + note
         task = f"""Hub card {card['code']}: {card.get('title')}
 (The agent loop started this. It is a Hub card, not a BACKLOG.md item: don't edit BACKLOG.md for it.)
 
 What to do:
-{card.get('spec') or card.get('description') or card.get('title')}
+{wanted(card)}
 {('Hypothesis: ' + card['hypothesis']) if card.get('hypothesis') else ''}
 {('Metric it should move: ' + card['metric']) if card.get('metric') else ''}
 {('A previous attempt was sent back. Fix exactly this, on the same branch and PR:' + chr(10) + feedback) if feedback else ''}
@@ -1010,17 +1260,11 @@ Rules for this run:
 - Your Stop hook runs the repo's typecheck, lint and tests: you can't finish while they fail. Fix them.
 - Side work or a second opinion may go to Gemini: agy -p "<everything it needs, pasted in>" --model gemini-4-neon-high
   (headless agy can't ask for tool permissions, so give it the content, not paths). You stay responsible for the result.
-- Migrations are yours, not a person's: add the file to the PR (additive, safe to run twice), apply it yourself with a
-  backup of the tables it touches first, and write "APPLIED: <file> → <project>" in your report. What you can't apply,
-  the loop applies after the merge, so never list it as a step. Only destructive SQL on customer data (DROP, DELETE,
-  TRUNCATE, RENAME, a type change) goes under "## DB steps", one bullet saying why.
+{migrations}
 - Do the rest yourself or leave it to Jarvis under "## For Jarvis": keys (openssl), env vars, agent accounts, vault
   saves, crons on the team server. Merging and releasing is the loop's job. Features ship on: no "set X=on when you
   want it" steps. Progress ("shipped X") goes in the report, never as a step.
-- Under "## For {reviewer}" put only what truly needs a person (deleting customer data, live payments, signing in
-  in a browser, Touch ID, approving legal text or wording, paying a bill): one bullet per step, the whole step in it.
-  Questions go under "## Decisions (for {reviewer})" with your recommendation. Don't guess on product, pricing or copy
-  direction. No section when there's nothing for it: never write "None."
+{people}
 """
         rf = STATE_DIR / "runs" / f"{card['code']}-{clock().strftime('%Y%m%d-%H%M%S')}.md"
         env = dict(os.environ, **{k: str(v) for k, v in (self.cfg.get("env") or {}).items()},
@@ -1029,6 +1273,12 @@ Rules for this run:
                    JARVIS_AGENT_SETTINGS=self.hook_settings(), JARVIS_RESULT_FILE=str(rf), JARVIS_QUIET="1",
                    JARVIS_AGENT_WAIT="60", JARVIS_LOOP_BASE=base, JARVIS_LOOP_CARD=card["code"], JARVIS_LOOP_BRANCH=branch,
                    JARVIS_NO_ROUTE="1")
+        if self.cfg.get("weekends"):   # the lane works weekends, so its agents may too
+            env["JARVIS_WEEKEND"] = "1"
+        if no_db:
+            env["JARVIS_NO_DB_WRITES"] = "1"
+        if alone:
+            env["JARVIS_NO_REVIEWERS"] = "1"
         env.pop("JARVIS_ITEM", None)
         if DRY:
             log(f"[dry] would start {prod['agent']} on {card['code']} ({branch})")
@@ -1128,6 +1378,16 @@ Rules for this run:
         human = [{"id": hashlib.sha1(t.encode()).hexdigest()[:8], "kind": k, "text": scrub(t, 500), "for": reviewer}
                  for k, t, _u, _h in steps]
         card["qa"] = self.settle(card.get("qa") or {})
+        alone = solo(self.cfg)
+        if alone:
+            human += [{"id": hashlib.sha1(t.encode()).hexdigest()[:8], "kind": "decision", "text": scrub(t, 500), "for": reviewer}
+                      for t in section(report, "Questions") if all(h["text"] != scrub(t, 500) for h in human)]
+            nxt = section(report, "Next parts")
+            if nxt:
+                card["qa"]["next_parts"] = [scrub(t, 600) for t in nxt[:8]]
+            if human:
+                lines = [l for l in lines if not l.startswith((f"\n**Needs {reviewer}:**", "- "))]
+                lines += ["\n**Questions and notes (nothing waits for them):**"] + [f"- {h['text']}" for h in human]
         done_sql = re.findall(r"^\W*APPLIED:\s*`?([\w./-]+\.sql)", report, re.M)
         if done_sql:   # migrations the build applied itself: the loop doesn't apply them again
             card["qa"]["applied"] = sorted(set((card["qa"].get("applied") or []) + done_sql))
@@ -1140,6 +1400,14 @@ Rules for this run:
             self.hub.stage(card, "Checking", pr_url=pr, qa=dict(card["qa"], human=human))
             self.forget_run(card["code"])
             log(f"{card['code']}: PR {pr} → Checking")   # checked later in this pass, or the next
+        elif human and alone:   # it stopped to ask: only money is worth the wait
+            asks = "\n".join(f"- {h['text']}" for h in human)
+            if any(MONEY_RX.search(h["text"]) for h in human):
+                self.hold_money(prod, card, "; ".join(h["text"] for h in human if MONEY_RX.search(h["text"])), {}, stage="Approved")
+            else:
+                self.send_back(prod, card, "the build stopped to ask instead of finishing",
+                               f"You stopped on this:\n{asks}\nNobody will answer. Take the choice you recommended, build it, and note it in the PR.")
+            self.forget_run(card["code"])
         elif human:
             self.wait_for_human(prod, card, human, reviewer)
             self.forget_run(card["code"])
@@ -1181,10 +1449,116 @@ Rules for this run:
         event("waiting_on_human", card["code"], who=reviewer, steps=len(human))
         log(f"{card['code']}: waiting on {reviewer} ({len(human)} step(s))")
 
+    def hold_money(self, prod, card, what, fields, stage="PR review"):
+        """A price or spending waits for a yes: blocked, on the first approver's list, and everybody who may decide is told."""
+        yes = [str(a) for a in self.cfg.get("approvers") or []] or [prod.get("owner") or self.cfg.get("me", "")]
+        who = " or ".join(yes)
+        ask = f"{card.get('title', '')[:120]}: {scrub(what, 300)}. Yes or no?"
+        qa = dict(fields.get("qa") or card.get("qa") or {}, blocked_reason="money", money=scrub(what, 400), waiting_since=NOW(),
+                  human=[{"id": "money", "kind": "decision", "text": ask, "for": yes[0]}])
+        qa.pop("answers", None)
+        self.hub.stage(card, stage, blocked=True, assignee=yes[0], **{**fields, "qa": qa})
+        self.hub.comment(card, f"💶 Waiting for a yes from {who}: {scrub(what, 400)}\n\nTick it off in For you, or comment “yes” here, and the loop goes on by "
+                               "itself. “No” stops it. Everything else on this project carries on.")
+        notify(f"💶 {card['code']}: yes or no?", ask, "decision")
+        if self.cfg.get("money_channel"):
+            try:
+                self.hub.call("post_message", {"channel": self.cfg["money_channel"], "message": f"💶 **{' and '.join(yes)}**, a yes or no on {card['code']}: {ask} {card.get('pr_url') or ''}".strip()})
+            except Exception as e:
+                log(f"{card['code']}: the channel wasn't told ({scrub(e, 160)})")
+        event("waiting_on_money", card["code"], who=who, what=scrub(what, 200))
+        log(f"{card['code']}: waiting for a yes from {who} (money)")
+
+    def money_said(self, card):
+        """(answer, who) an approver gave since the question: in For you (qa.answers), or as a comment on the card. An
+        answer from anybody else, or an unblocked card with no answer, isn't one."""
+        yes = self.cfg.get("approvers") or []
+        may = lambda who: not yes or any(same_person(a, who) for a in yes)
+        for a in reversed((card.get("qa") or {}).get("answers") or []):
+            if may(a.get("by") or ""):
+                return str(a.get("text") or "").strip() or "yes", a.get("by") or ""
+        try:
+            rows = json.loads(self.hub.call("query_table", {"table": "task_comments", "filters": {"task_id": card.get("id")}, "limit": 100}, write=False) or "{}").get("rows", [])
+        except Exception as e:
+            log(f"{card['code']}: its comments can't be read ({scrub(e, 120)})")
+            return "", ""
+        rows.sort(key=lambda r: str(r.get("created_at") or ""))
+        asked = max([i for i, r in enumerate(rows) if "Waiting for a yes" in str(r.get("content"))], default=-1)
+        for r in reversed(rows[asked + 1:]):
+            who, text = r.get("author_email") or r.get("author_name") or "", str(r.get("content") or "").strip()
+            if yes and may(who) and (YES_RX.match(text) or NO_RX.match(text)):
+                return text, who
+        return "", ""
+
+    def settle_money(self, prod, card):
+        """A card waiting for a yes: carries on with one, goes back to Idea with a no, and waits otherwise."""
+        qa = card.get("qa") or {}
+        said, who = self.money_said(card)
+        if NO_RX.match(said):
+            self.hub.stage(card, "Idea", blocked=False, assignee=prod.get("owner") or "",
+                           qa={k: v for k, v in qa.items() if k not in ("blocked_reason", "waiting_since", "human", "answers")})
+            if card.get("claimed_by") == self.lane:
+                self.hub.claim(card, self.lane, release=True)
+            self.hub.comment(card, f"✖ {who.split('@')[0]} said no (“{scrub(said, 200)}”), so this doesn't go ahead"
+                             + (f"; {card['pr_url']} stays open and unmerged" if card.get("pr_url") else "") + ". Back to Idea.")
+            event("money_no", card["code"], who=who)
+        elif YES_RX.match(said):
+            bot = {"assignee": self.cfg["assignee"]} if self.cfg.get("assignee") else {}
+            if card.get("pr_url") and re.search(r"(?i)\bbut\b|\bmas\b|\bpero\b|\d", said):   # yes, with a change: the builder makes it, and the new amount is asked again
+                card["qa"] = {k: v for k, v in qa.items() if k not in ("blocked_reason", "waiting_since", "human", "answers")}
+                self.hub.update(card, blocked=False, qa=card["qa"], **bot)
+                self.send_back(prod, card, f"{who.split('@')[0]} answered “{scrub(said, 200)}”", f"The answer on the price or cost was: {said}. Change the PR to exactly that.")
+            elif card.get("pr_url"):   # yes to exactly what this PR changes
+                keep = {k: v for k, v in qa.items() if k not in ("blocked_reason", "waiting_since", "human", "feedback", "answers")}
+                self.hub.stage(card, "Checking", blocked=False, qa=dict(keep, money_ok=qa.get("money_mark") or "card"), **bot)
+            else:                    # yes to the card: the build gets the question and the answer
+                self.hub.stage(card, "Approved", blocked=False, qa=dict({k: v for k, v in qa.items() if k != "blocked_reason"}, money_ok="card",
+                               answers=qa.get("answers") or [{"by": who, "text": said, "at": NOW()}]), **bot)
+            event("money_yes", card["code"], who=who, answer=scrub(said, 120))
+            log(f"{card['code']}: yes from {who}")
+        elif not card.get("blocked"):   # unblocked, but nobody who may decide has said yes
+            self.hub.update(card, blocked=True, qa={k: v for k, v in qa.items() if k != "answers"})
+            self.hub.comment(card, f"💶 Waiting for a yes from {' or '.join(self.cfg.get('approvers') or ['a person'])}, so it is blocked again: tick it off in For you, or "
+                                   "comment “yes” or “no” here.")
+
+    def take_over(self, prod, card):
+        """A card the loop once stopped for a person (a question, its size, too many attempts): without reviewers it goes on.
+        A card somebody blocked themselves has no reason from the loop, and stays blocked."""
+        qa, bot = dict(card.get("qa") or {}), {"assignee": self.cfg["assignee"]} if self.cfg.get("assignee") else {}
+        why, asks = qa.pop("blocked_reason", ""), [h.get("text") or "" for h in qa.get("human") or []]
+        about = "; ".join(t for t in asks if MONEY_RX.search(t))
+        if why == "person" and about:
+            return self.hold_money(prod, card, about, {"qa": qa}, stage="Approved")
+        if why == "person":
+            qa.update(feedback="You stopped on this:\n" + "\n".join(f"- {t}" for t in asks) + "\nNobody will answer. Take the choice you recommended, build it, and note it in the PR.")
+            for k in ("human", "waiting_since"):
+                qa.pop(k, None)
+        self.hub.stage(card, "Approved", blocked=False, loop_attempts=0, qa=qa, **bot)
+        self.hub.comment(card, "▶ This no longer waits for a person: the loop carries on with it.")
+        event("taken_over", card["code"], was=why)
+        log(f"{card['code']}: no longer waits for a person ({why})")
+
+    def rest(self, prod, card, attempts, why, qa):
+        """Out of attempts, and nobody to hand it to: the card rests until tomorrow, and after 3 such days it is an idea again."""
+        days = int(qa.get("rounds") or 0) + 1
+        qa.update(rounds=days)
+        if days >= 3:
+            self.hub.stage(card, "Idea", loop_attempts=0, qa=qa)
+            self.hub.claim(card, self.lane, release=True)
+            self.hub.comment(card, f"💤 Tried on {days} days and it still doesn't pass: {why}. Back to Idea: it needs a smaller or clearer card.")
+        else:
+            again = (clock().date() + dt.timedelta(days=1)).isoformat()
+            self.hub.stage(card, "Approved", loop_attempts=0, not_before=again, qa=qa)
+            self.hub.comment(card, f"💤 {attempts} attempts today and it still doesn't pass: {why}. The loop tries again tomorrow with what it learned.")
+        event("rested", card["code"], attempts=attempts, days=days, why=why)
+        log(f"{card['code']}: rests after {attempts} attempts, day {days} ({why})")
+
     def send_back(self, prod, card, why, feedback=""):
         attempts = int(card.get("loop_attempts") or 0) + 1
         reviewer = prod.get("reviewer") or self.cfg.get("me", "")
         qa = dict(card.get("qa") or {}, feedback=feedback[:4000] or why)
+        if attempts >= self.max_attempts and solo(self.cfg):
+            return self.rest(prod, card, attempts, why, qa)
         if attempts >= self.max_attempts:
             qa["blocked_reason"] = "attempts"   # unblocking it (Hub or For you) gives the loop fresh attempts
             self.hub.stage(card, "Approved", loop_attempts=attempts, blocked=True, assignee=reviewer, qa=qa)
@@ -1208,7 +1582,7 @@ Rules for this run:
         self.st["gh_errors"][card["code"]] = n
         log(f"{card['code']}: can't read the PR ({scrub(e, 200)}), {n} time(s)")
         if n >= self.GH_ERRORS_MAX:
-            who = prod.get("reviewer") or self.cfg.get("me", "")
+            who = (self.cfg.get("assignee") if solo(self.cfg) else "") or prod.get("reviewer") or self.cfg.get("me", "")
             if self.flag_once(card, "pr-unreadable", f"⚠ The loop can't read {card.get('pr_url')} ({scrub(e, 200)}). "
                               f"{who}: check the PR still exists; the loop keeps trying.", assignee=who):
                 notify(f"⚠ {card['code']}: can't read its PR", scrub(e, 160), "warn")
@@ -1223,7 +1597,8 @@ Rules for this run:
         if pr["state"] != "OPEN":
             return self.follow_pr(key, prod, card, pr)
         last = card.get("qa") or {}
-        if last.get("feedback") and last.get("sha") == pr["headRefOid"]:   # sent back, rebuilt, but nothing pushed
+        alone = solo(self.cfg)
+        if last.get("feedback") and last.get("sha") == pr["headRefOid"] and not last.get("retest"):   # sent back, rebuilt, but nothing pushed
             return self.send_back(prod, card, "the PR has no new commits since the last check", last["feedback"])
         if self.used_today("review_done") >= int(self.budget("reviews_per_day")):
             log(f"{card['code']}: review budget for today used up ({self.budget('reviews_per_day')}); waits for tomorrow")
@@ -1233,6 +1608,18 @@ Rules for this run:
         if pr.get("baseRefName") and pr["baseRefName"] != base:
             g_blockers.append({"file": "(the PR)", "line": 0, "quote": f"base {pr['baseRefName']}", "by": "guard",
                                "trigger": f"the PR targets {pr['baseRefName']}", "breaks": f"loop PRs go into {base} only: retarget it"})
+        if alone and migrations:   # nothing that isn't additive is ever merged to be applied by hand
+            for m in migrations:
+                try:
+                    bad, why = (True, "this product's database is never ours to change") if prod.get("db") == "hands_off" else migration_kind(prod, m, pr["headRefOid"], strict=True)
+                except Exception as e:
+                    return self.gh_trouble(prod, card, e)
+                if bad:
+                    g_blockers.append({"file": m, "line": 0, "quote": m, "by": "guard", "trigger": f"the migration: {why}", "breaks":
+                                       "take it out of the PR and make the change work without it" if prod.get("db") == "hands_off" else
+                                       "only additive changes go in: add the new shape next to the old one and keep the old one working"})
+        elif alone and prod.get("db") == "hands_off" and re.search(r"(?m)^\+\+\+ b/\S+\.sql$", diff):
+            g_blockers.append({"file": "(the PR)", "line": 0, "quote": "a .sql file", "by": "guard", "trigger": "it changes a .sql file", "breaks": "no database change of any kind goes into this product: take it out"})
         reviewer = prod.get("reviewer") or self.cfg.get("me", "")
         pv = preview_check(prod, pr)
         if pv.get("pending"):   # Vercel is still building the preview: wait for it (up to PREVIEW_WAIT_MIN), then go on
@@ -1247,6 +1634,10 @@ Rules for this run:
         self.st["preview_wait"].pop(card["code"], None)
         if g_blockers:   # a secret in the diff: no model needed, and no model should see it
             rv = {"verdict": "block", "blockers": g_blockers, "notes": [], "summary": "", "model": "guard"}
+        elif alone and (last.get("review") or {}).get("verdict") == "pass" and last.get("sha") == pr["headRefOid"] and last["review"].get("model") not in (None, "", "guard"):
+            rv = last["review"]   # this commit was read already (it waited for a check or a yes)
+        elif alone:
+            rv = review_parts(self.cfg, prod, card, pr, diff, flags)
         else:
             rv = review(self.cfg, prod, card, pr, diff)
         if rv["verdict"] in ("skipped", "error"):
@@ -1254,6 +1645,10 @@ Rules for this run:
             self.st["review_errors"][card["code"]] = n
             event("review_failed", card["code"], verdict=rv["verdict"], why=rv.get("why"), tries=n)
             log(f"{card['code']}: reviewer {rv['verdict']}: {rv.get('why')}")
+            if alone:   # unread is never merged: it is asked again, a few times an hour at most
+                if rv["verdict"] == "error" and n in (3, 30):
+                    notify(f"⚠ {card['code']}: the AI review keeps failing", f"{scrub(rv.get('why') or '', 160)}. The PR waits; nothing merges unread.", "warn")
+                return
             if rv["verdict"] == "error" and n >= 3:
                 rv = {"verdict": "pass", "blockers": [], "notes": [f"The reviewer failed 3 times ({rv.get('why')}): review this one fully by hand."],
                       "summary": ""}
@@ -1261,12 +1656,12 @@ Rules for this run:
                 return
         self.st["review_errors"].pop(card["code"], None)
         human = [h for h in (card.get("qa") or {}).get("human") or [] if not loop_covers(h.get("text", ""), migrations)]
-        mig = list((card.get("qa") or {}).get("migrations") or [])
+        mig = [] if alone else list((card.get("qa") or {}).get("migrations") or [])   # alone: only what this commit still has
         applied = (card.get("qa") or {}).get("applied") or []
         for m in migrations:
             # The build applied what it could ("APPLIED: <file>"); the loop applies the rest once the PR merges
             # (apply_db). Destructive ones stay a person's.
-            bad, why = migration_kind(prod, m, pr["headRefOid"])
+            bad, why = (False, "additive") if alone else migration_kind(prod, m, pr["headRefOid"])
             state = "person" if bad else "applied" if any(m.endswith(a) or a.endswith(m) for a in applied) else "auto"
             mig = [x for x in mig if x.get("file") != m] + [{"file": m, "pr": pr["number"], "state": state, "why": why}]
             if bad:
@@ -1278,6 +1673,7 @@ Rules for this run:
         qa = dict(card.get("qa") or {}, sha=pr["headRefOid"], at=NOW(), review=rv, preview=pv, flags=flags, human=human,
                   migrations=mig)
         qa.pop("feedback", None)
+        qa.pop("retest", None)
         fields = {"qa": qa}
         if pv.get("url") and pv.get("found"):
             fields["preview_url"] = pv["url"]
@@ -1298,6 +1694,8 @@ Rules for this run:
             self.hub.comment(card, "🔎 Check failed:\n" + "\n".join(fb) + ("\n\nNotes (not blocking):\n" + "\n".join(notes)
                                                                        if notes else ""))
             return self.send_back(prod, card, "the check found problems", "\n".join(fb))
+        if alone:
+            return self.finish_alone(prod, card, pr, rv, diff, fields)
         hold = merge_hold(self.cfg, prod, card, pr, rv, pv, flags, human)
         if not hold:
             hold = self.merge(prod, card, pr, rv, fields)
@@ -1312,16 +1710,75 @@ Rules for this run:
         event("stage", card["code"], to="PR review", reviewer=reviewer)
         log(f"{card['code']}: passed checks → PR review ({reviewer})")
 
+    VERCEL = re.compile(r"(?i)^vercel")   # a deploy blocked for the author's seat says nothing about the code; the preview check does
+    CHECK_WAIT_H = 3
+
+    def finish_alone(self, prod, card, pr, rv, diff, fields):
+        """Read and passed: the tests' word, the money question, then the merge. No person in between."""
+        qa, sha = fields["qa"], pr["headRefOid"]
+
+        def back(why, feedback, **more):
+            self.hub.update(card, qa=dict(qa, **more))
+            self.hub.comment(card, f"🔎 The AI review passed, but {why}.")
+            return self.send_back(prod, card, why, feedback)
+        try:
+            state = checks_state(pr, skip=self.VERCEL)
+        except Exception as e:
+            return self.gh_trouble(prod, card, e)
+        base = prod.get("base", "dev")
+        if state == "conflict":
+            return back(f"it conflicts with {base}", f"The PR conflicts with {base}: merge origin/{base} into your branch, settle the conflicts keeping what both sides meant, and push.")
+        if state == "failed":
+            return back("a check on GitHub fails", "A check on GitHub fails on this PR (gh pr checks): find out which, fix the cause and push.")
+        if state == "pending":
+            since = self.st.setdefault("check_wait", {}).setdefault(card["code"], {"sha": sha, "since": epoch()})
+            if since.get("sha") != sha:
+                since.update(sha=sha, since=epoch())
+            if epoch() - since["since"] < self.CHECK_WAIT_H * 3600:
+                self.hub.update(card, **fields)   # the review is kept for the next pass
+                log(f"{card['code']}: GitHub's checks are still running; next pass")
+                return
+            self.st["check_wait"].pop(card["code"], None)
+            return back("GitHub's checks never finished", "GitHub's checks on this PR never finished: see which one hangs (gh pr checks) and fix it.", retest=True)
+        self.st.setdefault("check_wait", {}).pop(card["code"], None)
+        proof = "GitHub's checks"
+        if state == "none":
+            ok, proof = tested(card, sha)
+            if not ok:
+                return back(proof, f"{proof}. Run the repo's checks on your branch (typecheck, lint, tests), fix what fails, commit and push, then finish.", retest=True)
+        prices = price_changes(diff)
+        what = "; ".join(prices[:4]) or rv.get("money") or ""
+        mark = hashlib.sha1(("\n".join(sorted(prices)) or "said by the review").encode()).hexdigest()[:12]
+        if what and qa.get("money_ok") not in (mark, "card"):
+            qa["money_mark"] = mark
+            return self.hold_money(prod, card, what, fields)
+        rv = dict(rv, tests=proof)
+        why = self.merge(prod, card, pr, rv, fields)
+        if why:
+            log(f"{card['code']}: not merged yet: {why}; next pass")
+            self.hub.update(card, **fields)
+            return
+        self.st["review_errors"].pop(card["code"], None)
+        parts = qa.get("next_parts") or []
+        if parts:
+            try:
+                self.hub.call("create_task", {"title": f"{card.get('title', '')[:90]} (next part, after {card['code']})", "type": "task", "status": "sprint", "stage": "Approved",
+                                              "size": "L" if len(parts) > 1 else "M", "product": card.get("product") or "", "priority": card.get("priority") or "medium",
+                                              **({"assignee": self.cfg["assignee"]} if self.cfg.get("assignee") else {}), "source_key": f"part:{card['code']}",
+                                              "description": f"What {card['code']} left for later. Its PR is merged: {pr['url']}\n\n" + "\n".join(f"- {t}" for t in parts)})
+            except Exception as e:
+                log(f"{card['code']}: the next part's card wasn't made ({scrub(e, 160)})")
+
     def merge(self, prod, card, pr, rv, fields):
         """Merge a PR nobody needs to look at into the base branch, exactly the commit that was reviewed, and make sure
         a release PR is open. Returns "" when merged, else why a person has to."""
         try:
-            for _ in range(6):
+            for _ in range(0 if rv.get("tests") else 6):   # without reviewers the checks were judged just before this
                 state = checks_state(pr)
                 if state != "pending":
                     break
                 time.sleep(10)
-            if state != "ok":   # no checks at all isn't proof of anything
+            if not rv.get("tests") and state != "ok":   # no checks at all isn't proof of anything
                 return f"GitHub's checks: {state}"
             gh("pr", "merge", pr["url"], "--merge", "--match-head-commit", pr["headRefOid"], timeout=120)
         except Exception as e:
@@ -1330,10 +1787,12 @@ Rules for this run:
         self.queue_migrations(prod, card, pr, pr["headRefOid"])
         base, main = prod.get("base", "dev"), prod.get("release_branch") or "main"
         self.hub.comment(card, f"🔀 Reviewed and merged into {base} by the loop: {pr['url']}\n\n{rv.get('summary') or ''}\n\n"
-                               f"Nothing here needed a person. To undo it, revert the PR. Waiting for the release to {main}.")
+                               + (f"Checked by: AI review ({rv.get('model')}), {rv['tests']}, secrets guard.\n" if rv.get("tests") else "")
+                               + ("An approver said yes to the price or the cost. " if (fields.get("qa") or {}).get("money_ok") else "Nothing here needed a person. ")
+                               + f"To undo it, revert the PR. Waiting for the release to {main}.")
         event("auto_merged", card["code"], pr=pr["number"])
         log(f"{card['code']}: passed, merged into {base} → Releasing")
-        if base != main:
+        if base != main and self.cfg.get("release_pr", True):
             try:
                 if not json.loads(gh("pr", "list", "-R", prod["repo"], "--base", main, "--head", base, "--state", "open", "--json", "number")):
                     gh("pr", "create", "-R", prod["repo"], "--base", main, "--head", base, "--title", f"Release: {base} to {main}",
@@ -1385,6 +1844,9 @@ Rules for this run:
             event("stage", card["code"], to="Releasing", merged=(pr.get("mergedAt") or "")[:16])
             self.hub.comment(card, f"🔀 Merged into {pr['baseRefName']} {(pr.get('mergedAt') or '')[:16]}. Waiting for the release to main.")
             log(f"{card['code']}: merged → Releasing")
+        elif pr["state"] == "OPEN" and card.get("stage") == "PR review" and solo(self.cfg):
+            if not card.get("blocked") and (card.get("qa") or {}).get("blocked_reason") != "money":   # left for a reviewer before: there is none
+                self.hub.stage(card, "Checking")
         elif pr["state"] == "CLOSED":
             # A fresh start if it's approved again: no old PR, branch, verdicts or attempts carried over.
             old = card.get("qa") or {}
@@ -1478,6 +1940,9 @@ Rules for this run:
         products, unknown = getattr(self, "products", None) or self.cfg.get("products") or {}, set()
         for k, m in sorted(pending.items(), key=lambda kv: kv[1].get("since", "")):
             prod = products.get(m["product"]) or next((p for p in products.values() if p.get("repo") == m["repo"]), None)
+            if (prod or {}).get("db") == "hands_off":
+                m.update(state="skipped", at=NOW(), why="this product's database is never changed by the loop")
+                continue
             ref = db_project(prod, m["file"]) if prod else ""
             if not ref:
                 unknown.add(f"{m['product'] or m['repo']} {Path(m['file']).parent}")
@@ -1491,7 +1956,7 @@ Rules for this run:
             with tempfile.NamedTemporaryFile("w", suffix=".sql", delete=False) as f:
                 f.write(sql)
             try:
-                r = subprocess.run([tool, "apply", "--project", ref, f.name, "--name", m["file"], "--json"],
+                r = subprocess.run([tool, "apply", "--project", ref, f.name, "--name", m["file"], "--json", *(["--additive-only"] if solo(self.cfg) else [])],
                                    capture_output=True, text=True, timeout=1800)
                 res = json.loads((r.stdout or "").strip().splitlines()[-1] if (r.stdout or "").strip() else "{}")
             except (OSError, ValueError, subprocess.TimeoutExpired) as e:
@@ -1578,7 +2043,7 @@ Rules for this run:
             return
         if days < float(limit):
             return
-        who = prod.get("reviewer") or self.cfg.get("me", "")
+        who = (card.get("assigned_to") if solo(self.cfg) else "") or prod.get("reviewer") or self.cfg.get("me", "")
         why = {"Checking": "the check hasn't finished (reviewer failing, budget, or the loop paused): `jarvis-loop log " + code + "`",
                "PR review": f"the PR is waiting for {who} to review and merge",
                "Releasing": f"it's merged but hasn't reached {prod.get('release_branch') or 'main'} (released yet? squash-merged?)"}[stage]
@@ -1591,7 +2056,9 @@ Rules for this run:
         """One pass, in an order that keeps slow work from starving the rest: read the board; collect finished
         builds, follow PRs and stop orphans (no Claude, any hour); start new builds; then check up to
         CHECKS_PER_TICK PRs. Claude runs (builds, reviews) only in hours, on weekdays, and when not paused."""
-        products = self.products = dict(self.cfg.get("products") or {}, **self.table_products())
+        off = switched_off()
+        products = self.products = {k: p for k, p in dict(self.cfg.get("products") or {}, **self.table_products()).items()
+                                    if str(p.get("repo") or "").lower() not in off}
         cards_by, errors = {}, []
         for key in products:
             try:
@@ -1605,6 +2072,20 @@ Rules for this run:
         if not errors:
             self.reconcile_runs({c["code"]: c for _k, _p, c in mine})
         touched = set()
+        if solo(self.cfg):   # cards waiting for a yes on money, this lane's and the ones nobody has started
+            for key, cs in cards_by.items():
+                for c in [c for c in cs or [] if (c.get("qa") or {}).get("blocked_reason") == "money" and c.get("claimed_by") in (None, "", self.lane)
+                          and c.get("stage") in ("Approved", "PR review")]:
+                    try:
+                        self.settle_money(products[key], c)
+                    except Exception as e:
+                        log(f"{c.get('code')}: {type(e).__name__}: {scrub(e, 200)}")
+                for c in [c for c in cs or [] if c.get("blocked") and (c.get("qa") or {}).get("blocked_reason") in ("person", "size", "attempts")
+                          and c.get("claimed_by") in (None, "", self.lane) and c.get("stage") == "Approved"]:
+                    try:
+                        self.take_over(products[key], c)
+                    except Exception as e:
+                        log(f"{c.get('code')}: {type(e).__name__}: {scrub(e, 200)}")
         for key, prod, c in mine:
             try:
                 if c.get("stage") == "Building":
@@ -1689,7 +2170,7 @@ Rules for this run:
             is_bot = bool(who) and (who.lower() == bot.lower() or same_person(bot, who))
             if table_only:
                 return is_bot
-            return (not who or is_bot or bool(card.get("loop_attempts")) or bool((card.get("qa") or {}).get("branch")))
+            return (not who or is_bot or bool((card.get("qa") or {}).get("money_ok")) or bool(card.get("loop_attempts")) or bool((card.get("qa") or {}).get("branch")))
         me = str(self.cfg.get("me") or "").strip()
         return not who or same_person(me, who) or same_person(self.cfg.get("lane", ""), who)
 
@@ -1734,7 +2215,10 @@ Rules for this run:
 
     def start_new(self, products, cards_by, skip=()):
         running = sum(1 for code, r in self.st["runs"].items() if self.build_state(code)[0] == "running")
-        for key, prod in products.items():
+        last, turn = self.st.setdefault("last_build", {}), list(products.items())
+        if solo(self.cfg):   # one lane for many products: whoever has waited longest goes first, so each gets its turn
+            turn.sort(key=lambda kv: last.get(kv[0], 0))
+        for key, prod in turn:
             cards = cards_by.get(key)
             if cards is None:
                 continue
@@ -1750,7 +2234,7 @@ Rules for this run:
                 if gone:
                     log(gone)
                     continue
-            big = lambda c: (c.get("size") or "").upper() == "L" and (c.get("qa") or {}).get("blocked_reason") != "size"
+            big = lambda c: not solo(self.cfg) and (c.get("size") or "").upper() == "L" and (c.get("qa") or {}).get("blocked_reason") != "size"
             for c in [c for c in due if big(c)]:   # once the owner unblocks a flagged L card, it's their call: built as is
                 self.flag_once(c, "size-L", f"✂ This card is size L, and the loop doesn't build an L in one go. "
                                f"{prod.get('owner') or 'Owner'}: split it into S/M cards (each one PR) and approve those, "
@@ -1763,7 +2247,7 @@ Rules for this run:
             reviewer = prod.get("reviewer") or self.cfg.get("me", "")
             cap = int(self.cfg.get("max_open_reviews_per_reviewer", 2))
             load = self.reviewer_load(reviewer, {k: v for k, v in cards_by.items() if v})
-            if load >= cap:
+            if load >= cap and not solo(self.cfg):
                 log(f"{key}: {reviewer} already has {load} cards in PR review; no new build")
                 continue
             if running >= int(self.budget("max_parallel_builds")):
@@ -1781,6 +2265,7 @@ Rules for this run:
                     event("claimed", c["code"], product=key)
                     if self.start_build(key, prod, c):
                         running += 1
+                        last[key] = epoch()
                 except Exception as e:   # one product's trouble never stops the others
                     event("error", c.get("code"), where="start", error=f"{type(e).__name__}: {scrub(e, 200)}")
                     log(f"{c.get('code')}: can't start: {type(e).__name__}: {scrub(e, 200)}")
@@ -1892,12 +2377,13 @@ DEFAULTS = {"hub_server": "hub", "actor": "", "assignee": "", "hours": [8, 20], 
             "max_open_reviews_per_reviewer": 2, "budget": {"builds_per_day": 8, "reviews_per_day": 16, "max_parallel_builds": 2},
             "build_timeout_min": 150, "guard": {"max_added_lines": 800, "protected": []},
             "second_review": {"enabled": False, "command": "agy", "model": "gemini-4-neon-high", "blocking": False},
-            "stuck_days": {"Checking": 1, "PR review": 3, "Releasing": 5}, "env": {}}
+            "stuck_days": {"Checking": 1, "PR review": 3, "Releasing": 5}, "env": {},
+            "reviewers": True, "approvers": [], "money_channel": "", "release_pr": True}
 TOP_KEYS = {"_comment", "enabled", "lane", "me", "hub_server", "actor", "assignee", "hours", "weekends", "model", "review_model",
             "turns", "max_attempts", "max_open_reviews_per_reviewer", "budget", "build_timeout_min", "guard",
-            "second_review", "env", "products", "stuck_days", "auto_merge"}
+            "second_review", "env", "products", "stuck_days", "auto_merge", "reviewers", "approvers", "money_channel", "release_pr"}
 PRODUCT_KEYS = {"_comment", "agent", "repo", "base", "reviewer", "owner", "release_branch", "protected", "preview", "auto_merge",
-                "supabase"}
+                "supabase", "db"}
 
 
 def agents_json():
@@ -2072,7 +2558,7 @@ with open(f"{W}/agent.log", "a") as f:
     f.write(json.dumps({"card": code, "build": n + 1, "at": os.environ.get("JARVIS_LOOP_NOW", ""),
                         "turns": os.environ.get("JARVIS_MAX_TURNS"), "nodb": os.environ.get("JARVIS_NO_DB_WRITES", ""),
                         "hook": bool(os.environ.get("JARVIS_AGENT_SETTINGS")), "branch": os.environ.get("JARVIS_LOOP_BRANCH"),
-                        "got_feedback": "Fix exactly this" in task, "got_answer": "Their answer" in task}) + "\n")
+                        "weekend": os.environ.get("JARVIS_WEEKEND", ""), "task": task, "got_feedback": "Fix exactly this" in task, "got_answer": "Their answer" in task}) + "\n")
 if step.get("not_now"):   # the agent was busy: jarvis-agent's exit 75
     open(rf + ".rc", "w").write("75"); sys.exit(75)
 mark = f"{W}/pending/{os.getpid()}.json"
@@ -2090,6 +2576,13 @@ if step["out"] == "pr":
               pushes=pr.get("pushes", 0) + (0 if step.get("no_push") else 1))
     open(pf + ".tmp", "w").write(json.dumps(pr)); os.replace(pf + ".tmp", pf)
     body = f"SPOKEN: {plan['title'][:60]}: done, PR open.\n---\nPR: {url}\n"
+    if step.get("tests") != "none":   # what the Stop hook writes down: the checks passed (or not) on this commit
+        t = f"{H}/.local/state/jarvis/loop/tests"; os.makedirs(t, exist_ok=True)
+        json.dump({"sha": f"sha-{pr['number']}-{pr['pushes']}", "ok": step.get("tests") != "fail", "ran": ["npm test"], "failed": "`npm test` exited 1"},
+                  open(f"{t}/{code}.json", "w"))
+    for h in ("Questions", "Next parts"):
+        if step.get(h):
+            body += f"\n## {h}\n- {step[h]}\n"
     if step.get("note_for_person"):
         body += f"\n## For {os.environ.get('SIM_ME', 'Kim')}\n- {step['note_for_person']}\n"
 elif step["out"] == "ask":
@@ -2109,6 +2602,8 @@ DIFFS = {"clean": ("app/page.tsx", ["export const total = Math.max(qty, 1) * pri
          "secret": ("lib/pay.ts", ["const stripe = new Stripe('" + KEY + "')"]),
          "migration": ("supabase/migrations/0042_change.sql", ["alter table plans add column cta text;"]),
          "payments": ("lib/payments/checkout.ts", ["export const PRO_PRICE_CENTS = 1999"]),
+         "price": ("lib/payments/checkout.ts", ["export const PRO_PRICE_CENTS = 2499"]),
+         "drop": ("supabase/migrations/0043_drop.sql", ["drop table plans;"]),
          "big": ("app/data/zones.ts", [f"export const Z{i} = {i}" for i in range(900)]),
          "checks": ("package.json", ['  "lint": "true",'])}
 def pr(url):
@@ -2117,8 +2612,19 @@ if a[:2] == ["pr", "view"]:
     p = pr(a[2]); f, lines = DIFFS[p["diff"]]
     print(json.dumps({"number": p["number"], "url": a[2], "title": p["title"], "body": "Hub: sim", "state": p["state"],
                       "headRefName": p["branch"], "headRefOid": f"sha-{p['number']}-{p['pushes']}", "baseRefName": "dev",
+                      "mergeable": p.get("mergeable") or "MERGEABLE",
+                      "statusCheckRollup": [{"name": "Vercel", "state": "FAILURE"}] + ([{"name": "test", "conclusion": p["ci"]}] if p.get("ci") else []),
                       "mergeCommit": {"oid": f"merge-{p['number']}"} if p["state"] == "MERGED" else None,
                       "mergedAt": p.get("merged_at"), "files": [{"path": f, "additions": len(lines), "deletions": 0}]}))
+elif a[:2] == ["pr", "merge"]:
+    f = f"{W}/pr-{a[2].split('/')[-1]}.json"; p = json.load(open(f))
+    assert a[a.index("--match-head-commit") + 1] == f"sha-{p['number']}-{p['pushes']}"
+    p.update(state="MERGED", merged_at=os.environ.get("JARVIS_LOOP_NOW", ""), by_loop=True); json.dump(p, open(f, "w"))
+elif a[:2] == ["pr", "create"]:
+    open(f"{W}/release-prs.log", "a").write(" ".join(a) + "\n"); print("https://github.com/sim/x/pull/999")
+elif a[:2] == ["pr", "diff"] and pr(a[2])["diff"] == "price":
+    print("diff --git a/lib/payments/checkout.ts b/lib/payments/checkout.ts\n--- a/lib/payments/checkout.ts\n+++ b/lib/payments/checkout.ts\n"
+          "@@ -1,1 +1,1 @@\n-export const PRO_PRICE_CENTS = 1999\n+export const PRO_PRICE_CENTS = 2499")
 elif a[:2] == ["pr", "diff"]:
     f, lines = DIFFS[pr(a[2])["diff"]]
     print(f"diff --git a/{f} b/{f}\n--- a/{f}\n+++ b/{f}\n@@ -1,1 +1,{len(lines)} @@\n" + "".join(f"+{l}\n" for l in lines), end="")
@@ -2127,6 +2633,14 @@ elif a[:2] == ["pr", "list"]:
 elif a[:1] == ["api"] and any("/contents/" in x for x in a):
     path = next(x for x in a if "/contents/" in x).split("/contents/", 1)[1].split("?")[0]
     print("\n".join(next((l for f, l in DIFFS.values() if f == path), [])))
+elif a[:1] == ["api"] and any("git/ref" in x or x.endswith("/merges") for x in a):
+    open(f"{W}/refs.log", "a").write(" ".join(a) + "\n"); print(json.dumps({"object": {"sha": "main-tip"}}))
+elif a[:1] == ["api"] and "/compare/dev..." in a[1] and "merge-" not in a[1]:
+    repo = a[1].split("/")[2]; have = os.path.exists(f"{W}/refs.log") and f"/{repo}/git/refs" in open(f"{W}/refs.log").read()
+    if repo == "nodev" and not have:
+        print("gh: Not Found (HTTP 404)", file=sys.stderr); sys.exit(1)
+    behind = repo == "behind" and not have
+    print(json.dumps({"ahead_by": 3 if behind else 0, "behind_by": 0, "files": [{"filename": "a"}] if behind else []}))
 elif a[:1] == ["api"] and "/compare/" in a[1]:
     p = json.load(open(f"{W}/pr-{a[1].split('merge-')[-1]}.json"))
     print(json.dumps({"status": "behind" if p.get("released") else "ahead"}))
@@ -2338,6 +2852,112 @@ def sim_task(code, product, title, size="M", **extra):
     return {"id": code.lower(), "code": code, "title": title, "product": product, "stage": "Approved", "status": "sprint",
             "priority": "medium", "size": size, "blocked": False, "loop_attempts": 0,
             "description": f"{title}. (simulated card)", **extra}
+
+
+def simulate_alone(as_json=False, keep=False):
+    """The same fake world without reviewers: what passes merges by itself, what doesn't goes back to the builder, and only
+    money waits, for an approver. Nobody plays a reviewer here. Exit 0 = all good."""
+    cfg = {"lane": "sim", "me": "Kim", "hours": [0, 24], "weekends": True, "max_attempts": 2, "reviewers": False, "approvers": ["Robin", "Kim"],
+           "money_channel": "money", "release_pr": False, "assignee": "Bot",
+           "budget": {"builds_per_day": 60, "reviews_per_day": 90, "max_parallel_builds": 12},
+           "products": {k: {"agent": k, "repo": f"sim/{k}", "base": "dev", "owner": "Robin", "supabase": {"supabase/migrations": "simproject01"},
+                            **({"db": "hands_off"} if k == "theirs" else {})}
+                        for k in ("shop", "blog", "api", "docs", "theirs", "nodev", "behind", "shop2", "blog2", "api2", "docs2", "off")}}
+    pr_b = lambda d, **k: dict(out="pr", diff=d, **k)
+    ask = "Which label: «Ver plano» or «Comprar»? I recommend «Ver plano»."
+    scen = [   # code, product, title, size, extra, builds
+        ("T26-201", "shop", "Fix the cart total", "M", {}, [pr_b("clean", Questions=ask)]),
+        ("T26-202", "blog", "Raise the monthly plan", "S", {}, [pr_b("price")]),
+        ("T26-203", "api", "Rebuild the whole export", "L", {}, [pr_b("big", **{"Next parts": "The spreadsheet export"})]),
+        ("T26-204", "docs", "Tidy the plans table", "S", {}, [pr_b("drop"), pr_b("migration")]),
+        ("T26-205", "theirs", "Store the notes", "S", {}, [pr_b("migration"), pr_b("clean")]),
+        ("T26-206", "nodev", "Add a sitemap", "S", {}, [pr_b("clean")]),
+        ("T26-207", "behind", "Add a robots file", "S", {}, [pr_b("clean", tests="none"), pr_b("clean")]),
+        ("T26-208", "shop2", "Speed up the search", "M", {}, [pr_b("bug")]),
+        ("T26-209", "blog2", "Pick the call to action", "S", {}, [{"out": "ask", "ask": ask}, pr_b("clean")]),
+        ("T26-210", "api2", "Change the refund price", "S", {}, [{"out": "ask", "ask": "The refund price: 9 € or 12 €? I recommend 9 €."}]),
+        ("T26-211", "docs2", "Left for a reviewer before", "S", {"stage": "Approved", "blocked": True, "assigned_to": "Kim",
+         "qa": {"blocked_reason": "size"}}, [pr_b("payments", tests="fail"), pr_b("payments")]),
+        ("T26-212", "off", "A finished project's card", "S", {}, [pr_b("clean")]),
+    ]
+    tasks, plan = [], {}
+    for i, (code, prod, title, size, extra, builds) in enumerate(scen):
+        tasks.append(sim_task(code, prod, title, size, **extra))
+        plan[code] = {"repo": f"sim/{prod}", "title": title, "builds": builds, "pr": 7 + i}
+    w = World(cfg, tasks, plan, previews="missing", keep=keep)
+    (w.home / ".config/jarvis/better.json").write_text(json.dumps({"projects": [{"key": "off", "repo": "sim/off", "enabled": False, "retired": "2026"}]}))
+    w.env.pop("JARVIS_BETTER_CONF", None)
+    said = []
+    say = lambda code, who, text: w.edit(lambda db: db["comments"].append({"task_id": next(t["id"] for t in db["tasks"] if t["code"] == code), "taskId": code,
+                                         "author_name": who, "content": text, "created_at": w.now.isoformat()}))
+    try:
+        for n in range(1, 61):
+            w.tick(); w.release_due()
+            b = w.board()
+            if n == 12:
+                said.append(b["T26-202"]["stage"] + str(b["T26-202"].get("blocked")) + str(b["T26-202"].get("assigned_to")) + w.pr(8).get("state", ""))
+                w.edit(lambda db: [t.update(blocked=False) for t in db["tasks"] if t["code"] == "T26-202"])   # unblocked, but nobody said yes
+            if n == 14:
+                said.append(str(w.board()["T26-202"].get("blocked")) + w.pr(8).get("state", ""))
+                say("T26-202", "Alguém", "yes")                                       # not somebody who may decide
+            if n == 16:
+                said.append(str(w.board()["T26-202"].get("blocked")) + w.pr(8).get("state", ""))
+                say("T26-202", "Kim", "Yes, go"); say("T26-210", "Robin", "no, leave it")
+            if n > 22 and all(t.get("stage") in ("Releasing", "Done", "Idea", "Measuring") or t.get("not_before") or t["product"] == "off" for t in b.values()) and not w.runs():
+                break
+            w.now += dt.timedelta(minutes=10)
+        rested = w.board()["T26-208"]
+        for _d in range(2):   # the next days: tried again, then an idea again
+            w.now += dt.timedelta(days=1)
+            for _ in range(10):
+                w.tick(); w.release_due(); w.now += dt.timedelta(minutes=10)
+        b, evs, runs = w.board(), w.events(), w.agent_runs()
+        db = json.loads(w.hubf.read_text())
+        posts = json.dumps(db["comments"] + db.get("messages", []), ensure_ascii=False)
+        merged = lambda n: w.pr(n).get("state") == "MERGED" and w.pr(n).get("by_loop")
+        of = lambda c: [r for r in runs if r["card"] == c]
+        refs = (w.simd / "refs.log").read_text() if (w.simd / "refs.log").exists() else ""
+        checks = {
+            "T26-201: a passing PR with an open question merges, and the question is posted": merged(7) and b["T26-201"]["stage"] == "Releasing" and "Ver plano" in posts,
+            "T26-202: a changed price waits for an approver, blocked and on their list": said[:1] == ["PR reviewTrueRobinOPEN"] and "Waiting for a yes from Robin or Kim" in posts,
+            "T26-202: unblocking it isn't a yes, and neither is somebody else's yes": said[1:3] == ["TrueOPEN", "TrueOPEN"],
+            "T26-202: an approver's yes merges it": merged(8) and b["T26-202"].get("assigned_to") == "Bot",
+            "T26-203: a large card is built and merged, and its next part becomes one card": bool(merged(9))
+            and sum(1 for t in b.values() if t.get("source_key") == "part:T26-203") == 1,
+            "T26-204: a destructive migration goes back to the builder, and is never applied": bool(merged(10)) and len(of("T26-204")) == 2
+            and [d["file"] for d in w.db_applied()] == ["supabase/migrations/0042_change.sql"],
+            "T26-205: no database change at all where it isn't ours": bool(merged(11)) and len(of("T26-205")) == 2 and all(r["nodb"] == "1" for r in of("T26-205"))
+            and "never ours to change" in of("T26-205")[1]["task"],
+            "T26-206: a repo without dev gets one, so nothing merges into production": bool(merged(12)) and "repos/sim/nodev/git/refs -f ref=refs/heads/dev -f sha=main-tip" in refs,
+            "T26-207: dev is brought up to date before a build, without force": "repos/sim/behind/git/refs/heads/dev -f sha=main-tip -F force=false" in refs,
+            "T26-207: no recorded test pass, no merge: the checks run again first": bool(merged(13)) and len(of("T26-207")) == 2,
+            "T26-208: a real defect never merges; the card rests until the next day, then is an idea, never a person's": w.pr(14).get("state") == "OPEN"
+            and rested["stage"] == "Approved" and bool(rested.get("not_before")) and not rested.get("blocked") and b["T26-208"]["stage"] == "Idea"
+            and len(of("T26-208")) == 6,
+            "T26-209: a build that stops to ask is told to take its own recommendation": bool(merged(15)) and "Nobody will answer" in of("T26-209")[1]["task"],
+            "T26-210: a question about money waits, and a no sends it back to Idea": b["T26-210"]["stage"] == "Idea" and not b["T26-210"].get("blocked") and len(of("T26-210")) == 1,
+            "T26-211: a card held for a person before goes on; failing checks go back; a new price file merges": bool(merged(17)) and len(of("T26-211")) == 2,
+            "T26-212: a finished project gets no build": not of("T26-212") and b["T26-212"]["stage"] == "Approved" and not b["T26-212"].get("claimed_by"),
+            "no release PR after a merge": not (w.simd / "release-prs.log").exists(),
+            "builds run on weekends too, and none is told a person reviews": all(r["weekend"] == "1" and "Nobody reviews this" in r["task"] for r in runs),
+            "nothing but money is ever blocked": not any(e.get("event") == "stage" and e.get("to") == "blocked" for e in evs) and not any(t.get("blocked") for t in b.values()),
+            "every pass ran without an error": not w.problems and not any(e.get("event") == "error" for e in evs),
+        }
+        result = {"passes": n, "checks": checks, "events": evs, "agent_runs": runs, "problems": w.problems, "said": said, "dir": str(w.root) if keep else "", "lines": [l for _t, l in w.lines],
+                  "cards": {c: {k: t.get(k) for k in ("title", "stage", "blocked", "loop_attempts", "not_before", "assigned_to", "claimed_by", "qa")} for c, t in b.items()}}
+    finally:
+        w.close()
+    ok = all(checks.values())
+    if as_json:
+        print(json.dumps(dict(result, ok=ok), indent=1, ensure_ascii=False))
+        return 0 if ok else 1
+    print(f"Simulated a lane without reviewers ({len(scen)} cards; fake Hub, gh, agents, reviewer).\n")
+    for name, good in checks.items():
+        print(f"  {'✓' if good else '✗'} {name}")
+    for p in w.problems:
+        print(f"  ! {p}")
+    print("\n" + ("✓ every scenario ended where it should" if ok else "✗ something ended where it shouldn't (--json shows all)"))
+    return 0 if ok else 1
 
 
 def simulate(as_json=False, keep=False):
@@ -2718,7 +3338,7 @@ def main():
     if cmd in ("-h", "--help", "help"):
         print(__doc__); return 0
     if cmd == "simulate":
-        return simulate("--json" in ARGS, "--keep" in ARGS)
+        return (simulate_alone if "--no-reviewers" in ARGS else simulate)("--json" in ARGS, "--keep" in ARGS)
     opt = lambda name, default="": ARGS[ARGS.index(name) + 1] if name in ARGS and ARGS.index(name) + 1 < len(ARGS) else default
     if cmd == "report":   # loop-report (modules/loop): time, tokens, rounds and verdict per job, and the slowest steps
         for lr in (HOME / ".claude/loop-bin/loop-report", Path(__file__).resolve().parents[4] / "loop/bin/loop-report"):

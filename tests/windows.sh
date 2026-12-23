@@ -20,6 +20,7 @@ set -uo pipefail
 export JARVIS_TEAM=1
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) echo "tests/windows.sh runs on Windows, in Git Bash"; exit 0 ;; esac
 KIT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+. "$KIT/tests/lib.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-win-test.XXXXXX"); H=$T/home; FAKE=$T/fake; mkdir -p "$H" "$FAKE"
 # At the end, stop what the tests left running from the throwaway folder (a notification with buttons waits up to six
 # hours for an answer nobody gives here, and Windows won't delete a folder a process still has a file open in)

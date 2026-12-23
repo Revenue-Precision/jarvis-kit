@@ -7,7 +7,7 @@ export JARVIS_NOTIFY_DRYRUN=1
 # Run from inside Claude Code (the morning sweep's `claude -p`, an agent's Bash tool), the tests would inherit that
 # session's variables: CLAUDE_CODE_ENTRYPOINT=sdk-cli makes the hooks under test treat every pretend session as a
 # headless job, so the Needs-you and permission checks failed only there. The tests start from no Claude session.
-unset CLAUDECODE CLAUDE_PID CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ATTENDED
+for _v in $(compgen -e | grep -E '^CLAUDE'); do unset "$_v"; done
 export PYTHONDONTWRITEBYTECODE=1   # tests import kit scripts (jarvis-human, jarvis-loop): no __pycache__ left in the kit
 # tests/run.sh — dry run, then real installs into throwaway HOMEs (never your own): core only, then everything with
 # a private profile folder (if present), then the headless server profile (tests/server.sh). Checks templates are filled, no /home/<you> path or
@@ -15,6 +15,7 @@ export PYTHONDONTWRITEBYTECODE=1   # tests import kit scripts (jarvis-human, jar
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 KIT=$PWD; ME_HOME=$HOME; pass=0; failn=0
+. "$KIT/tests/lib.sh"   # a grep that reads to the end: no broken pipe under pipefail
 # The installs below are team installs (work module, kit rules for Claude, automatic updates, folder trust), as every
 # install was before the choice existed (install.sh --team). An outside install is checked in tests/mac/checks_outside.sh.
 export JARVIS_TEAM=1
@@ -41,6 +42,11 @@ leftovers() {   # $1 = HOME: author paths, unfilled placeholders, key-like strin
   grep -rIl '@@[A-Z_]*@@' "$h/.config" "$h/.local/bin" "$h/.local/share/brief" 2>/dev/null | grep -v 'backlog.example' 
   grep -rIlE 'sk_(live|test)_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[abpr]-|eyJ[A-Za-z0-9_-]{10,}\.' "$h" 2>/dev/null
 }
+
+echo "== 0. the checks' own grep (tests/lib.sh): the same answer however slowly a command writes"
+slowly() { local i; for i in 1 2 3; do command echo "line $i" || return 1; sleep 0.05; done; }   # fails when its pipe is closed early
+check "a match on the first line of a command still writing is a match" "slowly 2>/dev/null | grep -q 'line 1' && slowly 2>/dev/null | grep -qiE '^LINE 1\$'"
+check "...no match is still no match, a failing command still fails its check, and a file that isn't there is an error" "! slowly | grep -q 'line 4' && ! { echo yes; false; } | grep -q yes && { grep -q x '$T/not-there' 2>/dev/null; [ \$? = 2 ]; } && [ \"\$(slowly | grep -c line)\" = 3 ]"
 
 echo "== 1. ./install.sh --dry-run (your real HOME; must change nothing)"
 before=$(find "$ME_HOME/.config/jarvis" "$ME_HOME/.config/hypr" "$ME_HOME/.local/bin" "$ME_HOME/.config/systemd/user" -maxdepth 1 -newer "$KIT/install.sh" 2>/dev/null | sort | md5sum)
@@ -1210,6 +1216,9 @@ echo "== 5e1. jarvis-sweep: friction found, small fixes, the guess at today, did
 echo "== 5e1a. morning-brief add-ons (brief.d) with --print-prompt (throwaway HOME, no Claude)"
 . "$KIT/tests/brief.sh"
 
+echo "== 5e1a2. jarvis-meetings refresh: Claude's answer read however it is wrapped (throwaway HOME, no Claude)"
+. "$KIT/tests/meetings.sh"
+
 echo "== 5e1b. jarvis-kit-automerge: team PRs merged once tests pass, checkout untouched, one machine only (fake gh)"
 . "$KIT/tests/automerge.sh"
 
@@ -1260,6 +1269,16 @@ HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd4.log" 2>&1; rc=$?
 check "a change pushed from this same clone is installed by the next update (the clone isn't behind; the install is)" "[ $rc = 0 ] && grep -q 'a fix pushed from this clone' '$T/upd4-check.log' && grep -q '# pushed from here' '$HU/.local/bin/jarvis-brief' && grep -q 'a fix pushed from this clone' '$HU/.local/share/jarvis-kit/last-update.md' && [ \"\$(cat '$HU/.local/share/jarvis-kit/installed.commit')\" = \"\$(git -C '$U/clone' rev-parse HEAD)\" ]"
 HOME=$HU "$HU/.local/bin/jarvis-kit" update > "$T/upd5.log" 2>&1
 check "...and after that it's up to date again" "grep -q 'up to date' '$T/upd5.log'"
+# a Jarvis job working in the clone holds its checkout lock: the timer's update leaves it to its next run, one run by hand
+# waits for the job and then goes ahead
+if command -v flock >/dev/null; then
+  CL=$(git -C "$U/clone" rev-parse --path-format=absolute --git-common-dir)/jarvis-checkout.lock
+  lock_clone() { python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"w"); fcntl.flock(f,fcntl.LOCK_EX); open(sys.argv[2],"w"); time.sleep(float(sys.argv[3]))' "$CL" "$T/upd-locked" "$1" & LKP=$!; for _ in $(seq 100); do [ -e "$T/upd-locked" ] && break; sleep 0.1; done; rm -f "$T/upd-locked"; }
+  lock_clone 60; HOME=$HU timeout 30 "$HU/.local/bin/jarvis-kit" update --quiet > "$T/upd-busy-q.log" 2>&1; brq=$?; kill $LKP 2>/dev/null; wait $LKP 2>/dev/null
+  check "a job working in the clone: the timer's update exits quietly and leaves it to its next run" "[ $brq = 0 ] && ! grep -qi 'upstream\|up to date' '$T/upd-busy-q.log'"
+  lock_clone 4; HOME=$HU timeout 60 "$HU/.local/bin/jarvis-kit" update > "$T/upd-busy.log" 2>&1; brc=$?; wait $LKP 2>/dev/null
+  check "...run by hand it says a job is using the clone, waits for it, then updates" "[ $brc = 0 ] && grep -q 'in use by a Jarvis job: waiting' '$T/upd-busy.log' && grep -q 'up to date' '$T/upd-busy.log'"
+fi
 # a script left at one of the kit's own earlier versions, with a stale checksum line, isn't yours: the update replaces it
 # (your real edit, jarvis-eod, stays yours)
 git -C "$U/clone" show HEAD~2:modules/core/home/.local/bin/jarvis-brief > "$HU/.local/bin/jarvis-brief"
@@ -1349,6 +1368,35 @@ print("ok" if all(E.search(l) for l in yes) and not any(E.search(l) for l in no)
 PYEOF
 )
 check "bug catcher: error lines are picked up, a report sentence that mentions a failure is not" "[ '$BCM' = ok ]"
+
+# Every install runs the bug catcher at the same minute: its own random id keeps two computers' branch names apart
+bcbr() { (AG=$T/$1; ID=bug-catcher; STAMP=2026-01-01-1200; mkdir -p "$AG"; eval "$(sed -n '/install-id" \] ||/p; /^ *BR=/p' "$KIT/modules/mac/home/.local/bin/jarvis-bug-catcher")"; echo "$BR"); }
+b1=$(bcbr bc-one); b2=$(bcbr bc-one); b3=$(bcbr bc-two)
+check "bug catcher: an install's branches end in its own random id, the same each time and another on the next computer" "[[ '$b1' =~ ^jarvis/bug-catcher-2026-01-01-1200-[0-9a-f]{6}\$ ]] && [ '$b1' = '$b2' ] && [ '$b1' != '$b3' ]"
+
+# The liability scan skips a folder it can't read (macOS privacy keeps timers out of Documents) instead of crashing
+if [ "$(id -u)" != 0 ]; then
+  LH=$(mktemp -d); mkdir -p "$LH/.config/jarvis" "$LH/r/locked" "$LH/r/open/app"; git -C "$LH/r/open/app" init -q; chmod 000 "$LH/r/locked"
+  echo "JARVIS_LIABILITY_ROOTS=\"$LH/r/locked:$LH/r/open\"" > "$LH/.config/jarvis/kit.env"
+  HOME=$LH "$KIT/modules/work/home/.local/bin/jarvis-liability-scan" due > "$LH/out" 2>&1; lrc=$?; chmod 755 "$LH/r/locked"
+  check "liability scan: an unreadable folder is skipped and said, the other projects are still found" "[ $lrc = 0 ] && grep -q \"can't read .*locked\" '$LH/out' && grep -q ' app ' '$LH/out' && ! grep -q Traceback '$LH/out'"
+fi
+
+# Hand gestures and the wake word without their packages (a setup that stopped half-way): one line, one notification and
+# a wait, not a crash the service manager repeats every few seconds; they start by themselves once the packages are there
+SW=$T/setup-wait; mkdir -p "$SW/pkg/openwakeword" "$SW/home/.local/bin"
+printf '#!/bin/sh\necho "$*" >> "%s/notified"\n' "$SW" > "$SW/home/.local/bin/jarvis-notify"; chmod +x "$SW/home/.local/bin/jarvis-notify"
+# stand-in packages, found before any real ones: missing until $SW/ready exists, then the "real program" says it started
+printf 'import os\nif not os.path.exists("%s/ready"): raise ModuleNotFoundError("No module named " + repr(__name__))\n' "$SW" | tee "$SW/pkg/cv2.py" "$SW/pkg/numpy.py" > "$SW/pkg/openwakeword/__init__.py"
+printf 'import sys\nif sys.argv[0] != "-c": print("started for real", flush=True); raise SystemExit\n' | tee "$SW/pkg/mediapipe.py" > "$SW/pkg/openwakeword/model.py"
+# its five-minute wait, shortened
+printf 'import time\n_s = time.sleep\ntime.sleep = lambda n: _s(0.2 if n == 300 else n)\n' > "$SW/pkg/sitecustomize.py"
+for p in gestures wake; do HOME=$SW/home PYTHONPATH=$SW/pkg python3 -u "$KIT/modules/core/home/.local/share/jarvis-$p/$p.py" > "$SW/$p.log" 2>&1 & echo $! > "$SW/$p.pid"; done
+for _ in $(seq 100); do [ "$(cat "$SW/notified" 2>/dev/null | wc -l)" -ge 2 ] && break; sleep 0.1; done; sleep 1
+check "hand gestures and the wake word without their packages wait (no crash), saying once which setup to run" "kill -0 \$(cat '$SW/gestures.pid') && kill -0 \$(cat '$SW/wake.pid') && [ \$(wc -l < '$SW/gestures.log') = 1 ] && [ \$(wc -l < '$SW/wake.log') = 1 ] && grep -q \"Hand gestures can't start: No module named 'cv2'. Run: jarvis-kit setup-gestures\" '$SW/gestures.log' && grep -q \"The wake word can't start: No module named 'numpy'. Run: jarvis-kit setup-wake\" '$SW/wake.log' && [ \$(grep -c -- '--source jarvis-gestures --level warn' '$SW/notified') = 1 ] && [ \$(grep -c -- '--source jarvis-wake --level warn' '$SW/notified') = 1 ]"
+touch "$SW/ready"; for _ in $(seq 100); do kill -0 "$(cat "$SW/gestures.pid")" 2>/dev/null || kill -0 "$(cat "$SW/wake.pid")" 2>/dev/null || break; sleep 0.1; done
+check "...and they start by themselves once the packages are there" "[ \"\$(tail -1 '$SW/gestures.log')\" = 'started for real' ] && [ \"\$(tail -1 '$SW/wake.log')\" = 'started for real' ]"
+kill "$(cat "$SW/gestures.pid")" "$(cat "$SW/wake.pid")" 2>/dev/null
 
 # --help on every jarvis-* command prints its usage and starts nothing (no job, no sign-in, no run, no file written)
 HB=""; for f in "$KIT"/modules/*/home*/.local/bin/jarvis*; do

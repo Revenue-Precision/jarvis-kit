@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis 1% better: the rest of today's run, after Claude's usage limit (only on the computer that has the loop)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-better tick retry
+TimeoutStartSec=8h
+Nice=10

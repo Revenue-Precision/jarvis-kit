@@ -20,9 +20,10 @@ set -uo pipefail
 export JARVIS_TEAM=1
 # Started from inside Claude Code (the sweep's `claude -p`), CLAUDE_CODE_ENTRYPOINT=sdk-cli would make the session and
 # permission hooks under test treat every pretend session as a headless job: start from no Claude session.
-unset CLAUDECODE CLAUDE_PID CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ATTENDED
+for _v in $(compgen -e | grep -E '^CLAUDE'); do unset "$_v"; done
 export PYTHONDONTWRITEBYTECODE=1   # the Lua checks import tests/mac/luaenv.py: no __pycache__ left in the kit
 KIT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+. "$KIT/tests/lib.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-mac-test.XXXXXX"); H=$T/home; FAKE=$T/fake; mkdir -p "$H" "$FAKE"
 trap '[ -n "${JARVIS_TEST_KEEP:-}" ] && echo "kept: $T" || rm -rf "${T:?}"' EXIT
 pass=0; fail=0

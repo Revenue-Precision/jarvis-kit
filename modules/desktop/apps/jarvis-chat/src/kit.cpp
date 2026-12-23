@@ -12,6 +12,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <algorithm>
 
 #include "platform.h"
 
@@ -1095,6 +1096,50 @@ QVariantMap Kit::parseBetter(const QByteArray &json) {
             {"people", o.value("people").toArray().toVariantList()}, {"projects", projects}};
 }
 
+// The last day a project moved: what was merged today, else its newest day marked better or shipped.
+static QString lastProgress(const QVariantMap &project, const QString &today) {
+    if (!project.value("done").toList().isEmpty())
+        return today;
+    QString last;
+    for (const QVariant &value : project.value("days").toList()) {
+        const QVariantMap day = value.toMap();
+        const QString status = day.value("status").toString();
+        if (status == "better" || status == "shipped")
+            last = qMax(last, day.value("date").toString());
+    }
+    return last;
+}
+
+QVariantList Kit::orderBetter(const QVariantMap &better, const QStringList &pins, const QString &sort) {
+    struct Row { QVariant project; bool pinned; QString text; int number; };
+    QList<Row> rows;
+    for (const QVariant &value : better.value("projects").toList()) {
+        const QVariantMap p = value.toMap();
+        rows.append({value, pins.contains(p.value("key").toString()),
+                     sort == "progress" ? lastProgress(p, better.value("today").toString())
+                                        : p.value(sort == "owner" ? "owner" : "title").toString(),
+                     p.value("better").toInt()});
+    }
+    // Stable: equal projects, and any other sort, keep the order jarvis-better gave.
+    std::stable_sort(rows.begin(), rows.end(), [&sort](const Row &a, const Row &b) {
+        if (a.pinned != b.pinned)
+            return a.pinned;
+        if (sort == "better")
+            return a.number > b.number;
+        if (sort == "progress")
+            return a.text > b.text;
+        if (sort == "owner" && a.text.isEmpty() != b.text.isEmpty())
+            return b.text.isEmpty();   // nobody's projects last
+        if (sort == "name" || sort == "owner")
+            return QString::localeAwareCompare(a.text.toCaseFolded(), b.text.toCaseFolded()) < 0;
+        return false;
+    });
+    QVariantList out;
+    for (const Row &row : rows)
+        out.append(row.project);
+    return out;
+}
+
 void Kit::loadBetter() {
     if (m_betterBusy || !isProgram("jarvis-better"))
         return;
@@ -1678,10 +1723,13 @@ QVariantMap Kit::parseProgress(const QByteArray &json) {
                                    {"state", r.value("state").toString()},
                                    {"progress", qBound(0.0, r.value("progress").toDouble(), 1.0)},
                                    {"leftMin", r.value("leftMin").isDouble() ? r.value("leftMin").toDouble() : -1.0},
+                                   {"leftLowMin", r.value("leftLowMin").isDouble() ? r.value("leftLowMin").toDouble() : -1.0},
                                    {"history", r.value("history").toObject().value("text").toString()}});
     }
+    const QJsonObject accuracy = o.value("accuracy").toObject();
     return {{"ok", true}, {"count", running.size()}, {"running", running},
-            {"summary", o.value("summary").toObject().value("text").toString()}};
+            {"summary", o.value("summary").toObject().value("text").toString()},
+            {"scored", accuracy.value("n").toInt()}, {"withinPct", accuracy.value("withinPct").toInt()}};
 }
 
 void Kit::loadProgress() {

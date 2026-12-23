@@ -5,10 +5,12 @@ import QtQuick.Layouts
 // Running now, at the top of the Agents tab: one line per agent at work
 // (background agents of your Claude Code sessions, jarvis-agent jobs, loop
 // jobs), from jarvis-progress. Each has what it is doing, a thin bar and
-// "~12 min left". The estimate is measured, never guessed: the median of past
-// jobs of the same kind, said under the bar ("like 14 past app builds,
-// median 23 min"). The bar stops at 95% until the job ends; past the 90th
-// percentile of its kind it says "running long" in amber instead of a time.
+// "~8–25 min left": a time about 4 in 5 jobs like it finish within, measured
+// from past jobs, never guessed; the line under the bar says which ("like 14
+// past app builds, median 23 min"). The bar stops at 95% until the job ends;
+// past the time first expected it turns amber, says "longer than usual" and
+// how much longer such jobs went on for ("~5–30 min more"). The label's right side says how often
+// recent jobs did finish within the time shown (from 10 finished jobs on).
 // Three lines show; the rest open with "+N more". Reads the tab's look (`tab`).
 Rectangle {
     id: band
@@ -20,21 +22,35 @@ Rectangle {
     readonly property bool narrow: width < 680
     // Too narrow for the time beside the name: the name gets the line, the time goes under the bar.
     readonly property bool tight: width < 300
+    readonly property int scored: kit.progress.scored || 0
+    readonly property string basis: scored >= 10
+        ? qsTr("%1% of the last %2 jobs finished within the time shown").arg(kit.progress.withinPct).arg(scored)
+        : qsTr("Estimates from how long past jobs of the same kind took")
     readonly property string figures: tab.hud ? tab.font : (typeof monoFont !== "undefined" && monoFont ? monoFont : tab.font)
     implicitHeight: visible ? column.implicitHeight + (framed ? 24 : 0) : 0
     color: !framed ? "transparent" : tab.hud ? tab.tint(tab.accent, 0.03) : tab.bg
 
     function leftText(r) {
-        if (r.state === "long") return qsTr("running long")
+        if (r.state === "long")
+            return r.leftMin < 0 ? qsTr("longer than usual") : qsTr("~%1 more").arg(range(r))
         if (r.state !== "running" || r.leftMin < 0) return qsTr("no estimate yet")
-        return r.leftMin < 1 ? qsTr("under a minute") : qsTr("~%1 left").arg(minutes(r.leftMin))
+        return r.leftMin < 1 ? qsTr("under a minute") : qsTr("~%1 left").arg(range(r))
     }
+    // "8–25 min", "45 min – 2 h", or one time when the two ends are the same
+    function range(r) {
+        const low = r.leftLowMin, high = r.leftMin
+        if (low === undefined || low < 0 || low >= high) return minutes(high)
+        if (high < 90) return Math.round(low) + "–" + minutes(high)
+        return low < 90 ? minutes(low) + " – " + minutes(high) : hours(low) + "–" + minutes(high)
+    }
+    function hours(m) { return (m / 60).toFixed(1).replace(/\.0$/, "") }
     function minutes(m) {
         if (m < 90) return qsTr("%n min", "", Math.round(m))
-        return qsTr("%1 h").arg((m / 60).toFixed(1).replace(/\.0$/, ""))
+        return qsTr("%1 h").arg(hours(m))
     }
     function detail(r) {
         const parts = [r.kindLabel, qsTr("%1 in").arg(minutes(r.elapsedMin))]
+        if (r.state === "long" && r.leftMin >= 0) parts.push(qsTr("longer than usual"))
         if (r.toolCalls >= 0) parts.push(qsTr("%n tool calls", "", r.toolCalls))
         return parts.join("  ·  ")
     }
@@ -73,12 +89,25 @@ Rectangle {
             Item { Layout.fillWidth: true }
             Text {
                 visible: !band.narrow
-                text: qsTr("Estimates from how long past jobs of the same kind took")
+                text: band.basis
                 font.family: tab.font
                 font.pixelSize: 11
                 color: tab.ink
                 opacity: 0.35
             }
+        }
+
+        // On a narrow window the label has no room beside it: how often the times held goes under it.
+        Text {
+            visible: band.narrow && band.scored >= 10
+            Layout.fillWidth: true
+            Layout.topMargin: -6
+            text: band.basis
+            wrapMode: Text.Wrap
+            font.family: tab.font
+            font.pixelSize: 11
+            color: tab.ink
+            opacity: 0.45
         }
 
         // Side by side, about 360 px each (three on a wide window, one on a phone).

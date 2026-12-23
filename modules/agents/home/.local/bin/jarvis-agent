@@ -254,6 +254,9 @@ run)
   run its follow-up steps yourself: backfills, re-ingests, cache clears, cleanup scripts. Back up whatever you overwrite or delete first
   (a copy in storage or a dump file), then verify the result. Ask $ME first only for: deleting customer/user data, anything in Stripe
   live mode, and anything that needs a key you don't have (then say exactly what $OPS must do)."
+  # A product whose database isn't ours to change (jarvis-loop, "db": "hands_off"): nothing that writes, not even a file.
+  [ "${JARVIS_NO_DB_WRITES:-}" = 1 ] && DB_RULE="- This product's database is not ours to change: SELECT only. Write no migration, run no SQL, script or backfill that
+  writes, create no table or column, and touch no row. If the job needs one, build what works without it and say so in your report."
   # What goes to a person: only what needs one. The rest is the agent's own work, or Jarvis's.
   PERSON_RULE="- Steps for $ME: do it yourself, or leave it to Jarvis under \"## For Jarvis\": keys (openssl), env vars, agent
   accounts, vault saves, migrations, SQL and scripts, crons on the team server, merges and releases. Features ship on: no
@@ -261,6 +264,9 @@ run)
   truly needs a person (deleting customer data, live payments, signing in in a browser, Touch ID, approving legal text or
   wording, paying a bill), one bullet per step with the whole step in it. No section when there's nothing for it: never
   write \"None.\""
+  # A lane without reviewers (jarvis-loop, "reviewers": false): nobody is waiting to answer, so only the task's own rules count.
+  [ "${JARVIS_NO_REVIEWERS:-}" = 1 ] && PERSON_RULE="- Nobody reviews this run or answers questions during it: do every step yourself, decide what is open the way you'd
+  recommend, and say what you chose. Only a price or spending waits for a person: the task says how to leave it."
   DONE_RULE="When done, leave the checkout on the branch it started on, clean, with your branch pushed."
   [ -n "${JARVIS_LOOP_BRANCH:-}" ] && DONE_RULE="When done, leave your branch ($JARVIS_LOOP_BRANCH) checked out and pushed: the checkout is put back for you."
   BACKLOG_RULE="- Backlog ($BACKLOG): when you open a PR for an item, change its \"- [ ]\" or \"- [>]\" (in progress) to \"- [~]\" (in review) and add \"PR #<n>\" to that line. Never mark \"- [x]\" yourself for PR work: Jarvis ticks items automatically when their PRs merge. Use \"- [x]\" only for items that turned out to need no change (say why). Add anything new you find as \"- [ ]\" items in the right section.
@@ -269,6 +275,7 @@ run)
   item to the backlog, and put a line \"DECISION: <the question in one sentence>\" in your report."
   [ -n "${JARVIS_LOOP_CARD:-}" ] && BACKLOG_RULE="- This run is Hub card $JARVIS_LOOP_CARD: don't edit BACKLOG.md. Decisions and steps for a person go in your report
   under the headings the task names; don't guess on product, pricing or copy direction."
+  [ "${JARVIS_NO_REVIEWERS:-}" = 1 ] && BACKLOG_RULE="- This run is Hub card ${JARVIS_LOOP_CARD:-}: don't edit BACKLOG.md. Questions go in your report under the heading the task names."
   if [ "$HEADLESS" = 1 ]; then headless_prompt > "$P"; else cat > "$P" <<EOF
 New task from $ME (via Jarvis), $(date '+%A %-d %B %H:%M'):
 $task
@@ -296,7 +303,7 @@ $PERSON_RULE
 - You run on Opus: do the thinking, design and the code changes yourself. For bulk reading, searching or summarising you may use the Agent tool with model haiku or sonnet to save time and cost.
 $VERCEL_RULE
 $BACKLOG_RULE
-- Finish with: a line "SPOKEN: <one or two plain sentences for Jarvis to say>", then "---", then a markdown report: each PR (link) with what it fixes, anything you didn't do and why, and under \"## For $ME\" only what needs $ME (see above).
+- Finish with: a line "SPOKEN: <one or two plain sentences for Jarvis to say>", then "---", then a markdown report: each PR (link) with what it fixes, anything you didn't do and why, and $([ "${JARVIS_NO_REVIEWERS:-}" = 1 ] && echo "the headings the task asks for" || echo "under \"## For $ME\" only what needs $ME (see above)").
 EOF
   fi
   export NODE_OPTIONS=--max-old-space-size=8192

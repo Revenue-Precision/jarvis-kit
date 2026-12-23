@@ -1,0 +1,78 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "jarvis",
+  "title": "Jarvis (a free, open-source team of AI agents that runs on your own computer)",
+  "enabled": true,
+  "priority": 8,
+  "loop_product": "jarvis",
+  "repo": "Revenue-Precision/jarvis-kit",
+  "checkout": "~/Work/jarvis-kit",
+  "base": "dev",
+  "owner": "Alex",
+  "reviewer": "",
+  "days": [
+    0
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "unknown: no database or event. The nearest is a Resend contact marked 'install' by site/api/hello.js, which only counts people who chose to leave an email",
+  "revenue_metric": "new outside installs per week (unknown today: only opt-in emails are counted)",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "PT",
+      "language": "pt, en",
+      "site": "https://jarvis-kit.com",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "unknown: no database",
+        "note": "Site contacts are kept in Resend (page requests from site/api/subscribe.js, installs from site/api/hello.js). Counts only, never addresses. The site deploys from the `mac` branch, not dev or main, says site/README.md."
+      },
+      "search_console": "unknown: not verified",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "none yet",
+    "tabs": [
+      "none yet"
+    ],
+    "never": [
+      "the email form on the live site (sends a real email and adds a contact)"
+    ],
+    "read_api": "none yet",
+    "agent_login": "none yet"
+  },
+  "tables": [
+    "unknown: no database; contacts are in Resend"
+  ],
+  "funnel": [
+    {
+      "step": "site visit",
+      "event": "unknown: no visit events"
+    },
+    {
+      "step": "asked for the install line",
+      "event": "unknown: no event; a Resend contact is added"
+    },
+    {
+      "step": "installed",
+      "event": "unknown: no event; a Resend contact marked 'install' if the person left an email"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [
+    "the installer: show the install line without asking for an email first (needs visit and install-line counts before it can be tested)"
+  ],
+  "consent": {
+    "transactional": "the install email someone asked for: always",
+    "marketing": "opt-in only (Portugal: Lei 41/2004), unsubscribe in every message; an install address was given for news about Jarvis only"
+  },
+  "follow_up_flows": [
+    "asked for the install line, no install seen (only people who opted in to news)"
+  ],
+  "scheduler": "our own servers, never Vercel crons"
+}

@@ -236,3 +236,9 @@ HOME="$HR" PYTHONDONTWRITEBYTECODE=1 python3 -I -B "$T/models-judge.py" "$KIT/mo
 mjn=$(grep -c '^ok ' "$T/models-judge.txt"); mjf=$(grep -vc '^ok ' "$T/models-judge.txt")
 check "how a task is judged: $mjn prompts and rules, English and Portuguese, each get the type and tier expected" "[ $mjn = 37 ] && [ $mjf = 0 ]" || grep -v '^ok ' "$T/models-judge.txt" | sed 's/^/      /'
 check "jarvis-models runs isolated: a json.py planted next to where it is run from is never imported" "mkdir -p '$T/models-planted' && echo 'raise SystemExit(\"planted\")' > '$T/models-planted/json.py' && (cd '$T/models-planted' && MR env PYTHONPATH='$T/models-planted' python3 '$MB/jarvis-models' list --json | jq -e .routing >/dev/null)"
+
+# ---- a call Claude answers with an error says why in the usage line; one that works has no such field
+echo api-error > "$MFX/mode"; JC t-err -p hi --model claude-opus-5-6 </dev/null >/dev/null 2>&1; rm -f "$MFX/mode"
+check "a failed Claude call keeps Claude's message in the usage line (the first 200 characters), with everything else as before" "[ \"\$(mulast '[.ok, .feature, (.error | length), .error[0:21]] | join(\"|\")')\" = 'false|t-err|200|API Error: 401 expired' ] && [ \"\$(mulast 'del(.error) | keys | tojson')\" = '$OLDKEYS' ] && [ ! -e '$HR/.local/state/jarvis/limited' ]"
+JC t-err -p hi --model claude-opus-5-6 </dev/null >/dev/null
+check "...and a call that works has no error field" "[ \"\$(mulast '[.ok, .feature, has(\"error\")] | join(\"|\")')\" = 'true|t-err|false' ]"

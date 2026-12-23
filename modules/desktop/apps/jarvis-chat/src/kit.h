@@ -101,7 +101,8 @@ class Kit : public QObject {
     Q_PROPERTY(QString agentsTheme READ agentsTheme NOTIFY agentsViewChanged)
     // The agents running now with how far along each is (jarvis-progress --json):
     // {count, running: [{description, kindLabel, elapsedMin, toolCalls, lastAction,
-    // state (running|long|unknown), progress 0..0.95, leftMin, history: {text}}]}.
+    // state (running|long|unknown), progress 0..0.95, leftMin,
+    // leftLowMin (the range's low end), history: {text}}], scored (jobs whose estimate was checked), withinPct}.
     // hasProgress is false on a kit from before jarvis-progress.
     Q_PROPERTY(bool hasProgress READ hasProgress NOTIFY progressChanged)
     Q_PROPERTY(QVariantMap progress READ progress NOTIFY progressChanged)
@@ -337,6 +338,10 @@ public:
     static QVariantMap parseLoop(const QByteArray &json, const QDateTime &now = QDateTime::currentDateTime());
     static QString loopEventText(const QVariantMap &event);
     static QVariantMap parseBetter(const QByteArray &json);
+    // better's projects in the order the Progress page shows them: the pinned ones (by key)
+    // first, both parts by sort: "attention" (as jarvis-better gave them), "name", "owner",
+    // "better" (most days better) or "progress" (moved last, first).
+    Q_INVOKABLE static QVariantList orderBetter(const QVariantMap &better, const QStringList &pins, const QString &sort);
     static QVariantList parseNight(const QByteArray &json);
     static QVariantMap parseTasks(const QByteArray &json);
     static QVariantMap parseJob(const QByteArray &json);

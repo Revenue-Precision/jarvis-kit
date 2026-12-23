@@ -495,6 +495,7 @@ def loop_view(r):
              "asks": asks, "feedback": (qa.get("feedback") or "")[:600]}
     if r.get("blocked"):
         why = {"person": "the agent needs your answer", "attempts": "the loop gave up after its attempts",
+               "money": "it changes a price or costs money: done = yes, or answer no",
                "size": "it's size L: split it, or unblock it to build it as it is"}.get(qa.get("blocked_reason"), "")
         detail = "\n".join(f"- {a}" for a in asks) or (qa.get("feedback") or "The loop stopped: see the card's comments.")[:600]
         return ("unblock", f"Unblock {code}: {title}", r.get("pr_url") or "", (why + "\n" if why else "") + detail,
