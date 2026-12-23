@@ -197,7 +197,7 @@ This first run is orientation only. Don't change any code.
 3. Reply with: a 5-line summary of the product's state, and the 3 backlog items you'd do first and why.
 EOF
   } > "$P"
-  cd "$repo" && ~/.local/bin/jarvis-claude "agent-seed:$n" -p --session-id "$id" --model claude-opus-5-5 \
+  cd "$repo" && ~/.local/bin/jarvis-claude "agent-seed:$n" -p --session-id "$id" --model claude-opus-5-6 \
     --add-dir "$A" --add-dir "$WORKDIR" --allowedTools Read Glob Grep "Write(/$A/**)" "Edit(/$A/**)" "Bash(git log:*)" "Bash(git status:*)" "Bash(git branch:*)" "Bash(ls:*)" "Bash(cat:*)" \
     < "$P" > "$A/seed-result.md" 2>>"$A/seed.log"
   tmp=$(mktemp); jq --arg n "$n" --arg s "$id" '.[$n].session=$s' "$CFG" > "$tmp" && mv "$tmp" "$CFG"
@@ -214,8 +214,8 @@ run)
     echo "weekend: $n not run (JARVIS_WEEKEND=1 to run anyway)"; exit 0
   fi
   if [ "${4:-}" != --now ]; then   # detach: run as its own systemd job so it outlives whoever asked
-    u="jarvis-agent-$n-$(date +%H%M%S)"   # recorded in the job, so jarvis-jobs can stop it and see when it has gone
-    exec systemd-run --user --quiet --collect --unit="$u" -p TimeoutStartSec=2h -E JARVIS_UNIT="$u" -E JARVIS_QUIET="${JARVIS_QUIET:-}" -E JARVIS_WEEKEND="${JARVIS_WEEKEND:-}" -E JARVIS_ITEM="${JARVIS_ITEM:-}" -E JARVIS_AGENT_MODEL="${JARVIS_AGENT_MODEL:-}" -E JARVIS_MAX_TURNS="${JARVIS_MAX_TURNS:-}" -E JARVIS_AGENT_SETTINGS="${JARVIS_AGENT_SETTINGS:-}" -E JARVIS_RESULT_FILE="${JARVIS_RESULT_FILE:-}" -E JARVIS_NO_DB_WRITES="${JARVIS_NO_DB_WRITES:-}" "$0" run "$n" "$task" --now
+    u="jarvis-agent-$n-$(date +%H%M%S)-$$"   # the PID too: two runs started in the same second got the same name ("already loaded"); recorded in the job, so jarvis-jobs can stop it and see when it has gone
+    exec systemd-run --user --quiet --collect --unit="$u" -p TimeoutStartSec=2h -E JARVIS_UNIT="$u" -E JARVIS_QUIET="${JARVIS_QUIET:-}" -E JARVIS_WEEKEND="${JARVIS_WEEKEND:-}" -E JARVIS_ITEM="${JARVIS_ITEM:-}" -E JARVIS_AGENT_MODEL="${JARVIS_AGENT_MODEL:-}" -E JARVIS_MAX_TURNS="${JARVIS_MAX_TURNS:-}" -E JARVIS_AGENT_SETTINGS="${JARVIS_AGENT_SETTINGS:-}" -E JARVIS_RESULT_FILE="${JARVIS_RESULT_FILE:-}" "$0" run "$n" "$task" --now
   fi
   A=$AGROOT/$n; STAMP=$(date +%F-%H%M); mkdir -p "$A/runs"
   exec 9>"$A/.lock"
@@ -245,15 +245,28 @@ run)
   base=${JARVIS_LOOP_BASE:-$(git -C "$repo" ls-remote --heads origin dev 2>/dev/null | grep -q 'refs/heads/dev$' && echo dev || echo main)}
   [ "$HEADLESS" = 1 ] && { base=$(get "$n" base); base=${base:-${JARVIS_PR_BASE:-dev}}; }
   P=$A/runs/$STAMP.prompt.txt
-  # Rules that change for agent-loop runs (jarvis-loop sets JARVIS_LOOP_CARD, JARVIS_NO_DB_WRITES, JARVIS_LOOP_BRANCH).
+  # Rules that change for agent-loop runs (jarvis-loop sets JARVIS_LOOP_CARD and JARVIS_LOOP_BRANCH).
   DB_RULE="- Supabase and scripts: RUN THEM YOURSELF. Never leave SQL, migrations, backfills or scripts for $ME to run. SELECT freely. Apply
-  additive migrations yourself (also add the migration file). When one of your PRs has merged and is live (check vercel ls / the live site),
+  additive migrations yourself (also add the migration file, safe to run twice), backing up the tables they touch first, and
+  put a line \"APPLIED: <migration file> → <project>\" in your report for each. Use whatever gets it done: the Supabase
+  MCP or Management API, the secrets manager CLI for keys, scratch files, computer use. Anything you couldn't apply, Jarvis
+  applies after the merge. When one of your PRs has merged and is live (check vercel ls / the live site),
   run its follow-up steps yourself: backfills, re-ingests, cache clears, cleanup scripts. Back up whatever you overwrite or delete first
   (a copy in storage or a dump file), then verify the result. Ask $ME first only for: deleting customer/user data, anything in Stripe
   live mode, and anything that needs a key you don't have (then say exactly what $OPS must do)."
-  [ -n "${JARVIS_NO_DB_WRITES:-}" ] && DB_RULE="- Databases are READ-ONLY in this run: SELECT freely, but never apply a migration, run SQL that writes, or run a
-  backfill or data script against any database. Add the migration file to your PR, and put each step a person must run
-  (apply migration X after the merge, run script Y) under \"## DB steps\" in your report."
+  # A product whose database isn't ours to change (jarvis-loop, "db": "hands_off"): nothing that writes, not even a file.
+  [ "${JARVIS_NO_DB_WRITES:-}" = 1 ] && DB_RULE="- This product's database is not ours to change: SELECT only. Write no migration, run no SQL, script or backfill that
+  writes, create no table or column, and touch no row. If the job needs one, build what works without it and say so in your report."
+  # What goes to a person: only what needs one. The rest is the agent's own work, or Jarvis's.
+  PERSON_RULE="- Steps for $ME: do it yourself, or leave it to Jarvis under \"## For Jarvis\": keys (openssl), env vars, agent
+  accounts, vault saves, migrations, SQL and scripts, crons on the team server, merges and releases. Features ship on: no
+  \"set X=on when you want it\" steps. Progress (\"shipped X\") goes in your report, never as a step. List for $ME only what
+  truly needs a person (deleting customer data, live payments, signing in in a browser, Touch ID, approving legal text or
+  wording, paying a bill), one bullet per step with the whole step in it. No section when there's nothing for it: never
+  write \"None.\""
+  # A lane without reviewers (jarvis-loop, "reviewers": false): nobody is waiting to answer, so only the task's own rules count.
+  [ "${JARVIS_NO_REVIEWERS:-}" = 1 ] && PERSON_RULE="- Nobody reviews this run or answers questions during it: do every step yourself, decide what is open the way you'd
+  recommend, and say what you chose. Only a price or spending waits for a person: the task says how to leave it."
   DONE_RULE="When done, leave the checkout on the branch it started on, clean, with your branch pushed."
   [ -n "${JARVIS_LOOP_BRANCH:-}" ] && DONE_RULE="When done, leave your branch ($JARVIS_LOOP_BRANCH) checked out and pushed: the checkout is put back for you."
   BACKLOG_RULE="- Backlog ($BACKLOG): when you open a PR for an item, change its \"- [ ]\" or \"- [>]\" (in progress) to \"- [~]\" (in review) and add \"PR #<n>\" to that line. Never mark \"- [x]\" yourself for PR work: Jarvis ticks items automatically when their PRs merge. Use \"- [x]\" only for items that turned out to need no change (say why). Add anything new you find as \"- [ ]\" items in the right section.
@@ -262,6 +275,7 @@ run)
   item to the backlog, and put a line \"DECISION: <the question in one sentence>\" in your report."
   [ -n "${JARVIS_LOOP_CARD:-}" ] && BACKLOG_RULE="- This run is Hub card $JARVIS_LOOP_CARD: don't edit BACKLOG.md. Decisions and steps for a person go in your report
   under the headings the task names; don't guess on product, pricing or copy direction."
+  [ "${JARVIS_NO_REVIEWERS:-}" = 1 ] && BACKLOG_RULE="- This run is Hub card ${JARVIS_LOOP_CARD:-}: don't edit BACKLOG.md. Questions go in your report under the heading the task names."
   if [ "$HEADLESS" = 1 ]; then headless_prompt > "$P"; else cat > "$P" <<EOF
 New task from $ME (via Jarvis), $(date '+%A %-d %B %H:%M'):
 $task
@@ -285,18 +299,17 @@ How to work:
   ~/.local/share/jarvis/browser/). In the PR body add a "Tested in the browser" section: what you clicked, what happened, and
   anything you couldn't test (e.g. real Stripe payment). Stop the dev server afterwards. The live sites are fine to browse too.
 $DB_RULE
+$PERSON_RULE
 - You run on Opus: do the thinking, design and the code changes yourself. For bulk reading, searching or summarising you may use the Agent tool with model haiku or sonnet to save time and cost.
 $VERCEL_RULE
 $BACKLOG_RULE
-- Finish with: a line "SPOKEN: <one or two plain sentences for Jarvis to say>", then "---", then a markdown report: each PR (link) with what it fixes, anything you didn't do and why, and anything $ME must do.
+- Finish with: a line "SPOKEN: <one or two plain sentences for Jarvis to say>", then "---", then a markdown report: each PR (link) with what it fixes, anything you didn't do and why, and $([ "${JARVIS_NO_REVIEWERS:-}" = 1 ] && echo "the headings the task asks for" || echo "under \"## For $ME\" only what needs $ME (see above)").
 EOF
   fi
   export NODE_OPTIONS=--max-old-space-size=8192
   # Optional limits for unattended runs (jarvis-loop sets them): a turn cap, and a settings file whose Stop hook runs the
   # repo's checks (the agent can't finish with them failing). On the server the hook settings are merged into its deny rules.
   XARGS=(); [[ ${JARVIS_MAX_TURNS:-} =~ ^[0-9]+$ ]] && XARGS+=(--max-turns "$JARVIS_MAX_TURNS")
-  # JARVIS_NO_DB_WRITES=1 (jarvis-loop's default): no Supabase migrations or raw SQL; a needed migration goes in the report.
-  [ -n "${JARVIS_NO_DB_WRITES:-}" ] && XARGS+=(--disallowedTools mcp__claude_ai_Supabase__apply_migration mcp__claude_ai_Supabase__execute_sql)
   SRV_SETTINGS=~/.config/jarvis/server/claude-settings.json
   if [ -n "${JARVIS_AGENT_SETTINGS:-}" ] && [ -f "$JARVIS_AGENT_SETTINGS" ]; then
     if [ "$HEADLESS" = 1 ] && [ -f "$SRV_SETTINGS" ]; then
@@ -314,7 +327,7 @@ EOF
     mcp=~/.config/jarvis/mcp-browser.json   # headless Chromium; headed on the virtual display when jarvis-display is up
     d=${JARVIS_DISPLAY:-:99}; [ -e "/tmp/.X11-unix/X${d#:}" ] && [ -f ~/.config/jarvis/mcp-browser-display.json ] && mcp=~/.config/jarvis/mcp-browser-display.json
     export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$HOME/.config/jarvis/git-hooks" JARVIS_AGENT_RUN=1
-    cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "${JARVIS_FEATURE:-agent:$n}" -p --resume "$sess" --model "${JARVIS_AGENT_MODEL:-claude-opus-5-5}" \
+    cd "$repo" && OUT=$(~/.local/bin/jarvis-claude "${JARVIS_FEATURE:-agent:$n}" -p --resume "$sess" --model "${JARVIS_AGENT_MODEL:-claude-opus-5-6}" \
       --permission-mode acceptEdits --settings "$SRV_SETTINGS" "${XARGS[@]}" \
       --add-dir "$A" --add-dir ~/.local/share/jarvis/browser ${JARVIS_INPUT_DIR:+--add-dir "$JARVIS_INPUT_DIR"} \
       --mcp-config "$mcp" --strict-mcp-config \
@@ -337,7 +350,7 @@ EOF
       "  and carry on only if it exits 0. Exit 4 means it is still waiting: run exactly the same command again. Exit 1 or 2 means no." >> "$P"
   fi
   # Model: background runs (autopilot, JARVIS_QUIET=1) use Sonnet; tasks you give directly use Opus. JARVIS_AGENT_MODEL overrides.
-  MODEL=${JARVIS_AGENT_MODEL:-}; [ -z "$MODEL" ] && { [ "${JARVIS_QUIET:-}" = 1 ] && MODEL=claude-sonnet-5-5 || MODEL=claude-opus-5-5; }
+  MODEL=${JARVIS_AGENT_MODEL:-}; [ -z "$MODEL" ] && { [ "${JARVIS_QUIET:-}" = 1 ] && MODEL=claude-sonnet-5-5 || MODEL=claude-opus-5-6; }
   # Compact a long session before resuming it: live context = bytes since the last compaction boundary.
   sf=$(ls ~/.claude/projects/*/"$sess".jsonl 2>/dev/null | head -1); live=0
   [ -n "$sf" ] && live=$(tac "$sf" | awk '/"subtype":"compact_boundary"/{exit} {b+=length($0)+1} END{print b+0}')

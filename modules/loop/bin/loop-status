@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# loop-status [DIR] — live view of the agent loop's jobs: the loop-* units running now, then each run folder with its
+# state, step count, start time and latest progress line, the repo and branch it works on, and the latest step per
+# run from loop-run's status file. Reads only. Watch it live with: watch -c -n 10 loop-status
+#   DIR   where the run folders (loop-run-*, loop-dryrun-*) are; default $LOOP_RUNS_DIR, else your briefs folder
+#         ($JARVIS_BRIEFS_DIR in kit.env, else ~/Work/briefs)
+#   The status file is $LOOP_STATUS_FILE, else ~/.local/state/jarvis/loop-status.tsv (written by loop-run).
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
+set -u
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
+B=${1:-${LOOP_RUNS_DIR:-${JARVIS_BRIEFS_DIR:-$HOME/Work/briefs}}}
+printf '\e[1mAgent loop — %s\e[0m\n' "$(date '+%a %H:%M:%S')"
+if command -v systemctl >/dev/null; then
+  for u in $(systemctl --user list-units --type=service --state=active --no-legend 'loop-*' 2>/dev/null | awk '{print $1}'); do
+    printf 'running: %s (since %s)\n' "$u" "$(systemctl --user show -p ActiveEnterTimestamp --value "$u" | awk '{print $3}')"
+  done
+fi
+echo
+for d in $(ls -dtr "$B"/loop-dryrun-* "$B"/loop-run-* 2>/dev/null); do
+  [ -d "$d" ] || continue
+  n=$(basename "$d"); first=$(grep -m1 -oE '20[0-9-]{8}T[0-9:]{5}' "$d/PROGRESS.md" 2>/dev/null)
+  last=$(grep -E '^- 20' "$d/PROGRESS.md" 2>/dev/null | tail -1)
+  state="in progress"; grep -qi 'delivered' <<<"$last" && state="DONE"
+  steps=$(grep -c '^## [0-9]' "$d/REPORT.md" 2>/dev/null)
+  repo=$(sed -n 's/^- \*\*Repo:\*\* `\(.*\)`$/\1/p' "$d/JOB.md" 2>/dev/null | head -1)
+  branch=$(sed -n 's/^- \*\*Branch:\*\* `\(.*\)`$/\1/p' "$d/JOB.md" 2>/dev/null | head -1)
+  printf '\e[1m%-34s\e[0m %-11s steps:%-3s started:%s\n' "$n" "$state" "${steps:-0}" "${first#*T}"
+  [ -n "$repo" ] && printf '   %s on %s\n' "$repo" "${branch:-?}"
+  [ -n "$last" ] && printf '   %s\n' "$(cut -c1-180 <<<"${last#- }")"
+done
+SF=${LOOP_STATUS_FILE:-$HOME/.local/state/jarvis/loop-status.tsv}
+if [ -s "$SF" ]; then
+  printf '\n\e[1mLatest step per run (loop-run)\e[0m\n'
+  tail -8 "$SF" | awk -F'\t' '{n=split($1,p,"/"); printf "  %-22s %s  %s\n", p[n], substr($2,12,8), $3}'
+fi
+exit 0

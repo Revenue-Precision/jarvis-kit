@@ -86,7 +86,7 @@ co_lock "$REPO" 7200 || { ~/.local/bin/jarvis-notify --title "$PRODUCT fixer" --
 if [ -s "$AG/session-id" ]; then SESS=(--resume "$(cat "$AG/session-id")"); FIRST=0
 else id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-Z' 'a-z'); echo "$id" > "$AG/session-id"; SESS=(--session-id "$id"); FIRST=1; fi
 [ -f "$AG/notes.md" ] || printf '# %s fixer notes\nDurable things learned about %s (schema, where things live, recurring issues, useful queries). Keep it tidy.\n' "$PRODUCT" "$PRODUCT" > "$AG/notes.md"
-SB_RULE="- Production data: Supabase${SB_NAME:+ project \"$SB_NAME\"}${SB_ID:+ (id $SB_ID)}. Use execute_sql with SELECT queries ONLY: never INSERT/UPDATE/DELETE/ALTER, never apply migrations. query_logs and get_advisors are fine."
+SB_RULE="- Production data: Supabase${SB_NAME:+ project \"$SB_NAME\"}${SB_ID:+ (id $SB_ID)}. SELECT freely; query_logs and get_advisors are fine. Additive migrations from merged PRs are yours to apply (back up the tables first, then check). Never DELETE, TRUNCATE or DROP customer data: that goes to a person."
 [ -n "$SB_NAME$SB_ID" ] || SB_RULE="- Production data: read-only only, if you have a way to read it; never change it."
 V_RULE="- Vercel: runtime errors and logs${VPROJ:+ for the $VPROJ project} (find its id with list_projects; read-only)."
 # Self-hosted servers (~/.config/jarvis/deploy-targets): their deployed commit vs origin/main, so "is my fix live" is checked
@@ -131,7 +131,7 @@ EOF
 PROMPT=$(cat "$P")
 
 export NODE_OPTIONS=--max-old-space-size=8192   # typecheck runs out of memory with the default heap
-cd "$AG" && OUT=$(~/.local/bin/jarvis-claude "$FID" -p "$PROMPT" "${SESS[@]}" --model claude-opus-5-5 --permission-mode acceptEdits \
+cd "$AG" && OUT=$(~/.local/bin/jarvis-claude "$FID" -p "$PROMPT" "${SESS[@]}" --model claude-opus-5-6 --permission-mode acceptEdits \
   --add-dir "$REPO" \
   --allowedTools Read Edit Write Glob Grep ToolSearch \
     "Bash(git:*)" "Bash(cd:*)" "Bash(npm ci:*)" "Bash(npm install:*)" "Bash(npm run check:*)" "Bash(npm run typecheck:*)" "Bash(npm run lint:*)" "Bash(npm run test:offline:*)" "Bash(npx tsx:*)" "Bash(npx tsc:*)" "Bash(npx eslint:*)" "Bash(node:*)" "Bash(gh pr list:*)" "Bash(gh pr view:*)" "Bash(ls:*)" "Bash(cat:*)" "Bash(grep:*)" "Bash(rg:*)" "Bash(find:*)" \

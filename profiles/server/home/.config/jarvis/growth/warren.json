@@ -1,0 +1,77 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "warren",
+  "title": "Warren–Pabrais (screens US-listed companies each month and gives each survivor the price worth paying)",
+  "enabled": true,
+  "priority": 8,
+  "loop_product": "warren",
+  "repo": "Revenue-Precision/rp-warren-pabrais",
+  "checkout": "~/Work/rp-warren-pabrais",
+  "base": "dev",
+  "owner": "Fil",
+  "reviewer": "",
+  "days": [
+    1
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "a judgement recorded by a person: a new row in rp_warren_pabrai.assessment",
+  "revenue_metric": "companies a person has judged (distinct cik in rp_warren_pabrai.assessment)",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "unknown: not tied to one country (covers US-listed companies)",
+      "language": "en",
+      "site": "https://rp-warren-pabrais.vercel.app",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "rp_warren_pabrai",
+        "note": "Its own Supabase project; no db_env is named in jarvis-kit's docs. The schema is rp_warren_pabrai, without the final s of the repo name"
+      },
+      "search_console": "unknown: not verified",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "none yet",
+    "tabs": [
+      "none yet"
+    ],
+    "never": [],
+    "read_api": "none yet",
+    "agent_login": "none yet"
+  },
+  "tables": [
+    "assessment",
+    "screen_run",
+    "screen_result",
+    "standing_bid",
+    "price_snapshot",
+    "company",
+    "financial_year",
+    "holding",
+    "action_item",
+    "members"
+  ],
+  "funnel": [
+    {
+      "step": "reads the public list (/, /watchlist, /act)",
+      "event": "unknown: no visit events"
+    },
+    {
+      "step": "records a judgement on /protected",
+      "event": "row in rp_warren_pabrai.assessment"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [],
+  "consent": {
+    "transactional": "always (nothing is sent to readers today)",
+    "marketing": "opt-in only, with unsubscribe; keep the site's disclaimer on anything that names a stock"
+  },
+  "follow_up_flows": [],
+  "scheduler": "our own servers, never Vercel crons"
+}

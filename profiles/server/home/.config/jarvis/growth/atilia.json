@@ -1,0 +1,94 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "atilia",
+  "title": "Atilia (a security box and service for small and medium businesses; the site takes free-check requests)",
+  "enabled": true,
+  "priority": 5,
+  "loop_product": "atilia",
+  "repo": "Revenue-Precision/project-atillia",
+  "checkout": "~/Work/project-atillia",
+  "base": "dev",
+  "owner": "Alex",
+  "reviewer": "",
+  "days": [
+    0
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "a free-check request: a `signup` row in public.atilia_events (written by the waitlist action; it isn't counted when the visitor has Do Not Track or Global Privacy Control on)",
+  "revenue_metric": "free-check requests per week",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "PT first; pages also for ES, FR, BE and English readers",
+      "language": "pt, en, fr, fl (Belgian Dutch), es",
+      "site": "https://atilia.io",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "public",
+        "note": "Every table has the atilia_ prefix, in the Supabase project shared with the land tools. Not verified that the migration is applied. Leave out rows with internal = true. The product itself runs on its own host: never run or test it, only the website."
+      },
+      "search_console": "sc-domain:atilia.io",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "/admin",
+    "tabs": [
+      "Visits & funnel",
+      "Search",
+      "Site health"
+    ],
+    "never": [
+      "Email me a sign-in link (sends an email)",
+      "Search (opening the tab saves a row in atilia_search_briefs)",
+      "the free-check form on the live site (emails the team and the address given)"
+    ],
+    "read_api": "none yet: /api/admin/* needs a signed-in admin's token; read the tables",
+    "agent_login": "none yet"
+  },
+  "tables": [
+    "atilia_events",
+    "atilia_search_briefs",
+    "atilia_admins"
+  ],
+  "funnel": [
+    {
+      "step": "landing",
+      "event": "page_view"
+    },
+    {
+      "step": "cta",
+      "event": "cta_click"
+    },
+    {
+      "step": "form seen",
+      "event": "form_view"
+    },
+    {
+      "step": "form started",
+      "event": "form_start"
+    },
+    {
+      "step": "request sent",
+      "event": "signup (signup_error = failed)"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [
+    "home page: where the free-check form sits (page_view → form_view)",
+    "free-check form: fewer or clearer fields (form_start → signup)",
+    "/why-atilia: the free-check form on the page itself instead of on the home page (page_view → form_view)"
+  ],
+  "consent": {
+    "transactional": "the reply to a free-check request: always",
+    "marketing": "opt-in only (Portugal: Lei 41/2004), unsubscribe in every message; other countries' rules: unknown until each is checked"
+  },
+  "follow_up_flows": [
+    "free check asked for, no answer to our reply"
+  ],
+  "scheduler": "our own servers, never Vercel crons"
+}

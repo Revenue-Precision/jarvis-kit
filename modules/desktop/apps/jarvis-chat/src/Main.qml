@@ -352,6 +352,12 @@ ApplicationWindow {
     // One of the kit's agents as a chat (kind: talk, resume or session). The
     // chat opens once the kit has said what the agent is (kit.agentChatReady).
     function openAgentChat(kind, id) { kit.agentChat(kind, id) }
+    // The conversation that holds a Claude session (its id). A session that was never a chat here
+    // (one started in a terminal) has no conversation: say so, and stay where the window is.
+    function openSessionChat(session) {
+        if (backend.openSession(session)) showView("chat")
+        else say(qsTr("That session isn't one of the conversations here. It may be running in a terminal."), false)
+    }
     // A new chat that carries on from a report (a job's result, a brief): the
     // report attached, in the job's own folder when it had one, ready to type.
     function continueFromReport(path) {
@@ -629,6 +635,13 @@ ApplicationWindow {
         // "jarvis-chat --agent-chat talk:eod" (the kit's jarvis-agents talk): a chat with that agent.
         function onAgentRequested(kind, id) {
             win.openAgentChat(kind, id)
+            if (win.visibility === Window.Minimized || win.visibility === Window.Hidden) win.showNormal()
+            win.raise()
+            win.requestActivate()
+        }
+        // "jarvis-chat --conversation SESSION" (a click on a session in Needs You): that conversation.
+        function onConversationRequested(session) {
+            win.openSessionChat(session)
             if (win.visibility === Window.Minimized || win.visibility === Window.Hidden) win.showNormal()
             win.raise()
             win.requestActivate()
@@ -1012,7 +1025,9 @@ ApplicationWindow {
         const asked = typeof viewRequests !== "undefined" ? viewRequests.initialView : ""
         const agent = typeof viewRequests !== "undefined" && viewRequests.initialAgent ? viewRequests.initialAgent : ""
         const report = typeof viewRequests !== "undefined" && viewRequests.initialReport ? viewRequests.initialReport : ""
-        if (agent) openAgentChat(agent.split(":")[0], agent.split(":").slice(1).join(":"))
+        const session = typeof viewRequests !== "undefined" && viewRequests.initialConversation ? viewRequests.initialConversation : ""
+        if (session) openSessionChat(session)
+        else if (agent) openAgentChat(agent.split(":")[0], agent.split(":").slice(1).join(":"))
         else if (report) continueFromReport(report)
         else if (asked) showView(asked)
         else focusComposer()

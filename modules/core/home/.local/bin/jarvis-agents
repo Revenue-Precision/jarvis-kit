@@ -158,7 +158,7 @@ DEFAULT_GROUPS = [
     {"key": "day", "title": "Your day", "side": 0, "ids": ["meetings-refresh", "afternoon", "eod", "night", "personal"]},
     {"key": "reports", "title": "Reports", "side": 0, "ids": ["self-report", "autonomy-report", "metrics-review", "liability-scan"]},
     {"key": "system", "title": "System", "side": 1,
-     "ids": ["kit-update", "release", "watch", "autopilot", "report-fixer", "trust", "seo-daily", "parity-daily"]},
+     "ids": ["kit-update", "sweep", "release", "watch", "autopilot", "report-fixer", "trust", "seo-daily", "parity-daily"]},
 ]
 # Areas the kit writes as "Jarvis <area>: <what>": the name is what comes after the colon.
 AREAS = {"server", "self-tracking", "personal", "routine"}
@@ -744,7 +744,8 @@ def ran_stamp(base):
 def report_globs():
     """Kit agents that write a report file instead of a job: id → path glob (the newest match counts)."""
     return {"eod": str(BRIEFS / "*-eod.md"), "night": str(HOME / ".local/share/jarvis/night/*.md"),
-            "autonomy-report": str(BRIEFS / "jarvis/*-autonomy.md"), "self-report": str(BRIEFS / "self-*.md")}
+            "autonomy-report": str(BRIEFS / "jarvis/*-autonomy.md"), "self-report": str(BRIEFS / "self-*.md"),
+            "sweep": str(BRIEFS / "jarvis/*-sweep.md")}
 
 
 def latest_report(pattern):

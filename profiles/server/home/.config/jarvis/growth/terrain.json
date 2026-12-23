@@ -1,7 +1,7 @@
 {
   "_doc": "Growth loop product config (docs/sops/growth-loop.md, 'How to add a product'). The core process is the same for every product; this file only says where this product's data, pages, repo and rules are. jarvis-growth reads every *.json here except names starting with _.",
   "product": "terrain",
-  "title": "Terrain (land planning reports: PT, ES, DE, FR)",
+  "title": "Terrain (land planning reports: PT, ES, DE, FR; LU, IE and US before sales)",
   "enabled": true,
   "priority": 1,
   "loop_product": "terrain",
@@ -25,7 +25,17 @@
      "note": "Bavaria plans are CC BY-ND: show live, never store or publish copies."},
     {"key": "fr", "country": "FR", "language": "fr-FR", "site": "https://www.consultezleplu.fr", "on_shared_codebase": true,
      "data": {"db_env": "LAND_TOOLS_POOLER_URL", "schema": "plu_explorer"}, "search_console": "sc-domain:consultezleplu.fr", "map_path": "/carte",
-     "note": "Live on Terrain since 15 Dec 2026, indexable for the first time; consumer mediator still a placeholder."}
+     "note": "Live on Terrain since 15 Dec 2026, indexable for the first time; consumer mediator still a placeholder."},
+    {"key": "lu", "country": "LU", "language": "fr-LU", "site": "https://www.consultezlepag.com", "on_shared_codebase": true, "days": [1],
+     "data": {"db_env": "LAND_TOOLS_POOLER_URL", "schema": "pag_explorer"}, "search_console": "sc-domain:consultezlepag.com", "map_path": "/carte",
+     "note": "Report sales are off until its go-live boxes are ticked (docs/countries/LU-GO-LIVE.md): the site shows free zoning and a sample report. Work on being found and on the path up to the price, never on switching sales on. Also in English."},
+    {"key": "ie", "country": "IE", "language": "en-IE", "site": "https://www.developmentplanireland.com", "on_shared_codebase": true, "days": [2],
+     "data": {"db_env": "LAND_TOOLS_POOLER_URL", "schema": "devplan_explorer"}, "search_console": "sc-domain:developmentplanireland.com", "map_path": "/map",
+     "note": "Report sales are off until its go-live boxes are ticked (docs/countries/IE-GO-LIVE.md). Work on being found and on the path up to the price, never on switching sales on."},
+    {"key": "us", "country": "US", "language": "en-US", "site": "https://www.whatsmyzoning.com", "on_shared_codebase": false, "days": [3],
+     "branch": "jarvis/us-country",
+     "data": {"db_env": "LAND_TOOLS_POOLER_URL", "schema": "wmz_explorer"}, "search_console": "sc-domain:whatsmyzoning.com", "map_path": "/map",
+     "note": "The US lives on the branch jarvis/us-country, not on dev, and buying is off (no live Stripe): never propose switching it on. Read its code there (git show origin/jarvis/us-country:countries/us/...). A US-only change can't be built into dev yet: put it in your report. Only what also helps the other countries becomes a card."}
   ],
   "admin": {
     "path": "/admin",

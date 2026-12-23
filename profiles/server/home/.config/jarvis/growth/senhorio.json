@@ -1,0 +1,113 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "senhorio",
+  "title": "senhorio. / casero. (the rent book for small landlords and letting agencies in Portugal and Spain, with a WhatsApp assistant)",
+  "enabled": true,
+  "priority": 5,
+  "loop_product": "senhorio",
+  "repo": "Revenue-Precision/rp-rent-desk",
+  "checkout": "~/Work/rp-rent-desk",
+  "base": "dev",
+  "owner": "Fil",
+  "reviewer": "",
+  "days": [
+    3
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "an `activated` event in senhorio.events: the first payment recorded or receipt issued on a real book",
+  "revenue_metric": "newly activated landlords per week",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "PT, ES",
+      "language": "pt-PT, es-ES",
+      "site": "https://rp-rent-desk.vercel.app/senhorio",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "senhorio",
+        "note": "Leave out rows with internal = true and keep production hosts only (the admin panel's default). Books hold tenants' personal data: counts only, never contents. Not verified that supabase/senhorio-events.sql is applied; until it is, no event is stored. The same repo also serves the older rent kiosk at / and /kiosk."
+      },
+      "search_console": "unknown: not verified",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "/senhorio/admin",
+    "tabs": [
+      "Overview",
+      "Journeys",
+      "Demand",
+      "Acquisition",
+      "Search",
+      "Quality",
+      "Feedback",
+      "Sales"
+    ],
+    "never": [
+      "pay links and any card payment (real money, on the landlord's own Stripe account)",
+      "WhatsApp replies and send buttons (reach real tenants and owners)",
+      "inviting a landlord or a colleague (sends an email)",
+      "Ler de um PDF (paid AI)",
+      "deleting a book"
+    ],
+    "read_api": "GET /api/senhorio/admin/panel?days=28&market=PT|ES with Authorization: Bearer <key>; unknown: whether the key is set in production",
+    "agent_login": "none yet"
+  },
+  "tables": [
+    "senhorio.events",
+    "senhorio.landlords",
+    "senhorio.agencies",
+    "senhorio.agency_members",
+    "senhorio.books",
+    "senhorio.feedback",
+    "senhorio.admin_access_log"
+  ],
+  "funnel": [
+    {
+      "step": "landing",
+      "event": "page_view"
+    },
+    {
+      "step": "cta",
+      "event": "cta_click"
+    },
+    {
+      "step": "tried the example",
+      "event": "sample_opened"
+    },
+    {
+      "step": "account",
+      "event": "sign_in_sent / signed_in / account_open"
+    },
+    {
+      "step": "start",
+      "event": "book_started / import_done"
+    },
+    {
+      "step": "set-up",
+      "event": "house_added / lease_added"
+    },
+    {
+      "step": "activated",
+      "event": "activated"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [
+    "landing hero: 'Ver o exemplo' as the main button instead of 'Entrar na minha conta', which a new visitor can't use (page_view → cta_click)",
+    "example book: a clear way to start your own (sample_opened → account)"
+  ],
+  "consent": {
+    "transactional": "account, invite, receipt and rent messages: always",
+    "marketing": "opt-in only (Portugal: Lei 41/2004), unsubscribe in every message; Spain (LSSI): prior consent, unsubscribe"
+  },
+  "follow_up_flows": [
+    "account opened, no book started",
+    "book started, no payment or receipt recorded"
+  ],
+  "scheduler": "our own servers, never Vercel crons"
+}
