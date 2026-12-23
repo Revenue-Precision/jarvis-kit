@@ -2,7 +2,8 @@
 """jarvis-progress: the agents running now, how far along each is and about how long it has left (stdlib only).
 
   jarvis-progress [--json]          Every running agent: background subagents of this machine's Claude Code sessions,
-                                    jarvis-agent / jarvis-do jobs and agent-loop jobs. For each: what it is doing, when it
+                                    jarvis-agent / jarvis-do jobs, agent-loop jobs and long runs started
+                                    straight through jarvis-claude. For each: what it is doing, when it
                                     started, minutes so far, tool calls, its last action, and a progress bar with
                                     "~4–25 min left" measured from how long past jobs of the same kind took.
   jarvis-progress bar [--json]      One line for the bar: how many run and the nearest finish ("3 running · next ~8 min").
@@ -37,7 +38,7 @@ history is cached in $XDG_CACHE_HOME/jarvis/progress-history.json (only files th
 Reads files only; nothing is sent anywhere.
 Exit 0 ok, 2 bad use.
 """
-import contextlib, datetime as dt, glob, json, math, os, re, statistics, subprocess, sys
+import contextlib, datetime as dt, glob, json, math, os, platform, re, statistics, subprocess, sys
 
 IDLE_MIN = float(os.environ.get("JARVIS_PROGRESS_IDLE_MIN") or 20)
 GAP_MIN = 45          # a pause longer than this isn't work (a usage limit, a sleeping laptop): it doesn't count
@@ -470,6 +471,56 @@ def running_jobs(jobs, projects, now):
     return out
 
 
+def loop_ended(card):
+    """True when the loop's own record says this build is over but nobody has read the result yet: a loop that is
+    switched off or paused never does, and its last builds would look as if they ran for hours."""
+    state = os.environ.get("JARVIS_LOOP_STATE") or os.path.expanduser("~/.local/state/jarvis/loop")
+    try:
+        with open(os.path.join(state, "state.json"), encoding="utf-8") as f: run = json.load(f)["runs"][card]
+        if run.get("result") and os.path.exists(run["result"] + ".rc"): return True
+        here = not run.get("host") or run["host"] == platform.node()
+        return bool(here and run.get("pid") and not pid_alive(run["pid"]))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def ps_minutes(etime):
+    """Minutes from ps's [[days-]hours:]minutes:seconds."""
+    days, _, rest = etime.rpartition("-")
+    n = [int(x) for x in rest.split(":")]
+    while len(n) < 3: n.insert(0, 0)
+    return int(days or 0) * 1440 + n[0] * 60 + n[1] + n[2] / 60
+
+
+def running_headless(projects, now, known):
+    """Claude runs started straight through jarvis-claude (a long job in its own systemd unit, say): no job record, so
+    they are found by their process. Only runs with a session of their own count, not the quick helper calls."""
+    if os.name == "nt": return []
+    try:
+        ps = os.environ.get("JARVIS_PROGRESS_PS")   # the tests' process list
+        if ps:
+            with open(ps, encoding="utf-8") as f: text = f.read()
+        else:
+            text = subprocess.run(["ps", "-ww", "-axo", "etime=,args="], capture_output=True, text=True, errors="replace",
+                                  timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    out, seen = [], set(known)
+    for line in text.splitlines():
+        m = re.match(r"\s*(\S+)\s+(?:\S*/)?(?:ba|z)?sh\s+\S*/jarvis-claude\s+(\S+)\s(?:.*\s)?--session-id[ =]([0-9a-f-]{8,})(?:\s|$)", line)
+        if not m or m[3] in seen or m[2].startswith(("loop", "agent-seed")): continue
+        try: elapsed = ps_minutes(m[1])
+        except ValueError: continue
+        seen.add(m[3]); a = now - dt.timedelta(minutes=elapsed)
+        hits = glob.glob(os.path.join(projects, "*", m[3] + ".jsonl"))
+        tr = read_transcript(hits[0], since=a) if hits else None
+        desc = re.sub(r"[-_:]+", " ", m[2]).strip(); desc = desc[:1].upper() + desc[1:]
+        out.append({"id": m[3], "source": "run", "description": desc[:120], "agentType": "", "group": m[2], "started": a,
+                    "toolCalls": tr["calls"] if tr else 0, "lastAction": tr["action"] if tr else "",
+                    "lastSeen": tr["last"] if tr else None, "kind": classify(desc), "session": m[3]})
+    return out
+
+
 def running_loops(lr, now):
     out = []
     for j in (lr or {}).get("jobs", []):
@@ -477,7 +528,7 @@ def running_loops(lr, now):
         if not a or (now - a).total_seconds() > 86400 or j.get("programme"): continue
         steps = j.get("steps") or []
         live = [s for s in steps if s.get("verdict") == "running"]
-        if not live: continue
+        if not live or loop_ended(j.get("id")): continue
         s = live[-1]
         out.append({"id": j.get("id", ""), "source": "loop", "description": (j.get("title") or j.get("id") or "")[:120],
                     "agentType": "loop", "group": "loop", "started": a, "toolCalls": None,
@@ -633,6 +684,7 @@ def running(o):
     hist, jobs = gather_history(o, lr)
     now = o["now"]; done = results(read_log())
     items = running_subagents(o["projects"], now) + running_jobs(jobs, o["projects"], now) + running_loops(lr, now)
+    items += running_headless(o["projects"], now, {r["session"] for r in items if r["source"] == "job"})
     out = []
     for r in items:
         r["elapsed"] = elapsed = r["elapsed"] if "elapsed" in r else max((now - r["started"]).total_seconds() / 60, 0.0)

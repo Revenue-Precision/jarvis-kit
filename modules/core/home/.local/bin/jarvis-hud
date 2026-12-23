@@ -16,7 +16,9 @@ case "${1:-}" in
     fi ;;
   info)
     [ -x ~/.local/bin/jarvis-mac ] && ~/.local/bin/jarvis-jobs reap >/dev/null 2>&1   # Mac: a job that died isn't "running"
-    agents=$(grep -l '"running"' ~/.local/share/jarvis/jobs/*/job.json 2>/dev/null | wc -l)
+    # a job whose process has gone (a crash, a restart) still says "running": it isn't
+    agents=$(grep -l '"running"' ~/.local/share/jarvis/jobs/*/job.json 2>/dev/null | while read -r f; do
+               p=$(jq -r '.pid // empty' "$f" 2>/dev/null); { [ -z "$p" ] || kill -0 "$p" 2>/dev/null; } && echo x; done | wc -l)
     focus=0; [ -f "$ST/focus.json" ] && focus=$(( ($(jq -r .until "$ST/focus.json") - $(date +%s)) / 60 ))
     meeting=$(jq -r --argjson n "$(date +%s)" '[.[] | select(.s > $n and .s - $n <= 3600)] | sort_by(.s) | .[0] // empty | "\(.title) in \(((.s - $n)/60)|floor)m"' "$ST/events.json" 2>/dev/null)
     inmeeting=0; [ -e "$ST/in-meeting" ] && inmeeting=1
