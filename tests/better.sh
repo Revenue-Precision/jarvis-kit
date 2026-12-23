@@ -252,5 +252,23 @@ for p in b:
     if p.get('db')=='hands_off': assert next(v for v in lane['products'].values() if v['repo']==p['repo'])['db']=='hands_off'
 assert {p['key'] for p in b if p.get('db')=='hands_off'}=={'contratos','citius','senhorio'}\""
 
+# Claude's usage limit stops a run half way: said, retried after the reset, never twice
+cp "$T/bin/claude" "$R/claude.ok"; printf '#!/bin/sh\necho limited >> "%s/args"; exit 75\n' "$T" > "$T/bin/claude"
+mkdir -p "$HOME/.local/state/jarvis"; echo "{\"until\": $(( $(date +%s) + 3600 ))}" > "$HOME/.local/state/jarvis/limited"
+drop_today; TB laptop tick morning > "$R/limit" 2>&1; echo $? > "$R/limit.rc"
+fullday() { python3 -c "
+import json;r=next(r for r in json.load(open('$T/hub.json')) if r.get('source_key')=='better:full');d=r['readouts'];d=json.loads(d) if isinstance(d,str) else d
+print([x['status'] for x in d['days'] if x['date']=='$(date +%F)'])"; }
+check "at the usage limit: the run waits and isn't a failure, the others keep their one task" "[ \$(cat '$R/limit.rc') = 0 ] && grep -q 'usage limit until' '$R/limit' && TB laptop host | grep -q 'usage limit until' && TB laptop show | grep -q 'usage limit until.*(full)' && [ \"\$(hubq \"sorted(r['product'] for r in t if r['stage']=='Approved' and not r.get('blocked') and r['product'] in ('bare','theirs','full'))\")\" = \"['bare', 'theirs']\" ]"
+check "nothing half-made for the project that waits: no card, and no day that counts as no progress" "[ \"\$(fullday)\" = '[]' ] && [ \"\$(hubq \"[r for r in t if r['product']=='full']\")\" = '[]' ]"
+n=$(wc -l < "$T/args"); TB laptop tick retry > /dev/null 2>&1
+check "a retry before the reset starts nothing" "[ \$(wc -l < '$T/args') = $n ]"
+echo '{"until": 1}' > "$HOME/.local/state/jarvis/limited"; cp "$R/claude.ok" "$T/bin/claude"
+echo '{"aim":"A visitor can save a plan from the result page","why":"w","checks":["the plan is saved"],"build":"Add a save button to the result page that stores the plan in the visitor account.","prove":"the save test passes on the result page"}' > "$T/answer"
+TB laptop tick retry > /dev/null 2>&1; TB laptop tick retry > /dev/null 2>&1; TB laptop morning > /dev/null 2>&1
+check "after the reset only the project that was left runs, and gets exactly one card" "[ \$(wc -l < '$T/args') = $((n + 1)) ] && [ \"\$(hubq \"len([r for r in t if r['product']=='full'])\")\" = 1 ] && [ \"\$(fullday)\" = \"['open']\" ] && ! TB laptop host | grep -q waiting"
+echo "{\"morning\": {\"date\": \"$(date +%F)\", \"keys\": [\"full\"]}}" > "$R/state-mini/waiting.json"
+check "a computer that no longer has the loop doesn't retry" "TB mini tick retry | grep -q 'laptop runs the loop' && [ \$(wc -l < '$T/args') = $((n + 1)) ]"
+
 echo "better: $pass passed, $failn failed"
 [ $failn = 0 ]

@@ -11,6 +11,7 @@
   jarvis-better morning [project] [--dry]    set today's aim and its checks (one Claude run per project)
   jarvis-better evening [project] [--dry]    mark today, and older days still waiting, with proof or the reason
   jarvis-better tick morning|evening         what the timers run: only on the host, weekdays (every day with "weekends")
+  jarvis-better tick retry                   goes on with today's run where Claude's usage limit stopped it, once the limit is over
   jarvis-better foundations [project] [--json]   what each project has and lacks (admin, SEO, growth plan, marketing page,
                                              a measured number, a feedback box, a growth lane), read from its dev branch
   jarvis-better host                         which computer runs the loop, and when it last ran
@@ -732,6 +733,53 @@ def ask_claude(step, p, card, today, done=None, used=None, finished=None, worked
     return json.loads(m.group(0)) if m else {}
 
 
+# ---------------------------------------------------------------- a run the usage limit stopped
+WAITING = STATE / "waiting.json"   # {step: {"date", "keys", "why"}}: today's projects that still need their run
+
+
+def limited_until():
+    """When Claude's usage limit ends (jarvis-claude writes it down), or 0."""
+    try:
+        until = int(json.loads((H / ".local/state/jarvis/limited").read_text()).get("until", 0))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0
+    return until if until > time.time() else 0
+
+
+def why_waiting():
+    until = limited_until()
+    return (f"waiting for Claude's usage limit until {time.strftime('%a %-d %b %H:%M', time.localtime(until))}" if until else
+            "waiting: Claude can't start now (its usage limit, a pause or no free slot)")
+
+
+def read_waiting():
+    return as_dict(WAITING.read_text()) if WAITING.exists() else {}
+
+
+def keep_waiting(name, today, keys):
+    """Writes down whose run is still to do, and says so once. A wait is not a failure and not a day without progress."""
+    w = read_waiting()
+    old = w.pop(name, None) or {}
+    if keys:
+        w[name] = {"date": today, "keys": keys, "why": why_waiting()}
+        if old.get("date") != today:
+            tell("The 1% loop is waiting", f"{name}, {len(keys)} project(s): {w[name]['why']}. It goes on by itself after that.", "info")
+    STATE.mkdir(parents=True, exist_ok=True)
+    WAITING.write_text(json.dumps(w))
+    return w.get(name, {}).get("why", "")
+
+
+def retry():
+    """Today's runs that were stopped, for the projects that are left, when the limit is over."""
+    today, rc = time.strftime("%F"), 0
+    if limited_until():
+        print(why_waiting()); return 0
+    for name, w in read_waiting().items():
+        if w.get("date") == today and w.get("keys"):   # an older one: the next morning starts afresh
+            rc = step(name, keys=w["keys"]) or rc
+    return rc
+
+
 # ---------------------------------------------------------------- one computer runs it (a lease on the Hub)
 HOST_KEY = "better-host"
 
@@ -812,12 +860,12 @@ def lease():
     return f"not here: {holder(card) or 'another computer'} runs the loop (jarvis-better host)"
 
 
-def record_run(name):
+def record_run(name, waiting=""):
     try:
         card = host_card()
         if card:
             rec = as_dict(card.get("readouts"))
-            hub("update_task", {"taskId": card["id"], "readouts": json.dumps({**rec, name: time.strftime("%F %H:%M"), "host": host_id()})})
+            hub("update_task", {"taskId": card["id"], "readouts": json.dumps({**rec, name: time.strftime("%F %H:%M"), "host": host_id(), f"{name}_waiting": waiting})})
     except (RuntimeError, OSError, ValueError) as e:
         log(f"the run wasn't written on the host card: {e}")
 
@@ -838,7 +886,8 @@ def host(args, force=False):
         print(f"the loop runs on: {holder(card) or 'nobody yet'}\nthis computer: {me} ({may_host()[2]})")
         for k in ("morning", "evening"):
             if rec.get(k):
-                print(f"last {k} run: {rec[k]}" + (f" on {rec['host']}" if rec.get("host") else ""))
+                print(f"last {k} run: {rec[k]}" + (f" on {rec['host']}" if rec.get("host") else "")
+                      + (f", {rec[k + '_waiting']}" if rec.get(f"{k}_waiting") else ""))
         return 0
     if args[0] == "give" and len(args) == 2:
         to = slug_of(args[1])
@@ -1341,15 +1390,16 @@ def show_task(p, t):
         print(f"\nFor a person: {t['ask']}")
 
 
-def step(name, only=None, dry=False):
-    today, failed = time.strftime("%F"), 0
+def step(name, only=None, dry=False, keys=None):
+    """keys: only these projects (a retry of what the usage limit stopped)."""
+    today, failed, waits = time.strftime("%F"), 0, []
     if not dry and rules():   # one computer only, a run by hand included
         why = lease()
         if why:
             print(why); return 0
     cards = read_cards() if dry else setup()
     for p in projects():
-        if only and p["key"] != only:
+        if (only and p["key"] != only) or (keys and p["key"] not in keys):
             continue
         card = cards.get(p["key"]) or {"direction": "", "days": []}
         if dry:
@@ -1370,12 +1420,20 @@ def step(name, only=None, dry=False):
                 return 1
             log(f"{name} {p['key']}: {(morning if name == 'morning' else evening)(p, card, today)}")
         except Exception as e:
+            if "not now" in str(e):   # nothing was written for it: the retry does it, once
+                waits.append(p["key"])
+                log(f"{name} {p['key']}: {why_waiting()}")
+                continue
             failed += 1
             log(f"{name} {p['key']} failed: {e}")
-            if name == "morning" and daily() and "not now" not in str(e):
+            if name == "morning" and daily():
                 tell(f"No task today for {p['title']}", f"{e}")
-    if not dry and rules() and not only:
-        record_run(name)
+    if not dry and not only:
+        why = keep_waiting(name, today, waits)
+        if rules():
+            record_run(name, why)
+        if why:
+            print(why)
     return 1 if failed else 0
 
 
@@ -1482,6 +1540,9 @@ def main():
                   f"{(r['today'] or {}).get('aim') or 'no aim today'}" + (f"  (no progress for {r['stuck']} days)" if r["stuck"] >= 2 else ""))
         if v["error"]:
             print(v["error"])
+        for name, w in read_waiting().items():
+            if w.get("date") == v["today"]:
+                print(f"{name}: {w.get('why')} ({', '.join(w.get('keys') or [])})")
     elif cmd in ("confirm", "notfixed") and len(a) >= 3:
         answer(a[1], a[2], cmd == "confirm", " ".join(a[3:]))
     elif cmd == "note" and len(a) >= 4:
@@ -1496,10 +1557,12 @@ def main():
         set_number(a[1], a[2], a[3] if len(a) == 4 else time.strftime("%F"))
     elif cmd in ("morning", "evening"):
         return step(cmd, a[1] if len(a) > 1 else None, "--dry" in flags)
-    elif cmd == "tick" and len(a) == 2 and a[1] in ("morning", "evening"):
+    elif cmd == "tick" and len(a) == 2 and a[1] in ("morning", "evening", "retry"):
         ok, _said, why = may_host()
         if not ok:
             print(f"not here: {why}"); return 0
+        if a[1] == "retry":
+            return retry()
         if dt.date.today().weekday() > 4 and ENV.get("JARVIS_WEEKEND") != "1" and rules().get("weekends") is not True:
             print("weekend: nothing to do"); return 0
         return step(a[1])

@@ -45,6 +45,7 @@ With `"rules"` in `better.json` (the team's file has them; without them everythi
   5. a card that is already approved and waiting.
 - **No filler.** A task without a check that proves it is refused. If nothing is found after three tries, the day has no task, and the approvers' computer says so.
 - **Money waits.** An idea that changes a price or would spend anything becomes a card for the `"approvers"`: blocked, on the first one's list, and posted to `"money_channel"`. They say yes by ticking it off in For you or with the comment "yes". One question per project at a time, and the project still gets another task that day.
+- **At Claude's usage limit the loop waits.** Projects whose task needs no Claude run still get it. The others are "waiting for the limit" (`jarvis-better show`, `jarvis-better host`, and one notice), nothing half-made is written for them, and it doesn't count as a day without progress. `jarvis-better-retry.timer` looks every hour and does only what is left of that day once the limit is over. A build the limit stops goes back to Approved with its branch, and isn't an attempt. A growth lane it stops is due again on the next weekday.
 - **Paused and retired projects** (`"enabled": false`; plus `"retired": "why"` for a finished one) get no task, no growth run, no build and no release PR anywhere. Their history stays. To start a paused one, set `"enabled": true` on its entry.
 
 ### Foundations

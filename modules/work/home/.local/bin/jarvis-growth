@@ -175,6 +175,12 @@ def on_day(item, now):
     return "days" not in item or now.weekday() in item["days"]
 
 
+def owed(st, step, product, lane=None):
+    """Its last run was stopped by Claude's usage limit (or a pause): it is due again, whatever the day."""
+    last = next((r for r in reversed(st.get("runs", [])) if (r.get("step"), r.get("product"), r.get("lane")) == (step, product, lane)), {})
+    return last.get("result") == "skipped"
+
+
 def unknown(v):
     return not v or str(v).lower().startswith("unknown")
 
@@ -518,7 +524,8 @@ def tick(only_step=None, only_product=None, only_lane=None, forced=False):
     if st.get("setup") != today and not DRY:
         setup(quiet=True); st = load_state(); st["setup"] = today; save_state(st)
     wd = now.weekday()
-    steps = [only_step] if only_step else ["measure", "lane"] + (["weekly"] if wd == 0 else []) + (["followup"] if wd in (1, 3) else [])
+    usual = ["measure", "lane"] + (["weekly"] if wd == 0 else []) + (["followup"] if wd in (1, 3) else [])
+    steps = [only_step] if only_step else ["measure", "lane", "weekly", "followup"]
     plist = products(only_product)
     weekly_files = []
     for p in plist:
@@ -529,7 +536,8 @@ def tick(only_step=None, only_product=None, only_lane=None, forced=False):
                        f"Fix (once): `gh repo clone {p['repo']} {p.get('checkout')}`, then `jarvis-growth doctor`.")
             continue
         for step in steps:
-            if not only_step and (step not in p.get("steps", STEPS) or not on_day(p, now)):
+            its_day = step in usual and on_day(p, now)
+            if not only_step and (step not in p.get("steps", STEPS) or not (its_day or step == "lane" or owed(st, step, p["product"]))):
                 continue
             if step == "measure":
                 due = due_measurements(p, today)
@@ -538,7 +546,7 @@ def tick(only_step=None, only_product=None, only_lane=None, forced=False):
                 run_step("measure", p, prompt=measure_prompt(p, due, today))
             elif step == "lane":
                 for ln in lanes_of(p, only_lane):
-                    if not only_step and not on_day(ln, now):
+                    if not only_step and not (its_day and on_day(ln, now)) and not owed(st, "lane", p["product"], ln["key"]):
                         continue
                     run_step("lane", p, ln["key"], prompt=lane_prompt(p, ln, today))
             elif step == "weekly":

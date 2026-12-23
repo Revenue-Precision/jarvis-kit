@@ -71,7 +71,7 @@ Without reviewers ("reviewers": false; the default is true, everything above). N
 - A real defect, a failing check or a conflict goes back to the builder. After max_attempts the card rests until the next
   day; after 3 such days it goes back to Idea. It is never handed to a person.
 - Only money waits: a changed price, or something that would spend, stays in PR review, blocked and assigned to the first of
-  "approvers", with a notice to all of them. Unblocking it is a yes and the loop merges it; an answer that starts with
+  "approvers", with a notice to all of them. Only an approver's answer in For you or their comment "yes" lets it go on; one that starts with
   "no" sends it back to Idea.
 - Databases: only additive migrations are applied (new tables, columns, indexes, and filling a column the same file adds).
   Anything else in a PR goes back to the builder. A product with "db": "hands_off" gets no database change at all.

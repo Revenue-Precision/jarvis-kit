@@ -107,14 +107,14 @@ jarvis-better checkouts                         # what is left: run `jarvis-agen
 f=~/.config/jarvis/loop.json; cp $f $f.before
 jq -s '.[0] * .[1] * {enabled: .[0].enabled}' $f.before ~/Work/jarvis-kit/profiles/server/home/.config/jarvis/loop-lanes/alex.json > $f
 jarvis-loop config && jarvis-loop doctor        # no ✗
-systemctl --user enable --now jarvis-better-morning.timer jarvis-better-evening.timer jarvis-loop.timer
+systemctl --user enable --now jarvis-better-morning.timer jarvis-better-evening.timer jarvis-better-retry.timer jarvis-loop.timer
 jarvis-better doctor                            # everything ✓ except "it has the loop"
 jarvis-better morning --dry                     # today's task of every project; writes nothing
 ```
 - Copy `~/.config/jarvis/better-data.json` from the computer that ran the loop until now, with the keys it names. Without it, those projects' numbers are "not measured yet".
 - `gh`, `claude` and the `hub` server in `~/.claude.json` must be signed in for the user the timers run as.
 
-**On the computer that has the loop now:**
+**On the computer that has the loop now** (only when the mini's Claude is not at its usage limit; until then this computer keeps the loop):
 ```sh
 jarvis-better host give <mini>                  # from this moment only the mini may run it
 ```
@@ -123,8 +123,9 @@ jarvis-better host give <mini>                  # from this moment only the mini
 - `jarvis-better host` shows the mini and today's run;
 - `jarvis-better show` has an aim today for every project;
 - on the Hub, each project has one Approved card, and the loop starts building them.
+- `jarvis-better host` says "waiting for Claude's usage limit until …" instead when the limit stopped it: that isn't a good run yet. It goes on by itself after the reset, so look again then.
 
-**Then, on the old computer,** once that has been seen: `JARVIS_BETTER_HOST=0` in `kit.env`, take out `JARVIS_BETTER_BUILD`, and run `systemctl --user disable --now jarvis-better-morning.timer jarvis-better-evening.timer`. If it runs a build lane of its own, switch it off (`jarvis-loop off`) or give its `loop.json` the same rules, else its PRs still wait for a reviewer.
+**Then, on the old computer,** once that has been seen: `JARVIS_BETTER_HOST=0` in `kit.env`, take out `JARVIS_BETTER_BUILD`, and run `systemctl --user disable --now jarvis-better-morning.timer jarvis-better-evening.timer jarvis-better-retry.timer`. If it runs a build lane of its own, switch it off (`jarvis-loop off`) or give its `loop.json` the same rules, else its PRs still wait for a reviewer.
 
 If the mini goes wrong: `jarvis-better host give <the old computer>` on the mini, or `jarvis-better host take --force` on the old one when the mini is off.
 

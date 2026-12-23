@@ -89,6 +89,9 @@ assert g.on_day(t["lu"], tue) and not g.on_day(t["us"], tue) and g.on_day(t["pt"
 assert g.problems({**ps["atilia"], "days": [9]}) and g.problems({**ps["atilia"], "steps": ["nope"]})
 r = g.rules(ps["warren"]); assert "Don't guess them" in r and len(g.better()["rules"]["approvers"]) == 2 and all(n in r for n in g.better()["rules"]["approvers"]) and "loop-legal" in r
 os.environ["JARVIS_BETTER_CONF"] = "/dev/null"; assert "assigned to" in g.rules(ps["warren"]) and "anything legal" in g.rules(ps["warren"]), "without a team's rules, as before"
+run = lambda res, lane="all", step="lane": {"step": step, "product": "atilia", "lane": lane, "result": res}
+assert g.owed({"runs": [run("ok"), run("skipped")]}, "lane", "atilia", "all"), "stopped by the usage limit: due again"
+assert not g.owed({"runs": [run("skipped"), run("ok")]}, "lane", "atilia", "all") and not g.owed({}, "lane", "atilia", "all")
 print("fine")
 PY
 check "a product or a lane with days runs only then, and a paused or retired project never" "[ \"\$(python3 $T/days.py '$G' 2>&1 | tail -1)\" = fine ]"
