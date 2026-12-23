@@ -5,6 +5,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 KIT=$PWD; B=$KIT/modules/work/home/.local/bin/jarvis-better; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+. "$KIT/tests/lib.sh"
 pass=0; failn=0
 check() { if eval "$2"; then echo "  PASS $1"; pass=$((pass+1)); else echo "  FAIL $1"; failn=$((failn+1)); fi; }
 export HOME=$T/home JARVIS_BETTER_HUB_FAKE=$T/hub.json JARVIS_BETTER_CONF=$T/conf.json JARVIS_BETTER_STATE=$T/state JARVIS_WEEKEND=1 PATH=$T/bin:$PATH
@@ -27,7 +28,7 @@ J
 "$B" import "$T/days.json" 2>/dev/null
 check "better without proof from a person or a number is stored as shipped" "[ \$(day one 2026-01-05 \"d['status']\") = shipped ]"
 check "better with proof stays better" "[ \$(day one 2026-01-06 \"d['status']\") = better ]"
-check "the project without progress comes first" "'$B' show | head -1 | grep -q '^Two.*no progress for 2 days'"
+check "the project without progress comes first" "'$B' show | sed -n 1p | grep -q '^Two.*no progress for 2 days'"
 check "importing twice makes no second card and keeps the days" "'$B' import '$T/days.json' 2>/dev/null; [ \$(python3 -c \"import json;print(len(json.load(open('$T/hub.json'))))\") = 2 ]"
 "$B" confirm one 2026-01-05 "Kim used it"
 check "a person's yes makes it better" "[ \"\$(day one 2026-01-05 \"d['status']+d['proof']\")\" = 'betterKim used it' ]"

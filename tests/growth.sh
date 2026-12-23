@@ -5,6 +5,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 KIT=$PWD; G=$KIT/modules/work/home/.local/bin/jarvis-growth
+. "$KIT/tests/lib.sh"
 pass=0; failn=0
 ok()  { echo "  PASS $*"; pass=$((pass+1)); }
 bad() { echo "  FAIL $*"; failn=$((failn+1)); }
