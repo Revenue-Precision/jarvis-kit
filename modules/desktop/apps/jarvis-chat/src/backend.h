@@ -99,6 +99,10 @@ class Backend : public QObject {
     Q_PROPERTY(QString workingFolder READ workingFolder NOTIFY settingsChanged)
     Q_PROPERTY(bool readAloud READ readAloud WRITE setReadAloud NOTIFY settingsChanged)
     Q_PROPERTY(bool showPictures READ showPictures WRITE setShowPictures NOTIFY settingsChanged)
+    // The timeline's Progress page: the projects pinned to the top (their keys) and its
+    // order (one of Kit::betterSorts; "attention" as jarvis-better lists them).
+    Q_PROPERTY(QStringList progressPins READ progressPins NOTIFY progressChanged)
+    Q_PROPERTY(QString progressSort READ progressSort WRITE setProgressSort NOTIFY progressChanged)
     Q_PROPERTY(bool canReadAloud READ canReadAloud CONSTANT)
     Q_PROPERTY(bool canDictate READ canDictate CONSTANT)
     Q_PROPERTY(bool dictating READ dictating NOTIFY dictatingChanged)
@@ -160,6 +164,10 @@ public:
     void setReadAloud(bool on);
     bool showPictures() const { return m_showPictures; }
     void setShowPictures(bool on);
+    QStringList progressPins() const { return m_progressPins; }
+    Q_INVOKABLE void setProgressPinned(const QString &project, bool pinned);
+    QString progressSort() const { return m_progressSort; }
+    void setProgressSort(const QString &sort);
     bool canReadAloud() const { return !m_paths.say.isEmpty(); }
     bool canDictate() const { return !m_paths.superwhisper.isEmpty(); }
     bool dictating() const { return m_dictating; }
@@ -369,6 +377,7 @@ signals:
     void conversationsChanged();
     void currentChanged();
     void settingsChanged();
+    void progressChanged();
     void busyChanged();
     void attachmentsChanged();
     void queuedChanged();
@@ -429,6 +438,8 @@ private:
     QString m_workingFolder;
     bool m_readAloud = false;
     bool m_showPictures = false;
+    QStringList m_progressPins;
+    QString m_progressSort = QStringLiteral("attention");
     QString m_model;        // what the next message runs on
     QString m_effort;
     QString m_lastModel;    // the last choice, for new chats

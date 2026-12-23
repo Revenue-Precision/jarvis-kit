@@ -435,6 +435,7 @@ Timeline, ⌃⌘S (or ⌘B) shows or hides the sidebar, ⌘R refreshes a view, a
 | Ctrl+J | Notifications |
 | Ctrl+1…9, 0 (or 1…9, 0 when not typing) | Switch views, in rail order (the numbers are on the rail) |
 | ↑ ↓, ← →, / | In the timeline: move, change the filter, search |
+| P | On the timeline's Progress page: pin the selected project to the top, or unpin it |
 | Tab, Enter, Space | Move between buttons and press them |
 | Ctrl+N | New chat |
 | Ctrl+K | Search chats |
