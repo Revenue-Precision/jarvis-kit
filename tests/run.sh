@@ -1210,6 +1210,9 @@ echo "== 5e1. jarvis-sweep: friction found, small fixes, the guess at today, did
 echo "== 5e1a. morning-brief add-ons (brief.d) with --print-prompt (throwaway HOME, no Claude)"
 . "$KIT/tests/brief.sh"
 
+echo "== 5e1a2. jarvis-meetings refresh: Claude's answer read however it is wrapped (throwaway HOME, no Claude)"
+. "$KIT/tests/meetings.sh"
+
 echo "== 5e1b. jarvis-kit-automerge: team PRs merged once tests pass, checkout untouched, one machine only (fake gh)"
 . "$KIT/tests/automerge.sh"
 
