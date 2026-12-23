@@ -27,6 +27,7 @@ printf '{"id":"0101-090000-acme","task":"Acme: Build it","status":"done","starte
   printf '{"type":"user","timestamp":"2026-12-01T10:05:01Z","message":{"content":"go"}}\n'
   printf '{"type":"assistant","timestamp":"2026-12-01T10:06:00Z","message":{"content":[{"type":"tool_use","id":"n1","name":"Grep","input":{"pattern":"TODO"}}]}}\n'; } > "$PP/sess-1.jsonl"
 PGA=(--projects "$PG/projects" --jobs "$PG/jobs" --no-loop --now 2026-12-01T10:10:00Z)
+export JARVIS_PROGRESS_PS=$PG/ps JARVIS_LOOP_STATE=$PG/loop; : > "$PG/ps"; mkdir -p "$PG/loop"   # never this computer's own processes or loop
 export JARVIS_PROGRESS_LOG=$PG/log.json   # never the log of the person running the tests
 pj=$(XDG_CACHE_HOME=$PG/cache "$JP" --json "${PGA[@]}" 2>&1)
 check "jarvis-progress: the time left is one 4 in 5 past jobs of its kind finish within, with a low end, said with the history it used" \
@@ -83,3 +84,22 @@ printf '{"type":"assistant","timestamp":"2026-12-01T08:03:10Z","isApiErrorMessag
 check "jarvis-progress: a follow-up is timed from its message, not from the agent's first job; an agent a usage limit ended isn't history" \
   "pgrun --json --now 2026-12-01T11:30:00Z | jq -e '.running[] | select(.description == \"Build the footer\") | .elapsedMin == 10 and .kind == \"followup\" and .toolCalls == 1' >/dev/null && [ \"\$(pgrun history --json --now 2026-12-01T11:30:00Z | jq '[.kinds[].n] | add')\" = '$n0' ]"
 unset JARVIS_PROGRESS_LOG
+
+# A long run started straight through jarvis-claude is found by its process; helper calls, loop builds and jobs that
+# are listed already are not listed again. A loop build that is over but not yet read by a paused loop isn't running.
+cat > "$PG/ps" <<'EOF'
+ 1-02:03:04 bash /h/.local/bin/jarvis-claude old-report -p --session-id aaaaaaaa-0001 Do it
+      25:00 /usr/bin/bash /h/.local/bin/jarvis-claude garden-website -p --session-id aaaaaaaa-0002 --permission-mode x Build it
+      25:00 bash /h/.local/bin/jarvis-claude garden-website -p --session-id aaaaaaaa-0002 --permission-mode x Build it
+      00:03 bash /h/.local/bin/jarvis-claude voice:look -p What is this
+      05:00 bash /h/.local/bin/jarvis-claude loop:build -p --session-id aaaaaaaa-0003 Go
+EOF
+check "jarvis-progress: a long run started straight through jarvis-claude is listed once, with its time" \
+  "pgrun --json --no-log --now 2026-12-01T10:10:00Z | jq -e '[.running[] | select(.source == \"run\")] | length == 2 and (map(select(.description == \"Garden website\" and .elapsedMin == 25)) | length == 1) and (map(select(.description == \"Old report\" and .elapsedMin > 1563)) | length == 1)' >/dev/null"
+: > "$PG/ps"
+printf '{"jobs":[{"id":"T-1","title":"Over","started":"2026-12-01T09:00:00Z","steps":[{"n":1,"role":"builder","verdict":"running","start":"2026-12-01T09:00:00Z"}]},{"id":"T-2","title":"Going","started":"2026-12-01T10:00:00Z","steps":[{"n":1,"role":"builder","verdict":"running","start":"2026-12-01T10:00:00Z"}]}]}' > "$PG/loop.json"
+printf '#!/bin/sh\ncat "%s"\n' "$PG/loop.json" > "$PG/loop-report"; chmod +x "$PG/loop-report"; : > "$PG/loop/T-1.md.rc"
+printf '{"runs":{"T-1":{"pid":%s,"result":"%s"},"T-2":{"pid":%s,"result":"%s"}}}' "$$" "$PG/loop/T-1.md" "$$" "$PG/loop/T-2.md" > "$PG/loop/state.json"
+check "jarvis-progress: a build that ended while the loop is paused isn't shown as running; one still going is" \
+  "XDG_CACHE_HOME=$PG/cache '$JP' --json --no-log --projects '$PG/projects' --jobs '$PG/jobs' --loop-report '$PG/loop-report' --now 2026-12-01T10:10:00Z | jq -e '[.running[] | select(.source == \"loop\") | .id] == [\"T-2\"]' >/dev/null"
+unset JARVIS_PROGRESS_PS JARVIS_LOOP_STATE
