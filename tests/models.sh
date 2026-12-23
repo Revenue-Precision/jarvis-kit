@@ -239,6 +239,6 @@ check "jarvis-models runs isolated: a json.py planted next to where it is run fr
 
 # ---- a call Claude answers with an error says why in the usage line; one that works has no such field
 echo api-error > "$MFX/mode"; JC t-err -p hi --model claude-opus-5-6 </dev/null >/dev/null 2>&1; rm -f "$MFX/mode"
-check "a failed Claude call keeps Claude's message in the usage line (the first 200 characters), with everything else as before" "[ \"\$(mulast '[.ok, .feature, (.error | length), .error[0:21]] | join(\"|\")')\" = 'false|t-err|200|API Error: 401 expired' ] && [ \"\$(mulast 'del(.error) | keys | tojson')\" = '$OLDKEYS' ] && [ ! -e '$HR/.local/state/jarvis/limited' ]"
+check "a failed Claude call keeps Claude's message in the usage line (the first 200 characters), with everything else as before" "[ \"\$(mulast '[.ok, .feature, (.error | length), .error[0:22]] | join(\"|\")')\" = 'false|t-err|200|API Error: 401 expired' ] && [ \"\$(mulast 'del(.error) | keys | tojson')\" = '$OLDKEYS' ] && [ ! -e '$HR/.local/state/jarvis/limited' ]"
 JC t-err -p hi --model claude-opus-5-6 </dev/null >/dev/null
 check "...and a call that works has no error field" "[ \"\$(mulast '[.ok, .feature, has(\"error\")] | join(\"|\")')\" = 'true|t-err|false' ]"
