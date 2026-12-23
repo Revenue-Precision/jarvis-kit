@@ -201,3 +201,30 @@ n0=$(tcalls claude); a0=$(tcalls agy)
 out=$(MR env JARVIS_AGY_FEATURES="voice:*" "$MB/jarvis-claude" voice:wake --resume sess-1 -p "hi" </dev/null); rc=$?
 check "...a resumed Claude session stays on Claude even if its feature matches" "[ $rc = 0 ] && [ \"\$(( \$(tcalls claude) - n0 ))\" = 1 ] && [ \"\$(( \$(tcalls agy) - a0 ))\" = 0 ]"
 tclear
+
+# ---- jarvis-do --engine codex: ChatGPT does a code job in the repository, in codex's sandbox; Jarvis commits its work
+cp "$KIT/modules/core/home/.local/bin/jarvis-jobs" "$MB/"; CR=$T/codex-repo; rm -rf "$CR"; mkdir -p "$CR"
+git -C "$CR" init -q -b main; echo one > "$CR/a.txt"; git -C "$CR" add -A; git -C "$CR" -c user.name=Sam -c user.email=sam@example.com commit -qm first
+CDO() { MR "$MB/jarvis-do" --quiet --wait "$@" 2>"$T/codex-do.err"; }
+cjob() { jq -r "$2" "$HR/.local/share/jarvis/jobs/$1/job.json"; }
+n0=$(tcalls claude); : > "$MFX/codex.jsonl"
+cid=$(CDO --engine codex --cwd "$CR" "Add the missing file"); rc=$?
+check "jarvis-do --engine codex: codex does the job in the repository, in its workspace sandbox, with no Claude call" "[ $rc = 0 ] && [ \"\$(( \$(tcalls claude) - n0 ))\" = 0 ] && [ \"\$(tcalls codex)\" = 1 ] && [ \"\$(tlast codex '.args | map(select(test(\"answer.txt\$\") | not)) | join(\" \")')\" = \"exec --skip-git-repo-check --ephemeral --sandbox workspace-write -C \$(cd '$CR' && pwd -P) --json -o -\" ] && tlast codex .stdin | grep -q \"Don't commit\" && ! tlast codex .stdin | grep -q 'jarvis-approve'"
+check "...its work is committed for it on the job's own branch, and the checkout is back where it was" "[ \"\$(git -C '$CR' branch --show-current)\" = main ] && [ ! -e '$CR/codex-was-here.txt' ] && [ \"\$(git -C '$CR' show \"jarvis/$cid:codex-was-here.txt\")\" = 'made by codex' ] && [ \"\$(git -C '$CR' log -1 --format=%s \"jarvis/$cid\")\" = 'Add the missing file' ] && [ -z \"\$(git -C '$CR' stash list)\" ]"
+check "...the job's record, report, usage line and steps read like any other job's" "[ \"\$(cjob $cid '[.status, .engine, .spoken] | join(\"|\")')\" = 'done|codex|Codex did it.' ] && grep -q '^Changed one file.' '$HR/.local/share/jarvis/jobs/$cid/result.md' && grep -q 'ChatGPT (codex) made the change; Jarvis committed it' '$HR/.local/share/jarvis/jobs/$cid/result.md' && [ \"\$(mulast '[.feature, .route, .engine, .in, .out, .ok] | join(\" \")')\" = 'do:manual codex codex 120 30 true' ] && MR '$MB/jarvis-jobs' log $cid | grep -q '^- ran /bin/sh -lc \"make test\"' && MR '$MB/jarvis-jobs' log $cid | grep -q '^- Tests pass.'"
+echo signin > "$MFX/mode-codex"; fid=$(CDO --engine codex --cwd "$CR" "Try again"); tclear
+check "...when codex fails the job fails in words, nothing is committed and Claude isn't called instead" "[ \"\$(cjob $fid .status)\" = failed ] && grep -q 'Not logged in' '$HR/.local/share/jarvis/jobs/$fid/result.md' && [ \"\$(git -C '$CR' rev-parse \"jarvis/$fid\")\" = \"\$(git -C '$CR' rev-parse main)\" ] && [ \"\$(( \$(tcalls claude) - n0 ))\" = 0 ] && [ \"\$(mulast '[.engine, .ok] | join(\" \")')\" = 'codex false' ]"
+c0=$(tcalls codex)
+CDO --engine codex "Research something" >/dev/null; r1=$?; e1=$(cat "$T/codex-do.err")
+CDO --engine codex --cwd "$CR" --read-only "Look around" >/dev/null; r2=$?; e2=$(cat "$T/codex-do.err")
+CDO --engine gpt --cwd "$CR" "x" >/dev/null; r3=$?
+check "...refused before anything starts: a job outside a git repository, a narrow job (rules for Claude's tools), an engine it doesn't know" "[ '$r1 $r2 $r3' = '2 2 2' ] && echo '$e1' | grep -q 'only takes a code job in a git repository' && echo \"$e2\" | grep -q 'rules for Claude' && [ \"\$(( \$(tcalls codex) - c0 ))\" = 0 ]"
+touch "$HR/.local/state/jarvis/paused"; pid_=$(CDO --engine codex --cwd "$CR" "While paused"); rm -f "$HR/.local/state/jarvis/paused"
+check "...the pause switch holds for it too: skipped, codex never started" "[ \"\$(cjob $pid_ .status)\" = skipped ] && [ \"\$(( \$(tcalls codex) - c0 ))\" = 0 ]"
+printf 'JARVIS_USER_NAME="Sam"\nJARVIS_DO_ENGINE="codex"\n' > "$HR/.config/jarvis/kit.env"; n0=$(tcalls claude); c0=$(tcalls codex)
+sid_=$(CDO --cwd "$CR" "From the setting"); nid=$(CDO "Research the cheapest train"); rid=$(CDO --cwd "$CR" --read-only "Only look"); kid=$(CDO --engine claude --cwd "$CR" "Keep this one on Claude")
+check "JARVIS_DO_ENGINE=codex (kit.env): a code job in a repository goes to codex without the option; research, a narrow job and --engine claude stay on Claude" "[ \"\$(cjob $sid_ '[.status, .engine] | join(\" \")')\" = 'done codex' ] && [ \"\$(( \$(tcalls codex) - c0 ))\" = 1 ] && [ \"\$(( \$(tcalls claude) - n0 ))\" = 3 ] && [ \"\$(cjob $nid '.engine // \"claude\"')\" = claude ] && [ \"\$(cjob $rid '.engine // \"claude\"')\" = claude ] && [ \"\$(cjob $kid '.engine // \"claude\"')\" = claude ]"
+JM disconnect codex >/dev/null; c0=$(tcalls codex); n0=$(tcalls claude)
+did=$(CDO --cwd "$CR" "Codex is gone"); CDO --engine codex --cwd "$CR" "Asked for by name" >/dev/null; r4=$?
+check "...with ChatGPT not connected the setting changes nothing (Claude does it), and asking for it by name says how to connect it" "[ \"\$(cjob $did '.engine // \"claude\"')\" = claude ] && [ \"\$(( \$(tcalls claude) - n0 ))\" = 1 ] && [ \"\$(( \$(tcalls codex) - c0 ))\" = 0 ] && [ $r4 = 2 ] && grep -q 'jarvis-models connect codex' '$T/codex-do.err'"
+printf 'JARVIS_USER_NAME="Sam"\n' > "$HR/.config/jarvis/kit.env"; tclear
