@@ -100,7 +100,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool readAloud READ readAloud WRITE setReadAloud NOTIFY settingsChanged)
     Q_PROPERTY(bool showPictures READ showPictures WRITE setShowPictures NOTIFY settingsChanged)
     // The timeline's Progress page: the projects pinned to the top (their keys) and its
-    // order (one of Kit::betterSorts; "attention" as jarvis-better lists them).
+    // order (a sort Kit::orderBetter knows; "attention" as jarvis-better lists them).
     Q_PROPERTY(QStringList progressPins READ progressPins NOTIFY progressChanged)
     Q_PROPERTY(QString progressSort READ progressSort WRITE setProgressSort NOTIFY progressChanged)
     Q_PROPERTY(bool canReadAloud READ canReadAloud CONSTANT)
