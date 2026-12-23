@@ -6,14 +6,22 @@ import QtQuick.Layouts
 // today's aim, and its working days as a chart of squares beside them.
 // Projects without progress come first. A line opens to what the aim moves
 // (and how it reaches money), its checklist, the project's number, and the days
-// before, each with room for a note. ↑/↓ move, Enter opens.
+// before, each with room for a note. Pinned projects stay on top of any sort.
+// ↑/↓ move, Enter opens, P pins.
 FocusScope {
     id: root
-    readonly property var projects: kit.better.projects || []
-    readonly property var stuck: projects.filter(p => p.stuck >= 2)
+    objectName: "progressPage"
+    readonly property var projects: kit.orderBetter(kit.better, backend.progressPins, backend.progressSort)
+    readonly property var stuck: (kit.better.projects || []).filter(p => p.stuck >= 2)
     readonly property bool narrow: width < 720
-    property int current: -1
+    // The selected and the opened project, by key: they stay the same project when the order changes.
+    property string selected: ""
+    readonly property int current: projects.findIndex(p => p.key === selected)
     property string open: ""
+    readonly property var sorts: [
+        { text: qsTr("Needs attention"), value: "attention" }, { text: qsTr("Name"), value: "name" },
+        { text: qsTr("Owner"), value: "owner" }, { text: qsTr("Most days better"), value: "better" },
+        { text: qsTr("Last progress"), value: "progress" }]
 
     // The last working days up to today, oldest first ("yyyy-MM-dd"): four weeks, two on a narrow window.
     readonly property var dates: {
@@ -84,9 +92,19 @@ FocusScope {
         if (n.count === 1) return qsTr("%1: %2").arg(n.label).arg(n.last)
         return qsTr("%1: %2, was %3 on %4").arg(n.label).arg(n.last).arg(n.first).arg(dayName(n.since))
     }
-    function toggle(i) { current = i; open = open === projects[i].key ? "" : projects[i].key }
+    function toggle(i) { selected = projects[i].key; open = open === selected ? "" : selected }
+    function pinned(key) { return backend.progressPins.indexOf(key) >= 0 }
+    function pin(key) { backend.setProgressPinned(key, !pinned(key)) }
     function move(step) {
-        current = Math.max(0, Math.min(projects.length - 1, current + step))
+        if (!projects.length) return
+        selected = projects[Math.max(0, Math.min(projects.length - 1, current + step))].key
+        reveal()
+    }
+    // The keys to the lines: a focus scope alone would hand them back to the sort, if it had them last.
+    function focusLines() { sort.focus = false; forceActiveFocus() }
+    // Scrolls just enough to show the selected line.
+    function reveal() {
+        body.forceLayout()   // new lines stand at 0 until then
         const row = rows.itemAt(current)
         if (row) flick.contentY = Math.max(0, Math.min(Math.max(0, flick.contentHeight - flick.height), Math.max(Math.min(flick.contentY, row.y + body.y), row.y + body.y + theme.sp(60) - flick.height)))
     }
@@ -94,6 +112,13 @@ FocusScope {
     Keys.onUpPressed: move(-1)
     Keys.onReturnPressed: if (current >= 0) toggle(current)
     Keys.onSpacePressed: if (current >= 0) toggle(current)
+    Keys.onPressed: (event) => {
+        if (event.key !== Qt.Key_P || event.modifiers !== Qt.NoModifier || current < 0) return
+        event.accepted = true
+        if (event.isAutoRepeat) return
+        pin(selected)
+        reveal()
+    }
     Keys.onEscapePressed: (event) => { if (open) open = ""; else event.accepted = false }
 
     Flickable {
@@ -140,10 +165,49 @@ FocusScope {
                 wrapMode: Text.Wrap
             }
 
-            // The weeks, above their squares.
+            // The sort, and the weeks above their squares.
             Item {
                 width: parent.width
-                height: theme.sp(root.narrow ? 16 : 40)
+                height: theme.sp(40)
+                Select {
+                    id: sort
+                    objectName: "progressSort"
+                    x: -theme.sp(8)
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: theme.sp(1)
+                    implicitWidth: sortText.implicitWidth + theme.sp(23)
+                    implicitHeight: theme.controlHeightSm
+                    menuWidth: theme.sp(180)
+                    font.pixelSize: theme.textSm
+                    textRole: "text"
+                    valueRole: "value"
+                    model: root.sorts
+                    currentIndex: Math.max(0, root.sorts.findIndex(s => s.value === backend.progressSort))
+                    Accessible.name: qsTr("Sort the projects")
+                    onActivated: (index) => backend.progressSort = root.sorts[index].value
+                    // Back to the lines: ↑/↓ move there again.
+                    popup.onClosed: root.focusLines()
+                    indicator: IconGlyph {
+                        x: sort.width - width - theme.sp(8)
+                        y: (sort.height - height) / 2
+                        name: "down"
+                        size: 11
+                        color: sortText.color
+                    }
+                    contentItem: Text {
+                        id: sortText
+                        leftPadding: theme.sp(8)
+                        text: qsTr("Sort: %1").arg(sort.displayText)
+                        font: sort.font
+                        color: sort.hovered || sort.popup.visible ? theme.strong : theme.muted
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    background: Rectangle {
+                        radius: theme.radius
+                        color: sort.hovered || sort.popup.visible ? theme.hover : "transparent"
+                        FocusRing { target: sort; visible: sort.visualFocus }
+                    }
+                }
                 Item {
                     visible: !root.narrow
                     x: parent.width - root.chartWidth - root.scoreWidth
@@ -187,6 +251,7 @@ FocusScope {
                     readonly property var p: modelData
                     readonly property bool opened: root.open === p.key
                     readonly property bool isStuck: p.stuck >= 2
+                    readonly property bool pinned: root.pinned(p.key)
                     readonly property string aim: p.today && p.today.aim ? p.today.aim : ""
                     // Without an aim the line says what was done today instead.
                     readonly property string did: p.today && p.today.outcome ? p.today.outcome
@@ -231,6 +296,32 @@ FocusScope {
                                 color: theme.danger
                                 font.pixelSize: theme.textSm
                             }
+                            // The pin: always on a pinned line, else with the pointer, the selection or the opened line.
+                            Item {
+                                objectName: "pin-" + project.p.key
+                                width: theme.sp(14)
+                                height: nameText.height
+                                visible: project.pinned || project.opened || lineHover.hovered || (root.activeFocus && root.current === project.index)
+                                IconGlyph {
+                                    anchors.centerIn: parent
+                                    name: project.pinned ? "pinned" : "pin"
+                                    size: 13
+                                    color: pinHover.hovered ? theme.strong : project.pinned ? theme.muted : theme.subtle
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -theme.sp(6)
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.pin(project.p.key)
+                                    HoverHandler { id: pinHover; cursorShape: Qt.PointingHandCursor }
+                                }
+                                Accessible.role: Accessible.Button
+                                Accessible.name: (project.pinned ? qsTr("Unpin %1") : qsTr("Pin %1 to the top")).arg(project.p.title)
+                                Accessible.onPressAction: root.pin(project.p.key)
+                                ToolTip.visible: pinHover.hovered
+                                ToolTip.delay: 500
+                                ToolTip.text: project.pinned ? qsTr("Unpin (P)") : qsTr("Pin to the top (P)")
+                            }
                         }
                         Text {
                             id: aimText
@@ -274,7 +365,7 @@ FocusScope {
                             font.features: { "tnum": 1 }
                         }
                         HoverHandler { id: lineHover; cursorShape: Qt.PointingHandCursor }
-                        TapHandler { onTapped: { root.forceActiveFocus(); root.toggle(project.index) } }
+                        TapHandler { onTapped: { root.focusLines(); root.toggle(project.index) } }
                     }
 
                     // ---- opened ----

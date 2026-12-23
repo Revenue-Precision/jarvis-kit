@@ -338,6 +338,10 @@ public:
     static QVariantMap parseLoop(const QByteArray &json, const QDateTime &now = QDateTime::currentDateTime());
     static QString loopEventText(const QVariantMap &event);
     static QVariantMap parseBetter(const QByteArray &json);
+    // better's projects in the order the Progress page shows them: the pinned ones (by key)
+    // first, both parts by sort: "attention" (as jarvis-better gave them), "name", "owner",
+    // "better" (most days better) or "progress" (moved last, first).
+    Q_INVOKABLE static QVariantList orderBetter(const QVariantMap &better, const QStringList &pins, const QString &sort);
     static QVariantList parseNight(const QByteArray &json);
     static QVariantMap parseTasks(const QByteArray &json);
     static QVariantMap parseJob(const QByteArray &json);

@@ -588,6 +588,153 @@ private slots:
         const QVariantMap run{{"id", "a"}, {"group", "runs"}, {"time", 1000}};
         QCOMPARE(Activity::grouped({run}, "progress", "").size(), Activity::grouped({run}, "all", "").size());
     }
+    void progressIsOrderedByPinsThenSort()
+    {
+        const QVariantMap better = Kit::parseBetter(R"({"today":"2026-01-08","projects":[
+            {"key":"d","title":"delta","owner":"","stuck":4,"better":0,"days":[{"date":"2026-01-07","status":"none"}]},
+            {"key":"b","title":"Bravo","owner":"Kim","better":3,"days":[{"date":"2026-01-08","status":"open"},{"date":"2026-01-06","status":"shipped"},{"date":"2026-01-02","status":"better"}]},
+            {"key":"a","title":"alpha","owner":"Ana","better":1,"done":["Faster map"],"days":[{"date":"2026-01-02","status":"better"}]},
+            {"key":"c","title":"Charlie","owner":"kim","better":3,"days":[{"date":"2026-01-07","status":"better"}]}]})");
+        const auto order = [&better](const QStringList &pins, const QString &sort) {
+            QString keys;
+            for (const QVariant &p : Kit::orderBetter(better, pins, sort))
+                keys += p.toMap().value("key").toString();
+            return keys;
+        };
+        // No pins, the default sort: exactly what jarvis-better gave. An unknown sort is the default.
+        QCOMPARE(Kit::orderBetter(better, {}, "attention"), better.value("projects").toList());
+        QCOMPARE(order({}, "mystery"), QString("dbac"));
+        QCOMPARE(order({}, "name"), QString("abcd"));       // capitals don't matter
+        QCOMPARE(order({}, "owner"), QString("abcd"));      // no owner last, equals keep their order
+        QCOMPARE(order({}, "better"), QString("bcad"));
+        QCOMPARE(order({}, "progress"), QString("acbd"));   // merged today counts, "none" and "open" don't
+        // Pinned ones first on any sort, sorted among themselves; a project that is gone is no trouble.
+        QCOMPARE(order({"c", "a", "gone"}, "attention"), QString("acdb"));
+        QCOMPARE(order({"d", "c"}, "name"), QString("cdab"));
+        QCOMPARE(order({"d"}, "progress"), QString("dacb"));
+        QVERIFY(Kit::orderBetter({}, {"a"}, "name").isEmpty());
+    }
+
+    void progressPinsAndSortAreRemembered()
+    {
+        QTemporaryDir dir;
+        const BackendPaths paths = fakePaths(dir, "#!/bin/sh\nexit 0\n");
+        {
+            Backend b(paths);
+            QVERIFY(b.progressPins().isEmpty());
+            QCOMPARE(b.progressSort(), QString("attention"));
+            QSignalSpy changed(&b, &Backend::progressChanged);
+            b.setProgressPinned("one", true);
+            b.setProgressPinned("one", true);
+            b.setProgressPinned("two", true);
+            b.setProgressPinned("one", false);
+            b.setProgressSort("name");
+            QCOMPARE(changed.size(), 4);
+        }
+        Backend again(paths);
+        QCOMPARE(again.progressPins(), QStringList({"two"}));
+        QCOMPARE(again.progressSort(), QString("name"));
+        again.setShowPictures(true);   // another setting saved keeps them
+        QCOMPARE(Backend(paths).progressPins(), QStringList({"two"}));
+    }
+
+    // The real page: P and the pin move a project to the top, and the selected and
+    // the opened project stay the same ones when the order changes.
+    void progressPinsByKeyAndByMouse()
+    {
+        QTemporaryDir dir;
+        QQuickStyle::setStyle("JarvisStyle");
+        const KitPaths paths = kitPaths(dir);
+        script(paths.bin + "/jarvis-better",
+               "#!/bin/sh\necho '{\"today\":\"2026-01-08\",\"projects\":[{\"key\":\"c\",\"title\":\"Charlie\",\"days\":[]},"
+               "{\"key\":\"a\",\"title\":\"Alpha\",\"days\":[]},{\"key\":\"b\",\"title\":\"Bravo\",\"days\":[]}]}'\n");
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(paths);
+        Connections connections(connectionPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlApplicationEngine engine;
+        QQuickWindow *window = loadRealMain(engine, false, theme, backend, kit, connections, translator);
+        QVERIFY(window);
+        QTRY_VERIFY(!kit.better().isEmpty() && !kit.betterBusy());
+        engine.rootContext()->contextProperty("activity").value<QObject *>()->setProperty("filter", "progress");
+        QVERIFY(QMetaObject::invokeMethod(window, "showView", Q_ARG(QVariant, QString("timeline"))));
+        QQuickItem *page = nullptr;
+        const auto find = [&](const QString &name) {
+            std::function<QQuickItem *(QQuickItem *)> walk = [&](QQuickItem *item) -> QQuickItem * {
+                if (item->objectName() == name)
+                    return item;
+                for (QQuickItem *child : item->childItems())
+                    if (QQuickItem *found = walk(child))
+                        return found;
+                return nullptr;
+            };
+            return walk(window->contentItem());
+        };
+        QTRY_VERIFY((page = find("progressPage")));
+        const auto order = [&] {
+            QString keys;
+            for (const QVariant &p : page->property("projects").toList())
+                keys += p.toMap().value("key").toString();
+            return keys;
+        };
+        const auto click = [&](const QString &name) {
+            QTest::qWait(100);
+            QQuickItem *item = find(name);
+            QVERIFY(item);
+            QTest::mouseClick(window, Qt::LeftButton, {}, item->mapToScene({item->width() / 2, item->height() / 2}).toPoint());
+        };
+        page->forceActiveFocus();
+        QCOMPARE(order(), QString("cab"));
+        QTest::keyClick(window, Qt::Key_P);                       // nothing selected yet
+        QVERIFY(backend.progressPins().isEmpty());
+        for (int i = 0; i < 3; ++i)
+            QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Return);                  // the third, Bravo, opens
+        QCOMPARE(page->property("open").toString(), QString("b"));
+        QTest::keyClick(window, Qt::Key_P);
+        QCOMPARE(order(), QString("bca"));
+        QCOMPARE(page->property("current").toInt(), 0);
+        QCOMPARE(page->property("open").toString(), QString("b"));
+        QTest::keyClick(window, Qt::Key_Down);                    // on from its new place
+        QCOMPARE(page->property("selected").toString(), QString("c"));
+
+        // The mouse: the pin neither opens nor selects the line it is on.
+        click("pin-b");
+        QCOMPARE(order(), QString("cab"));
+        QCOMPARE(page->property("open").toString(), QString("b"));
+        QCOMPARE(page->property("selected").toString(), QString("c"));
+        click("pin-b");                                           // shown on: the line is open
+        QCOMPARE(order(), QString("bca"));
+
+        // The sort keeps them too, and leaves ↑/↓ to the lines once its list closes.
+        click("progressSort");
+        QTest::qWait(250);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.progressSort(), QString("name"));
+        QCOMPARE(order(), QString("bac"));
+        QCOMPARE(page->property("current").toInt(), 2);
+        QCOMPARE(page->property("open").toString(), QString("b"));
+        QTest::qWait(250);
+        QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(page->property("selected").toString(), QString("a"));
+        QCOMPARE(backend.progressSort(), QString("name"));
+
+        qInstallMessageHandler(previous);
+        problems.removeIf([](const QString &p) {
+            // (the week labels while the page finds its width: the days change before their places do; and an
+            // open line on its way out, whose project is already gone, as on every refresh of the list)
+            return p.contains("Binding loop detected for property \"target\"") || p.contains("containerStyle")
+                || p.contains("Unable to assign [undefined] to \"x\"")
+                || (p.contains("Cannot read property") && p.contains("of undefined"));
+        });
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
     void loopStatusIsSummedUp()
     {
         QVERIFY(Kit::parseLoop("not json").isEmpty());
@@ -1226,7 +1373,7 @@ private slots:
         backend.setEffort("high");
         backend.setModel("no-such-model");  // ignored
         QCOMPARE(backend.model(), QString("claude-opus-5-6"));
-        QCOMPARE(backend.modelLabel(), QString("Opus 5.5 · high"));
+        QCOMPARE(backend.modelLabel(), QString("Opus 5.6 · high"));
         QVERIFY(backend.send("second"));
         QVERIFY(finished.wait(5000));
         const QString second = backend.currentId();
