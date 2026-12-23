@@ -15,6 +15,7 @@ export PYTHONDONTWRITEBYTECODE=1   # tests import kit scripts (jarvis-human, jar
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 KIT=$PWD; ME_HOME=$HOME; pass=0; failn=0
+. "$KIT/tests/lib.sh"   # a grep that reads to the end: no broken pipe under pipefail
 # The installs below are team installs (work module, kit rules for Claude, automatic updates, folder trust), as every
 # install was before the choice existed (install.sh --team). An outside install is checked in tests/mac/checks_outside.sh.
 export JARVIS_TEAM=1
@@ -41,6 +42,11 @@ leftovers() {   # $1 = HOME: author paths, unfilled placeholders, key-like strin
   grep -rIl '@@[A-Z_]*@@' "$h/.config" "$h/.local/bin" "$h/.local/share/brief" 2>/dev/null | grep -v 'backlog.example' 
   grep -rIlE 'sk_(live|test)_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[abpr]-|eyJ[A-Za-z0-9_-]{10,}\.' "$h" 2>/dev/null
 }
+
+echo "== 0. the checks' own grep (tests/lib.sh): the same answer however slowly a command writes"
+slowly() { local i; for i in 1 2 3; do command echo "line $i" || return 1; sleep 0.05; done; }   # fails when its pipe is closed early
+check "a match on the first line of a command still writing is a match" "slowly 2>/dev/null | grep -q 'line 1' && slowly 2>/dev/null | grep -qiE '^LINE 1\$'"
+check "...no match is still no match, a failing command still fails its check, and a file that isn't there is an error" "! slowly | grep -q 'line 4' && ! { echo yes; false; } | grep -q yes && { grep -q x '$T/not-there' 2>/dev/null; [ \$? = 2 ]; } && [ \"\$(slowly | grep -c line)\" = 3 ]"
 
 echo "== 1. ./install.sh --dry-run (your real HOME; must change nothing)"
 before=$(find "$ME_HOME/.config/jarvis" "$ME_HOME/.config/hypr" "$ME_HOME/.local/bin" "$ME_HOME/.config/systemd/user" -maxdepth 1 -newer "$KIT/install.sh" 2>/dev/null | sort | md5sum)
