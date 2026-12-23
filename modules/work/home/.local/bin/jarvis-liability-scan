@@ -32,7 +32,7 @@ Settings (kit.env): JARVIS_LIABILITY_ROOTS, JARVIS_LIABILITY_SKIP (folder names 
 JARVIS_LIABILITY_MAX (default 4), JARVIS_LIABILITY_RESCAN_DAYS (default 28), JARVIS_LIABILITY_RESEND_DAYS (default 30),
 JARVIS_LIABILITY_SEND (agents, the default, or report: nothing is sent, the report only),
 JARVIS_LIABILITY_SEND_MIN (critical, high, medium (the default) or low), JARVIS_LIABILITY_AUDIT (1, or 0: no npm audit),
-JARVIS_LIABILITY_MODEL (default claude-opus-5-5).
+JARVIS_LIABILITY_MODEL (default claude-opus-5-6).
 Opt-in: it runs on Mondays and Thursdays at 08:40 once you switch it on:
   systemctl --user enable --now jarvis-liability-scan.timer
 Everything it keeps is in ~/.local/share/jarvis/agents/liability-scan/ (state.json, sent.json, runs/).
@@ -95,7 +95,7 @@ RESEND = float(ENV.get("JARVIS_LIABILITY_RESEND_DAYS") or 30)
 SEND = ENV.get("JARVIS_LIABILITY_SEND") or "agents"
 SEND_MIN = ENV.get("JARVIS_LIABILITY_SEND_MIN") or "medium"
 AUDIT = (ENV.get("JARVIS_LIABILITY_AUDIT") or "1") != "0"
-MODEL = ENV.get("JARVIS_LIABILITY_MODEL") or "claude-opus-5-5"
+MODEL = ENV.get("JARVIS_LIABILITY_MODEL") or "claude-opus-5-6"
 if SEND_MIN not in SEVERITIES:
     SEND_MIN = "medium"
 

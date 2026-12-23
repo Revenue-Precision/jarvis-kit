@@ -1,0 +1,87 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "hub",
+  "title": "RP Hub (the team's own workspace: chat, boards, CRM, files, calls and agents)",
+  "enabled": true,
+  "priority": 8,
+  "loop_product": "hub",
+  "repo": "Revenue-Precision/rp-builder",
+  "checkout": "~/Work/rp-builder",
+  "base": "dev",
+  "owner": "Alex",
+  "reviewer": "",
+  "days": [
+    4
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "a card finished: an activity row with action_type task.moved (label ends in done) or task.stage (label ends in Done) in rp_builder.activity",
+  "revenue_metric": "cards moved to done per week",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "PT",
+      "language": "en",
+      "site": "https://hub.revenueprecision.com",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "rp_builder",
+        "note": "Internal: team members only. Counts and card titles only, never messages, transcripts or private channels. The production branch is master."
+      },
+      "search_console": "unknown: not needed, robots.txt blocks every page on purpose",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "/pulse",
+    "tabs": [
+      "Pulse (one page, no tabs)"
+    ],
+    "never": [
+      "starting a build or a teardown",
+      "anything in the CRM that emails or changes a client",
+      "Settings › Roles & access",
+      "posting in a channel's conversation",
+      "assigning cards to Remy (paid AI)"
+    ],
+    "read_api": "the Hub's MCP server (app/api/[transport]/route.ts) with a personal key: list_tasks, query_table, get_ai_usage",
+    "agent_login": "none yet"
+  },
+  "tables": [
+    "rp_builder.activity",
+    "rp_builder.tasks",
+    "rp_builder.feature_requests",
+    "rp_builder.user_prefs",
+    "rp_builder.coding_sessions",
+    "rp_builder.ai_usage"
+  ],
+  "funnel": [
+    {
+      "step": "card created",
+      "event": "task.created"
+    },
+    {
+      "step": "card moves",
+      "event": "task.moved"
+    },
+    {
+      "step": "agent-loop stage",
+      "event": "task.stage"
+    },
+    {
+      "step": "team member seen",
+      "event": "user_prefs.last_seen_at (a timestamp, not an event)"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [],
+  "consent": {
+    "transactional": "notifications each person has switched on: always",
+    "marketing": "none: internal tool"
+  },
+  "follow_up_flows": [],
+  "scheduler": "our own servers, never Vercel crons"
+}

@@ -61,6 +61,27 @@ with Fil's logged-in CLI), and reports:
   **Error** is rebuilt once from the same commit (`vercel redeploy`) before anyone is told. Builds that fail on a download
   (Google Fonts, a package) usually pass the second time; a second Error is reported as above. Off by default.
   reverts.
+- Opt-in: with `"release_scope": "org"` it also covers every other unarchived repo of the org (its default branch is
+  the production branch; no Vercel watch for repos not in the list). `"release_skip"` names repos it must never merge
+  (for example one whose main needs a second person's review).
+- Opt-in: with `"open_release_prs": true`, every 30 minutes a repo whose dev has commits the production branch lacks,
+  and no open dev → production PR, gets one ("Release: dev to production"), which the next pass merges by the same rules.
+  A `hold` label on it stops it. Off by default: then a release still starts with a person opening the PR.
+- **Weekly releases** (opt-in): `"release_day": "Tue"` and `"release_hour": 9` in release.json, or the same in the rules of
+  `better.json` when its `org` is this one, as the team's file has. Every repo then gets **one** dev → production PR a week from
+  that hour on, listing the merged PRs and the database files in it, and it merges by the rules above. A dev PR that is
+  already open is taken instead of a second one; one opened on another day waits for the day. If the machine was off, the
+  release goes out when it is back, later the same week. Projects in `better.json` are covered even when they aren't in
+  release.json, each into its own production branch. Paused and retired ones get none, and one with `"release_merge": false`
+  gets the PR but a person merges it. `"release_day": ""` in release.json switches it off on that machine.
+- **An urgent release:** `jarvis-release now <repo>`, from any machine. It opens (or takes) the dev → production PR and labels
+  it `release`, so the owner's machine merges it within a few minutes.
+- Opt-in: with `"prune_branches": true`, once a day it deletes the GitHub branches that are already merged, in every repo
+  of the org (`"prune_scope": "listed"` for only the repos in release.json). A branch goes only if its tip is exactly the
+  head of a merged PR, or it has no commit outside dev or the production branch and is at least a day old
+  (`prune_min_age_hours`). Never dev, main, master, the default branch, a protected branch, a `prune_keep` pattern, or a
+  branch an open PR uses as head or base. Each deletion is logged with the sha and the `gh api` command that brings it
+  back. Local clones are untouched. Off by default.
 
 Every merge, deploy result and comment goes to `~/.local/state/jarvis/release.log` and to the Jarvis audit log
 (`~/.local/state/jarvis/audit.jsonl`). jarvis-kit has no Hub notifier on laptops yet, so nothing is posted to the Hub.
@@ -72,7 +93,9 @@ It also refuses to merge if `gh` is logged in as anyone other than the account t
 | `jarvis-release enable` | turns it on (records your gh login as `merge_as`) and starts the 3-minute timer |
 | `jarvis-release status` | on/off, gh login, repos, deploys being watched, PRs waiting and why, recent log |
 | `jarvis-release run --dry-run` | what it would merge right now, and why each other PR waits; changes nothing |
+| `jarvis-release now <repo>` | an urgent release today, instead of waiting for the weekly one |
 | `jarvis-release log` | the last 30 log lines |
+| `jarvis-release prune [--dry-run]` | deletes branches already merged into dev or the production branch, now |
 | `jarvis-release pause` | turns it off (same as `disable`) |
 
 **Fil, to switch it on** (once, on your laptop, with `gh auth login` and `vercel login` done):
@@ -129,7 +152,8 @@ new project to release.json and to this table.
 ## Rules for everyone
 
 - **Always go through a PR into `main`** (or `master`). Dev work goes into `dev` first. To release, open a PR from
-  `dev` into `main` titled "Dev → main". For a hotfix from another branch, add the `release` label.
+  `dev` into `main` titled "Dev → main". For a hotfix from another branch, add the `release` label. With weekly releases,
+  nobody opens one by hand: it goes out on the day, and `jarvis-release now <repo>` is for what can't wait.
 - **Never push straight to `main`.** Those commits are authored by you, and Vercel blocks them. They also skip the release job.
 - **Don't merge release PRs yourself.** Leave them open and Fil's Jarvis merges them within a few minutes. If you
   merge one, the merge commit is yours and production is Blocked.

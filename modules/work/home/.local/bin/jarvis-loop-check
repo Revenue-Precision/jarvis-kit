@@ -12,6 +12,8 @@ checks in its working directory; if one fails it exits 2 with the failing output
     its branch first, so the checks run on the change (jarvis-agent puts the checkout back afterwards).
   - After 3 blocks in one run it lets the agent stop (says so on stderr): the dispatcher still won't move a card on
     without a PR, a review and a preview check, and a run that loops on a check it can't fix only burns turns.
+  - Each run is written down for the dispatcher (<loop state>/tests/<card>.json: the commit, whether every check passed on
+    it with nothing uncommitted, what ran): in a lane without reviewers that record is what lets a PR merge.
 Exit 0 = may stop, 2 = keep working (stderr goes back to Claude).
 """
 import hashlib, json, os, re, signal, subprocess, sys
@@ -99,6 +101,20 @@ def checks(repo, base):
     return out
 
 
+def record(repo, ok, ran, failed="", dirty=False):
+    """What the checks said about this commit. Uncommitted work means they ran on something nobody will merge."""
+    card = os.environ.get("JARVIS_LOOP_CARD", "")
+    if not re.fullmatch(r"[A-Za-z0-9]{1,8}-\d{1,7}", card):
+        return
+    d = STATE.parent / "tests"
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{card}.json"
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"sha": git(repo, "rev-parse", "HEAD")[1].strip(), "ok": bool(ok) and not dirty, "ran": ran,
+                               "failed": failed or ("there was uncommitted work when they ran" if dirty else "")}))
+    tmp.replace(f)
+
+
 def main():
     try:
         hook = json.loads(sys.stdin.read() or "{}")
@@ -140,12 +156,17 @@ def main():
     if not dirty.strip() and has_base and ahead == "0":
         count_f.unlink(missing_ok=True)
         return 0
-    for cmd in checks(repo, base):
+    ran, changed = checks(repo, base), git(repo, "status", "--porcelain", "--untracked-files=no")[1].strip()
+    if changed and os.environ.get("JARVIS_NO_REVIEWERS") == "1":   # only what is committed gets merged, so only that counts
+        return block(f"There is uncommitted work here:\n{changed[:1500]}\n\nCommit and push what belongs to this change (put the rest back), then finish.")
+    for cmd in ran:
         rc, out = sh(cmd, repo)
         if rc:
+            record(repo, False, ran, f"`{cmd}` exited {rc}")
             tail = "\n".join(out.strip().splitlines()[-60:])
             return block(f"The repo's checks fail, so you can't finish yet. `{cmd}` exited {rc}:\n{tail}\n\n"
                          f"Fix the cause (not the check), commit, push, then finish.")
+    record(repo, True, ran, dirty=bool(changed))
     count_f.unlink(missing_ok=True)
     return 0
 

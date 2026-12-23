@@ -2,6 +2,7 @@
 # tests/manager.sh — jarvis-manager with a fake Hub and a fake Claude: off by default, and what an answer may change.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
+. tests/lib.sh
 B=$PWD/modules/work/home/.local/bin/jarvis-manager; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 pass=0; failn=0
 check() { if eval "$2"; then echo "  PASS $1"; pass=$((pass+1)); else echo "  FAIL $1"; failn=$((failn+1)); fi; }

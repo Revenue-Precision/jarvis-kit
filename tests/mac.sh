@@ -18,9 +18,12 @@ set -uo pipefail
 # Everything here is a team install (work module, kit rules, automatic updates, folder trust), as every install was
 # before the choice existed. tests/mac/checks_outside.sh installs the other kind, an outside install.
 export JARVIS_TEAM=1
-for _v in $(compgen -e | grep -E '^CLAUDE'); do unset "$_v"; done   # run from inside Claude Code (an agent, the bug catcher), its variables (CLAUDE_CODE_ENTRYPOINT=sdk-cli, CLAUDE_PID) made the hooks see every test session as a headless run
+# Started from inside Claude Code (the sweep's `claude -p`), CLAUDE_CODE_ENTRYPOINT=sdk-cli would make the session and
+# permission hooks under test treat every pretend session as a headless job: start from no Claude session.
+for _v in $(compgen -e | grep -E '^CLAUDE'); do unset "$_v"; done
 export PYTHONDONTWRITEBYTECODE=1   # the Lua checks import tests/mac/luaenv.py: no __pycache__ left in the kit
 KIT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+. "$KIT/tests/lib.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-mac-test.XXXXXX"); H=$T/home; FAKE=$T/fake; mkdir -p "$H" "$FAKE"
 trap '[ -n "${JARVIS_TEST_KEEP:-}" ] && echo "kept: $T" || rm -rf "${T:?}"' EXIT
 pass=0; fail=0
@@ -187,6 +190,10 @@ check "...answering it there hands the key back to the waiting script" "grep -qx
 for _ in $(seq 50); do nid=$(M "$B/jarvis-needs" list --json | jq -r '.items[] | select(.kind=="notify") | .id'); [ -n "$nid" ] && break; sleep 0.1; done
 M "$B/jarvis-needs" act "$nid" dismiss; wait
 check "...Dismiss takes one notification off the list, and the waiting script hears no button" "[ ! -s '$T/notify2.out' ] && [ \"\$(M '$B/jarvis-needs' list --json | jq '[.items[] | select(.kind==\"notify\")] | length')\" = 0 ]"
+# jarvis-needs show: where a click on a row lands (the Needs You widget). --print only says where; no Jarvis Chat here,
+# so a session opens where it runs, a pull request in the browser, and the rest falls back to the tray
+check "jarvis-needs show: a session that isn't a Jarvis Chat conversation opens where it runs" "M '$B/jarvis-needs' show session:0f0f0f0f-aaaa-4bbb-8ccc-121212121212 --print | grep -q 'jarvis-sessions open 0f0f0f0f-aaaa-4bbb-8ccc-121212121212$'"
+check "...a pull request opens in the browser, and nothing to show falls back to the tray" "M '$B/jarvis-needs' show pr:https://example.com/pull/1 --print | grep -qx 'open https://example.com/pull/1' && M '$B/jarvis-needs' show --print | grep -q 'jarvis-mac tray$' && M '$B/jarvis-needs' show need:gone --print | grep -q 'jarvis-mac tray$'"
 # Dismiss All Updates: one jarvis-needs per row, all at the same moment
 pids=(); for i in $(seq 12); do M "$B/jarvis-needs" act "job:race-$i" dismiss 2> "$T/race-$i.err" & pids+=($!); done
 rc=0; for p in "${pids[@]}"; do wait "$p" || rc=1; done
@@ -366,6 +373,15 @@ mkdir -p "$H/.local/share/jarvis/whisper"; echo model > "$H/.local/share/jarvis/
 sleep 1; : > "$FAKE_STATE/claude.log"
 M "$B/voice-command" file "$T/cmd.wav" >/dev/null 2>&1; sleep 0.5
 check "speech → whisper.cpp → cleaned text → Claude" "grep -q -- '-m $H/.local/share/jarvis/whisper/ggml-base.bin -f' '$FAKE_STATE/whisper.log' && grep -q '> Open Safari\\.\$' '$H/.local/state/voice-command/log.txt'"
+# the more accurate model, once downloaded, is the one used; JARVIS_STT_MODEL still picks one by name
+echo model > "$H/.local/share/jarvis/whisper/ggml-large-v3-turbo-q5_0.bin"; : > "$FAKE_STATE/whisper.log"
+M "$B/voice-command" file "$T/cmd.wav" >/dev/null 2>&1; sleep 0.5
+check "with large-v3-turbo downloaded, whisper.cpp uses it rather than base" "grep -q -- '-m $H/.local/share/jarvis/whisper/ggml-large-v3-turbo-q5_0.bin -f' '$FAKE_STATE/whisper.log'"
+: > "$FAKE_STATE/whisper.log"; M env JARVIS_STT_MODEL=base "$B/voice-command" file "$T/cmd.wav" >/dev/null 2>&1; sleep 0.5
+check "...and JARVIS_STT_MODEL=base still picks the small one" "grep -q -- '-m $H/.local/share/jarvis/whisper/ggml-base.bin -f' '$FAKE_STATE/whisper.log'"
+rm -f "$H/.local/share/jarvis/whisper/ggml-large-v3-turbo-q5_0.bin"
+M "$KIT/bin/jarvis-kit" setup-stt --dry-run > "$T/stt-dry.log" 2>&1
+check "jarvis-kit setup-stt --dry-run on a Mac: large-v3-turbo with its checksum; nothing downloaded" "grep -q 'ggml-large-v3-turbo-q5_0.bin' '$T/stt-dry.log' && [ ! -e '$H/.local/share/jarvis/whisper/ggml-large-v3-turbo-q5_0.bin' ] && grep -q 394221709cd5ad1f '$KIT/bin/jarvis-kit'"
 check "jarvis-mac asks Hammerspoon and prints the answer" "[ \"\$(M '$B/jarvis-mac' ping)\" = pong ] && M '$B/jarvis-mac' active --json | jq -e '.app == \"Safari\"'"
 check "jarvis-mac: an error from Hammerspoon is exit 1 with the reason" "! M '$B/jarvis-mac' explode 2>'$T/err' && grep -q 'it broke' '$T/err'"
 check "jarvis-mac never hands its own input to hs (a loop that calls it keeps its lines)" "[ \"\$(printf 'a\nb\nc\n' | while read -r _l; do M '$B/jarvis-mac' ping; done | grep -c pong)\" = 3 ]"

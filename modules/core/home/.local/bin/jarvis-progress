@@ -1,0 +1,795 @@
+#!/usr/bin/env python3
+"""jarvis-progress: the agents running now, how far along each is and about how long it has left (stdlib only).
+
+  jarvis-progress [--json]          Every running agent: background subagents of this machine's Claude Code sessions,
+                                    jarvis-agent / jarvis-do jobs and agent-loop jobs. For each: what it is doing, when it
+                                    started, minutes so far, tool calls, its last action, and a progress bar with
+                                    "~4–25 min left" measured from how long past jobs of the same kind took.
+  jarvis-progress bar [--json]      One line for the bar: how many run and the nearest finish ("3 running · next ~8 min").
+  jarvis-progress history [--json]  The history the estimates come from: per kind of job, how many, median and p90.
+  jarvis-progress accuracy [--json] How the times it really showed turned out: the share of jobs that finished within the
+                                    time shown, the typical miss, per kind and week by week.
+  jarvis-progress backtest [--days N] [--json]
+                                    The same check on the jobs that finished in the last N days (default 14), as if each had
+                                    been estimated then: only what had finished before it started is used. Beside it, the
+                                    plain median of the kind (how it was estimated before).
+Options: --projects DIR (default $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects), --jobs DIR (default
+$JARVIS_JOBS_DIR, else ~/.local/share/jarvis/jobs), --loop-report PATH (default ~/.claude/loop-bin/loop-report;
+--no-loop skips it), --days N of history (default 30), --no-log, --now ISO-TIME (tests).
+
+Estimates are never guessed. A job's kind comes from keywords in its description (urgent fix, kit change, bug fix, app
+build, research or doc, quick lookup, an agent-loop role). The time shown is one that about 4 in 5 jobs like it finish
+within; where they vary a lot it is a range, and 1 in 5 finish sooner than its low end. Past jobs count for more the more
+recent they are (half as much every 5 days) and the more alike: same kind, same source, same type of agent. Once a job has
+run a while, only the ones that ran longer still count. Past the time first expected it says "longer than usual" and how
+much longer such jobs went on for. Each estimate says which history it used ("like 14 past app builds, median 23 min").
+
+It checks itself: whenever it runs with jobs at work (the bar and Jarvis Chat call it all day) it notes what it showed
+when it first saw each job and at 10, 30 and 60 minutes, and scores that when the job ends. If jobs of a kind keep ending
+later or sooner than shown, the next estimates of that kind move with them, by a third down or a half up at most, and
+little while there are few results. The notes are in ~/.local/share/jarvis/progress-log.json ($JARVIS_PROGRESS_LOG): ids,
+kinds and minutes only, the last 60 days. --no-log leaves them alone.
+
+A subagent counts as running while its transcript has no "finished" mark and was written in the last 20 minutes
+($JARVIS_PROGRESS_IDLE_MIN). A new message to an agent that had finished is a new job (a follow-up), timed from that
+message; pauses over 45 minutes (a usage limit, a sleeping laptop) don't count, nor do agents a usage limit ended. The
+history is cached in $XDG_CACHE_HOME/jarvis/progress-history.json (only files that changed are read again).
+Reads files only; nothing is sent anywhere.
+Exit 0 ok, 2 bad use.
+"""
+import contextlib, datetime as dt, glob, json, math, os, re, statistics, subprocess, sys
+
+IDLE_MIN = float(os.environ.get("JARVIS_PROGRESS_IDLE_MIN") or 20)
+GAP_MIN = 45          # a pause longer than this isn't work (a usage limit, a sleeping laptop): it doesn't count
+MIN_SAMPLES = 5       # fewer past jobs of a kind than this: use every past job of that source instead
+CAP = 0.95
+# Chosen by back-test on real jobs, set on one fortnight and checked on the next (jarvis-progress backtest).
+SHOWN_Q, LOW_Q = 0.8, 0.2    # the time shown is one 4 in 5 finish within; 1 in 5 finish before a range's low end
+HALF_LIFE = 5.0              # days after which a past job counts half
+OTHER_SOURCE, OTHER_KIND, OTHER_ROLE, OTHER_TYPE = 0.05, 0.01, 0.05, 0.2   # how much a past job that isn't alike counts
+MIN_LONGER = 3               # fewer past jobs than this that ran longer: no number
+# The correction from its own results: recent ones first, pulled to "none" by CORR_PRIOR results, inside CORR_MIN..MAX,
+# at full strength at a job's start and gone by CORR_FADE minutes in (later it made the back-test worse).
+CORR_HALF_LIFE, CORR_PRIOR, CORR_MIN, CORR_MAX, CORR_FADE = 3.0, 20.0, 0.67, 1.5, 20.0
+CORR_ONE = math.log(2)       # one result counts as at most twice (or half) its estimate, so an odd job can't swing it
+LOG_POINTS, LOG_DAYS, LOG_MAX, LOG_OPEN_DAYS = (10, 30, 60), 60, 1500, 3
+
+LOOP_ROLES = {"planner", "builder", "checker", "reviewer", "qa", "reporter", "seo", "copy", "ui-ux", "growth",
+              "legal", "data", "security"}
+LOOKUP_TYPES = {"Explore", "web-fetch", "claude-code-guide", "statusline-setup", "Plan"}
+# (kind, one, many, pattern) in the order they're tried; the first match wins.
+KINDS = [
+    ("urgent", "urgent fix", "urgent fixes", r"\burgent\b|\basap\b|hot ?fix|\boutage\b|\bis down\b|\bsite down\b|\bp0\b"),
+    ("kit", "kit change", "kit changes", r"jarvis-kit|\bkit\b|tests/run\.sh|jarvis chat|\bhud\b|omarchy bar|bar panel"),
+    ("fix", "bug fix", "bug fixes", r"\bfix|\bbug|broken|\bcrash|\berror|\bfail|regress|not working|\bblank\b|\bstale\b|breakage|root cause"),
+    ("build", "app build", "app builds", r"\bbuild|\badd\b|\bfeature|implement|deploy|\bship|\bmake\b|\bcreate|\bpage\b|"
+     r"\bscreen|redesign|\bport\b|migrat|set ?up|\blaunch|prototype|\bgrow\b|\bbank|\bwire\b|\bport "),
+    ("research", "research or doc", "research and doc jobs", r"research|investigat|look into|find out|\baudit|\breview|"
+     r"\bcheck|compare|explor|\bwhy\b|\breport|\bdoc|\bplan\b|summar|\bread\b|analy|\bwrite|content|\bverify|\bqa\b|"
+     r"inventory|\bmap\b|\bscreenshot|\btest"),
+]
+LABEL = {k: (one, many) for k, one, many, _ in KINDS}
+LABEL.update({"lookup": ("quick lookup", "quick lookups"), "other": ("job", "other jobs"), "loop": ("loop job", "loop jobs"),
+              "followup": ("follow-up", "follow-ups")})
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr); sys.exit(code)
+
+
+def parse_t(s):
+    if not s: return None
+    try:
+        d = dt.datetime.fromisoformat(str(s).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.astimezone()
+
+
+def label(kind, many=False):
+    if kind.startswith("loop-"):
+        role = kind[5:]
+        return f"loop {role} steps" if many else f"loop {role} step"
+    one, plural = LABEL.get(kind, LABEL["other"])
+    return plural if many else one
+
+
+def classify(desc, prompt="", agent_type=""):
+    if agent_type in LOOKUP_TYPES: return "lookup"
+    if agent_type in LOOP_ROLES: return "loop-" + agent_type
+    for text in (desc or "", (prompt or "")[:400]):
+        t = text.lower()
+        for kind, _, _, pat in KINDS:
+            if re.search(pat, t): return kind
+    return "other"
+
+
+# ---------------------------------------------------------------- transcripts
+
+def text_of(content):
+    if isinstance(content, str): return content
+    if isinstance(content, list):
+        return "\n".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
+    return ""
+
+
+def action_line(name, inp):
+    inp = inp if isinstance(inp, dict) else {}
+    what = inp.get("description") or inp.get("file_path") or inp.get("pattern") or inp.get("query") or inp.get("url") \
+        or inp.get("command") or inp.get("prompt") or inp.get("skill") or ""
+    what = str(what)
+    if inp.get("file_path") and what == inp.get("file_path"): what = os.path.basename(what)
+    what = " ".join(what.split())
+    if len(what) > 70: what = what[:69] + "…"
+    return f"{name}: {what}" if what else name
+
+
+def is_message(o, msg):
+    """A new message to the agent from its coordinator or another session (not a tool result or a notification)."""
+    origin = o.get("origin")
+    if isinstance(origin, dict) and origin.get("kind"): return origin["kind"] in ("coordinator", "peer")
+    return text_of(msg.get("content")).lstrip().startswith(("The coordinator sent a message", "Another Claude session sent a message"))
+
+
+def read_transcript(path, since=None):
+    """The runs of a JSONL transcript, its last time, tool calls, last action and opening prompt. A run is one job: from
+    the task, or from a message sent after the agent had finished its turn, to the last line before the next one.
+    Each: start, end, min (without pauses over GAP_MIN), calls, limit (a usage limit or API error ended it).
+    since: count only lines at or after this time (a long-lived session's new run)."""
+    runs, last = [], None; turn_over = False
+    calls, seen, last_action, prompt = 0, set(), "", ""
+    try:
+        f = open(path, encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    with f:
+        for line in f:
+            if '"timestamp"' not in line: continue
+            try: o = json.loads(line)
+            except ValueError: continue
+            t = parse_t(o.get("timestamp"))
+            if not t or (since and t < since): continue
+            typ, msg = o.get("type"), o.get("message")
+            msg = msg if isinstance(msg, dict) else {}
+            # lines copied in ahead of the task (the coordinator's queued messages) carry their own, older times
+            if not runs and typ not in ("user", "assistant"): continue
+            if not runs or (turn_over and typ == "user" and is_message(o, msg)):
+                runs.append({"start": t, "end": t, "min": 0.0, "calls": 0, "limit": False})
+            r = runs[-1]
+            gap = (t - r["end"]).total_seconds() / 60
+            if gap > 0:
+                if gap <= GAP_MIN: r["min"] += gap
+                r["end"] = t
+            if last is None or t > last: last = t
+            if typ in ("user", "assistant"):
+                r["limit"] = bool(o.get("isApiErrorMessage"))
+                turn_over = typ == "assistant" and msg.get("stop_reason") == "end_turn"
+            if typ == "user" and not prompt:
+                s = text_of(msg.get("content")).strip()
+                if s and not s.startswith("<"): prompt = s[:600]
+            if typ == "assistant" and isinstance(msg.get("content"), list):
+                for c in msg["content"]:
+                    if isinstance(c, dict) and c.get("type") == "tool_use":
+                        k = c.get("id") or id(c)
+                        if k in seen: continue
+                        seen.add(k); calls += 1; r["calls"] += 1
+                        last_action = action_line(c.get("name", "tool"), c.get("input"))
+    if not runs: return None
+    return {"runs": runs, "last": last, "calls": calls, "action": last_action, "prompt": prompt}
+
+
+def run_id(path, n):
+    """An agent's first run goes by the agent's id, its follow-ups by id#1, id#2…"""
+    return os.path.basename(path)[6:-6] + (f"#{n}" if n else "")
+
+
+def agent_kind(meta, prompt, n):
+    return "followup" if n else classify(meta.get("description"), prompt, meta.get("agentType", ""))
+
+
+def agent_group(meta):
+    return "fork" if meta.get("isFork") else meta.get("agentType", "")
+
+
+def read_meta(jsonl):
+    try:
+        with open(jsonl[:-6] + ".meta.json", encoding="utf-8") as f: return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+# ---------------------------------------------------------------- history
+
+def write_json(path, data):
+    """Written whole beside it, then swapped in: another process never reads half a file."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f: json.dump(data, f, separators=(",", ":"))
+        os.replace(tmp, path)
+    except OSError:
+        with contextlib.suppress(OSError): os.remove(tmp)
+        raise
+
+
+def cache_path():
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return os.path.join(base, "jarvis", "progress-history.json")
+
+
+def subagent_history(projects, now, days):
+    """Finished subagents of the last `days` days: [{id, start, end, min, kind, group, desc, source}], one per
+    run. Cached per file."""
+    cp = cache_path()
+    try:
+        with open(cp, encoding="utf-8") as f: cache = json.load(f)
+        if cache.get("v") != 4: cache = {}
+    except (OSError, ValueError):
+        cache = {}
+    files, out, fresh = cache.get("files", {}), [], {}
+    cut = now.timestamp() - days * 86400
+    for p in glob.glob(os.path.join(projects, "*", "*", "subagents", "agent-*.jsonl")):
+        try:
+            st = os.stat(p); mt = os.stat(p[:-6] + ".meta.json").st_mtime
+        except OSError:
+            continue
+        if st.st_mtime < cut: continue
+        key = [st.st_size, st.st_mtime, mt]
+        hit = files.get(p)
+        if hit and hit[0] == key:
+            recs = hit[1]
+        else:
+            meta = read_meta(p); recs = []
+            tr = read_transcript(p) if meta.get("finished") and not meta.get("stoppedByUser") else None
+            for n, r in enumerate(tr["runs"] if tr else []):
+                if r["limit"] or r["min"] <= 0: continue
+                recs.append({"id": run_id(p, n), "start": r["start"].isoformat(), "end": r["end"].isoformat(),
+                             "min": round(r["min"], 2), "kind": agent_kind(meta, tr["prompt"], n), "group": agent_group(meta),
+                             "desc": (meta.get("description") or "")[:80], "source": "subagent", "calls": r["calls"]})
+        fresh[p] = [key, recs]
+        out += recs
+    try:
+        os.makedirs(os.path.dirname(cp), exist_ok=True)
+        write_json(cp, {"v": 4, "files": fresh})
+    except OSError:
+        pass
+    return out
+
+
+def job_records(jobs_dir):
+    out = []
+    for p in glob.glob(os.path.join(jobs_dir, "*", "job.json")):
+        try:
+            with open(p, encoding="utf-8") as f: j = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(j, dict): j["_dir"] = os.path.dirname(p); out.append(j)
+    return out
+
+
+def job_title(j):
+    return " ".join(str(j.get("task") or j.get("brief") or j.get("id") or "").split("\n")[0].split())
+
+
+def job_kind(j):
+    return classify(j.get("brief") or job_title(j), j.get("task") or "")
+
+
+def job_group(j):
+    return "loop" if j.get("loop") else str(j.get("source") or "")
+
+
+def job_history(jobs, now, days):
+    out, cut = [], now - dt.timedelta(days=days)
+    for j in jobs:
+        if j.get("status") != "done": continue
+        a, b = parse_t(j.get("started")), parse_t(j.get("finished"))
+        # under half a minute is a job that never got going (a limit, a refusal), not a measure of the work
+        if not a or not b or (b - a).total_seconds() < 30 or b < cut: continue
+        out.append({"id": str(j.get("id") or os.path.basename(j["_dir"])), "start": a.isoformat(), "end": b.isoformat(),
+                    "min": round((b - a).total_seconds() / 60, 2), "kind": job_kind(j), "group": job_group(j), "desc": job_title(j)[:80], "source": "job"})
+    return out
+
+
+def loop_report(path, days):
+    if not path or not os.access(path, os.X_OK): return None
+    try:
+        r = subprocess.run([path, "--days", str(days), "--json", "--no-transcripts"], capture_output=True, text=True,
+                           timeout=60)
+        return json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def loop_history(lr):
+    out = []
+    for j in (lr or {}).get("jobs", []):
+        if j.get("programme") or j.get("score") not in ("good", "ok"): continue
+        a, b = parse_t(j.get("started")), parse_t(j.get("ended"))
+        # the minutes its steps ran: a job sent back waits hours between rounds
+        m = j.get("active_min") or j.get("wall_min")
+        if a and b and m:
+            out.append({"id": str(j.get("id") or ""), "start": a.isoformat(), "end": b.isoformat(), "min": float(m), "kind": "loop",
+                        "group": "loop", "desc": (j.get("title") or j.get("id") or "")[:80], "source": "loop"})
+    return out
+
+
+# ---------------------------------------------------------------- estimates
+
+def pct(xs, q):
+    xs = sorted(xs)
+    if not xs: return None
+    i = (len(xs) - 1) * q; lo = int(i); hi = min(lo + 1, len(xs) - 1)
+    return xs[lo] + (xs[hi] - xs[lo]) * (i - lo)
+
+
+def pool(history, source, kind):
+    """The past jobs an estimate rests on, and what to call them: same source and kind, else same kind anywhere,
+    else every job of that source."""
+    same = [h["min"] for h in history if h["source"] == source and h["kind"] == kind]
+    if len(same) >= MIN_SAMPLES: return same, label(kind, True)
+    anyk = [h["min"] for h in history if h["kind"] == kind]
+    if len(anyk) >= MIN_SAMPLES: return anyk, label(kind, True)
+    src = [h["min"] for h in history if h["source"] == source]
+    names = {"subagent": "background agents", "job": "agent jobs", "loop": "loop jobs"}
+    if len(src) >= MIN_SAMPLES: return src, "past " + names.get(source, "jobs") + " of any kind"
+    return [], ""
+
+
+def quantile(xs, q):
+    """The q quantile of [(value, weight)], between neighbours."""
+    xs = sorted(xs); total = sum(w for _, w in xs)
+    if not xs or total <= 0: return None
+    prev, seen = None, 0.0
+    for v, w in xs:
+        at = (seen + w / 2) / total
+        if q <= at:
+            if prev is None or at == prev[0]: return v
+            return prev[1] + (v - prev[1]) * (q - prev[0]) / (at - prev[0])
+        prev, seen = (at, v), seen + w
+    return prev[1]
+
+
+def weighted(history, source, kind, group, now_ts):
+    """[(minutes, weight)] of the past jobs, counting for more the more recent and the more alike."""
+    out, loop = [], kind.startswith("loop-")
+    for h in history:
+        w = 0.5 ** (max(now_ts - h["e"], 0.0) / 86400 / HALF_LIFE)
+        if h["source"] != source: w *= OTHER_SOURCE
+        if h["kind"] != kind:
+            other = h["kind"].startswith("loop-")
+            w *= OTHER_ROLE if loop and other else OTHER_KIND * (0.1 if loop != other else 1)
+        if h["group"] != group: w *= OTHER_TYPE
+        out.append((h["min"], w))
+    return out
+
+
+def correction(results, source, kind, now_ts):
+    """How much longer (over 1) or shorter recent jobs ran than their first estimate, as a factor for the next one.
+    results: [{e, source, kind, r}], r = log(actual / estimated before any correction). Every kind of the source is the
+    fallback for a kind with few results."""
+    def part(rs):
+        xs = [(min(max(x["r"], -CORR_ONE), CORR_ONE), 0.5 ** (max(now_ts - x["e"], 0.0) / 86400 / CORR_HALF_LIFE)) for x in rs]
+        return (quantile(xs, SHOWN_Q), sum(w for _, w in xs)) if xs else (0.0, 0.0)
+    past = [x for x in results if x["e"] < now_ts and x["source"] == source]
+    every, n = part(past); every = (every or 0.0) * n / (n + CORR_PRIOR)
+    own, m = part([x for x in past if x["kind"] == kind])
+    return min(max(math.exp(((own or 0.0) * m + every * CORR_PRIOR) / (m + CORR_PRIOR)), CORR_MIN), CORR_MAX)
+
+
+def tidy(m, up):
+    """A time as a person would say it: whole minutes to 20, then fives, half hours from an hour and a half."""
+    step = 1 if m < 20 else 5 if m < 85 else 30
+    return max((math.ceil(round(m / step, 6)) if up else math.floor(round(m / step, 6))) * step, 1)
+
+
+def estimate(xs, elapsed, factor=1.0):
+    """The minutes left (low to left: the range most finish in) from weighted past durations, given the minutes so far.
+    state: running, long (past the time first expected; no "left" when too few ever ran this long) or unknown."""
+    if not xs: return {"state": "unknown"}
+    raw0 = quantile(xs, SHOWN_Q)
+    est = {"median": quantile(xs, 0.5), "p90": quantile(xs, 0.9), "raw": raw0, "expected": tidy(raw0 * factor, True)}
+    f = math.exp(math.log(factor) * max(0.0, 1 - elapsed / CORR_FADE))
+    est["state"] = "long" if elapsed > est["expected"] else "running"
+    longer = [(m, w) for m, w in xs if m * f > elapsed]
+    if elapsed > 0 and len(longer) < MIN_LONGER: est["state"] = "long"; return est
+    est["raw"] = quantile([x for x in xs if x[0] > elapsed] or longer, SHOWN_Q)
+    left = max(quantile(longer, SHOWN_Q) * f - elapsed, 0.0)
+    low = max(quantile(longer, LOW_Q) * f - elapsed, 0.0)
+    left, low = tidy(left, True), tidy(low, False)
+    # one number is enough when the two are close
+    if left < 10 or low * 2 > left: low = left
+    return {**est, "left": left, "low": low, "total": elapsed + left, "progress": min(elapsed / (elapsed + left), CAP)}
+
+
+def fmt_min(m):
+    if m is None: return "?"
+    if m < 1: return "<1 min"
+    if m < 90: return f"{round(m)} min"
+    return f"{m / 60:.1f} h".replace(".0 h", " h")
+
+
+def fmt_range(low, high):
+    if low is None or low >= high: return fmt_min(high)
+    a, b = fmt_min(low), fmt_min(high)
+    return f"{a.split()[0]}–{b}" if a.split()[-1] == b.split()[-1] else f"{a} – {b}"
+
+
+def describe(est, durs, name):
+    if not durs: return "no finished jobs to compare with yet"
+    return f"like {len(durs)} past {name}, median {fmt_min(est['median'])}" if not name.startswith("past ") \
+        else f"like {len(durs)} {name}, median {fmt_min(est['median'])}"
+
+
+# ---------------------------------------------------------------- running now
+
+def pid_alive(pid):
+    if os.name == "nt": return True   # os.kill(pid, 0) sends Ctrl+C on Windows; the 24-hour rule below still applies
+    try:
+        os.kill(int(pid), 0); return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def running_subagents(projects, now):
+    out, cut = [], now.timestamp() - IDLE_MIN * 60
+    for p in glob.glob(os.path.join(projects, "*", "*", "subagents", "agent-*.jsonl")):
+        try: mt = os.path.getmtime(p)
+        except OSError: continue
+        if mt < cut: continue
+        meta = read_meta(p)
+        if meta.get("finished") or meta.get("stoppedByUser"): continue
+        tr = read_transcript(p)
+        if not tr: continue
+        n = len(tr["runs"]) - 1; r = tr["runs"][n]
+        out.append({"id": os.path.basename(p)[6:-6], "logId": run_id(p, n), "source": "subagent",
+                    "description": meta.get("description") or tr["prompt"][:80], "group": agent_group(meta),
+                    "agentType": meta.get("agentType", ""), "started": r["start"], "toolCalls": r["calls"],
+                    "elapsed": r["min"] + max((now - r["end"]).total_seconds() / 60, 0.0),
+                    "lastAction": tr["action"], "lastSeen": tr["last"],
+                    "kind": agent_kind(meta, tr["prompt"], n),
+                    "session": os.path.basename(os.path.dirname(os.path.dirname(p)))})
+    return out
+
+
+def running_jobs(jobs, projects, now):
+    out = []
+    for j in jobs:
+        if j.get("status") != "running": continue
+        a = parse_t(j.get("started"))
+        if not a: continue
+        if j.get("pid") and not pid_alive(j["pid"]): continue
+        if (now - a).total_seconds() > 86400: continue
+        tr = None
+        if j.get("session"):
+            hits = glob.glob(os.path.join(projects, "*", str(j["session"]) + ".jsonl"))
+            if hits: tr = read_transcript(hits[0], since=a)
+        out.append({"id": j.get("id", ""), "source": "job", "description": job_title(j)[:120], "agentType": j.get("agent", ""),
+                    "group": job_group(j),
+                    "started": a, "toolCalls": tr["calls"] if tr else 0, "lastAction": tr["action"] if tr else "",
+                    "lastSeen": tr["last"] if tr else None, "kind": job_kind(j), "session": j.get("session", "")})
+    return out
+
+
+def running_loops(lr, now):
+    out = []
+    for j in (lr or {}).get("jobs", []):
+        a = parse_t(j.get("started"))
+        if not a or (now - a).total_seconds() > 86400 or j.get("programme"): continue
+        steps = j.get("steps") or []
+        live = [s for s in steps if s.get("verdict") == "running"]
+        if not live: continue
+        s = live[-1]
+        out.append({"id": j.get("id", ""), "source": "loop", "description": (j.get("title") or j.get("id") or "")[:120],
+                    "agentType": "loop", "group": "loop", "started": a, "toolCalls": None,
+                    "elapsed": float(j.get("active_min") or 0) + max((now - (parse_t(s.get("start")) or a)).total_seconds() / 60, 0.0),
+                    "lastAction": f"step {s.get('n')}: {s.get('role')} {s.get('label') or ''}".strip(), "lastSeen": None,
+                    "kind": "loop", "session": ""})
+    return out
+
+
+# ---------------------------------------------------------------- what was shown, and how it turned out
+
+def log_path():
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.environ.get("JARVIS_PROGRESS_LOG") or os.path.join(base, "jarvis", "progress-log.json")
+
+
+def read_log():
+    """{v, open: {key: entry}, done: [entry]}. An entry: source, kind, points [[minutes in, estimated total before the
+    correction, shown total]], and once it ended min and e (when)."""
+    try:
+        with open(log_path(), encoding="utf-8") as f: d = json.load(f)
+        if d.get("v") == 1 and isinstance(d.get("open"), dict) and isinstance(d.get("done"), list): return d
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {"v": 1, "open": {}, "done": []}
+
+
+@contextlib.contextmanager
+def log_lock():
+    """True when this process may write the log; False when another one is at it (the next call notes the same things)."""
+    f = None
+    try:
+        os.makedirs(os.path.dirname(log_path()), exist_ok=True)
+        f = open(log_path() + ".lock", "a+")
+        if os.name == "nt":
+            import msvcrt; f.seek(0); msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl; fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        got = True
+    except (OSError, ImportError):
+        got = False
+    try:
+        yield got
+    finally:
+        if f: f.close()   # closing it lets go of the lock
+
+
+def results(log):
+    """The scored first estimates the correction learns from: those made in a job's first minutes."""
+    return [{"e": d["e"], "source": d["source"], "kind": d["kind"], "r": math.log(max(d["min"], 0.05) / max(d["points"][0][1], 0.05))}
+            for d in log["done"] if d["points"][0][0] <= LOG_POINTS[0]]
+
+
+def update_log(shown, hist, now):
+    """Notes the estimates of the running jobs (first seen, then at 10, 30 and 60 minutes) and scores those that ended."""
+    with log_lock() as mine:
+        if not mine: return
+        log, changed, ts = read_log(), False, now.timestamp()
+        ended = {h["source"] + ":" + h["id"]: h for h in hist}
+        live = {r["source"] + ":" + r["logId"] for r in shown}
+        for key, e in list(log["open"].items()):
+            h = ended.get(key)
+            if h and key not in live and h["min"] >= e["points"][-1][0] - 1:
+                log["done"].append({**e, "min": h["min"], "e": round(h["e"])}); del log["open"][key]; changed = True
+            elif key not in live and ts - e["t"] > LOG_OPEN_DAYS * 86400:
+                del log["open"][key]; changed = True   # stopped, failed or gone: nothing to score
+        for r in shown:
+            if r.get("total") is None: continue
+            key = r["source"] + ":" + r["logId"]; e = log["open"].get(key); m = r["elapsed"]
+            if e and not any(e["points"][-1][0] < p <= m for p in LOG_POINTS): continue
+            point = [round(m, 1), round(r["raw"], 1), round(r["total"], 1)]
+            if e: e["points"].append(point)
+            else: log["open"][key] = {"source": r["source"], "kind": r["kind"], "t": round(ts), "points": [point]}
+            changed = True
+        keep = [d for d in log["done"] if d["e"] >= ts - LOG_DAYS * 86400][-LOG_MAX:]
+        if changed or len(keep) != len(log["done"]):
+            log["done"] = keep
+            with contextlib.suppress(OSError): write_json(log_path(), log)
+
+
+def share(rs):
+    """[(shown total, actual)] → how many, % finished within the shown time, typical miss, typical shown ÷ actual."""
+    if not rs: return {"n": 0, "withinPct": None, "missMin": None, "ratio": None}
+    return {"n": len(rs), "withinPct": round(100 * sum(a <= s for s, a in rs) / len(rs)),
+            "missMin": round(statistics.median(abs(s - a) for s, a in rs), 1),
+            "ratio": round(statistics.median(s / max(a, 0.05) for s, a in rs), 2)}
+
+
+def accuracy(log, now, days):
+    ts = now.timestamp()
+    done = [d for d in log["done"] if ts - days * 86400 <= d["e"] <= ts]
+    first = lambda ds: share([(d["points"][0][2], d["min"]) for d in ds])
+    kinds, weeks = {}, {}
+    for d in done: kinds.setdefault(d["kind"], []).append(d)
+    for d in log["done"]:
+        day = dt.datetime.fromtimestamp(d["e"]).date()
+        weeks.setdefault((day - dt.timedelta(days=day.weekday())).isoformat(), []).append(d)
+    later = []
+    for a, b in zip(LOG_POINTS, LOG_POINTS[1:] + (math.inf,)):
+        s = share([(p[2], d["min"]) for d in done for p in d["points"][1:] if a <= p[0] < b])
+        if s["n"]: later.append({"atMin": a, **s})
+    return {"days": days, **first(done), "running": len(log["open"]), "later": later,
+            "weeks": [{"week": w, **first(ds)} for w, ds in sorted(weeks.items())],
+            "byKind": [{"kind": k, "label": label(k, True), **first(ds)} for k, ds in sorted(kinds.items(), key=lambda x: -len(x[1]))]}
+
+
+# ---------------------------------------------------------------- commands
+
+def opts(argv):
+    o = {"json": False, "days": 30, "now": None, "loop": True,
+         "projects": os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects"),
+         "jobs": os.environ.get("JARVIS_JOBS_DIR") or os.path.expanduser("~/.local/share/jarvis/jobs"),
+         "loop_report": os.environ.get("JARVIS_LOOP_REPORT") or os.path.expanduser("~/.claude/loop-bin/loop-report"),
+         "bdays": 14, "log": True, "cmd": "list"}
+    rest, i = [], 0
+    while i < len(argv):
+        x = argv[i]
+        def val():
+            if i + 1 >= len(argv): die(f"{x} needs a value")
+            return argv[i + 1]
+        if x in ("-h", "--help"): print(__doc__.strip()); sys.exit(0)
+        elif x == "--json": o["json"] = True
+        elif x == "--no-loop": o["loop"] = False
+        elif x == "--no-log": o["log"] = False
+        elif x in ("--projects", "--jobs", "--loop-report", "--now", "--days"):
+            v = val(); i += 1
+            if x == "--days":
+                try: o["days"] = o["bdays"] = max(1, int(v))
+                except ValueError: die("--days needs a number")
+            elif x == "--now":
+                o["now"] = parse_t(v) or die("--now needs an ISO time")
+            else: o[x[2:].replace("-", "_")] = v
+        elif x.startswith("-"): die(f"unknown option {x} (jarvis-progress --help)")
+        else: rest.append(x)
+        i += 1
+    if rest:
+        if rest[0] not in ("list", "bar", "history", "accuracy", "backtest") or len(rest) > 1:
+            die("usage: jarvis-progress [list|bar|history|accuracy|backtest] [--json] (jarvis-progress --help)")
+        o["cmd"] = rest[0]
+    o["now"] = o["now"] or dt.datetime.now(dt.timezone.utc)
+    return o
+
+
+def gather_history(o, lr):
+    jobs = job_records(o["jobs"])
+    hist = subagent_history(o["projects"], o["now"], o["days"]) + job_history(jobs, o["now"], o["days"]) + loop_history(lr)
+    for h in hist: h["s"], h["e"] = parse_t(h["start"]).timestamp(), parse_t(h["end"]).timestamp()
+    return [h for h in hist if h["e"] <= o["now"].timestamp()], jobs
+
+
+def running(o):
+    lr = loop_report(o["loop_report"], o["days"]) if o["loop"] else None
+    hist, jobs = gather_history(o, lr)
+    now = o["now"]; done = results(read_log())
+    items = running_subagents(o["projects"], now) + running_jobs(jobs, o["projects"], now) + running_loops(lr, now)
+    out = []
+    for r in items:
+        r["elapsed"] = elapsed = r["elapsed"] if "elapsed" in r else max((now - r["started"]).total_seconds() / 60, 0.0)
+        durs, name = pool(hist, r["source"], r["kind"])
+        est = {"state": "unknown"}
+        if durs:
+            est = estimate(weighted(hist, r["source"], r["kind"], r["group"], now.timestamp()), elapsed,
+                           correction(done, r["source"], r["kind"], now.timestamp()))
+        r["logId"] = r.get("logId") or r["id"]; r["total"], r["raw"] = est.get("total"), est.get("raw")
+        out.append({"id": r["id"], "source": r["source"], "description": r["description"], "agentType": r["agentType"],
+                    "kind": r["kind"], "kindLabel": label(r["kind"]),
+                    "started": r["started"].isoformat(timespec="seconds"), "elapsedMin": round(elapsed, 1),
+                    "toolCalls": r["toolCalls"], "lastAction": r["lastAction"],
+                    "lastSeen": r["lastSeen"].isoformat(timespec="seconds") if r["lastSeen"] else None,
+                    "state": est["state"], "progress": round(est.get("progress", CAP if est["state"] == "long" else 0), 3),
+                    "leftMin": est.get("left"), "leftLowMin": est.get("low"), "expectedMin": est.get("expected"),
+                    "totalMin": round(est["total"], 1) if "total" in est else None,
+                    "history": {"n": len(durs), "medianMin": round(est["median"], 1) if "median" in est else None,
+                                "p90Min": round(est["p90"], 1) if est.get("p90") is not None else None,
+                                "text": describe(est, durs, name)},
+                    "session": r["session"]})
+    if o["log"]: update_log(items, hist, now)
+    out.sort(key=lambda x: (x["leftMin"] is None, x["leftMin"] if x["leftMin"] is not None else 0, -x["elapsedMin"]))
+    return out
+
+
+def left_text(r):
+    if r["state"] == "long":
+        return "longer than usual" + (f", ~{fmt_range(r['leftLowMin'], r['leftMin'])} more" if r["leftMin"] is not None else "")
+    if r["state"] == "unknown": return "no estimate yet"
+    return f"~{fmt_range(r['leftLowMin'], r['leftMin'])} left"
+
+
+def bar_summary(items):
+    n = len(items)
+    est = [r for r in items if r["leftMin"] is not None]
+    nearest = min(est, key=lambda r: r["leftMin"]) if est else None
+    text = "Nothing running" if not n else f"{n} running" + (f" · next ~{fmt_min(nearest['leftMin'])}" if nearest else "")
+    return {"count": n, "nearestMin": nearest["leftMin"] if nearest else None,
+            "nearest": nearest["description"] if nearest else "", "text": text}
+
+
+def cmd_list(o):
+    items = running(o)
+    if o["json"]:
+        print(json.dumps({"now": o["now"].isoformat(timespec="seconds"), "count": len(items), "running": items,
+                          "summary": bar_summary(items),
+                          "accuracy": {k: v for k, v in accuracy(read_log(), o["now"], o["bdays"]).items()
+                                       if k in ("days", "n", "withinPct", "missMin")}}, indent=1, ensure_ascii=False)); return 0
+    if not items: print("Nothing running."); return 0
+    print(f"{len(items)} running\n")
+    for r in items:
+        w = 20; fill = round(r["progress"] * w)
+        bar = "█" * fill + "░" * (w - fill)
+        print(f"  {bar} {round(r['progress'] * 100):>3}%  {left_text(r):<16} {r['description']}")
+        calls = f" · {r['toolCalls']} tool calls" if r["toolCalls"] is not None else ""
+        print(f"      {r['kindLabel']} · {fmt_min(r['elapsedMin'])} in{calls}" + (f" · last: {r['lastAction']}" if r["lastAction"] else ""))
+        print(f"      {r['history']['text']}\n")
+    return 0
+
+
+def cmd_bar(o):
+    s = bar_summary(running(o))
+    print(json.dumps(s, ensure_ascii=False) if o["json"] else s["text"]); return 0
+
+
+def cmd_history(o):
+    lr = loop_report(o["loop_report"], o["days"]) if o["loop"] else None
+    hist, _ = gather_history(o, lr)
+    rows = {}
+    for h in hist: rows.setdefault((h["source"], h["kind"]), []).append(h["min"])
+    table = [{"source": s, "kind": k, "label": label(k, True), "n": len(v), "medianMin": round(statistics.median(v), 1),
+              "p90Min": round(pct(v, 0.9), 1)} for (s, k), v in sorted(rows.items(), key=lambda x: (x[0][0], -len(x[1])))]
+    if o["json"]: print(json.dumps({"days": o["days"], "kinds": table}, indent=1)); return 0
+    print(f"Finished jobs of the last {o['days']} days, by kind:\n")
+    print(f"  {'source':<9} {'kind':<26} {'jobs':>5} {'median':>8} {'p90':>8}")
+    for t in table:
+        print(f"  {t['source']:<9} {t['label']:<26} {t['n']:>5} {fmt_min(t['medianMin']):>8} {fmt_min(t['p90Min']):>8}")
+    return 0
+
+
+def cmd_accuracy(o):
+    a = accuracy(read_log(), o["now"], o["bdays"])
+    if o["json"]: print(json.dumps(a, indent=1)); return 0
+    if not a["n"]:
+        print(f"No finished job had an estimate noted in the last {a['days']} days yet ({a['running']} running are being followed)."
+              "\njarvis-progress backtest checks the estimates on the jobs already finished."); return 0
+    print(f"Last {a['days']} days: {a['withinPct']}% of {a['n']} jobs finished within the time shown when they started "
+          f"(the aim is about {round(SHOWN_Q * 100)}%), typically {fmt_min(a['missMin'])} off.")
+    for l in a["later"]:
+        print(f"  The time shown {l['atMin']} minutes in: {l['withinPct']}% of {l['n']} finished within it, typically {fmt_min(l['missMin'])} off")
+    for title, rows, name in (("week of", a["weeks"][-8:], "week"), ("kind", a["byKind"], "label")):
+        print(f"\n  {title:<26} {'jobs':>5} {'within':>7} {'off by':>8}")
+        for r in rows: print(f"  {r[name]:<26} {r['n']:>5} {r['withinPct']:>6}% {fmt_min(r['missMin']):>8}")
+    return 0
+
+
+def cmd_backtest(o):
+    """For each job that finished in the last N days, the time it would have been shown at its start and 10 and 30 minutes
+    in, from the 30 days of jobs that had finished by then, with the correction those jobs' own estimates would have
+    given. "previous" is the plain median of the kind on the same jobs. At a job's start both must have MIN_SAMPLES."""
+    lr = loop_report(o["loop_report"], o["days"] + 2 * o["bdays"]) if o["loop"] else None
+    keep = o["days"] * 86400
+    o2 = dict(o); o2["days"] = o["days"] + 2 * o["bdays"]
+    hist, _ = gather_history(o2, lr)
+    cut = o["now"].timestamp() - o["bdays"] * 86400
+    # a fortnight earlier too: what the correction would have learned by then
+    tests = sorted((h for h in hist if h["e"] >= cut - o["bdays"] * 86400), key=lambda h: h["s"])
+    done, rows, skipped = [], [], 0
+    for t in tests:
+        def at(m):
+            now_ts = t["s"] + m * 60
+            past = [h for h in hist if now_ts - keep <= h["e"] < now_ts]
+            durs, _ = pool(past, t["source"], t["kind"])
+            if not durs: return None, None
+            est = estimate(weighted(past, t["source"], t["kind"], t["group"], now_ts), m, correction(done, t["source"], t["kind"], t["s"]))
+            if m == 0: done.append({"e": t["e"], "source": t["source"], "kind": t["kind"], "r": math.log(max(t["min"], 0.05) / max(est["raw"], 0.05))})
+            longer = [d for d in durs if d > m]
+            before = statistics.median(longer) if len(longer) > 1 and (m == 0 or m <= pct(durs, 0.9)) else None
+            return est.get("total"), before
+        first = at(0)
+        if t["e"] < cut: continue
+        if first[0] is None: skipped += 1; continue
+        rows.append({"kind": t["kind"], "actual": t["min"], 0: first, **{m: at(m) for m in (10, 30) if t["min"] > m}})
+    def of(rs, m, which): return share([(r[m][which], r["actual"]) for r in rs if m in r and r[m][which] is not None])
+    by = {}
+    for r in rows: by.setdefault(r["kind"], []).append(r)
+    now_, old = of(rows, 0, 0), of(rows, 0, 1)
+    res = {"days": o["bdays"], "jobs": len(rows), "skipped": skipped,
+           "medianActualMin": round(statistics.median([r["actual"] for r in rows]), 1) if rows else None,
+           "withinShownPct": now_["withinPct"], "medianAbsErrorMin": now_["missMin"], "shownToActual": now_["ratio"], "previous": old,
+           "later": [{"atMin": m, "running": sum(m in r for r in rows), "shown": of(rows, m, 0), "previous": of(rows, m, 1)} for m in (10, 30)],
+           "byKind": [{"kind": k, "label": label(k, True), "n": len(v), "medianActualMin": round(statistics.median([r["actual"] for r in v]), 1),
+                       "withinShownPct": of(v, 0, 0)["withinPct"], "medianAbsErrorMin": of(v, 0, 0)["missMin"],
+                       "shownToActual": of(v, 0, 0)["ratio"], "previous": of(v, 0, 1)} for k, v in sorted(by.items(), key=lambda x: -len(x[1]))]}
+    if o["json"]: print(json.dumps(res, indent=1)); return 0
+    if not rows: print(f"Not enough history to back-test the last {o['bdays']} days."); return 0
+    print(f"Back-test, jobs that finished in the last {o['bdays']} days: {res['jobs']} jobs "
+          f"(median actual {fmt_min(res['medianActualMin'])}; {res['skipped']} skipped for too little history)\n")
+    print(f"  {'':<26} {'':>5} {'':>8}   {'time shown':^23}   {'median of the kind':^23}")
+    print(f"  {'':<26} {'jobs':>5} {'actual':>8}   {'within':>6} {'off by':>8} {'ratio':>6}    {'within':>6} {'off by':>8} {'ratio':>6}")
+    def line(name, n, actual, a, b):
+        cells = "   ".join(f" {str(x['withinPct']) + '%':>6} {fmt_min(x['missMin']):>8} {x['ratio']:>6}" if x["n"] else f" {'–':>6} {'–':>8} {'–':>6}" for x in (a, b))
+        print(f"  {name:<26} {n:>5} {fmt_min(actual) if actual is not None else '':>8}  {cells}")
+    line("at the start, all", len(rows), res["medianActualMin"], now_, old)
+    for l in res["later"]: line(f"{l['atMin']} minutes in", l["running"], None, l["shown"], l["previous"])
+    print()
+    for k in res["byKind"]:
+        line(k["label"], k["n"], k["medianActualMin"], of(by[k["kind"]], 0, 0), k["previous"])
+    print("\n  within: finished within the time given. ratio: time given ÷ actual, the median.")
+    return 0
+
+
+def main(argv):
+    o = opts(argv)
+    return {"list": cmd_list, "bar": cmd_bar, "history": cmd_history, "accuracy": cmd_accuracy, "backtest": cmd_backtest}[o["cmd"]](o)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

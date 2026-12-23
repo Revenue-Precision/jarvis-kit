@@ -26,8 +26,10 @@ What it does, in order:
    Intel build of Ollama on an Apple Silicon Mac is skipped: it runs without the GPU.) On Linux it uses the Ollama
    you have; install it from [ollama.com/download](https://ollama.com/download) first.
 2. **A model that fits.** By this computer's memory: under 12 GB `qwen3.5:2b`, under 16 GB `qwen3.5:4b`, under 48 GB
-   `qwen3.5:9b`, otherwise `qwen3.5:35b`. On 16 GB that is the stronger 9B (see what we measured, below); when it is
-   slow beside your apps, take the smaller one. Another one: `--model NAME` (the list is on ollama.com/library), or
+   `qwen3.5:9b`, otherwise `qwen3.5:35b`. On 16 GB that is the stronger 9B (see what we measured, below). It then
+   measures it, and **when a size it picked writes under 12 tokens a second here it steps down** (9B → 4B → 2B) and
+   measures again: what counts is the memory that is free beside your open apps, not the memory the computer has. A
+   model you name yourself is kept, with a warning. Another one: `--model NAME` (the list is on ollama.com/library), or
    `JARVIS_LOCAL_MODEL=NAME` in `~/.config/jarvis/kit.env`. It is a download of a few GB.
 3. **Room for a conversation.** It makes a copy called `jarvis-local` with a 32,768-token window (Ollama's default is
    4,096).
@@ -38,6 +40,13 @@ What it does, in order:
      files, a two-line instruction in place of Claude Code's own).
 5. **Measured.** It times one answer and says how many tokens a second you get. Under about 12, it tells you to try
    a smaller model.
+
+With `--routing` it also sends **five calls that are only text** to this computer, with Claude as the fallback when
+the model isn't running or fails: `brief-say` (the brief read aloud), `eod` (the day wrap), `whereami` ("where was
+I?"), `insights` (usage tips) and `interview` (the daily question). They read your own day (tasks, commits, jobs), so
+they also never leave your Mac. A rule you already set for one of them is kept. Everything that uses tools, the web,
+your screen or acts on something stays on Claude: the voice's quick brain, jobs, agents, the brief itself (Gmail,
+Calendar), routines (a wrong schedule would run at the wrong time), pull request reviews.
 
 Then, unless you passed `--routing`:
 
@@ -61,6 +70,10 @@ jarvis-models savings               # after a few days: how many calls never tou
 - **Memory decides everything.** A model that fits in *free* memory writes 20 tokens a second or more on a 16 GB M3;
   one that doesn't fit writes 1 or 2. Bigger models "squeezed" to fit (flash-split builds that read from the SSD) were
   unusable on that Mac. Pick the size that fits beside your open apps, not the biggest that loads.
+- **...but only when it is free.** On a 16 GB M6 running a browser, the scheduled agents and a few services (7% of
+  memory free, December 2026), the 9B wrote 4 tokens a second and made the whole Mac swap; a real day wrap took 5½
+  minutes. The 4B there: 21 tokens a second, the same 7 of 8 short checks right (both missed the same date sum), the
+  day wrap in 6 to 11 seconds, and better Portuguese. That is why a slow pick now steps down by itself.
 - **On 16 GB the 9B earns its place.** On that M3, with the usual apps open, `qwen3.5:9b` got 16 of 16 short
   checkable questions right (sums, dates, extraction, translation) where `qwen3.5:4b` got 12, at 19 tokens a second
   against 23, using 7.9 GB against 4.9 GB. That is why 16 GB gets the 9B. `setup-local` tells you the speed it
@@ -126,7 +139,7 @@ Your models have names of your own:
 |---|---|---|
 | `fast` | quick and cheap, for small things | Claude Haiku (`claude-haiku-5-5`) |
 | `balanced` | the everyday model | Claude Sonnet (`claude-sonnet-5-5`) |
-| `deep` | the strongest, for hard work | Claude Opus (`claude-opus-5-5`) |
+| `deep` | the strongest, for hard work | Claude Opus (`claude-opus-5-6`) |
 | `local` | a model on this computer | `qwen3-coder` through Ollama, **switched off** |
 
 A local model is still run by Claude Code: Jarvis points Claude Code at a server on your computer instead of at

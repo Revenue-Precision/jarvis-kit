@@ -9,6 +9,12 @@
 .local/share/jarvis-wake/*
 # Linux-only scripts
 .local/bin/jarvis-crashfix
+.local/bin/jarvis-close-app
+.local/bin/jarvis-fix-screenshare
+.config/systemd/user/xdg-desktop-portal.service.d/*
+.local/bin/jarvis-gh-token-env
+.local/bin/jarvis-sweep
+.local/bin/jarvis-kit-automerge
 .local/bin/jtask-menu
 # Not on Windows yet: the desktop-bound helpers
 .local/bin/jarvis-clip-hook
@@ -17,6 +23,9 @@
 .local/bin/jarvis-yt
 # ...and their units. Every other unit file is installed as it is: Task Scheduler tasks are made from them.
 .config/systemd/user/jarvis-crashfix.service
+.config/systemd/user/jarvis-gh-token-env.service
+.config/systemd/user/jarvis-sweep.*
+.config/systemd/user/jarvis-kit-automerge.*
 .config/systemd/user/jarvis-wake.service
 .config/systemd/user/jarvis-gestures.service
 .config/systemd/user/jarvis-power.service
@@ -41,3 +50,13 @@
 .config/systemd/user/jarvis-watchdog*
 .config/systemd/user/jarvis-loop*
 .config/systemd/user/jarvis-human*
+# Came with the one code base on 17/12/2026 and not run on Windows yet (PARITY.tsv: later)
+.local/bin/jarvis-image
+.local/bin/jarvis-growth
+.config/systemd/user/jarvis-growth*
+.local/bin/jarvis-liability-scan
+.config/systemd/user/jarvis-liability-scan*
+.local/bin/jarvis-better
+.config/systemd/user/jarvis-better*
+.local/bin/jarvis-manager
+.config/systemd/user/jarvis-manager*
