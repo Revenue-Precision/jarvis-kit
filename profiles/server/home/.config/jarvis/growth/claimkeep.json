@@ -1,0 +1,65 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "claimkeep",
+  "title": "ClaimKeep (work out EU261/UK261 flight compensation, then buy a claim-letter kit for £12 / €14)",
+  "enabled": true,
+  "priority": 6,
+  "loop_product": "claimkeep",
+  "repo": "Revenue-Precision/claimkeep",
+  "checkout": "~/Work/claimkeep",
+  "base": "dev",
+  "owner": "Alex",
+  "reviewer": "",
+  "days": [
+    2
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "unknown: no table or event records a sale; the kit is sold through a Stripe payment link (NEXT_PUBLIC_STRIPE_LINK_GBP / _EUR in src/components/claim-workspace.tsx)",
+  "revenue_metric": "paid kits (Stripe payments of £12 / €14)",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "GB/EU",
+      "language": "en",
+      "site": "unknown: no live address found",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "unknown: the app has no database",
+        "note": "Everything runs in the browser; there is nothing to query"
+      },
+      "search_console": "unknown: not verified",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "none yet",
+    "tabs": [
+      "none yet"
+    ],
+    "never": [],
+    "read_api": "none yet",
+    "agent_login": "none yet"
+  },
+  "tables": [],
+  "funnel": [
+    {
+      "step": "check a flight, open the kit, pay",
+      "event": "unknown: no events are recorded anywhere in the code"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [
+    "airline pages (/airlines/<slug>): airline-specific opening text vs today's shared calculator headline, once events exist",
+    "unlock panel: wording of the £12 / €14 button, once events and payment work"
+  ],
+  "consent": {
+    "transactional": "always (none exists today: the app collects no email address on a server)",
+    "marketing": "opt-in only, with unsubscribe; UK and EU visitors"
+  },
+  "follow_up_flows": [],
+  "scheduler": "our own servers, never Vercel crons"
+}

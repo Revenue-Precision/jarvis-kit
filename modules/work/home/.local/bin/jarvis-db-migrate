@@ -7,6 +7,9 @@
   jarvis-db-migrate apply --project REF FILE [--name PATH] [--snapshot-dir DIR] [--json]
                                                classify, snapshot the tables it touches (read-only), apply it, then
                                                check that what it creates is there
+  … classify/apply --additive-only             stricter (a lane without reviewers): only what adds passes. New tables, columns,
+                                               indexes, policies, functions and rows, and filling a column the same file adds.
+                                               Rewriting rows, a new NOT NULL on an old column or taking access away doesn't
 
 How: the Supabase Management API (POST /v1/projects/<ref>/database/query) with a personal access token. The token is
 read from, in order: SUPABASE_ACCESS_TOKEN in the environment, ~/.config/jarvis/secrets.env or
@@ -118,6 +121,46 @@ def classify(sql):
     return False, "additive"
 
 
+def not_additive(sql):
+    """(True, why) unless the file only adds: new tables, columns, indexes, policies and functions, new rows, and filling a
+    column this same file adds. Dropping something the file itself creates again (a policy, a trigger) is fine."""
+    bad, why = classify(sql)
+    if bad:
+        return bad, why
+    nocomments = re.sub(r"--[^\n]*", " ", re.sub(r"/\*.*?\*/", " ", sql, flags=re.S))
+    texts = [strip_sql(sql)] + [re.sub(r"'(?:[^']|'')*'", "''", m.group(2)) for m in re.finditer(r"(?is)\bdo\s+(\$[A-Za-z_]*\$)(.*?)\1", nocomments)]
+    low = re.sub(r"\s+", " ", " ; ".join(texts).lower()).replace('"', "")
+    added = {}
+    for m in re.finditer(r"\balter table (?:if exists )?(?:only )?([\w.]+)([^;]*)", low):
+        added.setdefault(qualified(m.group(1)), set()).update(re.findall(r"\badd (?:column )?(?:if not exists )?(\w+)", m.group(2)))
+    made = {qualified(m.group(1)) for m in re.finditer(r"\bcreate table (?:if not exists )?([\w.]+)", low)}
+    for m in re.finditer(r"\bdrop (policy|trigger|function|view|materialized view|index|constraint|default|not null|identity|expression)\b(?: if exists)? ?([\w.]*)", low):
+        kind, name = m.groups()
+        again = (rf"\b(?:add constraint|create (?:or replace )?(?:unique |materialized )?{re.escape(kind)}(?: concurrently)?(?: if not exists)?) (?:[\w]+\.)?{re.escape(name.split('.')[-1])}\b")
+        if kind in ("default", "not null", "identity", "expression") or not re.search(again, low):
+            return True, f"drops a {kind} ({name})" if name and kind not in ("default", "not null") else f"drops a {kind}"
+    for m in re.finditer(r"(?<!do )(?<!for )(?<!before )(?<!after )(?<!or )(?<!on )\bupdate (?:only )?([\w.]+)(?: (?:as )?\w+)? set ([^;]*)", low):
+        cols = set(re.findall(r"(?:^|,) ?(\w+) ?=", re.split(r"\b(?:where|from)\b", m.group(2))[0]))
+        table = qualified(m.group(1))
+        if table not in made and not (cols and cols <= added.get(table, set())):
+            return True, f"rewrites rows of {table} (UPDATE)"
+    if re.search(r"\bdo update set\b", low):
+        return True, "may rewrite rows that are there (ON CONFLICT DO UPDATE)"
+    fresh = made | {qualified(m.group(1)) for m in re.finditer(r"\bcreate (?:or replace )?(?:function|view|materialized view|sequence) (?:if not exists )?([\w.]+)", low)}
+    for m in re.finditer(r"\brevoke [^;]*? on (?:table |function |sequence )?([\w.]+)", low):   # closing what this file opens is fine
+        if qualified(m.group(1)) not in fresh:
+            return True, f"takes access away from {m.group(1)} (REVOKE)"
+    for rx, why in ((r"\bmerge into\b", "rewrites rows (MERGE)"), (r"\bdisable row level security\b", "switches row security off"),
+                    (r"\balter (?:column )?\w+ set not null\b", "makes a column required"), (r"\bset schema\b", "moves something to another schema")):
+        m = re.search(rx, low)
+        if m:
+            col = re.search(r"alter (?:column )?(\w+) set not null", m.group(0))
+            if col and any(col.group(1) in c for c in added.values()):
+                continue
+            return True, why
+    return False, "additive"
+
+
 def qualified(name):
     name = name.replace('"', "")
     return name if "." in name else "public." + name
@@ -217,10 +260,10 @@ def snapshot(ref, tok, tables, folder, max_rows):
     return True, ""
 
 
-def apply(ref, path, name, snap_root, max_rows):
+def apply(ref, path, name, snap_root, max_rows, strict=False):
     sql = Path(path).read_text(encoding="utf-8")
     name = name or Path(path).name
-    bad, why = classify(sql)
+    bad, why = (not_additive if strict else classify)(sql)
     if bad:
         return {"state": "person", "reason": f"{why}: a person applies it, after a backup"}
     tok = token()
@@ -254,7 +297,8 @@ def main(a):
         return 0
     cmd, rest = a[0], a[1:]
     as_json = "--json" in rest
-    rest = [x for x in rest if x != "--json"]
+    strict = "--additive-only" in rest
+    rest = [x for x in rest if x not in ("--json", "--additive-only")]
     if cmd == "token":
         ok = bool(token())
         print("a Supabase access token is set here" if ok else
@@ -262,7 +306,7 @@ def main(a):
               "JARVIS_SUPABASE_VAULT_ITEM in kit.env naming the vault item that holds it")
         return 0 if ok else 1
     if cmd == "classify" and rest:
-        bad, why = classify(Path(rest[0]).read_text(encoding="utf-8"))
+        bad, why = (not_additive if strict else classify)(Path(rest[0]).read_text(encoding="utf-8"))
         print(json.dumps({"destructive": bad, "reason": why}) if as_json else ("destructive: " if bad else "") + why)
         return 3 if bad else 0
     if cmd == "apply":
@@ -280,7 +324,7 @@ def main(a):
             return 1
         root = Path(opts.get("--snapshot-dir") or HOME / ".local/state/jarvis/db-snapshots")
         max_rows = int(kit_env().get("JARVIS_DB_SNAPSHOT_MAX_ROWS", "20000") or 20000)
-        r = apply(ref, files[0], opts.get("--name", ""), root, max_rows)
+        r = apply(ref, files[0], opts.get("--name", ""), root, max_rows, strict)
         if as_json:
             print(json.dumps(r, ensure_ascii=False))
         else:

@@ -4,7 +4,9 @@ release: jarvis-loop and jarvis-release) → measure → learn. docs/sops/growth
 schedules the agent steps and posts the weekly report. No AI in here: each step is one Claude run (jarvis-claude).
 
   jarvis-growth [tick] [--dry]      what the timer runs (weekdays 06:30): measure, then every product's daily lanes,
-                                    the weekly review on Monday, the follow-up review on Tuesday and Thursday
+                                    the weekly review on Monday, the follow-up review on Tuesday and Thursday.
+                                    A product (or one lane) with "days": [0, 3] runs only then (0 = Monday), and one with
+                                    "steps": ["measure", "lane"] runs only those
   jarvis-growth run <step> [product] [lane] [--dry]
                                     one step now: lane | measure | weekly | followup (product/lane default: all)
   jarvis-growth prompt <step> <product> [lane]   print the prompt a step would get (nothing runs)
@@ -18,7 +20,8 @@ machine where jarvis-release is enabled (the release machine, which already merg
 it off anywhere. Elsewhere a tick does nothing, so the timer is harmless on every other install.
 
 Products: <product>.json in the kit clone's profiles/server/home/.config/jarvis/growth/ (the team's products, updated
-with the kit) and in ~/.config/jarvis/growth/ (yours; same name wins). Names starting with _ are templates. A product whose checkout
+with the kit) and in ~/.config/jarvis/growth/ (yours; same name wins). A project that is paused or retired in better.json
+(jarvis-better) is off here too, whatever its config says. Names starting with _ are templates. A product whose checkout
 isn't on this machine is skipped and named in doctor and in the weekly report.
 Guardrails (also in every prompt): weekdays only; agents only read live data and the databases (read-only
 sessions: PGOPTIONS default_transaction_read_only), write Hub cards, notes and reports; code changes only as cards
@@ -121,8 +124,30 @@ REQUIRED = ("product", "title", "loop_product", "repo", "checkout", "conversion"
             "funnel", "test_log", "consent")
 
 
+def better():
+    """better.json (jarvis-better): the team's rules and the projects that are paused or retired."""
+    conf = {"rules": {}, "off": {}}
+    here = CONF_DIRS[0].parent / "better.json" if CONF_DIRS else None
+    for f in ([os.environ["JARVIS_BETTER_CONF"]] if os.environ.get("JARVIS_BETTER_CONF") else [here, H / ".config/jarvis/better.json"]):
+        try:
+            d = json.load(open(f, encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        conf["rules"].update(d.get("rules") or {})
+        for p in d.get("projects", []):
+            keys = {p.get("key"), p.get("product")} - {None}
+            for k in keys:
+                if p.get("retired"):
+                    conf["off"][k] = f"retired: {p['retired']}"
+                elif p.get("enabled") is False:
+                    conf["off"][k] = "paused in better.json"
+                elif "enabled" in p:
+                    conf["off"].pop(k, None)
+    return conf
+
+
 def products(only=None, all_=False):
-    out, files = [], {}
+    out, files, off = [], {}, better()["off"]
     for d in CONF_DIRS:   # later folders win for the same file name (your own config over the team's)
         for f in glob.glob(str(d / "*.json")):
             files[Path(f).name] = f
@@ -137,13 +162,29 @@ def products(only=None, all_=False):
         p["_checkout"] = Path(os.path.expanduser(p.get("checkout", "")))
         if only and p.get("product") != only:
             continue
+        p["_off"] = off.get(p.get("product"), "")
+        if p["_off"] and not all_:
+            continue
         if all_ or p.get("enabled"):
             out.append(p)
     return sorted(out, key=lambda p: (p.get("priority", 9), p.get("product", "")))
 
 
+def on_day(item, now):
+    """Its "days" (0 = Monday), or every day the loop runs."""
+    return "days" not in item or now.weekday() in item["days"]
+
+
+def unknown(v):
+    return not v or str(v).lower().startswith("unknown")
+
+
 def problems(p):
     out = [f"missing {k}" for k in REQUIRED if not p.get(k)]
+    for x in [p, *p.get("lanes", [])]:
+        if "days" in x and not (isinstance(x["days"], list) and x["days"] and all(isinstance(d, int) and 0 <= d <= 6 for d in x["days"])):
+            out.append(f"{x.get('key', 'product')}: days is a list of 0 (Monday) to 6")
+    out += [f"unknown step {s}" for s in p.get("steps", []) if s not in STEPS]
     if not (p["_checkout"] / ".git").exists():
         out.append(f"no checkout at {p.get('checkout')} (skipped on this machine)")
     for ln in p.get("lanes", []):
@@ -213,17 +254,26 @@ def due_measurements(p, today):
 
 # ---------------------------------------------------------------- prompts
 def rules(p):
+    team = better()["rules"]
+    yes = " or ".join(team.get("approvers") or [])
+    if yes:   # the team's way: only money waits for a person
+        money = (f"""- A price, a plan, a paywall rule, a refund rule or anything that spends money: make the card in stage "Idea" with your proposal and the exact change or cost, then one update_task on it: stage "Approved", blocked true, assignee "{team['approvers'][0]}", qa {{"blocked_reason": "money", "money": "<the change or cost in one sentence>", "human": [{{"id": "money", "kind": "decision", "text": "<the question, yes or no>"}}]}}, and a comment "💶 Waiting for a yes from {yes}: …". The loop builds it only after a yes.
+- Legal wording and consent texts don't wait for a person: say in the spec that the builder follows the loop-legal checklist, and make the card Approved. An email flow is built and merged the same way, but its first send to a new group of customers is started by a person: the spec says so.""")
+    else:
+        money = f"""- Prices, paywall rules, refunds, anything that spends money, a first send to a new email segment, and anything legal: a card in stage "Idea" assigned to {p.get('reviewer', 'the reviewer')} with your proposal ("*{p.get('reviewer', 'a person')} decides*"), never Approved."""
+    gaps = "" if not any(unknown(ln.get("site")) or unknown(ln.get("search_console")) or unknown((ln.get("data") or {}).get("db_env")) for ln in p.get("lanes", [])) else """
+- The config marks some things "unknown" or leaves them empty (a site, Search Console, a database URL). Don't guess them and don't measure something else in their place: work from what you can open, and say in the report what is missing."""
     return f"""Read first, and follow exactly: {SOP} (the growth loop: process, roles, test log, measurement, guardrails) and {SKILL} (A/B tests).
 Product config (data sources, admin tabs, funnel, consent, test order): {p['_file']}
 Your notes for this product (what earlier runs learned; read them, then add today's learnings at the end, dated): {NOTES / p['product'] / 'notes.md'}
 Guardrails, never broken:
 - Read-only on everything live: sites as a normal visitor, admin through the agent account or read key only, databases only through read-only sessions (PGOPTIONS is set to default_transaction_read_only=on; SELECT only). Never write to a database, Stripe, Resend, Vercel or DNS.
-- You don't edit any repo. Code, copy and content changes become Hub cards (product "{p['loop_product']}") that jarvis-loop builds into dev, one builder per repo; a person releases.
-- Prices, paywall rules, refunds, anything that spends money, a first send to a new email segment, and anything legal: a card in stage "Idea" assigned to {p.get('reviewer', 'the reviewer')} with your proposal ("*{p.get('reviewer', 'a person')} decides*"), never Approved.
+- You don't edit any repo. Code, copy and content changes become Hub cards (product "{p['loop_product']}") that jarvis-loop builds into dev, one builder per repo; releases go out separately.
+{money}
 - Never email, message or test on real customers outside the product's own normal flows. Never request sign-in links or start checkouts with real addresses. Never start a paid render, AI reading or anything in admin that calls a model. No pre-reading of zones with AI, ever.
 - No AI spend in product code or bulk jobs without a $ estimate a person accepts. Scheduled work only on our own servers or the release machine: never Vercel crons, never paid Vercel add-ons.
 - Never print secrets. Never invent a number: no data means "we don't know" and a card to get the data.
-- Every card you create: source_key "growth:{p['product']}:<short-slug>" (a repeat is skipped), product "{p['loop_product']}", a title that starts with the lane in brackets when it's lane-specific (e.g. "[pt] …"), hypothesis, metric (the one deciding number, its baseline with the date range, the expected move, and "read N days after release"), size S or M (split anything bigger), spec (definition of done incl. the measurement), and stage Approved (the loop may build it; assignee "{p.get('builder') or 'Jarvis'}") or Idea (a person decides). Leave not_before empty: in jarvis-loop it holds the build back, so set it only when the card must wait (e.g. until a running test on the same page ends). Check existing cards first (query_table tasks, filters product) and comment on an existing card instead of making a near-duplicate."""
+- Every card you create: source_key "growth:{p['product']}:<short-slug>" (a repeat is skipped), product "{p['loop_product']}", a title that starts with the lane in brackets when it's lane-specific (e.g. "[pt] …"), hypothesis, metric (the one deciding number, its baseline with the date range, the expected move, and "read N days after release"), size S or M (split anything bigger), spec (definition of done incl. the measurement), and stage Approved (the loop may build it; assignee "{p.get('builder') or 'Jarvis'}") or Idea (a person decides). Leave not_before empty: in jarvis-loop it holds the build back, so set it only when the card must wait (e.g. until a running test on the same page ends). Check existing cards first (query_table tasks, filters product) and comment on an existing card instead of making a near-duplicate.{gaps}"""
 
 
 def lane_prompt(p, ln, today):
@@ -274,7 +324,7 @@ def followup_prompt(p, today):
 {rules(p)}
 The follow-up flows this product should have: {json.dumps(p.get('follow_up_flows', []), ensure_ascii=False)}. Consent rules: {json.dumps(p.get('consent', {}), ensure_ascii=False)}. Scheduler: {p.get('scheduler', 'our own servers')}.
 1. Count, for the last 30 days per lane: abandoned checkouts (started, not paid), how many left an email with consent, recovery emails sent, recovered sales; accounts that signed up and never bought; buyers who got nothing after the receipt. Use the tables and the admin Demand/Sales tabs; Resend is the only email log (read-only API).
-2. For each flow: exists? automated? consent captured where the law needs it? unsubscribe and List-Unsubscribe? in every language of the product? measured (sent → opened/clicked → recovered or reviewed)? Each gap becomes a card: the builder writes templates in every language, the code, the tests and the schedule line for our server (never a Vercel cron); every new segment's first send and any consent wording: a legal-review step in the spec and stage Idea for a person.
+2. For each flow: exists? automated? consent captured where the law needs it? unsubscribe and List-Unsubscribe? in every language of the product? measured (sent → opened/clicked → recovered or reviewed)? Each gap becomes a card: the builder writes templates in every language, the code, the tests and the schedule line for our server (never a Vercel cron); every new segment's first send and any consent wording: a legal-review step in the spec, {"the loop-legal checklist, and stage Approved" if better()["rules"].get("approvers") else "and stage Idea for a person"}.
 3. Every email flow is measured against a holdout (the test-log entry: a fixed share of eligible people, e.g. 20%, gets no email; deciding metric: recovered sales or review replies per eligible person). Propose it in the card; the weekly review starts it.
 4. Never send anything yourself, never export customer emails, never put personal data in a card or report (counts only).
 5. Learn: append to your notes.
@@ -479,6 +529,8 @@ def tick(only_step=None, only_product=None, only_lane=None, forced=False):
                        f"Fix (once): `gh repo clone {p['repo']} {p.get('checkout')}`, then `jarvis-growth doctor`.")
             continue
         for step in steps:
+            if not only_step and (step not in p.get("steps", STEPS) or not on_day(p, now)):
+                continue
             if step == "measure":
                 due = due_measurements(p, today)
                 if due == [] and not only_step:
@@ -486,6 +538,8 @@ def tick(only_step=None, only_product=None, only_lane=None, forced=False):
                 run_step("measure", p, prompt=measure_prompt(p, due, today))
             elif step == "lane":
                 for ln in lanes_of(p, only_lane):
+                    if not only_step and not on_day(ln, now):
+                        continue
                     run_step("lane", p, ln["key"], prompt=lane_prompt(p, ln, today))
             elif step == "weekly":
                 rf = STATE / "weekly" / f"{today}-{p['product']}.md"
@@ -505,14 +559,14 @@ def status(as_json=False):
     st = load_state()
     ps = products(all_=True)
     if as_json:
-        print(json.dumps({"host": is_host, "why": why, "products": [{"product": p["product"], "enabled": p.get("enabled"),
+        print(json.dumps({"host": is_host, "why": why, "products": [{"product": p["product"], "enabled": bool(p.get("enabled")) and not p.get("_off"),
               "lanes": [l["key"] for l in p.get("lanes", [])], "problems": problems(p)} for p in ps],
               "last_runs": st.get("runs", [])[-20:]}, indent=1)); return 0
     print(f"growth loop · host: {'yes' if is_host else 'no'} ({why})")
     for p in ps:
         pr = problems(p)
-        print(f"  {p['product']:<11} {'on ' if p.get('enabled') else 'off'} lanes {','.join(l['key'] for l in p.get('lanes', []))}"
-              + (f"  ✗ {'; '.join(pr)}" if pr else ""))
+        print(f"  {p['product']:<16} {'off' if p.get('_off') or not p.get('enabled') else 'on '} lanes {','.join(l['key'] for l in p.get('lanes', []))}"
+              + (f"  ({p['_off']})" if p.get("_off") else "") + (f"  ✗ {'; '.join(pr)}" if pr else ""))
     for r in st.get("runs", [])[-12:]:
         print(f"  {r['at']}  {r['step']:<8} {r['product']:<11} {r.get('lane') or '':<4} {r['result']}")
     return 0
@@ -545,7 +599,7 @@ def main():
         for p in products(all_=True):
             pr = problems(p)
             bad += any(not x.startswith("no checkout") for x in pr)
-            print(f"{p['product']} ({Path(p['_file']).name}): {'enabled' if p.get('enabled') else 'off'}, lanes "
+            print(f"{p['product']} ({Path(p['_file']).name}): {'off (' + p['_off'] + ')' if p.get('_off') else 'enabled' if p.get('enabled') else 'off'}, lanes "
                   f"{', '.join(l['key'] for l in p.get('lanes', []))}" + ("".join(f"\n  ✗ {x}" for x in pr) or "\n  ✓ complete"))
         return 1 if bad else 0
     if CMD == "doctor":

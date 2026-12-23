@@ -4,10 +4,10 @@ For Fil, who sets it up. One macOS user per lane, each signed in to that person'
 
 | macOS user | Lane | Builds | Reviews |
 |---|---|---|---|
-| `jarvis-alex` | `alex` | Fil's products (PGOU first, then PDM, DE, FR) | Alex |
-| `jarvis-sam` | `sam` | Amparo, Citius Express, Contratos na Hora | Sam |
+| `jarvis-alex` | `alex` | every project in `better.json` | nobody: what passes merges into `dev` ([agent-loop.md](agent-loop.md), "Without reviewers") |
+| `jarvis-sam` (optional) | `sam` | Amparo, Citius Express, Contratos na Hora, on a second subscription | nobody, the same rules |
 
-Fil's own products are built in Alex's lane: Fil owns them and Alex reviews them. A `jarvis-fil` lane is only needed if Fil wants his own builds on his own subscription.
+Alex or Fil is asked only about a price or spending.
 
 ## 1. Create the users (once, as Fil)
 - System Settings → Users & Groups → Add User. Create `jarvis-alex` and `jarvis-sam` (standard users), each with its own password, kept in the team's password manager.
@@ -93,6 +93,40 @@ jarvis-loop launchd --install   # ~/Library/LaunchAgents/com.jarvis.loop.<lane>.
 ## 7. Turn the laptops' autopilot off for these products
 - **The problem:** a laptop's `jarvis-autopilot` works from BACKLOG.md, not the Hub. Two loops on the same product would double the work. (Claims make a double start on the same *card* harmless, but autopilot doesn't claim.)
 - **The fix:** remove the lane's products from `~/.config/jarvis/autopilot.json` on the laptops (`"agents"`).
+
+## 8. The 1% loop (`jarvis-better`) on this machine
+It gives every project its one task a day, so it runs where the growth loop runs, 7 days a week, and on one computer only. Do this once, in this order. `<mini>` is the id that `jarvis-better host` prints on the Mac mini.
+
+**On the mini:**
+```sh
+jarvis-kit update
+jarvis-better host                              # prints this computer's id, and which one has the loop now
+jarvis-better checkouts --make                  # clones the repos that are missing and adds their agents
+jarvis-better checkouts                         # what is left: run `jarvis-agent seed <name>` for each one it names
+# the lane that builds every project, keeping whether the loop is on or off here
+f=~/.config/jarvis/loop.json; cp $f $f.before
+jq -s '.[0] * .[1] * {enabled: .[0].enabled}' $f.before ~/Work/jarvis-kit/profiles/server/home/.config/jarvis/loop-lanes/alex.json > $f
+jarvis-loop config && jarvis-loop doctor        # no ✗
+systemctl --user enable --now jarvis-better-morning.timer jarvis-better-evening.timer jarvis-loop.timer
+jarvis-better doctor                            # everything ✓ except "it has the loop"
+jarvis-better morning --dry                     # today's task of every project; writes nothing
+```
+- Copy `~/.config/jarvis/better-data.json` from the computer that ran the loop until now, with the keys it names. Without it, those projects' numbers are "not measured yet".
+- `gh`, `claude` and the `hub` server in `~/.claude.json` must be signed in for the user the timers run as.
+
+**On the computer that has the loop now:**
+```sh
+jarvis-better host give <mini>                  # from this moment only the mini may run it
+```
+
+**The first good run** is the next 07:30. On any computer:
+- `jarvis-better host` shows the mini and today's run;
+- `jarvis-better show` has an aim today for every project;
+- on the Hub, each project has one Approved card, and the loop starts building them.
+
+**Then, on the old computer,** once that has been seen: `JARVIS_BETTER_HOST=0` in `kit.env`, take out `JARVIS_BETTER_BUILD`, and run `systemctl --user disable --now jarvis-better-morning.timer jarvis-better-evening.timer`. If it runs a build lane of its own, switch it off (`jarvis-loop off`) or give its `loop.json` the same rules, else its PRs still wait for a reviewer.
+
+If the mini goes wrong: `jarvis-better host give <the old computer>` on the mini, or `jarvis-better host take --force` on the old one when the mini is off.
 
 ## Notifications
 - **On the mini, nothing pops up.** With `JARVIS_NOTIFIER="file"`, notices go to `~/.local/state/jarvis/inbox.md`.
