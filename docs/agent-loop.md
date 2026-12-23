@@ -7,9 +7,11 @@ The agent loop turns approved cards on the Hub board into reviewed pull requests
 
 **Who works on what:** each person's own Jarvis, on their own computer, works the cards assigned to that person. The team's Jarvis account (its own email and its own machine, the Mac mini; "the box" by any other name is that same machine) works the cards assigned to Jarvis.
 
+**Without reviewers.** A lane with `"reviewers": false` merges by itself what passes its checks. That is how Revenue Precision works; see [below](#without-reviewers). The default is a lane with reviewers, as described first.
+
 **Revenue Precision's lanes** run on a shared Mac mini, one macOS user per person.
 - Each user is signed in to that person's own Claude subscription, with Opus as the main model.
-- Alex's lane builds Fil's products, and Alex reviews them. Sam's lane builds Amparo, Citius Express and Contratos na Hora.
+- Alex's lane builds every project in `better.json`. Sam's lane, when it is on, helps with Amparo, Citius Express and Contratos na Hora.
 - Setup is in **[loop-mac-mini.md](loop-mac-mini.md)**.
 
 ## What happens to a card
@@ -40,6 +42,27 @@ An agent writes what only a person can do under "## For <reviewer>" or "## Decis
 - **The next build is told** what it asked and what the answer was.
 
 Steps that don't block the build, like a destructive DB step to run after the merge, are copied into the person's own list once. They stay there after the card is done.
+
+### Without reviewers
+`"reviewers": false` in `loop.json` (default `true`). A passing PR merges into `dev` and nobody has to look at it.
+
+| Before the merge | What happens when it fails |
+|---|---|
+| **Secrets guard** | back to the builder; no model sees the diff |
+| **Database:** only additive migrations (new tables, columns, indexes, or filling a column the same file adds). None at all for a product with `"db": "hands_off"` | back to the builder: "only additive changes go in" |
+| **AI review** of the whole diff; one over 150 kB is read in parts. The second reviewer's blockers count too when they quote the diff | back to the builder with the blockers. When a reviewer fails to answer, the PR waits and is read again: it never merges unread |
+| **Tests:** GitHub's checks when the repo has them, else the Stop hook's record that the repo's checks passed on exactly that commit. A Vercel deploy blocked for its author doesn't count | back to the builder |
+| **Conflicts** with `dev` | back to the builder |
+
+- **Nothing else holds a merge:** no cap on open reviews, and no hold for size, protected paths, keywords or an open question. Protected paths and size only tell the AI review where to look hardest.
+- **Questions don't wait.** They are posted on the card. A build that stops to ask is told to take its own recommendation.
+- **Only money waits.** A changed price (seen in the diff or by the review), or anything that would spend, blocks the card and assigns it to the first of `"approvers"`. All of them are told, in For you and in `"money_channel"`. An approver ticks it off in For you or comments "yes", and the loop merges it. "No" sends it back to Idea. Anybody else's yes, or only unblocking the card, isn't one.
+- **A card that keeps failing** rests until the next day after `max_attempts`, and goes back to Idea after 3 such days. It is never handed to a person.
+- **Large cards** are built in parts: the first complete part, then one follow-up card with what is left.
+- **`dev` first:** before a build, `dev` is made from the release branch if the repo has none, and brought up to date when production has files it lacks. Never forced.
+- **`"release_pr": false`:** no release PR after each merge; `jarvis-release` opens one a week.
+- A project paused or retired in `better.json` is never built, whatever `loop.json` says.
+- `jarvis-loop simulate --no-reviewers` plays all of this on a fake world.
 
 ### Limits and guardrails
 

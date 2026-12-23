@@ -183,3 +183,51 @@ check "open_release_prs: looks again only every 30 minutes; the org list is cach
 jq '.release_scope = "listed" | .open_release_prs = false' "$HR/.config/jarvis/release.json" > "$FR/c" && cp "$FR/c" "$HR/.config/jarvis/release.json"
 : > "$FR/scope-gh.log"; out=$(S run)
 check "default (listed): only the repos in release.json" "! grep -q 'acme/extra' '$FR/scope-gh.log'"
+
+# weekly releases (release_day, or better.json's rules when its org is this one): one dev -> production PR a week per repo
+FW=$T/fake-weekly; mkdir -p "$FW"; cp "$FR/vercel" "$FR/systemctl" "$FW/"
+cat > "$FW/gh" <<'FAKE'
+#!/usr/bin/env bash
+printf 'GH:%s\n' "$*" >> "$FAKE_REL/weekly-gh.log"
+r=$(grep -o 'acme/[a-z]*' <<<"$*" | head -1); r=${r#acme/}
+case "$*" in
+"api user --jq .login") echo owner ;;
+"api repos/"*"/collaborators/"*) exit 0 ;;
+"api repos/acme/level/compare/"*) echo '{"ahead":0,"files":[],"commits":[]}' ;;
+"api repos/acme/"*"/compare/"*) echo '{"ahead":3,"files":["app/a.ts","db/migrations/7_notes.sql"],"commits":[{"m":"fix","p":1},{"m":"Merge pull request #41 from acme/loop/x\n\nThe basket says what to do for @sam","p":2},{"m":"Faster map (#42)","p":1}]}' ;;
+"pr list"*) cat "$FAKE_REL/weekly-$r.json" 2>/dev/null || echo '[]' ;;
+"pr create"*) echo "https://github.com/acme/$r/pull/9"; printf '%s' "$*" > "$FAKE_REL/weekly-body-$r"
+  h=dev; echo "[{\"number\":9,\"title\":\"Release\",\"url\":\"u\",\"isDraft\":false,\"author\":{\"login\":\"sam\"},\"headRefName\":\"$h\",\"headRefOid\":\"h9\",\"baseRefName\":\"main\",\"labels\":[],\"mergeable\":\"MERGEABLE\",\"isCrossRepository\":false}]" > "$FAKE_REL/weekly-$r.json" ;;
+"pr merge"*) rm -f "$FAKE_REL/weekly-$r.json" ;;
+"pr view"*mergeCommit) echo '{"mergeCommit":{"oid":"mmmmmmmmmmmmmmmm"}}' ;;
+esac
+exit 0
+FAKE
+chmod +x "$FW/gh"
+cat > "$FR/better.json" <<'J'
+{"rules":{"org":"acme","release_day":"Tue","release_hour":9},"projects":[{"key":"shop","repo":"acme/shop"},{"key":"level","repo":"acme/level"},
+ {"key":"kit","repo":"acme/kit","release_merge":false},{"key":"gone","repo":"acme/gone","retired":"finished","enabled":false},{"key":"later","repo":"acme/later","enabled":false}]}
+J
+cp "$HR/.local/state/jarvis/release-state.json" "$FR/st-before-weekly"; cp "$HR/.config/jarvis/release.json" "$FR/conf-before-weekly"
+W() { local at=$1; shift; jq '.last_open_check = 0' "$HR/.local/state/jarvis/release-state.json" > "$FR/st" && cp "$FR/st" "$HR/.local/state/jarvis/release-state.json"
+  : > "$FR/weekly-gh.log"; HOME=$HR FAKE_REL=$FR JARVIS_BETTER_CONF=$FR/better.json JARVIS_RELEASE_NOW=$at PATH="$FW:$PATH" "$JR" "$@" 2>&1 || true; }
+jq '.repos = [{"repo":"shop","base":"main","vercel":[]}] | .release_scope = "listed" | .open_release_prs = true | .release_skip = []' "$HR/.config/jarvis/release.json" > "$FR/c" && cp "$FR/c" "$HR/.config/jarvis/release.json"
+out=$(W 2026-12-28T10:00:00 run)
+check "weekly: nothing is opened before the day, even with open_release_prs on" "! grep -q '^GH:pr create' '$FR/weekly-gh.log'"
+echo '[{"number":5,"title":"Dev","url":"u","isDraft":false,"author":{"login":"sam"},"headRefName":"dev","headRefOid":"h5","baseRefName":"main","labels":[],"mergeable":"MERGEABLE","isCrossRepository":false}]' > "$FR/weekly-shop.json"
+out=$(W 2026-12-28T11:00:00 run)
+check "weekly: a dev PR somebody opened early waits, and says how to hurry it" "grep -q 'weekly release is Tue 09:00' '$log' && ! grep -q '^GH:pr merge' '$FR/weekly-gh.log'"
+rm "$FR/weekly-shop.json"; out=$(W 2026-12-29T09:05:00 run)
+check "weekly: on the day each repo gets one PR; level, retired and paused ones get none" "[ \$(grep -c '^GH:pr create' '$FR/weekly-gh.log') = 2 ] && grep -q '^GH:pr create -R acme/shop' '$FR/weekly-gh.log' && grep -q '^GH:pr create -R acme/kit' '$FR/weekly-gh.log'"
+check "weekly: the PR lists the merged PRs and the database files, and pings nobody" "grep -q -- '- #41 The basket' '$FR/weekly-body-shop' && grep -q -- '- #42 Faster map' '$FR/weekly-body-shop' && grep -q '7_notes.sql' '$FR/weekly-body-shop' && ! grep -q '@sam' '$FR/weekly-body-shop'"
+out=$(W 2026-12-29T09:10:00 run)
+check "weekly: the next pass merges it, and leaves a release_merge false one for a person" "grep -q '^GH:pr merge 9 -R acme/shop --merge' '$FR/weekly-gh.log' && ! grep -q '^GH:pr merge 9 -R acme/kit' '$FR/weekly-gh.log' && grep -q 'a person merges' '$log'"
+out=$(W 2026-12-31T12:00:00 run)
+check "weekly: more work on dev the same week opens no second PR" "! grep -q '^GH:pr create' '$FR/weekly-gh.log'"
+out=$(W 2027-01-04T12:00:00 run); a=$(grep -c '^GH:pr create' "$FR/weekly-gh.log"); out=$(W 2027-01-07T12:00:00 run)
+check "weekly: the next week has its own, also when the machine was off on the day" "[ $a = 0 ] && grep -q '^GH:pr create -R acme/shop' '$FR/weekly-gh.log'"
+rm -f "$FR"/weekly-*.json; out=$(W 2027-01-08T12:00:00 now shop)
+check "jarvis-release now: opens the PR and labels it release, without waiting for the day" "grep -q '^GH:pr create -R acme/shop' '$FR/weekly-gh.log' && grep -q '^GH:pr edit 9 -R acme/shop --add-label release' '$FR/weekly-gh.log'"
+jq '.org = "other"' "$FR/conf-before-weekly" > "$HR/.config/jarvis/release.json"; out=$(W 2027-01-08T12:00:00 status)
+check "weekly: another org's better.json changes nothing here" "! grep -q 'weekly releases' <<<\"\$out\""
+cp "$FR/conf-before-weekly" "$HR/.config/jarvis/release.json"; cp "$FR/st-before-weekly" "$HR/.local/state/jarvis/release-state.json"

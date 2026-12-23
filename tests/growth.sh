@@ -29,7 +29,7 @@ calls() { ls "$FAKE_DIR" | grep -c '\.args$'; }
 echo "== jarvis-growth basics"
 check "python compiles" "python3 -m py_compile '$G' && rm -rf '$KIT/modules/work/home/.local/bin/__pycache__'"
 check "--help prints the usage and starts nothing" "'$G' --help | grep -q 'growth loop' && [ \$(calls) = 0 ]"
-check "every shipped product config is complete" "'$G' config > $T/config.txt; ! grep -q '✗ missing' $T/config.txt && grep -q 'terrain.*lanes pt, es, de, fr' $T/config.txt"
+check "every shipped product config is complete" "'$G' config > $T/config.txt; ! grep -q '✗ missing' $T/config.txt && grep -q 'terrain.*lanes pt, es, de, fr, lu, ie, us' $T/config.txt && [ \$(grep -c ': enabled, lanes' $T/config.txt) = 21 ]"
 check "configs: terrain, plotrender, contratos and emily are on; the template is skipped" \
   "for p in terrain plotrender contratos emily; do grep -q \"^\$p (\$p.json): enabled\" $T/config.txt || exit 1; done; ! grep -q _template $T/config.txt"
 
@@ -47,7 +47,7 @@ check "one Claude run for terrain/pt" "[ \$(calls) = 1 ] && ls '$HOME/.local/sta
 P=$FAKE_DIR/call0.prompt; A=$FAKE_DIR/call0.args
 check "it reads every admin tab and the funnel" "grep -q 'Read EVERY admin tab' '$P' && grep -q 'Journeys' '$P' && grep -q 'paywall_view' '$P'"
 check "CRO first, ranked by traffic × conversion, with a metric per card" "grep -q 'CRO is the main concern' '$P' && grep -q 'traffic × conversion' '$P' && grep -q 'metric (the one deciding number' '$P'"
-check "the guardrails are in the prompt" "grep -q 'never Vercel crons' '$P' && grep -q 'No pre-reading of zones with AI' '$P' && grep -q 'Never email, message or test on real customers' '$P' && grep -q 'Prices, paywall rules' '$P'"
+check "the guardrails are in the prompt" "grep -q 'never Vercel crons' '$P' && grep -q 'No pre-reading of zones with AI' '$P' && grep -q 'Never email, message or test on real customers' '$P' && grep -q 'A price, a plan, a paywall rule' '$P' && grep -q 'loop-legal checklist' '$P'"
 check "database sessions are read-only" "grep -q 'PGOPTIONS=-c default_transaction_read_only=on' '$FAKE_DIR/call0.env'"
 check "no repo edits or pushes are allowed (only notes and state)" "! grep -qx 'Edit' '$A' && ! grep -qx 'Write' '$A' && ! grep -q 'git push\\|gh pr create\\|apply_migration\\|execute_sql' '$A' && grep -q '^Write(.*growth' '$A'"
 check "cards don't set not_before (it would hold the build)" "grep -q 'Leave not_before empty' '$P'"
@@ -74,6 +74,27 @@ mkdir -p "$HOME/.local/bin"; printf '#!/bin/sh\necho "$*" >> "$HOME/notified"\n'
 JARVIS_GROWTH_HOST=1 "$G" run followup emily > /dev/null 2>&1
 JARVIS_GROWTH_HOST=1 "$G" run followup emily > /dev/null 2>&1
 check "no run, one notice in Jarvis's notifications (not a Hub channel) with the clone command" "[ \$(calls) = 0 ] && [ \$(grep -c 'gh repo clone' \"\$HOME/notified\") = 1 ] && ! grep -q post_message '$T/hub.json'"
+
+echo "== which days, and which projects"
+cat > "$T/days.py" <<'PY'
+import datetime as dt, importlib.machinery, importlib.util, json, os, sys
+l = importlib.machinery.SourceFileLoader("g", sys.argv[1]); sp = importlib.util.spec_from_loader("g", l); g = importlib.util.module_from_spec(sp); sys.argv = ["x"]; l.exec_module(g)
+mon, tue = dt.datetime(2026, 12, 28), dt.datetime(2026, 12, 29)
+ps = {p["product"]: p for p in g.products()}
+assert not {"vyve", "argus", "digicampo"} & set(ps), "paused and retired ones are off"
+assert g.products(all_=True) and any(p["product"] == "vyve" and p["_off"] for p in g.products(all_=True))
+assert g.on_day(ps["atilia"], mon) and not g.on_day(ps["atilia"], tue) and g.on_day(ps["terrain"], tue)
+t = {x["key"]: x for x in ps["terrain"]["lanes"]}
+assert g.on_day(t["lu"], tue) and not g.on_day(t["us"], tue) and g.on_day(t["pt"], mon) and g.on_day(t["pt"], tue)
+assert g.problems({**ps["atilia"], "days": [9]}) and g.problems({**ps["atilia"], "steps": ["nope"]})
+r = g.rules(ps["warren"]); assert "Don't guess them" in r and len(g.better()["rules"]["approvers"]) == 2 and all(n in r for n in g.better()["rules"]["approvers"]) and "loop-legal" in r
+os.environ["JARVIS_BETTER_CONF"] = "/dev/null"; assert "assigned to" in g.rules(ps["warren"]) and "anything legal" in g.rules(ps["warren"]), "without a team's rules, as before"
+run = lambda res, lane="all", step="lane": {"step": step, "product": "atilia", "lane": lane, "result": res}
+assert g.owed({"runs": [run("ok"), run("skipped")]}, "lane", "atilia", "all"), "stopped by the usage limit: due again"
+assert not g.owed({"runs": [run("skipped"), run("ok")]}, "lane", "atilia", "all") and not g.owed({}, "lane", "atilia", "all")
+print("fine")
+PY
+check "a product or a lane with days runs only then, and a paused or retired project never" "[ \"\$(python3 $T/days.py '$G' 2>&1 | tail -1)\" = fine ]"
 
 echo "== timer, install and docs"
 U=$KIT/modules/work/home/.config/systemd/user

@@ -1,0 +1,83 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "alta-portugal",
+  "title": "Alta Portugal / GenoSync (turns dairy herd DNA lab files into one checked herd table, reports and mating plans)",
+  "enabled": true,
+  "priority": 7,
+  "loop_product": "alta-portugal",
+  "repo": "Revenue-Precision/alta-portugal",
+  "checkout": "~/Work/alta-portugal",
+  "base": "dev",
+  "owner": "Fil",
+  "reviewer": "",
+  "days": [
+    2
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "a lab file imported: a row in rp_alta_portugal.file_imports with rows_ingested > 0",
+  "revenue_metric": "people at the client using it a week (today only seen through imports: distinct owner_id in rp_alta_portugal.file_imports)",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "PT",
+      "language": "pt-PT, en",
+      "site": "https://alta-portugal.vercel.app",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "rp_alta_portugal",
+        "note": "Schema and tables are on master (supabase/schema.sql and migrations), not on dev. The Supabase project is shared with other apps, so stay inside this schema"
+      },
+      "search_console": "unknown: not verified",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "none yet",
+    "tabs": [
+      "none yet"
+    ],
+    "never": [],
+    "read_api": "none yet",
+    "agent_login": "none yet"
+  },
+  "tables": [
+    "file_imports",
+    "import_rejections",
+    "import_samples",
+    "animals",
+    "test_results",
+    "metric_values",
+    "carrier_status",
+    "reports",
+    "farms",
+    "herds",
+    "vocabulary_terms",
+    "marker_settings"
+  ],
+  "funnel": [
+    {
+      "step": "signs in",
+      "event": "unknown: no event recorded by the app"
+    },
+    {
+      "step": "imports a lab file",
+      "event": "row in rp_alta_portugal.file_imports"
+    },
+    {
+      "step": "opens or prints a report",
+      "event": "unknown: no event recorded"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [],
+  "consent": {
+    "transactional": "always (account emails only)",
+    "marketing": "opt-in only, with unsubscribe (Portugal: Lei 41/2004); none planned for a client tool"
+  },
+  "follow_up_flows": [],
+  "scheduler": "our own servers, never Vercel crons"
+}

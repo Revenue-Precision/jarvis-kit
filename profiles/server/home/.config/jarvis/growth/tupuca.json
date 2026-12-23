@@ -1,0 +1,62 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "tupuca",
+  "title": "Apoio TUPUCA+ (support desk proof for a delivery app in Angola: chat, voice and a desk where a person approves replies)",
+  "enabled": true,
+  "priority": 7,
+  "loop_product": "tupuca",
+  "repo": "Revenue-Precision/tupuca-apoio",
+  "checkout": "~/Work/tupuca-apoio",
+  "base": "main",
+  "owner": "Fil",
+  "reviewer": "",
+  "days": [
+    4
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "unknown: nothing is stored on a server; tickets live in the browser's sessionStorage",
+  "revenue_metric": "real support requests answered in it (0 can be recorded today: the proof runs on demonstration tickets)",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "AO",
+      "language": "pt",
+      "site": "https://tupuca-apoio.vercel.app",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "unknown: the app has no database",
+        "note": "Demonstration data in src/data/seed.ts; state is kept in sessionStorage by src/state.tsx"
+      },
+      "search_console": "unknown: not verified",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "none yet",
+    "tabs": [
+      "none yet"
+    ],
+    "never": [],
+    "read_api": "none yet",
+    "agent_login": "none yet"
+  },
+  "tables": [],
+  "funnel": [
+    {
+      "step": "request received, answered, approved",
+      "event": "unknown: no events are recorded"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [],
+  "consent": {
+    "transactional": "always (nothing is sent today)",
+    "marketing": "opt-in only, with unsubscribe; check Angola's rules before any message"
+  },
+  "follow_up_flows": [],
+  "scheduler": "our own servers, never Vercel crons"
+}

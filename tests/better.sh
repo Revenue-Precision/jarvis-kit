@@ -160,5 +160,115 @@ P
 check "a record that can't be read is never overwritten" "! '$B' confirm one 2026-01-05 2>/dev/null && grep -q '{broken' '$T/hub.json'"
 check "the last copy is shown when the Hub can't be read" "'$B' show --json 2>/dev/null | grep -q 'out of date' && '$B' show 2>/dev/null | grep -q '^One'"
 check "the team's list is valid and every project has a goal" "python3 -c \"import json;p=json.load(open('$KIT/profiles/server/home/.config/jarvis/better.json'))['projects'];assert p and all(x['goal'] and x['repo'] for x in p)\""
+
+echo "== a team's rules: one task a day per project, one computer (docs/sops/one-percent-better.md)"
+R=$T/team; mkdir -p "$R/trees" "$R/growth"; rm -f "$T/args" "$T/prompt" "$T/answer"
+cat > "$R/conf.json" <<'J'
+{"rules":{"org":"acme","weekends":true,"daily_task":true,"approvers":["Kim","Robin"],"money_channel":"money","release_day":"Tue"},
+ "projects":[{"key":"full","title":"Full","repo":"acme/full","goal":"g"},{"key":"bare","title":"Bare","repo":"acme/bare","goal":"g"},
+ {"key":"theirs","title":"Theirs","repo":"acme/theirs","goal":"g","db":"hands_off"},
+ {"key":"later","title":"Later","repo":"acme/later","goal":"g","enabled":false,"paused":"starts soon"},
+ {"key":"gone","title":"Gone","repo":"acme/gone","goal":"g","enabled":false,"retired":"finished"}]}
+J
+printf 'app/admin/page.tsx\napp/admin/marketing/page.tsx\napp/sitemap.ts\napp/robots.ts\ndocs/growth/plan.md\ncomponents/feedback-button.tsx\napp/api/admin/number/route.ts\ncomponents/marketing-hub/hub.tsx\n' > "$R/trees/full.txt"
+printf 'app/page.tsx\n' > "$R/trees/bare.txt"; cp "$R/trees/full.txt" "$R/trees/theirs.txt"
+for k in full bare theirs; do echo "{\"product\":\"$k\",\"enabled\":true,\"lanes\":[{\"key\":\"all\"}]}" > "$R/growth/$k.json"; done
+echo '[]' > "$T/hub.json"
+printf '#!/bin/sh\necho "$@" >> "%s/args"; cat > "%s/prompt"; n=$(cat "%s/n" 2>/dev/null || echo 0); echo $((n+1)) > "%s/n"; [ -f "%s/answer$n" ] && cat "%s/answer$n" || cat "%s/answer"\n' "$T" "$T" "$T" "$T" "$T" "$T" "$T" > "$T/bin/claude"
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"
+TB() { JARVIS_BETTER_CONF=$R/conf.json JARVIS_BETTER_STATE=$R/state-$1 JARVIS_BETTER_TREES=$R/trees JARVIS_GROWTH_CONF=$R/growth JARVIS_BETTER_HOST=1 JARVIS_BETTER_HOST_ID=$1 "$B" "${@:2}"; }
+hubq() { python3 -c "
+import json;rows=json.load(open('$T/hub.json'));t=[r for r in rows if not str(r.get('source_key','')).startswith('better')]
+print(eval('''$1'''))"; }
+hubset() { python3 -c "
+import json;rows=json.load(open('$T/hub.json'))
+for r in rows:
+    if str(r.get('source_key','')).startswith('$1'): r.update($2)
+json.dump(rows,open('$T/hub.json','w'))"; }
+echo '{"direction":"d","aim":"The empty basket says what to do next","why":"w","checks":["The empty basket shows one link"],"build":"In components/basket.tsx show one link to the shop when the basket is empty.","prove":"tests/basket.test.ts covers the empty basket","money":""}' > "$T/answer"
+TB mini tick morning > "$R/out" 2>&1
+check "every listed project gets exactly one Approved task" "[ \"\$(hubq \"sorted((r['product'],r['stage']) for r in t)\")\" = \"[('bare', 'Approved'), ('full', 'Approved'), ('theirs', 'Approved')]\" ]"
+check "a paused and a retired project get nothing" "[ \"\$(hubq \"[r for r in t if r['product'] in ('later','gone')]\")\" = '[]' ]"
+check "what a project lacks comes first, as a card with its checks" "hubq \"[r['source_key'] for r in t if r['product']=='bare'][0]\" | grep -q '^foundation:bare:' && hubq \"[r['spec'] for r in t if r['product']=='bare'][0]\" | grep -q '^- '"
+check "with the foundations there, the task is what was found, with its proof" "hubq \"[r['source_key']+r['description'] for r in t if r['product']=='full'][0]\" | grep -q '^aim:full:.*basket.tsx' && hubq \"[r['spec'] for r in t if r['product']=='full'][0]\" | grep -q 'Proof: tests/basket'"
+check "a project whose database isn't ours says so on its card" "hubq \"[r['description'] for r in t if r['product']=='theirs'][0]\" | grep -qi 'database'"
+TB mini tick morning > /dev/null 2>&1
+check "a second run the same day adds nothing" "[ \$(hubq \"len(t)\") = 3 ]"
+drop_today() { python3 - "$T/hub.json" <<'P'
+import json,sys
+rows=json.load(open(sys.argv[1]))
+for r in rows:
+    if str(r.get('source_key','')).startswith('better:'):
+        v=json.loads(r['readouts']) if isinstance(r.get('readouts'),str) else r.get('readouts')
+        if isinstance(v,dict) and 'days' in v: v['days']=[]
+        r['readouts']=json.dumps(v) if isinstance(r.get('readouts'),str) else v
+json.dump(rows,open(sys.argv[1],'w'))
+P
+}
+drop_today; hubset 'aim:full' '{"source_key":"aim:full:2026-01-01"}'; TB mini tick morning > "$R/out" 2>&1
+check "the next day yesterday's open task is pushed, not joined by another" "[ \$(hubq \"len(t)\") = 3 ] && [ \"\$(hubq \"[r['priority'] for r in t if r['product']=='full'][0]\")\" = high ]"
+hubset 'aim:full' '{"stage":"Releasing"}'; drop_today; TB mini tick morning > /dev/null 2>&1
+check "merged and waiting for the weekly release counts as done: a new task comes" "[ \"\$(hubq \"len([r for r in t if r['product']=='full'])\")\" = 2 ]"
+python3 - "$T/hub.json" <<'P'
+import json,sys
+rows=json.load(open(sys.argv[1]))
+for r in rows:
+    if r.get('product')=='full' and not str(r.get('source_key')).startswith('better'): r.update(product='x',source_key='x')
+json.dump(rows,open(sys.argv[1],'w'))
+P
+drop_today; echo 0 > "$T/n"
+echo '{"aim":"The monthly plan costs 24.99","why":"w","checks":["c"],"build":"Change the price of the monthly plan in lib/prices.ts to 24.99.","prove":"the price test passes","money":"raises the monthly plan from 19.99 to 24.99"}' > "$T/answer0"
+TB mini morning full > /dev/null 2>&1
+check "a price change waits: blocked, on the first approver's list, with the question" "[ \"\$(hubq \"[(r['blocked'],r['assignee'],json.loads(r['qa'])['blocked_reason']) for r in t if r['source_key'].startswith('money:')]\")\" = \"[(True, 'Kim', 'money')]\" ]"
+check "both approvers are told, and the day still has its own task" "grep -q 'Kim and Robin' '$R/state-mini/better.log' && [ \"\$(hubq \"len([r for r in t if r['source_key'].startswith('aim:full')])\")\" = 1 ]"
+rm -f "$T/answer0"; echo '{"aim":"Improve things","checks":[],"build":"x","prove":""}' > "$T/answer"
+python3 - "$T/hub.json" <<'P'
+import json,sys
+rows=json.load(open(sys.argv[1]))
+for r in rows:
+    if r.get('product')=='full' and not str(r.get('source_key')).startswith('better'): r.update(product='x',source_key='x')
+json.dump(rows,open(sys.argv[1],'w'))
+P
+drop_today; TB mini morning full > /dev/null 2>&1
+check "vague work with no proof is refused, and no filler is made up" "[ \"\$(hubq \"[r for r in t if r['product']=='full']\")\" = '[]' ] && grep -q 'nothing was made up' '$R/state-mini/better.log'"
+n=$(wc -l < "$T/args")
+check "a second computer does nothing while the first has the loop" "TB laptop tick morning 2>&1 | grep -qi 'mini' && [ \$(wc -l < '$T/args') = $n ]"
+TB mini host give laptop > /dev/null 2>&1
+check "handed over: the new one runs, and the old one stops" "TB mini tick evening 2>&1 | grep -qi 'laptop' && ! TB laptop host 2>&1 | grep -q 'nobody'"
+check "a dry run writes nothing" "cp '$T/hub.json' '$R/before'; TB laptop morning --dry > '$R/dry' 2>&1; cmp -s '$T/hub.json' '$R/before' && grep -q '^## Bare' '$R/dry' && ! grep -qE '^## (Later|Gone)' '$R/dry'"
+C=$KIT/profiles/server/home/.config/jarvis
+check "the team's list: argus and digicampo are kept as retired, vyve is paused, 21 are active" "python3 -c \"
+import json;p={x['key']:x for x in json.load(open('$C/better.json'))['projects']}
+assert p['argus']['retired'] and p['digicampo']['retired'] and p['vyve']['enabled'] is False and not p['vyve'].get('retired')
+on=[k for k,x in p.items() if x.get('enabled',True) and not x.get('retired')];assert len(on)==21,on
+assert not {'taskflow','rp-crm','photo-count','fivefold','ai-companion'} & set(p)\""
+check "every active project has a growth config and a build lane; no lane builds a retired one" "python3 -c \"
+import json,os;C='$C';b=json.load(open(C+'/better.json'))['projects'];lane=json.load(open(C+'/loop-lanes/alex.json'))
+assert lane['reviewers'] is False and lane['release_pr'] is False and lane['weekends'] and lane['approvers']
+repos={v['repo'] for v in lane['products'].values()}
+for p in b:
+    if p.get('retired'): assert p['repo'] not in repos and not os.path.exists(f\\\"{C}/growth/{p['key']}.json\\\"),p['key']; continue
+    g=json.load(open(f\\\"{C}/growth/{p['key']}.json\\\")); assert g['repo']==p['repo'] and g['lanes'],p['key']; assert p['repo'] in repos,p['key']
+    if p.get('db')=='hands_off': assert next(v for v in lane['products'].values() if v['repo']==p['repo'])['db']=='hands_off'
+assert {p['key'] for p in b if p.get('db')=='hands_off'}=={'contratos','citius','senhorio'}\""
+
+# Claude's usage limit stops a run half way: said, retried after the reset, never twice
+cp "$T/bin/claude" "$R/claude.ok"; printf '#!/bin/sh\necho limited >> "%s/args"; exit 75\n' "$T" > "$T/bin/claude"
+mkdir -p "$HOME/.local/state/jarvis"; echo "{\"until\": $(( $(date +%s) + 3600 ))}" > "$HOME/.local/state/jarvis/limited"
+drop_today; TB laptop tick morning > "$R/limit" 2>&1; echo $? > "$R/limit.rc"
+fullday() { python3 -c "
+import json;r=next(r for r in json.load(open('$T/hub.json')) if r.get('source_key')=='better:full');d=r['readouts'];d=json.loads(d) if isinstance(d,str) else d
+print([x['status'] for x in d['days'] if x['date']=='$(date +%F)'])"; }
+check "at the usage limit: the run waits and isn't a failure, the others keep their one task" "[ \$(cat '$R/limit.rc') = 0 ] && grep -q 'usage limit until' '$R/limit' && TB laptop host | grep -q 'usage limit until' && TB laptop show | grep -q 'usage limit until.*(full)' && [ \"\$(hubq \"sorted(r['product'] for r in t if r['stage']=='Approved' and not r.get('blocked') and r['product'] in ('bare','theirs','full'))\")\" = \"['bare', 'theirs']\" ]"
+check "nothing half-made for the project that waits: no card, and no day that counts as no progress" "[ \"\$(fullday)\" = '[]' ] && [ \"\$(hubq \"[r for r in t if r['product']=='full']\")\" = '[]' ]"
+n=$(wc -l < "$T/args"); TB laptop tick retry > /dev/null 2>&1
+check "a retry before the reset starts nothing" "[ \$(wc -l < '$T/args') = $n ]"
+echo '{"until": 1}' > "$HOME/.local/state/jarvis/limited"; cp "$R/claude.ok" "$T/bin/claude"
+echo '{"aim":"A visitor can save a plan from the result page","why":"w","checks":["the plan is saved"],"build":"Add a save button to the result page that stores the plan in the visitor account.","prove":"the save test passes on the result page"}' > "$T/answer"
+TB laptop tick retry > /dev/null 2>&1; TB laptop tick retry > /dev/null 2>&1; TB laptop morning > /dev/null 2>&1
+check "after the reset only the project that was left runs, and gets exactly one card" "[ \$(wc -l < '$T/args') = $((n + 1)) ] && [ \"\$(hubq \"len([r for r in t if r['product']=='full'])\")\" = 1 ] && [ \"\$(fullday)\" = \"['open']\" ] && ! TB laptop host | grep -q waiting"
+echo "{\"morning\": {\"date\": \"$(date +%F)\", \"keys\": [\"full\"]}}" > "$R/state-mini/waiting.json"
+check "a computer that no longer has the loop doesn't retry" "TB mini tick retry | grep -q 'laptop runs the loop' && [ \$(wc -l < '$T/args') = $((n + 1)) ]"
+
 echo "better: $pass passed, $failn failed"
 [ $failn = 0 ]
