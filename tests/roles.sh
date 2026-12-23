@@ -91,9 +91,15 @@ check "link.sh --remove takes away only its own links" "[ -z \"\$(find '$CL' -ty
 # The loop's tools (modules/loop/bin): run folder, step numbering, evidence check, guard, baseline
 LB=$LR/bin; RF=$T/loop-run
 export LOOP_QUIET=1 LOOP_STATUS_FILE=$T/loop-status.tsv
-"$LB/loop-run" init "$RF" --title "Test job" --repo "$KIT" --branch HEAD --base HEAD~1 --from tests > /dev/null 2>&1
+# its own two-commit repo, not the kit's history: the tests must pass on a copy of the kit with no .git (kit automerge)
+LRR=$T/loop-run-repo; mkdir -p "$LRR" && git -C "$LRR" init -q && echo one > "$LRR/f.txt" && git -C "$LRR" add . &&
+  git -C "$LRR" -c user.name=t -c user.email=t@t commit -qm one && echo two >> "$LRR/f.txt" && git -C "$LRR" -c user.name=t -c user.email=t@t commit -qam two
+"$LB/loop-run" init "$RF" --title "Test job" --repo "$LRR" --branch HEAD --base HEAD~1 --from tests > /dev/null 2>&1
 check "loop-run init: JOB.md, REPORT.md with summary markers, PROGRESS.md, evidence/ and screens/" "[ -f '$RF/JOB.md' ] && grep -q 'summary:start' '$RF/REPORT.md' && [ -f '$RF/PROGRESS.md' ] && [ -d '$RF/evidence' ] && [ -d '$RF/screens' ]"
 n=$("$LB/loop-run" start "$RF" copy "first review")
+mkdir -p "$T/ls-runs" && ln -s "$RF" "$T/ls-runs/loop-run-test"
+LS=$(HOME=$T/ls-home "$LB/loop-status" "$T/ls-runs" 2>&1); lsrc=$?
+check "loop-status: lists the run folder in progress with its repo and branch, and the latest step from the status file" "[ $lsrc = 0 ] && grep -q 'loop-run-test' <<<\"\$LS\" && grep -q 'in progress' <<<\"\$LS\" && grep -qF '$LRR on HEAD' <<<\"\$LS\" && grep -q 'Latest step per run' <<<\"\$LS\""
 printf 'Own file body, see evidence/missing.txt\n<!-- report -->\n## 7. Copy (review): fine\n- **Started / ended:** whatever\n- **Input:** x\n- **Verdict:** PASS WITH NOTES\n- **Problems:** None.\n' > "$T/msg.md"
 "$LB/loop-run" finish "$RF" "$n" "$T/msg.md" --own COPY.md --tokens "10k in / 1k out" > /dev/null
 check "loop-run finish: own file saved, section renumbered, times and tokens filled" "grep -q 'Own file body' '$RF/COPY.md' && grep -q '^## 1. Copy (review): fine' '$RF/REPORT.md' && grep -q 'Tokens / cost:\*\* 10k in / 1k out' '$RF/REPORT.md' && ! grep -q 'whatever' '$RF/REPORT.md'"
@@ -155,3 +161,33 @@ PB=$T/prog-before; mkdir -p "$PB/.loop"; printf '# P\n' > "$PB/PROGRAMME.md"
 "$LB/loop-run" prog init "$PB" --title P >/dev/null 2>&1; for x in a b c; do mkdir -p "$PB/$x" && touch "$PB/$x/JOB.md"; done; "$LB/loop-run" prog add "$PB" a a "A" >/dev/null; "$LB/loop-run" prog add "$PB" c c "C" --after a >/dev/null; "$LB/loop-run" prog add "$PB" b b "B" --after a --before c >/dev/null; "$LB/loop-run" prog set "$PB" c planned "moved" --after b >/dev/null
 check "loop-run prog add refuses a job with no run folder" "! '$LB/loop-run' prog add '$PB' z z Z 2>/dev/null"
 check "loop-run prog add --before puts a job in its place; prog set --after changes what it waits for" "[ \"\$(cut -f1 '$PB/.loop/jobs.tsv' | tr '\n' ' ')\" = 'a b c ' ] && [ \"\$(awk -F'\t' '\$1==\"c\"{print \$5}' '$PB/.loop/jobs.tsv')\" = b ]"
+# loop-report: a run folder with a fix round, its agents' transcripts, and a card jarvis-loop built, in a throwaway world
+LP=$T/lr; mkdir -p "$LP/runs/job-a/.loop" "$LP/projects/-w-repo/s1/subagents" "$LP/lane/runs"
+printf '# Job: Make the thing\n\n- **Repo:** `/w/acme-app`\n' > "$LP/runs/job-a/JOB.md"
+printf '%s\n' "1	builder	part 1	2026-12-01T10:00:00+00:00	2026-12-01T10:30:00+00:00	PASS	unknown" \
+  "2	checker		2026-12-01T10:31:00+00:00	2026-12-01T10:40:00+00:00	BLOCK	unknown" \
+  "3	security		2026-12-01T10:31:00+00:00	2026-12-01T10:35:00+00:00	PASS	5,000 tokens" \
+  "4	builder	round 2 fix	2026-12-01T10:41:00+00:00	2026-12-01T10:50:00+00:00	PASS	unknown" \
+  "5	checker	round 2	2026-12-01T10:51:00+00:00	2026-12-01T10:55:00+00:00	PASS	unknown" \
+  "6	reviewer		2026-12-01T10:56:00+00:00	2026-12-01T10:58:00+00:00	PASS WITH NOTES	unknown" > "$LP/runs/job-a/.loop/steps.tsv"
+for x in "b1 builder 10:00:20 1000" "c1 checker 10:31:10 200"; do set -- $x
+  printf '{"type":"user","timestamp":"2026-12-01T%sZ"}\n' "$3" > "$LP/projects/-w-repo/s1/subagents/agent-$1.jsonl"
+  for i in 1 1 2; do printf '{"type":"assistant","timestamp":"2026-12-01T%sZ","message":{"id":"m%s","usage":{"input_tokens":10,"cache_creation_input_tokens":%s,"cache_read_input_tokens":99999,"output_tokens":5}}}\n' "$3" "$i" "$4" >> "$LP/projects/-w-repo/s1/subagents/agent-$1.jsonl"; done
+  printf '{"agentType":"%s"}' "$2" > "$LP/projects/-w-repo/s1/subagents/agent-$1.meta.json"
+done
+printf '%s\n' '{"ts": "2026-12-02T09:00:00", "event": "claimed", "card": "T9-1", "product": "acme"}' \
+  '{"ts": "2026-12-02T09:00:05", "event": "build_started", "card": "T9-1", "product": "acme", "agent": "acme", "branch": "loop/t9-1-acme-fix-the-login"}' \
+  '{"ts": "2026-12-02T09:40:00", "event": "build_finished", "card": "T9-1", "outcome": "pr", "turns": 30}' \
+  '{"ts": "2026-12-02T09:50:00", "event": "review_done", "card": "T9-1", "verdict": "pass", "blockers": 0, "tokens": 4000, "seconds": 120}' \
+  '{"ts": "2026-12-02T09:50:05", "event": "stage", "card": "T9-1", "to": "PR review"}' \
+  '{"ts": "2026-12-02T12:00:00", "event": "stage", "card": "T9-1", "to": "Releasing", "merged": "2026-12-02T11:50"}' > "$LP/lane/events.jsonl"
+printf '{"duration_ms": 1800000, "num_turns": 30, "subtype": "success", "modelUsage": {"m": {"inputTokens": 100, "cacheCreationInputTokens": 20000, "outputTokens": 900, "cacheReadInputTokens": 500000}}}' > "$LP/lane/runs/T9-1-$(date -d '2026-12-02T09:00:05' +%Y%m%d-%H%M%S).md.json"
+LRP=("$LB/loop-report" --days all --runs "$LP/runs" --lane "$LP/lane" --projects "$LP/projects")
+lrm=$("${LRP[@]}" 2>&1); lrj=$("${LRP[@]}" --json 2>&1)
+check "loop-report: per job the time per step kind, rounds, BLOCKs, verdict and score; a PASS after a BLOCK scores ok" "jq -e '.jobs[] | select(.id == \"job-a\") | .active_min == 54 and .wall_min == 58 and .by_kind.build == 39 and .by_kind.check == 13 and .rounds == 2 and .blocks == 1 and .verdict == \"PASS WITH NOTES\" and .score == \"ok\" and .product == \"acme-app\"' <<<\"\$lrj\" >/dev/null"
+check "loop-report: tokens come from each role's own transcript (input + cache writes + output, each message once), else the dispatcher's note" "jq -e '.jobs[] | select(.id == \"job-a\") | (.steps[0].tokens == 2030 and .steps[0].tokens_source == \"transcript\" and .steps[1].tokens == 430 and .steps[2].tokens == 5000 and (.steps[2].tokens_source | startswith(\"recorded\")) and .steps[3].tokens == null)' <<<\"\$lrj\" >/dev/null"
+check "loop-report: a card jarvis-loop built, with its build time and tokens from the build's result, the check, and the wait for a person" "jq -e '.jobs[] | select(.id == \"T9-1\") | .by_kind.build == 30 and .steps[0].tokens == 21000 and .steps[1].tokens == 4000 and .score == \"good\" and .verdict == \"merged\" and .wait_person_h == 2' <<<\"\$lrj\" >/dev/null"
+check "loop-report: markdown has the headline, the jobs table, time per step kind and the slowest steps with a reason" "grep -q '^- \*\*2 jobs\*\*' <<<\"\$lrm\" && grep -q '^| Started | Product | Job |' <<<\"\$lrm\" && grep -q '^| build | 2 |' <<<\"\$lrm\" && grep -qE '^\| 30 \| (job-a|T9-1) ' <<<\"\$lrm\" && grep -q 'T9-1 fix the login' <<<\"\$lrm\""
+check "loop-report line and job: one line for the brief; loop-run stats RUN gives the per-job record" "'$LB/loop-report' line --days all --runs '$LP/runs' --lane '$LP/lane' --projects '$LP/projects' | grep -qE '^Loop, all time: 2 jobs, median [0-9]+ min of agent work, .*slowest step: build' && '$LB/loop-run' stats '$LP/runs/job-a' | grep -qE '^ +4 +builder .* 9\.0 '"
+check "loop-report reads only (no file written in the run folders) and a quiet lane says no jobs" "[ -z \"\$(find '$LP/runs' -newer '$LP/lane/events.jsonl' -type f)\" ] && '$LB/loop-report' line --runs '$T/nothing' --lane '$T/nothing' --projects '$T/nothing' | grep -q 'no jobs'"
+check "the work brief gets the loop's one line, and jarvis-loop logs a build's and a check's tokens and minutes" "grep -q '__LOOP__' '$KIT/modules/work/home/.local/share/brief/prompt-work.txt' && grep -q 'PROMPT//__LOOP__' '$KIT/modules/core/home/.local/bin/morning-brief' && grep -q 'tokens=rv.get(\"tokens\"), seconds=rv.get(\"seconds\")' '$KIT/modules/work/home/.local/bin/jarvis-loop' && grep -q 'human=len(human), tokens=run_tokens(meta)' '$KIT/modules/work/home/.local/bin/jarvis-loop'"

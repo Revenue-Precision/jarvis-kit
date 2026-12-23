@@ -1,0 +1,92 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "proposal",
+  "title": "Proposal Builder (writes on-brand sales proposals; used by Revenue Precision and Aromas4U)",
+  "enabled": true,
+  "priority": 7,
+  "loop_product": "proposal",
+  "repo": "Revenue-Precision/rp-proposal-bulider",
+  "checkout": "~/Work/rp-proposal-bulider",
+  "base": "dev",
+  "owner": "",
+  "reviewer": "",
+  "days": [
+    1
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "a proposal marked sent (proposals.status = 'sent')",
+  "revenue_metric": "proposals sent per week (proposals.status = 'sent'; the date is only approximate, from updated_at)",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "PT",
+      "language": "pt (app), en and pt mixed (public pages)",
+      "site": "https://rp-proposal-bulider.vercel.app",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "rp_rp_proposal_bulider",
+        "note": "Shared Supabase project, schema rp_rp_proposal_bulider. Split by org_id: Aromas4U and Revenue Precision are separate workspaces. No database URL name in jarvis-kit's docs."
+      },
+      "search_console": "unknown: not verified",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "none yet",
+    "tabs": [
+      "none yet"
+    ],
+    "never": [
+      "/proposals is the client's own screen: don't create, send or delete proposals",
+      "inviting people (sends real emails)",
+      "AI brief, block and variations buttons (paid AI calls)"
+    ],
+    "read_api": "none yet: read the tables",
+    "agent_login": "none yet"
+  },
+  "tables": [
+    "proposals",
+    "proposal_versions",
+    "proposal_comments",
+    "proposal_sources",
+    "members",
+    "organizations",
+    "ai_usage"
+  ],
+  "funnel": [
+    {
+      "step": "started",
+      "event": "row in proposals (status draft)"
+    },
+    {
+      "step": "ready",
+      "event": "proposals.status = ready"
+    },
+    {
+      "step": "sent",
+      "event": "proposals.status = sent"
+    },
+    {
+      "step": "opened by the client",
+      "event": "proposals.views_count and last_viewed_at (also counts views from inside the app)"
+    },
+    {
+      "step": "won",
+      "event": "unknown: no won or lost status"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [],
+  "consent": {
+    "transactional": "invites and proposal links: always",
+    "marketing": "opt-in only, with unsubscribe; Portugal: Lei 41/2004"
+  },
+  "follow_up_flows": [
+    "proposal sent, not opened by the client (a nudge to the seller, never to the client)"
+  ],
+  "scheduler": "our own servers, never Vercel crons"
+}

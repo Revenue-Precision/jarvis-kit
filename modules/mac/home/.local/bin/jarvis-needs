@@ -16,6 +16,11 @@
                                       its first --limit (the whole time allowed); when --wait runs out first it exits 4
                                       ("still waiting") and the item stays on the list for an hour for the next call.
                                       An answer given while nobody is waiting is kept for that next call
+  jarvis-needs show [id] [--print]    open where that item lives in Jarvis Chat, and change nothing: a session's own
+                                      conversation, an agent's chat, a chat that carries on from a report; without
+                                      an id (or for anything else) the For You view. What isn't in Jarvis Chat opens
+                                      where it is (a session in a terminal, a pull request in the browser). The Needs
+                                      You widget uses it for a click on a row. --print only says where it would go
   jarvis-needs clear                  drop everything that is only a "you might want to read this"
 
 What's on it:
@@ -428,6 +433,80 @@ def act(item_id, key):
     print(f"don't know how to act on {item_id}", file=sys.stderr); return 1
 
 
+# ---------------------------------------------------------------------------------------------- where an item lives
+def chat_app():
+    """The Jarvis Chat app's own program, or None when the app isn't built."""
+    for app in (Path("/Applications/Jarvis Chat.app"), HOME / "Applications/Jarvis Chat.app"):
+        exe = app / "Contents/MacOS/jarvis-chat"
+        if exe.exists():
+            return exe
+    return None
+
+
+def chat_takes(exe, option):
+    """Whether this build of Jarvis Chat knows the option (an older app doesn't know --conversation)."""
+    try:
+        return option in subprocess.run([str(exe), "--help"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def chat_has_session(sid):
+    """Whether one of Jarvis Chat's conversations holds this Claude session (a session started in a terminal doesn't)."""
+    own = os.environ.get("JARVIS_CHAT_DATA_DIR")
+    folder = (Path(own) if own else HOME / "Library/Application Support/jarvis-chat") / "conversations"
+    if not sid or not folder.is_dir():
+        return False
+    for f in folder.glob("*.json"):
+        try:
+            if (read(f) or {}).get("sessionId") == sid:
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def place(item_id):
+    """Where an item lives, as ("chat", [Jarvis Chat's arguments]) or ("run", [a command]). Reads only."""
+    exe = chat_app()
+    home_view = ("chat", ["--view", "foryou"]) if exe else ("run", [str(BIN / "jarvis-mac"), "tray"])
+    kind, _, rest = (item_id or "").partition(":")
+    if not rest:
+        return home_view
+    session = agent = report = ""
+    if kind == "session":
+        session = rest
+    elif kind == "permission":
+        p = next((x for x in from_permissions() if x["id"] == item_id), None)
+        session = (p or {}).get("session", "")
+    elif kind == "need":
+        it = read(NEEDS / f"{rest}.json") or {}
+        agent, report = it.get("agent", ""), it.get("file", "")
+    elif kind == "job":
+        res = JOBS / rest / "result.md"
+        report = str(res) if res.exists() else ""
+    elif kind == "pr":
+        return ("run", ["open", rest])
+    if session:
+        if exe and chat_has_session(session) and chat_takes(exe, "--conversation"):
+            return ("chat", ["--conversation", session])
+        return ("run", [str(BIN / "jarvis-sessions"), "open", session])
+    if exe and agent and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,79}", agent):
+        return ("chat", ["--agent-chat", f"session:{agent}"])
+    if exe and report and Path(report).is_file():
+        return ("chat", ["--continue-report", report])
+    return home_view
+
+
+def show(item_id, only_print=False):
+    how, argv = place(item_id)
+    if only_print:
+        print(("Jarvis Chat " if how == "chat" else "") + " ".join(argv)); return 0
+    # a second launch hands its request to the window that is open and ends (jarvis agents does the same)
+    run_detached(["open", "-n", "-a", "Jarvis Chat", "--args"] + argv if how == "chat" else argv)
+    return 0
+
+
 HOLD = 3600   # a resumable wait (--id) that was cut off stays this long for the caller to come back (an agent that asks
                # several questions waits on them one at a time: the others must not drop off the list meanwhile)
 
@@ -530,6 +609,9 @@ def main(a):
         if not rest:
             print("jarvis-needs act <id> [key]", file=sys.stderr); return 2
         return act(rest[0], rest[1] if len(rest) > 1 else "")
+    if cmd == "show":
+        ids = [x for x in rest if not x.startswith("--")]
+        return show(ids[0] if ids else "", "--print" in rest)
     if cmd == "act-one":
         return act_one(rest[0] if rest else "", rest[1] if len(rest) > 1 else "")
     if cmd == "clear":

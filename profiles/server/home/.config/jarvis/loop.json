@@ -1,8 +1,20 @@
 {
-  "_comment": "Revenue Precision agent loop, Alex's lane: PGOU is the pilot. Owners: Fil (product), Alex (technical review). Same as loop-lanes/alex.json. See docs/agent-loop.md.",
+  "_comment": "The team's agent loop on its server. The rules are those of loop-lanes/alex.json (the Mac mini's lane, which builds every project); this one only has PGOU, Atilia and the Hub. See docs/agent-loop.md.",
   "enabled": false,
   "lane": "alex",
   "me": "Alex",
+  "reviewers": false,
+  "approvers": [
+    "Alex",
+    "Fil"
+  ],
+  "money_channel": "development",
+  "weekends": true,
+  "hours": [
+    0,
+    24
+  ],
+  "release_pr": false,
   "second_review": {
     "enabled": true
   },

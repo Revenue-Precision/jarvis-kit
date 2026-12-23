@@ -191,7 +191,8 @@ fi
 TEAM=${CFG[JARVIS_TEAM]}
 on_by_team() { local v=${CFG[$1]:-}; [[ $v =~ ^[01]$ ]] || v=$TEAM; [ "$v" = 1 ]; }   # on_by_team KEY: its own setting, else what the install is
 team_unit_on() {   # team_unit_on UNIT: is this one of a module's UNITS_TEAM switched on here?
-  case $1 in jarvis-kit-update.*) on_by_team JARVIS_AUTO_UPDATE ;; jarvis-trust.*) on_by_team JARVIS_TRUST_ALL ;; *) [ "$TEAM" = 1 ] ;; esac
+  case $1 in jarvis-kit-automerge.*) [ "${CFG[JARVIS_KIT_AUTOMERGE]:-0}" = 1 ] ;;   # one machine only: kit.env says which, never the team default
+    jarvis-kit-update.*) on_by_team JARVIS_AUTO_UPDATE ;; jarvis-trust.*) on_by_team JARVIS_TRUST_ALL ;; *) [ "$TEAM" = 1 ] ;; esac
 }
 # A first install made from now on may be asked once, at the end, for an email for Jarvis news (jarvis-hello). Installs
 # that were already here, a profile and the server are never asked.
@@ -366,11 +367,13 @@ for m in $MODULES; do
   for u in $(module_conf "$m" UNITS_OPTIONAL) $(for t in $(module_conf "$m" UNITS_TEAM); do team_unit_on "$t" || printf '%s ' "$t"; done); do
     { [ "$MAC" = 1 ] || [ "$WIN" = 1 ]; } && mac_skipped ".config/systemd/user/$u" && continue
     if [[ ",$ARG_WITH," == *",$u,"* ]]; then OPT_UNITS+=("$u")
+    elif [ "$u" = jarvis-kit-automerge.timer ]; then continue   # not asked: JARVIS_KIT_AUTOMERGE=1 in kit.env on the one machine
     elif [ -z "$ARG_WITH" ] && [ "$YES" != 1 ] && [ -t 0 ] && [ "$SIMPLE" != 1 ]; then
       case $u in
         jarvis-wake.service) q='"Hey Jarvis" wake word (always-on mic, local; needs jarvis-kit setup-wake)' ;;
         jarvis-gestures.service) q='Hand gestures (webcam, local; needs jarvis-kit setup-gestures)' ;;
         jarvis-power.service) q='Battery saver (pauses gestures while unplugged)' ;;
+        jarvis-gh-token-env.service) q="GitHub token for background jobs: gh's token is read once at login into the user services' memory, so gh stops asking gnome-keyring on every call (that can crash the keyring)" ;;
         jarvis-crashfix.service) q='Crash fixer (Claude diagnoses and fixes crashes; replaces Omarchy crash toasts)' ;;
         jarvis-agents-review.timer) q='Agents review on weekdays at 12:15: a read-only look at your scheduled agents that suggests small improvements (questions always wait for you)' ;;
         jarvis-autopilot.timer) q='Autopilot (hands backlog items to agents every 10 min)' ;;
@@ -760,7 +763,7 @@ fi
 if [ "$SERVER" = 1 ]; then
   info "Server data and secrets"
   DD=$(kitlib env-get "$KIT_ENV" JARVIS_DATA_DIR 2>/dev/null); DD=${DD:-$HOME/jarvis-data}
-  [ "$DRY" = 1 ] && DD=${CFG[JARVIS_DATA_DIR]//\$HOME/$HOME}
+  [ "$DRY" = 1 ] && DD=${CFG[JARVIS_DATA_DIR]//\$HOME/"$HOME"}
   # everything Jarvis remembers (agent notes, sessions' data, queue, reports, logs) lives under one dir: easy to back up
   for pair in "share:.local/share/jarvis" "state:.local/state/jarvis"; do
     sub=${pair%%:*}; lnk=$HOME/${pair#*:}
@@ -1032,8 +1035,29 @@ if [ "$SETUP_VOICE" = 1 ]; then run "$KIT_SRC/bin/jarvis-kit" setup-voice || war
 # A Mac: speech to text runs on the Mac itself (whisper.cpp); its model is downloaded once, like the voice
 if [ "$MAC" = 1 ] && [ "$INTERACTIVE" = 1 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$UPDATING" = 0 ] && has_module core \
    && ! command -v superwhisper >/dev/null 2>&1 && ! compgen -G "$HOME/.local/share/jarvis/whisper/ggml-*.bin" >/dev/null; then
-  info "Downloading the speech-to-text model (about 150 MB, once)"
+  info "Downloading the speech-to-text model (about 550 MB, once)"
   run "$KIT_SRC/bin/jarvis-kit" setup-stt || warn "the model didn't download: run jarvis-kit setup-stt later"
+fi
+# A Mac that already hears with the small model gets the accurate one on its next update: downloaded in the background
+# (about 550 MB, once, checked against its published checksum), and voice.sh switches to it as soon as it's there.
+# Not when they chose a model themselves (JARVIS_STT_MODEL in kit.env) or don't use whisper.cpp at all.
+STT_W=$HOME/.local/share/jarvis/whisper
+if [ "$MAC" = 1 ] && [ "$UPDATING" = 1 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && has_module core \
+   && compgen -G "$STT_W/ggml-*.bin" >/dev/null && ! compgen -G "$STT_W/ggml-large-v3-turbo*.bin" >/dev/null \
+   && [ -z "$(kitlib env-get "$KIT_ENV" JARVIS_STT_MODEL 2>/dev/null)" ] \
+   && [ -z "$(find "$STT_W" -name 'ggml-large-v3-turbo*.part' -mmin -120 2>/dev/null)" ]; then
+  info "Better speech-to-text: downloading Whisper large-v3-turbo in the background (about 550 MB, once)"
+  mkdir -p "$KIT_STATE"
+  nohup "$KIT_SRC/bin/jarvis-kit" setup-stt > "$KIT_STATE/stt-upgrade.log" 2>&1 < /dev/null &
+  ok "Jarvis switches to it when it's done (log: $KIT_STATE/stt-upgrade.log). To keep the small one: JARVIS_STT_MODEL=base in kit.env"
+fi
+# ...and TypeWhisper, if they want it: its own engines (Parakeet among them) and history; whisper.cpp stays the fallback
+if [ "$MAC" = 1 ] && [ "$INTERACTIVE" = 1 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$UPDATING" = 0 ] && has_module core \
+   && [ ! -d /Applications/TypeWhisper.app ] && [ ! -d "$HOME/Applications/TypeWhisper.app" ] && ! command -v superwhisper >/dev/null 2>&1; then
+  say_ ""
+  if yesno "Also install TypeWhisper (free) for speech to text? You pick its engine in its window; Jarvis falls back to whisper.cpp" y; then
+    run "$KIT_SRC/bin/jarvis-kit" setup-typewhisper || warn "TypeWhisper wasn't set up: run jarvis-kit setup-typewhisper later"
+  fi
 fi
 # The desktop apps (Jarvis Chat, the Alt+Tab switcher, swipes) are built from source: offered once, on a first interactive install
 if [ "$BUILD_APPS" = 0 ] && [ "$INTERACTIVE" = 1 ] && [ "$LIVE" = 1 ] && [ "$DRY" != 1 ] && [ "$UPDATING" = 0 ] && has_module desktop \
@@ -1074,7 +1098,9 @@ fi
 
 # what `jarvis-kit update` needs: where this came from, and each installed file's checksum (so it can tell your edits apart)
 if [ "$DRY" != 1 ]; then
-  { [ -d "$KIT_SRC/.git" ] && printf 'KIT_REPO=%q\n' "$KIT_SRC"; [ -n "$PROFILE_DIR" ] && printf 'KIT_PROFILE_DIR=%q\n' "$PROFILE_DIR"; } > "$KIT_STATE/source" 2>/dev/null || true
+  # Windows: C:/... paths, which Git Bash and Windows Python both read (Python can't read /c/..., so jarvis-better found no projects)
+  srcpath() { if [ "$WIN" = 1 ]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+  { [ -d "$KIT_SRC/.git" ] && printf 'KIT_REPO=%q\n' "$(srcpath "$KIT_SRC")"; [ -n "$PROFILE_DIR" ] && printf 'KIT_PROFILE_DIR=%q\n' "$(srcpath "$PROFILE_DIR")"; } > "$KIT_STATE/source" 2>/dev/null || true
   # the commit this install is (jarvis-kit update compares it with the clone: work pushed from this same clone moves the
   # clone without leaving it behind GitHub, and must still be installed)
   git -C "$KIT_SRC" rev-parse -q --verify HEAD > "$KIT_STATE/installed.commit" 2>/dev/null || rm -f "$KIT_STATE/installed.commit"
@@ -1138,7 +1164,7 @@ elif [ "$DRY" != 1 ]; then
   else
   if [ "$MAC" = 1 ]; then
     [ -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] || say_ "    - Jarvis speaks with the Mac's voice for now. Its own voice (340 MB): the Download button in the Jarvis window, or jarvis-kit setup-voice"
-    compgen -G "$HOME/.local/share/jarvis/whisper/ggml-*.bin" >/dev/null || command -v superwhisper >/dev/null 2>&1 || say_ "    - So it can hear you (150 MB): the Download button in the Jarvis window, or jarvis-kit setup-stt"
+    compgen -G "$HOME/.local/share/jarvis/whisper/ggml-*.bin" >/dev/null || command -v superwhisper >/dev/null 2>&1 || say_ "    - So it can hear you (550 MB): the Download button in the Jarvis window, or jarvis-kit setup-stt"
   elif [ ! -f "$HOME/.local/share/kokoro/kokoro-v1.0.onnx" ] && has_module core; then say_ "    - Give Jarvis a voice: jarvis-kit setup-voice"; fi
   if [ "$MAC" = 1 ]; then
     say_ "    - A window called Jarvis has opened (if not: jarvis setup). Allow the three things it lists; it has the keys to try."

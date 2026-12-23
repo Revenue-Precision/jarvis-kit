@@ -60,7 +60,9 @@ Item {
         "inbox": "M3 13l3-8h12l3 8v6H3zM3 13h5l1 3h6l1-3h5",
         "image": "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM8.5 10a1.5 1.5 0 1 0 0-3a1.5 1.5 0 1 0 0 3zM21 15l-5-5-11 11",
         "edit": "M4 20h4L19 9l-4-4L4 16zM14 6l4 4",
-        "x": "M18 6L6 18M6 6l12 12"
+        "x": "M18 6L6 18M6 6l12 12",
+        "pin": "M12 17v5M9 3h6v7l3 4v3H6v-3l3-4z",
+        "pinned": "M12 17v5M9 3h6v7l3 4v3H6v-3l3-4z"
     })
 
     // The Mac drawing of this name, or null (then the line icon below).
@@ -99,7 +101,7 @@ Item {
         ShapePath {
             strokeColor: root.color
             strokeWidth: root.lineWidth
-            fillColor: root.name === "stop" ? root.color : "transparent"
+            fillColor: root.name === "stop" || root.name === "pinned" ? root.color : "transparent"
             capStyle: ShapePath.RoundCap
             joinStyle: ShapePath.RoundJoin
             PathSvg { path: root.paths[root.name] || "" }

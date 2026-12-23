@@ -10,6 +10,7 @@
   "owner": "<who owns it>",
   "reviewer": "<who reviews its PRs>",
   "conversion": "<what counts as a conversion, in data terms>",
+  "days": [0, 1, 2, 3, 4], "steps": ["measure", "lane", "weekly", "followup"],
   "revenue_metric": "<the one number this product is judged on>",
   "lanes": [{"key": "<country or all>", "country": "<ISO>", "language": "<lang>", "site": "https://<site>", "on_shared_codebase": true,
              "data": {"db_env": "<env var with a read-only DB URL>", "schema": "<schema>"}, "search_console": "sc-domain:<site>", "tests_first": true}],

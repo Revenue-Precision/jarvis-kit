@@ -1,0 +1,86 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "customer-success",
+  "title": "Customer Success Key (one health score per client, from app use, feedback and incidents)",
+  "enabled": true,
+  "priority": 7,
+  "loop_product": "customer-success",
+  "repo": "Revenue-Precision/customer-success-key",
+  "checkout": "~/Work/customer-success-key",
+  "base": "dev",
+  "owner": "",
+  "reviewer": "",
+  "days": [
+    3
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "a client whose app sends usage (rows in usage_events in the last 7 days)",
+  "revenue_metric": "clients with a live score (distinct client_id in usage_events in the last 7 days)",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "unknown: no single country",
+      "language": "en",
+      "site": "https://customer-success-key.revenueprecision.com",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "rp_customer_success_key",
+        "note": "Supabase, schema rp_customer_success_key. usage_events holds what clients' apps send, not visits to this app. No database URL name in jarvis-kit's docs."
+      },
+      "search_console": "unknown: not verified",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "none yet",
+    "tabs": [
+      "none yet"
+    ],
+    "never": [
+      "/dashboard is the product itself, with real clients' data: don't add clients, edit rules, log incidents or send feedback links"
+    ],
+    "read_api": "none yet for reports: read the tables (the app also has an MCP server at app/api/[transport]/route.ts)",
+    "agent_login": "none yet"
+  },
+  "tables": [
+    "clients",
+    "metric_definitions",
+    "usage_events",
+    "feedback_requests",
+    "feedback_responses",
+    "incidents",
+    "health_snapshots"
+  ],
+  "funnel": [
+    {
+      "step": "client added",
+      "event": "row in clients"
+    },
+    {
+      "step": "app connected",
+      "event": "first row in usage_events for that client"
+    },
+    {
+      "step": "feedback answered",
+      "event": "row in feedback_responses"
+    },
+    {
+      "step": "interest from the pricing page",
+      "event": "unknown: the form saves nothing"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [],
+  "consent": {
+    "transactional": "feedback links a person sends to a client: always",
+    "marketing": "opt-in only, with unsubscribe"
+  },
+  "follow_up_flows": [
+    "feedback link sent, not answered (a reminder a person approves)"
+  ],
+  "scheduler": "our own servers, never Vercel crons"
+}
