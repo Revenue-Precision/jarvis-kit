@@ -1,5 +1,5 @@
 {
-  "_doc": "Projects for jarvis-better (docs/sops/one-percent-better.md), in order of priority. Your own ~/.config/jarvis/better.json adds to it or changes it by key. \"rules\" are the team's (jarvis-better --help). Per project: \"audience\" public, client or internal; \"production\" its release branch when it isn't main; \"db\": \"hands_off\" = we never touch its database, \"none\" = it has none; \"has\" and \"skip\" settle a foundation the check can't see or that doesn't apply; \"limits\" goes into every task; \"enabled\": false pauses it everywhere; \"retired\" ends it and keeps its history.",
+  "_doc": "Projects for jarvis-better (docs/sops/one-percent-better.md), in order of priority. Your own ~/.config/jarvis/better.json adds to it or changes it by key. \"rules\" are the team's (jarvis-better --help). Per project: \"audience\" public, client or internal; \"production\" its release branch when it isn't main; \"db\": \"hands_off\" = we never touch its database, \"none\" = it has none; \"has\" and \"skip\" settle a foundation the check can't see or that doesn't apply; \"limits\" goes into every task; without a \"repo\" it gets an aim for a person instead of a card to build; \"weekends\": false leaves its Saturdays and Sundays out; \"enabled\": false pauses it everywhere; \"retired\" ends it and keeps its history.",
   "rules": {"org": "Revenue-Precision", "weekends": true, "daily_task": true, "approvers": ["Alex", "Fil"], "money_channel": "development", "release_day": "Tue", "release_hour": 9},
   "people": [{"name": "Alex", "github": "AlexThomas-Graft0"}, {"name": "Fil", "github": "filipebrigas"},
              {"name": "Sam", "github": "sam-tambo"}, {"name": "Tom", "github": "redactedscript"}],
@@ -103,6 +103,10 @@
      "main_goal": "prove", "goal": "An active person sees their health cover get cheaper with how they live, and asks for it.",
      "number": "Quotes people finish and ask about", "audience": "public", "production": "master",
      "limits": "Quotes are indicative: never say an insurer has agreed to a price or to cover."},
+    {"key": "sales", "title": "Sales", "channels": {"sales": "04f837c6-ee02-4a94-98ff-36fc720d2336"}, "main_goal": "customers", "weekends": false,
+     "goal": "Every open deal has a next step on time, and the client is talking to us.", "number": "Open deals whose next step isn't late",
+     "feedback": "the Hub's CRM, read with query_table: clients (stage, next_step, next_step_due, value, lead_source, parked_at), client_notes (kind activity says what moved, and when) and calendar_events with clients",
+     "notes": "This is how we sell, not a product. The aim is one small change to the way we work that helps more than one deal: every open deal gets a date for its next step, a proposal goes out within two days of the call, we write down where a lead came from. It is never “close this deal”. The checks count something in the CRM. Proof is a client who answered, met us or said yes, or that count against yesterday's. Name the person who does it. Write no amounts."},
     {"key": "digicampo", "title": "Digicampo", "repo": "Revenue-Precision/leite-do-campo-milk-tracking-app", "checkout": "~/Work/leite-do-campo-milk-tracking-app",
      "channels": {"leite-do-campo": "02b22f29-b393-4e62-bd8c-09941b56d7c5"}, "main_goal": "prove",
      "goal": "Every driver runs every route in the app, and the manager handles exceptions alone.",
