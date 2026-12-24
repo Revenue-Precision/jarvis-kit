@@ -15,8 +15,9 @@ the commit Vercel builds for production is the owner's and isn't Blocked by the 
 
 Opt-in, which repos: "release_scope": "org" also covers every unarchived repo of the org that isn't in repos (base =
 its default branch, no Vercel watch); "release_skip" lists repos never to merge (e.g. one whose main needs a review).
-Opt-in, "open_release_prs": true: every 30 min, a repo whose dev has commits the production branch lacks, and no open
-dev -> production PR, gets one ("Release: dev to production"), which the next pass merges by the rules above.
+Release PRs ("open_release_prs", on by default; set false to stop): every 30 min, a repo whose dev has commits the production
+branch lacks, and no open dev -> production PR, gets one ("Release: dev to production"), which the next pass merges by the
+rules above.
 
 Weekly releases ("release_day": "Tue", "release_hour": 9 in release.json, or the same in better.json's rules when its org is
 this one; "release_day": "" here switches it off): every repo gets one dev -> production PR a week, from that hour on, with
@@ -26,12 +27,15 @@ machine was off that day, it goes out when it is back. The projects of better.js
 into its own production branch; the paused and retired ones get no release PR, and one with "release_merge": false gets the
 PR but a person merges it.
 
-Opt-in branch cleanup ("prune_branches": true in release.json; off by default): once a day (prune_every_hours, 24), in
-every repo of the org (prune_scope "org") or only the listed repos ("listed"), a branch is deleted only if ALL hold: it
-isn't dev, main, master, the default branch, a repo's base or dev, or a prune_keep pattern; it isn't protected; no open PR
-uses it as head or base; and either a merged PR's head is exactly its tip, or it has no commit that isn't in dev or the
-production branch and its tip is older than prune_min_age_hours (24). Each deletion is logged with its sha and the command
-that brings it back. Never touches local clones.
+Branch cleanup ("prune_branches", on by default; set false to stop): once a day (prune_every_hours, 24), in every repo of the
+org (prune_scope "org") or only the listed repos ("listed"), a branch is deleted only if ALL hold: it isn't dev, main, master,
+another long-lived name (develop, staging, production, prod, gh-pages), the default branch, a repo's base or dev, or a
+prune_keep pattern; it isn't protected; no open PR uses it as head or base; and it is fully merged: either its tip is exactly
+the head of a PR merged into dev or the production branch, or it has no commit that isn't in one of those and its tip is older
+than prune_min_age_hours (24). Its tip and its open PRs are read again just before it goes, and whatever GitHub doesn't answer
+keeps the branch. Each deletion is logged with its sha and the command that brings it back. Never touches local clones.
+
+Neither runs by itself until jarvis-release is on (`jarvis-release enable`).
 
 Config: ~/.config/jarvis/release.json (repos, production branch, Vercel projects; see its _doc).
 A PR into a repo's production branch merges only if ALL hold: open and not a draft; head is the dev branch of the
@@ -127,6 +131,11 @@ def cfg():
     c["org"] = c.get("org") or kit_env("JARVIS_GITHUB_ORG")
     c["team"] = c.get("team") or kit_env("JARVIS_VERCEL_TEAM")
     return c
+
+
+def on_(c, key):
+    """Settings that are on by default: only a value in release.json (false) stops them."""
+    return bool(c.get(key, True))
 
 
 def clock():
@@ -556,7 +565,7 @@ def do_run():
     b = better()
     wk = weekly(c, b)
     week = weekly_due(wk, st) if wk else ""
-    check_open = (week if wk else c.get("open_release_prs")) and not blocker and time.time() - (st.get("last_open_check") or 0) > 30 * 60
+    check_open = (week if wk else on_(c, "open_release_prs")) and not blocker and time.time() - (st.get("last_open_check") or 0) > 30 * 60
     for r in release_targets(c, st, b, wk) if not blocker else []:
         if r.get("enabled") is False:
             continue
@@ -624,7 +633,7 @@ def do_run():
     if not blocker:
         st["skips"] = seen   # (head, reason) per waiting PR, so the log says each reason once
     watch(c, st)
-    if c.get("prune_branches") and not blocker and time.time() - (st.get("last_prune") or 0) > float(c.get("prune_every_hours", 24)) * 3600:
+    if on_(c, "prune_branches") and not blocker and time.time() - (st.get("last_prune") or 0) > float(c.get("prune_every_hours", 24)) * 3600:
         do_prune(c, st)
     st["last_run"] = now()
     if not DRY:
@@ -638,33 +647,52 @@ def _ok(r):
     return r.returncode == 0
 
 
+KEEP_ALWAYS = {"dev", "main", "master", "develop", "staging", "production", "prod", "gh-pages"}   # any capitals
+PR_LIMIT = 1000
+
+
 def prune_repos(c):
-    """[(owner/name, default branch, {configured base, dev})]: every unarchived repo of the org, or the listed ones."""
-    listed = {}
+    """[(owner/name, default branch, {configured base, dev})]: every unarchived repo of the org, or the listed ones.
+    The production branch better.json names for a repo counts as configured too."""
+    listed, live = {}, {k: {p["base"]} for k, p in better()["projects"].items()}
     for r in c.get("repos", []):
         s = slug(c, r)
         if s:
-            listed[s] = {r.get("base") or "", r.get("dev") or c.get("dev_branch") or "dev"}
+            listed.setdefault(s.lower(), (s, set()))[1].update({r.get("base") or "", r.get("dev") or c.get("dev_branch") or "dev"})
+    known = lambda s: listed.get(s.lower(), (s, set()))[1] | live.get(s.lower(), set())   # GitHub's names ignore capitals
     if (c.get("prune_scope") or "org") == "listed" or not c.get("org"):
         out = []
-        for s, keep in listed.items():
+        for s, _ in listed.values():
             try:
                 d = (gh_json("repo", "view", s, "--json", "defaultBranchRef,isArchived") or {})
             except (RuntimeError, ValueError):
                 continue
             if not d.get("isArchived"):
-                out.append((s, (d.get("defaultBranchRef") or {}).get("name") or "", keep))
+                out.append((s, (d.get("defaultBranchRef") or {}).get("name") or "", known(s)))
         return out
     rows = gh_json("repo", "list", c["org"], "-L", "1000", "--no-archived", "--json", "nameWithOwner,defaultBranchRef") or []
-    return [(x["nameWithOwner"], (x.get("defaultBranchRef") or {}).get("name") or "", listed.get(x["nameWithOwner"], set()))
+    return [(x["nameWithOwner"], (x.get("defaultBranchRef") or {}).get("name") or "", known(x["nameWithOwner"]))
             for x in rows]
+
+
+def still_there(repo, name, sha):
+    """Just before a branch goes: is its tip still the one that was looked at, with no open PR from or into it? GitHub has
+    to answer all three; anything else keeps the branch."""
+    import urllib.parse
+    tip = run("gh", "api", f"repos/{repo}/git/ref/heads/{urllib.parse.quote(name, safe='/')}", "--jq", ".object.sha", timeout=60)
+    if not _ok(tip) or tip.stdout.strip() != sha:
+        return False
+    try:
+        return all(gh_json("pr", "list", "-R", repo, "--state", "open", side, name, "--json", "number") == [] for side in ("--head", "--base"))
+    except (RuntimeError, ValueError):
+        return False
 
 
 def prune_repo(c, repo, default, keep_extra):
     """Delete the merged branches of one repo; returns how many went (or would go)."""
     import calendar, fnmatch, urllib.parse
     dev = c.get("dev_branch") or "dev"
-    keep = {"dev", "main", "master", dev, default} | {k for k in keep_extra if k}
+    keep = {k.lower() for k in KEEP_ALWAYS | {dev, default} | keep_extra if k}
     pats = c.get("prune_keep") or []
     min_age = float(c.get("prune_min_age_hours", 24)) * 3600
     r = run("gh", "api", "--paginate", f"repos/{repo}/branches?per_page=100", "--jq",
@@ -673,19 +701,24 @@ def prune_repo(c, repo, default, keep_extra):
         log(f"{repo}: prune: can't list branches: {(r.stderr or r.stdout).strip()[:200]}"); return 0
     branches = [l.split("\t") for l in r.stdout.splitlines() if l.count("\t") == 2]
     names = {b[0] for b in branches}
-    cand = [b for b in branches if b[0] not in keep and b[2] != "true" and not any(fnmatch.fnmatchcase(b[0], p) for p in pats)]
+    cand = [b for b in branches if b[0].lower() not in keep and b[2] != "true" and not any(fnmatch.fnmatchcase(b[0], p) for p in pats)]
     if not cand:
         return 0
     try:
         busy = set()
-        for p in gh_json("pr", "list", "-R", repo, "--state", "open", "-L", "500", "--json", "headRefName,baseRefName") or []:
+        opened = gh_json("pr", "list", "-R", repo, "--state", "open", "-L", str(PR_LIMIT), "--json", "headRefName,baseRefName")
+        if not isinstance(opened, list) or len(opened) >= PR_LIMIT:
+            log(f"{repo}: prune: couldn't read every open PR, so nothing is deleted"); return 0
+        for p in opened:
             busy |= {p.get("headRefName"), p.get("baseRefName")}
-        merged = {}
-        for p in gh_json("pr", "list", "-R", repo, "--state", "merged", "-L", "500", "--json", "headRefName,headRefOid") or []:
+        targets = [t for t in dict.fromkeys([dev, default, *sorted(keep_extra)]) if t and t in names]
+        merged = {}   # branch: the heads of its PRs that went into dev or the production branch (not into another branch)
+        for p in gh_json("pr", "list", "-R", repo, "--state", "merged", "-L", "500", "--json", "headRefName,headRefOid,baseRefName") or []:
+            if p.get("baseRefName") not in targets:
+                continue
             merged.setdefault(p.get("headRefName"), set()).add(p.get("headRefOid"))
     except (RuntimeError, ValueError) as e:
         log(f"{repo}: prune: can't list PRs: {e}"); return 0
-    targets = [t for t in dict.fromkeys([dev, default, *sorted(keep_extra)]) if t and t in names]
     n = 0
     for name, sha, _ in cand:
         if name in busy:
@@ -704,6 +737,8 @@ def prune_repo(c, repo, default, keep_extra):
             if age < min_age:
                 continue
             how = f"no commits outside {into}"
+        if not still_there(repo, name, sha):
+            log(f"{repo}: prune: kept {name}: it changed, has an open PR, or GitHub didn't answer"); continue
         restore = f"gh api repos/{repo}/git/refs -f ref=refs/heads/{name} -f sha={sha}"
         if DRY:
             log(f"{repo}: would delete branch {name} ({sha[:10]}, {how})"); n += 1; continue
@@ -723,7 +758,7 @@ def do_prune(c, st=None):
     except (RuntimeError, ValueError) as e:
         log(f"prune: can't list repos: {e}"); return 0
     total = sum(prune_repo(c, *x) for x in repos)
-    log(f"prune: {'would delete' if DRY else 'deleted'} {total} merged branch(es) in {len(repos)} repo(s)", None if DRY else "release-prune")
+    log(f"prune: {'would delete' if DRY else 'deleted'} {total} merged branch(es) in {len(repos)} repo(s)" + ("" if DRY else "; \"prune_branches\": false in release.json stops this"), None if DRY else "release-prune")
     if st is not None and not DRY:
         st["last_prune"] = time.time()
     return total
@@ -749,9 +784,9 @@ def status():
         wd = st.get("weekly") or {}
         this = [k.split("/")[-1] for k, v in wd.items() if v.get("week") == week_of(clock()) and v.get("pr")]
         print(f"weekly releases: {DAYS[wk[0]].capitalize()} from {wk[1]:02d}:00, one PR a repo · this week: {', '.join(this) or 'none yet'} · urgent: jarvis-release now <repo>")
-    elif c.get("open_release_prs"):
+    elif on_(c, "open_release_prs"):
         print("open_release_prs: on (a dev → production PR is opened when dev has unreleased commits)")
-    if c.get("prune_branches"):
+    if on_(c, "prune_branches"):
         lp = st.get("last_prune")
         print(f"branch cleanup: on, every {c.get('prune_every_hours', 24)} h · last " + (time.strftime("%F %T", time.localtime(lp)) if lp else "never"))
     for w in st.get("watch", []):
@@ -794,6 +829,9 @@ def set_enabled(on):
         run("systemctl", "--user", "daemon-reload", timeout=30)
         run("systemctl", "--user", "enable", "--now", "jarvis-release.timer", timeout=30)
         log(f"enabled: merging release PRs as {c['merge_as']} every 3 minutes", "release-enable")
+        also = [w for k, w in (("open_release_prs", "opens release PRs"), ("prune_branches", "deletes fully merged branches once a day")) if on_(c, k)]
+        if also:
+            print(f"It also {' and '.join(also)} (open_release_prs, prune_branches: set false in release.json to stop; see first: jarvis-release prune --dry-run)")
         print("Check it with: jarvis-release status   (see what it would do: jarvis-release run --dry-run)")
     else:
         run("systemctl", "--user", "disable", "--now", "jarvis-release.timer", timeout=30)
