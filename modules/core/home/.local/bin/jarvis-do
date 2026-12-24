@@ -142,7 +142,8 @@ WORKDIR=$(cd "${CWD:-$J}" 2>/dev/null && pwd) || WORKDIR="$J"
 SID=$(uuidgen 2>/dev/null | tr 'A-Z' 'a-z'); [ -n "$SID" ] || SID=$(cat /proc/sys/kernel/random/uuid)   # its Claude's session: jarvis-jobs log reads it
 OPTSJ=$(for o in "${OPTS[@]}"; do printf '%s\0' "$o"; done | jq -Rs 'split("\u0000") | .[:-1]')
 jq -n --arg id "$ID" --arg task "$TASK" --arg cwd "$WORKDIR" --arg src "$SOURCE" --arg sid "$SID" --argjson opts "$OPTSJ" --arg eng "$ENGINE" \
-  '{id:$id, task:$task, cwd:$cwd, source:$src, status:"running", started:(now|todate), session:$sid, opts:$opts}
+  --argjson p "$$" --arg ps "$(~/.local/bin/jarvis-jobs pidstart $$ 2>/dev/null)" \
+  '{id:$id, task:$task, cwd:$cwd, source:$src, status:"running", started:(now|todate), session:$sid, opts:$opts, pid:$p, pidStart:$ps}
    + (if $eng != "" then {engine:$eng} else {} end)' > "$J/job.json"
 # What it started with, where the job can't write (denied below, and outside every folder it may edit): jarvis-jobs
 # retry and jarvis-agents resume read this, and job.json gets these fields back when the job ends.
@@ -274,13 +275,13 @@ DENYT+=("Edit(/$J/job.json)" "Write(/$J/job.json)" "Edit(/$J/job.tmp)" "Write(/$
 DENY=(); [ ${#DENYT[@]} -gt 0 ] && DENY=(--disallowedTools "${DENYT[@]}")
 
 (
-  ok=1; ME_PID=${BASHPID:-0}
+  ok=1; ME_PID=${BASHPID:-0}; ME_START=$(~/.local/bin/jarvis-jobs pidstart "$ME_PID" 2>/dev/null)
   # its record, always rebuilt from what jarvis-do started with (whatever the job wrote there) plus how it went;
   # read-only, so a tool that writes in place can't change it (jarvis-jobs and this script replace it whole)
   record() {   # record [STATUS SPOKEN]: no arguments while it runs
-    local f='. + {pid: $p}'; [ $# -gt 0 ] && f='. + {pid: $p, status: $s, spoken: $sp, finished: (now|todate)}'
+    local f='. + {pid: $p, pidStart: $ps}'; [ $# -gt 0 ] && f='. + {pid: $p, pidStart: $ps, status: $s, spoken: $sp, finished: (now|todate)}'
     local from=$STARTS/$ID.json; [ -f "$from" ] || from=$J/job.json
-    jq --argjson p "$ME_PID" --arg s "${1:-}" --arg sp "${2:-}" "$f" "$from" > "$J/job.tmp" &&
+    jq --argjson p "$ME_PID" --arg ps "$ME_START" --arg s "${1:-}" --arg sp "${2:-}" "$f" "$from" > "$J/job.tmp" &&
       mv -f "$J/job.tmp" "$J/job.json" && chmod a-w "$J/job.json" 2>/dev/null
   }
   record   # its process id, so jarvis-jobs can stop it and can tell when it has gone (a crash or a restart)
@@ -351,4 +352,6 @@ DENY=(); [ ${#DENYT[@]} -gt 0 ] && DENY=(--disallowedTools "${DENYT[@]}")
   fi
 ) > /dev/null 2>&1 &
 JOBPID=$!
+# job.json names this process until the job has written its own: don't leave before it has, or the job looks lost
+for _ in $(seq 100); do [ "$(jq -r .pid "$J/job.json" 2>/dev/null)" = "$$" ] || break; sleep 0.05; done
 if [[ $WAIT -eq 1 ]]; then wait $JOBPID; else disown; fi

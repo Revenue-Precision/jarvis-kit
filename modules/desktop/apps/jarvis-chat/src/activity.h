@@ -16,6 +16,7 @@ struct ActivityPaths {
     QString briefs;         // the briefs folder: <date>.md and <date>-eod.md
     QString conversations;  // this app's chats
     QString seenFile;       // when the notification centre was last read
+    QString jobs;           // jarvis-jobs, which marks a running job whose process has gone as lost; empty: nobody asks it
 
     static ActivityPaths defaults(const QString &briefs, const QString &conversations);
 };
@@ -124,6 +125,7 @@ signals:
 private:
     void readTold(bool announce);
     void readJobs(bool announce);
+    void reapJobs();
     void readBriefs();
     void readChats();
     void rebuild();

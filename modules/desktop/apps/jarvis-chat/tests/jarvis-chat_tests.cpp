@@ -398,6 +398,46 @@ private slots:
         QVERIFY(Activity::notificationFor({{"kind", "chat"}, {"status", "info"}}, {}).isEmpty());
     }
 
+    void activityStopsShowingADeadJobAsRunning()
+    {
+        // The kit's own jarvis-jobs, on a home of its own: one job whose process is gone, one still at work.
+        const QString script = QFileInfo(QStringLiteral(FIXTURES) + "/../../../../../core/home/.local/bin/jarvis-jobs").canonicalFilePath();
+        if (script.isEmpty() || QStandardPaths::findExecutable("jq").isEmpty())
+            QSKIP("needs the kit's jarvis-jobs and jq");
+        QTemporaryDir dir;
+        ActivityPaths paths;
+        paths.state = dir.filePath("state");
+        paths.share = dir.filePath(".local/share/jarvis");
+        paths.briefs = dir.filePath("briefs");
+        paths.conversations = dir.filePath("conversations");
+        paths.seenFile = dir.filePath("seen.json");
+        paths.jobs = script;
+        QProcess gone;
+        gone.start("true", QStringList());
+        const qint64 pid = gone.processId();
+        QVERIFY(gone.waitForFinished());
+        const QString iso = QDateTime::currentDateTimeUtc().addSecs(-60).toString(Qt::ISODate);
+        for (const QString &id : {QString("1201-a"), QString("1201-b")})
+            QDir().mkpath(paths.share + "/jobs/" + id);
+        write(paths.share + "/jobs/1201-a/job.json",
+              QString(R"({"id":"1201-a","status":"running","task":"shop: Fix it.","started":"%1","pid":%2})").arg(iso).arg(pid).toUtf8());
+        write(paths.share + "/jobs/1201-b/job.json",
+              QString(R"({"id":"1201-b","status":"running","task":"shop: Build it.","started":"%1"})").arg(iso).toUtf8());
+
+        const QByteArray home = qgetenv("HOME");
+        qputenv("HOME", dir.path().toUtf8());
+        Activity activity(paths);
+        qputenv("HOME", home);
+        QCOMPARE(activity.running(), 2);
+        QTRY_VERIFY_WITH_TIMEOUT((activity.poll(), activity.running() == 1), 10000);
+        QFile file(paths.share + "/jobs/1201-a/job.json");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject job = QJsonDocument::fromJson(file.readAll()).object();
+        QCOMPARE(job.value("status").toString(), QString("lost"));
+        QVERIFY(QDateTime::fromString(job.value("finished").toString(), Qt::ISODate).isValid());
+        QCOMPARE(Activity::jobEntry(QJsonDocument(job).toJson(), false).value("status").toString(), QString("bad"));
+    }
+
     void activityAnnouncesWhatHappensLive()
     {
         QTemporaryDir dir;

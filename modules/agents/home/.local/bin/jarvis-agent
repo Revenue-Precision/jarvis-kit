@@ -237,9 +237,9 @@ run)
     ~/.local/bin/jarvis-log agent-fork "$n" 2>/dev/null
   fi
   # a loop run says so: its human steps reach For you from the Hub card, so jarvis-human doesn't read them twice from here
-  jq -n --arg id "$JOBID" --arg t "$title: $task" --arg c "$repo" --arg u "${JARVIS_UNIT:-}" --argjson p "$$" --arg ag "$n" --arg b "$task" \
+  jq -n --arg id "$JOBID" --arg t "$title: $task" --arg c "$repo" --arg u "${JARVIS_UNIT:-}" --argjson p "$$" --arg ps "$(~/.local/bin/jarvis-jobs pidstart $$ 2>/dev/null)" --arg ag "$n" --arg b "$task" \
     --arg it "${JARVIS_ITEM:-}" --arg s "$RUNSESS" --argjson fk "$([ ${#FORK[@]} -gt 0 ] && echo true || echo false)" --arg loop "${JARVIS_LOOP_CARD:-}" \
-    '{id:$id, task:$t, cwd:$c, source:"agent", status:"running", started:(now|todate), unit:$u, pid:$p, agent:$ag, brief:$b, item:$it, session:$s, forked:$fk, loop:$loop}
+    '{id:$id, task:$t, cwd:$c, source:"agent", status:"running", started:(now|todate), unit:$u, pid:$p, pidStart:$ps, agent:$ag, brief:$b, item:$it, session:$s, forked:$fk, loop:$loop}
      | with_entries(select(.value != ""))' > "$JD/job.json"
   trap 'co_restore; agent_stopped; exit 143' TERM INT HUP
   base=${JARVIS_LOOP_BASE:-$(git -C "$repo" ls-remote --heads origin dev 2>/dev/null | grep -q 'refs/heads/dev$' && echo dev || echo main)}

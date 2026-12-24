@@ -15,7 +15,7 @@ case "${1:-}" in
       tail -n 200 "$ST/said.tsv" > "$ST/said.tsv.tmp" && mv "$ST/said.tsv.tmp" "$ST/said.tsv"
     fi ;;
   info)
-    [ -x ~/.local/bin/jarvis-mac ] && ~/.local/bin/jarvis-jobs reap >/dev/null 2>&1   # Mac: a job that died isn't "running"
+    [ -x ~/.local/bin/jarvis-jobs ] && ~/.local/bin/jarvis-jobs reap >/dev/null 2>&1   # a job that died isn't "running": it is lost
     # a job whose process has gone (a crash, a restart) still says "running": it isn't
     agents=$(grep -l '"running"' ~/.local/share/jarvis/jobs/*/job.json 2>/dev/null | while read -r f; do
                p=$(jq -r '.pid // empty' "$f" 2>/dev/null); { [ -z "$p" ] || kill -0 "$p" 2>/dev/null; } && echo x; done | wc -l)

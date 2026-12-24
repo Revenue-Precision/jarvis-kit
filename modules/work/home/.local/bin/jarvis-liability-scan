@@ -504,7 +504,11 @@ def run(force=False, only=None):
     jd = HOME + "/.local/share/jarvis/jobs/" + jobid
     os.makedirs(jd, exist_ok=True)
     job = {"id": jobid, "task": f"Liability scan of {len(pick)} project(s): " + ", ".join(p["name"] for p, _ in pick),
-           "cwd": AG, "source": ID, "status": "running", "started": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+           "cwd": AG, "source": ID, "status": "running", "started": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "pid": os.getpid()}
+    try:   # with it, another program that is later given this number isn't taken for the scan (jarvis-jobs reap)
+        job["pidStart"] = subprocess.run([BIN + "/jarvis-jobs", "pidstart", str(os.getpid())], capture_output=True, text=True, timeout=30).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
     save(jd + "/job.json", job)
     work = tempfile.mkdtemp(prefix="scan-", dir=AG + "/runs")
     now, report, totals, handed, needs_you, limited = time.time(), [], {s: 0 for s in SEVERITIES}, [], 0, False
