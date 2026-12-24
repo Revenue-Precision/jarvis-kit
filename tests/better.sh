@@ -160,7 +160,7 @@ r=json.load(open(sys.argv[1])); r[0]["readouts"]="{broken"; json.dump(r,open(sys
 P
 check "a record that can't be read is never overwritten" "! '$B' confirm one 2026-01-05 2>/dev/null && grep -q '{broken' '$T/hub.json'"
 check "the last copy is shown when the Hub can't be read" "'$B' show --json 2>/dev/null | grep -q 'out of date' && '$B' show 2>/dev/null | grep -q '^One'"
-check "the team's list is valid and every project has a goal" "python3 -c \"import json;p=json.load(open('$KIT/profiles/server/home/.config/jarvis/better.json'))['projects'];assert p and all(x['goal'] and x['repo'] for x in p)\""
+check "the team's list is valid and every project has a goal" "python3 -c \"import json;p=json.load(open('$KIT/profiles/server/home/.config/jarvis/better.json'))['projects'];assert p and all(x['goal'] and (x.get('repo') or x.get('feedback')) for x in p)\""
 
 echo "== a team's rules: one task a day per project, one computer (docs/sops/one-percent-better.md)"
 R=$T/team; mkdir -p "$R/trees" "$R/growth"; rm -f "$T/args" "$T/prompt" "$T/answer"
@@ -195,6 +195,20 @@ check "with the foundations there, the task is what was found, with its proof" "
 check "a project whose database isn't ours says so on its card" "hubq \"[r['description'] for r in t if r['product']=='theirs'][0]\" | grep -qi 'database'"
 TB mini tick morning > /dev/null 2>&1
 check "a second run the same day adds nothing" "[ \$(hubq \"len(t)\") = 3 ]"
+# A project without a repo: how a team sells, say. An aim for a person, never a card, a foundation or a missing checkout.
+S=$T/sell; mkdir -p "$S"; cp "$T/hub.json" "$S/hub.json"; cp "$T/answer" "$S/answer"
+echo '{"rules":{"org":"acme","weekends":true,"daily_task":true},"projects":[{"key":"sell","title":"Sell","goal":"g","feedback":"the CRM","weekends":false}]}' > "$S/conf.json"
+echo '{"aim":"Every open deal has a date for its next step","checks":["No open deal is without a date"],"build":"Change the page so that it asks for a date on every open deal."}' > "$T/answer"
+TS() { JARVIS_BETTER_CONF=$S/conf.json JARVIS_BETTER_STATE=$S/state JARVIS_BETTER_TREES=$R/trees JARVIS_BETTER_HOST=1 JARVIS_BETTER_HOST_ID=mini "$B" "$@"; }
+TS morning sell > /dev/null 2>&1
+check "a project without a repo gets an aim for a person, and no card" "[ \$(hubq \"len([r for r in t if 'sell' in str(r.get('source_key'))])\") = 0 ] && JARVIS_BETTER_CONF=$S/conf.json day sell $today \"d['status']+' '+d['aim'][:15]\" | grep -q '^open Every open deal'"
+check "its question names what to read, and no repo" "grep -q 'the CRM' '$T/prompt' && grep -q 'no code of its own' '$T/prompt' && ! grep -q 'gh pr list -R' '$T/prompt'"
+check "it lacks no foundation and no checkout" "TS foundations sell --json | python3 -c \"import json,sys;assert {f['state'] for f in json.load(sys.stdin)['sell']}=={'skip'}\" && ! TS checkouts | grep -q sell"
+check "its weekends are free when it says so" "python3 -c \"
+import importlib.machinery as m,importlib.util as u,datetime as d
+l=m.SourceFileLoader('b','$B'); b=u.module_from_spec(u.spec_from_loader('b',l)); l.exec_module(b); p={'weekends':False}
+assert b.rests(p,d.date(2026,12,26)) and not b.rests(p,d.date(2026,12,24)) and not b.rests({},d.date(2026,12,26))\""
+cp "$S/hub.json" "$T/hub.json"; cp "$S/answer" "$T/answer"
 drop_today() { python3 - "$T/hub.json" <<'P'
 import json,sys
 rows=json.load(open(sys.argv[1]))
@@ -238,16 +252,17 @@ TB mini host give laptop > /dev/null 2>&1
 check "handed over: the new one runs, and the old one stops" "TB mini tick evening 2>&1 | grep -qi 'laptop' && ! TB laptop host 2>&1 | grep -q 'nobody'"
 check "a dry run writes nothing" "cp '$T/hub.json' '$R/before'; TB laptop morning --dry > '$R/dry' 2>&1; cmp -s '$T/hub.json' '$R/before' && grep -q '^## Bare' '$R/dry' && ! grep -qE '^## (Later|Gone)' '$R/dry'"
 C=$KIT/profiles/server/home/.config/jarvis
-check "the team's list: argus and digicampo are kept as retired, vyve is paused, 21 are active" "python3 -c \"
+check "the team's list: argus and digicampo are kept as retired, vyve is paused, 22 are active" "python3 -c \"
 import json;p={x['key']:x for x in json.load(open('$C/better.json'))['projects']}
 assert p['argus']['retired'] and p['digicampo']['retired'] and p['vyve']['enabled'] is False and not p['vyve'].get('retired')
-on=[k for k,x in p.items() if x.get('enabled',True) and not x.get('retired')];assert len(on)==21,on
+on=[k for k,x in p.items() if x.get('enabled',True) and not x.get('retired')];assert len(on)==22,on
 assert not {'taskflow','rp-crm','photo-count','fivefold','ai-companion'} & set(p)\""
-check "every active project has a growth config and a build lane; no lane builds a retired one" "python3 -c \"
+check "every active project with a repo has a growth config and a build lane; no lane builds a retired one" "python3 -c \"
 import json,os;C='$C';b=json.load(open(C+'/better.json'))['projects'];lane=json.load(open(C+'/loop-lanes/alex.json'))
 assert lane['reviewers'] is False and lane['release_pr'] is False and lane['weekends'] and lane['approvers']
 repos={v['repo'] for v in lane['products'].values()}
 for p in b:
+    if not p.get('repo'): continue
     if p.get('retired'): assert p['repo'] not in repos and not os.path.exists(f\\\"{C}/growth/{p['key']}.json\\\"),p['key']; continue
     g=json.load(open(f\\\"{C}/growth/{p['key']}.json\\\")); assert g['repo']==p['repo'] and g['lanes'],p['key']; assert p['repo'] in repos,p['key']
     if p.get('db')=='hands_off': assert next(v for v in lane['products'].values() if v['repo']==p['repo'])['db']=='hands_off'
