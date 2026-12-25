@@ -64,9 +64,9 @@ with Fil's logged-in CLI), and reports:
 - Opt-in: with `"release_scope": "org"` it also covers every other unarchived repo of the org (its default branch is
   the production branch; no Vercel watch for repos not in the list). `"release_skip"` names repos it must never merge
   (for example one whose main needs a second person's review).
-- Opt-in: with `"open_release_prs": true`, every 30 minutes a repo whose dev has commits the production branch lacks,
-  and no open dev → production PR, gets one ("Release: dev to production"), which the next pass merges by the same rules.
-  A `hold` label on it stops it. Off by default: then a release still starts with a person opening the PR.
+- **Release PRs open by themselves** (`"open_release_prs"`, on by default; set false to stop): every 30 minutes a
+  repo whose dev has commits the production branch lacks, and no open dev → production PR, gets one ("Release: dev to production"), which the next pass merges by the same rules.
+  A `hold` label on it stops it. With `false`, a release starts with a person opening the PR.
 - **Weekly releases** (opt-in): `"release_day": "Tue"` and `"release_hour": 9` in release.json, or the same in the rules of
   `better.json` when its `org` is this one, as the team's file has. Every repo then gets **one** dev → production PR a week from
   that hour on, listing the merged PRs and the database files in it, and it merges by the rules above. A dev PR that is
@@ -76,12 +76,16 @@ with Fil's logged-in CLI), and reports:
   gets the PR but a person merges it. `"release_day": ""` in release.json switches it off on that machine.
 - **An urgent release:** `jarvis-release now <repo>`, from any machine. It opens (or takes) the dev → production PR and labels
   it `release`, so the owner's machine merges it within a few minutes.
-- Opt-in: with `"prune_branches": true`, once a day it deletes the GitHub branches that are already merged, in every repo
-  of the org (`"prune_scope": "listed"` for only the repos in release.json). A branch goes only if its tip is exactly the
-  head of a merged PR, or it has no commit outside dev or the production branch and is at least a day old
-  (`prune_min_age_hours`). Never dev, main, master, the default branch, a protected branch, a `prune_keep` pattern, or a
-  branch an open PR uses as head or base. Each deletion is logged with the sha and the `gh api` command that brings it
-  back. Local clones are untouched. Off by default.
+- **Branch cleanup** (`"prune_branches"`, on by default; set false to stop): once a day it deletes the GitHub branches that
+  are fully merged, in every repo of the org (`"prune_scope": "listed"` for only the repos in release.json). A branch goes
+  only if its tip is exactly the head of a PR merged into dev or the production branch, or it has no commit outside those and
+  is at least a day old (`prune_min_age_hours`). Never dev, main, master, develop, staging, production, prod, gh-pages, the
+  default branch, a repo's production branch, a protected branch, a `prune_keep` pattern, or a branch an open PR uses as head
+  or base. Just before each deletion its tip and its open PRs are read again; if GitHub doesn't answer, the branch stays.
+  Each deletion is logged with the sha and the `gh api` command that brings it back. Local clones are untouched. See what
+  would go first with `jarvis-release prune --dry-run`.
+- An update never changes a `release.json` that is in use: one that says `false` keeps `false`. To switch either on there,
+  set it to `true` or take the line out. Neither runs by itself until `jarvis-release enable`.
 
 Every merge, deploy result and comment goes to `~/.local/state/jarvis/release.log` and to the Jarvis audit log
 (`~/.local/state/jarvis/audit.jsonl`). jarvis-kit has no Hub notifier on laptops yet, so nothing is posted to the Hub.
