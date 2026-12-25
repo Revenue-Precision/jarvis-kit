@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # Runs the morning brief once per day: first moment after 07:00 that the screen is unlocked.
-STAMP=~/.local/state/brief/done
+# A brief that fails (Claude not reachable yet after the computer wakes, at its limit, no network) is tried again
+# 20 minutes later, up to 3 times a day; only a brief that worked marks the day done.
+STAMP=~/.local/state/brief/done; TRIES=~/.local/state/brief/tries   # tries: "<date> <n>"
 mkdir -p "${STAMP%/*}"   # a fresh install has no such folder yet: without it the stamp is never written and the brief runs again every 15 s
 while true; do
   if [ "$(date +%H)" -ge 7 ] && [ "$(cat $STAMP 2>/dev/null)" != "$(date +%F)" ] && ! ~/.local/bin/jarvis-locked; then
     date +%F > "$STAMP" || { sleep 60; continue; }   # never run the brief without the stamp that stops it running twice
     sleep 3   # let the desktop settle after unlock
-    ~/.local/bin/morning-brief
+    if ! ~/.local/bin/morning-brief; then
+      read -r d n 2>/dev/null < "$TRIES"; [ "${d:-}" = "$(date +%F)" ] || n=0; n=$((n + 1))
+      echo "$(date +%F) $n" > "$TRIES"
+      if [ "$n" -lt 3 ]; then rm -f "$STAMP"; sleep 1200; fi   # try again later; after the third failure, leave it for today
+    fi
   fi
   sleep 15
 done
