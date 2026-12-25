@@ -1048,7 +1048,13 @@ class Loop:
         if not check.exists():
             check = Path(__file__).resolve().with_name("jarvis-loop-check")
         # as_posix: on Windows Claude Code runs hooks in Git Bash, where a backslash path would fall apart
-        f.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": check.as_posix(), "timeout": 1800}]}]}}))
+        out = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": check.as_posix(), "timeout": 1800}]}]}}
+        # Runs start without the person's settings files; their choice about "Generated with Claude" lines still counts.
+        try:
+            out["attribution"] = json.loads((claude_home() / "settings.json").read_text(encoding="utf-8"))["attribution"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        f.write_text(json.dumps(out))
         return str(f)
 
     def start_build(self, key, prod, card):
