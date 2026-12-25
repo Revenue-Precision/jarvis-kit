@@ -23,7 +23,8 @@ What it may fix by itself:
   - on this computer: a job that fails after a boot because the drive it needs isn't mounted yet gets a drop-in that
     waits for it (backed up in the log; jarvis-sweep undo takes it back);
   - in the kit: one small, safe change per day, made by a Claude run on a branch of the kit clone, checked with
-    tests/scrub.sh and tests/run.sh, and merged into dev as a pull request when they pass. Only when the clone is
+    tests/scrub.sh and tests/run.sh, and opened as a pull request into dev when they pass (merged by the sweep itself
+    only with JARVIS_SWEEP_KIT_MERGE=1; otherwise a person or the kit's auto-merge machine merges it). Only when the clone is
     clean, on dev or main, nobody has touched it for 20 minutes, and you can push to it.
   Never: anything that sends a message, spends money, deletes data, or changes what other people's computers do by
   default. Anything bigger is written down as a suggestion.
@@ -34,7 +35,8 @@ Agents tab shows it). The log is ~/.local/state/jarvis/sweep/ledger.jsonl: a fix
 "came back" and is not made again the same way.
 
 Settings (kit.env): JARVIS_SWEEP=0 switches it off; JARVIS_SWEEP_FIX=0 only reports (no fixes); JARVIS_SWEEP_KIT_PR=0
-makes no kit pull requests; JARVIS_SWEEP_CHATS=0 doesn't read your Claude Code messages; JARVIS_SWEEP_MODEL (default
+makes no kit pull requests; JARVIS_SWEEP_KIT_MERGE=1 lets it merge its own pull request into dev (off by default:
+the team's dev only takes a change a person or the one auto-merge machine let in); JARVIS_SWEEP_CHATS=0 doesn't read your Claude Code messages; JARVIS_SWEEP_MODEL (default
 claude-opus-5-6). Nothing leaves this computer except the one Claude run on your own account.
 """
 import datetime as dt, difflib, fcntl, hashlib, json, os, re, shutil, subprocess, sys, time
@@ -591,7 +593,8 @@ def kit_branch(repo):
 
 
 def kit_ship(repo, branch, A):
-    """The Claude run committed a fix on the branch: check it once more, push it, open the PR into dev and merge it."""
+    """The Claude run committed a fix on the branch: check it once more, push it, open the PR into dev, and merge it only
+    with JARVIS_SWEEP_KIT_MERGE=1 (off by default: one machine's sweep never changes the team's dev by itself)."""
     fx = next((f for f in A.get("fixed") or [] if f.get("what")), None)
     _, ahead, _ = git(repo, "rev-list", "--count", f"origin/dev..{branch}")
     if not fx or ahead.strip() in ("", "0"):
@@ -619,8 +622,9 @@ def kit_ship(repo, branch, A):
         fx["what"] = short(fx["what"], 180) + f" (pushed as {branch}; the pull request didn't open)"
         return
     fx["pr"] = url
-    rc, _, _ = run(["gh", "pr", "merge", url, "--merge"], timeout=120, cwd=repo)
-    fx["merged"] = rc == 0
+    if on("JARVIS_SWEEP_KIT_MERGE", "0"):
+        rc, _, _ = run(["gh", "pr", "merge", url, "--merge"], timeout=120, cwd=repo)
+        fx["merged"] = rc == 0
 
 
 def kit_restore(repo, prev, branch):
