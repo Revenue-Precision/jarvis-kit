@@ -1147,6 +1147,9 @@ for n in parses_only_prefixed_timers parses_systemctl_show maps_services_to_job_
   check "agents rule: ${n//_/ }" "grep -qx 'ok $n' '$T/agents-unit/out.txt'" || grep "FAILED $n" "$T/agents-unit/out.txt" | sed 's/^/      /'
 done
 
+echo "== 2e2. background jobs: a job whose process has gone is lost, one that is alive is left alone (fake claude)"
+. "$KIT/tests/jobs.sh"
+
 echo "== 2f. model routing: jarvis-models, and jarvis-claude with routing off, suggesting and on (stand-ins for claude and a local model)"
 . "$KIT/tests/models.sh"
 

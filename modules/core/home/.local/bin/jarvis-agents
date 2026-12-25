@@ -1028,6 +1028,7 @@ def agent_tools(aid, script, brief, job):
 # ---------------------------------------------------------------------------------------------------- collect
 def collect():
     """Every scheduled agent, from systemd (or its stand-in on a Mac), the job folders, reports and the journal."""
+    run([str(BIN / "jarvis-jobs"), "reap"])   # a job whose process has gone is lost, not running
     sysctl = shutil.which("systemctl") or "systemctl"
     timers = parse_timers(run([sysctl, "--user", "list-timers", "--all", "--output=json", "--no-pager"]))
     timers = [t for t in timers if "@." not in t["timer"]]
@@ -1423,6 +1424,8 @@ def job_outcome(j):
         return False, spoken[9:].strip(" :") or "The job couldn't make all of the change."
     if st == "skipped":
         return False, "Jarvis was paused or at its usage limit, so the change didn't start."
+    if st == "lost":
+        return False, "The job stopped before it finished."
     if st == "stopped":
         return False, "The job was stopped by hand."
     return False, spoken or "The job hit a snag; its log has the details."

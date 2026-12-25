@@ -131,8 +131,9 @@ cmd_apply() {
 cmd_run() {
   exec 9>"$AG/.lock"; flock -n 9 || { echo "already running"; exit 0; }
   JOBID=$(date +%m%d-%H%M%S)-$ID; JD=$HOME/.local/share/jarvis/jobs/$JOBID; mkdir -p "$JD"
-  jq -n --arg id "$JOBID" --arg t "Mac doctor: debug and improve Jarvis for Mac, push to $BRANCH" --arg c "$REPO" --arg src "$ID" \
-    '{id:$id, task:$t, cwd:$c, source:$src, status:"running", started:(now|todate)}' > "$JD/job.json"
+  jq -n --arg id "$JOBID" --arg t "Mac doctor: debug and improve Jarvis for Mac, push to $BRANCH" --arg c "$REPO" --arg src "$ID" --argjson p "$$" \
+    --arg ps "$(~/.local/bin/jarvis-jobs pidstart $$ 2>/dev/null)" \
+    '{id:$id, task:$t, cwd:$c, source:$src, status:"running", started:(now|todate), pid:$p, pidStart:$ps}' > "$JD/job.json"
   finish_job() { jq --arg s "$1" --arg sp "$2" '.status=$s | .spoken=$sp | .finished=(now|todate)' "$JD/job.json" > "$JD/job.tmp" && mv "$JD/job.tmp" "$JD/job.json"; }
   trap '[ "$(jq -r .status "$JD/job.json" 2>/dev/null)" = running ] && finish_job failed "The Mac doctor stopped unexpectedly."' EXIT
 

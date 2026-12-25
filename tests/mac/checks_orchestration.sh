@@ -105,7 +105,7 @@ check "Try Again starts a new job with the same folder, told not to redo what th
 M "$B/jarvis-needs" act "job:$sj" dismiss; M "$B/jarvis-needs" act "job:$rj" dismiss
 mkdir -p "$OJ/0101-000000-1"; jq -n '{id:"0101-000000-1", task:"A job from before a restart", status:"running", started:"2026-01-01T00:00:00Z", pid:999999}' > "$OJ/0101-000000-1/job.json"
 M "$B/jarvis-jobs" say > "$T/say.out"
-check "a 'running' job whose process has gone is reaped: stopped, not running for ever" "jq -e '.status == \"stopped\" and .spoken == \"This job stopped before it finished.\"' '$OJ/0101-000000-1/job.json' && grep -q '^0 running' '$T/say.out'"
+check "a 'running' job whose process has gone is reaped: lost, not running for ever" "jq -e '.status == \"lost\" and .finished != null and .spoken == \"This job stopped before it finished.\"' '$OJ/0101-000000-1/job.json' && grep -q '^0 running' '$T/say.out'"
 pj=$(M "$B/jarvis-do" --quiet "SLOWJOB research desks")
 waitfor "grep -q 'SLOWJOB research' '$FAKE_STATE/claude.log' && pgrep -f 'sleep 120' >/dev/null"
 M "$B/jarvis-ctl" pause --stop "testing" >/dev/null 2>&1

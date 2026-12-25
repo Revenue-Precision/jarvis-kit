@@ -489,7 +489,7 @@ its title.
 - **Jobs** (background work, started by voice, by a routine or from Jarvis menu › Jobs › New Job…): each one in the
   menu can be followed (Show Progress, `jarvis-jobs log <id>`), stopped (Stop This Job, `jarvis-jobs stop <id>`: its
   repository is put back as it was) or tried again (Try Again, `jarvis-jobs retry <id>`). A job that was running when
-  the Mac restarted shows as stopped. Stop Everything Now pauses Jarvis and stops the running jobs; a job refused while
+  the Mac restarted shows as lost. Stop Everything Now pauses Jarvis and stops the running jobs; a job refused while
   Jarvis is paused is "skipped", not failed.
 - **Answering Claude Code from Needs You:** when a session asks to run something, Needs You shows exactly what will run,
   with Allow Once, Deny and Open Session. Answer there or in the terminal: the first answer wins, and a late answer

@@ -64,8 +64,9 @@ last=$(cat "$AG/last-report" 2>/dev/null || echo none); FORCED=no; [ "${1:-}" = 
 
 # show up as a running Jarvis job (HUD AGENTS box, jarvis-jobs)
 JOBID=$(date +%m%d-%H%M%S)-$FID; JD=~/.local/share/jarvis/jobs/$JOBID; mkdir -p "$JD"
-jq -n --arg id "$JOBID" --arg t "$PRODUCT fixer: check the latest daily report, investigate errors and unhappy users, fix on a branch" --arg c "$REPO" --arg src "$FID" \
-  '{id:$id, task:$t, cwd:$c, source:$src, status:"running", started:(now|todate)}' > "$JD/job.json"
+jq -n --arg id "$JOBID" --arg t "$PRODUCT fixer: check the latest daily report, investigate errors and unhappy users, fix on a branch" --arg c "$REPO" --arg src "$FID" --argjson p "$$" \
+  --arg ps "$(~/.local/bin/jarvis-jobs pidstart $$ 2>/dev/null)" \
+  '{id:$id, task:$t, cwd:$c, source:$src, status:"running", started:(now|todate), pid:$p, pidStart:$ps}' > "$JD/job.json"
 finish_job() { jq --arg s "$1" --arg sp "$2" '.status=$s | .spoken=$sp | .finished=(now|todate)' "$JD/job.json" > "$JD/job.tmp" && mv "$JD/job.tmp" "$JD/job.json"; }
 trap '[ "$(jq -r .status "$JD/job.json" 2>/dev/null)" = running ] && finish_job failed "The $PRODUCT fixer stopped unexpectedly."' EXIT
 
