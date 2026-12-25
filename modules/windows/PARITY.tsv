@@ -13,6 +13,7 @@ core	jarvis	ported	opens Jarvis Chat from %LOCALAPPDATA%\Programs (jarvis agents
 core	jarvis-afternoon	shared
 core	jarvis-ask	shared
 core	jarvis-brief	shared	the reader is mdview's browser page (one-line seam: JARVIS_OS=windows); test written (tests/windows.sh part 7), not run yet: this PC has no jq
+core	jarvis-claim	later	one computer an hour: Task Scheduler's runs don't ask it yet, so an agent runs on every Windows PC where it is on
 core	jarvis-claude	shared	the slot lock goes through the flock stand-in (tested); test written (tests/windows.sh part 7), not run yet: this PC has no jq
 core	jarvis-clip-hook	later	clipboard watcher: needs a Windows clipboard listener
 core	jarvis-close-app	skipped	closes windows through Hyprland

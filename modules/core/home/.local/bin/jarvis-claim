@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# jarvis-claim — an agent switched on on several computers runs on only one of them each hour.
+#   jarvis-claim list                 your scheduled agents, and the repository each one's claim goes to ("-": none, so
+#                                     it runs on every computer where it is on)
+#   jarvis-claim check <id> [<unit> [<fired>]]   what the scheduler asks before a run: exit 0 = run it, 75 = another
+#                                     computer has this hour's run. <unit> is what started it: only a .timer is asked,
+#                                     a run you start by hand always runs. <fired> is when that timer fired
+#
+# How it works. The first computer to push refs/jarvis/runs/<id>/<YYYYMMDDHH> (the hour in UTC) to the agent's
+# repository, with the GitHub login gh already has, has the run; GitHub lets that name be made only once. The others say
+# in their log which computer has it, and stop. No network, no login or no right to push is not a "no": the agent then
+# runs as usual, and its log says this check was skipped. The ref holds an empty commit with the computer's name; no
+# branch, tag or file changes. Claims older than two days are deleted by the next computer that claims.
+#
+# Which repository: ~/.config/jarvis/agent-repos.json when it names the agent, {"<id>": "~/Work/shop"}, or "owner/repo"
+# on GitHub, or false for "run on every computer". Else the folder a routine works in (its "cwd"), the repository of the
+# product agent it runs (agents.json), the one the kit's report fixer (JARVIS_FIXER_REPO) or parity check ("registry")
+# works in, or the one its unit's WorkingDirectory or its script is in. An agent without any (the kit's own day wrap,
+# updates, ...) has nothing the computers share, so it runs as it always did. <id> is the timer's name without
+# "jarvis-" and ".timer": give an agent the same name on every computer.
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
+set -u
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+CONF=~/.config/jarvis; UNITS=~/.config/systemd/user; ST=~/.local/state/jarvis; G=$ST/claims.git
+untilde() { case $1 in "~") echo "$HOME" ;; "~/"*) echo "$HOME/${1#\~/}" ;; *) echo "$1" ;; esac; }
+unitkey() { sed -n "s/^$2=//p" "$UNITS/$1.service" 2>/dev/null | tail -1 | sed "s|%h|$HOME|g"; }   # a key of the agent's service
+
+origin() {   # origin FOLDER: where that checkout pushes; nothing for no repository, the kit's own clone, or your home folder
+  local top url; [ -d "$1" ] || return 1
+  top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 1
+  [ "$top" -ef "$HOME" ] && return 1
+  [ -f "$top/install.sh" ] && [ -f "$top/modules/core/home/.local/bin/jarvis-claim" ] && return 1
+  url=$(git -C "$top" remote get-url --push origin 2>/dev/null) || return 1
+  case $url in   # gh's login is for https
+    git@github.com:*) url=https://github.com/${url#git@github.com:} ;;
+    ssh://git@github.com/*) url=https://github.com/${url#ssh://git@github.com/} ;;
+  esac
+  echo "$url"
+}
+
+repo_of() {   # repo_of ID: the URL its claims go to; nothing when it has no repository
+  local id=$1 set cmd prog arg name dir=""
+  set=$(jq -r --arg i "$id" 'if has($i) then (.[$i] | if . == false or . == null then "-" else tostring end) else "" end' "$CONF/agent-repos.json" 2>/dev/null)
+  case $set in
+    "") ;;
+    -) return 1 ;;
+    /*|"~"*) origin "$(untilde "$set")"; return ;;
+    *) [[ $set =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && echo "https://github.com/$set.git" && return
+       echo "jarvis-claim: \"$id\" in agent-repos.json is neither a folder nor owner/repo" >&2; return 1 ;;
+  esac
+  cmd=$(unitkey "jarvis-$id" ExecStart); cmd=${cmd#[-@:+!]}; cmd=${cmd//[\"\']/}
+  read -r prog arg name _ <<<"$cmd"
+  case "${prog##*/} $arg" in
+    "jarvis-routine run") dir=$(jq -r '.cwd // empty' "$CONF/routines/$name.json" 2>/dev/null) ;;
+    "jarvis-agent run") dir=$(jq -r --arg n "$name" '.[$n].repo // empty' "$CONF/agents.json" 2>/dev/null) ;;
+    "jarvis-report-fixer "*) dir=$(. "$CONF/kit.env" 2>/dev/null; echo "${JARVIS_FIXER_REPO:-}") ;;
+    "jarvis-parity-daily "*) dir=$(jq -r '.registry // empty' "$CONF/parity.json" 2>/dev/null) ;;
+    *) dir=$(unitkey "jarvis-$id" WorkingDirectory); dir=${dir#-}
+       [ -n "$dir" ] && origin "$(untilde "$dir")" && return
+       prog=$(realpath "$prog" 2>/dev/null) && dir=${prog%/*} ;;
+  esac
+  [ -n "$dir" ] && origin "$(untilde "$dir")"
+}
+
+# git in this computer's own small store, never in your checkout; its login is gh's, and it never stops to ask for one
+export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -oBatchMode=yes -oConnectTimeout=10"
+SOON=(); command -v timeout >/dev/null && SOON=(timeout 20)   # each step: a hanging network must not hold the run up
+g() { "${SOON[@]}" git --git-dir="$G" -c credential.https://github.com.helper= \
+        -c 'credential.https://github.com.helper=!gh auth git-credential' "$@"; }
+hour() { date -u +%Y%m%d%H; }
+twodays() { date -u -d '48 hours ago' +%Y%m%d%H 2>/dev/null || date -u -v-48H +%Y%m%d%H; }
+old() { awk -v c="$1" '{r = $NF; if (r ~ /^refs\/jarvis\/runs\/[^\/]+\/[0-9]+$/) {h = r; sub(/.*\//, "", h); if (length(h) == 10 && h < c) print r}}'; }
+
+tidy() {   # delete the claims older than two days, here and in the repository; whatever goes wrong can wait for next time
+  local c r gone=(); c=$(twodays); [ -n "$c" ] || return 0
+  g for-each-ref --format='%(refname)' refs/jarvis/runs | old "$c" | while read -r r; do g update-ref -d "$r"; done
+  while read -r r; do gone+=(":$r"); done < <(g ls-remote "$1" 'refs/jarvis/runs/*' 2>/dev/null | old "$c" | head -200)
+  [ ${#gone[@]} -gt 0 ] && g push -q --no-verify "$1" "${gone[@]}" >/dev/null 2>&1
+  return 0
+}
+
+check() {   # 0 = run it, 75 = another computer has it
+  local id=$1 url ref mine theirs who err
+  [ -e "$ST/paused" ] && return 0   # Jarvis is paused here, so the run does nothing: leave the hour to another computer
+  url=$(repo_of "$id") && [ -n "$url" ] || return 0
+  ref=refs/jarvis/runs/$id/$(hour)
+  skipped() { echo "jarvis-claim: couldn't check whether another computer has this hour's run ($1), so that check was skipped; running as usual."; }
+  mkdir -p "$ST"; [ -d "$G" ] || git init -q --bare "$G" 2>/dev/null || { skipped "git doesn't work here"; return 0; }
+  mine=$(g rev-parse -q --verify "$ref")
+  if [ -z "$mine" ]; then   # the claim: an empty commit that no other computer can make the same
+    who=$(scutil --get LocalHostName 2>/dev/null || uname -n)
+    mine=$(printf '%s\n\n%s\n' "${who%%.*}" "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" |
+      g -c user.name=Jarvis -c user.email=jarvis@localhost commit-tree "$(g mktree </dev/null)") && g update-ref "$ref" "$mine" || { skipped "git doesn't work here"; return 0; }
+  fi
+  # --force-with-lease=<ref>: with nothing after the colon: only when nobody has made it yet
+  if err=$(g push --no-verify "--force-with-lease=$ref:" "$url" "$mine:$ref" 2>&1); then
+    tidy "$url"; echo "jarvis-claim: this computer has this hour's run."; return 0
+  fi
+  # refused, or no answer: what the repository says decides
+  theirs=$(g ls-remote "$url" "$ref" 2>/dev/null) || { skipped "$(grep -m1 -iE 'fatal|error|denied' <<<"$err" | cut -c1-160 | sed 's|//[^/@]*@|//|')"; return 0; }
+  theirs=${theirs%%[[:space:]]*}
+  [ -n "$theirs" ] || { skipped "the repository didn't take the claim: no right to push, perhaps"; return 0; }
+  [ "$theirs" = "$mine" ] && return 0   # this computer's own: an earlier run this hour
+  g fetch -q --depth=1 "$url" "$ref" 2>/dev/null
+  who=$(g log -1 --format=%s "$theirs" 2>/dev/null | tr -cd 'A-Za-z0-9 ._-' | cut -c1-60)
+  echo "jarvis-claim: ${who:-another computer} has this hour's run of $id; nothing to do here."
+  return 75
+}
+
+case "${1:-}" in
+  check) id=${2:-}; id=${id#jarvis-}; id=${id%.service}; id=${id%.timer}
+         [ -n "$id" ] || { echo "usage: jarvis-claim check <id> [<unit>]" >&2; exit 2; }
+         id=${id//[^A-Za-z0-9_-]/-}
+         case "${3-x.timer}" in *.timer) ;; *) exit 0 ;; esac
+         # after a skipped run systemd still names the timer when you start the agent by hand, with the time of that old
+         # firing: a firing that was asked about before is a start by hand
+         if [ -n "${4:-}" ]; then
+           [ "$(cat "$ST/claims-asked/$id" 2>/dev/null)" = "$4" ] && exit 0
+           mkdir -p "$ST/claims-asked" && echo "$4" > "$ST/claims-asked/$id"
+         fi
+         check "$id" ;;
+  list)  for f in "$UNITS"/jarvis-*.timer; do
+           [ -f "$f" ] || continue; id=${f##*/jarvis-}; id=${id%.timer}; url=$(repo_of "$id"); printf '%-28s %s\n' "$id" "$(sed 's|//[^/@]*@|//|' <<<"${url:--}")"
+         done ;;
+  *) "$0" --help; exit 2 ;;
+esac

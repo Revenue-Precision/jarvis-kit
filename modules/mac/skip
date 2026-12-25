@@ -23,6 +23,8 @@
 .config/systemd/user/jarvis-self-timeline.service
 .config/systemd/user/service.d/*
 .config/systemd/user/jarvis-agent-.service.d/*
+# (on a Mac launchd.py's ran.sh asks jarvis-claim)
+.config/systemd/user/jarvis-.service.d/*
 # Not on a Mac yet (they drive the Discord window key by key): see PARITY.tsv
 .local/bin/jarvis-discord
 .local/bin/jarvis-reply

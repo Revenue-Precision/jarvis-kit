@@ -1147,6 +1147,9 @@ for n in parses_only_prefixed_timers parses_systemctl_show maps_services_to_job_
   check "agents rule: ${n//_/ }" "grep -qx 'ok $n' '$T/agents-unit/out.txt'" || grep "FAILED $n" "$T/agents-unit/out.txt" | sed 's/^/      /'
 done
 
+echo "== 2e3. one computer an hour: two computers with the same agent, exactly one runs (two HOMEs, one local repository, both launchers)"
+. "$KIT/tests/claim.sh"
+
 echo "== 2f. model routing: jarvis-models, and jarvis-claude with routing off, suggesting and on (stand-ins for claude and a local model)"
 . "$KIT/tests/models.sh"
 
