@@ -1147,14 +1147,14 @@ for n in parses_only_prefixed_timers parses_systemctl_show maps_services_to_job_
   check "agents rule: ${n//_/ }" "grep -qx 'ok $n' '$T/agents-unit/out.txt'" || grep "FAILED $n" "$T/agents-unit/out.txt" | sed 's/^/      /'
 done
 
-echo "== 2e3. one computer an hour: two computers with the same agent, exactly one runs (two HOMEs, one local repository, both launchers)"
-. "$KIT/tests/claim.sh"
-
 echo "== 2f. model routing: jarvis-models, and jarvis-claude with routing off, suggesting and on (stand-ins for claude and a local model)"
 . "$KIT/tests/models.sh"
 
 echo "== 2g. the layer over all your models: other AI tools as workers, the choice across them, and what happens at Claude's limit (stand-ins for codex, gemini, agy and a local server)"
 . "$KIT/tests/models-tools.sh"
+
+echo "== 2h. one computer an hour: two computers with the same agent, exactly one runs (two HOMEs, one local repository, both launchers)"
+. "$KIT/tests/claim.sh"
 
 echo "== 3. uninstall from that HOME restores it"
 mkdir -p "$T/home-pre/.config/jarvis"; H2=$T/home-pre; echo "my own persona" > "$H2/.config/jarvis/persona.md"

@@ -32,8 +32,8 @@ origin() {   # origin FOLDER: where that checkout pushes; nothing for no reposit
   [ -f "$top/install.sh" ] && [ -f "$top/modules/core/home/.local/bin/jarvis-claim" ] && return 1
   url=$(git -C "$top" remote get-url --push origin 2>/dev/null) || return 1
   case $url in   # gh's login is for https
-    git@github.com:*) url=https://github.com/${url#git@github.com:} ;;
-    ssh://git@github.com/*) url=https://github.com/${url#ssh://git@github.com/} ;;
+    https://*) ;;
+    *@github.com:* | ssh://*@github.com/*) url=https://github.com/${url#*@github.com[:/]} ;;
   esac
   echo "$url"
 }

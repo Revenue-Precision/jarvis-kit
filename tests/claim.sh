@@ -41,6 +41,13 @@ check "two computers with the same hour's run, at the same moment (Linux): exact
 won=desk; lost=laptop; [ -f "$CL/laptop/ran" ] && { won=laptop; lost=desk; }
 check "...the other says in its log which computer has it, and stops without a failure" "grep -qx \"jarvis-claim: $won has this hour's run of tidy; nothing to do here.\" '$CL/$lost/tidy.log'"
 check "...the claim is refs/jarvis/runs/<id>/<hour in UTC>, and nothing else in the repository or the checkout changed" "refs | grep -qE '^refs/jarvis/runs/tidy/[0-9]{10}\$' && [ \"\$(refs | wc -l)\" -eq 1 ] && [ -z \"\$(git -C '$CL/$won/Work/shop' for-each-ref)\" ]"
+python3 - "$KIT/modules/core/home/.local/bin/jarvis-agents" <<'PY'
+import importlib.machinery, importlib.util, sys
+l = importlib.machinery.SourceFileLoader("agents", sys.argv[1]); m = importlib.util.module_from_spec(importlib.util.spec_from_loader("agents", l)); l.exec_module(m)
+state = lambda r: m.merge({"last": 100, "enabled": True}, {"ActiveState": "inactive", "Result": r}, None, {})["state"]
+assert (state("exec-condition"), state("exit-code"), state("success")) == ("ok", "failed", "ok")
+PY
+rc=$?; check "...and Jarvis Chat's Agents tab doesn't show that computer's agent as failed" "[ $rc = 0 ]"
 linux "$won" tidy; check "...the computer that has the hour goes on with it (an agent every ten minutes)" "[ \"\$(runs tidy)\" = 2 ] && [ ! -f '$CL/$lost/ran' ]"
 linux "$lost" tidy ""; check "a run started by hand runs, whoever has the hour" "[ \"\$(grep -cx tidy '$CL/$lost/ran')\" = 1 ]"
 linux "$lost" tidy jarvis-tidy.timer 777; n1=$(runs tidy); linux "$lost" tidy jarvis-tidy.timer 777
@@ -101,7 +108,7 @@ check "claims older than two days are deleted, any agent's; newer ones, branches
 W=$CL/desk; U=$W/.config/systemd/user; J=$W/.config/jarvis
 unit() { printf '[Service]\nExecStart=%s\n' "$2" > "$U/jarvis-$1.service"; printf '[Timer]\nOnCalendar=hourly\n' > "$U/jarvis-$1.timer"; }
 git -C "$W" init -q; git -C "$W" remote add origin https://github.com/acme/dotfiles.git
-mkdir -p "$W/Work/site" "$W/Work/kit/modules/core/home/.local/bin"; git -C "$W/Work/site" init -q; git -C "$W/Work/site" remote add origin git@github.com:acme/site.git
+mkdir -p "$W/Work/site" "$W/Work/kit/modules/core/home/.local/bin"; git -C "$W/Work/site" init -q; git -C "$W/Work/site" remote add origin "${ssh_user:=git}@github.com:acme/site.git"
 git -C "$W/Work/kit" init -q; git -C "$W/Work/kit" remote add origin https://github.com/acme/kit.git; touch "$W/Work/kit/install.sh" "$W/Work/kit/modules/core/home/.local/bin/jarvis-claim"
 printf '#!/bin/sh\n' > "$W/Work/site/report"; ln -s "$W/Work/site/report" "$W/.local/bin/jarvis-report"; ln -s "$W/Work/kit/install.sh" "$W/.local/bin/jarvis-ofkit"
 unit eod '%h/.local/bin/tidy eod'; unit report '%h/.local/bin/jarvis-report --daily'; unit ofkit '%h/.local/bin/jarvis-ofkit'
