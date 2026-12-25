@@ -6,14 +6,25 @@
 .config/omarchy/*
 # Linux-only scripts
 .local/bin/jarvis-crashfix
+.local/bin/jarvis-close-app
+.local/bin/jarvis-fix-screenshare
+.config/systemd/user/xdg-desktop-portal.service.d/*
+.local/bin/jarvis-gh-token-env
+.local/bin/jarvis-sweep
+.local/bin/jarvis-kit-automerge
 .local/bin/jtask-menu
 .local/bin/jarvis-self-timeline
 .config/jarvis/self-idle/*
 # ...and their units. (Every other unit file is installed as it is: launchd agents are made from them.)
 .config/systemd/user/jarvis-crashfix.service
+.config/systemd/user/jarvis-gh-token-env.service
+.config/systemd/user/jarvis-sweep.*
+.config/systemd/user/jarvis-kit-automerge.*
 .config/systemd/user/jarvis-self-timeline.service
 .config/systemd/user/service.d/*
 .config/systemd/user/jarvis-agent-.service.d/*
+# (on a Mac launchd.py's ran.sh asks jarvis-claim)
+.config/systemd/user/jarvis-.service.d/*
 # Not on a Mac yet (they drive the Discord window key by key): see PARITY.tsv
 .local/bin/jarvis-discord
 .local/bin/jarvis-reply

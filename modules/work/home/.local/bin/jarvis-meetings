@@ -33,11 +33,26 @@ call_apps() {
     | grep -viE 'pw-record|pw-cat|superwhisper|python|jarvis|^$' | sort -u
 }
 
+# The list of events in Claude's answer (stdin), however it is wrapped: bare, in a ``` block, on one line or many, with
+# a sentence around it. Prints nothing if there is none, or if the list was cut off (so the last good calendar stays).
+events_in() {
+  python3 -I -c '
+import json, re, sys
+t = sys.stdin.buffer.read().decode("utf-8", "replace")
+for m in re.finditer(r"\[", t):
+    try: v = json.JSONDecoder().raw_decode(t, m.start())[0]
+    except ValueError:
+        if re.match(r"\[\s*\{", t[m.start():]): break   # a broken list: do not pick a smaller one from inside it
+        continue
+    if all(isinstance(e, dict) for e in v): print(json.dumps(v)); break
+'
+}
+
 case "${1:-watch}" in
 refresh)
   cd ~ && out=$(timeout 120 ~/.local/bin/jarvis-claude meetings -p "Use ToolSearch to load Google Calendar tools, then list ALL of $ME's events from now until the end of tomorrow (primary calendar plus any others they are attending). Output ONLY a JSON array, no prose: [{\"start\":\"ISO8601 with offset\",\"end\":\"ISO8601 with offset\",\"title\":\"...\",\"link\":\"video/meeting URL or empty\"}]. Skip all-day events and events $ME declined." \
       --model claude-haiku-5-5 --allowedTools ToolSearch mcp__claude_ai_Google_Calendar__list_events mcp__claude_ai_Google_Calendar__list_calendars mcp__claude_ai_Google_Calendar__get_event < /dev/null 2>/dev/null)
-  json=$(sed -n '/^\[/,/^\]/p' <<<"$out"); [ -z "$json" ] && json=$(grep -oE '\[.*\]' <<<"$out" | head -1)
+  json=$(events_in <<<"$out")
   if ! jq -e 'type=="array"' <<<"$json" >/dev/null 2>&1; then   # say why in the log, instead of an empty log and exit 2
     if [ -z "$out" ]; then echo "jarvis-meetings refresh: no answer from Claude (signed in? at its limit?); the calendar was not updated" >&2
     elif grep -qE '^API Error' <<<"$out"; then echo "jarvis-meetings refresh: couldn't reach Claude (network, sign-in or limit); the calendar was not updated: $(head -c 200 <<<"$out" | tr '\n' ' ')" >&2

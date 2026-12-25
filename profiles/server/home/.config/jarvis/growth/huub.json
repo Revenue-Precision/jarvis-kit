@@ -1,0 +1,94 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "huub",
+  "title": "Huub (a shared workspace for companies: chat, CRM, files, calendar and an AI teammate)",
+  "enabled": true,
+  "priority": 6,
+  "loop_product": "huub",
+  "repo": "Revenue-Precision/rp-client-hub",
+  "checkout": "~/Work/rp-client-hub",
+  "base": "dev",
+  "owner": "",
+  "reviewer": "",
+  "days": [
+    4
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "a new workspace (row in huub.orgs, made by huub.create_org()) whose people then use it (rows in huub.activity). Demo requests from the site are not recorded in our data.",
+  "revenue_metric": "workspaces active in the week (distinct org_id in huub.activity in the last 7 days, Revenue Precision's own left out)",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "PT first, then ES (hub-marketing README)",
+      "language": "pt, es, en (site); pt, en (app)",
+      "site": "https://huub.revenueprecision.com",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "huub",
+        "note": "The app's Supabase, schema huub (supabase/schema.sql). org_id was added to the tables by migration 20260819_1015. The marketing site has no database. App address: https://rp-client-hub.vercel.app (no custom domain found). No database URL name in jarvis-kit's docs."
+      },
+      "search_console": "unknown: not verified",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "none yet",
+    "tabs": [
+      "none yet"
+    ],
+    "never": [
+      "/settings in the app belongs to each customer's workspace: don't change it",
+      "anything that posts, emails or calls inside a customer's workspace"
+    ],
+    "read_api": "none yet: read the tables",
+    "agent_login": "none yet"
+  },
+  "tables": [
+    "huub.orgs",
+    "huub.admins",
+    "huub.activity",
+    "huub.messages",
+    "huub.clients",
+    "huub.ai_usage"
+  ],
+  "funnel": [
+    {
+      "step": "landing (marketing site)",
+      "event": "unknown: the site records no events"
+    },
+    {
+      "step": "demo booked",
+      "event": "unknown: Calendly, not recorded by us"
+    },
+    {
+      "step": "workspace created",
+      "event": "row in huub.orgs"
+    },
+    {
+      "step": "first use",
+      "event": "huub.activity action_type message.sent, client.created, calendar.created"
+    },
+    {
+      "step": "paid",
+      "event": "unknown: no billing found in the app"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [
+    "pricing page 'Start free' → a real request for access",
+    "contact form that really sends (before any test)"
+  ],
+  "consent": {
+    "transactional": "invites, sign-up and workspace emails: always",
+    "marketing": "opt-in only, with unsubscribe; Portugal: Lei 41/2004; Spain: LSSI"
+  },
+  "follow_up_flows": [
+    "asked for a demo, none booked",
+    "workspace created, nobody invited"
+  ],
+  "scheduler": "our own servers, never Vercel crons"
+}

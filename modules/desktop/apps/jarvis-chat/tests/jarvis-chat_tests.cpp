@@ -398,6 +398,46 @@ private slots:
         QVERIFY(Activity::notificationFor({{"kind", "chat"}, {"status", "info"}}, {}).isEmpty());
     }
 
+    void activityStopsShowingADeadJobAsRunning()
+    {
+        // The kit's own jarvis-jobs, on a home of its own: one job whose process is gone, one still at work.
+        const QString script = QFileInfo(QStringLiteral(FIXTURES) + "/../../../../../core/home/.local/bin/jarvis-jobs").canonicalFilePath();
+        if (script.isEmpty() || QStandardPaths::findExecutable("jq").isEmpty())
+            QSKIP("needs the kit's jarvis-jobs and jq");
+        QTemporaryDir dir;
+        ActivityPaths paths;
+        paths.state = dir.filePath("state");
+        paths.share = dir.filePath(".local/share/jarvis");
+        paths.briefs = dir.filePath("briefs");
+        paths.conversations = dir.filePath("conversations");
+        paths.seenFile = dir.filePath("seen.json");
+        paths.jobs = script;
+        QProcess gone;
+        gone.start("true", QStringList());
+        const qint64 pid = gone.processId();
+        QVERIFY(gone.waitForFinished());
+        const QString iso = QDateTime::currentDateTimeUtc().addSecs(-60).toString(Qt::ISODate);
+        for (const QString &id : {QString("1201-a"), QString("1201-b")})
+            QDir().mkpath(paths.share + "/jobs/" + id);
+        write(paths.share + "/jobs/1201-a/job.json",
+              QString(R"({"id":"1201-a","status":"running","task":"shop: Fix it.","started":"%1","pid":%2})").arg(iso).arg(pid).toUtf8());
+        write(paths.share + "/jobs/1201-b/job.json",
+              QString(R"({"id":"1201-b","status":"running","task":"shop: Build it.","started":"%1"})").arg(iso).toUtf8());
+
+        const QByteArray home = qgetenv("HOME");
+        qputenv("HOME", dir.path().toUtf8());
+        Activity activity(paths);
+        qputenv("HOME", home);
+        QCOMPARE(activity.running(), 2);
+        QTRY_VERIFY_WITH_TIMEOUT((activity.poll(), activity.running() == 1), 10000);
+        QFile file(paths.share + "/jobs/1201-a/job.json");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject job = QJsonDocument::fromJson(file.readAll()).object();
+        QCOMPARE(job.value("status").toString(), QString("lost"));
+        QVERIFY(QDateTime::fromString(job.value("finished").toString(), Qt::ISODate).isValid());
+        QCOMPARE(Activity::jobEntry(QJsonDocument(job).toJson(), false).value("status").toString(), QString("bad"));
+    }
+
     void activityAnnouncesWhatHappensLive()
     {
         QTemporaryDir dir;
@@ -574,7 +614,7 @@ private slots:
         QVERIFY(Kit::parseBetter("not json").isEmpty());
         QVERIFY(Kit::parseBetter(R"({"projects":[]})").isEmpty());   // no projects: the timeline has no Progress tab
         const QVariantMap b = Kit::parseBetter(
-            R"({"at":"2026-01-06 10:00","today":"2026-01-06","people":["Kim"],"projects":[{"title":"no key"},{"key":"one","title":"One","stuck":2,"waiting":1,"today":null,"pushes":[{"name":"Kim","count":3}],"number":{"label":"Sales","last":4},"days":[{"date":"2026-01-05","status":"shipped"}]}]})");
+            R"({"at":"2026-01-06 10:00","today":"2026-01-06","people":["Kim"],"projects":[{"title":"no key"},{"key":"one","title":"One","stuck":2,"waiting":1,"today":null,"pushes":[{"name":"Kim","count":3}],"done":["Faster map"],"number":{"label":"Sales","last":4},"days":[{"date":"2026-01-05","status":"shipped"}]}]})");
         const QVariantList projects = b.value("projects").toList();
         QCOMPARE(projects.size(), 1);
         QCOMPARE(projects[0].toMap().value("stuck").toInt(), 2);
@@ -582,11 +622,159 @@ private slots:
         QVERIFY(projects[0].toMap().value("today").toMap().isEmpty());
         QCOMPARE(projects[0].toMap().value("number").toMap().value("last").toInt(), 4);
         QCOMPARE(projects[0].toMap().value("pushes").toList().size(), 1);
+        QCOMPARE(projects[0].toMap().value("done").toList().size(), 1);
         QCOMPARE(b.value("people").toList().size(), 1);
         // Behind the Progress tab the feed stays whole, so links into it still work.
         const QVariantMap run{{"id", "a"}, {"group", "runs"}, {"time", 1000}};
         QCOMPARE(Activity::grouped({run}, "progress", "").size(), Activity::grouped({run}, "all", "").size());
     }
+    void progressIsOrderedByPinsThenSort()
+    {
+        const QVariantMap better = Kit::parseBetter(R"({"today":"2026-01-08","projects":[
+            {"key":"d","title":"delta","owner":"","stuck":4,"better":0,"days":[{"date":"2026-01-07","status":"none"}]},
+            {"key":"b","title":"Bravo","owner":"Kim","better":3,"days":[{"date":"2026-01-08","status":"open"},{"date":"2026-01-06","status":"shipped"},{"date":"2026-01-02","status":"better"}]},
+            {"key":"a","title":"alpha","owner":"Ana","better":1,"done":["Faster map"],"days":[{"date":"2026-01-02","status":"better"}]},
+            {"key":"c","title":"Charlie","owner":"kim","better":3,"days":[{"date":"2026-01-07","status":"better"}]}]})");
+        const auto order = [&better](const QStringList &pins, const QString &sort) {
+            QString keys;
+            for (const QVariant &p : Kit::orderBetter(better, pins, sort))
+                keys += p.toMap().value("key").toString();
+            return keys;
+        };
+        // No pins, the default sort: exactly what jarvis-better gave. An unknown sort is the default.
+        QCOMPARE(Kit::orderBetter(better, {}, "attention"), better.value("projects").toList());
+        QCOMPARE(order({}, "mystery"), QString("dbac"));
+        QCOMPARE(order({}, "name"), QString("abcd"));       // capitals don't matter
+        QCOMPARE(order({}, "owner"), QString("abcd"));      // no owner last, equals keep their order
+        QCOMPARE(order({}, "better"), QString("bcad"));
+        QCOMPARE(order({}, "progress"), QString("acbd"));   // merged today counts, "none" and "open" don't
+        // Pinned ones first on any sort, sorted among themselves; a project that is gone is no trouble.
+        QCOMPARE(order({"c", "a", "gone"}, "attention"), QString("acdb"));
+        QCOMPARE(order({"d", "c"}, "name"), QString("cdab"));
+        QCOMPARE(order({"d"}, "progress"), QString("dacb"));
+        QVERIFY(Kit::orderBetter({}, {"a"}, "name").isEmpty());
+    }
+
+    void progressPinsAndSortAreRemembered()
+    {
+        QTemporaryDir dir;
+        const BackendPaths paths = fakePaths(dir, "#!/bin/sh\nexit 0\n");
+        {
+            Backend b(paths);
+            QVERIFY(b.progressPins().isEmpty());
+            QCOMPARE(b.progressSort(), QString("attention"));
+            QSignalSpy changed(&b, &Backend::progressChanged);
+            b.setProgressPinned("one", true);
+            b.setProgressPinned("one", true);
+            b.setProgressPinned("two", true);
+            b.setProgressPinned("one", false);
+            b.setProgressSort("name");
+            QCOMPARE(changed.size(), 4);
+        }
+        Backend again(paths);
+        QCOMPARE(again.progressPins(), QStringList({"two"}));
+        QCOMPARE(again.progressSort(), QString("name"));
+        again.setShowPictures(true);   // another setting saved keeps them
+        QCOMPARE(Backend(paths).progressPins(), QStringList({"two"}));
+    }
+
+    // The real page: P and the pin move a project to the top, and the selected and
+    // the opened project stay the same ones when the order changes.
+    void progressPinsByKeyAndByMouse()
+    {
+        QTemporaryDir dir;
+        QQuickStyle::setStyle("JarvisStyle");
+        const KitPaths paths = kitPaths(dir);
+        script(paths.bin + "/jarvis-better",
+               "#!/bin/sh\necho '{\"today\":\"2026-01-08\",\"projects\":[{\"key\":\"c\",\"title\":\"Charlie\",\"days\":[]},"
+               "{\"key\":\"a\",\"title\":\"Alpha\",\"days\":[]},{\"key\":\"b\",\"title\":\"Bravo\",\"days\":[]}]}'\n");
+        Backend backend(fakePaths(dir, "#!/bin/sh\nexit 0\n"));
+        Kit kit(paths);
+        Connections connections(connectionPaths(dir));
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QStringList problems;
+        QtMessageHandler previous = installQmlProblemCatcher(&problems);
+        const auto restoreHandler = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        QQmlApplicationEngine engine;
+        QQuickWindow *window = loadRealMain(engine, false, theme, backend, kit, connections, translator);
+        QVERIFY(window);
+        QTRY_VERIFY(!kit.better().isEmpty() && !kit.betterBusy());
+        engine.rootContext()->contextProperty("activity").value<QObject *>()->setProperty("filter", "progress");
+        QVERIFY(QMetaObject::invokeMethod(window, "showView", Q_ARG(QVariant, QString("timeline"))));
+        QQuickItem *page = nullptr;
+        const auto find = [&](const QString &name) {
+            std::function<QQuickItem *(QQuickItem *)> walk = [&](QQuickItem *item) -> QQuickItem * {
+                if (item->objectName() == name)
+                    return item;
+                for (QQuickItem *child : item->childItems())
+                    if (QQuickItem *found = walk(child))
+                        return found;
+                return nullptr;
+            };
+            return walk(window->contentItem());
+        };
+        QTRY_VERIFY((page = find("progressPage")));
+        const auto order = [&] {
+            QString keys;
+            for (const QVariant &p : page->property("projects").toList())
+                keys += p.toMap().value("key").toString();
+            return keys;
+        };
+        const auto click = [&](const QString &name) {
+            QTest::qWait(100);
+            QQuickItem *item = find(name);
+            QVERIFY(item);
+            QTest::mouseClick(window, Qt::LeftButton, {}, item->mapToScene({item->width() / 2, item->height() / 2}).toPoint());
+        };
+        page->forceActiveFocus();
+        QCOMPARE(order(), QString("cab"));
+        QTest::keyClick(window, Qt::Key_P);                       // nothing selected yet
+        QVERIFY(backend.progressPins().isEmpty());
+        for (int i = 0; i < 3; ++i)
+            QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Return);                  // the third, Bravo, opens
+        QCOMPARE(page->property("open").toString(), QString("b"));
+        QTest::keyClick(window, Qt::Key_P);
+        QCOMPARE(order(), QString("bca"));
+        QCOMPARE(page->property("current").toInt(), 0);
+        QCOMPARE(page->property("open").toString(), QString("b"));
+        QTest::keyClick(window, Qt::Key_Down);                    // on from its new place
+        QCOMPARE(page->property("selected").toString(), QString("c"));
+
+        // The mouse: the pin neither opens nor selects the line it is on.
+        click("pin-b");
+        QCOMPARE(order(), QString("cab"));
+        QCOMPARE(page->property("open").toString(), QString("b"));
+        QCOMPARE(page->property("selected").toString(), QString("c"));
+        click("pin-b");                                           // shown on: the line is open
+        QCOMPARE(order(), QString("bca"));
+
+        // The sort keeps them too, and leaves ↑/↓ to the lines once its list closes.
+        click("progressSort");
+        QTest::qWait(250);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.progressSort(), QString("name"));
+        QCOMPARE(order(), QString("bac"));
+        QCOMPARE(page->property("current").toInt(), 2);
+        QCOMPARE(page->property("open").toString(), QString("b"));
+        QTest::qWait(250);
+        QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(page->property("selected").toString(), QString("a"));
+        QCOMPARE(backend.progressSort(), QString("name"));
+
+        qInstallMessageHandler(previous);
+        problems.removeIf([](const QString &p) {
+            // (the week labels while the page finds its width: the days change before their places do; and an
+            // open line on its way out, whose project is already gone, as on every refresh of the list)
+            return p.contains("Binding loop detected for property \"target\"") || p.contains("containerStyle")
+                || p.contains("Unable to assign [undefined] to \"x\"")
+                || (p.contains("Cannot read property") && p.contains("of undefined"));
+        });
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
     void loopStatusIsSummedUp()
     {
         QVERIFY(Kit::parseLoop("not json").isEmpty());
@@ -1221,18 +1409,18 @@ private slots:
         const QString first = backend.currentId();
 
         backend.newChat();
-        backend.setModel("claude-opus-5-5");
+        backend.setModel("claude-opus-5-6");
         backend.setEffort("high");
         backend.setModel("no-such-model");  // ignored
-        QCOMPARE(backend.model(), QString("claude-opus-5-5"));
-        QCOMPARE(backend.modelLabel(), QString("Opus 5.5 · high"));
+        QCOMPARE(backend.model(), QString("claude-opus-5-6"));
+        QCOMPARE(backend.modelLabel(), QString("Opus 5.6 · high"));
         QVERIFY(backend.send("second"));
         QVERIFY(finished.wait(5000));
         const QString second = backend.currentId();
 
         QStringList calls = QString::fromUtf8(readFile(argsLog)).trimmed().split('\n');
         QVERIFY(!calls[0].contains("--model"));
-        QVERIFY(calls[1].contains("--model claude-opus-5-5"));
+        QVERIFY(calls[1].contains("--model claude-opus-5-6"));
         QVERIFY(calls[1].contains("--effort high"));
 
         // The first chat keeps its own (the default); the second keeps Opus.
@@ -1250,7 +1438,7 @@ private slots:
         QCOMPARE(reopened.model(), QString("claude-haiku-5-5"));
         QCOMPARE(reopened.effort(), QString("high"));
         reopened.openConversation(second);
-        QCOMPARE(reopened.model(), QString("claude-opus-5-5"));
+        QCOMPARE(reopened.model(), QString("claude-opus-5-6"));
         reopened.openConversation(first);
         QCOMPARE(reopened.model(), QString("claude-haiku-5-5"));
     }
@@ -1528,7 +1716,7 @@ private slots:
             backend.setEffort("medium");
             QCOMPARE(backend.effortFor("gemini-5-zinc", "medium"), QString("high"));
             QCOMPARE(backend.modelLabel(), QString("Gemini 5 Zinc · high"));
-            QCOMPARE(backend.effortFor("claude-opus-5-5", "medium"), QString("medium"));
+            QCOMPARE(backend.effortFor("claude-opus-5-6", "medium"), QString("medium"));
             // The kit's router names a model this account doesn't have: the first it does have, not a refused run.
             QCOMPARE(backend.agyModelFor("gemini-4-neon-high", ""), QString("gemini-5-zinc-high"));
             QCOMPARE(backend.agyModelFor("gemini-4-neon-high", "low"), QString("gemini-5-zinc-low"));
@@ -2068,6 +2256,39 @@ private slots:
         QVERIFY(!Kit::parseAgentsView("[]").value("ok").toBool());
         QVERIFY(!Kit::parseAgentsView("{\"agents\": 3}").value("ok").toBool());
         QVERIFY(Kit::parseAgentsView("{\"agents\": []}").value("ok").toBool());
+    }
+
+    void progressFollowsTheContract()
+    {
+        // jarvis-progress --json: the running agents with a measured estimate, or none
+        const QByteArray json = R"({"count": 2, "summary": {"text": "2 running · next ~25 min"}, "running": [
+            {"id": "a1", "source": "subagent", "description": "Build the pricing page", "kindLabel": "app build",
+             "elapsedMin": 10.2, "toolCalls": 14, "lastAction": "Bash: Run the tests", "state": "running",
+             "progress": 0.29, "leftMin": 25.0, "leftLowMin": 8, "history": {"n": 6, "text": "like 6 past app builds, median 35 min"}},
+            {"id": "l1", "source": "loop", "description": "Loop job", "kindLabel": "loop job", "elapsedMin": 70,
+             "toolCalls": null, "lastAction": "", "state": "long", "progress": 7, "leftMin": null,
+             "history": {"text": "like 9 past loop jobs, median 47 min"}}],
+            "accuracy": {"days": 14, "n": 120, "withinPct": 78, "missMin": 6.5}})";
+        const QVariantMap parsed = Kit::parseProgress(json);
+        QVERIFY(parsed.value("ok").toBool());
+        QCOMPARE(parsed.value("count").toInt(), 2);
+        QCOMPARE(parsed.value("summary").toString(), QString("2 running · next ~25 min"));
+        const QVariantMap a = parsed.value("running").toList().at(0).toMap();
+        QCOMPARE(a.value("description").toString(), QString("Build the pricing page"));
+        QCOMPARE(a.value("toolCalls").toInt(), 14);
+        QCOMPARE(a.value("leftMin").toDouble(), 25.0);
+        QCOMPARE(a.value("leftLowMin").toDouble(), 8.0);
+        QCOMPARE(parsed.value("scored").toInt(), 120);
+        QCOMPARE(parsed.value("withinPct").toInt(), 78);
+        QCOMPARE(a.value("history").toString(), QString("like 6 past app builds, median 35 min"));
+        const QVariantMap l = parsed.value("running").toList().at(1).toMap();
+        QCOMPARE(l.value("toolCalls").toInt(), -1);     // a loop job has no tool count
+        QCOMPARE(l.value("leftMin").toDouble(), -1.0);  // too few ever ran this long: no time
+        QCOMPARE(l.value("leftLowMin").toDouble(), -1.0);
+        QCOMPARE(l.value("progress").toDouble(), 1.0);  // kept inside the bar
+        QVERIFY(!Kit::parseProgress("not json").value("ok").toBool());
+        QCOMPARE(Kit::parseProgress("{}").value("count").toInt(), 0);
+        QCOMPARE(Kit::parseProgress("{}").value("scored").toInt(), 0);  // a kit from before the log
     }
 
     void agentSuggestionsAndChatFollowTheContract()
@@ -2935,8 +3156,8 @@ private slots:
         QCOMPARE(kit.at(kit.indexOf("-u") + 1), QString("CLAUDE_CONFIG_DIR"));
         QCOMPARE(kit.mid(kit.indexOf("/opt/claude"), 5),
                  QStringList({"/opt/claude", "--resume", "abc", "--permission-mode", "auto"}));
-        const QStringList withModel = Backend::terminalCommand("/usr/bin/claude", "abc", "/w", false, {"--model", "claude-opus-5-5"});
-        QCOMPARE(withModel.mid(withModel.size() - 2), QStringList({"--model", "claude-opus-5-5"}));
+        const QStringList withModel = Backend::terminalCommand("/usr/bin/claude", "abc", "/w", false, {"--model", "claude-opus-5-6"});
+        QCOMPARE(withModel.mid(withModel.size() - 2), QStringList({"--model", "claude-opus-5-6"}));
         const QStringList gemini = Backend::agyTerminalCommand("/usr/bin/agy", "conv", "/w", false);
         QCOMPARE(gemini.mid(gemini.indexOf("--") + 1), QStringList({"/usr/bin/agy", "--conversation", "conv"}));
         QVERIFY(Backend::agyTerminalCommand("/opt/agy", "conv", "/w", true).last().contains("--conversation 'conv'"));
@@ -7222,12 +7443,12 @@ ApplicationWindow {
         };
         const QString list = pick("list.json", json("{'routing': 'off', 'models': [ "
             "{'name': 'fast', 'label': 'Fast (Claude Haiku)', 'engine': 'claude', 'model': 'claude-haiku-5-5', 'enabled': true, 'available': true}, "
-            "{'name': 'deep', 'label': 'Deep (Claude Opus)', 'engine': 'claude', 'model': 'claude-opus-5-5', 'enabled': true, 'available': true}, "
+            "{'name': 'deep', 'label': 'Deep (Claude Opus)', 'engine': 'claude', 'model': 'claude-opus-5-6', 'enabled': true, 'available': true}, "
             "{'name': 'local', 'label': 'Local (qwen3-coder, on this computer)', 'engine': 'local', 'model': 'qwen3-coder', 'enabled': true, 'available': true}]}"));
         const QString fast = pick("fast.json", json("{'name': 'fast', 'label': 'Fast (Claude Haiku)', 'engine': 'claude', "
             "'model': 'claude-haiku-5-5', 'env': {}, 'why': 'a short prompt', 'changed': true}"));
         const QString deep = pick("deep.json", json("{'name': 'deep', 'label': 'Deep (Claude Opus)', 'engine': 'claude', "
-            "'model': 'claude-opus-5-5', 'env': {}, 'why': 'heavy work (refactor)', 'changed': true}"));
+            "'model': 'claude-opus-5-6', 'env': {}, 'why': 'heavy work (refactor)', 'changed': true}"));
         const QString local = pick("local.json", json("{'name': 'local', 'label': 'Local (qwen3-coder, on this computer)', "
             "'engine': 'local', 'model': 'qwen3-coder', 'why': 'the model asked for', 'asked': 'local', 'changed': true, "
             "'env': {'ANTHROPIC_BASE_URL': 'http://localhost:11434', 'ANTHROPIC_AUTH_TOKEN': 'local', 'ANTHROPIC_MODEL': 'qwen3-coder'}}"));
@@ -7285,7 +7506,7 @@ ApplicationWindow {
 
         // Heavy work moves to the strong one, inside the same engine so the thread is kept.
         QVERIFY(say("refactor the billing module"));
-        QVERIFY(claudeRuns().last().contains("--model claude-opus-5-5"));
+        QVERIFY(claudeRuns().last().contains("--model claude-opus-5-6"));
         QVERIFY(claudeRuns().last().contains("--resume " + kHiSession));
         QCOMPARE(routeRuns().last(), QString("route --feature chat --tools some --json --engine claude"));
         QCOMPARE(notices().size(), 2);

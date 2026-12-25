@@ -16,6 +16,14 @@
 #                               grep, jq, jarvis-agents log), sends nothing, and writes one file: <job>/answer.json
 #   In these narrow modes --tools adds no commands, no MCP tool is allowed (all are refused), and the person's own
 #   Claude settings (~/.claude/settings.json and a project's) are not loaded, so their allow rules can't widen it.
+#   jarvis-do --engine codex --cwd REPO ...   ChatGPT does this code job instead of Claude, through the Codex command
+#                               line and your ChatGPT plan (connect it once: jarvis-models connect codex). Same fresh
+#                               branch, same report. It works inside Codex's own sandbox: it edits files in the repo
+#                               (and each --add-dir) and runs commands there, has no network, no mail or calendar and
+#                               no approvals, and Jarvis commits what it leaves. Only for a job in a git repository,
+#                               and not with --no-send, --only-edit, --read-only, --tools or --deny (those are rules
+#                               for Claude's tools). JARVIS_DO_ENGINE="codex" in kit.env sends every job that fits
+#                               there without the option (--engine claude keeps one on Claude); the rest stay on Claude.
 #   A job never changes its own record (job.json): retry runs what jarvis-do started with, kept where the job can't
 #   write (~/.local/share/jarvis/job-starts/<id>.json).
 #
@@ -93,11 +101,13 @@ co_restore() {   # idempotent; returns 1 (and says why on stderr) if the checkou
 # --- end shared checkout ---
 JOBS=~/.local/share/jarvis/jobs; mkdir -p "$JOBS"
 CWD=""; IMG=""; QUIET=0; WAIT=0; SOURCE="manual"; ADD=(); EXTRA=(); OPTS=()   # OPTS: the options again, for jarvis-jobs retry
-READONLY=0; NOSEND=0; ONLY=(); REFUSE=()
+READONLY=0; NOSEND=0; ONLY=(); REFUSE=(); ENGINE=""
 while [[ $# -gt 0 ]]; do case "$1" in
   --cwd) CWD="$2"; OPTS+=("$1" "$2"); shift 2;; --image) IMG="$2"; OPTS+=("$1" "$2"); shift 2;; --quiet) QUIET=1; OPTS+=("$1"); shift;; --wait) WAIT=1; shift;;
   --source) SOURCE="$2"; shift 2;; --add-dir) ADD+=("$2"); OPTS+=("$1" "$2"); shift 2;; --tools) EXTRA+=("$2"); OPTS+=("$1" "$2"); shift 2;;
   --deny) REFUSE+=("$2"); OPTS+=("$1" "$2"); shift 2;;
+  --engine) case "${2:-}" in claude|codex) ENGINE=$2; OPTS+=("$1" "$2"); shift 2;;
+              *) echo "jarvis-do: --engine is claude or codex; nothing was started" >&2; exit 2;; esac;;
   --read-only) READONLY=1; OPTS+=("$1"); shift;; --no-send) NOSEND=1; OPTS+=("$1"); shift;;
   --only-edit) case "$2" in /*) ;; *) echo "jarvis-do: --only-edit needs an absolute path" >&2; exit 2;; esac
                ONLY+=("$2"); OPTS+=("$1" "$2"); shift 2;;
@@ -108,13 +118,33 @@ while [[ $# -gt 0 ]]; do case "$1" in
 TASK="$*"; [[ -z "$TASK" ]] && { sed -n '2,24p' "$0"; exit 1; }
 [[ $READONLY = 1 ]] && { APPROVE_RULE=""; NOSEND=1; }   # it asks for nothing and sends nothing: it only looks
 NARROW=0; [[ $READONLY = 1 || $NOSEND = 1 || ${#ONLY[@]} -gt 0 ]] && NARROW=1
+# --- which engine does it: Claude, unless --engine codex or JARVIS_DO_ENGINE="codex" (kit.env) and the job fits ---
+# Fits: a code job in a git repository with none of the options that are rules for Claude's tools. CODEX: the name of
+# the connected model that runs through the Codex command line (models.json), empty when there is none.
+codex_model() { jq -r '[(.models // {}) | to_entries[] | select(.value.engine == "codex" and .value.enabled != false) | .key][0] // empty' ~/.config/jarvis/models.json 2>/dev/null; }
+CODEX=""; WHYNOT=""
+if [[ $ENGINE = codex || ( -z $ENGINE && ${JARVIS_DO_ENGINE:-} = codex ) ]]; then
+  if [[ $NARROW = 1 || ${#EXTRA[@]} -gt 0 || ${#REFUSE[@]} -gt 0 ]]; then WHYNOT="--no-send, --only-edit, --read-only, --tools and --deny are rules for Claude's tools, which codex doesn't have"
+  elif [[ -z $CWD ]] || ! git -C "$CWD" rev-parse --is-inside-work-tree >/dev/null 2>&1; then WHYNOT="codex only takes a code job in a git repository (--cwd REPO)"
+  elif [[ ! -x ~/.local/bin/jarvis-models ]] || ! CODEX=$(codex_model) || [[ -z $CODEX ]]; then WHYNOT="ChatGPT isn't connected (jarvis-models connect codex)"; fi
+  if [[ -n $WHYNOT && $ENGINE = codex ]]; then echo "jarvis-do: $WHYNOT; nothing was started" >&2; exit 2; fi
+  if [[ -z $WHYNOT ]]; then ENGINE=codex; else ENGINE=claude; CODEX=""; fi
+fi
+[[ $ENGINE = codex ]] || ENGINE=""   # empty: Claude, as always
+if [[ $ENGINE = codex ]]; then   # inside codex's sandbox there is nothing to send with and nobody to ask
+  APPROVE_RULE=""
+  SEND_RULE="never send an email or a message, and never add or change a calendar event: you can't from here. If the job needs one, write the draft into the report and say what $ME has to send or add themselves."
+  SUDO_RULE="Never use sudo and never install anything: you have no network here. If a tool or a package is missing, say which one and how $ME can install it."
+fi
 ID=$(date +%m%d-%H%M%S)-$RANDOM; J="$JOBS/$ID"; mkdir -p "$J"
 [[ -n "$IMG" ]] && cp "$IMG" "$J/screen.png"
 WORKDIR=$(cd "${CWD:-$J}" 2>/dev/null && pwd) || WORKDIR="$J"
 SID=$(uuidgen 2>/dev/null | tr 'A-Z' 'a-z'); [ -n "$SID" ] || SID=$(cat /proc/sys/kernel/random/uuid)   # its Claude's session: jarvis-jobs log reads it
 OPTSJ=$(for o in "${OPTS[@]}"; do printf '%s\0' "$o"; done | jq -Rs 'split("\u0000") | .[:-1]')
-jq -n --arg id "$ID" --arg task "$TASK" --arg cwd "$WORKDIR" --arg src "$SOURCE" --arg sid "$SID" --argjson opts "$OPTSJ" \
-  '{id:$id, task:$task, cwd:$cwd, source:$src, status:"running", started:(now|todate), session:$sid, opts:$opts}' > "$J/job.json"
+jq -n --arg id "$ID" --arg task "$TASK" --arg cwd "$WORKDIR" --arg src "$SOURCE" --arg sid "$SID" --argjson opts "$OPTSJ" --arg eng "$ENGINE" \
+  --argjson p "$$" --arg ps "$(~/.local/bin/jarvis-jobs pidstart $$ 2>/dev/null)" \
+  '{id:$id, task:$task, cwd:$cwd, source:$src, status:"running", started:(now|todate), session:$sid, opts:$opts, pid:$p, pidStart:$ps}
+   + (if $eng != "" then {engine:$eng} else {} end)' > "$J/job.json"
 # What it started with, where the job can't write (denied below, and outside every folder it may edit): jarvis-jobs
 # retry and jarvis-agents resume read this, and job.json gets these fields back when the job ends.
 STARTS=~/.local/share/jarvis/job-starts; mkdir -p "$STARTS"; chmod 700 "$STARTS" 2>/dev/null
@@ -142,7 +172,8 @@ EOF
   # what the person answered in For you to this agent's earlier questions (jarvis-human done r:… "answer")
   ANSWERS=~/.local/share/jarvis/answers/$(printf %s "$SOURCE" | tr -cd 'A-Za-z0-9_-').md
   [[ -s "$ANSWERS" ]] && { echo "$ME answered questions from this agent's earlier reports (newest last). Take them as decided: act on them where they still apply, keep them in your own notes if you have any, and don't ask them again."; tail -n 15 "$ANSWERS"; }
-  [[ -n "$BRANCH" ]] && echo "This is $REPO, switched to a fresh branch '$BRANCH' based on the last commit (any uncommitted work there was set aside and comes back when you finish). Make the change, build and run the tests (bin/build, bin/test, make, npm test etc.), and COMMIT on this branch. Never push, merge, deploy, switch branches, stash, or create git worktrees or clones."
+  [[ -n "$BRANCH" && $ENGINE = codex ]] && echo "This is $REPO, switched to a fresh branch '$BRANCH' based on the last commit (any uncommitted work there was set aside and comes back when you finish). Make the change, then build and run the tests (bin/build, bin/test, make, npm test etc.). Don't commit: you can't write to .git here, and Jarvis commits everything you leave in this folder when you finish, so leave nothing behind that shouldn't be committed. You can write only inside this folder and you have no network: if a step needs either, do everything up to it and say so in the report. Never push, merge, deploy, switch branches, stash, or create git worktrees or clones."
+  [[ -n "$BRANCH" && $ENGINE != codex ]] && echo "This is $REPO, switched to a fresh branch '$BRANCH' based on the last commit (any uncommitted work there was set aside and comes back when you finish). Make the change, build and run the tests (bin/build, bin/test, make, npm test etc.), and COMMIT on this branch. Never push, merge, deploy, switch branches, stash, or create git worktrees or clones."
   cat <<EOF
 Rules: $SEND_RULE Never buy anything, never delete user data, never deploy.$APPROVE_RULE $SUDO_RULE If the real fix needs something you are not allowed to do (sudo, a package install, a purchase, a decision), do everything up to that point and say exactly what $ME needs to do.
 EOF
@@ -151,6 +182,12 @@ EOF
   [[ $NARROW = 1 && $READONLY = 0 ]] && echo "Don't run code: no builds, tests, installs, scripts, git add or commit. If the job needs one, say so in the report."
   [[ ${#ONLY[@]} -gt 0 ]] && echo "The only files you may edit: ${ONLY[*]}."
   [[ $NOSEND = 1 && $READONLY = 0 && ${#ONLY[@]} -eq 0 ]] && echo "The only place you may write files is your own job folder, $J (not job.json there)."
+  cat <<EOF
+Progress ("shipped X", a run's summary) goes only in this report: Jarvis shows it in $ME's notifications. Never post it
+to a Hub channel or a chat. A step that truly needs a person goes once under "## For <their name>" in the report (it
+lands in their For you), one bullet with the whole step; if there is none, leave the heading out (never "None.").
+Everything else (migrations, SQL, keys, env vars, merges) you do yourself or leave to Jarvis under "## For Jarvis".
+EOF
   cat <<EOF
 Finish with a report in exactly this shape:
 SPOKEN: <one or two sentences for $VN to say aloud: the outcome, in persona>
@@ -238,13 +275,13 @@ DENYT+=("Edit(/$J/job.json)" "Write(/$J/job.json)" "Edit(/$J/job.tmp)" "Write(/$
 DENY=(); [ ${#DENYT[@]} -gt 0 ] && DENY=(--disallowedTools "${DENYT[@]}")
 
 (
-  ok=1; ME_PID=${BASHPID:-0}
+  ok=1; ME_PID=${BASHPID:-0}; ME_START=$(~/.local/bin/jarvis-jobs pidstart "$ME_PID" 2>/dev/null)
   # its record, always rebuilt from what jarvis-do started with (whatever the job wrote there) plus how it went;
   # read-only, so a tool that writes in place can't change it (jarvis-jobs and this script replace it whole)
   record() {   # record [STATUS SPOKEN]: no arguments while it runs
-    local f='. + {pid: $p}'; [ $# -gt 0 ] && f='. + {pid: $p, status: $s, spoken: $sp, finished: (now|todate)}'
+    local f='. + {pid: $p, pidStart: $ps}'; [ $# -gt 0 ] && f='. + {pid: $p, pidStart: $ps, status: $s, spoken: $sp, finished: (now|todate)}'
     local from=$STARTS/$ID.json; [ -f "$from" ] || from=$J/job.json
-    jq --argjson p "$ME_PID" --arg s "${1:-}" --arg sp "${2:-}" "$f" "$from" > "$J/job.tmp" &&
+    jq --argjson p "$ME_PID" --arg ps "$ME_START" --arg s "${1:-}" --arg sp "${2:-}" "$f" "$from" > "$J/job.tmp" &&
       mv -f "$J/job.tmp" "$J/job.json" && chmod a-w "$J/job.json" 2>/dev/null
   }
   record   # its process id, so jarvis-jobs can stop it and can tell when it has gone (a crash or a restart)
@@ -260,10 +297,36 @@ DENY=(); [ ${#DENYT[@]} -gt 0 ] && DENY=(--disallowedTools "${DENYT[@]}")
     trap 'co_restore 2>>"$J/log.txt"; record stopped "Stopped by hand."; exit 143' TERM INT HUP
   fi
   cd "$WORKDIR"
-  if [[ $ok = 1 ]]; then
+  if [[ $ok = 1 && $ENGINE = codex ]]; then
+    # ChatGPT, through the Codex command line, at work in the checkout (jarvis-models run --cwd): the same pause switch
+    # as a Claude job, its steps in codex.jsonl (jarvis-jobs log), a usage line of its own, and its work committed here
+    # because codex's sandbox keeps .git read-only.
+    if [ -e ~/.local/state/jarvis/paused ] && [ -z "${JARVIS_IGNORE_PAUSE:-}" ]; then rc=75
+    else
+      cj=$(~/.local/bin/jarvis-models run "$CODEX" --json --prompt-file "$J/prompt.txt" --cwd "$WORKDIR" "${DIRS[@]}" \
+            ${IMG:+--image "$J/screen.png"} --log "$J/codex.jsonl" < /dev/null 8>&- 2>>"$J/log.txt")
+      if jq -e '.ok == true' >/dev/null 2>&1 <<<"$cj"; then rc=0; jq -r '.text' <<<"$cj" > "$J/raw.txt"
+      else rc=1
+        cerr=$(jq -r '[.error, .hint] | map(select(. != null and . != "")) | join(" ")' <<<"$cj" 2>/dev/null); [ -n "$cerr" ] || cerr="it gave no answer"
+        echo "codex: $cerr" >> "$J/log.txt"
+        printf 'SPOKEN: ChatGPT could not do that job. The report says why.\n---\nChatGPT (through codex) stopped: %s\n\nRun it on Claude instead: jarvis-do --engine claude ...\n' "$cerr" > "$J/raw.txt"
+      fi
+      mkdir -p ~/.local/state/jarvis
+      jq -c --arg f "do:${SOURCE:-voice}" --arg n "$CODEX" --argjson ts "$(date +%s)" --argjson ok "$([ $rc = 0 ] && echo true || echo false)" \
+        '{ts:$ts, feature:$f, model:(.model // ""), in:(.in // 0), out:(.out // 0), cache_read:0, cache_write:0, cost:0, ms:(.ms // 0), ok:$ok, route:$n, engine:"codex"}' \
+        <<<"${cj:-{\}}" >> ~/.local/state/jarvis/usage.jsonl 2>/dev/null
+      # its work, committed for it; what a failed or stopped run left is set aside as a stash below, like Claude's
+      if [[ $rc = 0 && ! -e "$J/stop" && -n "$(git -C "$REPO" status --porcelain 2>/dev/null)" ]]; then
+        subject=$(printf '%s' "$TASK" | head -1 | cut -c1-72)
+        if git -C "$REPO" add -A 2>>"$J/log.txt" && { git -C "$REPO" commit -q -m "$subject" 2>>"$J/log.txt" || co_git "$REPO" commit -q -m "$subject" 2>>"$J/log.txt"; }; then
+          GITNOTE="$GITNOTE ChatGPT (codex) made the change; Jarvis committed it."
+        else GITNOTE="$GITNOTE WARNING: the change could not be committed (see $J/log.txt)."; fi
+      fi
+    fi
+  elif [[ $ok = 1 ]]; then
     # Opus, unless model routing is on (jarvis-models set routing on): then the router judges the job itself (not
     # the rules around it) and may hand a lighter job to a lighter model, never one that can't use tools (docs/MODELS.md)
-    JARVIS_ROUTE_TEXT=$TASK ~/.local/bin/jarvis-claude "do:${SOURCE:-voice}" -p "$(cat "$J/prompt.txt")" --model claude-opus-5-5 --permission-mode "$MODE" "${SRC[@]}" "${DIRS[@]}" \
+    JARVIS_ROUTE_TEXT=$TASK ~/.local/bin/jarvis-claude "do:${SOURCE:-voice}" -p "$(cat "$J/prompt.txt")" --model claude-opus-5-6 --permission-mode "$MODE" "${SRC[@]}" "${DIRS[@]}" \
       "${SESS[@]}" --allowedTools "${TOOLS[@]}" "${DENY[@]}" < /dev/null 8>&- > "$J/raw.txt" 2>>"$J/log.txt"
     rc=$?
   else rc=1; fi
@@ -277,6 +340,7 @@ DENY=(); [ ${#DENYT[@]} -gt 0 ] && DENY=(--disallowedTools "${DENYT[@]}")
   if [[ -e "$J/stop" ]]; then status=stopped; spoken="Stopped by hand."; level=info   # jarvis-jobs stop
   elif [[ $rc -eq 75 ]]; then   # jarvis-claude: paused or at the usage limit, so Claude never ran
     status=skipped; level=info; spoken="Jarvis is paused or at its Claude limit, so that job didn't start. Resume Jarvis, then try it again."
+    [[ $ENGINE = codex ]] && spoken="Jarvis is paused, so that job didn't start. Resume Jarvis, then try it again."
   elif [[ -z "$spoken" ]]; then
     if [[ $rc -eq 0 ]]; then spoken="That job is done. Details are in the notification."; else spoken="That job hit a snag. The log has the details."; fi
   fi
@@ -288,4 +352,6 @@ DENY=(); [ ${#DENYT[@]} -gt 0 ] && DENY=(--disallowedTools "${DENYT[@]}")
   fi
 ) > /dev/null 2>&1 &
 JOBPID=$!
+# job.json names this process until the job has written its own: don't leave before it has, or the job looks lost
+for _ in $(seq 100); do [ "$(jq -r .pid "$J/job.json" 2>/dev/null)" = "$$" ] || break; sleep 0.05; done
 if [[ $WAIT -eq 1 ]]; then wait $JOBPID; else disown; fi

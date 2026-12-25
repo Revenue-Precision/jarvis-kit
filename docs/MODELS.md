@@ -26,8 +26,10 @@ What it does, in order:
    Intel build of Ollama on an Apple Silicon Mac is skipped: it runs without the GPU.) On Linux it uses the Ollama
    you have; install it from [ollama.com/download](https://ollama.com/download) first.
 2. **A model that fits.** By this computer's memory: under 12 GB `qwen3.5:2b`, under 16 GB `qwen3.5:4b`, under 48 GB
-   `qwen3.5:9b`, otherwise `qwen3.5:35b`. On 16 GB that is the stronger 9B (see what we measured, below); when it is
-   slow beside your apps, take the smaller one. Another one: `--model NAME` (the list is on ollama.com/library), or
+   `qwen3.5:9b`, otherwise `qwen3.5:35b`. On 16 GB that is the stronger 9B (see what we measured, below). It then
+   measures it, and **when a size it picked writes under 12 tokens a second here it steps down** (9B → 4B → 2B) and
+   measures again: what counts is the memory that is free beside your open apps, not the memory the computer has. A
+   model you name yourself is kept, with a warning. Another one: `--model NAME` (the list is on ollama.com/library), or
    `JARVIS_LOCAL_MODEL=NAME` in `~/.config/jarvis/kit.env`. It is a download of a few GB.
 3. **Room for a conversation.** It makes a copy called `jarvis-local` with a 32,768-token window (Ollama's default is
    4,096).
@@ -38,6 +40,13 @@ What it does, in order:
      files, a two-line instruction in place of Claude Code's own).
 5. **Measured.** It times one answer and says how many tokens a second you get. Under about 12, it tells you to try
    a smaller model.
+
+With `--routing` it also sends **five calls that are only text** to this computer, with Claude as the fallback when
+the model isn't running or fails: `brief-say` (the brief read aloud), `eod` (the day wrap), `whereami` ("where was
+I?"), `insights` (usage tips) and `interview` (the daily question). They read your own day (tasks, commits, jobs), so
+they also never leave your Mac. A rule you already set for one of them is kept. Everything that uses tools, the web,
+your screen or acts on something stays on Claude: the voice's quick brain, jobs, agents, the brief itself (Gmail,
+Calendar), routines (a wrong schedule would run at the wrong time), pull request reviews.
 
 Then, unless you passed `--routing`:
 
@@ -61,6 +70,10 @@ jarvis-models savings               # after a few days: how many calls never tou
 - **Memory decides everything.** A model that fits in *free* memory writes 20 tokens a second or more on a 16 GB M3;
   one that doesn't fit writes 1 or 2. Bigger models "squeezed" to fit (flash-split builds that read from the SSD) were
   unusable on that Mac. Pick the size that fits beside your open apps, not the biggest that loads.
+- **...but only when it is free.** On a 16 GB M6 running a browser, the scheduled agents and a few services (7% of
+  memory free, December 2026), the 9B wrote 4 tokens a second and made the whole Mac swap; a real day wrap took 5½
+  minutes. The 4B there: 21 tokens a second, the same 7 of 8 short checks right (both missed the same date sum), the
+  day wrap in 6 to 11 seconds, and better Portuguese. That is why a slow pick now steps down by itself.
 - **On 16 GB the 9B earns its place.** On that M3, with the usual apps open, `qwen3.5:9b` got 16 of 16 short
   checkable questions right (sums, dates, extraction, translation) where `qwen3.5:4b` got 12, at 19 tokens a second
   against 23, using 7.9 GB against 4.9 GB. That is why 16 GB gets the 9B. `setup-local` tells you the speed it
@@ -126,7 +139,7 @@ Your models have names of your own:
 |---|---|---|
 | `fast` | quick and cheap, for small things | Claude Haiku (`claude-haiku-5-5`) |
 | `balanced` | the everyday model | Claude Sonnet (`claude-sonnet-5-5`) |
-| `deep` | the strongest, for hard work | Claude Opus (`claude-opus-5-5`) |
+| `deep` | the strongest, for hard work | Claude Opus (`claude-opus-5-6`) |
 | `local` | a model on this computer | `qwen3-coder` through Ollama, **switched off** |
 
 A local model is still run by Claude Code: Jarvis points Claude Code at a server on your computer instead of at
@@ -371,7 +384,37 @@ jarvis-models ask --why "Summarise this in a line: ..."            # only say wh
 `ask` hands one question to whichever of your models fits (or the one you name), and prints the answer. It works
 whatever `routing` is set to: asking is the switch. A model you name is never swapped for another one.
 
-### 6. See what it saved
+### 6. Let ChatGPT do a code job
+
+Everything above is about calls that need nothing but an answer. One tool can do more: the Codex command line can
+edit files and run commands, so a background code job can run on your ChatGPT plan instead of Claude.
+
+```sh
+jarvis-do --engine codex --cwd ~/Work/shop "fix the failing checkout test"
+```
+
+**You should see** the job id, and later the same spoken line, notification and report as any other job, with
+"ChatGPT (codex) made the change; Jarvis committed it" at the end. `jarvis-jobs log <id>` shows its steps.
+
+- It works on the job's own fresh branch, like a Claude job. Nothing is pushed or merged.
+- It runs inside Codex's own sandbox: it can write in the repository (and each `--add-dir`) and nowhere else, and it
+  has **no network**. A job that has to install packages or fetch something says so in its report instead.
+- It has no mail, calendar, Mac control or approvals. It can't commit either (the sandbox keeps `.git` read-only), so
+  Jarvis commits what it leaves when it finishes. What a failed or stopped run left is set aside as a git stash.
+- It only takes a job in a git repository. `--no-send`, `--only-edit`, `--read-only`, `--tools` and `--deny` are rules
+  for Claude's tools, so a job with one of them is refused with `--engine codex` and nothing starts.
+- If codex fails (not signed in, its plan's limit), the job fails and says why. It is not run on Claude instead.
+
+To send every code job that fits to ChatGPT without the option, add this to `~/.config/jarvis/kit.env`:
+
+```sh
+JARVIS_DO_ENGINE="codex"
+```
+
+Research jobs, narrow jobs and jobs outside a repository still go to Claude, and so does everything while ChatGPT
+isn't connected. `--engine claude` keeps one job on Claude. Without the setting nothing changes.
+
+### 7. See what it saved
 
 ```sh
 jarvis-models savings          # the last 7 days (jarvis-models savings 30 for a month)
@@ -387,7 +430,7 @@ when a tool reports them); it can't know how much of your Claude plan's allowanc
   account with them. A model on this computer is the one that keeps everything here; `give` and your rules decide
   who gets what. A call that asks for the local model by name is never sent anywhere else.
 - **Each tool runs in an empty folder of its own**, and codex in its read-only mode: it is handed the prompt, not
-  your files.
+  your files. The one exception is a code job you hand to ChatGPT yourself (section 6).
 - **Jarvis Chat's model menu** still offers Claude, Gemini (Antigravity) and a local model run through Claude Code.
   The other tools answer one prompt at a time, with no thread for a chat to stay on, so they aren't in that menu.
 - **A local model, two ways.** `jarvis-models connect ollama` talks to it directly: light and quick, for answers

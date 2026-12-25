@@ -12,6 +12,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <algorithm>
 
 #include "platform.h"
 
@@ -1084,6 +1085,8 @@ QVariantMap Kit::parseBetter(const QByteArray &json) {
         project["today"] = p.value("today").toObject().toVariantMap();
         project["number"] = p.value("number").toObject().toVariantMap();
         project["pushes"] = p.value("pushes").toArray().toVariantList();
+        project["done"] = p.value("done").toArray().toVariantList();
+        project["used"] = p.value("used").toArray().toVariantList();
         projects.append(project);
     }
     if (projects.isEmpty())
@@ -1091,6 +1094,50 @@ QVariantMap Kit::parseBetter(const QByteArray &json) {
     return {{"at", o.value("at").toString()}, {"error", o.value("error").toString()},
             {"today", o.value("today").toString()},
             {"people", o.value("people").toArray().toVariantList()}, {"projects", projects}};
+}
+
+// The last day a project moved: what was merged today, else its newest day marked better or shipped.
+static QString lastProgress(const QVariantMap &project, const QString &today) {
+    if (!project.value("done").toList().isEmpty())
+        return today;
+    QString last;
+    for (const QVariant &value : project.value("days").toList()) {
+        const QVariantMap day = value.toMap();
+        const QString status = day.value("status").toString();
+        if (status == "better" || status == "shipped")
+            last = qMax(last, day.value("date").toString());
+    }
+    return last;
+}
+
+QVariantList Kit::orderBetter(const QVariantMap &better, const QStringList &pins, const QString &sort) {
+    struct Row { QVariant project; bool pinned; QString text; int number; };
+    QList<Row> rows;
+    for (const QVariant &value : better.value("projects").toList()) {
+        const QVariantMap p = value.toMap();
+        rows.append({value, pins.contains(p.value("key").toString()),
+                     sort == "progress" ? lastProgress(p, better.value("today").toString())
+                                        : p.value(sort == "owner" ? "owner" : "title").toString(),
+                     p.value("better").toInt()});
+    }
+    // Stable: equal projects, and any other sort, keep the order jarvis-better gave.
+    std::stable_sort(rows.begin(), rows.end(), [&sort](const Row &a, const Row &b) {
+        if (a.pinned != b.pinned)
+            return a.pinned;
+        if (sort == "better")
+            return a.number > b.number;
+        if (sort == "progress")
+            return a.text > b.text;
+        if (sort == "owner" && a.text.isEmpty() != b.text.isEmpty())
+            return b.text.isEmpty();   // nobody's projects last
+        if (sort == "name" || sort == "owner")
+            return QString::localeAwareCompare(a.text.toCaseFolded(), b.text.toCaseFolded()) < 0;
+        return false;
+    });
+    QVariantList out;
+    for (const Row &row : rows)
+        out.append(row.project);
+    return out;
 }
 
 void Kit::loadBetter() {
@@ -1156,11 +1203,15 @@ bool Kit::saveBetter(const QStringList &args) {
         return false;
     m_betterBusy = true;
     emit betterChanged();
-    run("jarvis-better", args, 90000, [this](const QByteArray &, bool ok) {
+    runFull("jarvis-better", args, 150000, [this](const QByteArray &, const QByteArray &err, bool ok) {
         m_betterBusy = false;
         emit betterChanged();
-        if (!ok)
-            emit problem(tr("Your answer couldn't be saved on the Hub. Please try again."));
+        if (!ok) {
+            // The last line says why; without it, only that it didn't work.
+            const QString why = QString::fromUtf8(err).trimmed().section('\n', -1).section("jarvis-better: ", -1).left(160);
+            emit problem(why.isEmpty() ? tr("Your answer couldn't be saved on the Hub. Please try again.")
+                                       : tr("Your answer couldn't be saved on the Hub: %1").arg(why));
+        }
         loadBetter();
     });
     return true;
@@ -1652,6 +1703,47 @@ void Kit::loadAgentsView() {
                 loadAgentsView();
         });
     }
+}
+
+QVariantMap Kit::parseProgress(const QByteArray &json) {
+    const QJsonDocument doc = QJsonDocument::fromJson(json);
+    if (!doc.isObject())
+        return {{"ok", false}};
+    const QJsonObject o = doc.object();
+    QVariantList running;
+    for (const auto &value : o.value("running").toArray()) {
+        const QJsonObject r = value.toObject();
+        running.append(QVariantMap{{"id", r.value("id").toString()},
+                                   {"source", r.value("source").toString()},
+                                   {"description", r.value("description").toString()},
+                                   {"kindLabel", r.value("kindLabel").toString()},
+                                   {"elapsedMin", r.value("elapsedMin").toDouble()},
+                                   {"toolCalls", r.value("toolCalls").isDouble() ? r.value("toolCalls").toInt() : -1},
+                                   {"lastAction", r.value("lastAction").toString()},
+                                   {"state", r.value("state").toString()},
+                                   {"progress", qBound(0.0, r.value("progress").toDouble(), 1.0)},
+                                   {"leftMin", r.value("leftMin").isDouble() ? r.value("leftMin").toDouble() : -1.0},
+                                   {"leftLowMin", r.value("leftLowMin").isDouble() ? r.value("leftLowMin").toDouble() : -1.0},
+                                   {"history", r.value("history").toObject().value("text").toString()}});
+    }
+    const QJsonObject accuracy = o.value("accuracy").toObject();
+    return {{"ok", true}, {"count", running.size()}, {"running", running},
+            {"summary", o.value("summary").toObject().value("text").toString()},
+            {"scored", accuracy.value("n").toInt()}, {"withinPct", accuracy.value("withinPct").toInt()}};
+}
+
+void Kit::loadProgress() {
+    if (!hasProgress() || m_progressLoading)
+        return;
+    m_progressLoading = true;
+    run("jarvis-progress", {"--json"}, 30000, [this](const QByteArray &out, bool) {
+        m_progressLoading = false;
+        const QVariantMap parsed = parseProgress(out);
+        if (parsed.value("ok").toBool() && parsed != m_progress) {
+            m_progress = parsed;
+            emit progressChanged();
+        }
+    });
 }
 
 void Kit::loadAgentChat(const QString &id) {
