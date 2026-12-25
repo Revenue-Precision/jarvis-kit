@@ -17,6 +17,8 @@
 .local/bin/jarvis-kit-automerge
 .local/bin/jtask-menu
 # Not on Windows yet: the desktop-bound helpers
+.local/bin/jarvis-claim
+.config/systemd/user/jarvis-.service.d/*
 .local/bin/jarvis-clip-hook
 .local/bin/jarvis-nudge
 .local/bin/jarvis-spotify

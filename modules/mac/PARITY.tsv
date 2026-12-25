@@ -12,6 +12,7 @@ core	jarvis-afternoon	shared
 core	jarvis-agents	shared	the agents from the systemctl stand-in (launchd), their logs and run stamps instead of the journal; routines by name, watch-folder ones too; terminals through jarvis-term, reports in mdview
 core	jarvis-ask	shared
 core	jarvis-brief	shared	the reader is mdview's window when there's no hyprctl
+core	jarvis-claim	shared	asked by ran.sh (launchd.py) before a run its timer started; git push with gh's login
 core	jarvis-claude	shared	needs Homebrew bash 5 and GNU date (the script launcher provides both)
 core	jarvis-clip-hook	ported	ps instead of /proc, pbpaste instead of wl-paste
 core	jarvis-close-app	skipped	closes windows through Hyprland

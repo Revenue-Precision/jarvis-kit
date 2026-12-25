@@ -1156,6 +1156,9 @@ echo "== 2f. model routing: jarvis-models, and jarvis-claude with routing off, s
 echo "== 2g. the layer over all your models: other AI tools as workers, the choice across them, and what happens at Claude's limit (stand-ins for codex, gemini, agy and a local server)"
 . "$KIT/tests/models-tools.sh"
 
+echo "== 2h. one computer an hour: two computers with the same agent, exactly one runs (two HOMEs, one local repository, both launchers)"
+. "$KIT/tests/claim.sh"
+
 echo "== 3. uninstall from that HOME restores it"
 mkdir -p "$T/home-pre/.config/jarvis"; H2=$T/home-pre; echo "my own persona" > "$H2/.config/jarvis/persona.md"
 mkdir -p "$H2/.config/hypr"; printf 'require("hypr.bindings")\n' > "$H2/.config/hypr/hyprland.lua"; cp "$H2/.config/hypr/hyprland.lua" "$T/hyprland.orig"

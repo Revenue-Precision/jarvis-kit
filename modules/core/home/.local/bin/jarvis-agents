@@ -21,7 +21,7 @@
   jarvis-agents run <id>                  run the agent now
   jarvis-agents enable <id>               switch the agent on here (its timer, or its watched folder); if it also runs
                                           on another computer, switch it off there first: anything that sends must
-                                          run on one machine
+                                          run on one machine (agents with a repository take turns: jarvis-claim list)
   jarvis-agents disable <id>              switch the agent off here (it stays installed and shows as off)
   jarvis-agents review [id] [--wait]      a read-only review of your agents (or one) that suggests small improvements
   jarvis-agents apply <sid>               carry out a suggestion (a background Jarvis job makes the smallest change);
@@ -869,7 +869,7 @@ def merge(timer, show, job, journal, report=None, at=None):
         last = max(last, job["started"]) if job["started"] >= last - 300 else job["started"]
     if active in ("active", "activating", "reloading", "deactivating") or (job_latest and job["status"] == "running"):
         state = "running"
-    elif result and result != "success":
+    elif result and result not in ("success", "exec-condition"):   # exec-condition: another computer had that hour's run
         state = "failed"
     elif job_latest and job["status"] and job["status"] not in ("done", "skipped"):
         state = "failed"
