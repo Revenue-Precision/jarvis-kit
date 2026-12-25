@@ -180,7 +180,18 @@ g, b = good["fixed"][0], bad["fixed"][0]
 print(f"{g['pr']}|{g['merged']}|{b.get('pr')}|{b.get('merged')}|{'not merged' in b['what']}")
 PYEOF
 )
-check "ship: a fix with passing (or only unrelated failing) tests is pushed, opened into dev and merged; a failed one stays on its branch" "[ '$SH' = 'https://github.com/example/kit/pull/77|True||False|True' ] && git -C '$HS/origin.git' rev-parse -q --verify jarvis/sweep-x >/dev/null && ! git -C '$HS/origin.git' rev-parse -q --verify jarvis/sweep-y >/dev/null && grep -q '^pr create --base dev --head jarvis/sweep-x --title Job X stops repeating itself' '$FS/gh.log' && grep -q '^pr merge https://github.com/example/kit/pull/77 --merge' '$FS/gh.log'"
+check "ship: a fix with passing (or only unrelated failing) tests is pushed and opened into dev, not merged by the sweep itself (JARVIS_SWEEP_KIT_MERGE is off by default); a failed one stays on its branch" "[ '$SH' = 'https://github.com/example/kit/pull/77|False||False|True' ] && git -C '$HS/origin.git' rev-parse -q --verify jarvis/sweep-x >/dev/null && ! git -C '$HS/origin.git' rev-parse -q --verify jarvis/sweep-y >/dev/null && grep -q '^pr create --base dev --head jarvis/sweep-x --title Job X stops repeating itself' '$FS/gh.log' && ! grep -q '^pr merge' '$FS/gh.log'"
+SM=$(HOME=$HS PATH="$FS/bin:$PATH" JARVIS_SWEEP_KIT_MERGE=1 python3 -I -B - "$SW" "$HS/kitclone" <<'PYEOF'
+import importlib.machinery, importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_loader("sw", importlib.machinery.SourceFileLoader("sw", sys.argv[1])); S = importlib.util.module_from_spec(spec); spec.loader.exec_module(S)
+repo = Path(sys.argv[2])
+S.git(repo, "switch", "-q", "jarvis/sweep-x"); S.git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "X again")
+good = {"fixed": [{"key": "unit-repeat:x", "what": "X stops repeating", "tests": "passed"}]}
+S.kit_ship(repo, "jarvis/sweep-x", good); print(f"{good['fixed'][0]['pr']}|{good['fixed'][0]['merged']}")
+PYEOF
+)
+check "...with JARVIS_SWEEP_KIT_MERGE=1 in kit.env the sweep merges its own pull request into dev" "[ '$SM' = 'https://github.com/example/kit/pull/77|True' ] && grep -q '^pr merge https://github.com/example/kit/pull/77 --merge' '$FS/gh.log'"
 check "...and the Claude run itself may not push or use gh" "grep -q '\"Bash(git push:\*)\", \"Bash(gh:\*)\"' '$SW'"
 printf 'JARVIS_SWEEP="0"\n' >> "$HS/.config/jarvis/kit.env"; rm -f "$FS/claude-args.txt"
 check "JARVIS_SWEEP=0 switches it off" "SWR run | grep -q 'switched off' && [ ! -e '$FS/claude-args.txt' ]"
