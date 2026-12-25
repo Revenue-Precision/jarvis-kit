@@ -5,9 +5,13 @@ The agent loop turns approved cards on the Hub board into reviewed pull requests
 - **People decide at three points:** which cards to approve (gate A), which PRs to merge (gate B), and what to release (gate C, Fil's `jarvis-release`).
 - **Everything else needing a person** shows in their **For you** list: `jarvis-human`, and Jarvis Chat's For you view.
 
+**Who works on what:** each person's own Jarvis, on their own computer, works the cards assigned to that person. The team's Jarvis account (its own email and its own machine, the Mac mini; "the box" by any other name is that same machine) works the cards assigned to Jarvis.
+
+**Without reviewers.** A lane with `"reviewers": false` merges by itself what passes its checks. That is how Revenue Precision works; see [below](#without-reviewers). The default is a lane with reviewers, as described first.
+
 **Revenue Precision's lanes** run on a shared Mac mini, one macOS user per person.
 - Each user is signed in to that person's own Claude subscription, with Opus as the main model.
-- Alex's lane builds Fil's products, and Alex reviews them. Sam's lane builds Amparo, Citius Express and Contratos na Hora.
+- Alex's lane builds every project in `better.json`. Sam's lane, when it is on, helps with Amparo, Citius Express and Contratos na Hora.
 - Setup is in **[loop-mac-mini.md](loop-mac-mini.md)**.
 
 ## What happens to a card
@@ -15,7 +19,7 @@ The agent loop turns approved cards on the Hub board into reviewed pull requests
 | Stage | Who acts | What happens |
 |---|---|---|
 | Idea, Bet | people | Cards come from `jarvis-backlog export --hub`, the SEO bot or people. Moving one to **Approved** is gate A. A size **L** card is never built: the loop blocks it and asks the owner to split it. |
-| Approved → **Building** | `jarvis-loop` | Claims the card (`claim_task`, `claimed_by = loop:<lane>`) and runs `jarvis-agent run <product> --now`. The run uses Opus with `--max-turns` (80) and JSON output. A **Stop hook** (`jarvis-loop-check`) runs the repo's checks as they are on the base branch (`.jarvis/checks`, else typecheck, lint and tests from `package.json`), so the agent can't finish while they fail and can't weaken them by editing them. The run has no database writes, and it's stopped after `build_timeout_min` (150). |
+| Approved → **Building** | `jarvis-loop` | Claims the card (`claim_task`, `claimed_by = loop:<lane>`) and runs `jarvis-agent run <product> --now`. The run uses Opus with `--max-turns` (80) and JSON output. A **Stop hook** (`jarvis-loop-check`) runs the repo's checks as they are on the base branch (`.jarvis/checks`, else typecheck, lint and tests from `package.json`), so the agent can't finish while they fail and can't weaken them by editing them. The run applies its own additive migrations (backup first, `APPLIED: <file>` in its report), and it's stopped after `build_timeout_min` (150). |
 | Building → **Checking** | `jarvis-loop` | Needs a PR into `dev`. If the agent stopped on something only a person can do ("For Alex", "Decisions", "DB steps"), the card is put **on hold** (see below), which doesn't count as a failed attempt. With no PR and no question, the card goes back to Build. |
 | Checking | `jarvis-loop` | Four checks run, in this order (details below the table):<br>1. **Guard** (no AI);<br>2. **Reviewer:** a `claude -p` with no tools that blocks only on evidence;<br>3. **Second opinion** (optional): Gemini;<br>4. **Preview:** an HTTP smoke test of the PR's Vercel preview. |
 | → **PR review** | the reviewer | When all pass, the card is assigned to the reviewer with one **review comment**: what changed, the metric, the preview, notes, flags, the second opinion, steps for you, and the PR link. It shows in their For you as "Review and merge: …". A failed check sends it back to Build with the blockers, at most `max_attempts` (2) times. After that it's blocked and handed to the reviewer. |
@@ -25,7 +29,7 @@ The agent loop turns approved cards on the Hub board into reviewed pull requests
 1. **Guard** (no AI, before any model sees the diff):
    - a key-shaped string added anywhere is a hard blocker, with file and line, and the value is never repeated;
    - more than `guard.max_added_lines` (800) added lines, or changes to protected paths (migrations, `.env`, Stripe, payments, webhooks, auth, CI, `vercel.json`, `middleware.ts`), are flags on the review card;
-   - a new SQL migration becomes a **DB step** for the reviewer.
+   - a new SQL migration is Jarvis's: the build applies it, and any it didn't are applied by the loop once the PR merges (`jarvis-db-migrate`: a read-only snapshot of the tables first, then the SQL, then a check). Only destructive SQL (DROP, DELETE, TRUNCATE, RENAME, a type change) becomes a **DB step** for the reviewer. No Supabase token or no known project on the lane's machine shows once, as one item in For you.
 2. **Reviewer:** `claude -p --output-format json` (Opus) with **no tools and no MCP servers** (`--tools ""`, `--strict-mcp-config`). The card, the PR, the file list and the diff are inlined, marked as data and not instructions, so a PR can't talk the reviewer into anything or make it run something. It **blocks only on evidence**: a file, line, a quote that's really in the diff (checked), the trigger, and what breaks. Anything else becomes a note. A check runs again only when the PR has new commits.
 3. **Second opinion (optional):** Gemini via `agy -p "<rules + card + diff inlined>" --model gemini-4-neon-high`. Headless `agy` can't ask for tool permissions, so everything goes in the prompt, cut to 100 kB because Linux limits one argument to 128 kB. Being an argument, the prompt (rules, card, diff: never a secret, since the guard runs first) is visible in `ps` on that machine while it runs. It's advisory unless `second_review.blocking` is set.
 4. **Preview:** an HTTP smoke test of the PR's Vercel preview: the configured paths, expected status, JSON keys and text. While the preview is still building the check waits (up to 30 minutes) instead of failing. Only https URLs on `*.vercel.app`, the template's host or `preview.hosts` are fetched, and the bypass secret goes only to those.
@@ -37,7 +41,28 @@ An agent writes what only a person can do under "## For <reviewer>" or "## Decis
 - **They answer in one step:** type the answer under the card in Jarvis Chat's For you and press *Answer and unblock*, or run `jarvis-human done hub:T26-5 "Go with Ver plano"`. That unblocks the card on the Hub and stores the answer (`qa.answers`). An answered question doesn't come back as a loose step.
 - **The next build is told** what it asked and what the answer was.
 
-Steps that don't block the build, like a DB step to run after the merge, are copied into the person's own list once. They stay there after the card is done.
+Steps that don't block the build, like a destructive DB step to run after the merge, are copied into the person's own list once. They stay there after the card is done.
+
+### Without reviewers
+`"reviewers": false` in `loop.json` (default `true`). A passing PR merges into `dev` and nobody has to look at it.
+
+| Before the merge | What happens when it fails |
+|---|---|
+| **Secrets guard** | back to the builder; no model sees the diff |
+| **Database:** only additive migrations (new tables, columns, indexes, or filling a column the same file adds). None at all for a product with `"db": "hands_off"` | back to the builder: "only additive changes go in" |
+| **AI review** of the whole diff; one over 150 kB is read in parts. The second reviewer's blockers count too when they quote the diff | back to the builder with the blockers. When a reviewer fails to answer, the PR waits and is read again: it never merges unread |
+| **Tests:** GitHub's checks when the repo has them, else the Stop hook's record that the repo's checks passed on exactly that commit. A Vercel deploy blocked for its author doesn't count | back to the builder |
+| **Conflicts** with `dev` | back to the builder |
+
+- **Nothing else holds a merge:** no cap on open reviews, and no hold for size, protected paths, keywords or an open question. Protected paths and size only tell the AI review where to look hardest.
+- **Questions don't wait.** They are posted on the card. A build that stops to ask is told to take its own recommendation.
+- **Only money waits.** A changed price (seen in the diff or by the review), or anything that would spend, blocks the card and assigns it to the first of `"approvers"`. All of them are told, in For you and in `"money_channel"`. An approver ticks it off in For you or comments "yes", and the loop merges it. "No" sends it back to Idea. Anybody else's yes, or only unblocking the card, isn't one.
+- **A card that keeps failing** rests until the next day after `max_attempts`, and goes back to Idea after 3 such days. It is never handed to a person.
+- **Large cards** are built in parts: the first complete part, then one follow-up card with what is left.
+- **`dev` first:** before a build, `dev` is made from the release branch if the repo has none, and brought up to date when production has files it lacks. Never forced.
+- **`"release_pr": false`:** no release PR after each merge; `jarvis-release` opens one a week.
+- A project paused or retired in `better.json` is never built, whatever `loop.json` says.
+- `jarvis-loop simulate --no-reviewers` plays all of this on a fake world.
 
 ### Limits and guardrails
 
@@ -50,7 +75,7 @@ Steps that don't block the build, like a DB step to run after the merge, are cop
 | Turns per build / review | 80 / 25 | `turns` |
 | Wall clock per build | 150 min | `build_timeout_min` |
 | Attempts before a card is handed to a person | 2 | `max_attempts` |
-| Database writes by agents | off | `db_writes` |
+| Migrations | applied by Jarvis (build, else the loop after the merge) | product `supabase`: project ref per migrations folder |
 | Weekdays, hours (`[22, 6]` wraps past midnight) | Mon–Fri, 08–20 | `weekends`, `hours` |
 | Days in Checking / PR review / Releasing before one nudge | 1 / 3 / 5 | `stuck_days` |
 | Not before a date | the card's `not_before` | Hub |
@@ -81,7 +106,7 @@ Steps that don't block the build, like a DB step to run after the merge, are cop
   - a reviewer block and rebuild;
   - a question answered in For you;
   - a secret caught by the guard;
-  - a migration that becomes a DB step;
+  - a migration Jarvis applies after the merge (`db_applied` in the log);
   - an L card;
   - a dated card;
   - "not now" (exit 75), two builds with no PR, and a PR closed without merging.
@@ -133,7 +158,7 @@ In v2 a job (from the Hub, chat, Discord, an email or a client) goes through ste
 
 ### Order, tools and project profiles (8 Dec 2026, after dry run 1)
 - **Order:** plan → build → code reviews (security, copy, legal, data) **alongside** the check → app reviews (seo, ui-ux, growth, which need the checker's screenshots and rendered heads) → review → QA → report. The dispatcher's own guide is the `loop-dispatch` skill.
-- **Tools** in `modules/loop/bin/`: `loop-run` (run folder, step numbers and times, the diff for reviewers, evidence-link check), `loop-shot.mjs` (screenshots and journeys with the system Chromium, no npm install), `no-model-guard.cjs` (proves zero model calls), `loop-baseline` (another commit in the same checkout, always switches back), `next-normalise.py`.
+- **Tools** in `modules/loop/bin/`: `loop-run` (run folder, step numbers and times, the diff for reviewers, evidence-link check), `loop-shot.mjs` (screenshots and journeys with the system Chromium, no npm install), `no-model-guard.cjs` (proves zero model calls), `loop-baseline` (another commit in the same checkout, always switches back), `next-normalise.py`. `loop-report` says how long the loop's jobs took and why: per job the time per step kind, tokens (from each agent's own transcript), rounds, BLOCKs, verdict and a score, then medians and the slowest steps with their likely reason, over the run folders and the cards jarvis-loop built (`loop-report --days 7`, `--json`; `loop-report job RUN` or `loop-run stats RUN` for one job; `jarvis-loop report` runs it too). The work brief gets its one-line summary of the last 24 h.
 - **Project profiles** in `modules/loop/projects/`: the gate, how to run the product locally, what can't be done on this machine, delivery. Every role reads the one the dispatcher names.
 - **No request is too big:** sizes S (1 part, ≤5 criteria) and M (≤3 parts, ≤12) limit one job, never a request. Anything bigger is a programme of jobs run in order to the end (`loop-run prog`, `PROGRAMME.md`, `PROGRAMME-REPORT.md`). The builder writes a checkpoint in `PROGRESS.md` after each commit.
 - **Time stamps:** every file, step, progress line, command output and screenshot carries the ISO local date and time.

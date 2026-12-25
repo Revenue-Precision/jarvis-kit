@@ -1,0 +1,683 @@
+#!/usr/bin/env python3
+"""loop-report: how long the agent loop's jobs took, how many tokens they used and how they ended (stdlib only).
+
+  loop-report [--days N | --since DATE] [--json] [--runs DIR]... [--lane DIR] [--no-transcripts]
+      Every job started in the last N days (default 7; --days all for everything): per job the product, card or job id, total time, time per
+      step kind, tokens, rounds, BLOCKs, verdict and a score; then totals and medians, time per step kind, and the
+      slowest steps with their likely reason. Markdown, or JSON with --json.
+  loop-report job RUN [--json]     One job's record: every step's start, end, minutes, tokens, verdict.
+  loop-report line [--days N]      One line for the morning brief ("Loop, last 24 h: 3 jobs, median 47 min, …").
+
+Two kinds of job are read, from files only (nothing is sent anywhere):
+  - run folders made by loop-run (RUN/.loop/steps.tsv, REPORT.md, PROGRESS.md), found under --runs DIR (default
+    $LOOP_RUNS_DIR, else $JARVIS_BRIEFS_DIR, else ~/Work/briefs), one or two levels down (programme jobs);
+  - Hub cards built by jarvis-loop (its events.jsonl and runs/*.md.json in --lane DIR, default
+    $JARVIS_LOOP_STATE, else ~/.local/state/jarvis/loop).
+Tokens: a step's own Claude Code transcript when it can be found (a subagent transcript of that role that started
+inside the step, or a build's claude -p result), counted as input + cache writes + output ("fresh" tokens; cache
+reads are listed apart in --json). Otherwise the figure the dispatcher wrote in steps.tsv, marked "~" (that figure is
+the agent's final context size, not what it used). Agents run outside Claude Code (agy) have no token count.
+Transcripts are looked for in $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects (--no-transcripts skips them).
+Score: good = the reviewer passed it with no BLOCK on the way; ok = passed after a fix round; poor = blocked,
+unfinished, stopped or waiting on a person.
+Exit 0 ok, 2 bad use.
+"""
+import datetime as dt, glob, json, os, re, statistics, sys
+
+KIND = {"planner": "plan", "builder": "build", "build": "build", "checker": "check", "check": "check",
+        "reviewer": "review", "review": "review", "qa": "qa", "reporter": "report",
+        "seo": "specialists", "copy": "specialists", "ui-ux": "specialists", "growth": "specialists",
+        "legal": "specialists", "data": "specialists", "security": "specialists"}
+KINDS = ["plan", "build", "check", "specialists", "review", "qa", "report", "other"]
+CARD = re.compile(r"\b(T\d{2,}-\d+)\b")
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr); sys.exit(code)
+
+
+def parse_t(s):
+    """ISO time (with or without offset, or a trailing Z) → aware datetime; naive times are local."""
+    if not s: return None
+    try:
+        d = dt.datetime.fromisoformat(str(s).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.astimezone()
+
+
+def mins(a, b):
+    return (b - a).total_seconds() / 60 if a and b else 0.0
+
+
+def union_minutes(spans):
+    """Minutes covered by at least one (start, end) span: steps that ran side by side count once."""
+    spans = sorted((a, b) for a, b in spans if a and b and b >= a)
+    total, cur = 0.0, None
+    for a, b in spans:
+        if cur and a <= cur[1]:
+            cur[1] = max(cur[1], b)
+        else:
+            if cur: total += mins(*cur)
+            cur = [a, b]
+    if cur: total += mins(*cur)
+    return total
+
+
+def recorded_tokens(s):
+    """'88310 tokens', '88,310 tokens', '88.3k tokens', '1.2M tokens' -> int (0 if none)."""
+    m = re.search(r"(\d[\d,]*(?:\.\d+)?)\s*([kKmM]?)\s*tokens", s or "")
+    if not m: return 0
+    return int(float(m.group(1).replace(",", "")) * {"k": 1e3, "m": 1e6}.get(m.group(2).lower(), 1))
+
+
+def verdict_of(s):
+    s = (s or "").strip().upper()
+    for v in ("PASS WITH NOTES", "PASS", "BLOCK", "ASK A PERSON", "INTERRUPTED"):
+        if s.startswith(v): return v
+    if s.startswith("DONE"): return "DONE"
+    return "unknown" if s else "running"
+
+
+def usage_fresh(u):
+    return sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "output_tokens"))
+
+
+# ---------------------------------------------------------------- transcripts
+class Transcripts:
+    """Claude Code transcripts, read lazily: subagent files by start time and role, project files by folder."""
+
+    def __init__(self, root, enabled=True):
+        self.root, self.enabled, self._subs = root, enabled and os.path.isdir(root), None
+        self.used = set()
+
+    @staticmethod
+    def usage(path, t0=None, t1=None):
+        """(fresh tokens, cache reads, first time, last time) of the assistant messages in a transcript, each message
+        counted once (a message is written once per content block), only those between t0 and t1 if given."""
+        seen, fresh, cread, first, last = {}, 0, 0, None, None
+        try:
+            fh = open(path, encoding="utf-8", errors="replace")
+        except OSError:
+            return 0, 0, None, None
+        with fh:
+            for line in fh:
+                if '"usage"' not in line: continue
+                try: d = json.loads(line)
+                except ValueError: continue
+                if d.get("type") != "assistant": continue
+                m = d.get("message") or {}
+                t = parse_t(d.get("timestamp"))
+                if t0 and t and (t < t0 or (t1 and t > t1)): continue
+                seen[m.get("id") or id(m)] = (m.get("usage") or {}, t)
+        for u, t in seen.values():
+            fresh += usage_fresh(u); cread += int(u.get("cache_read_input_tokens") or 0)
+            if t: first = min(first, t) if first else t; last = max(last, t) if last else t
+        return fresh, cread, first, last
+
+    def subagents(self, since):
+        if self._subs is None:
+            self._subs = []
+            if self.enabled:
+                cut = since.timestamp() - 86400 if since else 0
+                for f in glob.glob(os.path.join(self.root, "*", "*", "subagents", "agent-*.jsonl")):
+                    try:
+                        if os.path.getmtime(f) < cut: continue
+                    except OSError: continue
+                    first = None
+                    with open(f, encoding="utf-8", errors="replace") as fh:
+                        for i, line in enumerate(fh):
+                            if i > 30: break
+                            m = re.search(r'"timestamp":"([^"]+)"', line)
+                            if m: first = parse_t(m.group(1)); break
+                    if not first: continue
+                    role = ""
+                    try: role = json.load(open(f[:-6] + ".meta.json", encoding="utf-8")).get("agentType", "")
+                    except (OSError, ValueError): pass
+                    self._subs.append((first, role, f))
+        return self._subs
+
+    def for_step(self, role, start, end, since):
+        """The subagent transcript of this role that started inside the step (2 min early to 10 min late)."""
+        if not (self.enabled and start and end): return None
+        best = None
+        for first, r, f in self.subagents(since):
+            if f in self.used or (r and r != role): continue
+            if start - dt.timedelta(minutes=2) <= first <= min(end, start + dt.timedelta(minutes=10)):
+                gap = abs((first - start).total_seconds())
+                if not best or gap < best[0]: best = (gap, f)
+        if not best: return None
+        self.used.add(best[1])
+        fresh, cread, _a, _b = self.usage(best[1])
+        return {"tokens": fresh, "cache_read": cread, "source": "transcript", "transcript": best[1]}
+
+    def in_project(self, repo, code, t0, t1):
+        """Tokens used in a repo's own Claude Code transcripts that mention the card, between t0 and t1 (a build that
+        was stopped before it could write its result)."""
+        if not (self.enabled and repo and t0 and t1): return None
+        d = os.path.join(self.root, re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(os.path.expanduser(repo))))
+        fresh = cread = 0; hit = False
+        for f in glob.glob(os.path.join(d, "*.jsonl")):
+            try:
+                if os.path.getmtime(f) < t0.timestamp(): continue
+                if code not in open(f, encoding="utf-8", errors="replace").read(): continue
+            except OSError: continue
+            a, b, first, _l = self.usage(f, t0, t1)
+            if first: fresh += a; cread += b; hit = True
+        return {"tokens": fresh, "cache_read": cread, "source": "transcript"} if hit else None
+
+
+# ---------------------------------------------------------------- run folders (loop-run)
+def read_steps(run):
+    p = os.path.join(run, ".loop", "steps.tsv")
+    rows = []
+    if os.path.exists(p):
+        for line in open(p, encoding="utf-8"):
+            f = line.rstrip("\n").split("\t")
+            if len(f) >= 4: rows.append((f + [""] * 7)[:7])
+    return rows
+
+
+def md_field(path, name):
+    if not os.path.exists(path): return ""
+    m = re.search(rf"^- \*\*{re.escape(name)}:\*\* `?([^`\n]+)`?", open(path, encoding="utf-8").read(), re.M)
+    return m.group(1).strip() if m else ""
+
+
+def evidence_commands(run):
+    """Commands loop-run cmd saved: (name, role, start, end, minutes) from each evidence file's header and footer."""
+    out = []
+    for f in glob.glob(os.path.join(run, "evidence", "*")):
+        if not os.path.isfile(f): continue
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                head = fh.read(600)
+                if not head.startswith("# $ "): continue
+                fh.seek(max(0, os.path.getsize(f) - 300)); tail = fh.read()
+        except OSError: continue
+        s = re.search(r"started (\S+)", head); e = re.search(r"# exit -?\d+ · ended (\S+)", tail)
+        r = re.search(r"· by (\S+)", head)
+        if s and e:
+            a, b = parse_t(s.group(1)), parse_t(e.group(1))
+            if a and b: out.append((os.path.basename(f), r.group(1) if r else "", a, b, mins(a, b)))
+    return out
+
+
+def programme_info(run):
+    """Size and title from the programme's jobs.tsv, when RUN is one of its jobs."""
+    parent = os.path.dirname(os.path.abspath(run))
+    p = os.path.join(parent, ".loop", "jobs.tsv")
+    if not os.path.exists(p): return {}
+    for line in open(p, encoding="utf-8"):
+        r = (line.rstrip("\n").split("\t") + [""] * 8)[:8]
+        if os.path.abspath(os.path.join(parent, r[1])) == os.path.abspath(run):
+            return {"id": r[0], "title": re.sub(r"^SPEC [\w.-]+: *", "", r[2]), "size": r[3], "status": r[5]}
+    return {}
+
+
+def run_job(run, tr, since=None):
+    rows = read_steps(run)
+    job = os.path.join(run, "JOB.md")
+    title = ""
+    if os.path.exists(job):
+        m = re.search(r"^# Job: *(.+)$", open(job, encoding="utf-8").read(), re.M)
+        title = m.group(1).strip() if m else ""
+    prog = programme_info(run)
+    repo = md_field(job, "Repo")
+    text = (open(job, encoding="utf-8").read() if os.path.exists(job) else "") + " " + os.path.basename(run)
+    card = (CARD.search(text) or [None, ""])[1] if CARD.search(text) else ""
+    steps = []
+    for n, role, label, a, b, verdict, tokens in rows:
+        s, e = parse_t(a), parse_t(b)
+        st = {"n": int(n) if n.isdigit() else n, "role": role, "kind": KIND.get(role, "other"), "label": label,
+              "start": s.isoformat(timespec="seconds") if s else a, "end": e.isoformat(timespec="seconds") if e else "",
+              "minutes": round(mins(s, e), 1) if e else None, "verdict": verdict_of(verdict) if b else "running",
+              "verdict_text": verdict, "_s": s, "_e": e}
+        engine = "agy" if re.search(r"antigravity|\bagy\b", tokens or "", re.I) else "claude"
+        found = tr.for_step(role, s, e, since) if engine == "claude" and e else None
+        if found:
+            st.update(tokens=found["tokens"], cache_read=found["cache_read"], tokens_source="transcript")
+        elif recorded_tokens(tokens):
+            st.update(tokens=recorded_tokens(tokens), tokens_source="recorded (final context)")
+        else:
+            st.update(tokens=None, tokens_source="none (agy)" if engine == "agy" else "none")
+        steps.append(st)
+    done = [x for x in steps if x["_e"]]
+    rec = {"type": "run", "id": prog.get("id") or os.path.basename(os.path.abspath(run)), "path": os.path.abspath(run),
+           "product": os.path.basename(os.path.expanduser(repo).rstrip("/")) if repo else "", "card": card,
+           "title": prog.get("title") or title, "size": prog.get("size", ""),
+           "programme": os.path.exists(os.path.join(run, ".loop", "jobs.tsv")), "steps": steps}
+    if not done:
+        rec.update(started=None); return rec
+    t0 = min(x["_s"] for x in done if x["_s"]); t1 = max(x["_e"] for x in done)
+    by_kind = {}
+    for k in KINDS:
+        u = union_minutes([(x["_s"], x["_e"]) for x in done if x["kind"] == k])
+        if u: by_kind[k] = round(u, 1)
+    known = [x["tokens"] for x in steps if x["tokens"] is not None]
+    reviews = [x for x in done if x["role"] == "reviewer"]
+    blocks = sum(1 for x in done if x["verdict"] == "BLOCK")
+    final = reviews[-1]["verdict"] if reviews else ""
+    unfinished = any(x["verdict"] == "running" for x in steps) or not reviews
+    asked = any(x["verdict"] == "ASK A PERSON" for x in done)
+    if rec["programme"]:
+        verdict, score = "planned (programme)", ""
+    elif unfinished:
+        verdict, score = "unfinished", "poor"
+    elif final.startswith("PASS"):
+        verdict = final
+        score = "good" if blocks == 0 and not asked else "ok"
+    else:
+        verdict, score = final or "unknown", "poor"
+    rec.update(started=t0.isoformat(timespec="seconds"), ended=t1.isoformat(timespec="seconds"),
+               wall_min=round(mins(t0, t1), 1),
+               active_min=round(union_minutes([(x["_s"], x["_e"]) for x in done]), 1),
+               agent_min=round(sum(mins(x["_s"], x["_e"]) for x in done), 1),
+               by_kind=by_kind, steps_n=len(done),
+               tokens=sum(known) if known else None,
+               tokens_complete=len(known) == len(steps),
+               tokens_measured=all(x["tokens_source"] == "transcript" for x in steps),
+               rounds=max(1, sum(1 for x in done if x["role"] == "checker")),
+               fix_rounds=sum(1 for x in done if x["role"] == "builder" and re.search(r"round|fix|r\d", x["label"], re.I)),
+               blocks=blocks, verdict=verdict, score=score, _commands=evidence_commands(run))
+    return rec
+
+
+def find_runs(dirs):
+    out = set()
+    for d in dirs:
+        for pat in ("*/.loop/steps.tsv", "*/*/.loop/steps.tsv", ".loop/steps.tsv"):
+            for p in glob.glob(os.path.join(d, pat)):
+                out.add(os.path.dirname(os.path.dirname(p)))
+    return sorted(out)
+
+
+# ---------------------------------------------------------------- Hub cards (jarvis-loop)
+def lane_jobs(lane, tr, since):
+    ev = []
+    for name in ("events.1.jsonl", "events.jsonl"):
+        p = os.path.join(lane, name)
+        if os.path.exists(p):
+            for line in open(p, encoding="utf-8", errors="replace"):
+                try: ev.append(json.loads(line))
+                except ValueError: pass
+    agents = {}
+    try:
+        agents = json.load(open(os.path.expanduser(os.environ.get("JARVIS_AGENTS_FILE", "~/.config/jarvis/agents.json")), encoding="utf-8"))
+    except (OSError, ValueError): pass
+    cards = {}
+    for e in ev:
+        code = e.get("card")
+        if not code: continue
+        c = cards.setdefault(code, {"type": "card", "id": code, "card": code, "product": "", "title": "", "attempts": [],
+                                    "reviews": [], "stages": [], "human": 0})
+        t = parse_t(e.get("ts")); k = e.get("event")
+        if k == "claimed": c["product"] = e.get("product") or c["product"]
+        elif k == "build_started" and not e.get("dry"):
+            c["product"] = e.get("product") or c["product"]
+            slug = re.sub(r"^loop/t\d+-\d+-", "", e.get("branch", ""))
+            if c["product"] and slug.startswith(c["product"] + "-"): slug = slug[len(c["product"]) + 1:]
+            c["title"] = c["title"] or slug.replace("-", " ")
+            c["attempts"].append({"start": t, "end": None, "agent": e.get("agent", ""), "outcome": "running"})
+        elif k == "build_finished" and c["attempts"]:
+            a = c["attempts"][-1]; a.update(end=t, outcome=e.get("outcome", ""), turns=e.get("turns"), stop=e.get("stop", ""),
+                                            tokens_ev=e.get("tokens"), minutes_ev=e.get("minutes") if e.get("outcome") != "timeout" else None)
+            if e.get("outcome") == "timeout": a["timeout_min"] = e.get("minutes")
+        elif k == "build_deferred" and c["attempts"]:
+            c["attempts"].pop()
+        elif k == "review_done":
+            c["reviews"].append({"at": t, "verdict": e.get("verdict", ""), "blockers": e.get("blockers", 0),
+                                 "tokens": e.get("tokens"), "seconds": e.get("seconds")})
+        elif k == "stage":
+            c["stages"].append({"at": t, "to": e.get("to", ""), "merged": parse_t(e.get("merged"))})
+        elif k in ("waiting_on_human", "blocked", "sent_back"):
+            c["stages"].append({"at": t, "to": {"waiting_on_human": "waiting on a person", "blocked": "blocked",
+                                                "sent_back": "sent back"}[k], "why": e.get("why", "")})
+    # each build's own result (claude -p JSON): the true duration and the tokens
+    results = {}
+    for f in glob.glob(os.path.join(lane, "runs", "T*-*.md.json")):
+        m = re.match(r"(T\d+-\d+)-(\d{8}-\d{6})\.md\.json$", os.path.basename(f))
+        if not m: continue
+        try: d = json.load(open(f, encoding="utf-8"))
+        except (OSError, ValueError): continue
+        start = dt.datetime.strptime(m.group(2), "%Y%m%d-%H%M%S").astimezone()
+        results.setdefault(m.group(1), []).append((start, d))
+    out = []
+    for code, c in cards.items():
+        if not c["attempts"]: continue
+        if since and c["attempts"][0]["start"] and c["attempts"][0]["start"] < since: continue
+        steps = []
+        for i, a in enumerate(c["attempts"], 1):
+            res = min(results.get(code, []), key=lambda r: abs((r[0] - a["start"]).total_seconds()), default=None)
+            if res and abs((res[0] - a["start"]).total_seconds()) > 120: res = None
+            st = {"role": "builder", "kind": "build", "label": f"attempt {i}" + (f" ({a.get('agent')})" if a.get("agent") else ""),
+                  "_s": a["start"], "verdict": a["outcome"]}
+            if res:
+                d = res[1]
+                dur = (d.get("duration_ms") or 0) / 60000
+                st["_e"] = a["start"] + dt.timedelta(minutes=dur) if dur else a["end"]
+                u = d.get("modelUsage") or {}
+                if u:
+                    st["tokens"] = sum(int(v.get("inputTokens") or 0) + int(v.get("cacheCreationInputTokens") or 0)
+                                       + int(v.get("outputTokens") or 0) for v in u.values())
+                    st["cache_read"] = sum(int(v.get("cacheReadInputTokens") or 0) for v in u.values())
+                else:
+                    st["tokens"], st["cache_read"] = usage_fresh(d.get("usage") or {}), int((d.get("usage") or {}).get("cache_read_input_tokens") or 0)
+                st["tokens_source"] = "build result"; st["turns"] = d.get("num_turns"); st["stop"] = d.get("subtype")
+            else:
+                limit = a.get("timeout_min")
+                st["_e"] = a["start"] + dt.timedelta(minutes=limit) if limit else a["end"]
+                if not limit:   # no result: the build died (machine asleep, restarted). Its log's last write is when it stopped
+                    logs = [f for f in glob.glob(os.path.join(lane, "runs", f"{code}-*.log"))
+                            if abs(os.path.getmtime(f) - a["start"].timestamp()) < 86400 * 3
+                            and abs(dt.datetime.strptime(f[-19:-4], "%Y%m%d-%H%M%S").astimezone().timestamp() - a["start"].timestamp()) < 120]
+                    if logs:
+                        lw = dt.datetime.fromtimestamp(os.path.getmtime(logs[0])).astimezone()
+                        if lw >= a["start"] and (not st["_e"] or lw < st["_e"]): st["_e"] = lw
+                    st["died"] = True
+                if a.get("tokens_ev") is not None:
+                    st["tokens"], st["tokens_source"] = a["tokens_ev"], "event"
+                else:
+                    repo = (agents.get(a.get("agent")) or {}).get("repo")
+                    found = tr.in_project(repo, code, a["start"], st["_e"] + dt.timedelta(minutes=5) if st["_e"] else None)
+                    st.update(tokens=found["tokens"] if found else None, cache_read=found["cache_read"] if found else None,
+                              tokens_source="transcript" if found else "none")
+            if limit_hit(a): st["verdict"] = "timeout"
+            steps.append(st)
+        for r in c["reviews"]:
+            # the check ran in the pass that ended with review_done; old events don't say how long it took
+            sec = r.get("seconds")
+            s = r["at"] - dt.timedelta(seconds=sec) if sec else None
+            steps.append({"role": "reviewer", "kind": "review", "label": f"check: {r['verdict']}" + (f", {r['blockers']} blocker(s)" if r['blockers'] else ""),
+                          "_s": s, "_e": r["at"] if s else None, "verdict": "PASS" if r["verdict"] == "pass" else "BLOCK" if r["verdict"] == "block" else r["verdict"],
+                          "tokens": r.get("tokens"), "tokens_source": "event" if r.get("tokens") is not None else "none"})
+        for st in steps:
+            st.update(start=st["_s"].isoformat(timespec="seconds") if st.get("_s") else "",
+                      end=st["_e"].isoformat(timespec="seconds") if st.get("_e") else "",
+                      minutes=round(mins(st["_s"], st["_e"]), 1) if st.get("_s") and st.get("_e") else None)
+            st.setdefault("tokens", None); st.setdefault("tokens_source", "none")
+        first_pr = next((s for s in c["stages"] if s["to"] == "PR review"), None)
+        merged = next((s["merged"] for s in c["stages"] if s.get("merged")), None)
+        released = next((s["at"] for s in c["stages"] if s["to"] in ("Done", "Measuring")), None)
+        last = c["stages"][-1]["to"] if c["stages"] else "building"
+        builds = [s for s in steps if s["kind"] == "build"]
+        reviews = [s for s in steps if s["kind"] == "review"]
+        blocks = sum(1 for s in reviews if s["verdict"] == "BLOCK")
+        no_pr = sum(1 for s in builds if s["verdict"] in ("no_pr", "timeout"))
+        passed = any(s["verdict"] == "PASS" for s in reviews)
+        if passed and blocks == 0 and no_pr == 0: score = "good"
+        elif passed: score = "ok"
+        else: score = "poor"
+        verdict = ("merged" if merged else "PASS, waiting for review" if passed and last == "PR review" else
+                   last if last in ("blocked", "sent back", "waiting on a person") else
+                   (reviews[-1]["verdict"] if reviews else builds[-1]["verdict"]))
+        t0 = builds[0]["_s"]; ends = [s["_e"] for s in steps if s.get("_e")]
+        t1 = max(ends) if ends else None
+        known = [s["tokens"] for s in steps if s["tokens"] is not None]
+        by_kind = {k: round(union_minutes([(s["_s"], s["_e"]) for s in steps if s["kind"] == k and s.get("_e")]), 1) for k in ("build", "review")}
+        rec = {k: v for k, v in c.items() if k not in ("attempts", "reviews", "stages", "human")}
+        rec.update(path=os.path.join(lane, "runs"), steps=steps, started=t0.isoformat(timespec="seconds"),
+                   ended=t1.isoformat(timespec="seconds") if t1 else None,
+                   wall_min=round(mins(t0, max(ends)), 1) if ends else None,
+                   active_min=round(union_minutes([(s["_s"], s["_e"]) for s in steps if s.get("_e")]), 1),
+                   agent_min=round(sum(mins(s["_s"], s["_e"]) for s in steps if s.get("_e")), 1),
+                   by_kind={k: v for k, v in by_kind.items() if v},
+                   steps_n=len(steps), tokens=sum(known) if known else None, tokens_complete=len(known) == len(steps),
+                   tokens_measured=all(s["tokens"] is not None for s in builds) and not any(s["tokens_source"].startswith("recorded") for s in steps),
+                   rounds=len(builds), fix_rounds=len(builds) - 1, blocks=blocks + no_pr, verdict=verdict, score=score,
+                   to_pr_min=round(mins(t0, first_pr["at"]), 1) if first_pr else None,
+                   wait_person_h=round(mins(first_pr["at"], merged) / 60, 1) if first_pr and merged else None,
+                   released=released.isoformat(timespec="seconds") if released else None, _commands=[])
+        out.append(rec)
+    return out
+
+
+def limit_hit(a):
+    return a.get("outcome") == "timeout"
+
+
+# ---------------------------------------------------------------- the report
+def fmt_min(m):
+    if m is None: return "–"
+    m = float(m)
+    return f"{m:.0f} min" if m < 90 else f"{m / 60:.1f} h"
+
+
+def fmt_tok(n, approx=False):
+    if n is None: return "–"
+    s = f"{n / 1e6:.2f}M" if n >= 1e6 else f"{n / 1e3:.0f}k"
+    return ("~" if approx else "") + s
+
+
+def why_slow(job, st):
+    """The likely reason a step took long, from what the files say."""
+    lab = (st.get("label") or "").lower(); v = st.get("verdict", "")
+    if v == "timeout": return "hit the build time cap and was stopped (no PR)"
+    if st.get("died"): return "the build stopped without a result (machine asleep or restarted); time is to its log's last write"
+    if st.get("stop") == "error_max_turns": return "hit the turn cap"
+    if v in ("INTERRUPTED",) or "interrupted" in (st.get("verdict_text") or "").lower():
+        return "interrupted (usage limit or restart) and resumed later"
+    cmds = [c for c in job.get("_commands", []) if st.get("_s") and st.get("_e")
+            and st["_s"] - dt.timedelta(minutes=1) <= c[2] <= st["_e"] and c[4] >= 1]
+    slow_cmd = max(cmds, key=lambda c: c[4], default=None)
+    bits = []
+    if st["role"] == "builder":
+        if re.search(r"full|whole|scaffold|entire", lab): bits.append("the whole app or a large part in one build step")
+        elif re.search(r"round|fix|r\d", lab): bits.append("fix round after a BLOCK")
+        else: bits.append("a large build part")
+    elif st["role"] == "checker":
+        bits.append("full gate: test suite, production build(s) and screenshots" + (" again after a fix" if re.search(r"round|r\d|recheck", lab) else ""))
+    elif st["role"] == "qa": bits.append("real-browser journeys at phone and desktop widths")
+    elif st["role"] == "planner": bits.append("planning: reading the code, references and writing SPEC/DESIGN")
+    elif st["role"] in ("ui-ux",): bits.append("screen-by-screen taste review")
+    if slow_cmd: bits.append(f"longest command {slow_cmd[0]} {slow_cmd[4]:.0f} min")
+    if st.get("turns"): bits.append(f"{st['turns']} turns")
+    return "; ".join(bits) or "no reason recorded"
+
+
+def collect(o):
+    since = None
+    if o.get("days") is not None:
+        since = dt.datetime.now().astimezone() - dt.timedelta(days=float(o["days"]))
+    tr = Transcripts(o["projects"], not o.get("no_transcripts"))
+    jobs = []
+    for run in find_runs(o["runs"]):
+        steps = read_steps(run)
+        if not steps: continue
+        first = min((parse_t(r[3]) for r in steps if parse_t(r[3])), default=None)
+        if since and (not first or first < since): continue
+        j = run_job(run, tr, since)
+        if j.get("started"): jobs.append(j)
+    if o.get("lane") and os.path.isdir(o["lane"]):
+        jobs += lane_jobs(o["lane"], tr, since)
+    jobs.sort(key=lambda j: j["started"])
+    return jobs, since
+
+
+def med(xs):
+    xs = [x for x in xs if x is not None]
+    return statistics.median(xs) if xs else None
+
+
+def summary(jobs):
+    real = [j for j in jobs if not j.get("programme")]
+    kinds = {}
+    for j in real:
+        for k, v in (j.get("by_kind") or {}).items(): kinds.setdefault(k, []).append(v)
+    slow = []
+    for j in real:
+        for s in j["steps"]:
+            if s.get("minutes"): slow.append((s["minutes"], j, s))
+    slow.sort(key=lambda x: -x[0])
+    scores = {k: sum(1 for j in real if j.get("score") == k) for k in ("good", "ok", "poor")}
+    tok = [j["tokens"] for j in real if j.get("tokens") is not None and j.get("tokens_measured")]
+    return {
+        "jobs": len(real), "programme_plans": len(jobs) - len(real),
+        "median_active_min": med([j.get("active_min") for j in real]),
+        "median_wall_min": med([j.get("wall_min") for j in real]),
+        "total_active_min": round(sum(j.get("active_min") or 0 for j in real), 1),
+        "total_agent_min": round(sum(j.get("agent_min") or 0 for j in real), 1),
+        "median_tokens_measured": med(tok), "jobs_with_measured_tokens": len(tok),
+        "total_tokens_measured": sum(tok) if tok else None,
+        "median_rounds": med([j.get("rounds") for j in real]),
+        "blocks": sum(j.get("blocks") or 0 for j in real), "scores": scores,
+        "by_kind": {k: {"total_min": round(sum(v), 1), "median_min": round(med(v), 1), "jobs": len(v)}
+                    for k, v in sorted(kinds.items(), key=lambda x: -sum(x[1]))},
+        "slowest_kind": max(kinds.items(), key=lambda x: sum(x[1]))[0] if kinds else None,
+        "slowest": [{"job": j["id"], "product": j.get("product"), "role": s["role"], "label": s.get("label", ""),
+                     "minutes": m, "verdict": s.get("verdict"), "why": why_slow(j, s)} for m, j, s in slow[:10]],
+    }
+
+
+def clean(j):
+    j = {k: v for k, v in j.items() if not k.startswith("_")}
+    j["steps"] = [{k: v for k, v in s.items() if not k.startswith("_")} for s in j.get("steps", [])]
+    return j
+
+
+def markdown(jobs, sm, since, o):
+    L = []
+    now = dt.datetime.now().astimezone()
+    span = f"since {since:%Y-%m-%d %H:%M}" if since else "all time"
+    L.append(f"# Agent loop report, {span}\n")
+    L.append(f"Made {now.isoformat(timespec='seconds')} by `loop-report` from run folders ({', '.join(o['runs'])}) and the "
+             f"jarvis-loop lane ({o.get('lane') or 'none'}). Times are minutes the agents were working (steps that ran side by side "
+             "count once); wall = first step start to last step end, gaps included. Tokens = input + cache writes + output from "
+             "each agent's own transcript; `~` = only the dispatcher's note (final context size), `–` = not known (agy or "
+             "no transcript). Score: good = reviewer PASS with no BLOCK on the way, ok = PASS after a fix round, poor = "
+             "blocked, unfinished or waiting.\n")
+    s = sm
+    L.append("## Headline\n")
+    L.append(f"- **{s['jobs']} jobs**" + (f" (+{s['programme_plans']} programme plan{'s' if s['programme_plans'] != 1 else ''})" if s['programme_plans'] else "")
+             + f": median **{fmt_min(s['median_active_min'])}** of agent work per job (median wall {fmt_min(s['median_wall_min'])}); "
+             f"{fmt_min(s['total_active_min'])} in all.")
+    if s["median_tokens_measured"] is not None:
+        L.append(f"- **Tokens:** median **{fmt_tok(s['median_tokens_measured'])} per job** over the {s['jobs_with_measured_tokens']} "
+                 f"job(s) whose agent steps were all measured (jarvis-loop's own check is counted from this version on); "
+                 f"{fmt_tok(s['total_tokens_measured'])} across them.")
+    if s["slowest_kind"]:
+        k = s["by_kind"][s["slowest_kind"]]
+        L.append(f"- **Slowest step kind: {s['slowest_kind']}**, {fmt_min(k['total_min'])} in all, median {fmt_min(k['median_min'])} per job.")
+    L.append(f"- **Score:** {s['scores']['good']} good, {s['scores']['ok']} ok, {s['scores']['poor']} poor; {s['blocks']} BLOCK(s); "
+             f"median {s['median_rounds'] or 0:g} round(s).\n")
+    L.append("## Jobs\n")
+    L.append("| Started | Product | Job | Time (wall) | Plan | Build | Check | Specialists | Review | QA | Tokens | Rounds | BLOCKs | Verdict | Score |")
+    L.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    for j in jobs:
+        bk = j.get("by_kind") or {}
+        approx = any((x.get("tokens_source") or "").startswith("recorded") for x in j["steps"])
+        tok = fmt_tok(j.get("tokens"), approx) + ("" if j.get("tokens_complete") or j.get("tokens") is None else "+")
+        name = (j.get("card") + " " if j.get("card") and j.get("card") != j["id"] else "") + j["id"]
+        title = (j.get("title") or "")[:60]
+        L.append(f"| {j['started'][:16].replace('T', ' ')} | {j.get('product') or '–'} | **{name}** {title} | "
+                 f"{fmt_min(j.get('active_min'))} ({fmt_min(j.get('wall_min'))}) | "
+                 + " | ".join(fmt_min(bk.get(k)) if bk.get(k) else "–" for k in ("plan", "build", "check", "specialists", "review", "qa"))
+                 + f" | {tok} | {j.get('rounds', '–')} | {j.get('blocks', 0)} | {j.get('verdict', '')} | {j.get('score') or '–'} |")
+    L.append("\n`+` = some steps have no token count, so the total is a floor.\n")
+    L.append("## Time per step kind\n")
+    L.append("| Step kind | Jobs | Total | Median per job | Share |")
+    L.append("|---|---|---|---|---|")
+    tot = sum(v["total_min"] for v in s["by_kind"].values()) or 1
+    for k, v in s["by_kind"].items():
+        L.append(f"| {k} | {v['jobs']} | {fmt_min(v['total_min'])} | {fmt_min(v['median_min'])} | {100 * v['total_min'] / tot:.0f}% |")
+    L.append("\n## Slowest steps\n")
+    L.append("| Minutes | Job | Step | Verdict | Likely reason |")
+    L.append("|---|---|---|---|---|")
+    for x in s["slowest"]:
+        L.append(f"| {x['minutes']:.0f} | {x['job']} ({x['product'] or '–'}) | {x['role']}{': ' + x['label'][:70] if x['label'] else ''} | {x['verdict']} | {x['why']} |")
+    lane = [j for j in jobs if j["type"] == "card"]
+    if lane:
+        L.append("\n## Hub cards built by jarvis-loop\n")
+        L.append("| Card | Product | Build attempts | Build time | Turns | Tokens | Check | To PR | Waited for a person | Now |")
+        L.append("|---|---|---|---|---|---|---|---|---|---|")
+        for j in lane:
+            b = [x for x in j["steps"] if x["kind"] == "build"]
+            r = [x for x in j["steps"] if x["kind"] == "review"]
+            L.append(f"| {j['card']} {j.get('title', '')[:50]} | {j.get('product')} | {len(b)} ({', '.join(x['verdict'] for x in b)}) | "
+                     f"{' + '.join(fmt_min(x.get('minutes')) for x in b)} | {', '.join(str(x.get('turns') or '–') for x in b)} | "
+                     f"{fmt_tok(j.get('tokens'))}{'' if j.get('tokens_complete') else '+'} | {', '.join(x['verdict'] for x in r) or '–'} | "
+                     f"{fmt_min(j.get('to_pr_min'))} | {str(j['wait_person_h']) + ' h' if j.get('wait_person_h') is not None else '–'} | {j.get('verdict')} |")
+        L.append("\nThe check's own time and tokens are logged from this version on; older checks show only their verdict.")
+    return "\n".join(L) + "\n"
+
+
+def oneline(jobs, sm, label):
+    if not sm["jobs"]:
+        return f"Loop, {label}: no jobs."
+    parts = [f"Loop, {label}: {sm['jobs']} job{'s' if sm['jobs'] != 1 else ''}, median {fmt_min(sm['median_active_min'])} of agent work"]
+    if sm["median_tokens_measured"] is not None: parts.append(f"{fmt_tok(sm['median_tokens_measured'])} tokens a job")
+    if sm["slowest"]:
+        x = sm["slowest"][0]
+        parts.append(f"slowest step: {KIND.get(x['role'], x['role'])} ({x['minutes']:.0f} min, {x['job']}: {x['why'].split(';')[0]})")
+    sc = sm["scores"]
+    parts.append(f"{sc['good']} passed first time, {sc['ok']} after a fix, {sc['poor']} blocked or unfinished")
+    return ", ".join(parts) + "."
+
+
+def main():
+    a = sys.argv[1:]
+    if a and a[0] in ("-h", "--help"): print(__doc__); return 0
+    sub = a.pop(0) if a and a[0] in ("job", "line", "report") else "report"
+    o = {"runs": [], "json": False, "projects": os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects"),
+         "lane": os.environ.get("JARVIS_LOOP_STATE") or os.path.expanduser("~/.local/state/jarvis/loop"),
+         "days": 1 if sub == "line" else 7}
+    rest = []
+    i = 0
+    while i < len(a):
+        x = a[i]
+        if x == "--json": o["json"] = True
+        elif x == "--no-transcripts": o["no_transcripts"] = True
+        elif x in ("--days", "--since", "--runs", "--lane", "--projects"):
+            if i + 1 >= len(a): die(f"{x} needs a value")
+            v = a[i + 1]; i += 1
+            if x == "--days":
+                if v == "all": o["days"] = None
+                else:
+                    try: o["days"] = float(v)
+                    except ValueError: die("--days takes a number or all")
+            elif x == "--since":
+                t = parse_t(v)
+                if not t: die("--since takes a date, e.g. 2026-12-01")
+                o["days"] = (dt.datetime.now().astimezone() - t).total_seconds() / 86400
+            elif x == "--runs": o["runs"].append(os.path.expanduser(v))
+            else: o[x[2:]] = os.path.expanduser(v)
+        elif x.startswith("-"): die(f"unknown option {x} (see --help)")
+        else: rest.append(x)
+        i += 1
+    if not o["runs"]:
+        o["runs"] = [os.environ.get("LOOP_RUNS_DIR") or os.environ.get("JARVIS_BRIEFS_DIR") or os.path.expanduser("~/Work/briefs")]
+    if sub == "job":
+        if len(rest) != 1 or not os.path.isdir(os.path.join(rest[0], ".loop")): die("usage: loop-report job RUN [--json]")
+        tr = Transcripts(o["projects"], not o.get("no_transcripts"))
+        j = run_job(rest[0], tr)
+        if o["json"]: print(json.dumps(clean(j), indent=1, ensure_ascii=False)); return 0
+        print(f"# {j['id']}: {j.get('title', '')}\n")
+        if not j.get("started"): print("no finished steps yet"); return 0
+        print(f"product {j.get('product') or '–'} · started {j['started']} · ended {j['ended']} · work {fmt_min(j['active_min'])} "
+              f"(wall {fmt_min(j['wall_min'])}, agent minutes {j['agent_min']:.0f}) · tokens {fmt_tok(j['tokens'], any(x['tokens_source'].startswith('recorded') for x in j['steps']))}"
+              f"{'' if j['tokens_complete'] else '+'} · rounds {j['rounds']} · BLOCKs {j['blocks']} · {j['verdict']} · score {j['score'] or '–'}\n")
+        print(f"{'#':>3}  {'role':<10} {'start':<25} {'end':<25} {'min':>5} {'tokens':>8}  verdict / label")
+        for s in j["steps"]:
+            print(f"{s['n']:>3}  {s['role']:<10} {s['start']:<25} {s['end'] or '…':<25} {('%.1f' % s['minutes']) if s['minutes'] is not None else '–':>5} "
+                  f"{fmt_tok(s['tokens'], s['tokens_source'].startswith('recorded')):>8}  {s['verdict']}{'  ' + s['label'] if s['label'] else ''}")
+        return 0
+    if rest: die(f"unexpected argument {rest[0]} (see --help)")
+    jobs, since = collect(o)
+    sm = summary(jobs)
+    if sub == "line":
+        label = "last 24 h" if o["days"] == 1 else (f"last {o['days']:g} days" if o["days"] else "all time")
+        line = oneline(jobs, sm, label)
+        if not sm["jobs"] and o["days"] == 1:   # a quiet day (a weekend): say the week instead
+            o2 = dict(o, days=7); j7, _s = collect(o2); s7 = summary(j7)
+            if s7["jobs"]: line += " " + oneline(j7, s7, "last 7 days")
+        print(line); return 0
+    if o["json"]:
+        print(json.dumps({"since": since.isoformat(timespec="seconds") if since else None, "summary": sm,
+                          "jobs": [clean(j) for j in jobs]}, indent=1, ensure_ascii=False, default=str))
+    else:
+        sys.stdout.write(markdown(jobs, sm, since, o))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

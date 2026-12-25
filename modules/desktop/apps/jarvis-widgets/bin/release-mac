@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# bin/release-mac — make the Jarvis Widgets.app that other people's Macs can open without Xcode: signed with the
+# team's Developer ID, accepted by Apple's notary service (an automatic scan, minutes, not App Store review), stapled
+# and zipped. Whoever holds the team's Apple account runs it; everyone else gets the result through
+# `jarvis-widgets install`.
+#
+#   bin/release-mac --check     a rehearsal that sends nothing to Apple: says what is missing on this Mac, then
+#                               builds the way a release is built and checks everything Apple's scan looks at
+#                               (with the certificate you have, when there is no Developer ID one yet)
+#   bin/release-mac             build, sign, send to Apple and wait, staple, zip into build/release/, and print the
+#                               lines for release.conf
+#   bin/release-mac --publish   the same, then upload the zip as a GitHub release (asks nothing: only run it when
+#                               you mean to publish)
+#
+# Needs, once:
+#   1. A "Developer ID Application" certificate in this Mac's keychain (Xcode › Settings › Accounts › the team ›
+#      Manage Certificates › + › Developer ID Application; only the team's Account Holder can).
+#   2. A way to sign in to the notary service, kept in the keychain under a name:
+#        xcrun notarytool store-credentials jarvis-notary --apple-id <Apple ID> --team-id <team> --password <app-specific password>
+#      (an app-specific password is made at account.apple.com › Sign-In and Security; or use an App Store Connect
+#      API key: --key <file.p8> --key-id <id> --issuer <issuer>). Another name: JARVIS_NOTARY_PROFILE.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
+PROFILE=${JARVIS_NOTARY_PROFILE:-jarvis-notary}
+MODE=${1:-release}
+case "$MODE" in --check|--publish|release) ;; -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; *) echo "bin/release-mac [--check|--publish]" >&2; exit 2;; esac
+APP="$ROOT/build/mac/Jarvis Widgets.app"; APPEX="$APP/Contents/PlugIns/JarvisNeedsWidget.appex"
+ok() { echo "  ok       $*"; }
+missing() { echo "  MISSING  $*"; lacks=$((lacks + 1)); }
+bad() { echo "  WRONG    $*"; wrong=$((wrong + 1)); }
+lacks=0; wrong=0
+
+echo "== What a release needs on this Mac"
+devid=$(security find-identity -v -p codesigning 2>/dev/null | grep -c '"Developer ID Application' || true)
+if [ "$devid" -gt 0 ]; then ok "a Developer ID Application certificate"; else missing "a Developer ID Application certificate (step 1 at the top of this file)"; fi
+if xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then ok "notary sign-in \"$PROFILE\""; else missing "notary sign-in \"$PROFILE\" (step 2 at the top of this file)"; fi
+command -v xcodegen >/dev/null && ok "xcodegen" || missing "xcodegen (brew install xcodegen)"
+if [ "$MODE" != --check ] && [ "$lacks" -gt 0 ]; then echo "Not sent: $lacks thing(s) missing. bin/release-mac --check rehearses without them."; exit 1; fi
+
+echo "== Build"
+if [ "$devid" -gt 0 ]; then JARVIS_WIDGETS_DISTRIBUTE=1 bin/build-mac
+else   # rehearsal: the same build settings with the certificate this Mac has
+  any=$(security find-identity -v -p codesigning 2>/dev/null | awk '/"(Apple Development|Mac Developer)/ {print $2; exit}')
+  [ -n "$any" ] || { echo "no signing certificate at all: nothing to rehearse with" >&2; exit 1; }
+  JARVIS_WIDGETS_DISTRIBUTE=1 JARVIS_WIDGETS_IDENTITY="$any" bin/build-mac
+fi
+VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
+TEAM=$(codesign -dv "$APP" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+
+echo "== What Apple's scan looks at"
+for part in "$APPEX" "$APP"; do
+  name=$(basename "$part"); info=$(codesign -dvv "$part" 2>&1); ents=$(codesign -d --entitlements - "$part" 2>/dev/null || true)
+  codesign --verify --strict "$part" 2>/dev/null && ok "$name: signature is whole" || bad "$name: signature doesn't verify"
+  grep -q 'flags=.*runtime' <<<"$info" && ok "$name: hardened runtime" || bad "$name: no hardened runtime"
+  grep -q '^Timestamp=' <<<"$info" && ok "$name: Apple's timestamp" || bad "$name: no secure timestamp"
+  grep -q 'get-task-allow' <<<"$ents" && bad "$name: has the debugging entitlement (get-task-allow)" || ok "$name: no debugging entitlement"
+  if grep -q '^Authority=Developer ID Application' <<<"$info"; then ok "$name: signed with Developer ID"
+  elif [ "$MODE" = --check ]; then echo "  later    $name: signed with $(sed -n 's/^Authority=\([A-Za-z ]*\).*/\1/p' <<<"$info" | head -1 | sed 's/ *$//') for this rehearsal; a release needs Developer ID"
+  else bad "$name: not signed with Developer ID"; fi
+done
+grep -q 'com.apple.security.app-sandbox' <<<"$(codesign -d --entitlements - "$APPEX" 2>/dev/null)" && ok "widget: sandboxed" || bad "widget: not sandboxed (macOS won't load it)"
+codesign --verify --deep --strict "$APP" 2>/dev/null && ok "the whole app verifies" || bad "the whole app doesn't verify"
+mkdir -p build/release; ZIP="$ROOT/build/release/Jarvis-Widgets-$VERSION.zip"; rm -f "$ZIP"
+ditto -c -k --keepParent "$APP" "$ZIP" && ok "zipped: $(du -h "$ZIP" | cut -f1 | tr -d ' ')"
+[ "$wrong" = 0 ] || { echo "Not sent: $wrong check(s) wrong."; exit 1; }
+if [ "$MODE" = --check ]; then
+  echo "== Rehearsal done: nothing was sent to Apple."
+  [ "$lacks" = 0 ] && echo "Everything is here. Send it with: bin/release-mac" || echo "Still missing: $lacks thing(s) above. The build itself is ready for Apple."
+  exit 0
+fi
+
+echo "== Apple's notary service (this waits for the answer)"
+xcrun notarytool submit "$ZIP" --keychain-profile "$PROFILE" --wait 2>&1 | tee build/release/notary.log
+grep -q 'status: Accepted' build/release/notary.log || {
+  id=$(sed -n 's/^ *id: //p' build/release/notary.log | head -1)
+  echo "Apple didn't accept it. What it found: xcrun notarytool log $id --keychain-profile $PROFILE" >&2; exit 1; }
+xcrun stapler staple "$APP"
+spctl -a -t exec -vv "$APP" 2>&1 | tee -a build/release/notary.log | grep -q 'Notarized Developer ID' || { echo "macOS doesn't accept the stapled app: see build/release/notary.log" >&2; exit 1; }
+rm -f "$ZIP"; ditto -c -k --keepParent "$APP" "$ZIP"   # the zip people download carries the stapled ticket
+SUM=$(shasum -a 256 "$ZIP" | cut -d' ' -f1); TAG="widgets-v$VERSION"
+REPO=$(git -C "$ROOT" remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##')   # owner/name, from either form of the address
+URL="https://github.com/$REPO/releases/download/$TAG/$(basename "$ZIP")"
+echo "== Accepted by Apple: $ZIP"
+if [ "$MODE" = --publish ]; then
+  gh release create "$TAG" "$ZIP" --repo "$REPO" --title "Jarvis Widgets $VERSION (Mac)" \
+    --notes "The Needs You widget for macOS, signed and notarized. Installed by: jarvis-widgets install"
+  echo "Published: $URL"
+else
+  echo "Not published. To publish: gh release create $TAG \"$ZIP\" --repo $REPO --title \"Jarvis Widgets $VERSION (Mac)\""
+fi
+echo "Then put these in release.conf and send that through the usual pull request:"
+printf 'URL="%s"\nSHA256="%s"\nTEAM="%s"\nVERSION="%s"\n' "$URL" "$SUM" "$TEAM" "$VERSION"

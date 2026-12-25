@@ -4,15 +4,26 @@
 # gives to one team. A free Apple ID is enough (Xcode › Settings › Accounts › add it › Manage Certificates › +).
 #   JARVIS_WIDGETS_IDENTITY   which certificate to sign with (its name or SHA-1), when you have more than one.
 #                             Default: the first "Apple Development" or "Developer ID Application" one.
+#   JARVIS_WIDGETS_DISTRIBUTE=1   a build to hand to other people (bin/release-mac sets it): signed with a
+#                             "Developer ID Application" certificate, with Apple's timestamp and without the
+#                             debugging entitlement, which is what Apple's notary service asks for.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 die() { echo "jarvis-widgets: $*" >&2; exit 1; }
 command -v xcodegen >/dev/null || die "xcodegen is missing: brew install xcodegen"
 xcodebuild -version >/dev/null 2>&1 || die "Xcode is missing (the Command Line Tools alone can't build a widget): install Xcode from the App Store, then: sudo xcode-select -s /Applications/Xcode.app"
 
-ids=$(security find-identity -v -p codesigning 2>/dev/null | grep -E '"(Apple Development|Developer ID Application|Mac Developer)' || true)
+KINDS='Apple Development|Developer ID Application|Mac Developer'; EXTRA=()
+if [ "${JARVIS_WIDGETS_DISTRIBUTE:-}" = 1 ]; then
+  [ -n "${JARVIS_WIDGETS_IDENTITY:-}" ] || KINDS='Developer ID Application'   # a named certificate is a rehearsal (release-mac --check)
+  EXTRA=(CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO OTHER_CODE_SIGN_FLAGS=--timestamp)
+fi
+ids=$(security find-identity -v -p codesigning 2>/dev/null | grep -E "\"($KINDS)" || true)
 if [ -n "${JARVIS_WIDGETS_IDENTITY:-}" ]; then ids=$(grep -F -- "$JARVIS_WIDGETS_IDENTITY" <<<"$ids" || true); fi
 SHA=$(awk 'NR==1 {print $2}' <<<"$ids")
+if [ -z "$SHA" ] && [ "${JARVIS_WIDGETS_DISTRIBUTE:-}" = 1 ]; then
+  die "no \"Developer ID Application\" certificate on this Mac. The Account Holder of the Apple Developer team makes one: Xcode › Settings › Accounts › the team › Manage Certificates › + › Developer ID Application."
+fi
 [ -n "$SHA" ] || die "no signing certificate found${JARVIS_WIDGETS_IDENTITY:+ matching \"$JARVIS_WIDGETS_IDENTITY\"}. Add your Apple ID in Xcode › Settings › Accounts, then Manage Certificates › + › Apple Development."
 # the team is the certificate's organisational unit
 TEAM=$(security find-certificate -a -Z -p | awk -v h="$SHA" '/^SHA-1 hash:/ {on = ($3 == h)} on && /BEGIN CERTIFICATE/,/END CERTIFICATE/' \
@@ -24,7 +35,7 @@ xcodegen generate --quiet --spec project.yml
 xcodebuild -project JarvisWidgets.xcodeproj -scheme JarvisWidgets -configuration Release \
   -derivedDataPath build/derived SYMROOT="$ROOT/build/products" \
   CODE_SIGN_IDENTITY="$SHA" DEVELOPMENT_TEAM="$TEAM" JARVIS_TEAM_ID="$TEAM" PROVISIONING_PROFILE_SPECIFIER="" \
-  build 2>&1 | tee build/build.log | grep -E '(error|warning: unre|BUILD (SUCCEEDED|FAILED))' || true
+  ${EXTRA[@]+"${EXTRA[@]}"} build 2>&1 | tee build/build.log | grep -E '(error|warning: unre|BUILD (SUCCEEDED|FAILED))' || true
 grep -q 'BUILD SUCCEEDED' build/build.log || die "the build failed: see $ROOT/build/build.log"
 rm -rf "build/mac"; mkdir -p build/mac
 cp -R "build/products/Release/Jarvis Widgets.app" build/mac/

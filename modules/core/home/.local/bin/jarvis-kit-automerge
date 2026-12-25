@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# jarvis-kit-automerge — merge the team's open pull requests into the kit (dev or main) once the kit's own tests pass
+# on the pull request merged with its base. Runs every 15 minutes from jarvis-kit-automerge.timer.
+# It merges other people's work into the kit, so it must run on ONE machine only: it does nothing unless
+# JARVIS_KIT_AUTOMERGE=1 is in ~/.config/jarvis/kit.env, and the installer only switches its timer on there.
+# Only pull requests by the repository's collaborators (the team) are merged; anyone else's are left for a person.
+#   jarvis-kit-automerge          one round (what the timer runs)
+#   jarvis-kit-automerge --help   this text
+# Settings (kit.env): JARVIS_KIT_AUTOMERGE=1 to switch it on; JARVIS_KIT_AUTOMERGE_REPO=owner/name (default: the
+# GitHub repository of the clone's origin); JARVIS_KIT_AUTOMERGE_CHECKOUT=<path> (default: the clone the kit was
+# installed from, as ~/.local/share/jarvis-kit/source says, else $JARVIS_WORK_DIR/jarvis-kit).
+# Needs git 2.38 or later (git merge-tree --write-tree) and gh, signed in. Linux only (a systemd timer).
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0 ;; esac
+set -uo pipefail
+. "$HOME/.config/jarvis/kit.env" 2>/dev/null || true
+[ "${JARVIS_KIT_AUTOMERGE:-0}" = 1 ] || exit 0   # one machine only: off unless this machine is the one
+STATE=$HOME/.local/share/jarvis; mkdir -p "$STATE"
+LOG=$STATE/jarvis-kit-automerge.log
+log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
+KIT=${JARVIS_KIT_AUTOMERGE_CHECKOUT:-}
+[ -n "$KIT" ] || KIT=$(sed -n 's/^KIT_REPO=//p' "$HOME/.local/share/jarvis-kit/source" 2>/dev/null | tr -d '"' | head -1)
+[ -n "$KIT" ] || KIT=$(eval echo "${JARVIS_WORK_DIR:-$HOME/Work}")/jarvis-kit
+git -C "$KIT" rev-parse --git-dir >/dev/null 2>&1 || { log "no kit clone at $KIT"; exit 0; }
+REPO=${JARVIS_KIT_AUTOMERGE_REPO:-$(git -C "$KIT" config --get remote.origin.url 2>/dev/null |
+  sed -E 's#^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)##; s#\.git$##; s#/$##')}
+[[ $REPO =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { log "can't tell the kit's GitHub repository from $KIT"; exit 0; }
+team=$(gh api "repos/$REPO/collaborators" --jq '.[].login') || exit 0
+prs=$(gh pr list -R "$REPO" --state open --json number,author,headRefName,baseRefName,isDraft \
+  --jq '.[] | select(.isDraft|not) | select(.baseRefName == "dev" or .baseRefName == "main") | "\(.number) \(.author.login) \(.headRefName) \(.baseRefName)"') || exit 0
+[ -n "$prs" ] || exit 0
+# Never touch the checkout: people and other sessions work in it, and switching it to a PR head and resetting it back
+# once wiped someone's uncommitted edit. The PR merged with its base is built with `git merge-tree` (objects only),
+# written out to a scratch folder through a throwaway index (`read-tree` + `checkout-index`: no .git, not a worktree
+# or a clone) and tested there, then deleted. Not `git archive`: it drops the export-ignore paths (profiles/server,
+# modules/loop…) meant for the public copy, and 88 tests failed on a tree that was fine (20 Dec 2026).
+# Only `git fetch` runs in the clone, which moves remote-tracking refs and nothing you work on.
+# A PR already tested at the same head and base isn't tested again: re-running the full suite every 15 minutes on an
+# unchanged PR heated the laptop for nothing.
+TESTED=$STATE/jarvis-kit-automerge.tested
+touch "$TESTED"
+TT=
+trap '[ -n "$TT" ] && rm -rf "$TT"' EXIT
+trap 'exit 143' TERM INT HUP
+g() { git -C "$KIT" "$@"; }
+while read -r n who head base; do
+  del=--delete-branch; case $head in dev|main|mac|windows|linux) del= ;; esac   # a release PR (dev → main) must never delete dev
+  grep -qx "$who" <<<"$team" || { log "#$n by $who: not on the team, skipped"; continue; }
+  g fetch -q origin "$base" "$head" || continue
+  key="$n $(g rev-parse "origin/$head") $(g rev-parse "origin/$base")"
+  grep -qxF "$key" "$TESTED" && continue   # same code as last round: its result hasn't changed
+  if ! tree=$(g merge-tree --write-tree "origin/$base" "origin/$head" 2>/dev/null | head -1) || [ -z "$tree" ]; then
+    log "#$n: conflicts with $base, left for a person"; echo "$key" >> "$TESTED"
+    gh pr view -R "$REPO" "$n" --json comments --jq '.comments[].body' | grep -q "automerge: conflicts" ||
+      gh pr comment -R "$REPO" "$n" --body "automerge: conflicts with $base, so not merged. Bring $base in and it will be picked up again." >/dev/null
+    continue
+  fi
+  # tests/run.sh keeps a ~250 MB scratch dir on purpose; give it one that is deleted after the round.
+  TT=$(mktemp -d -t jkm-tests.XXXXXX); mkdir -p "$TT/kit" "$TT/tmp"
+  GIT_INDEX_FILE="$TT/index" g read-tree "$tree" && GIT_INDEX_FILE="$TT/index" g checkout-index -a -q --prefix="$TT/kit/"
+  out=$TT/tests.log
+  if (cd "$TT/kit" && nice -n 19 bash tests/scrub.sh >"$out" 2>&1 && TEST_TMP=$TT/tmp nice -n 19 bash tests/run.sh >>"$out" 2>&1); then
+    if gh pr merge -R "$REPO" "$n" --merge $del >/dev/null 2>&1; then
+      log "#$n by $who: tests passed, merged"
+      notify-send "jarvis-kit" "Merged PR #$n" 2>/dev/null || true
+    else log "#$n: merge refused by GitHub"; echo "$key" >> "$TESTED"; fi
+  else
+    last=$(tail -1 "$out")
+    log "#$n: tests failed ($last)"; echo "$key" >> "$TESTED"
+    gh pr view -R "$REPO" "$n" --json comments --jq '.comments[].body' | grep -q "automerge: tests failed" ||
+      gh pr comment -R "$REPO" "$n" --body "automerge: tests failed, so not merged. Last line: $last" >/dev/null
+  fi
+  rm -rf "$TT"; TT=
+done <<<"$prs"
+exit 0

@@ -32,7 +32,7 @@ Settings (kit.env): JARVIS_LIABILITY_ROOTS, JARVIS_LIABILITY_SKIP (folder names 
 JARVIS_LIABILITY_MAX (default 4), JARVIS_LIABILITY_RESCAN_DAYS (default 28), JARVIS_LIABILITY_RESEND_DAYS (default 30),
 JARVIS_LIABILITY_SEND (agents, the default, or report: nothing is sent, the report only),
 JARVIS_LIABILITY_SEND_MIN (critical, high, medium (the default) or low), JARVIS_LIABILITY_AUDIT (1, or 0: no npm audit),
-JARVIS_LIABILITY_MODEL (default claude-opus-5-5).
+JARVIS_LIABILITY_MODEL (default claude-opus-5-6).
 Opt-in: it runs on Mondays and Thursdays at 08:40 once you switch it on:
   systemctl --user enable --now jarvis-liability-scan.timer
 Everything it keeps is in ~/.local/share/jarvis/agents/liability-scan/ (state.json, sent.json, runs/).
@@ -95,7 +95,7 @@ RESEND = float(ENV.get("JARVIS_LIABILITY_RESEND_DAYS") or 30)
 SEND = ENV.get("JARVIS_LIABILITY_SEND") or "agents"
 SEND_MIN = ENV.get("JARVIS_LIABILITY_SEND_MIN") or "medium"
 AUDIT = (ENV.get("JARVIS_LIABILITY_AUDIT") or "1") != "0"
-MODEL = ENV.get("JARVIS_LIABILITY_MODEL") or "claude-opus-5-5"
+MODEL = ENV.get("JARVIS_LIABILITY_MODEL") or "claude-opus-5-6"
 if SEND_MIN not in SEVERITIES:
     SEND_MIN = "medium"
 
@@ -132,6 +132,17 @@ def product_agents():
     return out
 
 
+def listdir(path):
+    """The names in a folder, or none when it can't be read (on a Mac, privacy protection keeps a timer's job out of
+    Documents, Desktop and Downloads until it is allowed): one unreadable folder skips that folder, not the scan."""
+    try:
+        return sorted(os.listdir(path))
+    except OSError as e:
+        print(f"can't read {path} ({e.strerror}); skipped. On a Mac: allow it in System Settings > Privacy & Security, "
+              f"or leave it out of JARVIS_LIABILITY_ROOTS", file=sys.stderr)
+        return []
+
+
 def projects():
     """[{name, repo, agent}] — the git repos in the roots (two levels deep) and every product agent's repo."""
     agents, found = product_agents(), {}
@@ -139,13 +150,13 @@ def projects():
         if not os.path.isdir(root):
             continue
         cands = [root]
-        for d in sorted(os.listdir(root)):
+        for d in listdir(root):
             p = os.path.join(root, d)
             if d.startswith(".") or d == "node_modules" or not os.path.isdir(p):
                 continue
             cands.append(p)
             if not os.path.isdir(p + "/.git"):
-                cands += [os.path.join(p, e) for e in sorted(os.listdir(p)) if not e.startswith(".") and e != "node_modules"]
+                cands += [os.path.join(p, e) for e in listdir(p) if not e.startswith(".") and e != "node_modules"]
         for c in cands:
             if os.path.isdir(c + "/.git"):
                 found[os.path.realpath(c)] = None
@@ -493,7 +504,11 @@ def run(force=False, only=None):
     jd = HOME + "/.local/share/jarvis/jobs/" + jobid
     os.makedirs(jd, exist_ok=True)
     job = {"id": jobid, "task": f"Liability scan of {len(pick)} project(s): " + ", ".join(p["name"] for p, _ in pick),
-           "cwd": AG, "source": ID, "status": "running", "started": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+           "cwd": AG, "source": ID, "status": "running", "started": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "pid": os.getpid()}
+    try:   # with it, another program that is later given this number isn't taken for the scan (jarvis-jobs reap)
+        job["pidStart"] = subprocess.run([BIN + "/jarvis-jobs", "pidstart", str(os.getpid())], capture_output=True, text=True, timeout=30).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
     save(jd + "/job.json", job)
     work = tempfile.mkdtemp(prefix="scan-", dir=AG + "/runs")
     now, report, totals, handed, needs_you, limited = time.time(), [], {s: 0 for s in SEVERITIES}, [], 0, False

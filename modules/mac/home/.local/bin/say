@@ -21,10 +21,17 @@ if [ $# -gt 0 ]; then text="$*"; elif [ ! -t 0 ]; then text=$(timeout 2 cat); el
 [ -z "$text" ] && exit 0
 ~/.local/bin/jarvis-hud speaking "$text" 2>/dev/null
 trap '~/.local/bin/jarvis-hud idle speaking 2>/dev/null' EXIT
+kokoro_ok=0
 if [ -x "$K/venv/bin/python" ] && [ -s "$K/kokoro-v1.0.onnx" ] && command -v sox >/dev/null; then
-  "$K/venv/bin/python" "$K/speak.py" "$VOICE" "$text" 2>/dev/null \
+  err=$(mktemp)
+  "$K/venv/bin/python" "$K/speak.py" "$VOICE" "$text" 2>"$err" \
     | sox -q -t raw -r 24000 -c 1 -e floating-point -b 32 - -d 2>/dev/null
-else
+  # Kokoro that can't run (a venv without its packages, a wrong Python) used to mean silence: the Mac's voice speaks instead
+  if [ "${PIPESTATUS[0]}" = 0 ]; then kokoro_ok=1
+  else mkdir -p ~/.local/state/jarvis/logs; echo "$(date '+%F %T') Kokoro failed, so the Mac voice spoke: $(tail -1 "$err"). Fix: jarvis-kit setup-voice" >> ~/.local/state/jarvis/logs/say.log; fi
+  rm -f "$err"
+fi
+if [ "$kokoro_ok" = 0 ]; then
   SYS=${JARVIS_MAC_SAY:-/usr/bin/say}   # (JARVIS_MAC_SAY: a stand-in, for the tests)
   MV=$(head -1 ~/.config/say/mac-voice 2>/dev/null); MV=${MV:-${JARVIS_MAC_VOICE:-}}
   # the voice names: what say -v '?' prints before the language code ("Daniel   en_GB  # Hello", "Bad News  en_US  # ...")

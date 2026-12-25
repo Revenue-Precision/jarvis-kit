@@ -307,9 +307,14 @@ jarvis-widgets install
 
 Then right-click the desktop › **Edit Widgets** › search for **Jarvis**, and drag the size you want: small (how many,
 and the first one), medium (the first three, each with its main button) or large (six, with Dismiss).
-A button does what the same button does in the tray. A click anywhere else on the widget opens the tray.
+A button does what the same button does in the tray. A click on a row opens where that item lives in Jarvis Chat:
+a session's own conversation, an agent's chat, or a new chat that carries on from a job's report. A click anywhere
+else opens Jarvis Chat's For You view. `jarvis-needs show <id>` does the same from Terminal. What isn't in Jarvis Chat
+opens where it is: a session that runs in a terminal, a pull request in the browser.
 
-It needs Xcode, `xcodegen` (`brew install xcodegen`) and a signing certificate. A free Apple ID gives you one:
+When the kit has a ready-made app that Apple has checked, `jarvis-widgets install` downloads it and needs nothing
+else. Until then (and with `jarvis-widgets install --build`) it builds the app on your Mac, which
+needs Xcode, `xcodegen` (`brew install xcodegen`) and a signing certificate. A free Apple ID gives you one:
 Xcode › Settings › Accounts › add it › Manage Certificates › **+** › Apple Development. With more than one
 certificate, put `JARVIS_WIDGETS_IDENTITY="<its name or SHA-1>"` in `~/.config/jarvis/kit.env`.
 
@@ -484,7 +489,7 @@ its title.
 - **Jobs** (background work, started by voice, by a routine or from Jarvis menu › Jobs › New Job…): each one in the
   menu can be followed (Show Progress, `jarvis-jobs log <id>`), stopped (Stop This Job, `jarvis-jobs stop <id>`: its
   repository is put back as it was) or tried again (Try Again, `jarvis-jobs retry <id>`). A job that was running when
-  the Mac restarted shows as stopped. Stop Everything Now pauses Jarvis and stops the running jobs; a job refused while
+  the Mac restarted shows as lost. Stop Everything Now pauses Jarvis and stops the running jobs; a job refused while
   Jarvis is paused is "skipped", not failed.
 - **Answering Claude Code from Needs You:** when a session asks to run something, Needs You shows exactly what will run,
   with Allow Once, Deny and Open Session. Answer there or in the terminal: the first answer wins, and a late answer

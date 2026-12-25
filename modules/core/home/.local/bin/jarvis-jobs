@@ -1,47 +1,74 @@
 #!/usr/bin/env bash
 # jarvis-jobs — what are my agents doing?
-#   jarvis-jobs [list [N]]      the newest jobs and how they went (running, done, failed, stopped, skipped)
+#   jarvis-jobs [list [N]]      the newest jobs and how they went (running, done, failed, lost, stopped, skipped)
 #   jarvis-jobs say             one spoken sentence for "how are my agents doing?"
 #   jarvis-jobs open <id>       read a job's report
 #   jarvis-jobs log <id>        what a job is doing (or did): its last steps, newest last
 #   jarvis-jobs stop <id>|all   stop a running job: its Claude is stopped, the job puts the repository back as it was
 #                               (branch and uncommitted work) and is marked stopped
-#   jarvis-jobs retry <id>      start a failed, stopped or skipped job again, as a new job, told not to redo anything
+#   jarvis-jobs retry <id>      start a failed, lost, stopped or skipped job again, as a new job, told not to redo anything
 #                               the first try already sent, bought or changed
-#   jarvis-jobs reap            mark running jobs whose process has gone (a crash, a restart) as stopped
+#   jarvis-jobs reap            mark running jobs whose process has gone (a crash, a restart) as lost, and ones that never
+#                               noted a process once they are older than their timeout (a day, or "timeout" seconds in job.json)
+#   jarvis-jobs pidstart <pid>  when that process started, as job.json keeps it ("pidStart"): a later program that was given
+#                               the same number has another start, so it isn't taken for the job
 case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 JOBS=~/.local/share/jarvis/jobs
+JOB_TIMEOUT=86400
 job() { [ -n "${1:-}" ] && [ -f "$JOBS/$1/job.json" ] || { echo "No job called ${1:-(none)}. jarvis-jobs list shows them." >&2; exit 1; }; }
 field() { jq -r --arg k "$2" '.[$k] // empty' "$JOBS/$1/job.json" 2>/dev/null; }
 setjob() {   # setjob ID STATUS SPOKEN: finish a job record (only while it still says running)
   local f=$JOBS/$1/job.json
   jq --arg s "$2" --arg sp "$3" 'if .status == "running" then .status=$s | .spoken=$sp | .finished=(now|todate) else . end' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 }
-alive() {   # alive PID: that process is there and is still a Jarvis job (a reused pid is not)
-  [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null && ps -o args= -p "$1" 2>/dev/null | grep -q 'jarvis-\(do\|agent\)'
+epoch() { [ -n "${1:-}" ] && date -d "$1" +%s 2>/dev/null; }
+pidstart() {   # pidstart PID: a mark that stays the same for that process's whole life; empty when there is no such process
+  local s
+  if [ -r "/proc/$1/stat" ]; then   # Linux: ticks since this boot (field 22; the name before it may hold spaces and brackets)
+    s=$(cat "/proc/$1/stat" 2>/dev/null); s=${s##*) }; [ -n "$s" ] || return 0
+    set -- $s; [ "$1" = Z ] && return 0   # ended, only not cleared away yet
+    echo "$(head -c 8 /proc/sys/kernel/random/boot_id 2>/dev/null)-${20:-}"
+  else LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//'; fi   # a Mac: the date and time
+}
+alive() {   # alive PID [PIDSTART]: that process is there and is still the job, not another program with the same number
+  [ -n "${1:-}" ] && ps -o args= -p "$1" >/dev/null 2>&1 || return 1
+  if [ -n "${2:-}" ]; then [ "$(pidstart "$1")" = "$2" ]
+  else ps -o args= -p "$1" 2>/dev/null | grep -q 'jarvis-\(do\|agent\)'; fi   # a record from before pidStart
+}
+lost() {   # lost ID: its process has gone. "finished" is its last sign of life: the newest file in its folder, or its Claude's
+  local f=$JOBS/$1/job.json at n x   # transcript. The record keeps that date too, so an old job doesn't come up as today's news
+  at=$(epoch "$(field "$1" started)" || echo 0)
+  for x in "$JOBS/$1"/* ~/.claude/projects/*/"$(field "$1" session)".jsonl; do
+    [ -f "$x" ] && n=$(stat -c %Y "$x" 2>/dev/null || stat -f %m "$x" 2>/dev/null) && [ "${n:-0}" -gt "$at" ] && at=$n
+  done
+  jq --argjson at "$at" 'if .status == "running" then .status="lost" | .spoken="This job stopped before it finished." | .finished=($at|todate) else . end' \
+    "$f" > "$f.$$" && mv -f "$f.$$" "$f" && touch -d "@$((at + 1))" "$f" 2>/dev/null
 }
 kids() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do kids "$c"; echo "$c"; done; }   # every descendant, deepest first
 reap() {
-  local f id p u
+  local f id p u it since
   for f in $(grep -l '"status": *"running"' "$JOBS"/*/job.json 2>/dev/null); do
     id=$(basename "$(dirname "$f")"); p=$(field "$id" pid); u=$(field "$id" unit)
-    if [ -n "$p" ]; then alive "$p" && continue
+    if [ -n "$p" ]; then alive "$p" "$(field "$id" pidStart)" && continue
     elif [ -n "$u" ]; then systemctl --user is-active --quiet "$u" 2>/dev/null && continue
-    else [ -n "$(find "$f" -mmin -1440 2>/dev/null)" ] && continue; fi   # an old record without a process id: give it a day
-    setjob "$id" stopped "This job stopped before it finished."
+    else   # no process noted: it has until its timeout
+      since=$(epoch "$(field "$id" started)" || stat -c %Y "$f" 2>/dev/null || echo 0)
+      [ $(( $(date +%s) - since )) -lt "$(jq -r '.timeout | numbers | floor' "$f" 2>/dev/null | grep . || echo $JOB_TIMEOUT)" ] && continue
+    fi
+    lost "$id"
     it=$(field "$id" item); [ -n "$it" ] && [ -x ~/.local/bin/jarvis-backlog ] && ~/.local/bin/jarvis-backlog release "$it" >/dev/null 2>&1
   done
 }
 stop_one() {
-  local id=$1 p u i
+  local id=$1 p u i ps
   [ "$(field "$id" status)" = running ] || { echo "That job isn't running."; return 0; }
   touch "$JOBS/$id/stop"   # the job sees this when its Claude ends, and records "stopped"
-  p=$(field "$id" pid); u=$(field "$id" unit)
+  p=$(field "$id" pid); u=$(field "$id" unit); ps=$(field "$id" pidStart)
   if [ -n "$u" ] && systemctl --user is-active --quiet "$u" 2>/dev/null; then systemctl --user stop "$u" 2>/dev/null
-  elif alive "$p"; then kill -TERM $(kids "$p") 2>/dev/null   # its Claude (and what Claude started), not the job itself:
+  elif alive "$p" "$ps"; then kill -TERM $(kids "$p") 2>/dev/null   # its Claude (and what Claude started), not the job itself:
   fi                                                            # the job carries on to put the repository back
   for i in $(seq 40); do [ "$(field "$id" status)" = running ] || break; sleep 0.5; done
-  [ "$(field "$id" status)" = running ] && { alive "$p" && kill -TERM "$p" 2>/dev/null; setjob "$id" stopped "Stopped by hand."; }
+  [ "$(field "$id" status)" = running ] && { alive "$p" "$ps" && kill -TERM "$p" 2>/dev/null; setjob "$id" stopped "Stopped by hand."; }
   echo "Stopped: $(field "$id" task | cut -c1-80)"
 }
 case "${1:-list}" in
@@ -57,6 +84,7 @@ case "${1:-list}" in
     d=$(find "$JOBS" -name job.json -newermt "-12 hours" -exec grep -l '"done"' {} + 2>/dev/null | wc -l)
     echo "$r running, $d finished in the last 12 hours." ;;
   reap) reap ;;
+  pidstart) pidstart "${2:?pid}" ;;
   stop)
     if [ "${2:-}" = all ]; then
       reap; for f in $(grep -l '"status": *"running"' "$JOBS"/*/job.json 2>/dev/null); do stop_one "$(basename "$(dirname "$f")")"; done
@@ -72,11 +100,16 @@ case "${1:-list}" in
         if .type=="text" then "- " + (.text|gsub("\\s+";" "))[0:200]
         elif .type=="tool_use" then "- ran " + .name + " " + ((.input.command // .input.file_path // .input.query // .input.url // .input.pattern // "")|tostring|gsub("\\s+";" "))[0:120]
         else empty end' 2>/dev/null | tail -n "${3:-15}"
+    elif [ -s "$J/codex.jsonl" ]; then   # a job ChatGPT did (jarvis-do --engine codex): what it said and ran
+      tail -n 400 "$J/codex.jsonl" | jq -r 'select(.type=="item.completed") | .item |
+        if .type=="agent_message" then "- " + ((.text // "")|gsub("\\s+";" "))[0:200]
+        elif .type=="command_execution" then "- ran " + ((.command // "")|gsub("\\s+";" "))[0:120]
+        else empty end' 2>/dev/null | tail -n "${3:-15}"
     elif [ -s "$J/log.txt" ]; then tail -n "${3:-15}" "$J/log.txt"
     else echo "No steps to show yet."; fi ;;
   retry)
     job "${2:-}"; id=$2; st=$(field "$id" status)
-    case $st in failed|stopped|skipped) ;; running) echo "That job is still running." >&2; exit 1 ;; *) echo "That job finished; nothing to try again." >&2; exit 1 ;; esac
+    case $st in failed|lost|stopped|skipped) ;; running) echo "That job is still running." >&2; exit 1 ;; *) echo "That job finished; nothing to try again." >&2; exit 1 ;; esac
     # what jarvis-do started it with, kept where the job couldn't write; only an older job (or an agent's) has none
     from=~/.local/share/jarvis/job-starts/$id.json; [ -f "$from" ] || from=$JOBS/$id/job.json
     ag=$(jq -r '.agent // empty' "$from" 2>/dev/null)
@@ -84,5 +117,5 @@ case "${1:-list}" in
     opts=(); while IFS= read -r -d '' o; do opts+=("$o"); done < <(jq -j '(.opts // [])[] | . + "\u0000"' "$from")
     note="This is a retry of an earlier job that $st. Its report, if any, is at $JOBS/$id/result.md: read it first and do not repeat anything it already sent, bought or changed."
     exec ~/.local/bin/jarvis-do --source "retry:$id" "${opts[@]}" "$note The job: $(jq -r '.task // empty' "$from")" ;;
-  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

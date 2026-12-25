@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jarvis live wall: mock</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  A mock of the live wall (see DESIGN.md), with sample numbers. Nothing here is real data.
+  The day runs 60 times faster than a real one so the movement can be judged in a minute.
+  Keys: L live, C covered by a window, M Reduce Motion. ?now=14:32 starts at that time; ?still=1 draws one frame.
+-->
+<style>
+  :root {
+    --ink: rgba(255,255,255,1); --ink2: rgba(255,255,255,.72); --ink3: rgba(255,255,255,.5); --ink4: rgba(255,255,255,.28);
+    --hair: rgba(255,255,255,.12); --glass: rgba(14,15,17,.72); --needs: #FF9F45; --good: #0AAC23; --critical: #DC3C3D;
+    --serif: ui-serif, "New York", "Iowan Old Style", Georgia, serif;
+    --sans: -apple-system, "SF Pro Text", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: var(--sans); color: var(--ink); overflow: hidden; -webkit-font-smoothing: antialiased;
+    /* a stand-in for a dark wallpaper: the wall must read on whatever is behind it */
+    background: #23262b linear-gradient(160deg, #2b3038 0%, #1d2025 55%, #15171a 100%);
+  }
+  .menubar { position: fixed; inset: 0 0 auto 0; height: 34px; background: rgba(0,0,0,.28); }
+
+  /* 1. the one number: a tall slab, large radius, no border */
+  .today {
+    position: fixed; left: 56px; bottom: 476px; width: 520px; padding: 34px 40px 36px;
+    background: var(--glass); border-radius: 34px; backdrop-filter: blur(30px);
+  }
+  .today h1 { font: 400 22px/1 var(--serif); margin: 0 0 22px; color: var(--ink2); letter-spacing: .01em; }
+  .figure { font: 600 104px/0.95 var(--sans); letter-spacing: -.035em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .figure .cur { font-weight: 300; color: var(--ink3); margin-right: .06em; }
+  .figure .cents { font-size: .42em; font-weight: 500; color: var(--ink3); letter-spacing: -.01em; }
+  .today p { margin: 0; font-size: 15px; line-height: 1.5; color: var(--ink2); }
+  .today p.pace { margin-top: 22px; color: var(--ink); }
+  .today p b { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* 3. what just happened: no surface, only a hairline beside the lines */
+  .side { position: fixed; right: 64px; bottom: 484px; width: 430px; }
+  .side h2 { font: 400 17px/1 var(--serif); color: var(--ink2); margin: 0 0 14px; }
+  .feed { list-style: none; margin: 0; padding: 0 0 0 18px; border-left: 1px solid var(--hair); height: 176px; overflow: hidden; }
+  .feed li { display: grid; grid-template-columns: 52px 1fr auto; gap: 12px; align-items: baseline; height: 34px;
+             font-size: 15px; transition: opacity .6s ease, transform .5s cubic-bezier(.2,.8,.2,1); text-shadow: 0 1px 8px rgba(0,0,0,.5); }
+  .feed li.in { opacity: 0; transform: translateY(-14px); }
+  .feed time { font: 12px var(--mono); color: var(--ink3); }
+  .feed .what { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .feed .where { color: var(--ink3); }
+  .feed .amount { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .needs { margin-top: 40px; padding-left: 18px; border-left: 1px solid var(--needs); text-shadow: 0 1px 8px rgba(0,0,0,.5); }
+  .needs h2 { color: var(--needs); margin-bottom: 8px; }
+  .needs h2 span { font: 600 17px var(--sans); font-variant-numeric: tabular-nums; margin-left: 6px; }
+  .needs p { margin: 0; font-size: 15px; line-height: 1.45; color: var(--ink2); }
+  .health { margin: 40px 0 0; padding: 0 0 0 18px; list-style: none; display: flex; gap: 26px; font-size: 13px; color: var(--ink2);
+            text-shadow: 0 1px 8px rgba(0,0,0,.5); }
+  .health li::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--good); margin-right: 8px; vertical-align: 1px; }
+  .health li.bad::before { background: var(--critical); }
+
+  /* 2. the instrument: one wide, low slab */
+  .day { position: fixed; left: 56px; right: 56px; bottom: 104px; height: 344px; background: var(--glass); border-radius: 22px;
+         backdrop-filter: blur(30px); }
+  .day canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+  .tip { position: absolute; top: 14px; padding: 9px 12px; background: rgba(0,0,0,.82); border-radius: 9px; font-size: 12px; line-height: 1.6;
+         pointer-events: none; opacity: 0; transition: opacity .12s; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .tip b { font: 11px var(--mono); color: var(--ink3); font-weight: 400; display: block; }
+  .tip span { color: var(--ink3); margin-right: 10px; }
+
+  /* the mock's own controls and its stand-in for a window in front: not part of the wall */
+  .mock { position: fixed; left: 50%; top: 46px; transform: translateX(-50%); display: flex; gap: 2px; padding: 3px; border-radius: 9px;
+          background: rgba(0,0,0,.45); font-size: 12px; z-index: 5; }
+  .mock button { all: unset; padding: 5px 12px; border-radius: 7px; color: var(--ink3); cursor: pointer; }
+  .mock button[aria-pressed="true"] { background: rgba(255,255,255,.16); color: var(--ink); }
+  .mock button:focus-visible { outline: 2px solid var(--ink2); }
+  .mock small { align-self: center; padding: 0 10px 0 8px; color: var(--ink4); font-size: 11px; }
+  .window { position: fixed; left: 300px; top: 150px; right: 220px; bottom: 60px; border-radius: 12px; background: #f4f4f2; color: #333;
+            box-shadow: 0 30px 80px rgba(0,0,0,.5); display: none; z-index: 4; font-size: 14px; }
+  .window::before { content: ""; display: block; height: 38px; border-bottom: 1px solid #ddd; border-radius: 12px 12px 0 0; background: #e9e9e6; }
+  .window p { margin: 28px 32px; max-width: 520px; line-height: 1.5; }
+  body.covered .window { display: block; }
+</style>
+</head>
+<body>
+<div class="menubar"></div>
+
+<section class="today" aria-live="off">
+  <h1>Today</h1>
+  <div class="figure" id="figure"></div>
+  <p class="pace"><b>18%</b> ahead of last Thursday at this hour</p>
+  <p>December so far <b id="month"></b></p>
+</section>
+
+<aside class="side">
+  <h2>Just now</h2>
+  <ul class="feed" id="feed"></ul>
+  <div class="needs"><h2>Needs you<span>3</span></h2><p>Approve the reply to the planning office in Lyon, and two more.</p></div>
+  <ul class="health"><li>12 sites up</li><li>Payments healthy</li><li>Deploys current</li></ul>
+</aside>
+
+<section class="day">
+  <canvas id="day" role="img" aria-label="Today, hour by hour: revenue per product, agent runs, and now"></canvas>
+  <div class="tip" id="tip"></div>
+</section>
+
+<div class="mock" role="group" aria-label="Mock controls">
+  <button id="live" aria-pressed="true">Live</button>
+  <button id="covered" aria-pressed="false">Covered by a window</button>
+  <button id="still" aria-pressed="false">Reduce Motion</button>
+  <small>mock · sample numbers · 60× speed</small>
+</div>
+<div class="window"><p>A window in front of the wall. While it fully covers a panel, that panel holds still. Sales keep arriving; switch back to Live and the wall shows the present at once, without replaying what it missed.</p></div>
+
+<script>
+// ---------------------------------------------------------------- sample data (nothing real)
+const PRODUCTS = [
+  { name: "Zoning reports", price: 29, rate: 5.2, places: ["Lyon", "Porto", "Sevilla", "Lille", "Braga", "Valencia", "Nantes"] },
+  { name: "Contracts", price: 49, rate: 2.1, places: ["Lisboa", "Coimbra", "Faro", "Aveiro"] },
+  { name: "Renders", price: 12, rate: 3.4, places: ["Madrid", "Paris", "Milano", "Gent", "Bilbao"] },
+];
+const params = new URLSearchParams(location.search);
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const busy = (m) => { const h = m / 60; return 0.15 + Math.exp(-((h - 11) ** 2) / 9) + 0.8 * Math.exp(-((h - 16.5) ** 2) / 7) + 0.35 * Math.exp(-((h - 21) ** 2) / 4); };
+const startNow = (() => { const m = /^(\d\d?):(\d\d)$/.exec(params.get("now") || ""); return m ? +m[1] * 60 + +m[2] : 14 * 60 + 32; })();
+let now = startNow;                       // minutes since midnight
+let sales = [];                           // {t, p, place}
+let runs = [];                            // agent runs: {t, len, failed}
+function sale(t, p) { return { t, p, place: PRODUCTS[p].places[Math.floor(rnd() * PRODUCTS[p].places.length)] }; }
+function seedDay(upTo) {
+  sales = []; runs = [];
+  for (let t = 0; t < upTo; t += 1) PRODUCTS.forEach((pr, p) => { if (rnd() < pr.rate * busy(t) / 60) sales.push(sale(t, p)); });
+  for (let t = 20; t < 24 * 60; t += 25 + Math.floor(rnd() * 50)) runs.push({ t, len: 3 + Math.floor(rnd() * 14), failed: rnd() < 0.04 });
+}
+seedDay(now);
+const totalOf = (p, t = now) => sales.reduce((s, x) => s + (x.p === p && x.t <= t ? PRODUCTS[p].price : 0), 0);
+const total = (t = now) => PRODUCTS.reduce((s, _, p) => s + totalOf(p, t), 0);
+const hhmm = (m) => String(Math.floor(m / 60) % 24).padStart(2, "0") + ":" + String(Math.floor(m % 60)).padStart(2, "0");
+const money = (v) => "€" + Math.round(v).toLocaleString("en-GB");
+
+// ---------------------------------------------------------------- state of the wall
+let mode = "live", reduce = params.has("still") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+let shownTotal = total(), targetTotal = shownTotal, rings = [], hover = null;
+const figure = document.getElementById("figure"), feed = document.getElementById("feed"), tip = document.getElementById("tip");
+document.getElementById("month").textContent = money(57260 + total());
+
+function drawFigure(v) {
+  figure.innerHTML = `<span class="cur">€</span>${Math.floor(v).toLocaleString("en-GB")}`;
+}
+function pushFeed(s, quiet) {
+  const li = document.createElement("li");
+  li.innerHTML = `<time>${hhmm(s.t)}</time><span class="what">${PRODUCTS[s.p].name} <span class="where">· ${s.place}</span></span><span class="amount">${money(PRODUCTS[s.p].price)}</span>`;
+  if (!quiet && !reduce) { li.className = "in"; requestAnimationFrame(() => requestAnimationFrame(() => li.className = "")); }
+  feed.prepend(li);
+  while (feed.children.length > 6) feed.lastChild.remove();
+  [...feed.children].forEach((el, i) => el.style.opacity = [1, .8, .64, .5, .38, 0][i]);
+}
+function refill() { feed.innerHTML = ""; sales.slice(-5).forEach((s) => pushFeed(s, true)); }
+refill(); drawFigure(shownTotal);
+
+// ---------------------------------------------------------------- the day strip
+const cv = document.getElementById("day"), g = cv.getContext("2d");
+let W = 0, H = 0;
+const L = { left: 196, right: 34, top: 44, lane: 62, gap: 12, agents: 30 };
+const X = (m) => L.left + (W - L.left - L.right) * m / (24 * 60);
+const laneY = (i) => L.top + i * (L.lane + L.gap);
+function size() { const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1; W = r.width; H = r.height; cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0); }
+addEventListener("resize", () => { size(); draw(performance.now()); }); size();
+const ink = (a) => `rgba(255,255,255,${a})`;
+const CSS = getComputedStyle(document.documentElement);
+const F = { serif: CSS.getPropertyValue("--serif"), sans: CSS.getPropertyValue("--sans"), mono: CSS.getPropertyValue("--mono") };
+
+function draw(ts) {
+  g.clearRect(0, 0, W, H);
+  const xn = X(now), breathe = reduce ? 0.5 : 0.5 + 0.5 * Math.sin(ts / 1100);
+  // hours: a quiet axis, labels every three hours
+  g.font = `10px ${F.mono}`; g.textAlign = "center"; g.textBaseline = "alphabetic";
+  for (let h = 0; h <= 24; h += 1) {
+    const x = Math.round(X(h * 60)) + 0.5, major = h % 3 === 0;
+    if (major) { g.strokeStyle = ink(0.1); g.lineWidth = 1; g.beginPath(); g.moveTo(x, L.top - 8); g.lineTo(x, H - 40); g.stroke(); }
+    if (major) { g.fillStyle = ink(h * 60 <= now ? 0.5 : 0.28); g.fillText(String(h % 24).padStart(2, "0"), x, H - 22); }
+  }
+  // one lane per product: its day so far, each on its own scale (the figure at the end says how much)
+  PRODUCTS.forEach((pr, p) => {
+    const y0 = laneY(p), base = y0 + L.lane, mine = sales.filter((s) => s.p === p), peak = Math.max(pr.price * 6, mine.length * pr.price);
+    g.fillStyle = ink(0.95); g.font = `400 17px ${F.serif}`; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(pr.name, 30, y0 + L.lane / 2 - 9);
+    g.fillStyle = ink(0.5); g.font = `12px ${F.sans}`; g.fillText(`${mine.length} sold · ${money(pr.price)} each`, 30, y0 + L.lane / 2 + 12);
+    g.strokeStyle = ink(0.1); g.lineWidth = 1; g.beginPath(); g.moveTo(X(0), base + 0.5); g.lineTo(X(24 * 60), base + 0.5); g.stroke();
+    let v = 0; const pts = [[X(0), base]];
+    mine.forEach((s) => { pts.push([X(s.t), base - (v / peak) * (L.lane - 8)]); v += pr.price; pts.push([X(s.t), base - (v / peak) * (L.lane - 8)]); });
+    pts.push([xn, base - (v / peak) * (L.lane - 8)]);
+    g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.lineTo(xn, base); g.closePath(); g.fillStyle = ink(0.07); g.fill();
+    g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.strokeStyle = ink(0.92); g.lineWidth = 2; g.lineJoin = "round"; g.stroke();
+    const yEnd = pts[pts.length - 1][1];
+    g.beginPath(); g.arc(xn, yEnd, 4, 0, 7); g.fillStyle = "#fff"; g.fill(); g.lineWidth = 2; g.strokeStyle = "rgba(14,15,17,1)"; g.stroke();
+    const right = xn < W - L.right - 90; g.textAlign = right ? "left" : "right"; g.fillStyle = ink(1); g.font = `600 15px ${F.sans}`;
+    g.fillText(money(v), xn + (right ? 12 : -12), Math.min(base - 9, Math.max(y0 + 9, yEnd)));
+    pr._y = yEnd;
+  });
+  // agents: every run today on the same hours; the ones running now breathe
+  const ay = laneY(PRODUCTS.length) + 6, running = runs.filter((r) => r.t <= now && r.t + r.len > now), done = runs.filter((r) => r.t + r.len <= now);
+  g.textAlign = "left"; g.textBaseline = "middle"; g.fillStyle = ink(0.95); g.font = `400 17px ${F.serif}`; g.fillText("Agents", 30, ay + 6);
+  g.fillStyle = ink(0.5); g.font = `12px ${F.sans}`;
+  const failed = done.filter((r) => r.failed).length;
+  g.fillText(`${running.length} running · ${done.length} ran${failed ? ` · ${failed} failed` : ""}`, 30, ay + 27);
+  runs.filter((r) => r.t <= now).forEach((r) => {
+    const x0 = X(r.t), x1 = X(Math.min(now, r.t + r.len)), live = r.t + r.len > now;
+    g.fillStyle = r.failed && !live ? "#DC3C3D" : ink(live ? 0.55 + 0.45 * breathe : 0.42);
+    g.beginPath(); g.roundRect(x0, ay + (live ? 5 : 8), Math.max(4, x1 - x0), live ? 16 : 10, 2.5); g.fill();
+  });
+  // now: the one line that crosses everything, and the only soft light on the wall
+  const top = L.top - 14, bottom = H - 40;
+  g.fillStyle = ink(0.05 + 0.05 * breathe); g.fillRect(xn - 9, top, 18, bottom - top);
+  g.strokeStyle = ink(0.95); g.lineWidth = 1; g.beginPath(); g.moveTo(Math.round(xn) + 0.5, top); g.lineTo(Math.round(xn) + 0.5, bottom); g.stroke();
+  g.font = `11px ${F.mono}`; g.textAlign = "center"; g.textBaseline = "alphabetic"; g.fillStyle = "#fff"; g.fillText(hhmm(now), xn, top - 7);
+  // a sale: a ring opens where it landed
+  rings = rings.filter((r) => ts - r.at < 1800);
+  rings.forEach((r) => { const k = (ts - r.at) / 1800, e = 1 - (1 - k) ** 3;
+    g.beginPath(); g.arc(X(r.t), PRODUCTS[r.p]._y, 5 + 30 * e, 0, 7); g.strokeStyle = ink(0.8 * (1 - k)); g.lineWidth = 1.5; g.stroke(); });
+  // looking closer: a crosshair, and what each product had made by that minute
+  if (hover !== null) {
+    const m = Math.max(0, Math.min(now, hover)), x = Math.round(X(m)) + 0.5;
+    g.strokeStyle = ink(0.45); g.setLineDash([3, 4]); g.beginPath(); g.moveTo(x, top); g.lineTo(x, bottom); g.stroke(); g.setLineDash([]);
+    tip.innerHTML = `<b>${hhmm(m)}</b>` + PRODUCTS.map((pr, p) => `<div><span>${pr.name}</span>${money(totalOf(p, m))}</div>`).join("") + `<div><span>All</span>${money(total(m))}</div>`;
+    tip.style.opacity = 1; tip.style.left = Math.min(W - 190, Math.max(8, x + 14)) + "px";
+  } else tip.style.opacity = 0;
+}
+cv.addEventListener("mousemove", (e) => { const r = cv.getBoundingClientRect(), m = (e.clientX - r.left - L.left) / (W - L.left - L.right) * 24 * 60; hover = m >= 0 && m <= 24 * 60 ? m : null; if (mode !== "live" || reduce) draw(performance.now()); });
+cv.addEventListener("mouseleave", () => { hover = null; if (mode !== "live" || reduce) draw(performance.now()); });
+
+// ---------------------------------------------------------------- time passes (60 times faster than a real day)
+let last = performance.now();
+function step(ts) {
+  const dt = Math.min(0.25, (ts - last) / 1000); last = ts;
+  const before = now; now += dt;                                    // one real second is one minute of the day
+  if (now >= 24 * 60) { now = 0; seed = 11; seedDay(0); shownTotal = targetTotal = 0; refill(); }
+  PRODUCTS.forEach((pr, p) => { if (rnd() < pr.rate * busy(now) / 60 * (now - before)) arrive(sale(now, p), ts); });
+  if (mode === "live") {
+    if (shownTotal !== targetTotal) { shownTotal = reduce ? targetTotal : shownTotal + (targetTotal - shownTotal) * Math.min(1, dt * 6); if (Math.abs(targetTotal - shownTotal) < 0.5) shownTotal = targetTotal; drawFigure(shownTotal); }
+    draw(ts);
+  }
+  if (!params.has("still")) requestAnimationFrame(step);
+}
+function arrive(s, ts) {
+  sales.push(s); targetTotal = total();
+  if (mode !== "live") return;                                       // covered: the data arrives, the picture holds
+  if (!reduce) rings.push({ t: s.t, p: s.p, at: ts });
+  pushFeed(s);
+}
+function setMode(next) {
+  mode = next; document.body.classList.toggle("covered", mode === "covered");
+  document.getElementById("live").setAttribute("aria-pressed", mode === "live");
+  document.getElementById("covered").setAttribute("aria-pressed", mode === "covered");
+  if (mode === "live") { shownTotal = targetTotal = total(); drawFigure(shownTotal); refill(); }   // straight to the present
+}
+document.getElementById("live").onclick = () => setMode("live");
+document.getElementById("covered").onclick = () => setMode("covered");
+document.getElementById("still").onclick = (e) => { reduce = !reduce; e.target.setAttribute("aria-pressed", reduce); };
+document.getElementById("still").setAttribute("aria-pressed", reduce);
+addEventListener("keydown", (e) => { const k = e.key.toLowerCase(); if (k === "l") setMode("live"); if (k === "c") setMode("covered"); if (k === "m") document.getElementById("still").click(); });
+if (params.has("still")) { draw(0); } else requestAnimationFrame(step);
+</script>
+</body>
+</html>

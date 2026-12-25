@@ -1,4 +1,5 @@
 #include "activity.h"
+#include "platform.h"
 
 #include <QDir>
 #include <QFile>
@@ -79,6 +80,7 @@ ActivityPaths ActivityPaths::defaults(const QString &briefs, const QString &conv
     paths.briefs = briefs;
     paths.conversations = conversations;
     paths.seenFile = home + "/.config/jarvis-chat/notifications.json";
+    paths.jobs = home + "/.local/bin/jarvis-jobs";
     return paths;
 }
 
@@ -255,9 +257,19 @@ void Activity::readJobs(bool announce) {
         const QString id = entry.value("id").toString();
         const QString previous = m_jobs.contains(id) ? m_jobs.value(id).value("status").toString() : QString();
         m_jobs.insert(id, entry);
-        if (announce && previous != entry.value("status").toString())
+        // One found lost long after it died is in the timeline at its own time, not announced as today's news.
+        const qint64 recent = QDateTime::currentDateTime().addDays(-kNotificationDays).toMSecsSinceEpoch();
+        if (announce && previous != entry.value("status").toString()
+            && (entry.value("status") != "bad" || entry.value("time").toLongLong() >= recent))
             addNotification(notificationFor(entry, previous), true);
     }
+}
+
+void Activity::reapJobs() {
+    // job.json says "running" until the job itself writes how it ended. One that was killed never does; jarvis-jobs
+    // knows (its process is gone, or the number is another program's by now) and writes it down, and the next poll reads it.
+    if (running() > 0 && !m_paths.jobs.isEmpty() && Platform::isProgram(m_paths.jobs))
+        Platform::startDetached(m_paths.jobs, {"reap"}, QDir::homePath());
 }
 
 void Activity::readBriefs() {
@@ -344,6 +356,7 @@ void Activity::poll() {
     bool changed = toldBefore != m_toldSize || jobsBefore != m_jobStamps;
     // Briefs and chats change rarely: every minute (chats also on reloadChats()).
     if (m_tick++ % 12 == 0) {
+        reapJobs();
         readBriefs();
         if (!m_started)
             readChats();

@@ -224,6 +224,14 @@ Rectangle {
     // window is as light with a thousand chats as with ten (every row used to be made at
     // start-up, and anything that walks the window's items walked them all). New Chat, the
     // views and the "Chats" label are the list's header and scroll with it, as before.
+    // the band above the list, beside the traffic lights, moves the window like a title bar
+    MacWindowDrag {
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: root.topInset
+    }
+
     ListView {
         id: flick
         anchors.top: parent.top

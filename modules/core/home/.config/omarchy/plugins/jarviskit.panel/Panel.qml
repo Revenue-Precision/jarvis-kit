@@ -123,6 +123,19 @@ Panel {
   }
   Timer { id: settle; interval: 900; onTriggered: root.refresh() }
   Timer { interval: root.opened ? 2000 : 15000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
+  // Agents at work and the nearest finish, measured from past jobs of the same kind (jarvis-progress bar):
+  // {count, nearestMin, nearest, text}. Without jarvis-progress (an older kit) it stays empty.
+  property var prog: ({ count: 0, text: "" })
+  Process {
+    id: progProc
+    command: [root.home + "/.local/bin/jarvis-progress", "bar", "--json"]
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: { try { var o = JSON.parse(text); if (o && typeof o === "object") root.prog = o } catch (e) {} } }
+  }
+  Timer { interval: root.opened ? 10000 : 30000; running: true; repeat: true; triggeredOnStart: true; onTriggered: if (!progProc.running) progProc.running = true }
+  readonly property string jobsLine: root.prog.count > 0
+      ? root.prog.count + (root.prog.count === 1 ? " agent running" : " agents running")
+        + (root.prog.nearestMin !== null && root.prog.nearestMin !== undefined ? " · next done ~" + (root.prog.nearestMin < 1 ? "<1" : Math.round(root.prog.nearestMin)) + " min" : "")
+      : root.s.agents > 0 ? root.s.agents + (root.s.agents === 1 ? " job running" : " jobs running") : ""
   onOpenedChanged: if (opened) { refresh(); if (!agentsProc.running) agentsProc.running = true; if (view === "work") loadWork(); if (view === "stats") loadStats() }
   Timer { interval: 30000; running: root.opened && root.view === "work"; repeat: true; onTriggered: root.loadWork() }
 
@@ -135,7 +148,7 @@ Panel {
     bar: root.bar
     text: "󰚩"
     opacity: root.privacy && !root.s.speaking ? 0.45 : 1
-    tooltipText: "Jarvis: " + root.statusLine
+    tooltipText: "Jarvis: " + root.statusLine + (root.jobsLine !== "" ? "\n" + root.jobsLine : "")
     onPressed: function(b) {
       if (b === Qt.RightButton) root.runBin("jarvis-privacy")   // right-click: camera + mic on/off
       else root.toggle()
@@ -194,9 +207,18 @@ Panel {
             spacing: Style.space(2)
             Plain { text: "Jarvis"; font.pixelSize: Style.font.title; font.bold: true }
             Plain {
-              text: (root.statusLine + (root.s.agents > 0 ? "  ·  " + root.s.agents + (root.s.agents === 1 ? " job running" : " jobs running") : "")).toUpperCase()
+              text: root.statusLine.toUpperCase()
               color: Qt.darker(root.bar.foreground, 1.4)
               font.pixelSize: Style.font.caption; font.bold: true; font.letterSpacing: 1.2
+              elide: Text.ElideRight; width: parent.width
+            }
+            // Agents at work and the nearest finish (jarvis-progress), on a line of its own so it isn't cut short.
+            Plain {
+              visible: root.jobsLine !== ""
+              text: root.jobsLine
+              color: root.bar.foreground
+              opacity: 0.8
+              font.pixelSize: Style.font.caption
               elide: Text.ElideRight; width: parent.width
             }
           }
