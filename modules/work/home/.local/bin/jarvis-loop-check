@@ -43,8 +43,10 @@ def git(repo, *a):
 
 def sh(cmd, cwd, timeout=900):
     """Run a check in its own process group, so a timeout stops everything it started (dev servers, browsers)."""
+    # On Windows shell=True is cmd.exe, which can't run "node_modules/.bin/tsc": use Git Bash there, as everywhere else.
+    bash = os.environ.get("JARVIS_BASH_W") if os.name == "nt" else None
     try:
-        p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        p = subprocess.Popen([bash, "-c", cmd] if bash else cmd, shell=not bash, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              errors="replace", start_new_session=True)
     except OSError as e:
         return 127, str(e)
