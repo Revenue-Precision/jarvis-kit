@@ -22,7 +22,8 @@ HEADERS += \
     src/streamparser.h \
     src/theme.h \
     src/translator.h \
-    src/viewrequests.h
+    src/viewrequests.h \
+    src/watchdog.h
 
 SOURCES += \
     src/main.cpp \
@@ -40,7 +41,8 @@ SOURCES += \
     src/streamparser.cpp \
     src/theme.cpp \
     src/translator.cpp \
-    src/viewrequests.cpp
+    src/viewrequests.cpp \
+    src/watchdog.cpp
 
 # File dialogs: the native macOS panel through Qt Widgets there, the desktop
 # portal over D-Bus on Linux.

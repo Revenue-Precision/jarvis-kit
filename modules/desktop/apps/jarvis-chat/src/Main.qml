@@ -1031,5 +1031,10 @@ ApplicationWindow {
         else if (report) continueFromReport(report)
         else if (asked) showView(asked)
         else focusComposer()
+        // The window froze and was opened again (watchdog.h): back on the chat it had open, and it says so.
+        if (typeof restartedAfterFreeze !== "undefined" && restartedAfterFreeze) {
+            if (!session && !agent && !report && !asked && restartedConversation) openChat(restartedConversation)
+            Qt.callLater(() => say(qsTr("Jarvis Chat froze and reopened itself. If a reply was cut short, send “continue”."), false))
+        }
     }
 }
