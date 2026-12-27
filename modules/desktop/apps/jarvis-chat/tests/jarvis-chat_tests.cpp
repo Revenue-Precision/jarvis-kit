@@ -16,6 +16,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include "watchdog.h"
 #include <QScopeGuard>
 #include <QPointer>
 #include <QSignalSpy>
@@ -91,6 +92,93 @@ class JarvisChatTests : public QObject {
 private slots:
     void initTestCase() {
         qputenv("JARVIS_PERMISSION_MODE", "auto");  // never the kit.env of the computer the tests run on
+    }
+
+    // ---- The freeze watchdog ----
+
+    void watchdogIsOnWhereItIsSwitchedOn()
+    {
+        QVERIFY(HangWatchdog::wanted("", "", true));
+        QVERIFY(!HangWatchdog::wanted("", "", false));
+        QVERIFY(!HangWatchdog::wanted("off", "", true));
+        QVERIFY(HangWatchdog::wanted("", "on", false));
+        QVERIFY(HangWatchdog::wanted("1", "off", false));      // the environment comes before kit.env
+        QVERIFY(!HangWatchdog::wanted("0", "on", true));
+        QVERIFY(HangWatchdog::wanted("maybe", "", true));      // a word it doesn't know changes nothing
+        QCOMPARE(HangWatchdog::limitMs("", ""), 60000);
+        QCOMPARE(HangWatchdog::limitMs("", "120"), 120000);
+        QCOMPARE(HangWatchdog::limitMs("30", "120"), 30000);
+        QCOMPARE(HangWatchdog::limitMs("2", ""), 60000);       // too short to tell a freeze from a busy moment
+    }
+
+    void watchdogStopsRestartingAWindowThatKeepsFreezing()
+    {
+        const qint64 minute = 60 * 1000, now = 100 * minute;
+        QVERIFY(HangWatchdog::mayRestart({}, now));
+        QVERIFY(HangWatchdog::mayRestart({now - 2 * minute, now - minute}, now));
+        QVERIFY(!HangWatchdog::mayRestart({now - 3 * minute, now - 2 * minute, now - minute}, now));
+        QVERIFY(HangWatchdog::mayRestart({now - 40 * minute, now - 30 * minute, now - 20 * minute}, now));
+    }
+
+    void watchdogHandsTheOpenChatToTheNextStart()
+    {
+        QTemporaryDir dir;
+        const QString folder = dir.filePath("freezes");
+        QVERIFY(!HangWatchdog::takeRestart(folder).happened);
+        HangWatchdog::leaveRestart(folder, "20260101-120000-abcd1234");
+        const HangWatchdog::Restart restart = HangWatchdog::takeRestart(folder);
+        QVERIFY(restart.happened);
+        QCOMPARE(restart.conversation, QString("20260101-120000-abcd1234"));
+        QVERIFY(!HangWatchdog::takeRestart(folder).happened);   // said once
+        HangWatchdog::leaveRestart(folder, "");                   // a new chat was open
+        const HangWatchdog::Restart blank = HangWatchdog::takeRestart(folder);
+        QVERIFY(blank.happened);
+        QVERIFY(blank.conversation.isEmpty());
+    }
+
+    void watchdogOpensTheAppAgainTheWayItWasOpened()
+    {
+        QVERIFY(HangWatchdog::relaunchCommand("").isEmpty());
+#ifdef Q_OS_MACOS
+        QCOMPARE(HangWatchdog::relaunchCommand("/Applications/Jarvis Chat.app/Contents/MacOS/jarvis-chat"),
+                 QStringList({"/usr/bin/open", "-n", "/Applications/Jarvis Chat.app"}));
+#endif
+        QCOMPARE(HangWatchdog::relaunchCommand("/usr/bin/jarvis-chat"), QStringList({"/usr/bin/jarvis-chat"}));
+    }
+
+    void watchdogReportsAFrozenWindowAndNotABusyOne()
+    {
+        QTemporaryDir dir;
+        HangWatchdog::Options options;
+        options.directory = dir.filePath("freezes");
+        options.probeMs = 40;
+        options.limitMs = 500;
+        options.sample = false;
+        options.act = false;   // the test must not be closed and opened again
+        HangWatchdog watchdog(options);
+        watchdog.setConversation("20260101-120000-abcd1234");
+        watchdog.start();
+        // Answering, with short busy moments: nothing to report.
+        for (int i = 0; i < 6; ++i) {
+            QTest::qWait(60);
+            QThread::msleep(120);
+        }
+        QCOMPARE(watchdog.freezes(), 0);
+        QVERIFY(QDir(options.directory).entryList({"freeze-*.txt"}).isEmpty());
+        // Stuck for longer than the limit.
+        QThread::msleep(1100);
+        QTRY_COMPARE_WITH_TIMEOUT(watchdog.freezes(), 1, 2000);
+        const QString report = watchdog.lastReport();
+        QVERIFY(QFileInfo::exists(report));
+        QFile file(report);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QString text = QString::fromUtf8(file.readAll());
+        QVERIFY(text.contains("stopped answering"));
+        QVERIFY(text.contains("20260101-120000-abcd1234"));
+        QVERIFY(!QFileInfo::exists(options.directory + "/restarted"));   // nothing was restarted
+        // Answering again: no second report.
+        QTest::qWait(700);
+        QCOMPARE(watchdog.freezes(), 1);
     }
 
     // ---- Stream parser ----

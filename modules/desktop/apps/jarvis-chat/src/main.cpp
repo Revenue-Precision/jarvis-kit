@@ -10,9 +10,11 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QQmlExpression>
+#include <QThread>
 #include <QTimer>
 #include <QUrl>
 #include <cstdio>
+#include <memory>
 
 #include <QTimer>
 
@@ -27,6 +29,7 @@
 #include "theme.h"
 #include "translator.h"
 #include "viewrequests.h"
+#include "watchdog.h"
 
 #ifdef Q_OS_MACOS
 #include <QApplication>
@@ -222,6 +225,11 @@ int main(int argc, char *argv[]) {
 #else
     engine.rootContext()->setContextProperty("isWindows", asWindows);
 #endif
+    // The start before this one froze and was restarted (watchdog.h): the window says so, on the chat it had open.
+    const QString freezes = BackendPaths::defaults().dataDirectory + "/freezes";
+    const HangWatchdog::Restart restarted = HangWatchdog::takeRestart(freezes);
+    engine.rootContext()->setContextProperty("restartedAfterFreeze", restarted.happened);
+    engine.rootContext()->setContextProperty("restartedConversation", restarted.conversation);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
@@ -264,6 +272,35 @@ int main(int argc, char *argv[]) {
             QCoreApplication::exit(0);
         });
     }
+
+    // A window that stops answering is reported and opened again (watchdog.h). Not while pictures of
+    // the app are being made: drawing those keeps the window's thread busy on purpose.
+#ifdef Q_OS_MACOS
+    const bool watchByDefault = true;
+#else
+    const bool watchByDefault = false;
+#endif
+    const QString kitConfig = KitPaths::defaults().config;
+    std::unique_ptr<HangWatchdog> watchdog;
+    if (snapshot.isEmpty() && qEnvironmentVariable("JARVIS_CHAT_SHOTS").isEmpty()
+        && HangWatchdog::wanted(qEnvironmentVariable("JARVIS_CHAT_WATCHDOG"),
+                                KitPaths::kitEnv(kitConfig, "JARVIS_CHAT_WATCHDOG"), watchByDefault)) {
+        HangWatchdog::Options options;
+        options.directory = freezes;
+        options.limitMs = HangWatchdog::limitMs(qEnvironmentVariable("JARVIS_CHAT_WATCHDOG_SECONDS"),
+                                                KitPaths::kitEnv(kitConfig, "JARVIS_CHAT_WATCHDOG_SECONDS"));
+        options.relaunch = HangWatchdog::relaunchCommand(QCoreApplication::applicationFilePath());
+        watchdog = std::make_unique<HangWatchdog>(options);
+        watchdog->setConversation(backend.currentId());
+        QObject::connect(&backend, &Backend::currentChanged, watchdog.get(),
+                         [&] { watchdog->setConversation(backend.currentId()); });
+        watchdog->start();
+    }
+    // JARVIS_CHAT_FREEZE_AFTER=30 stops the window's thread after that many seconds, for good: the
+    // way to see the watchdog work (no effect unless set).
+    const int freezeAfter = qEnvironmentVariableIntValue("JARVIS_CHAT_FREEZE_AFTER");
+    if (freezeAfter > 0)
+        QTimer::singleShot(freezeAfter * 1000, &app, [] { for (;;) QThread::sleep(3600); });
 
     return app.exec();
 }

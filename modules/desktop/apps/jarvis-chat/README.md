@@ -326,6 +326,22 @@ bin/build-mac          # build/mac/Jarvis Chat.app and build/mac/Jarvis-Chat-<ve
 An app you built on your own Mac opens without the "Open Anyway" step. The GitHub workflow
 (`.github/workflows/mac-build.yml`) runs the same script and only runs when started by hand.
 
+The app runs only on the Qt inside it. `bin/build-mac` leaves out the copied Qt plugins whose own Qt library isn't in
+the app (PDF pictures, the on-screen keyboard, 3D), and stops if anything in the app still points at a library
+outside it. Before, on the Mac that built it, one of those plugins loaded Homebrew's Qt beside the app's own.
+
+### When the window freezes (Mac)
+
+If the window stops answering for a minute, Jarvis Chat closes itself and opens again on the chat you had open, and
+says so. A reply that was being written stops with it: send "continue" and it carries on from where Claude was.
+Each time, a report is left in `~/Library/Application Support/jarvis-chat/freezes/` (the last ten are kept) with
+where every part of the app was at that moment, which is what a fix needs. A window that freezes three times in
+fifteen minutes is left as it is, with its report.
+
+`JARVIS_CHAT_WATCHDOG=off` (in `~/.config/jarvis/kit.env` or the environment) switches this off, and
+`JARVIS_CHAT_WATCHDOG_SECONDS=120` changes the minute. On Linux it is off unless you set `JARVIS_CHAT_WATCHDOG=on`;
+on Windows `on` writes the report but doesn't reopen the app.
+
 ## How it talks to Claude
 
 Each message runs
