@@ -15,6 +15,7 @@
 # Asking is the confirmation; it only refuses if Discord opened a different chat than the one named.
 # Files are pasted into the message box (like copying them in a file manager and pressing Ctrl+V), and it sends only
 # once their names can be read in the Discord window (needs tesseract; without it, it says it couldn't check).
+# After pressing Enter it looks at the chat again and says "Sent" only when the message is there.
 case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
 set -u
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
@@ -103,6 +104,34 @@ files_shown() {
     stem=$(norm "$(basename -- "$f")"); stem=${stem:0:12}   # "a.zip" → azip; long names are cut short in the card
     [ -z "$stem" ] || [[ "$txt" == *"$stem"* ]] || return 1
   done
+}
+# words_in TEXT WORDS...: 0 if at least 6 in 10 of the words are in TEXT (screen reading always misses a few)
+words_in() {
+  local txt=$1 w n hit=0 all=0; shift
+  for w; do n=$(norm "$w"); [ -n "$n" ] || continue; all=$((all+1)); [[ "$txt" == *"$n"* ]] && hit=$((hit+1)); done
+  [ "$all" -gt 0 ] || return 2
+  [ $((hit * 10)) -ge $((all * 6)) ]
+}
+# message_seen TEXT: looks at the Discord window after Enter. 0 = the message is in the chat, 1 = it isn't, 3 = it is still
+# in the message box, 2 = can't check (no tesseract, no window to look at, or a message with no letters or digits)
+message_seen() {
+  command -v tesseract >/dev/null || return 2
+  local w x y wd h box chat=$ST/reply-seen.png strip=$ST/reply-seen-box.png t words tail i rc=1
+  read -ra words <<<"$1"; tail=("${words[@]}"); [ "${#words[@]}" -gt 5 ] && tail=("${words[@]: -5}")
+  [ -n "$(norm "$1")" ] || return 2
+  for i in 1 2 3; do
+    sleep 1
+    w=$(discord_win); [ -n "$w" ] || return 2
+    read -r x y wd h < <(jq -r '"\(.at[0]) \(.at[1]) \(.size[0]) \(.size[1])"' <<<"$w")
+    box=50   # the empty message box and the edge under it
+    grim -g "$x,$((y + h * 35 / 100)) ${wd}x$((h * 65 / 100 - box))" "$chat" 2>/dev/null \
+      && grim -g "$x,$((y + h - box)) ${wd}x$box" "$strip" 2>/dev/null || { rm -f "$chat" "$strip"; return 2; }
+    command -v magick >/dev/null && for t in "$chat" "$strip"; do magick "$t" -resize 200% "$t" 2>/dev/null; done
+    if words_in "$(norm "$(tesseract "$strip" - 2>/dev/null)")" "${tail[@]}"; then rc=3
+    elif words_in "$(norm "$(tesseract "$chat" - 2>/dev/null)")" "${words[@]}"; then rc=0; break
+    else rc=1; fi
+  done
+  rm -f "$chat" "$strip"; return "$rc"
 }
 # the open chat, from the window title ("(3) Discord | @Name" in the browser, "@Name - Discord" in the app); empty if not a DM
 title_chat() { discord_win | jq -r '.title // ""' | sed -nE 's/^.*@([^|]*[^| ]).*$/\1/p' | sed -E 's/ - Discord$//'; }
@@ -250,6 +279,15 @@ send)
   fi
   [ "$(focused)" = "$addr" ] || giveup "the Discord window lost focus before the message was typed."
   wtype -- "$reply"; sleep 0.2; wtype -k Return
+  message_seen "$reply"; seen=$?   # Enter isn't proof: look at the chat before saying it went
+  if [ "$seen" = 1 ] || [ "$seen" = 3 ]; then
+    [ -n "$back" ] && [ "$back" != "$addr" ] && focus "$back"
+    log "NOT SEEN ($seen) to=$chat reply=$reply"
+    if [ "$seen" = 3 ]; then why="it is still in Discord's message box, not sent"; else why="I can't see it in the chat"; fi
+    note "Check $chat: $why." 10000
+    echo "Not confirmed: I typed it to $chat, but $why. Look at the chat before sending it again."; exit 1
+  fi
+  [ "$seen" = 2 ] && checked+=" (I couldn't check it arrived)"
   log "sent to=$chat reply=$reply files=${files[*]:-}"; ~/.local/bin/jarvis-log reply-sent "$chat"
   sleep 0.3; [ -n "$back" ] && [ "$back" != "$addr" ] && focus "$back"
   note "Sent to $chat ✓" 3000
