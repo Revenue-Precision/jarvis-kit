@@ -16,7 +16,8 @@ printf '#!/bin/sh\necho "wtype $*" >> "$RF/keys.log"\n' > "$RF/wtype"
 printf '#!/bin/sh\necho "wl-copy $*" >> "$RF/keys.log"; cat >> "$RF/clip.log"; echo >> "$RF/clip.log"\n' > "$RF/wl-copy"
 printf '#!/bin/sh\ncase "$1" in -l) echo "text/plain;charset=utf-8" ;; -n) printf OLDCLIP ;; esac\n' > "$RF/wl-paste"
 printf '#!/bin/sh\nfor a; do last=$a; done; : > "$last"\n' > "$RF/grim"
-printf '#!/bin/sh\ncat "$RF/ocr"\n' > "$RF/tesseract"
+# what can be read in the chat ($RF/ocr) and, separately, in the message box ($RF/ocr-box)
+printf '#!/bin/sh\ncase "$1" in *-box.png) cat "$RF/ocr-box" 2>/dev/null ;; *) cat "$RF/ocr" ;; esac\n' > "$RF/tesseract"
 printf '#!/bin/sh\nexit 0\n' > "$RF/magick"; cp "$RF/magick" "$RF/sleep"
 printf '#!/bin/sh\necho "notify $*" >> "$RF/keys.log"\n' > "$RF/notify-send"
 cat > "$RH/.local/bin/jarvis-claude" <<'EOF'
@@ -60,7 +61,7 @@ out=$(JRUN discord Sam "" --file "$A" --dry-run 2>&1)
 check "with files the text may be empty (a short 'here they are')" "grep -q 'write in your style: \"here are the files\"' <<<\"\$out\""
 
 # a real run, against the stand-ins: OCR can read both names in the message box
-rp_window "(2) Discord | @Sam"; printf 'Message @Sam\na.zip 1 KB   b file.zip 1 KB\n' > "$RF/ocr"
+rp_window "(2) Discord | @Sam"; printf 'here you go\na.zip 1 KB   b file.zip 1 KB\n' > "$RF/ocr"
 out=$(JRUN discord Sam "the zips" --file "$A" --file "$B" 2>&1); rc=$?
 check "files attached and seen: it sends and says what went, with the files" "[ $rc = 0 ] && grep -q 'Sent to Sam: \"here you go\" with a.zip (1 KB), b file.zip (1 KB)\\.' <<<\"\$out\""
 check "...the files went onto the clipboard as file links (spaces encoded)" "grep -q 'wl-copy -t text/uri-list' '$RF/keys.log' && grep -qF 'file://$RP/files/a.zip' '$RF/clip.log' && grep -qF 'file://$RP/files/b%20file.zip' '$RF/clip.log'"
@@ -75,9 +76,20 @@ rp_window "(2) Discord | @Other"; printf 'a.zip\n' > "$RF/ocr"
 out=$(JRUN discord Sam "the zips" --file "$A" 2>&1); rc=$?
 check "with files, a window title naming someone else stops it before anything is pasted" "[ $rc = 1 ] && grep -q 'Discord opened @Other, not Sam' <<<\"\$out\" && ! grep -q 'ctrl v' '$RF/keys.log' && ! grep -q 'wtype -- here you go' '$RF/keys.log'"
 
-rp_window "@Sam - Discord"
+rp_window "@Sam - Discord"; printf 'Sam\nhere you go\n' > "$RF/ocr"; printf 'Message @Sam\n' > "$RF/ocr-box"
 out=$(JRUN discord Sam "hi there" 2>&1); rc=$?
 check "text only still works as before (no clipboard, no OCR; the app's title form is fine)" "[ $rc = 0 ] && grep -q 'Sent to Sam: \"here you go\"' <<<\"\$out\" && ! grep -q wl-copy '$RF/keys.log' && grep -q 'wtype -- here you go' '$RF/keys.log'"
+
+# Enter was pressed, but did it arrive? It says "Sent" only when the message can be read in the chat
+rp_window "@Sam - Discord"; printf 'Sam\nan older message\n' > "$RF/ocr"
+out=$(JRUN discord Sam "hi there" 2>&1); rc=$?
+check "a message that isn't in the chat afterwards is never called sent (exit 1), and it isn't typed twice" "[ $rc = 1 ] && ! grep -q '^Sent' <<<\"\$out\" && grep -q \"can't see it in the chat\" <<<\"\$out\" && [ \"\$(grep -c 'wtype -- here you go' '$RF/keys.log')\" = 1 ]"
+rp_window "@Sam - Discord"; printf 'Sam\nhere you go\n' > "$RF/ocr"; printf 'here you go\n' > "$RF/ocr-box"
+out=$(JRUN discord Sam "hi there" 2>&1); rc=$?
+check "a message still sitting in the message box is reported as not sent (exit 1)" "[ $rc = 1 ] && ! grep -q '^Sent' <<<\"\$out\" && grep -q 'still in Discord' <<<\"\$out\""
+printf 'Message @Sam\n' > "$RF/ocr-box"; printf 'here you qo\n' > "$RF/ocr"; rp_window "@Sam - Discord"
+out=$(JRUN discord Sam "hi there" 2>&1); rc=$?
+check "one misread word doesn't raise a false alarm" "[ $rc = 0 ] && grep -q '^Sent to Sam' <<<\"\$out\""
 
 # ---- name aliases (made-up names): the name you say -> the name Discord shows
 AL=$RH/.config/jarvis/discord-aliases.tsv
