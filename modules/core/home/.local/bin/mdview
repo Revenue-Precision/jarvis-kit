@@ -42,4 +42,16 @@ render
 ( last=""; while sleep 2; do m=$(stat -c %Y "$f" 2>/dev/null || echo gone); [ "$m" = gone ] && break
   [ "$m" != "$last" ] && [ -n "$last" ] && render; last=$m; pgrep -f "app=file://$html" >/dev/null || [ -z "$last" ] || { sleep 5; pgrep -f "app=file://$html" >/dev/null || break; }; done ) >/dev/null 2>&1 &
 disown
-setsid chromium --allow-file-access-from-files --app="file://$html" >/dev/null 2>&1 &
+
+# If Chromium is already open, ask it for the window over its own socket. Starting a second Chromium only passes the
+# request on and exits, and now and then its helper process aborts on the way out ("Sending zygote magic failed",
+# a SIGTRAP core dump and a crash alert, though nothing was lost). No answer, or no socat: start Chromium as usual.
+open_in_running() {
+  local socket="${XDG_CONFIG_HOME:-$HOME/.config}/chromium/SingletonSocket" reply
+  [[ -z ${CHROME_USER_DATA_DIR:-}${CHROME_CONFIG_HOME:-} && -S $socket && -O $socket ]] || return 1
+  command -v socat >/dev/null || return 1
+  reply=$(printf 'START\0%s\0browser\0%s\0%s' "$PWD" --allow-file-access-from-files "--app=file://$html" |
+    socat -t5 - "UNIX-CONNECT:$socket" 2>/dev/null | tr -d '\0') || return 1
+  [[ $reply == ACK* ]]
+}
+open_in_running || setsid chromium --allow-file-access-from-files --app="file://$html" >/dev/null 2>&1 &
