@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""jarvis-tidy: give back the disk space that finished agent work leaves behind (off until you switch it on).
+
+  jarvis-tidy            tidy now (what jarvis-tidy.timer runs, every 6 hours)
+  jarvis-tidy --dry      say what would go and why each other thing stays; remove nothing
+  -v / --verbose         also list what was kept, and why
+  -q / --quiet           print nothing
+
+Switch it on:  systemctl --user enable --now jarvis-tidy.timer
+
+What goes:
+  Git worktrees of the repos in your work folder, when the work in them is finished. A worktree is removed only if
+  all of this is true: nothing uncommitted or untracked in it, every commit is on a remote, no process is working in
+  it, no script or setting of yours names it (a scheduled agent that comes back to the same folder), and it has been
+  left alone: for a day when its commit is already in the repo's dev or main branch, for a week otherwise. It goes
+  with `git worktree remove`, never by force, and its branch stays. A repo's own checkout is never touched.
+  Temp files of yours (the system temp folders) that nothing has changed for three days.
+  On a Mac, the copies of itself Chrome leaves behind (code_sign_clone), while Chrome isn't running.
+
+Where it can't tell whether a folder is in use, it leaves the folder. It never asks for a password.
+
+Settings (kit.env): the work folder is JARVIS_WORK_DIR (default ~/Work); JARVIS_TIDY_ROOTS="dir1 dir2" adds folders
+to look in; JARVIS_TIDY_DAYS (7) is the wait for work not yet in dev or main, JARVIS_TIDY_MERGED_HOURS (24) the wait
+for work that is, JARVIS_TIDY_TMP_DAYS (3) the age of temp files; JARVIS_TIDY_TMP="0" leaves temp files alone and
+JARVIS_TIDY_TMP_DIRS="dir1 dir2" names the temp folders itself.
+"""
+import sys
+if sys.argv[1:2] in (["-h"], ["--help"]):
+    print(__doc__.strip()); raise SystemExit(0)   # --help prints the usage above and starts nothing
+import glob, os, re, shlex, shutil, stat, subprocess, tempfile, time
+
+HOME = os.path.expanduser("~")
+ARGS = set(sys.argv[1:])
+unknown = ARGS - {"--dry", "--dry-run", "-v", "--verbose", "-q", "--quiet"}
+if unknown:
+    print(f"jarvis-tidy: unknown option {' '.join(sorted(unknown))} (see jarvis-tidy --help)", file=sys.stderr)
+    raise SystemExit(2)
+DRY = bool(ARGS & {"--dry", "--dry-run"})
+QUIET = bool(ARGS & {"-q", "--quiet"})
+VERBOSE = DRY or bool(ARGS & {"-v", "--verbose"})
+NOW = time.time()
+SKIP_TMP = (".", "com.apple.", "systemd-private-", "tmux-", "ssh-", "snap-private-", "jarvis")
+BASES = ("origin/HEAD", "origin/dev", "origin/main", "origin/master")
+
+
+def kit_env():
+    env = {}
+    try:
+        for line in open(f"{HOME}/.config/jarvis/kit.env").read().splitlines():
+            m = re.match(r'\s*([A-Z_][A-Z0-9_]*)=(.*)$', line)
+            if m:
+                try:
+                    v = shlex.split(m.group(2))
+                    v = v[0] if v else ""
+                except ValueError:
+                    v = m.group(2).strip("\"'")
+                env[m.group(1)] = v.replace("${HOME}", HOME).replace("$HOME", HOME)
+    except OSError:
+        pass
+    return env
+
+
+ENV = kit_env()
+
+
+def setting(key, default):
+    try:
+        return float(os.environ.get(key) or ENV.get(key) or default)
+    except ValueError:
+        return float(default)
+
+
+DAYS = setting("JARVIS_TIDY_DAYS", 7)
+MERGED_HOURS = setting("JARVIS_TIDY_MERGED_HOURS", 24)
+TMP_DAYS = setting("JARVIS_TIDY_TMP_DAYS", 3)
+TMP_ON = (os.environ.get("JARVIS_TIDY_TMP") or ENV.get("JARVIS_TIDY_TMP") or "1") != "0"
+
+
+def sh(*a, timeout=120):
+    """(exit code, stdout); a command that can't run or times out is (1, ""). Git is told not to refresh a worktree's
+    index while it looks (GIT_OPTIONAL_LOCKS=0): looking must not count as someone touching the worktree."""
+    try:
+        r = subprocess.run(a, capture_output=True, text=True, timeout=timeout,
+                           env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0", LC_ALL="C"))
+        return r.returncode, r.stdout
+    except Exception:
+        return 1, ""
+
+
+def real(p):
+    return os.path.realpath(os.path.expanduser(p))
+
+
+def short(p):
+    return "~" + p[len(HOME):] if p == HOME or p.startswith(HOME + "/") else p
+
+
+def kb(p):
+    rc, out = sh("du", "-sk", p, timeout=600)
+    try:
+        return int(out.split()[0])
+    except (IndexError, ValueError):
+        return 0
+
+
+def gb(k):
+    return f"{k / 1048576:.1f} GB" if k >= 104858 else f"{max(1, round(k / 1024))} MB"
+
+
+def working_dirs():
+    """The folders processes are working in, or None when this system can't say."""
+    if os.path.isdir("/proc/self"):
+        out = set()
+        for pid in os.listdir("/proc"):
+            if pid.isdigit():
+                try:
+                    out.add(os.readlink(f"/proc/{pid}/cwd"))
+                except OSError:
+                    pass
+        return out
+    if shutil.which("lsof"):
+        rc, txt = sh("lsof", "-a", "-d", "cwd", "-Fn", timeout=60)
+        dirs = {real(line[1:]) for line in txt.splitlines() if line.startswith("n/")}
+        return dirs or None
+    return None
+
+
+CWDS = working_dirs()
+
+
+def in_use(p):
+    if CWDS is None:
+        return True
+    return any(c == p or c.startswith(p + "/") for c in CWDS)
+
+
+def named_in():
+    """Text of your scripts, settings and scheduled jobs: a worktree one of them names is somebody's standing folder."""
+    files = []
+    for pat in (f"{HOME}/.local/bin/*", f"{HOME}/.config/jarvis/*", f"{HOME}/.config/jarvis/*/*",
+                f"{HOME}/.config/systemd/user/*", f"{HOME}/Library/LaunchAgents/*.plist"):
+        files += glob.glob(pat)
+    out = []
+    for f in files:
+        name = os.path.basename(f)
+        if name == "jarvis-tidy" or ".bak" in name or name.endswith("~"):
+            continue
+        try:
+            if not os.path.isfile(f) or os.path.getsize(f) > 2_000_000:
+                continue
+            out.append((name, open(f, errors="ignore").read()))
+        except OSError:
+            pass
+    return out
+
+
+NAMED = None
+
+
+def who_names(p):
+    global NAMED
+    if NAMED is None:
+        NAMED = named_in()
+    pat = re.compile(r"(?<![\w.-])" + re.escape(os.path.basename(p)) + r"(?![\w-])")
+    for name, text in NAMED:
+        if pat.search(text):
+            return name
+    return ""
+
+
+def repos():
+    roots = [ENV.get("JARVIS_WORK_DIR") or f"{HOME}/Work"]
+    roots += (os.environ.get("JARVIS_TIDY_ROOTS") or ENV.get("JARVIS_TIDY_ROOTS") or "").split()
+    seen = []
+    for r in roots:
+        r = real(r)
+        try:
+            cands = [r] + sorted(os.path.join(r, n) for n in os.listdir(r))
+        except OSError:
+            continue
+        for c in cands:
+            if os.path.isdir(os.path.join(c, ".git")) and not os.path.islink(c) and c not in seen:   # a repo's own checkout
+                seen.append(c)
+    return seen
+
+
+def worktrees(repo):
+    """The linked worktrees of a repo (never its own checkout): [{path, head, branch, locked, gone}]."""
+    rc, out = sh("git", "-C", repo, "worktree", "list", "--porcelain")
+    items = []
+    for block in out.strip().split("\n\n") if rc == 0 else []:
+        w = {"branch": "", "locked": False, "gone": False}
+        for line in block.splitlines():
+            k, _, v = line.partition(" ")
+            if k == "worktree":
+                w["path"] = v
+            elif k == "HEAD":
+                w["head"] = v
+            elif k == "branch":
+                w["branch"] = v.replace("refs/heads/", "", 1)
+            elif k == "locked":
+                w["locked"] = True
+            elif k == "prunable":
+                w["gone"] = True
+        if "path" in w:
+            items.append(w)
+    return items[1:]   # the first is the repo's own checkout
+
+
+def last_touched(p):
+    rc, gd = sh("git", "-C", p, "rev-parse", "--absolute-git-dir")
+    gd = gd.strip()
+    stamps = [p] + ([os.path.join(gd, n) for n in ("HEAD", "index", "ORIG_HEAD", "logs/HEAD")] if rc == 0 and gd else [])
+    t = 0
+    for f in stamps:
+        try:
+            t = max(t, os.lstat(f).st_mtime)
+        except OSError:
+            pass
+    return t or NOW
+
+
+def why_keep(repo, w):
+    """Why this worktree stays ("" = it can go), and whether its commit is already in dev or main."""
+    p = w["path"]
+    if w["locked"]:
+        return "locked (git worktree lock)", False
+    rc, changes = sh("git", "-C", p, "status", "--porcelain")
+    if rc != 0:
+        return "git couldn't read it", False
+    if changes.strip():
+        return "has changes that aren't committed", False
+    rc, ahead = sh("git", "-C", p, "rev-list", "--max-count=1", "HEAD", "--not", "--remotes")
+    if rc != 0 or ahead.strip():
+        return "has commits that aren't on a remote", False
+    merged = any(sh("git", "-C", p, "merge-base", "--is-ancestor", "HEAD", b)[0] == 0 for b in BASES)
+    name = who_names(p)
+    if name:
+        return f"named in {name}", merged
+    if in_use(real(p)):
+        return "in use" if CWDS is not None else "can't tell here whether it is in use", merged
+    idle = NOW - last_touched(p)
+    need = MERGED_HOURS * 3600 if merged else DAYS * 86400
+    if idle < need:
+        left = need - idle
+        wait = f"{left / 86400:.0f} more day(s)" if left >= 86400 else f"{max(1, round(left / 3600))} more hour(s)"
+        return ("its work is in dev or main; " if merged else "its work isn't in dev or main yet; ") + f"goes after {wait} untouched", merged
+    return "", merged
+
+
+def newest(p, floor):
+    """True as soon as anything inside p was changed after `floor`; also whether p holds any file at all."""
+    has_file = False
+    for root, dirs, files in os.walk(p, onerror=lambda e: None):
+        for n in files + dirs:
+            try:
+                s = os.lstat(os.path.join(root, n))
+            except OSError:
+                continue
+            if s.st_mtime > floor:
+                return True, True
+            if not stat.S_ISDIR(s.st_mode):
+                has_file = True
+    return False, has_file
+
+
+def temp_items():
+    dirs = []
+    for d in (os.environ.get("JARVIS_TIDY_TMP_DIRS") or ENV.get("JARVIS_TIDY_TMP_DIRS") or "").split() or (tempfile.gettempdir(), "/tmp"):
+        d = real(d)
+        if os.path.isdir(d) and d not in dirs:
+            dirs.append(d)
+    floor = NOW - TMP_DAYS * 86400
+    uid = os.getuid() if hasattr(os, "getuid") else None
+    out = []
+    for d in dirs:
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for n in names:
+            p = os.path.join(d, n)
+            if n.startswith(SKIP_TMP):
+                continue
+            try:
+                s = os.lstat(p)
+            except OSError:
+                continue
+            if uid is None or s.st_uid != uid or s.st_mtime > floor:
+                continue
+            if stat.S_ISDIR(s.st_mode):
+                recent, has_file = newest(p, floor)
+                if recent or not has_file or (CWDS is not None and in_use(p)):
+                    continue
+            elif not stat.S_ISREG(s.st_mode) or n.endswith(("-wal", "-shm", ".lock", ".pid", ".sock")):
+                continue   # sockets, pipes, links, a database's side files: somebody's live plumbing
+            out.append(p)
+    return out
+
+
+def chrome_copies():
+    if sys.platform != "darwin":
+        return []
+    x = os.path.join(os.path.dirname(real(tempfile.gettempdir())), "X")
+    found = [p for d in glob.glob(os.path.join(x, "com.google.Chrome*.code_sign_clone")) for p in glob.glob(os.path.join(d, "*"))]
+    if not found or sh("pgrep", "-f", "Google Chrome")[0] == 0:
+        return []
+    return found
+
+
+def remove_path(p):
+    try:
+        if os.path.isdir(p) and not os.path.islink(p):
+            shutil.rmtree(p, ignore_errors=True)
+        else:
+            os.unlink(p)
+    except OSError:
+        pass
+    return not os.path.lexists(p)
+
+
+def main():
+    lock = None
+    if not DRY:
+        import fcntl
+        os.makedirs(f"{HOME}/.local/state/jarvis", exist_ok=True)
+        lock = open(f"{HOME}/.local/state/jarvis/tidy.lock", "a")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return 0   # another tidy is running
+    lines, kept, freed, n_wt, n_tmp = [], [], 0, 0, 0
+    verb = "would remove" if DRY else "removed"
+
+    for repo in repos():
+        wts = worktrees(repo)
+        if not wts:
+            continue
+        sh("git", "-C", repo, "fetch", "--quiet", "origin", timeout=90)   # so "already in dev or main" is today's answer
+        for w in wts:
+            p = w["path"]
+            if w["gone"] or not os.path.isdir(p):
+                continue
+            why, merged = why_keep(repo, w)
+            label = f"{short(p)} ({w['branch'] or 'no branch'})"
+            if why:
+                kept.append(f"  kept     {label}: {why}")
+                continue
+            size = kb(p)
+            if not DRY:
+                sh("git", "-C", repo, "worktree", "remove", p, timeout=900)
+                if os.path.exists(p):
+                    kept.append(f"  kept     {label}: git wouldn't remove it (git worktree remove)")
+                    continue
+            n_wt += 1; freed += size
+            lines.append(f"  {verb}  {label}, {'in dev or main' if merged else 'pushed, untouched for a week or more'}, {gb(size)}")
+        if not DRY:
+            sh("git", "-C", repo, "worktree", "prune")
+
+    extra = (temp_items() if TMP_ON else []) + chrome_copies()
+    tmp_kb = 0
+    for p in extra:
+        size = kb(p)
+        if DRY or remove_path(p):
+            n_tmp += 1; tmp_kb += size
+            if VERBOSE and size >= 51200:   # name the big ones; the rest are in the count
+                lines.append(f"  {verb}  {short(p)}, {gb(size)}")
+    freed += tmp_kb
+
+    if QUIET:
+        return 0
+    free = shutil.disk_usage(HOME).free / 1e9
+    if n_wt or n_tmp:
+        what = []
+        if n_wt:
+            what.append(f"{n_wt} finished worktree{'s' if n_wt != 1 else ''}")
+        if n_tmp:
+            what.append(f"{n_tmp} old temp item{'s' if n_tmp != 1 else ''}")
+        print(f"jarvis-tidy: {verb} {' and '.join(what)}, {gb(freed)}; {free:.0f} GB free{'' if DRY else ' now'}.")
+    else:
+        print(f"jarvis-tidy: nothing to remove; {free:.0f} GB free.")
+    for line in lines + (kept if VERBOSE else []):
+        print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
