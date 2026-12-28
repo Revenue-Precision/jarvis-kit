@@ -9,6 +9,8 @@
   - `no-model-guard.cjs`: preload into a server or test run (`NODE_OPTIONS=--require …`); logs outbound hosts and refuses model hosts and live Stripe keys.
   - `loop-sheet.py`: the screen sheet (`screens/index.html`): every picture with its marks drawn over it and its measured problems.
   - `loop-baseline`: run a command on another commit of the same checkout and always switch back (no worktree).
+  - `loop-report`: how long each job took, its tokens, rounds, BLOCKs, verdict and score; totals, medians and the slowest steps with the likely reason, over run folders and jarvis-loop's cards (`--days N`, `--json`, `job RUN`, `line` for the morning brief).
+  - `loop-status`: a live view of the loop's jobs (running units, each run folder's state, repo and branch, latest step); `watch -c -n 10 ~/.claude/loop-bin/loop-status`.
   - `next-normalise.py`: a Next.js build's pages with hashes taken out, for "pages unchanged" checks.
 - `projects/`: one profile per product (gate, how to run it locally, what can't be done here, delivery).
 - `link.sh`: links them into `~/.claude/agents` and `~/.claude/skills` for this user; never overwrites a different file (`--dry-run`, `--check`, `--remove`).

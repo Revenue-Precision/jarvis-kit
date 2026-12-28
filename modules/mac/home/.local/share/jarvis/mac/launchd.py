@@ -25,7 +25,8 @@ TRANSIENT = STATE / "launchd"                # started but not enabled: this log
 RUN = STATE / "run"                          # <unit>.pid for systemd-run stand-ins
 LOGS = HOME / ".local/state/jarvis/logs"
 RAN = HOME / ".local/state/jarvis/ran"       # <base>: touched each time launchd starts the job (see RAN_SH)
-RAN_SH = STATE / "ran.sh"                    # BASH_ENV of every job: the start stamp, for the Agents view
+RAN_SH = STATE / "ran.sh"                    # BASH_ENV of every job: the start stamp, and one computer an hour
+BYHAND = STATE / "byhand"                    # <base>: somebody started it just now, so it isn't a scheduled run
 PREFIX = "com.jarvis."
 DAYS = {"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6}
 
@@ -222,6 +223,8 @@ def build(base, triggers=None, path=None):
         elif f"{base}.service" in triggers and svc.get("Install", {}).get("WantedBy"):
             d["RunAtLoad"] = True
     if f"{base}.timer" in triggers:
+        if not runs_in_bash(argv[0]):   # ran.sh asks jarvis-claim first; what isn't bash is started by one that reads it
+            d["ProgramArguments"] = ["/bin/bash", "-c", 'exec "$@"', base, *argv]
         T = parse_unit(UNITS / f"{base}.timer").get("Timer", {})
         cal = []
         for expr in T.get("OnCalendar", []):
@@ -244,16 +247,36 @@ def build(base, triggers=None, path=None):
     return d
 
 
+def runs_in_bash(prog):
+    """Is this program a bash script (which reads BASH_ENV, so ran.sh, before its first line)?"""
+    try:
+        with open(prog, "rb") as f:
+            line = f.readline(200)
+    except OSError:
+        return True   # not there: launchd's own error says it best
+    return line.startswith(b"#!") and any(w.endswith(b"bash") for w in line[2:].split()[:2])
+
+
 def plist_bytes(d):
     return plistlib.dumps(d, sort_keys=True)
 
 
 def write_ran_sh():
     """The few lines every job's bash reads first (BASH_ENV): touch the job's start stamp, then forget both names so
-    nothing the job starts touches it again. A job that isn't a bash script (none of the kit's) leaves no stamp."""
+    nothing the job starts touches it again. A run its timer started (launchd doesn't say what did: the enabled list has
+    the timer, and start() left no mark) asks jarvis-claim whether another computer has this hour's run, and ends there
+    when it has; any other answer, or none, and the job goes on."""
     text = ('# Jarvis for Mac (launchd.py): note when launchd started this job, for the Agents view\n'
             'if [ -n "${JARVIS_RAN:-}" ]; then mkdir -p "${JARVIS_RAN%/*}" 2>/dev/null && : > "$JARVIS_RAN" 2>/dev/null; fi\n'
-            'unset JARVIS_RAN BASH_ENV\n')
+            '_ran=${JARVIS_RAN##*/}; unset JARVIS_RAN BASH_ENV\n'
+            '# an agent that is on on several computers runs on one of them each hour (jarvis-claim --help)\n'
+            f'_hand="{BYHAND}/$_ran"\n'
+            'if [ -z "$_ran" ]; then :\n'
+            'elif [ -n "$(find "$_hand" -mmin -1 2>/dev/null)" ]; then rm -f "$_hand"   # started by hand\n'
+            f'elif grep -qxF "$_ran.timer" "{ENABLED}" 2>/dev/null; then\n'
+            '  "$HOME/.local/bin/jarvis-claim" check "$_ran" "$_ran.timer"; [ $? -eq 75 ] && exit 0\n'
+            'fi\n'
+            'unset _ran _hand\n')
     try:
         if not RAN_SH.is_file() or RAN_SH.read_text() != text:
             STATE.mkdir(parents=True, exist_ok=True)
@@ -332,6 +355,10 @@ def install(base, now=True):
 def start(base):
     """systemctl start: run it now. A unit that isn't enabled is loaded for this login only."""
     write_ran_sh()
+    try:
+        BYHAND.mkdir(parents=True, exist_ok=True); (BYHAND / base).touch()
+    except OSError:
+        pass
     if not loaded(base):
         dst = AGENTS / f"{PREFIX}{base}.plist"
         if not dst.exists():

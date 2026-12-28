@@ -79,8 +79,12 @@ transcribe() {
     [[ $stt == typewhisper ]] && echo "[$(date '+%F %T')] TypeWhisper didn't answer (is it open, with a model downloaded?): trying whisper.cpp" >> "$LOG"
   fi
   bin=$(command -v whisper-cli || command -v whisper-cpp || true)
-  model=$HOME/.local/share/jarvis/whisper/ggml-${JARVIS_STT_MODEL:-base}.bin
-  [[ -s $model ]] || model=$(ls "$HOME"/.local/share/jarvis/whisper/ggml-*.bin 2>/dev/null | head -1)
+  # JARVIS_STT_MODEL names one; otherwise the most accurate one downloaded (large-v3-turbo, then base, then any)
+  model=""
+  for m in ${JARVIS_STT_MODEL:-} large-v3-turbo-q5_0 large-v3-turbo base; do
+    [[ -s $HOME/.local/share/jarvis/whisper/ggml-$m.bin ]] && { model=$HOME/.local/share/jarvis/whisper/ggml-$m.bin; break; }
+  done
+  [[ -n $model ]] || model=$(ls "$HOME"/.local/share/jarvis/whisper/ggml-*.bin 2>/dev/null | head -1)
   if [[ -n $bin && -s $model && $stt != hear ]]; then
     # the names file biases it towards your people and products, like Superwhisper's vocabulary
     out=$("$bin" -m "$model" -f "$WAV" -nt -np -l "${JARVIS_STT_LANG:-auto}" \

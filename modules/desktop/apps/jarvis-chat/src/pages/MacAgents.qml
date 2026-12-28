@@ -312,11 +312,23 @@ Item {
             text: qsTr("Couldn't refresh: %1").arg(kit.agentsViewError)
         }
 
+        // What runs now, with a measured estimate of how long each has left (jarvis-progress).
+        AgentsProgress {
+            id: runningNow
+            framed: false
+            visible: kit.hasProgress && (kit.progress.count || 0) > 0 && !macAgents.templatesShown
+            anchors.top: problem.visible ? problem.bottom : head.bottom
+            anchors.topMargin: Mac.space.l
+            x: macAgents.inset
+            width: head.width
+            height: implicitHeight
+        }
+
         // The Map or the Cards.
         Flickable {
             id: flick
             visible: tab.mode !== "list" && !macAgents.templatesShown && tab.agents.length > 0
-            anchors.top: problem.visible ? problem.bottom : head.bottom
+            anchors.top: runningNow.visible ? runningNow.bottom : problem.visible ? problem.bottom : head.bottom
             anchors.topMargin: Mac.space.l
             anchors.left: parent.left
             anchors.right: parent.right
@@ -413,7 +425,7 @@ Item {
         Flickable {
             id: listFlick
             visible: tab.mode === "list"
-            anchors.top: problem.visible ? problem.bottom : head.bottom
+            anchors.top: runningNow.visible ? runningNow.bottom : problem.visible ? problem.bottom : head.bottom
             anchors.topMargin: Mac.space.l20
             anchors.left: parent.left
             anchors.right: parent.right

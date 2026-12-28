@@ -1,0 +1,95 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "amparo",
+  "title": "Amparo (an ERP with an AI assistant for Portuguese small and medium businesses)",
+  "enabled": true,
+  "priority": 5,
+  "loop_product": "amparo",
+  "repo": "Revenue-Precision/amparo",
+  "checkout": "~/Work/amparo",
+  "base": "dev",
+  "owner": "Sam",
+  "reviewer": "",
+  "days": [
+    1
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "unknown: a demo request is only a mailto link, so nothing is stored. In use: a client's saved work is a row in amparo.audit_log",
+  "revenue_metric": "client organisations with work saved that week (distinct org_id in amparo.audit_log, our own staff left out)",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "PT",
+      "language": "pt, en",
+      "site": "https://amparo.revenueprecision.com",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "amparo",
+        "note": "Client data: counts only, never contents. amparo.audit_log holds org_id, actor_user_id, action, entity_type and created_at; also before/after, which must not be read. Not verified which migrations are applied."
+      },
+      "search_console": "unknown: not verified",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "/plataforma (staff only; /admin is each client's own settings page)",
+    "tabs": [
+      "Organizações",
+      "Relatos de problemas"
+    ],
+    "never": [
+      "Nova organização",
+      "joining an organisation",
+      "inviting a member",
+      "Módulos (switches a client's modules)",
+      "marking a problem report as dealt with",
+      "anything under /gestao, /assistente or the client's own screens (real client data, invoices, insurer portals)"
+    ],
+    "read_api": "none yet: /api/platform and /api/platform/feedback need a signed-in staff account; read the tables",
+    "agent_login": "none yet"
+  },
+  "tables": [
+    "amparo.audit_log",
+    "amparo.orgs",
+    "amparo.members",
+    "amparo.feedback_reports"
+  ],
+  "funnel": [
+    {
+      "step": "site visit",
+      "event": "unknown: no visit events"
+    },
+    {
+      "step": "demo request",
+      "event": "unknown: mailto only, no event"
+    },
+    {
+      "step": "organisation created",
+      "event": "row in amparo.orgs"
+    },
+    {
+      "step": "work saved",
+      "event": "row in amparo.audit_log"
+    },
+    {
+      "step": "problem reported",
+      "event": "row in amparo.feedback_reports"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [
+    "/contact: a short form instead of the mailto link (once visits and requests are recorded)"
+  ],
+  "consent": {
+    "transactional": "account, invoice and service emails: always",
+    "marketing": "opt-in only (Portugal: Lei 41/2004), unsubscribe in every message"
+  },
+  "follow_up_flows": [
+    "demo asked for, no meeting booked (once requests are recorded)"
+  ],
+  "scheduler": "our own servers, never Vercel crons"
+}

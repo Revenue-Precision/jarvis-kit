@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# jarvis-gh-token-env: read the GitHub CLI token from the keyring ONCE at login and put it in the
+# systemd user manager's environment (memory only, never written to disk), so every Jarvis timer,
+# agent and gh call started by systemd uses GH_TOKEN instead of hitting gnome-keyring per call.
+#
+# Why: gnome-keyring 51.1 aborts (SIGABRT) when a client opens a Secret Service session
+# and disconnects before the daemon answers (plain_negotiate returns FALSE with no error -> NULL
+# output -> GLib 2.90 g_error). gh asks the keyring on every call, so its many short-lived calls
+# (often killed by subprocess timeouts, or giving up under swap pressure) kept crashing the keyring
+# (several times a week).
+#
+# Undo: systemctl --user disable --now jarvis-gh-token-env.service && systemctl --user unset-environment GH_TOKEN
+# Opt-in (off by default): systemctl --user enable --now jarvis-gh-token-env.service
+case "${1:-}" in -h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 0;; esac   # --help prints the usage above and starts nothing
+set -u
+for i in 1 2 3 4 5 6; do
+  tok=$(gh auth token -h github.com 2>/dev/null) && [ -n "$tok" ] && break
+  tok=""; sleep 5
+done
+[ -n "$tok" ] || { echo "gh token not available; leaving gh on the keyring"; exit 0; }
+systemctl --user set-environment GH_TOKEN="$tok"
+echo "GH_TOKEN set for user services"

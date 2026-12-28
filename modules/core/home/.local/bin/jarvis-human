@@ -192,13 +192,52 @@ def clean(text):
     return text, url
 
 
+# Lines a tool printed into the report ("WARNING: couldn't restore the stash…"), not steps for anyone.
+LOG_NOISE = re.compile(r"^\s*(?:[-*+]\s+)?(?:\[?(?:WARNING|WARN|ERROR|FATAL|INFO|DEBUG|NOTICE)\]?:|Traceback \(most recent"
+                       r"|npm (?:WARN|ERR!)|[\w.-]+: (?:warning|error|fatal):)")
+# An item that says there is nothing to do.
+EMPTY = re.compile(r"^(?:none|n/?a|nil|nothing|-+|no(?:ne)?(?: (?:db|database|manual|human))? (?:steps?|decisions?|questions?|"
+                   r"actions?|migrations?)(?: (?:needed|required|for (?:you|now)|this time))?|nothing (?:needed|required|to do|"
+                   r"for (?:you|now)|this time)|not needed)[.!]?$", re.I)
+# A bare list entry ("PT shop: supabase/migrations/0032_x.sql", "France: run x.sql"): part of a step, not one.
+FRAGMENT = re.compile(r"^[^.:]{1,40}:\s*(?:(?:run|apply)\s+)?[\w./@-]+[.;]?$", re.I)
+LEADS_IN = re.compile(r"(:|\b(?:below|following|listed|these|each of))\s*\.?$|\b(?:below|following)\b", re.I)
+
+
+def is_empty_step(text):
+    return bool(EMPTY.match(clean(text)[0].strip(" *_`")))
+
+
+def join_fragments(raw):
+    """Keep a step together with the list entries that belong to it: a run of bare entries goes into the step before
+    it when that step leads into a list ("Apply the migrations below:"), else the run becomes one step."""
+    out = []   # [kind, names, heading, text, mode]: mode "" a step, "list" one that took entries
+    for r in raw:
+        prev = out[-1] if out and out[-1][2] == r[2] else None
+        if FRAGMENT.match(clean(r[3])[0]):
+            if prev and prev[4] == "list":
+                prev[3] = prev[3].rstrip().rstrip(".;") + "; " + r[3]
+                continue
+            if prev and LEADS_IN.search(clean(prev[3])[0]):
+                prev[3] = prev[3].rstrip() + ("" if prev[3].rstrip().endswith(":") else ":") + " " + r[3]
+                prev[4] = "list"
+                continue
+            out.append(list(r) + ["list"])
+            continue
+        out.append(list(r) + [""])
+    return [r[:4] for r in out]
+
+
 def steps_in(markdown, who):
     """[(kind, text, url, heading)] for who, from one report: the bullets under a human-steps heading (or its
-    paragraphs, when it has no bullets), up to the next heading at the same level or above."""
+    paragraphs, when it has no bullets), up to the next heading at the same level or above. A bullet keeps its
+    sub-bullets and wrapped lines; a paragraph after a blank line isn't glued onto the bullet before it; "None." and
+    tool output (WARNING: …) are left out; bare list entries stay with their step."""
     raw = []            # [kind, names, heading, text]
     sect = None         # (kind, names, level, heading)
     item = None
     para = []
+    blank = False
 
     def close_item():
         nonlocal item
@@ -231,24 +270,29 @@ def steps_in(markdown, who):
                 sect = None
             if found:
                 sect = (found[0], found[1], level, title.strip("*: "))
+            blank = False
             continue
         if not sect:
+            continue
+        if LOG_NOISE.match(line):
             continue
         bm = BULLET.match(line)
         if bm and len(bm.group(1)) <= 1:
             close_item()
             para = []
             item = [sect[0], sect[1], sect[3], bm.group(2)]
-        elif line.strip() and item:
-            item[3] += " " + line.strip()
+        elif line.strip() and item and (not blank or line[:2] == "  " or line[:1] == "\t"):
+            item[3] += " " + (bm.group(2) if bm else line.strip())
         elif line.strip():
+            close_item()
             para.append(line.strip())
         elif para:
             close_para()
+        blank = not line.strip()
     close_item()
 
     out = []
-    for kind, names, heading, text in raw:
+    for kind, names, heading, text in join_fragments([r for r in raw if not is_empty_step(r[3])]):
         owners = names
         # "Name: …" in a section for several people belongs to that person.
         m = re.match(r"^\**([A-Z][\w'-]{1,20})\**\s*:\**\s+(.*)$", text)
@@ -259,7 +303,7 @@ def steps_in(markdown, who):
             continue
         t, url = clean(text)
         # "Still open from before: …" repeats steps an earlier report already gave.
-        if len(t) >= 4 and not re.match(r"^(still (open|waiting|pending)|as before|reminder)\b", t, re.I):
+        if len(t) >= 4 and not EMPTY.match(t) and not re.match(r"^(still (open|waiting|pending)|as before|reminder)\b", t, re.I):
             out.append((kind, t, url, heading))
     return out
 
@@ -451,6 +495,7 @@ def loop_view(r):
              "asks": asks, "feedback": (qa.get("feedback") or "")[:600]}
     if r.get("blocked"):
         why = {"person": "the agent needs your answer", "attempts": "the loop gave up after its attempts",
+               "money": "it changes a price or costs money: done = yes, or answer no",
                "size": "it's size L: split it, or unblock it to build it as it is"}.get(qa.get("blocked_reason"), "")
         detail = "\n".join(f"- {a}" for a in asks) or (qa.get("feedback") or "The loop stopped: see the card's comments.")[:600]
         return ("unblock", f"Unblock {code}: {title}", r.get("pr_url") or "", (why + "\n" if why else "") + detail,
@@ -462,8 +507,16 @@ def loop_view(r):
     return None
 
 
+# Agent-loop steps (migrations, keys, merges, release checks) are Jarvis's own work since 19 Dec 2026: he applies
+# migrations and releases himself, so they no longer land in a person's For you. A loop card that truly needs a
+# person still shows once, as its "Unblock" or "Review and merge" item (loop_view).
+LOOP_STEPS_IN_FOR_YOU = False
+
+
 def loop_steps(d, rows, who):
     """Copy the agent's steps for you on loop cards (qa.human) into your list once. Returns how many."""
+    if not LOOP_STEPS_IN_FOR_YOU:
+        return 0
     seen, added = set(d["scanned"]), 0
     for r in rows:
         qa = qa_of(r)
@@ -495,6 +548,8 @@ def items(d, rows):
     out = []
     for t in d["tasks"]:
         if t.get("owner") == "claude":
+            continue
+        if t.get("source") == "loop" and not LOOP_STEPS_IN_FOR_YOU:
             continue
         out.append({"uid": uid_of(t), "text": t["text"], "source": t.get("source", "manual"), "kind": t.get("kind", "step"),
                     "project": t.get("project", ""), "ref": t.get("ref", ""), "url": t.get("url", ""),

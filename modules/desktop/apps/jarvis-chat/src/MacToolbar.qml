@@ -27,6 +27,11 @@ Item {
     Accessible.role: Accessible.ToolBar
     Accessible.name: qsTr("Toolbar")
 
+    // the empty band moves the window (drag) and zooms it (double-click)
+    MacWindowDrag {
+        anchors.fill: parent
+    }
+
     Row {
         id: lead
         anchors.left: parent.left

@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# jarvis-hub-notify — post an update to a Hub channel's Notifications tab, not its conversation.
+#
+#   jarvis-hub-notify <channel> "<title>" [--body TEXT] [--link URL] [--kind info|digest|alert|sale] [--id ID]
+#   jarvis-hub-notify --check <channel>     is this channel connected? (exit 0 = yes)
+#   jarvis-hub-notify --dry-run <channel> "<title>" …   print what would be sent, send nothing
+#
+# Agents and jobs use this for their "what I did" lines (a PR opened, a run finished), so the team's chat stays
+# for people. The Hub's own post_message is still the way to talk to someone.
+#
+# Each channel needs its own token: in the Hub, open the channel › Notifications › Connect a product, name it
+# "Jarvis", and put the token it shows (once) in ~/.config/jarvis/secrets.env as
+#   JARVIS_HUB_FEED_<CHANNEL>="…"     e.g. JARVIS_HUB_FEED_PROJECT_ATILIA for #project-atilia
+# The Hub's address comes from JARVIS_HUB_URL, else from JARVIS_HUB_MCP_URL (…/api/mcp) in secrets.env or
+# the "hub" server in ~/.claude.json.
+#
+# Exit: 0 posted (or already posted: same --id), 2 usage, 3 channel not connected (no token), 1 the Hub refused.
+set -uo pipefail
+
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
+SECRETS=${JARVIS_SECRETS_FILE:-$HOME/.config/jarvis/secrets.env}
+KIT_ENV=${JARVIS_KIT_ENV:-$HOME/.config/jarvis/kit.env}
+
+getvar() {   # NAME: from the environment, then secrets.env, then kit.env (plain KEY=value lines, never sourced)
+  local name=$1 f v
+  [[ -n ${!name:-} ]] && { printf '%s' "${!name}"; return 0; }
+  for f in "$SECRETS" "$KIT_ENV"; do
+    [[ -r $f ]] || continue
+    v=$(grep -E "^(export )?$name=" "$f" | tail -1 | cut -d= -f2-)
+    v=${v%\"}; v=${v#\"}; v=${v%\'}; v=${v#\'}
+    [[ -n $v ]] && { printf '%s' "$v"; return 0; }
+  done
+  return 1
+}
+
+hub_url() {
+  local u
+  u=$(getvar JARVIS_HUB_URL) && { printf '%s' "${u%/}"; return 0; }
+  u=$(getvar JARVIS_HUB_MCP_URL) || u=$(python3 -I -c 'import json,os,sys
+try: print(json.load(open(os.path.expanduser("~/.claude.json")))["mcpServers"]["hub"]["url"])
+except Exception: sys.exit(1)' 2>/dev/null) || return 1
+  u=${u%/}; printf '%s' "${u%/api/mcp}"
+}
+
+DRY=0 CHECK=0 KIND=info BODY="" LINK="" ID="" ARGS=()
+while (($#)); do
+  case $1 in
+    -h|--help) usage 0 ;;
+    --dry-run) DRY=1 ;;
+    --check) CHECK=1 ;;
+    --body) BODY=${2-}; shift ;;
+    --link) LINK=${2-}; shift ;;
+    --kind) KIND=${2-}; shift ;;
+    --id) ID=${2-}; shift ;;
+    --) shift; ARGS+=("$@"); break ;;
+    -*) echo "jarvis-hub-notify: unknown option $1" >&2; exit 2 ;;
+    *) ARGS+=("$1") ;;
+  esac
+  shift
+done
+CHANNEL=${ARGS[0]:-}; CHANNEL=${CHANNEL#\#}
+[[ -n $CHANNEL ]] || usage
+VAR=JARVIS_HUB_FEED_$(printf '%s' "$CHANNEL" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_')
+TOKEN=$(getvar "$VAR") || TOKEN=""
+
+if ((CHECK)); then
+  [[ -n $TOKEN ]] && { echo "#$CHANNEL is connected ($VAR)"; exit 0; }
+  echo "#$CHANNEL isn't connected: in the Hub, #$CHANNEL › Notifications › Connect a product, then $VAR=\"<token>\" in $SECRETS"; exit 3
+fi
+TITLE=${ARGS[1]:-}
+[[ -n $TITLE ]] || usage
+case $KIND in info|digest|alert|sale) ;; *) echo "jarvis-hub-notify: --kind is info, digest, alert or sale" >&2; exit 2 ;; esac
+
+PAYLOAD=$(KIND=$KIND TITLE=$TITLE BODY=$BODY LINK=$LINK ID=$ID python3 -I -c 'import json,os
+p={"kind":os.environ["KIND"],"title":os.environ["TITLE"]}
+for k,e in (("body","BODY"),("link","LINK"),("id","ID")):
+    if os.environ[e]: p[k]=os.environ[e]
+print(json.dumps(p))')
+
+if ((DRY)); then
+  echo "would post to #$CHANNEL's Notifications tab ($( [[ -n $TOKEN ]] && echo "token from $VAR" || echo "NOT connected: no $VAR")):"
+  echo "$PAYLOAD"; exit 0
+fi
+if [[ -z $TOKEN ]]; then
+  echo "jarvis-hub-notify: #$CHANNEL isn't connected (no $VAR in $SECRETS). Nothing was posted." >&2
+  echo "  In the Hub: #$CHANNEL › Notifications › Connect a product › name it Jarvis, then add $VAR=\"<token>\"." >&2
+  exit 3
+fi
+BASE=$(hub_url) || { echo "jarvis-hub-notify: no Hub address (set JARVIS_HUB_URL in kit.env)" >&2; exit 1; }
+
+# the token goes in on stdin, so it never shows in the list of running programs
+OUT=$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | curl -sS --connect-timeout 5 --max-time 30 -K - \
+        -H 'Content-Type: application/json' --data-binary "$PAYLOAD" -w '\n%{http_code}' "$BASE/api/channel-notifications" 2>&1)
+CODE=${OUT##*$'\n'}; RESP=${OUT%$'\n'*}
+case $CODE in
+  200|201) echo "posted to #$CHANNEL › Notifications"; exit 0 ;;
+  401) echo "jarvis-hub-notify: the Hub doesn't know $VAR's token (removed in the Notifications tab?): connect it again" >&2 ;;
+  *) echo "jarvis-hub-notify: the Hub said $CODE: $RESP" >&2 ;;
+esac
+exit 1

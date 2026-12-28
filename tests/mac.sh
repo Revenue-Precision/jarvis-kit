@@ -18,8 +18,12 @@ set -uo pipefail
 # Everything here is a team install (work module, kit rules, automatic updates, folder trust), as every install was
 # before the choice existed. tests/mac/checks_outside.sh installs the other kind, an outside install.
 export JARVIS_TEAM=1
+# Started from inside Claude Code (the sweep's `claude -p`), CLAUDE_CODE_ENTRYPOINT=sdk-cli would make the session and
+# permission hooks under test treat every pretend session as a headless job: start from no Claude session.
+for _v in $(compgen -e | grep -E '^CLAUDE'); do unset "$_v"; done
 export PYTHONDONTWRITEBYTECODE=1   # the Lua checks import tests/mac/luaenv.py: no __pycache__ left in the kit
 KIT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+. "$KIT/tests/lib.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-mac-test.XXXXXX"); H=$T/home; FAKE=$T/fake; mkdir -p "$H" "$FAKE"
 trap '[ -n "${JARVIS_TEST_KEEP:-}" ] && echo "kept: $T" || rm -rf "${T:?}"' EXIT
 pass=0; fail=0
@@ -369,6 +373,15 @@ mkdir -p "$H/.local/share/jarvis/whisper"; echo model > "$H/.local/share/jarvis/
 sleep 1; : > "$FAKE_STATE/claude.log"
 M "$B/voice-command" file "$T/cmd.wav" >/dev/null 2>&1; sleep 0.5
 check "speech → whisper.cpp → cleaned text → Claude" "grep -q -- '-m $H/.local/share/jarvis/whisper/ggml-base.bin -f' '$FAKE_STATE/whisper.log' && grep -q '> Open Safari\\.\$' '$H/.local/state/voice-command/log.txt'"
+# the more accurate model, once downloaded, is the one used; JARVIS_STT_MODEL still picks one by name
+echo model > "$H/.local/share/jarvis/whisper/ggml-large-v3-turbo-q5_0.bin"; : > "$FAKE_STATE/whisper.log"
+M "$B/voice-command" file "$T/cmd.wav" >/dev/null 2>&1; sleep 0.5
+check "with large-v3-turbo downloaded, whisper.cpp uses it rather than base" "grep -q -- '-m $H/.local/share/jarvis/whisper/ggml-large-v3-turbo-q5_0.bin -f' '$FAKE_STATE/whisper.log'"
+: > "$FAKE_STATE/whisper.log"; M env JARVIS_STT_MODEL=base "$B/voice-command" file "$T/cmd.wav" >/dev/null 2>&1; sleep 0.5
+check "...and JARVIS_STT_MODEL=base still picks the small one" "grep -q -- '-m $H/.local/share/jarvis/whisper/ggml-base.bin -f' '$FAKE_STATE/whisper.log'"
+rm -f "$H/.local/share/jarvis/whisper/ggml-large-v3-turbo-q5_0.bin"
+M "$KIT/bin/jarvis-kit" setup-stt --dry-run > "$T/stt-dry.log" 2>&1
+check "jarvis-kit setup-stt --dry-run on a Mac: large-v3-turbo with its checksum; nothing downloaded" "grep -q 'ggml-large-v3-turbo-q5_0.bin' '$T/stt-dry.log' && [ ! -e '$H/.local/share/jarvis/whisper/ggml-large-v3-turbo-q5_0.bin' ] && grep -q 394221709cd5ad1f '$KIT/bin/jarvis-kit'"
 check "jarvis-mac asks Hammerspoon and prints the answer" "[ \"\$(M '$B/jarvis-mac' ping)\" = pong ] && M '$B/jarvis-mac' active --json | jq -e '.app == \"Safari\"'"
 check "jarvis-mac: an error from Hammerspoon is exit 1 with the reason" "! M '$B/jarvis-mac' explode 2>'$T/err' && grep -q 'it broke' '$T/err'"
 check "jarvis-mac never hands its own input to hs (a loop that calls it keeps its lines)" "[ \"\$(printf 'a\nb\nc\n' | while read -r _l; do M '$B/jarvis-mac' ping; done | grep -c pong)\" = 3 ]"

@@ -1,0 +1,101 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "a4u",
+  "title": "Aromas4U (a client's gourmet hamper, wine and cheese site, with the admin its team uses for catalogue, articles and leads)",
+  "enabled": true,
+  "priority": 7,
+  "loop_product": "a4u",
+  "repo": "Revenue-Precision/a4u",
+  "checkout": "~/Work/a4u",
+  "base": "dev",
+  "owner": "Sam",
+  "reviewer": "",
+  "days": [
+    3
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "a new row in public.leads (contact form and quote request; a quote carries meta.quote); visitor_sessions.converted = true marks the session when the visitor accepted analytics",
+  "revenue_metric": "quote and contact requests per week (rows in public.leads)",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "PT",
+      "language": "pt, en, es, fr",
+      "site": "https://aromas4u.pt",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "public",
+        "note": "The client's own Supabase project; no db_env is named in jarvis-kit's docs. visitor_sessions covers only visitors who accepted analytics, page_hits counts the rest without an identifier"
+      },
+      "search_console": "sc-domain:aromas4u.pt",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "/admin",
+    "tabs": [
+      "Painel",
+      "Produtos",
+      "Cabazes",
+      "Journal",
+      "Imagens",
+      "Leads",
+      "Visitantes",
+      "Insights",
+      "Mensagens",
+      "Definições"
+    ],
+    "never": [
+      "Gerar com IA (paid AI)",
+      "Embelezar com IA (paid AI)",
+      "Publicar no Journal (goes live on the client's site)",
+      "Enviar agora in the follow-up queue (main only: emails a real person)",
+      "Follow-up automático switch (main only: emails real people)"
+    ],
+    "read_api": "none yet: read the tables",
+    "agent_login": "none yet"
+  },
+  "tables": [
+    "leads",
+    "contact_messages",
+    "visitor_sessions",
+    "page_hits",
+    "products",
+    "cabazes",
+    "journal_entries",
+    "site_settings"
+  ],
+  "funnel": [
+    {
+      "step": "landing",
+      "event": "page_view (in visitor_sessions.journey); page_hits row when analytics was not accepted"
+    },
+    {
+      "step": "quote or contact sent",
+      "event": "lead_submitted, plus a row in leads"
+    },
+    {
+      "step": "opened the quote form",
+      "event": "unknown: no event for opening the form"
+    },
+    {
+      "step": "order",
+      "event": "unknown: orders are not recorded in this repo"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [
+    "/cabazes-empresas: quote button wording and position → leads with meta.quote",
+    "article call-to-action after the second section → leads"
+  ],
+  "consent": {
+    "transactional": "replies to a quote or contact request: always",
+    "marketing": "opt-in only, with unsubscribe (Portugal: Lei 41/2004); the client decides what is sent to its customers"
+  },
+  "follow_up_flows": [],
+  "scheduler": "our own servers, never Vercel crons"
+}

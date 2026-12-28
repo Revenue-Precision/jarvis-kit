@@ -61,9 +61,14 @@ py_minor() { "$1" -c 'import sys; print(sys.version_info[1])' 2>/dev/null; }
 pick_py() {   # pick_py [max minor]: python3, or the newest python3.N <= max when python3 is newer (wheels lag new Pythons)
   local max=${1:-99} n
   command -v python3 >/dev/null || return 1
-  n=$(py_minor python3); [ -n "$n" ] && [ "$n" -le "$max" ] && { echo python3; return; }
-  for ((n = max; n >= 9; n--)); do command -v "python3.$n" >/dev/null && { echo "python3.$n"; return; }; done
+  n=$(py_minor python3); [ -n "$n" ] && [ "$n" -le "$max" ] && py_native python3 && { echo python3; return; }
+  for ((n = max; n >= 9; n--)); do command -v "python3.$n" >/dev/null && py_native "python3.$n" && { echo "python3.$n"; return; }; done
   return 1
+}
+py_native() {   # py_native <python>: false for an Intel Python on an Apple Silicon Mac (an old /usr/local Homebrew under
+  # Rosetta): pip finds no wheels for most packages there, so the venv would be made but stay empty
+  [ "$(uname -m)" = arm64 ] || return 0
+  "$1" -c 'import platform, sys; sys.exit(platform.machine() != "arm64")' 2>/dev/null
 }
 venv_setup() {   # venv_setup <dir> [--py-max N] <pip packages...>
   local d=$1 max=99 py; shift
@@ -74,9 +79,16 @@ venv_setup() {   # venv_setup <dir> [--py-max N] <pip packages...>
   local vpy=$d/venv/bin/python; is_windows && vpy=$d/venv/Scripts/python.exe   # Windows venvs keep it in Scripts
   if [ -x "$vpy" ] && [ "$(py_minor "$vpy")" -gt "$max" ]; then
     info "rebuilding $d/venv with $py (its Python is too new for these packages)"; run rm -rf "$d/venv"
+  elif [ -x "$vpy" ] && ! py_native "$vpy"; then
+    info "rebuilding $d/venv with $py (its Python is an Intel one, running under Rosetta)"; run rm -rf "$d/venv"
   fi
-  [ -x "$vpy" ] || run "$py" -m venv "$(is_windows && cygpath -w "$d/venv" || echo "$d/venv")"
-  run "$vpy" -m pip install --upgrade "$@"
+  local fresh=0
+  [ -x "$vpy" ] || { run "$py" -m venv "$(is_windows && cygpath -w "$d/venv" || echo "$d/venv")" && fresh=1; }
+  if ! run "$vpy" -m pip install --upgrade "$@"; then
+    # a venv without its packages looks set up (its python is there) and its service would fail at every start
+    [ "$fresh" = 1 ] && run rm -rf "$d/venv"
+    die "couldn't install $* with $py (see pip's message above)"
+  fi
 }
 fetch() {   # fetch <url> <dest> [sha256]: with a checksum, a download that doesn't match it is deleted, not used
   [ -s "$2" ] && { ok "have $(basename "$2")"; return 0; }
@@ -302,7 +314,9 @@ doctor)
   else
     [ "$stt" = typewhisper ] && note "TypeWhisper isn't open, or its API is off: open it, or run jarvis-kit setup-typewhisper. Until then Jarvis uses whisper.cpp"
     chk "whisper.cpp (turns your speech into text, on this Mac)" "command -v whisper-cli || command -v whisper-cpp" "brew install whisper-cpp"
-    chk "its speech model is downloaded" "ls '$HOME'/.local/share/jarvis/whisper/ggml-*.bin" "run jarvis-kit setup-stt (about 150 MB, once)"
+    chk "its speech model is downloaded" "ls '$HOME'/.local/share/jarvis/whisper/ggml-*.bin" "run jarvis-kit setup-stt (about 550 MB, once)"
+    ls "$HOME"/.local/share/jarvis/whisper/ggml-*.bin >/dev/null 2>&1 && ! ls "$HOME"/.local/share/jarvis/whisper/ggml-large-v3-turbo*.bin >/dev/null 2>&1 && [ -z "$(kitlib env-get "$KIT_ENV" JARVIS_STT_MODEL 2>/dev/null)" ] \
+      && note "Jarvis hears you with the small speech model: jarvis-kit setup-stt downloads the more accurate one (about 550 MB)"
   fi
   info "Agents"
   chk "Jarvis sees your Claude Code sessions (hooks in ~/.claude/settings.json)" "grep -q jarvis-session-hook '$HOME/.claude/settings.json'" "run: python3 ~/.local/share/jarvis/mac/claude-hooks.py install"
@@ -608,12 +622,18 @@ uninstall)
 setup-voice)
   K=$HOME/.local/share/kokoro
   info "Kokoro text-to-speech in $K"
-  venv_setup "$K" --py-max 14 kokoro-onnx==0.6.1   # the version known to work with speak.py
+  venv_setup "$K" --py-max 13 kokoro-onnx==0.6.1   # the version known to work with speak.py
   fetch https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx "$K/kokoro-v1.0.onnx"
   fetch https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin "$K/voices-v1.0.bin"
-  [ "$DRY" = 1 ] || { "$HOME/.local/bin/say" "Hello. Jarvis can talk now." && ok "spoke a test line"; } ;;
+  if [ "$DRY" != 1 ]; then   # the voice itself must answer: say alone can't tell, it falls back to the Mac's voice
+    "$K/venv/bin/python" "$K/speak.py" "${JARVIS_VOICE:-af_heart}" "Hello. Jarvis can talk now." 2>/dev/null | sox -q -t raw -r 24000 -c 1 -e floating-point -b 32 - -d 2>/dev/null \
+      && [ "${PIPESTATUS[0]}" = 0 ] && ok "spoke a test line" || warn "Jarvis's own voice didn't speak: check $K/venv, then run jarvis-kit setup-voice again"
+  fi ;;
 setup-stt)   # Mac, Windows: the local speech-to-text model for whisper.cpp (JARVIS_STT_MODEL in kit.env picks another size)
-  W=$HOME/.local/share/jarvis/whisper; [ -f "$KIT_ENV" ] && . "$KIT_ENV"; M=${JARVIS_STT_MODEL:-base}
+  # a Mac gets Whisper large-v3-turbo (quantized, about 550 MB): far fewer mishearings than base, and quick on Apple
+  # Silicon. Windows keeps base, which its CPU-only build runs fast enough. JARVIS_STT_MODEL=base brings back the small one.
+  W=$HOME/.local/share/jarvis/whisper; [ -f "$KIT_ENV" ] && . "$KIT_ENV"
+  M=${JARVIS_STT_MODEL:-$([ "$MAC" = 1 ] && echo large-v3-turbo-q5_0 || echo base)}
   info "whisper.cpp model '$M' in $W"
   run mkdir -p "$W"
   if is_windows; then
@@ -627,7 +647,12 @@ setup-stt)   # Mac, Windows: the local speech-to-text model for whisper.cpp (JAR
   else
     command -v whisper-cli >/dev/null || command -v whisper-cpp >/dev/null || warn "whisper.cpp isn't installed: $(pkg_cmd) whisper-cpp"
   fi
-  sum=""; [ "$M" = base ] && sum=60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe   # ggml-base.bin, about 148 MB
+  case $M in   # the SHA-256 Hugging Face publishes for each
+    base) sum=60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe ;;                  # about 148 MB
+    large-v3-turbo-q5_0) sum=394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2 ;;   # about 574 MB
+    large-v3-turbo) sum=1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69 ;;        # about 1.6 GB
+    *) sum="" ;;
+  esac
   fetch "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$M.bin" "$W/ggml-$M.bin" $sum && ok "speech model ready" ;;
 setup-typewhisper)   # Mac: TypeWhisper (free, open source, github.com/TypeWhisper/typewhisper-mac) turns speech into text for Jarvis
   [ "$MAC" = 1 ] || die "TypeWhisper here is for Macs"
@@ -685,10 +710,12 @@ setup-local)
   JM=$HOME/.local/bin/jarvis-models; [ -x "$JM" ] || die "jarvis-models isn't installed: run ./install.sh first"
   if [ "$MAC" = 1 ]; then memb=$(sysctl -n hw.memsize 2>/dev/null || echo 0)
   else memb=$(awk '/^MemTotal:/ {print $2 * 1024}' /proc/meminfo 2>/dev/null || echo 0); fi
-  memgb=$(( (${memb:-0} + 536870912) / 1073741824 ))
+  memgb=$(( (${memb:-0} + 536870912) / 1073741824 )); memgb=${JARVIS_TEST_MEM_GB:-$memgb}   # (tests: pretend memory)
+  LAUTO=0
   if [ -z "$LMODEL" ]; then
     LMODEL=${JARVIS_LOCAL_MODEL:-}
     if [ -z "$LMODEL" ]; then   # what fits beside everything else that is open, not what fits in an empty machine
+      LAUTO=1
       # 16 GB takes the 9B: measured on a 16 GB M3 with the usual apps open, it got 16 of 16 short questions
       # right where the 4B got 12, at 19 tokens a second against 23 (docs/MODELS.md). --model picks another.
       if [ "$memgb" -lt 12 ]; then LMODEL=qwen3.5:2b; elif [ "$memgb" -lt 16 ]; then LMODEL=qwen3.5:4b
@@ -724,11 +751,34 @@ setup-local)
     answers || die "Ollama isn't answering at $LURL. Start it (ollama serve, or open the Ollama app), then run this again"
   fi
   # -- the model, with room for a conversation (Ollama's default window is 4,096 tokens)
-  say_ "  Downloading $LMODEL (a few GB: this is the slow part)"
-  run env OLLAMA_HOST="$LURL" "$OLL" pull "$LMODEL" || die "couldn't download $LMODEL (another one: jarvis-kit setup-local --model NAME; the list is on ollama.com/library)"
-  mfile=$(mktemp "${TMPDIR:-/tmp}/jarvis-local.XXXXXX"); printf 'FROM %s\nPARAMETER num_ctx 32768\n' "$LMODEL" > "$mfile"
-  run env OLLAMA_HOST="$LURL" "$OLL" create jarvis-local -f "$mfile" >/dev/null 2>&1 || { rm -f "$mfile"; die "couldn't prepare the model (ollama create jarvis-local)"; }
-  rm -f "$mfile"
+  local_make() {   # download $LMODEL and make jarvis-local from it
+    say_ "  Downloading $LMODEL (a few GB: this is the slow part)"
+    run env OLLAMA_HOST="$LURL" "$OLL" pull "$LMODEL" || die "couldn't download $LMODEL (another one: jarvis-kit setup-local --model NAME; the list is on ollama.com/library)"
+    mfile=$(mktemp "${TMPDIR:-/tmp}/jarvis-local.XXXXXX"); printf 'FROM %s\nPARAMETER num_ctx 32768\n' "$LMODEL" > "$mfile"
+    run env OLLAMA_HOST="$LURL" "$OLL" create jarvis-local -f "$mfile" >/dev/null 2>&1 || { rm -f "$mfile"; die "couldn't prepare the model (ollama create jarvis-local)"; }
+    rm -f "$mfile"
+  }
+  local_speed() {   # tokens a second jarvis-local writes here, now (the number that decides whether it is any use)
+    curl -s -m 300 "$LURL/api/generate" -d '{"model":"jarvis-local","prompt":"Write three sentences about why follow-up emails matter.","stream":false,"think":false}' 2>/dev/null |
+      python3 -I -c 'import json,sys
+try:
+    d=json.load(sys.stdin); print(round(d["eval_count"]/(d["eval_duration"]/1e9)))
+except Exception: print("")' 2>/dev/null
+  }
+  local_make
+  speed=""
+  if [ "$DRY" != 1 ]; then
+    speed=$(local_speed)
+    # Picked by total memory, but what matters is FREE memory: a 16 GB Mac with a browser, agents and a few
+    # services open had room for the 4B, not the 9B (4 tokens a second and the whole Mac swapping, against 21 and
+    # the same answers on short checks; an M6, December 2026). So a size we picked that turns out slow steps down.
+    while [ "$LAUTO" = 1 ] && [ -n "$speed" ] && [ "$speed" -lt 12 ]; do
+      case $LMODEL in qwen3.5:35b) smaller=qwen3.5:9b ;; qwen3.5:9b) smaller=qwen3.5:4b ;; qwen3.5:4b) smaller=qwen3.5:2b ;; *) break ;; esac
+      warn "$LMODEL writes only about $speed tokens a second here (it doesn't fit beside what is open): trying $smaller"
+      env OLLAMA_HOST="$LURL" "$OLL" stop jarvis-local >/dev/null 2>&1 || true
+      LMODEL=$smaller; local_make; speed=$(local_speed)
+    done
+  fi
   # -- Jarvis: spoken to directly for plain questions (fast), and "answers only" in Jarvis Chat's model menu
   if [ "$DRY" = 1 ]; then
     say_ "  [dry-run] connect it to Jarvis (jarvis-models connect ollama, local on), thinking off, answers only in Jarvis Chat"
@@ -761,12 +811,6 @@ with open(path, "w", encoding="utf-8") as f:
     json.dump(d, f, indent=2, ensure_ascii=False); f.write("\n")
 PY
   ok "Connected: simple questions that need nothing but an answer can go to it"
-  # -- how fast is it here? (the number that decides whether it is any use)
-  speed=$(curl -s -m 300 "$LURL/api/generate" -d '{"model":"jarvis-local","prompt":"Write three sentences about why follow-up emails matter.","stream":false,"think":false}' 2>/dev/null |
-          python3 -I -c 'import json,sys
-try:
-    d=json.load(sys.stdin); print(round(d["eval_count"]/(d["eval_duration"]/1e9)))
-except Exception: print("")' 2>/dev/null)
   if [ -n "$speed" ]; then
     if [ "$speed" -ge 12 ]; then ok "It writes about $speed tokens a second here: a short answer takes a few seconds"
     else warn "It writes only about $speed tokens a second here, which is slow. A smaller one: jarvis-kit setup-local --model qwen3.5:4b, or qwen3.5:2b (and close heavy apps: a model needs free memory)"; fi
@@ -775,6 +819,13 @@ except Exception: print("")' 2>/dev/null)
     "$JM" set routing on >/dev/null 2>&1 && ok "Routing is on: simple questions go to this computer, everything else stays on Claude"
     # a spoken answer shouldn't wait on a model that may be loading
     "$JM" rule 2>/dev/null | grep -q '^ *voice:' || "$JM" rule 'voice:*' fast >/dev/null 2>&1 || true
+    # the calls that are only text (no tools, nothing sent) and fine for a small model: the brief read aloud, the
+    # day wrap, "where was I?", the usage tips and the daily question. They stay on this computer, and go to Claude as
+    # before when it isn't running or fails. A rule someone already set for one of them is kept.
+    for f in brief-say eod whereami insights interview; do
+      "$JM" rule 2>/dev/null | grep -qE "^ *$f[[:space:]]" || "$JM" rule "$f" ollama >/dev/null 2>&1 || true
+    done
+    ok "On this computer from now on: the brief read aloud, the day wrap, \"where was I?\", usage tips, the daily question"
   else
     say_ "  Next: let the router use it:   jarvis-models set routing on   (off again: jarvis-models set routing off)"
   fi
@@ -801,13 +852,25 @@ take)
 
 update)
   QUIET=0; CHECK=0; for a in "$@"; do case $a in --quiet|-q) QUIET=1 ;; --check) CHECK=1 ;; esac; done
-  tell() { [ "$QUIET" = 1 ] && command -v jarvis-notify >/dev/null && jarvis-notify --source jarvis-kit "$@" || say_ "${@: -1}"; }
+  tell() { [ "$QUIET" = 1 ] && command -v jarvis-notify >/dev/null && jarvis-notify --source jarvis-kit "$@" 7>&- || say_ "${@: -1}"; }
   KIT_REPO=""; KIT_PROFILE_DIR=""; [ -f "$KIT_STATE/source" ] && . "$KIT_STATE/source"
   [ -z "$KIT_REPO" ] && [ -d "$KIT_SRC/.git" ] && KIT_REPO=$KIT_SRC   # first update, run from the clone itself
   [ -d "$KIT_REPO/.git" ] || die "don't know where your jarvis-kit clone is: run $HOME/Work/jarvis-kit/bin/jarvis-kit update once"
   [ -f "$MANIFEST" ] || die "nothing installed yet: run ./install.sh"
   BOOT=0; [ -f "$KIT_STATE/installed.sha256" ] || BOOT=1   # installed before updates existed: compare with the kit copy it came from
   g() { git -C "$KIT_REPO" "$@"; }
+  # Jarvis's own jobs (bug catcher, report fixer, Mac doctor, jarvis-do/agent on the kit) hold this lock while they have
+  # the clone on a branch or commit of their own. An update then would find no upstream there, or pull into their branch:
+  # wait for them (a scheduled update just leaves it to its next run). Held until the update ends; what it starts gets 7>&-
+  # so nothing that outlives it keeps the clone locked.
+  if command -v flock >/dev/null; then
+    exec 7>"$(g rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$KIT_REPO/.git")/jarvis-checkout.lock" || true
+    if ! flock -n 7 2>/dev/null; then
+      [ "$QUIET" = 1 ] && { say_ "the kit clone is in use by a Jarvis job: this update waits for the next run"; exit 0; }
+      say_ "  the kit clone is in use by a Jarvis job: waiting for it (up to 15 min)"
+      flock -w 900 7 2>/dev/null || die "the kit clone is still in use by a Jarvis job: try again later"
+    fi
+  fi
   g fetch --quiet 2>/dev/null || { [ "$QUIET" = 1 ] && exit 0; die "couldn't reach GitHub"; }
   # mac, windows and linux were branches of their own; everything is on main now. A clone that still follows one moves
   # to main by itself, once main has all of it and nothing here is changed or unpushed.
@@ -878,7 +941,7 @@ update)
   LOG=$KIT_STATE/last-update.log; rm -f "$KIT_STATE/apps/last-run.md"
   # JARVIS_KIT_REPORTS_RETIRED: this report shows what install.sh did with files the kit no longer ships (retired.md)
   if ! JARVIS_KIT_KEEP=$KEEP JARVIS_KIT_REPORTS_RETIRED=1 "$KIT_REPO/install.sh" --yes --no-systemd --no-plugins --no-live-background \
-        ${KIT_PROFILE_DIR:+--profile "$KIT_PROFILE_DIR"} > "$LOG" 2>&1; then
+        ${KIT_PROFILE_DIR:+--profile "$KIT_PROFILE_DIR"} > "$LOG" 2>&1 7>&-; then
     g reset --quiet --hard "$OLD"; rm -f "$KEEP"
     tell --title "Jarvis update failed" --level error --file "$LOG" "The kit update didn't apply; nothing changed. The log has why."
     exit 1
@@ -888,7 +951,7 @@ update)
     systemctl --user daemon-reload
     . "$KIT_ENV" 2>/dev/null; for m in ${JARVIS_MODULES:-core}; do
       for u in $(. "$KIT_SRC/modules/$m/module.conf" 2>/dev/null; echo "${UNITS_ENABLE:-}"); do
-        grep -qxF "$u" <<<"$BEFORE" || { systemctl --user enable --now "$u" >/dev/null 2>&1 && ok "switched on $u"; }
+        grep -qxF "$u" <<<"$BEFORE" || { systemctl --user enable --now "$u" >/dev/null 2>&1 7>&- && ok "switched on $u"; }
       done
     done
   fi

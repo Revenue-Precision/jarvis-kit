@@ -77,6 +77,58 @@ sign_app() {
   codesign --force --deep --sign - "$1"
 }
 
+# ---- one Qt: the one inside the app
+# The app must run on the Qt inside it and no other. Two things let Homebrew's Qt in as well on the Mac
+# that built it: the program still looked in Homebrew's folder for libraries, and the copied plugins
+# include ones (PDF pictures, the on-screen keyboard, 3D) whose Qt part is not in the app. Loading one
+# of those pulled in a second QtCore and QtGui from Homebrew beside the app's own. Qt says of that
+# "spurious casting failures and mysterious crashes", and Jarvis Chat froze. So: the program looks
+# only inside the app, a plugin that needs a library the app doesn't have is left out (it could never
+# load on a Mac without Homebrew anyway), and the build stops if anything still points outside.
+only_its_own_qt() {
+  app="$1"; exe="$app/Contents/MacOS/jarvis-chat"; fw="$app/Contents/Frameworks"
+  otool -l "$exe" | awk '/LC_RPATH/{r=1} r&&/ path /{print $2; r=0}' | while IFS= read -r rpath; do
+    case "$rpath" in @*) ;; *) install_name_tool -delete_rpath "$rpath" "$exe" ;; esac
+  done
+  outside() {   # the libraries a file asks for that are neither in the app nor macOS's own
+    otool -L "$1" 2>/dev/null | awk 'NR>1{print $1}' | while IFS= read -r dep; do
+      case "$dep" in
+        @rpath/*) [ -e "$fw/${dep#@rpath/}" ] || echo "$dep" ;;
+        @*|/usr/lib/*|/System/*) ;;
+        *) echo "$dep" ;;
+      esac
+    done
+  }
+  find "$app/Contents/PlugIns" -type f -name '*.dylib' | while IFS= read -r plugin; do
+    if [ -n "$(outside "$plugin")" ]; then
+      echo "Left out ${plugin#"$app/Contents/"} (its Qt library isn't in the app)"
+      rm -f "$plugin"
+    fi
+  done
+  still_outside() {   # (a function of its own: the old sh on a Mac can't read a case inside $( ))
+    find "$app/Contents" -type f \( -name '*.dylib' -o -perm +111 \) | while IFS= read -r file; do
+      file -b "$file" | grep -q 'Mach-O' || continue
+      case "$file" in
+        "$fw"/*) own="$(otool -D "$file" 2>/dev/null | sed -n 2p)" ;;   # a library names itself first: not something it needs
+        *) own="" ;;
+      esac
+      outside "$file" | while IFS= read -r dep; do
+        [ "$dep" = "$own" ] || echo "  ${file#"$app/Contents/"} needs $dep"
+      done
+    done
+  }
+  bad="$(still_outside)"
+  if [ -n "$bad" ]; then
+    echo "Jarvis Chat would load libraries from outside the app:" >&2
+    echo "$bad" >&2
+    exit 1
+  fi
+  if otool -l "$exe" | grep -A2 LC_RPATH | grep -q ' path /'; then
+    echo "Jarvis Chat still looks for libraries outside the app." >&2
+    exit 1
+  fi
+}
+
 VERSION="$(sed -n 's/^VERSION = //p' "$ROOT/jarvis-chat.pro")"
 OUT="$ROOT/build/mac"
 APP="$OUT/Jarvis Chat.app"
@@ -93,6 +145,7 @@ make -j"$(sysctl -n hw.ncpu)"
 # the app, so it runs on a Mac without Homebrew.
 "$DEPLOY" jarvis-chat.app -qmldir="$ROOT/src" -always-overwrite
 mv jarvis-chat.app "$APP"
+only_its_own_qt "$APP"
 sign_app "$APP"
 
 STAGE="$OUT/dmg"

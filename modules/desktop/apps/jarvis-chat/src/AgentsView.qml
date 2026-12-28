@@ -667,6 +667,13 @@ FocusScope {
             }
         }
 
+        // What runs now, with a measured estimate of how long each has left (jarvis-progress).
+        AgentsProgress {
+            Layout.fillWidth: true
+            Layout.preferredHeight: implicitHeight
+            visible: !tab.macPlain && kit.hasProgress && (kit.progress.count || 0) > 0
+        }
+
         // ------------------------------------------------------ body
         Item {
             Layout.fillWidth: true

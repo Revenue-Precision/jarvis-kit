@@ -40,6 +40,9 @@ def words(s): return [w for w in re.findall(r"[a-z0-9]+", s.lower()) if len(w) >
 
 RECENT_DAYS = 14
 
+def done_at(t):   # when a task was ticked off; "" for old tasks saved with done: true (no time)
+    v = t.get("done"); return v if isinstance(v, str) else ""
+
 def done_since(days):
     return time.strftime("%F %H:%M", time.localtime(time.time() - days * 86400))
 
@@ -95,7 +98,7 @@ def main(a):
         if dup: print(f"already on the list: #{dup['id']} {dup['text']}"); return
         if source == "brief":   # ticked off lately: the email that asked for it may still be in the inbox
             since = done_since(RECENT_DAYS)
-            gone = next((t for t in d["tasks"] if t.get("done") and t["done"] >= since and (
+            gone = next((t for t in d["tasks"] if t.get("done") and done_at(t) >= since and (
                 t["text"].lower() == text.lower() or len(set(keys) & set(t.get("keys", []))) >= 2)), None)
             if gone: print(f"done on {gone['done'][:10]}: #{gone['id']} {gone['text']}"); return
         t = {"id": d["next"], "text": text, "keys": keys, "source": source, "owner": "claude" if who == "claude" else "me", "added": time.strftime("%F %H:%M")}
@@ -104,7 +107,7 @@ def main(a):
         print(f"added #{t['id']}{' to the night list' if who == 'claude' else ''}: {text}")
     elif cmd in ("done", "undo"):
         q = " ".join(rest)
-        pool = opened if cmd == "done" else sorted([t for t in d["tasks"] if t.get("done")], key=lambda t: t["done"], reverse=True)
+        pool = opened if cmd == "done" else sorted([t for t in d["tasks"] if t.get("done")], key=done_at, reverse=True)
         t = match(pool, q)
         if not t: print(f"no {'open' if cmd == 'done' else 'finished'} task matches '{q}'"); sys.exit(1)
         if cmd == "done": t["done"] = time.strftime("%F %H:%M")
@@ -121,7 +124,7 @@ def main(a):
     elif cmd == "recent":
         days = int(rest[rest.index("--days") + 1]) if "--days" in rest else RECENT_DAYS
         since = done_since(days)
-        show = sorted([t for t in d["tasks"] if mine(t) and t.get("done") and t["done"] >= since], key=lambda t: t["done"])
+        show = sorted([t for t in d["tasks"] if mine(t) and t.get("done") and done_at(t) >= since], key=done_at)
         if not show: print("nothing ticked off lately"); return
         for t in show: print(f"[x] #{t['id']} {t['text']}  (done {t['done']})")
     elif cmd == "count": print(len(opened))

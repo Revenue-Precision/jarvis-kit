@@ -73,7 +73,9 @@ printf '#!/bin/sh\n[ "$*" = "-x jarvis-chat" ] && echo 4242\n' > "$FOPEN/pgrep"
 printf '#!/bin/sh\ncase "$*" in *etime=*4242*) echo "   02:00:00" ;; esac\n' > "$FOPEN/ps"; chmod +x "$FOPEN/pgrep" "$FOPEN/ps"
 MK env HOME="$HK5" PATH="$FOPEN:$FAKE:$PATH" JARVIS_KIT_KEEP="$T/kit-keep" JARVIS_KIT_UNITS_TEST=1 "$KN/install.sh" "${UPD[@]}" > "$T/install-kit5-open.log" 2>&1
 check "...while the Jarvis Chat open on the Mac started before the new one was installed, it still stays (quit and reopen)" "[ -x '$HK5/.local/bin/jarvis-crew' ] && grep -q 'kept ~/.local/bin/jarvis-crew for now: the Jarvis Chat open on this computer started before the new one was installed' '$T/install-kit5-open.log'"
-MK env HOME="$HK5" JARVIS_KIT_KEEP="$T/kit-keep" JARVIS_KIT_UNITS_TEST=1 "$KN/install.sh" "${UPD[@]}" > "$T/install-kit5-new2.log" 2>&1
+FCLOSED=$T/fake-chat-closed; mkdir -p "$FCLOSED"   # no Jarvis Chat open: the real one on the Mac running the tests must not count
+printf '#!/bin/sh\nexit 1\n' > "$FCLOSED/pgrep"; chmod +x "$FCLOSED/pgrep"
+MK env HOME="$HK5" PATH="$FCLOSED:$FAKE:$PATH" JARVIS_KIT_KEEP="$T/kit-keep" JARVIS_KIT_UNITS_TEST=1 "$KN/install.sh" "${UPD[@]}" > "$T/install-kit5-new2.log" 2>&1
 check "...and the update after the new Jarvis Chat takes it out" "[ ! -e '$HK5/.local/bin/jarvis-crew' ] && grep -q 'removed ~/.local/bin/jarvis-crew' '$T/install-kit5-new2.log' && ! grep -q 'jarvis-crew' '$HK5/.local/share/jarvis-kit/manifest'"
 
 # ---- a Mac where you changed the old command and never switched the timer on

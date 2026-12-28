@@ -21,7 +21,7 @@
   jarvis-agents run <id>                  run the agent now
   jarvis-agents enable <id>               switch the agent on here (its timer, or its watched folder); if it also runs
                                           on another computer, switch it off there first: anything that sends must
-                                          run on one machine
+                                          run on one machine (agents with a repository take turns: jarvis-claim list)
   jarvis-agents disable <id>              switch the agent off here (it stays installed and shows as off)
   jarvis-agents review [id] [--wait]      a read-only review of your agents (or one) that suggests small improvements
   jarvis-agents apply <sid>               carry out a suggestion (a background Jarvis job makes the smallest change);
@@ -158,7 +158,7 @@ DEFAULT_GROUPS = [
     {"key": "day", "title": "Your day", "side": 0, "ids": ["meetings-refresh", "afternoon", "eod", "night", "personal"]},
     {"key": "reports", "title": "Reports", "side": 0, "ids": ["self-report", "autonomy-report", "metrics-review", "liability-scan"]},
     {"key": "system", "title": "System", "side": 1,
-     "ids": ["kit-update", "release", "watch", "autopilot", "report-fixer", "trust", "seo-daily", "parity-daily"]},
+     "ids": ["kit-update", "sweep", "release", "watch", "autopilot", "report-fixer", "trust", "seo-daily", "parity-daily"]},
 ]
 # Areas the kit writes as "Jarvis <area>: <what>": the name is what comes after the colon.
 AREAS = {"server", "self-tracking", "personal", "routine"}
@@ -744,7 +744,8 @@ def ran_stamp(base):
 def report_globs():
     """Kit agents that write a report file instead of a job: id → path glob (the newest match counts)."""
     return {"eod": str(BRIEFS / "*-eod.md"), "night": str(HOME / ".local/share/jarvis/night/*.md"),
-            "autonomy-report": str(BRIEFS / "jarvis/*-autonomy.md"), "self-report": str(BRIEFS / "self-*.md")}
+            "autonomy-report": str(BRIEFS / "jarvis/*-autonomy.md"), "self-report": str(BRIEFS / "self-*.md"),
+            "sweep": str(BRIEFS / "jarvis/*-sweep.md")}
 
 
 def latest_report(pattern):
@@ -868,7 +869,7 @@ def merge(timer, show, job, journal, report=None, at=None):
         last = max(last, job["started"]) if job["started"] >= last - 300 else job["started"]
     if active in ("active", "activating", "reloading", "deactivating") or (job_latest and job["status"] == "running"):
         state = "running"
-    elif result and result != "success":
+    elif result and result not in ("success", "exec-condition"):   # exec-condition: another computer had that hour's run
         state = "failed"
     elif job_latest and job["status"] and job["status"] not in ("done", "skipped"):
         state = "failed"
@@ -1027,6 +1028,7 @@ def agent_tools(aid, script, brief, job):
 # ---------------------------------------------------------------------------------------------------- collect
 def collect():
     """Every scheduled agent, from systemd (or its stand-in on a Mac), the job folders, reports and the journal."""
+    run([str(BIN / "jarvis-jobs"), "reap"])   # a job whose process has gone is lost, not running
     sysctl = shutil.which("systemctl") or "systemctl"
     timers = parse_timers(run([sysctl, "--user", "list-timers", "--all", "--output=json", "--no-pager"]))
     timers = [t for t in timers if "@." not in t["timer"]]
@@ -1422,6 +1424,8 @@ def job_outcome(j):
         return False, spoken[9:].strip(" :") or "The job couldn't make all of the change."
     if st == "skipped":
         return False, "Jarvis was paused or at its usage limit, so the change didn't start."
+    if st == "lost":
+        return False, "The job stopped before it finished."
     if st == "stopped":
         return False, "The job was stopped by hand."
     return False, spoken or "The job hit a snag; its log has the details."

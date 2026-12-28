@@ -1,0 +1,111 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "citius",
+  "title": "CitiusExpress (prepares and files court documents on Citius for Portuguese law firms; a lawyer signs)",
+  "enabled": true,
+  "priority": 5,
+  "loop_product": "citius",
+  "repo": "Revenue-Precision/citius-express",
+  "checkout": "~/Work/citius-express",
+  "base": "dev",
+  "owner": "Sam",
+  "reviewer": "",
+  "days": [
+    2
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "a firm's first filing ready for signing: a cx_events row whose doc->>'to' is por_subscrever (step pronta_assinatura)",
+  "revenue_metric": "filings left ready for signing per week",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "PT",
+      "language": "pt",
+      "site": "https://citius-express.vercel.app",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "public",
+        "note": "Its own Supabase project; tables are cx_*, created without a schema name (public by default). docs/growth.md says page_view and conta_criada come from cx_growth_events and later steps from the firms' own rows. Counts only: never a person, a document or a Citius reference. Not verified that migration 20261221000000 is applied."
+      },
+      "search_console": "unknown: no property in the code or docs; the app asks not to be indexed and citiusexpress.pt still shows the host's default page",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "/admin",
+    "tabs": [
+      "Overview",
+      "Journeys",
+      "Demand",
+      "Acquisition",
+      "Quality"
+    ],
+    "never": [
+      "Nova entrega",
+      "Testar a entrada no Citius (signs in to a lawyer's real Citius)",
+      "anything that runs the robot",
+      "developer pages",
+      "correction links (they change a real filing)"
+    ],
+    "read_api": "GET /api/admin/<tab> (overview, journeys, demand, acquisition, quality) with Authorization: Bearer <key>; unknown: whether the key is set in production",
+    "agent_login": "none yet"
+  },
+  "tables": [
+    "cx_growth_events",
+    "cx_firms",
+    "cx_users",
+    "cx_lawyers",
+    "cx_checks",
+    "cx_filings",
+    "cx_events",
+    "cx_audit"
+  ],
+  "funnel": [
+    {
+      "step": "landing",
+      "event": "page_view on /entrar or /registar"
+    },
+    {
+      "step": "sign-up page",
+      "event": "page_view path /registar"
+    },
+    {
+      "step": "account",
+      "event": "conta_criada"
+    },
+    {
+      "step": "email confirmed",
+      "event": "email_verificado (from cx_users)"
+    },
+    {
+      "step": "set-up",
+      "event": "leitura_escolhida → advogado_adicionado → entrada_citius_ok (from cx_firms, cx_lawyers, cx_checks)"
+    },
+    {
+      "step": "first document",
+      "event": "peca_recebida (from cx_filings)"
+    },
+    {
+      "step": "ready for signing",
+      "event": "pronta_assinatura (from cx_events)"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [
+    "/registar: say what the firm gets before asking for the account (registo_visto → conta_criada)",
+    "/comecar: the step where most firms stop, from the Demand tab"
+  ],
+  "consent": {
+    "transactional": "account, filing and set-up emails: always",
+    "marketing": "opt-in only (Portugal: Lei 41/2004), unsubscribe in every message"
+  },
+  "follow_up_flows": [
+    "signed up, set-up not finished",
+    "set up, no first document"
+  ],
+  "scheduler": "our own servers, never Vercel crons"
+}

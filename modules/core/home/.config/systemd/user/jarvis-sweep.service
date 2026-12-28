@@ -1,0 +1,9 @@
+[Unit]
+Description=Jarvis sweep: finds what got in your way, fixes the small safe things, and guesses what you'll want today
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-sweep run
+TimeoutStartSec=2h
+Nice=10
+CPUWeight=10
+IOWeight=10

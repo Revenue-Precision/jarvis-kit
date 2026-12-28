@@ -16,6 +16,8 @@ SKILL="${OMARCHY_PATH:-/usr/share/omarchy}/default/agents/skills/diagnose-crash/
 
 fix() {
   local pid=$1 name=$2 exe=$3 sig=$4 cwd add=() note
+  # Honour `omarchy-crash-mute <program>`: known, explained crashes get no toast and no fix job.
+  [[ -f ~/.local/state/omarchy/toggles/crash-ignore/$name ]] && return
   local now; now=$(date +%s)
   local last; last=$(cat "$STATE/$name.last" 2>/dev/null || echo 0)
   (( now - last < 1800 )) && return

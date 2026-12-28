@@ -1,0 +1,72 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "interpreter",
+  "title": "RP Interpreter (live phone interpreter: subtitles of what they say, your words spoken in their language)",
+  "enabled": true,
+  "priority": 7,
+  "loop_product": "interpreter",
+  "repo": "Revenue-Precision/rp-interpreter",
+  "checkout": "~/Work/rp-interpreter",
+  "base": "dev",
+  "owner": "Tom",
+  "reviewer": "",
+  "days": [
+    0
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "a finished real session: public.interpreter_sessions with mode = 'live', status = 'ended' and lines > 0",
+  "revenue_metric": "real sessions finished per week (interpreter_sessions, mode = 'live', status = 'ended')",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "unknown: not tied to one country",
+      "language": "en, pt-PT, es, fr, de",
+      "site": "https://rp-interpreter.vercel.app",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "public",
+        "note": "supabase/migrations/0001_interpreter_sessions.sql, run by hand per the README; without the Supabase settings, sessions are only kept in memory and lost. Rows hold languages, seconds and cost, never what was said"
+      },
+      "search_console": "unknown: not verified",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "none yet",
+    "tabs": [
+      "none yet"
+    ],
+    "never": [],
+    "read_api": "none yet",
+    "agent_login": "none yet"
+  },
+  "tables": [
+    "interpreter_sessions"
+  ],
+  "funnel": [
+    {
+      "step": "access code accepted",
+      "event": "unknown: not recorded"
+    },
+    {
+      "step": "session started",
+      "event": "interpreter_sessions row, status in_progress (phase start)"
+    },
+    {
+      "step": "session finished",
+      "event": "interpreter_sessions status ended, with end_reason (phase finish)"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [],
+  "consent": {
+    "transactional": "always (the app collects no email address today)",
+    "marketing": "opt-in only, with unsubscribe"
+  },
+  "follow_up_flows": [],
+  "scheduler": "our own servers, never Vercel crons"
+}

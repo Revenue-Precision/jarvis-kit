@@ -156,7 +156,7 @@ footer .grow{flex:1}
         </div>
         <div class="row" role="listitem" id="s-stt">
           <div class="ic" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3.6 8.4v3.2M6.8 5.8v8.4M10 3.8v12.4M13.2 6.6v6.8M16.4 8.6v2.8"/></svg></div>
-          <div class="txt"><b>Speech to Text</b><span id="stt-text">Turns your speech into words on this Mac. A 150 MB download.</span></div>
+          <div class="txt"><b>Speech to Text</b><span id="stt-text">Turns your speech into words on this Mac. A 550 MB download.</span></div>
           <div class="state"><span class="tick"><svg viewBox="0 0 20 20"><path d="M4.6 10.4 8.2 14l7.2-7.8"/></svg>Ready</span><button class="need sm" data-run="setup-stt">Download</button></div>
         </div>
         <div class="row" role="listitem" id="s-voice">
@@ -255,7 +255,7 @@ function update(s){
     : "Using your Mac's voice. Jarvis's own is a 340 MB download.";
   document.getElementById("stt-text").textContent = STATE.stt
     ? "Turns your speech into words on this Mac."
-    : "Turns your speech into words on this Mac. A 150 MB download.";
+    : "Turns your speech into words on this Mac. A 550 MB download.";
   const k = STATE.keys || {};
   keys(document.getElementById("k-talk"), k.talk); keys(document.getElementById("k-prompt"), k.prompt);
   keys(document.getElementById("k-tray"), k.tray); keys(document.getElementById("k-stop"), k.stop);

@@ -296,7 +296,7 @@ def from_jobs(sn):
     keep = quiet_keep()
     if not JOBS.is_dir():
         return out
-    if os.access(BIN / "jarvis-jobs", os.X_OK):   # jobs whose process has gone (a crash, a restart) are stopped, not running
+    if os.access(BIN / "jarvis-jobs", os.X_OK):   # jobs whose process has gone (a crash, a restart) are lost, not running
         try:
             subprocess.run([str(BIN / "jarvis-jobs"), "reap"], capture_output=True, timeout=15)
         except Exception:
@@ -309,7 +309,7 @@ def from_jobs(sn):
         except OSError:
             continue
         j = read(jf)
-        if not j or j.get("status") not in ("done", "failed", "stopped", "skipped"):
+        if not j or j.get("status") not in ("done", "failed", "lost", "stopped", "skipped"):
             continue
         key = f"job:{j.get('id', d.name)}"
         if key in sn:

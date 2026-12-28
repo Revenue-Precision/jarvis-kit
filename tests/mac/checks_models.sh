@@ -20,8 +20,8 @@ check "models.json is seeded as the kit ships it: routing off, three Claude mode
 M "$B/jarvis-kit" doctor > "$T/doctor-models-mac.log" 2>&1
 check "doctor on a Mac has the line about models" "grep -A1 'Models' '$T/doctor-models-mac.log' | grep -q 'routing off (every call uses the model its script asks for); no local model switched on'"
 : > "$MMF/claude.jsonl"
-MM "$B/jarvis-claude" ask -p "What's the capital of Portugal?" --model claude-opus-5-5 --tools "" </dev/null > "$T/models-mac-off.out" 2>&1
-check "routing off on a Mac: claude is run exactly as asked" "[ \"\$(cat '$T/models-mac-off.out')\" = ok ] && [ \"\$(mmlast '.args | tojson')\" = '[\"-p\",\"What'\\''s the capital of Portugal?\",\"--model\",\"claude-opus-5-5\",\"--tools\",\"\",\"--output-format\",\"json\"]' ] && [ \"\$(mmlast .base)\" = '' ] && [ \"\$(tail -1 '$ST/usage.jsonl' | jq -r 'has(\"route\") or has(\"suggest\")')\" = false ]"
+MM "$B/jarvis-claude" ask -p "What's the capital of Portugal?" --model claude-opus-5-6 --tools "" </dev/null > "$T/models-mac-off.out" 2>&1
+check "routing off on a Mac: claude is run exactly as asked" "[ \"\$(cat '$T/models-mac-off.out')\" = ok ] && [ \"\$(mmlast '.args | tojson')\" = '[\"-p\",\"What'\\''s the capital of Portugal?\",\"--model\",\"claude-opus-5-6\",\"--tools\",\"\",\"--output-format\",\"json\"]' ] && [ \"\$(mmlast .base)\" = '' ] && [ \"\$(tail -1 '$ST/usage.jsonl' | jq -r 'has(\"route\") or has(\"suggest\")')\" = false ]"
 python3 "$KIT/tests/models/local-server.py" "$MMF/port" & MMSRV=$!
 waitfor "[ -s '$MMF/port' ]"; MMURL="http://127.0.0.1:$(cat "$MMF/port" 2>/dev/null)"
 MM "$B/jarvis-models" set routing on >/dev/null 2>&1; MM "$B/jarvis-models" local on --model tiny --url "$MMURL" > "$T/models-mac-local.out" 2>&1
@@ -33,9 +33,9 @@ MM "$B/jarvis-claude" look -p "Read /tmp/shot.png and tell me what the error say
 MM "$B/jarvis-claude" routine -p "Turn this sentence into a recurring job: every Monday chase invoices" --model claude-haiku-5-5 --tools "" </dev/null >/dev/null 2>&1; mm2="$(mmmodel)|$(mmlast .base)"
 check "...a call with tools stays on Claude, and a script that names its model (a routine being set up) keeps it" "[ '$mm1' = 'claude-sonnet-5-5|' ] && [ '$mm2' = 'claude-haiku-5-5|' ]"
 MM "$B/jarvis-models" rule 'do:routine:*' deep >/dev/null 2>&1
-JARVIS_ROUTE_TEXT='Routine "Chase invoices" (every Monday at 09:00): list who has not paid' MM "$B/jarvis-claude" do:routine:chase-invoices-ab12c -p "rules... JOB: list who has not paid" --model claude-opus-5-5 --permission-mode acceptEdits --allowedTools Read </dev/null >/dev/null 2>&1; mm3=$(mmmodel)
-JARVIS_ROUTE_TEXT='tidy the Downloads folder' MM "$B/jarvis-claude" do:voice -p "rules... JOB: tidy the Downloads folder" --model claude-opus-5-5 --permission-mode acceptEdits --allowedTools Read </dev/null >/dev/null 2>&1; mm4=$(mmmodel)
-check "a rule gives one agent its model (do:routine:* → deep) while other background jobs are judged one by one" "[ '$mm3' = claude-opus-5-5 ] && [ \"\$(tail -2 '$ST/usage.jsonl' | head -1 | jq -r '[.feature, .route] | join(\" \")')\" = 'do:routine:chase-invoices-ab12c deep' ] && [ '$mm4' = claude-sonnet-5-5 ]"
+JARVIS_ROUTE_TEXT='Routine "Chase invoices" (every Monday at 09:00): list who has not paid' MM "$B/jarvis-claude" do:routine:chase-invoices-ab12c -p "rules... JOB: list who has not paid" --model claude-opus-5-6 --permission-mode acceptEdits --allowedTools Read </dev/null >/dev/null 2>&1; mm3=$(mmmodel)
+JARVIS_ROUTE_TEXT='tidy the Downloads folder' MM "$B/jarvis-claude" do:voice -p "rules... JOB: tidy the Downloads folder" --model claude-opus-5-6 --permission-mode acceptEdits --allowedTools Read </dev/null >/dev/null 2>&1; mm4=$(mmmodel)
+check "a rule gives one agent its model (do:routine:* → deep) while other background jobs are judged one by one" "[ '$mm3' = claude-opus-5-6 ] && [ \"\$(tail -2 '$ST/usage.jsonl' | head -1 | jq -r '[.feature, .route] | join(\" \")')\" = 'do:routine:chase-invoices-ab12c deep' ] && [ '$mm4' = claude-sonnet-5-5 ]"
 kill "$MMSRV" 2>/dev/null; wait "$MMSRV" 2>/dev/null
 MM "$B/jarvis-models" local on --url "$MMURL" > "$T/models-mac-gone.out" 2>&1
 MM "$B/jarvis-claude" ask -p "Resume isto numa frase: correu tudo bem hoje." --tools "" </dev/null >/dev/null 2>&1
@@ -49,7 +49,7 @@ mmc0=$(wc -l < "$MMF/claude.jsonl"); mmout=$(MM "$B/jarvis-claude" ask -p "Resum
 check "a call that only needs an answer goes to the tool that takes it (a summary: Gemini), and claude isn't started" "[ \"\$mmout\" = 'gemini: Resume isto numa frase: correu tudo bem hoje.' ] && [ \"\$(wc -l < '$MMF/claude.jsonl')\" = '$mmc0' ] && [ \"\$(tail -1 '$ST/usage.jsonl' | jq -r '[.route, .engine, .cost] | join(\" \")')\" = 'gemini-flash gemini 0' ]"
 jq -cn --argjson u "$(( $(date +%s) + 3600 ))" '{until: $u, reason: "limit"}' > "$ST/limited"
 mmout=$(MM "$B/jarvis-claude" ask -p "Explain what this function does: def f(x): return x*2" --model claude-haiku-5-5 --tools "" </dev/null 2>/dev/null); mmrc=$?
-MM "$B/jarvis-claude" do:voice -p "rules... JOB: tidy the Downloads folder" --model claude-opus-5-5 --permission-mode acceptEdits --allowedTools Read </dev/null >/dev/null 2>&1; mmrc2=$?
+MM "$B/jarvis-claude" do:voice -p "rules... JOB: tidy the Downloads folder" --model claude-opus-5-6 --permission-mode acceptEdits --allowedTools Read </dev/null >/dev/null 2>&1; mmrc2=$?
 rm -f "$ST/limited"
 check "Claude at its limit on a Mac: a question goes to another model (ChatGPT) instead of waiting; a job with tools still waits" "[ $mmrc = 0 ] && [ \"\$mmout\" = 'codex: Explain what this function does: def f(x): return x*2' ] && [ $mmrc2 = 75 ] && [ \"\$(wc -l < '$MMF/claude.jsonl')\" = '$mmc0' ]"
 check "ask and savings on a Mac" "[ \"\$(MM '$B/jarvis-models' ask --model agy 'Olá' </dev/null 2>/dev/null)\" = 'agy: Olá' ] && MM '$B/jarvis-models' savings | grep -Eq '^  [0-9]+ never touched Claude:'"
@@ -70,6 +70,22 @@ check "...says how fast it is here, and leaves routing for you to switch on" "gr
 check "...a chat that picks it is told it only answers (plain)" "echo 2x5 | MM '$B/jarvis-models' route --json --feature chat --tools some --asked local | jq -e '.name == \"local\" and .plain == true' >/dev/null"
 MM env JARVIS_OLLAMA="$MMF/bin/ollama-standin" "$B/jarvis-kit" setup-local --url "$MMOURL" --model small:1b --routing > "$T/setup-local-routing.out" 2>&1
 check "setup-local --routing switches the router on: a plain simple question goes to this computer, a spoken one stays on Claude" "jq -e '.routing == \"on\" and .features[\"voice:*\"] == \"fast\"' '$MJM' >/dev/null && echo 'What is churn?' | MM '$B/jarvis-models' route --json --feature ask --tools none --runs all | jq -e '.name == \"ollama\" and .run == \"direct\"' >/dev/null && echo 'What is churn?' | MM '$B/jarvis-models' route --json --feature voice:key --tools none --runs all | jq -e '.name == \"fast\"' >/dev/null"
+check "...and sends the text-only calls (brief read aloud, day wrap, where was I, tips, daily question) to it" "jq -e '[.features[\"brief-say\",\"eod\",\"whereami\",\"insights\",\"interview\"]] | all(. == \"ollama\")' '$MJM' >/dev/null"
+MM "$B/jarvis-models" rule eod fast >/dev/null 2>&1
+MM env JARVIS_OLLAMA="$MMF/bin/ollama-standin" "$B/jarvis-kit" setup-local --url "$MMOURL" --model small:1b --routing > /dev/null 2>&1
+check "...but keeps a rule you set yourself for one of them" "jq -e '.features.eod == \"fast\" and .features.whereami == \"ollama\"' '$MJM' >/dev/null"
+kill "$MMOLL" 2>/dev/null
+# a size it picked that is slow here (it doesn't fit beside what is open) steps down, and is measured again
+LOCAL_SERVER_OLLAMA=1 LOCAL_SERVER_SLOW_FIRST=1 python3 "$KIT/tests/models/local-server.py" "$MMF/port-ollama2" & MMOLL=$!
+waitfor "[ -s '$MMF/port-ollama2' ]"; MMOURL2="http://127.0.0.1:$(cat "$MMF/port-ollama2" 2>/dev/null)"; : > "$MMF/ollama.log"
+MM env JARVIS_OLLAMA="$MMF/bin/ollama-standin" JARVIS_TEST_MEM_GB=16 JARVIS_LOCAL_MODEL= "$B/jarvis-kit" setup-local --url "$MMOURL2" > "$T/setup-local-step.out" 2>&1
+check "setup-local: the 9B it picked for 16 GB is slow here, so it takes the 4B and measures that" "grep -qx '$MMOURL2 pull qwen3.5:9b' '$MMF/ollama.log' && grep -qx '$MMOURL2 pull qwen3.5:4b' '$MMF/ollama.log' && grep -q 'trying qwen3.5:4b' '$T/setup-local-step.out' && grep -q 'about 25 tokens a second' '$T/setup-local-step.out'"
+: > "$MMF/ollama.log"; kill "$MMOLL" 2>/dev/null
+LOCAL_SERVER_OLLAMA=1 LOCAL_SERVER_SLOW_FIRST=1 python3 "$KIT/tests/models/local-server.py" "$MMF/port-ollama3" & MMOLL=$!
+waitfor "[ -s '$MMF/port-ollama3' ]"; MMOURL3="http://127.0.0.1:$(cat "$MMF/port-ollama3" 2>/dev/null)"
+MM env JARVIS_OLLAMA="$MMF/bin/ollama-standin" "$B/jarvis-kit" setup-local --url "$MMOURL3" --model qwen3.5:9b > "$T/setup-local-mine.out" 2>&1
+check "...but a model you named stays, with a warning" "! grep -q 'pull qwen3.5:4b' '$MMF/ollama.log' && grep -q 'which is slow' '$T/setup-local-mine.out'"
+for f in brief-say eod whereami insights interview; do MM "$B/jarvis-models" rule "$f" none >/dev/null 2>&1; done
 kill "$MMOLL" 2>/dev/null
 MM "$B/jarvis-models" disconnect ollama >/dev/null 2>&1; MM "$B/jarvis-models" rule 'voice:*' none >/dev/null 2>&1
 MM "$B/jarvis-models" local on --model tiny --url "$MMURL" >/dev/null 2>&1

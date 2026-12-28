@@ -143,7 +143,7 @@ utilities (Usage, Commands, Controls, Connect, Guide) are pinned to the bottom. 
 |---|---|---|
 | Today | Status (listening, focus, speaking, jobs running), Focus 25/60 min, End focus, Where was I?, Look at the screen, the morning brief or day wrap (read aloud) | `jarvis-ctl status`, `jarvis-focus`, `jarvis-whereami`, `jarvis-look`, the briefs folder, `jarvis-brief say` |
 | Work | PRs to review (click opens them), backlog items with **Start** | `jarvis-backlog prs --json`, `list --json [--sync]`, `start <id>` |
-| Agents | Your scheduled agents at a glance (Map, Cards), each with its panel: last and next run, a quick chat, its report and questions, **Talk to agent**, **Resume last run**, **Run now**; suggestions from a review of your agents; a Plain or HUD look. On a Mac (Plain look) each agent shows the marks of the services it works with, and **Templates** is a page of the kit's ready-made agents to switch on or make your own (a name, times, notes). **List**: every agent session with **Open** (its terminal), the main Jarvis terminal, background jobs with their reports | `jarvis-agents` (below); `~/.config/jarvis/agents.json`, `jarvis-agent open`, `jarvis-session`, `~/.local/share/jarvis/jobs/` |
+| Agents | **Running now**: every agent at work with a bar and "~8–25 min left" (about 4 in 5 jobs like it finish within that), measured from past jobs of the same kind, and how often recent jobs did finish within the time shown (`jarvis-progress accuracy`). Your scheduled agents at a glance (Map, Cards), each with its panel: last and next run, a quick chat, its report and questions, **Talk to agent**, **Resume last run**, **Run now**; suggestions from a review of your agents; a Plain or HUD look. On a Mac (Plain look) each agent shows the marks of the services it works with, and **Templates** is a page of the kit's ready-made agents to switch on or make your own (a name, times, notes). **List**: every agent session with **Open** (its terminal), the main Jarvis terminal, background jobs with their reports | `jarvis-agents` (below); `~/.config/jarvis/agents.json`, `jarvis-agent open`, `jarvis-session`, `~/.local/share/jarvis/jobs/` |
 | Night | The night list, add to it, the latest night report | `jtask json`, `jtask add … --for claude`, `~/.local/share/jarvis/night/` |
 | Usage | Claude: asks, tokens, API-equivalent cost, Jarvis did, Used for, Tips (New tips), By feature; today / 7 days / all time. Antigravity: each model group's 5-hour and weekly limits (% used, reset countdown), every minute and on refresh; a quiet card when agy isn't installed or signed in. Also shown without the kit when agy is there | `jarvis-stats --json`, `jarvis-insights --json`, `agy usage --json` |
 | Pictures | Local Nano Banana picture studio (hidden by default; switch on in Settings › General › **Show Pictures**): justified gallery, floating composer bar with model prices, aspect glyphs, sizes, 1–4 variations, reference chips and last-30 prompt history, full viewer with mask paint-to-edit, `editOf` version strip, undo/redo and before/after compare | `jarvis-image --serve`, `~/Pictures/Jarvis/`, `~/.config/jarvis/gemini.env` |
@@ -326,6 +326,22 @@ bin/build-mac          # build/mac/Jarvis Chat.app and build/mac/Jarvis-Chat-<ve
 An app you built on your own Mac opens without the "Open Anyway" step. The GitHub workflow
 (`.github/workflows/mac-build.yml`) runs the same script and only runs when started by hand.
 
+The app runs only on the Qt inside it. `bin/build-mac` leaves out the copied Qt plugins whose own Qt library isn't in
+the app (PDF pictures, the on-screen keyboard, 3D), and stops if anything in the app still points at a library
+outside it. Before, on the Mac that built it, one of those plugins loaded Homebrew's Qt beside the app's own.
+
+### When the window freezes (Mac)
+
+If the window stops answering for a minute, Jarvis Chat closes itself and opens again on the chat you had open, and
+says so. A reply that was being written stops with it: send "continue" and it carries on from where Claude was.
+Each time, a report is left in `~/Library/Application Support/jarvis-chat/freezes/` (the last ten are kept) with
+where every part of the app was at that moment, which is what a fix needs. A window that freezes three times in
+fifteen minutes is left as it is, with its report.
+
+`JARVIS_CHAT_WATCHDOG=off` (in `~/.config/jarvis/kit.env` or the environment) switches this off, and
+`JARVIS_CHAT_WATCHDOG_SECONDS=120` changes the minute. On Linux it is off unless you set `JARVIS_CHAT_WATCHDOG=on`;
+on Windows `on` writes the report but doesn't reopen the app.
+
 ## How it talks to Claude
 
 Each message runs
@@ -435,6 +451,7 @@ Timeline, ⌃⌘S (or ⌘B) shows or hides the sidebar, ⌘R refreshes a view, a
 | Ctrl+J | Notifications |
 | Ctrl+1…9, 0 (or 1…9, 0 when not typing) | Switch views, in rail order (the numbers are on the rail) |
 | ↑ ↓, ← →, / | In the timeline: move, change the filter, search |
+| P | On the timeline's Progress page: pin the selected project to the top, or unpin it |
 | Tab, Enter, Space | Move between buttons and press them |
 | Ctrl+N | New chat |
 | Ctrl+K | Search chats |

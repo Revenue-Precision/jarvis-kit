@@ -3,5 +3,5 @@ Description=Jarvis growth loop (CRO + SEO lanes, measurement, weekly review, fol
 [Service]
 Type=oneshot
 ExecStart=%h/.local/bin/jarvis-growth tick
-TimeoutStartSec=10h
+TimeoutStartSec=15h
 Nice=10

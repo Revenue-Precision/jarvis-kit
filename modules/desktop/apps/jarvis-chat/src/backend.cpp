@@ -554,7 +554,7 @@ QVariantList Backend::modelChoices(const QList<AgyFamily> &gemini) {
     };
     QVariantList list{
         claude("", tr("Default")),
-        claude("claude-opus-5-5", "Opus 5.5"),
+        claude("claude-opus-5-6", "Opus 5.6"),
         claude("claude-sonnet-5-5", "Sonnet 5.5"),
         claude("claude-haiku-5-5", "Haiku 5.5"),
         claude("claude-fable-5-2", "Fable 5.2"),
@@ -1302,6 +1302,8 @@ void Backend::loadSettings() {
         m_workingFolder = m_paths.defaultFolder;
     m_readAloud = settings.value("readAloud").toBool() && canReadAloud();
     m_showPictures = settings.value("showPictures").toBool(false);
+    m_progressPins = settings.value("progressPins").toVariant().toStringList();
+    m_progressSort = settings.value("progressSort").toString("attention");
     m_lastModel = settings.value("model").toString();
     m_lastEffort = settings.value("effort").toString();
     adoptModel();
@@ -1313,6 +1315,8 @@ void Backend::saveSettings() {
     const QJsonObject settings{{"workingFolder", m_workingFolder},
                                {"readAloud", m_readAloud},
                                {"showPictures", m_showPictures},
+                               {"progressPins", QJsonArray::fromStringList(m_progressPins)},
+                               {"progressSort", m_progressSort},
                                {"model", m_lastModel},
                                {"effort", m_lastEffort}};
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(settings).toJson()) < 0 || !file.commit())
@@ -1336,6 +1340,25 @@ void Backend::setShowPictures(bool on) {
     m_showPictures = on;
     saveSettings();
     emit settingsChanged();
+}
+
+void Backend::setProgressPinned(const QString &project, bool pinned) {
+    if (project.isEmpty() || pinned == m_progressPins.contains(project))
+        return;
+    if (pinned)
+        m_progressPins.append(project);
+    else
+        m_progressPins.removeAll(project);
+    saveSettings();
+    emit progressChanged();
+}
+
+void Backend::setProgressSort(const QString &sort) {
+    if (sort == m_progressSort)
+        return;
+    m_progressSort = sort;
+    saveSettings();
+    emit progressChanged();
 }
 
 void Backend::setWorkingFolder(const QString &folder) {

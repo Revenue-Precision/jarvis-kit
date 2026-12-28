@@ -1,0 +1,6 @@
+[Unit]
+Description=Jarvis 1% better, every hour: goes on with a run Claude's usage limit stopped (nothing waiting: nothing happens)
+[Timer]
+OnCalendar=*-*-* *:50
+[Install]
+WantedBy=timers.target

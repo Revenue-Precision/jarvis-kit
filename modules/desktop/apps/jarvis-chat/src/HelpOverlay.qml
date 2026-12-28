@@ -8,6 +8,7 @@ import "mac"
 Item {
     id: root
     signal dismissed()
+    readonly property bool hasProgress: (kit.better.projects || []).length > 0
 
     Loader {
         anchors.fill: parent
@@ -34,6 +35,7 @@ Item {
                 [mod + "J", qsTr("Notifications")],
                 [mod + "1…9, 0", qsTr("Switch views (1…9 alone when not typing)")],
                 ["↑ ↓  ← →", qsTr("Timeline: move, change the filter; Enter opens")],
+            ]).concat(root.hasProgress ? [["P", qsTr("Progress: pin a project to the top")]] : []).concat([
                 ["Tab", qsTr("Move between buttons; Enter or Space presses")],
                 [mod + "B", qsTr("Show or hide the chat list")],
                 [mod + ",", qsTr("Settings")],
@@ -119,6 +121,7 @@ Item {
                 ].concat(kit.available ? (macRoot.onMac || isWindows ? [[["⌘", backend.showPictures ? "1–8" : "1–7"], backend.showPictures ? qsTr("Today, Work, Agents, Night, Usage, For You, Timeline, Pictures") : qsTr("Today, Work, Agents, Night, Usage, For You, Timeline")]]
                                                         : [[["⌘", "1–0"], qsTr("Today, Work, Agents, Night, Usage, For You, Timeline, Pictures, Commands, Controls (the digit alone when not typing)")]])
                                        : (backend.showPictures ? [[["⌘", "8"], qsTr("Pictures")]] : []))
+                 .concat(root.hasProgress ? [[["P"], qsTr("Progress: pin a project to the top")]] : [])
                  .concat([[["esc"], qsTr("Back to the chat")]])],
             ].concat(kit.available ? [
                 [qsTr("Agents"), [

@@ -392,7 +392,8 @@ if jq -e . >/dev/null 2>&1 <<<"$out"; then isj=1
       model: ((.modelUsage // {}) | keys | join(",")),
       in: (.usage.input_tokens // 0), out: (.usage.output_tokens // 0),
       cache_read: (.usage.cache_read_input_tokens // 0), cache_write: (.usage.cache_creation_input_tokens // 0),
-      cost: (.total_cost_usd // 0), ms: (.duration_ms // 0), ok: ($rc == 0 and (.is_error | not))} + $rx' <<<"$out" >> "$U" 2>/dev/null
+      cost: (.total_cost_usd // 0), ms: (.duration_ms // 0), ok: ($rc == 0 and (.is_error | not))} + $rx
+      | if .ok then . else . + {error: ($err | .[0:200])} end' --arg err "$limit_text" <<<"$out" >> "$U" 2>/dev/null
 else isj=""
   printf '{"ts":%s,"feature":"%s","ok":false}\n' "$(date +%s)" "$feature" >> "$U"
 fi

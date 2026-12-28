@@ -99,6 +99,13 @@ class Kit : public QObject {
     Q_PROPERTY(QStringList agentPending READ agentPending NOTIFY agentsViewChanged)
     // "plain" (the app's own look) or "hud"; changes at once when switched.
     Q_PROPERTY(QString agentsTheme READ agentsTheme NOTIFY agentsViewChanged)
+    // The agents running now with how far along each is (jarvis-progress --json):
+    // {count, running: [{description, kindLabel, elapsedMin, toolCalls, lastAction,
+    // state (running|long|unknown), progress 0..0.95, leftMin,
+    // leftLowMin (the range's low end), history: {text}}], scored (jobs whose estimate was checked), withinPct}.
+    // hasProgress is false on a kit from before jarvis-progress.
+    Q_PROPERTY(bool hasProgress READ hasProgress NOTIFY progressChanged)
+    Q_PROPERTY(QVariantMap progress READ progress NOTIFY progressChanged)
     // Agent templates (jarvis-routine templates --json): the ready-made agents
     // New Agent offers. hasAgentTemplates is false without jarvis-routine (it
     // comes with Jarvis for Mac), and New Agent then asks in the chat as before.
@@ -182,6 +189,10 @@ public:
     QString agentsTheme() const { return m_agentsTheme; }
     QStringList agentPending() const { return m_agentPending; }
     bool hasAgentTemplates() const { return isProgram("jarvis-routine"); }
+    bool hasProgress() const { return isProgram("jarvis-progress"); }
+    QVariantMap progress() const { return m_progress; }
+    // jarvis-progress --json's text → {ok, count, running}; ok false when it isn't JSON.
+    static QVariantMap parseProgress(const QByteArray &json);
     QVariantList agentTemplates() const { return m_agentTemplates; }
     QVariantList agentTemplateCategories() const { return m_agentTemplateCategories; }
     bool agentTemplatesLoaded() const { return m_agentTemplatesLoaded; }
@@ -205,6 +216,7 @@ public:
 
     // ---- the agents view: jarvis-agents, always with fixed argument lists ----
     Q_INVOKABLE void loadAgentsView();                         // list --json and suggestions --json
+    Q_INVOKABLE void loadProgress();                           // jarvis-progress --json
     Q_INVOKABLE void loadAgentChat(const QString &id);    // chat <id> --json
     Q_INVOKABLE bool agentAsk(const QString &id, const QString &message);  // ask <id> "<message>"
     Q_INVOKABLE void agentTalk(const QString &id);        // talk: a terminal, a new Claude session primed with the agent
@@ -326,6 +338,10 @@ public:
     static QVariantMap parseLoop(const QByteArray &json, const QDateTime &now = QDateTime::currentDateTime());
     static QString loopEventText(const QVariantMap &event);
     static QVariantMap parseBetter(const QByteArray &json);
+    // better's projects in the order the Progress page shows them: the pinned ones (by key)
+    // first, both parts by sort: "attention" (as jarvis-better gave them), "name", "owner",
+    // "better" (most days better) or "progress" (moved last, first).
+    Q_INVOKABLE static QVariantList orderBetter(const QVariantMap &better, const QStringList &pins, const QString &sort);
     static QVariantList parseNight(const QByteArray &json);
     static QVariantMap parseTasks(const QByteArray &json);
     static QVariantMap parseJob(const QByteArray &json);
@@ -354,6 +370,7 @@ signals:
     // After an answer: what Jarvis said back ("Noted.", "Thanks, noted.", ...).
     void questionAnswered(const QString &reply);
     void agentsViewChanged();
+    void progressChanged();
     void agentChatsChanged();
     void agentTemplatesChanged();
     void agentTemplateSwitched(const QString &key, bool ok, const QString &message);
@@ -434,6 +451,8 @@ private:
     bool m_reviewStarted = false;
     QString m_agentsViewError;
     QVariantMap m_agentsView;
+    QVariantMap m_progress;
+    bool m_progressLoading = false;
     QVariantList m_agentSuggestions;
     QVariantMap m_agentSettings;
     QVariantMap m_agentChats;

@@ -1,0 +1,99 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "website",
+  "title": "Revenue Precision website (the company site: gets companies to book a call or leave their details)",
+  "enabled": true,
+  "priority": 6,
+  "loop_product": "website",
+  "repo": "Revenue-Precision/revenue-precision-landing",
+  "checkout": "~/Work/revenue-precision-landing",
+  "base": "dev",
+  "owner": "Fil",
+  "reviewer": "",
+  "days": [
+    3
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "a row in lead_submissions (a form sent on /ai_audit, /ai_whitepaper, /ai_2027 or /ai_trends). Calls booked on Calendly and WhatsApp chats are not recorded in our data.",
+  "revenue_metric": "new leads per week (rows in lead_submissions)",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "unknown: no single country (PT, ES and MX pages exist)",
+      "language": "en, pt, nl; es-MX on /mx, es-ES on /es",
+      "site": "https://www.revenueprecision.com",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "public",
+        "note": "Supabase, supabase/schema.sql. No database URL name for it in jarvis-kit's docs. Leave out utm_source live-check and claude-deploy-check (our own checks)."
+      },
+      "search_console": "unknown: api/gsc.ts reads Search Console, but the property comes from the environment (GSC_SITE_URL or the first one it can see), not verified",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "/admin",
+    "tabs": [
+      "Website visitors (Overview, Search, Pages)",
+      "Leads",
+      "Newsletter"
+    ],
+    "never": [
+      "Newsletter: Send to the list, Retry the rest, Send test to me (real emails)",
+      "Newsletter: Draft this week (paid AI call)",
+      "Newsletter: Import",
+      "Search: submit sitemap (writes to Google)",
+      "/admin/builds and /admin/proposals: AI generation (paid)"
+    ],
+    "read_api": "none yet: /api/admin-leads and /api/gsc need a signed-in admin; read the tables",
+    "agent_login": "none yet"
+  },
+  "tables": [
+    "lead_page_views",
+    "lead_submissions",
+    "lead_known_visits",
+    "newsletter_subscribers",
+    "newsletter_issues",
+    "newsletter_sends"
+  ],
+  "funnel": [
+    {
+      "step": "landing (AI pages only)",
+      "event": "lead_page_views event=view"
+    },
+    {
+      "step": "form started",
+      "event": "lead_page_views event=form_start"
+    },
+    {
+      "step": "lead",
+      "event": "row in lead_submissions"
+    },
+    {
+      "step": "document downloaded",
+      "event": "lead_page_views event=download"
+    },
+    {
+      "step": "call booked or WhatsApp opened",
+      "event": "unknown: links carry data-cta=book / whatsapp but nothing first-party records the click"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [
+    "/ai_audit form: view → form_start → lead",
+    "home page: book a call vs the AI audit form as the main button (after clicks are recorded)"
+  ],
+  "consent": {
+    "transactional": "the audit confirmation or the document the person asked for: always",
+    "marketing": "opt-in only, with unsubscribe; Portugal: Lei 41/2004; Spain: LSSI. Don't add form leads to the newsletter without a clear opt-in"
+  },
+  "follow_up_flows": [
+    "asked for an audit, no call booked",
+    "downloaded a document, no call booked"
+  ],
+  "scheduler": "our own servers, never Vercel crons"
+}

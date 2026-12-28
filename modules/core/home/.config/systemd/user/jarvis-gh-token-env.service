@@ -1,0 +1,10 @@
+[Unit]
+Description=Give user services GH_TOKEN once at login, so gh stops hitting gnome-keyring per call
+After=gnome-keyring-daemon.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-gh-token-env
+
+[Install]
+WantedBy=default.target

@@ -64,6 +64,14 @@ Jarvis session knows the difference.
 | `jarvis-agents log <id>` | what that agent printed on its last runs (its journal; on a Mac its log file). Only reads |
 | `jarvis-agents review` | a read-only review of your agents that suggests small improvements (**Get suggestions** in the tab). Approve or skip each in the tab; questions always wait for you, and only **Yes, go ahead** (or the answer you pick) lets one happen. An approved change runs no code and may edit only that agent's brief, and its own script only for an improvement you approved when nothing else runs that script. A change that leaves the brief asking for something risky (sending, spending, deleting, going live) is undone and asked about instead. Connector tools (Gmail, Calendar and any other) count by what they do. These jobs and the quick replies don't take on your own allow rules and get no connector tools |
 
+**The same agent on two computers.** Give it the same id on both, and its scheduled runs take turns: the first computer
+to claim the hour in the agent's GitHub repository runs, the others skip that hour and say so in their log
+(`jarvis-agents log <id>`). It is per hour: a laptop that wakes later can still catch up a run it missed. `jarvis-claim list`
+shows the repository each agent asks; "-" means none, so it runs on every computer where it is on. To give it one, or to
+turn this off for an agent, write `~/.config/jarvis/agent-repos.json` on each computer:
+`{"leads": "owner/repo", "notes": false}`. Two people whose agents have the same id and the same repository share the
+hour too. Runs you start by hand always run.
+
 The review can run by itself on weekdays at 12:15: `systemctl --user enable --now jarvis-agents-review.timer`.
 
 **New Agent…** in the tab: on a Mac it opens a list of ready-made agents (Slack to tasks, Email replier, Call report

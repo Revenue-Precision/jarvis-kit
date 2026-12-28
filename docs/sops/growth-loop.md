@@ -38,8 +38,8 @@ What's new:
 | Diagnose | same agent | Finds the biggest leak (step → next step vs baseline). Also: Quality errors, what Questions and Feedback asked for, places and pages ranking 2nd–10th, searches with no page or no result, channels that convert | the lane's report |
 | Queue | same agent | 3–5 Hub cards ranked by expected extra paid conversions per month (the arithmetic is shown). Each card has a hypothesis, the metric that will prove it (with baseline), a read date, a size and a definition of done | Hub cards, `source_key growth:<product>:<slug>` |
 | Build | `jarvis-loop` (existing) | Takes `Approved` cards and builds each as a PR into `dev`. **One card in Building/Checking per product at a time, so one builder per repo.** Terrain is one codebase, so PT, ES, DE and FR all feed one Terrain queue | PR, card stage |
-| Review | `jarvis-loop` check step (existing) | Guard (secrets, size, protected paths), then a **fresh reviewer agent** with no edit tools and no memory of the build, then a smoke test of the preview, then the person's review | card comments |
-| Release | Fil's Jarvis, `jarvis-release` (existing) | Merges the "Dev → main" PR as today. Nothing new | card stage Releasing → Measuring |
+| Review | `jarvis-loop` check step (existing) | Guard (secrets, database changes), then a **fresh reviewer agent** with no edit tools and no memory of the build, then the tests. What passes merges into `dev`; what doesn't goes back to the builder. No person reviews ([agent-loop.md](../agent-loop.md), "Without reviewers") | card comments |
+| Release | Fil's Jarvis, `jarvis-release` (existing) | One "dev → main" PR a week per project, on Tuesday ([DEPLOYS.md](../DEPLOYS.md)) | card stage Releasing → Measuring |
 | Measure | measurement step (weekdays) | On each card's read date: reads the metric exactly as defined before the start, writes the result, and moves the card on: Done (kept), Reverted (a removal card is queued), or still Measuring (new date) | card `readouts`, comment; test-log result via a card |
 | Learn | every step | Appends dated learnings to the product's notes, which every later run reads first. The weekly review re-ranks the queue from the results | `~/.local/share/jarvis/growth/<product>/notes.md` |
 
@@ -47,15 +47,15 @@ It's **recursive**: each result changes the next diagnosis. A test that wins in 
 
 ## 2. Roles and schedule
 
-All of it runs on **Fil's Jarvis (his Mac mini)**, from one timer: `jarvis-growth.timer`, weekdays at 06:30. It does nothing at weekends or while Jarvis is paused. The loop's builds then run through the day in `jarvis-loop`.
+All of it runs on **Fil's Jarvis (his Mac mini)**, from one timer: `jarvis-growth.timer`, weekdays at 06:30. It does nothing at weekends or while Jarvis is paused (the daily task of [one-percent-better.md](one-percent-better.md) runs every day). A product, or one lane, with `"days": [0, 3]` runs only on those days (0 is Monday), and one with `"steps"` runs only those steps, so the runs are spread over the week. The loop's builds then run through the day in `jarvis-loop`.
 
 | Role | When | Reads | May do by itself | Needs a person |
 |---|---|---|---|---|
-| **Daily lane** (SEO + CRO), one per country or site: Terrain PT, ES, DE, FR; PlotRender; Contratos; Emily | weekdays, after the measurement step | every admin tab of its site, Search Console, funnel, Quality, Questions, Feedback | Hub cards: `Approved` for code, copy, content, SEO and bug fixes; `Idea` for anything in the right-hand column | prices, paywall rules, refunds, money, legal, first send to a new email segment |
+| **Daily lane** (SEO + CRO), one per country or site (§10) | weekdays, or the config's `days`, after the measurement step | every admin tab of its site, Search Console, funnel, Quality, Questions, Feedback | Hub cards: `Approved` for code, copy, content, SEO, bug fixes and legal wording (written with the `loop-legal` checklist) | prices, paywall rules, refunds and anything that spends money: the card waits, blocked, for a yes from Alex or Fil. The first send to a new email segment |
 | **Measurement** | weekdays, first. It only starts Claude when a card's read date has come | the cards in Measuring, the test log, the data | readouts, card stage, removal and rollout cards, notes | calling a test early (never) |
 | **Weekly growth review** | Monday, after the lanes | the week's lane reports, results, cards by stage, every tab at product level | owns the test log; starts the next test per funnel step (writes its card); re-ranks the queue; closes stale cards; the admin audit (every tab ✓/✗); **posts the weekly report to the Hub #development channel** | checkout, price or paywall tests (card stays `Idea`) |
-| **Follow-up agent** | Tuesday and Thursday | Sales, Demand (abandoned checkouts), Feedback, Resend (read-only) | cards for the email flows: abandoned checkout, signed up but never bought, after purchase (review ask, PlotRender cross-sell). Each card covers templates in every language, the code, the tests and our own server's schedule; each flow is measured against a holdout | consent wording, first send to a segment, anything legal |
-| **Builder / reviewer / checker / QA** | the `jarvis-loop` lanes, all day | the card, the repo, the skills (`loop-growth`, `loop-experiments`, `loop-seo`, `loop-ux`, `loop-copy`, `loop-legal` …) | the PR into dev; the test-log entry | the release (Fil's Jarvis), DB migrations (a person applies them) |
+| **Follow-up agent** | Tuesday and Thursday | Sales, Demand (abandoned checkouts), Feedback, Resend (read-only) | cards for the email flows: abandoned checkout, signed up but never bought, after purchase (review ask, PlotRender cross-sell). Each card covers templates in every language, the code, the tests and our own server's schedule; each flow is measured against a holdout | the first send to a segment |
+| **Builder / reviewer / checker / QA** | the `jarvis-loop` lanes, all day | the card, the repo, the skills (`loop-growth`, `loop-experiments`, `loop-seo`, `loop-ux`, `loop-copy`, `loop-legal` …) | the PR into dev; the test-log entry | nothing, except a price or spending. Additive migrations are applied by the loop; others go back to the builder |
 
 The commands: `jarvis-growth status | doctor | config | run <step> [product] [lane] [--dry] | prompt <step> <product>`. The reports are in `~/.local/state/jarvis/growth/runs/`, the log in `growth.log`.
 
@@ -67,7 +67,7 @@ The commands: `jarvis-growth status | doctor | config | run <step> [product] [la
   - Its credentials live in the vault as `growth-agent-<product>-<lane>`.
 - **Plus a read-only agent key for `/api/admin/*` GET endpoints** (`Authorization: Bearer $RP_AGENT_ADMIN_KEY`). Every call is logged; the key can't write anything.
 - Both are built by the loop as the first cards ("Agent admin access" for Terrain and for PlotRender).
-  - Creating the account row is a DB step for a person.
+  - Jarvis creates the account and its row himself (backup first).
   - The key goes into `~/.config/jarvis/secrets/growth.env` on the growth host (chmod 600).
 - **Until that exists,** agents read the same numbers from the database. Every session is read-only: the script sets `PGOPTIONS=-c default_transaction_read_only=on`. They say in the report which tab they couldn't open.
 - **Never:** tabs that spend money or touch clients (Terrain `/admin/render-lab`, any "generate" button, Emily's ERP tests).
@@ -140,10 +140,10 @@ The script posts it itself (no AI in the post). If posting fails, the file stays
 - **Install:** `jarvis-kit update` brings the script, the timer, the product configs (`profiles/server/home/.config/jarvis/growth/*.json` in the kit clone; a file of the same name in `~/.config/jarvis/growth/` overrides it) and the skill. It also switches the timer on by itself (it's in the work module's `UNITS_ENABLE`).
   - The first run links the loop skills (`modules/loop/link.sh`) and makes its folders.
   - It never edits `loop.json`, `agents.json` or a repo.
-- **One-off steps on the host** (`jarvis-growth doctor` lists them; a missing checkout is also posted once a week to Hub #jarvis):
+- **One-off steps on the host** (`jarvis-growth doctor` lists them; a missing checkout is also a notice in Jarvis's notifications once a week):
   1. Clone the product repos it names (`gh repo clone …`).
   2. Make sure `~/.config/jarvis/secrets/db-urls.env` holds read-only DB URLs (`RP_DB_URL`, `LAND_TOOLS_POOLER_URL`, …).
-  3. Add the products to the jarvis-loop lane that builds them (`terrain`, `plotrender` in Alex's lane; `contratos` is already in Sam's), so `Approved` cards get built.
+  3. Use the lane that builds every project (`loop-lanes/alex.json`), so `Approved` cards get built.
 - **Laptops:** remove these products from `autopilot.json` so two loops don't build the same thing. The old `jarvis-seo-daily` lines for pdm, pgou and de stay off; this loop replaces them and the Monday metrics review for these products.
 
 ## 9. How to add a product (checklist)
@@ -170,7 +170,7 @@ The core (process, roles, test log, measurement, guardrails) is the same everywh
   - `follow_up_flows`;
   - `scheduler` (our servers).
   - `jarvis-growth config` must show ✓ complete.
-- [ ] **The product is in a jarvis-loop lane** (`loop.json` products) with a reviewer. Its checkout is on the growth host.
+- [ ] **The product is in a jarvis-loop lane** (`loop.json` products), and it has an entry in `better.json`. Its checkout is on the growth host.
 - [ ] **A card creates `docs/growth/test-log.md`** in its repo, via the loop.
 - [ ] **The first week's cards are seeded from a review:** biggest leak first, each with its metric.
 - [ ] **No other agent builds it** (laptop `autopilot.json`, old `jarvis-seo-daily` lines).
@@ -178,18 +178,32 @@ The core (process, roles, test log, measurement, guardrails) is the same everywh
 
 ## 10. Products: status and what each needs
 
-| Product | Config | Status | What it needs before (or to get more from) the loop |
-|---|---|---|---|
-| **Terrain** (PT, ES, DE, FR) | `terrain.json` | **on** | Agent admin access cards; Experiments framework card; ES lane observes the old `consultaelpgou` site until Spain moves |
-| **PlotRender** | `plotrender.json` | **on** | Agent token (none today); Search Console isn't stored (no history); lifecycle emails need our own scheduler; launch 5 Jan |
-| **Contratos na Hora** | `contratos.json` | **on** (built in Sam's lane) | Search Console connection and an SEO tab |
-| **Emily** (app + call-emily site) | `emily.json` | **on** (CRO; the site's SEO stays on `jarvis-seo-daily` on Alex's laptop for now) | In-app key-action and checkout events; GSC service account on the Vercel project so `search_briefs` fills |
-| **Atilia** (atilia.io) | none yet | waitlist site | Payments and checkout/paid events (has page_view, cta_click, form events, a search table and a 3-tab admin) |
-| **Senhorio** (`rp-rent-desk`) | none yet | unknown | A clone on the host to check; then the §9 data list |
-| **Citius Express** | none yet | unknown | A clone on the host to check; then the §9 data list |
-| **Amparo** | none yet | not ready | Funnel events, a growth admin, payments, Search Console (today its admin is workspace settings) |
-| **The Hub** (`rp-builder`) | none | not applicable | An internal tool with no funnel. If it ever sells, start from §9 |
-| **Argus** | none | not applicable | A client deployment on Torrestir's servers, with no public funnel |
+The list of projects is `better.json` ([one-percent-better.md](one-percent-better.md)); a project that is paused or retired there is off here too. What each one still lacks: `jarvis-better foundations`. What nobody has checked yet says "unknown" in its config, and the agents are told not to guess it.
+
+| Product | Config | Status | Lanes | Runs | Steps |
+|---|---|---|---|---|---|
+| **Contratos** | `contratos.json` | on | pt | weekdays | all |
+| **Citius** | `citius.json` | on | all | Wed | measure, lane |
+| **PlotRender** | `plotrender.json` | on | all | weekdays | all |
+| **Terrain** | `terrain.json` | on | PT, ES, DE, FR, LU (Tue), IE (Wed), US (Thu) | weekdays | all |
+| **Atilia** | `atilia.json` | on | all | Mon | measure, lane |
+| **Emily** | `emily.json` | on | all | weekdays | all |
+| **Amparo** | `amparo.json` | on | all | Tue | measure, lane |
+| **Senhorio** | `senhorio.json` | on | all | Thu | measure, lane |
+| **The Hub** | `hub.json` | on | all | Fri | measure, lane |
+| **Jarvis** | `jarvis.json` | on | all | Mon | measure, lane |
+| **Secrets Manager** | `secrets.json` | on | all | Tue | measure, lane |
+| **ClaimKeep** | `claimkeep.json` | on | all | Wed | measure, lane |
+| **A4U** | `a4u.json` | on | all | Thu | measure, lane |
+| **Tupuca support** | `tupuca.json` | on | all | Fri | measure, lane |
+| **Interpreter** | `interpreter.json` | on | all | Mon | measure, lane |
+| **Warren Pabrais** | `warren.json` | on | all | Tue | measure, lane |
+| **Alta Portugal** | `alta-portugal.json` | on | all | Wed | measure, lane |
+| **RP website** | `website.json` | on | all | Thu | measure, lane |
+| **Huub** | `huub.json` | on | all | Fri | measure, lane |
+| **Proposal Builder** | `proposal.json` | on | all | Tue | measure, lane |
+| **Customer Success** | `customer-success.json` | on | all | Thu | measure, lane |
+| **Vyve** | `vyve.json` | paused (`better.json`) | all | Mon | measure, lane |
 
 ## 11. Starting state (15 Dec 2026)
 

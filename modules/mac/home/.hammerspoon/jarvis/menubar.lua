@@ -179,7 +179,7 @@ local function progress(id)
     U.run("mdview", { f, "Job progress" })
   end)
 end
-local JOB = { running = { "accent", "Running" }, failed = { "red", "Failed" }, stopped = { "grey", "Stopped" },
+local JOB = { running = { "accent", "Running" }, failed = { "red", "Failed" }, lost = { "red", "Stopped before it finished" }, stopped = { "grey", "Stopped" },
   skipped = { "grey", "Skipped: Jarvis was paused" }, done = { "green", "Finished" } }
 local function jobs()
   local dir, rows = J.share .. "jobs", {}

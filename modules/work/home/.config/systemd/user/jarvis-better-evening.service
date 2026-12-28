@@ -1,7 +1,7 @@
 [Unit]
-Description=Jarvis 1% better, evening: one small aim per project and whether it happened (only with JARVIS_BETTER_HOST=1)
+Description=Jarvis 1% better, evening: one small aim per project and whether it happened (only on the computer that has the loop; weekends only when better.json says so)
 [Service]
 Type=oneshot
 ExecStart=%h/.local/bin/jarvis-better tick evening
-TimeoutStartSec=4h
+TimeoutStartSec=8h
 Nice=10

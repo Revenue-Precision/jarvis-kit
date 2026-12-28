@@ -18,9 +18,14 @@ If a rule blocks you, stop and ask a person (verdict ASK A PERSON). Never work a
 3. **No paid AI work for a visitor before they have paid.** Free pages and previews never call a paid model.
 4. **Switches are constants in code,** not environment flags. Env vars are only for secrets and per-environment settings.
 5. **No Vercel crons or paid add-ons.** Scheduled jobs run as timers on our own servers.
-6. **Never touch live Stripe.** Test mode only. Live payment changes, deleting customer data and new keys go to a person.
+6. **Never touch live Stripe.** Test mode only. Live payment changes and deleting customer data go to a person. Keys,
+   env vars and accounts are Jarvis's (the vault), never a person's chore.
 7. **Never print secrets,** in output, reports, commits, PRs or screenshots.
-8. **Databases:** agents never write to a shared database. Write the migration or SQL in the repo and list it as a DB step for a person.
+8. **Databases are Jarvis's job, not a person's.** Write the migration in the repo (additive, safe to run twice), back up
+   the tables it touches, apply it (Supabase MCP or Management API, the secrets manager CLI for keys, scratch files or
+   computer use) and check it worked; say `APPLIED: <file> → <project>` in the report. What you can't apply, the loop
+   applies after the merge. Only destructive SQL on customer data (DROP, DELETE, TRUNCATE, RENAME, a type change) goes
+   to a person, as one DB step saying why.
 9. **Releases are a person's call.** Deliver to the dev branch (or a local commit); never merge into main.
 10. **Checks run locally.** Don't add CI workflows on pushes or PRs.
 11. **Never invent a value.** No data means "we don't know", not an estimate dressed as fact.

@@ -5,6 +5,8 @@ import QtQuick.Controls.Basic
 // floating list with soft elevation.
 ComboBox {
     id: select
+    // The open list can be wider than the box.
+    property int menuWidth: width
     implicitHeight: theme.controlHeight
     font.pixelSize: theme.textMd
 
@@ -42,7 +44,7 @@ ComboBox {
         id: option
         required property var model
         required property int index
-        width: select.width - 8
+        width: select.menuWidth - 8
         height: theme.rowHeight - 2
         highlighted: select.highlightedIndex === index
         contentItem: Text {
@@ -59,7 +61,7 @@ ComboBox {
     }
     popup: Popup {
         y: select.height + 4
-        width: select.width
+        width: select.menuWidth
         implicitHeight: Math.min(contentItem.implicitHeight + theme.sp(6), 320)
         padding: theme.sp(4)
         contentItem: ListView {

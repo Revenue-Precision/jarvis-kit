@@ -1,0 +1,83 @@
+{
+  "_doc": "Growth loop product config (docs/sops/growth-loop.md). Paused: Vyve is switched on in better.json (\"enabled\": true on its entry), nowhere else. Read from the repo on 23 Dec 2026; \"unknown\" is something nobody has checked yet.",
+  "product": "vyve",
+  "title": "Vyve (health cover priced on how active you are; quotes are indicative)",
+  "enabled": true,
+  "priority": 6,
+  "loop_product": "vyve",
+  "repo": "Revenue-Precision/Vyve",
+  "checkout": "~/Work/Vyve",
+  "base": "dev",
+  "owner": "",
+  "reviewer": "",
+  "days": [
+    0
+  ],
+  "steps": [
+    "measure",
+    "lane"
+  ],
+  "conversion": "unknown: to choose when it starts again; the code has a waitlist, saved quotes and an application form",
+  "revenue_metric": "quotes finished per week (rows in vyve.quotes, once its database is live)",
+  "lanes": [
+    {
+      "key": "all",
+      "country": "PT",
+      "language": "en, pt-PT",
+      "site": "https://vyve-six.vercel.app",
+      "on_shared_codebase": true,
+      "data": {
+        "db_env": "",
+        "schema": "vyve",
+        "note": "supabase/schema.sql; whether it is applied anywhere is unknown"
+      },
+      "search_console": "unknown: not verified",
+      "tests_first": true
+    }
+  ],
+  "admin": {
+    "path": "/admin",
+    "tabs": [
+      "Users",
+      "Ambassadors",
+      "Marketing materials",
+      "Partners"
+    ],
+    "never": [],
+    "read_api": "none yet",
+    "agent_login": "none yet"
+  },
+  "tables": [
+    "profiles",
+    "quotes",
+    "application_forms",
+    "waitlist",
+    "payments"
+  ],
+  "funnel": [
+    {
+      "step": "landing",
+      "event": "unknown: no visit events in the code"
+    },
+    {
+      "step": "quote",
+      "event": "a row in vyve.quotes"
+    },
+    {
+      "step": "interest",
+      "event": "a row in vyve.waitlist or vyve.application_forms"
+    },
+    {
+      "step": "paid",
+      "event": "a row in vyve.payments (Stripe routes exist; whether they are live is unknown)"
+    }
+  ],
+  "test_log": "docs/growth/test-log.md",
+  "test_order": [],
+  "consent": {
+    "transactional": "always",
+    "marketing": "opt-in only, with unsubscribe; activity and health data is special-category data: never in a card, a report or a message"
+  },
+  "follow_up_flows": [],
+  "scheduler": "our own servers, never Vercel crons"
+}

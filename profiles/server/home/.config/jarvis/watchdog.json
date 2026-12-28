@@ -22,7 +22,6 @@
     {"key": "deploy:emily", "kind": "gh_deploy", "label": "Emily production deploy", "repo": "Revenue-Precision/emily", "owner": "Fil"},
     {"key": "deploy:hub", "kind": "gh_deploy", "label": "Hub production deploy", "repo": "Revenue-Precision/rp-builder", "owner": "Alex"},
     {"key": "deploy:pgou", "kind": "gh_deploy", "label": "pgou.es production deploy", "repo": "Revenue-Precision/consultaelpgou", "owner": "Alex"},
-    {"key": "deploy:de", "kind": "gh_deploy", "label": "bplaneinsehen.de production deploy", "repo": "Revenue-Precision/consult-the-germany", "owner": "Alex"},
-    {"key": "gpu:argus", "kind": "ollama_gpu", "label": "Argus model on the GPU", "url": "", "owner": "Fil"}
+    {"key": "deploy:de", "kind": "gh_deploy", "label": "bplaneinsehen.de production deploy", "repo": "Revenue-Precision/consult-the-germany", "owner": "Alex"}
   ]
 }

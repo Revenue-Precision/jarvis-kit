@@ -1,9 +1,31 @@
 {
-  "_comment": "Alex's lane (macOS user jarvis-alex on the Mac mini): Fil's products, Alex reviews. PGOU is the pilot; add pdm, de, fr after it. Everything not set here is a default (`jarvis-loop config` shows them all). Copy to ~/.config/jarvis/loop.json. See docs/loop-mac-mini.md. Growth loop (docs/sops/growth-loop.md): terrain (one queue for PT, ES, DE, FR) and plotrender are built here too; their cards come from jarvis-growth.",
+  "_comment": "The team's build lane (macOS user jarvis-alex on the Mac mini): it builds every project of better.json. No reviewers: a PR whose automatic checks pass (AI review, tests, secrets guard) merges into dev; only a price change or spending waits for a yes from an approver; one release PR a week per project (jarvis-release). \"db\": \"hands_off\" = no database change of any kind there. A project paused or retired in better.json is off here too. Everything not set here is a default (`jarvis-loop config` shows them all). Copy to ~/.config/jarvis/loop.json. See docs/loop-mac-mini.md.",
   "enabled": false,
   "lane": "alex",
   "me": "Alex",
   "assignee": "Jarvis",
+  "reviewers": false,
+  "approvers": [
+    "Alex",
+    "Fil"
+  ],
+  "money_channel": "development",
+  "weekends": true,
+  "hours": [
+    0,
+    24
+  ],
+  "release_pr": false,
+  "budget": {
+    "builds_per_day": 40,
+    "reviews_per_day": 100,
+    "max_parallel_builds": 2
+  },
+  "stuck_days": {
+    "Checking": 1,
+    "PR review": 3,
+    "Releasing": 10
+  },
   "second_review": {
     "enabled": true
   },
@@ -28,21 +50,105 @@
         "bypass_env": "VERCEL_BYPASS_CONSULTAELPGOU"
       }
     },
-    "terrain": {
-      "owner": "Fil",
-      "repo": "Revenue-Precision/terrain"
+    "contratos": {
+      "owner": "Tom",
+      "repo": "Revenue-Precision/rp-contratos-na-hora",
+      "db": "hands_off"
+    },
+    "citius": {
+      "owner": "Sam",
+      "repo": "Revenue-Precision/citius-express",
+      "db": "hands_off"
     },
     "plotrender": {
       "owner": "Alex",
       "repo": "Revenue-Precision/plotrender"
     },
+    "terrain": {
+      "owner": "Fil",
+      "repo": "Revenue-Precision/terrain"
+    },
     "atilia": {
       "owner": "Alex",
       "repo": "Revenue-Precision/project-atillia"
     },
+    "emily": {
+      "owner": "Fil",
+      "repo": "Revenue-Precision/emily",
+      "agent": "emily-app"
+    },
+    "call-emily": {
+      "owner": "Fil",
+      "repo": "Revenue-Precision/call-emily"
+    },
+    "amparo": {
+      "owner": "Sam",
+      "repo": "Revenue-Precision/amparo"
+    },
+    "senhorio": {
+      "owner": "Fil",
+      "repo": "Revenue-Precision/rp-rent-desk",
+      "db": "hands_off"
+    },
     "hub": {
       "owner": "Alex",
       "repo": "Revenue-Precision/rp-builder",
+      "release_branch": "master"
+    },
+    "jarvis": {
+      "owner": "Alex",
+      "repo": "Revenue-Precision/jarvis-kit",
+      "agent": "jarvis-kit"
+    },
+    "secrets": {
+      "owner": "Fil",
+      "repo": "Revenue-Precision/rp-secrets-manager"
+    },
+    "claimkeep": {
+      "owner": "Alex",
+      "repo": "Revenue-Precision/claimkeep"
+    },
+    "a4u": {
+      "owner": "Sam",
+      "repo": "Revenue-Precision/a4u"
+    },
+    "tupuca": {
+      "owner": "Fil",
+      "repo": "Revenue-Precision/tupuca-apoio"
+    },
+    "interpreter": {
+      "owner": "Tom",
+      "repo": "Revenue-Precision/rp-interpreter"
+    },
+    "warren": {
+      "owner": "Fil",
+      "repo": "Revenue-Precision/rp-warren-pabrais",
+      "release_branch": "master"
+    },
+    "alta-portugal": {
+      "owner": "Fil",
+      "repo": "Revenue-Precision/alta-portugal",
+      "release_branch": "master"
+    },
+    "website": {
+      "owner": "Fil",
+      "repo": "Revenue-Precision/revenue-precision-landing"
+    },
+    "huub": {
+      "repo": "Revenue-Precision/rp-client-hub"
+    },
+    "huub-site": {
+      "repo": "Revenue-Precision/hub-marketing"
+    },
+    "proposal": {
+      "repo": "Revenue-Precision/rp-proposal-bulider",
+      "release_branch": "master"
+    },
+    "customer-success": {
+      "repo": "Revenue-Precision/customer-success-key"
+    },
+    "vyve": {
+      "repo": "Revenue-Precision/Vyve",
       "release_branch": "master"
     }
   }

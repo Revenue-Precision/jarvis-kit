@@ -3,12 +3,25 @@
 # → spoken + saved to $JARVIS_BRIEFS_DIR/DATE.md. Run once a day by brief-watch (first unlock after 07:00).
 # morning-brief --dry-run [FILE]: build the brief into FILE (default /tmp/brief-dry.md) and print it; no notifications,
 # no voice, no new tasks, today's brief untouched.
+# morning-brief --print-prompt: build the prompt (everything but the email pass) and print it; no Claude, nothing sent.
+# Your own add-ons: ~/.config/jarvis/brief.d (JARVIS_BRIEF_D). Each *.sh there runs (30 s each, JARVIS_BRIEF_D_TIMEOUT)
+# and what it prints becomes a section of the prompt headed by its file name; each *.md is added as is (instructions).
+# Files run in name order (10-x.md before 10-x.sh). A script that fails, hangs or prints nothing is left out and noted
+# in the brief log; it never stops the brief. On a dry run or --print-prompt the scripts get JARVIS_BRIEF_DRY=1.
 set -u
-DRY=0; [ "${1:-}" = --dry-run ] && { DRY=1; DRYOUT=${2:-/tmp/brief-dry.md}; }
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2+: an "&" in a replacement (e.g. "R&D" in the work context) would otherwise turn into the placeholder name
+case "${1:-}" in
+  ""|--dry-run|--print-prompt) ;;
+  -h|--help) echo "usage: morning-brief [--dry-run [FILE] | --print-prompt]   (no argument: today's real brief, spoken)"; exit 0 ;;
+  *) echo "morning-brief: unknown option '$1' (try --help); nothing was run" >&2; exit 2 ;;
+esac   # an unknown flag (even --help) used to run the real brief: email pass, task adds and speech
+DRY=0; PRINT=0; [ "${1:-}" = --dry-run ] && { DRY=1; DRYOUT=${2:-/tmp/brief-dry.md}; }
+[ "${1:-}" = --print-prompt ] && { DRY=1; PRINT=1; DRYOUT=/dev/null; }
 notify-send() { [ $DRY = 1 ] || command notify-send "$@"; }
 . "$HOME/.config/jarvis/kit.env" 2>/dev/null || true   # jarvis-kit settings: name, voice, paths (see jarvis-kit doctor)
 ME=${JARVIS_USER_NAME:-the user}; BRIEFS=${JARVIS_BRIEFS_DIR:-$HOME/Work/briefs}; WORKDIR=${JARVIS_WORK_DIR:-$HOME/Work}
 WORKCTX=${JARVIS_WORK_CONTEXT:-$HOME/Work/JARVIS-WORK.md}; BACKLOG=${JARVIS_BACKLOG:-$HOME/Work/BACKLOG.md}
+SELFP=${JARVIS_SELF_PROFILE:-$HOME/.local/share/jarvis/self/how-i-work.md}   # optional: how you work + a "before you ask" list
 has_work() { [[ " ${JARVIS_MODULES:-} " == *" work "* ]]; }
 [ $DRY = 0 ] && [ -x ~/.local/bin/jarvis-backlog ] && { ~/.local/bin/jarvis-backlog sync >/dev/null 2>&1 || true; }   # tick backlog items whose PRs merged
 mkdir -p "$BRIEFS" ~/.local/state/brief ~/.local/state/jarvis
@@ -28,6 +41,7 @@ if has_work && [ -f ~/.local/share/brief/prompt-work.txt ]; then
 fi
 PROMPT=$(cat "$PF")
 PROMPT=${PROMPT//__NAME__/$ME}
+PROMPT=${PROMPT//__HOWME__/"$(cat "$SELFP" 2>/dev/null || echo none)"}
 PROMPT=${PROMPT//__PERSONA__/$(cat ~/.config/jarvis/persona.md 2>/dev/null)}
 PROMPT=${PROMPT//__DATE__/$(date '+%A %-d %B %Y')}
 PROMPT=${PROMPT//__WORK__/${WORK:-nothing changed}}
@@ -47,6 +61,9 @@ WEEKNOTE=""; [ "$(date +%u)" = 1 ] && WEEKNOTE="It's Monday: ALSO list the whole
 PROMPT=${PROMPT//__AGENTS__/${AGENTS:-none}}
 PROMPT=${PROMPT//__PRS__/${PRS:-none}}
 PROMPT=${PROMPT//__TOLD__/${TOLD:-nothing}}
+# The agent loop's last 24 h in one line, measured from its run files (loop-report, linked by modules/loop/link.sh)
+LOOPLINE=$([ -x ~/.claude/loop-bin/loop-report ] && JARVIS_BRIEFS_DIR=$BRIEFS timeout 60 nice ~/.claude/loop-bin/loop-report line 2>>"$LOG")
+PROMPT=${PROMPT//__LOOP__/${LOOPLINE:-none}}
 # Self-hosted servers (work module, ~/.config/jarvis/deploy-targets): deployed commit vs origin/main, checked now
 DEPLOYS=$([ -x ~/.local/bin/jarvis-deploy-status ] && timeout 90 ~/.local/bin/jarvis-deploy-status 2>/dev/null)
 PROMPT=${PROMPT//__DEPLOYS__/${DEPLOYS:-no servers configured}}
@@ -56,11 +73,30 @@ PROMPT=${PROMPT//__DISCORD_CONTACT__/${JARVIS_DISCORD_CONTACT:-nobody in particu
 # 1 day before, a learner's minutes vs a daily target, and a short personal review on Sundays. See docs/PERSONAL.md.
 PERSONAL=$([ -x ~/.local/bin/jarvis-personal ] && timeout 120 ~/.local/bin/jarvis-personal brief $([ $DRY = 1 ] && echo --dry) 2>>"$LOG")
 PROMPT=${PROMPT//__PERSONAL__/${PERSONAL:-nothing}}
+# What Jarvis's own sweep fixed overnight and its guess at today (jarvis-sweep: at most 3 lines plus the fixes)
+SWEEP=$([ -x ~/.local/bin/jarvis-sweep ] && timeout 30 ~/.local/bin/jarvis-sweep brief 2>>"$LOG")
+PROMPT=${PROMPT//__SWEEP__/${SWEEP:-nothing}}
+# Your own add-ons (brief.d): sections from your scripts and notes, filled in last so nothing in them is replaced.
+BRIEFD=${JARVIS_BRIEF_D:-$HOME/.config/jarvis/brief.d}
+EXTRA=$(for f in "$BRIEFD"/*.sh "$BRIEFD"/*.md; do [ -f "$f" ] && printf '%s\n' "$f"; done | sort | while IFS= read -r f; do
+  name=$(basename "$f"); name=${name%.*}; name=${name#[0-9]*-}
+  case $f in
+    *.md) body=$(cat "$f" 2>/dev/null) ;;
+    *.sh) run=(bash "$f"); [ -x "$f" ] && run=("$f")   # output to a file, not a pipe: a hung script's children can't hold the brief
+          bt=$(mktemp); JARVIS_BRIEF_DRY=$DRY timeout -k 2 "${JARVIS_BRIEF_D_TIMEOUT:-30}" "${run[@]}" >"$bt" 2>>"$LOG" </dev/null
+          rc=$?; body=$(cat "$bt"); rm -f "$bt"
+          [ $rc = 0 ] || { echo "brief.d: $(basename "$f") left out (exit $rc)" >> "$LOG"; continue; } ;;
+  esac
+  [ -n "${body//[[:space:]]/}" ] && printf '### %s (%s)\n%s\n\n' "$name" "$(basename "$f")" "$body"
+done)
+if [[ $PROMPT == *__EXTRA__* ]]; then PROMPT=${PROMPT//__EXTRA__/${EXTRA:-none}}   # (a prompt of your own without the
+elif [ -n "$EXTRA" ]; then PROMPT+=$'\n\n'"Add-ons (follow each note's instruction; each section is context):"$'\n'"$EXTRA"; fi   # placeholder gets them at the end)
+[ $PRINT = 1 ] && { printf '%s\n' "$PROMPT"; exit 0; }
 # Email gets its own focused pass (work module): it opens every real unread email and reads the body; inside the big
 # brief prompt, small details (one person's expired login in a long report) got lost. Opus: Sonnet still dropped them.
 if [ "$PF" = ~/.local/share/brief/prompt-work.txt ]; then
   EP=$(cat ~/.local/share/brief/prompt-email.txt 2>/dev/null); EP=${EP//__NAME__/$ME}; EP=${EP//__DATE__/$(date '+%A %-d %B %Y')}
-  cd ~ && EMAIL=$(timeout 300 ~/.local/bin/jarvis-claude brief-email -p --model claude-opus-5-5 \
+  cd ~ && EMAIL=$(timeout 300 ~/.local/bin/jarvis-claude brief-email -p --model claude-opus-5-6 \
     --allowedTools "ToolSearch" "mcp__claude_ai_Gmail__search_threads" "mcp__claude_ai_Gmail__get_thread" "mcp__claude_ai_Gmail__get_message" <<<"$EP" 2>>"$LOG")
   PROMPT=${PROMPT//__EMAIL__/${EMAIL:-Gmail unavailable this morning (the email pass failed; see the brief log).}}
 fi
