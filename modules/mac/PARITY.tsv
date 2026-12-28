@@ -49,6 +49,7 @@ core	jarvis-sweep	skipped	reads systemd's journal for failing and busy jobs; a M
 core	jarvis-kit-automerge	skipped	Linux only: a systemd timer on the one machine that merges the team's kit PRs (JARVIS_KIT_AUTOMERGE=1); a Mac version would need a launchd job
 core	jarvis-tell	shared
 core	jarvis-theme	ported	island / overlay / behind the windows
+core	jarvis-tidy	shared	asks lsof which folders are in use; also clears the copies of itself Chrome leaves behind
 core	jarvis-trust	shared
 core	jarvis-whereami	shared	window history comes from Hammerspoon
 core	jarvis-yt	shared	the browser is `open`; background audio needs mpv and yt-dlp (brew)
