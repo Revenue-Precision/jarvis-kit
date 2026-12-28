@@ -21,7 +21,7 @@ M "$B/jarvis-kit" doctor > "$T/doctor-models-mac.log" 2>&1
 check "doctor on a Mac has the line about models" "grep -A1 'Models' '$T/doctor-models-mac.log' | grep -q 'routing off (every call uses the model its script asks for); no local model switched on'"
 : > "$MMF/claude.jsonl"
 MM "$B/jarvis-claude" ask -p "What's the capital of Portugal?" --model claude-opus-5-5 --tools "" </dev/null > "$T/models-mac-off.out" 2>&1
-check "routing off on a Mac: claude is run exactly as asked" "[ \"\$(cat '$T/models-mac-off.out')\" = ok ] && [ \"\$(mmlast '.args | tojson')\" = '[\"-p\",\"What'\\''s the capital of Portugal?\",\"--model\",\"claude-opus-5-5\",\"--tools\",\"\",\"--output-format\",\"json\"]' ] && [ \"\$(mmlast .base)\" = '' ] && [ \"\$(tail -1 '$ST/usage.jsonl' | jq -r 'has(\"route\") or has(\"suggest\")')\" = false ]"
+check "routing off on a Mac: claude is run exactly as asked" "[ \"\$(cat '$T/models-mac-off.out')\" = ok ] && [ \"\$(mmlast '.args | tojson')\" = '[\"-p\",\"What'\\''s the capital of Portugal?\",\"--model\",\"claude-opus-5-5\",\"--tools\",\"\",\"--strict-mcp-config\",\"--output-format\",\"json\"]' ] && [ \"\$(mmlast .base)\" = '' ] && [ \"\$(tail -1 '$ST/usage.jsonl' | jq -r 'has(\"route\") or has(\"suggest\")')\" = false ]"
 python3 "$KIT/tests/models/local-server.py" "$MMF/port" & MMSRV=$!
 waitfor "[ -s '$MMF/port' ]"; MMURL="http://127.0.0.1:$(cat "$MMF/port" 2>/dev/null)"
 MM "$B/jarvis-models" set routing on >/dev/null 2>&1; MM "$B/jarvis-models" local on --model tiny --url "$MMURL" > "$T/models-mac-local.out" 2>&1
