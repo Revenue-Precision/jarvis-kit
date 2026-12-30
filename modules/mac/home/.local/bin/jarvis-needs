@@ -288,7 +288,7 @@ def quiet_keep():
     if not m or m.group(1) != "quiet":
         return None
     k = re.search(r'^JARVIS_NOTIFY_KEEP="?([^"\n]*)"?', env, re.M)
-    return set((k.group(1) if k else "manual voice ask chat look tell brief").split())
+    return set((k.group(1) if k else "manual voice ask chat look tell brief remote").split())
 
 
 def from_jobs(sn):

@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis tidy 10 minutes after login and every 6 hours (off until you switch it on)
+[Timer]
+OnStartupSec=10min
+OnUnitActiveSec=6h
+[Install]
+WantedBy=timers.target

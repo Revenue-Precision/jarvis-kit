@@ -24,7 +24,7 @@
 #   - warn, error and decision are shown as before.
 #   - ok and info from an agent or a scheduled job ("it ran, here is what it did") are kept, not shown and not spoken:
 #     the report stays with the agent, and jarvis-notify --recent lists them. Work you started yourself still tells
-#     you when it is done: the sources in JARVIS_NOTIFY_KEEP (default "manual voice ask chat look tell brief") and
+#     you when it is done: the sources in JARVIS_NOTIFY_KEEP (default "manual voice ask chat look tell brief remote") and
 #     anything sent without a source.
 #   - what is shown is grouped: a second message from the same source within JARVIS_NOTIFY_GROUP_MIN minutes
 #     (default 15) takes the place of the first, as one notification that lists them, and one item on the Needs you list.
@@ -45,7 +45,7 @@ SINK=${JARVIS_NOTIFIER:-desktop}
 # Quiet mode: an agent's or a scheduled job's "done" is kept, not shown (see the top of this file).
 QUIET=0; [ "${JARVIS_NOTIFY_MODE:-all}" = quiet ] && [ "$SINK" = desktop ] && QUIET=1
 who=${SOURCE#do:}; who=${who#retry:}
-if [ $QUIET = 1 ] && [ -n "$who" ] && { [ "$LEVEL" = ok ] || [ "$LEVEL" = info ]; } && [[ " ${JARVIS_NOTIFY_KEEP:-manual voice ask chat look tell brief} " != *" $who "* ]]; then
+if [ $QUIET = 1 ] && [ -n "$who" ] && { [ "$LEVEL" = ok ] || [ "$LEVEL" = info ]; } && [[ " ${JARVIS_NOTIFY_KEEP:-manual voice ask chat look tell brief remote} " != *" $who "* ]]; then
   ~/.local/bin/jarvis-log notify "quiet $LEVEL [$SOURCE] $TITLE: ${MSG:0:200}" 2>/dev/null || true
   exit 0
 fi

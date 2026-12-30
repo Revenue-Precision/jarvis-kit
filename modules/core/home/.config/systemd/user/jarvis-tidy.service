@@ -1,0 +1,7 @@
+[Unit]
+Description=Jarvis: remove finished git worktrees and old temp files, so agent work doesn't fill the disk
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jarvis-tidy
+Nice=10
+TimeoutStartSec=1h

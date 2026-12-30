@@ -48,6 +48,7 @@ core	jarvis-sweep	skipped	reads systemd's journal for failing and busy jobs
 core	jarvis-kit-automerge	skipped	Linux only: a systemd timer on the one machine that merges the team's kit PRs (JARVIS_KIT_AUTOMERGE=1)
 core	jarvis-tell	shared
 core	jarvis-theme	ported	keeps the island mode and motion (Controls switches) for the island to come; nothing shows it on Windows yet (tested)
+core	jarvis-tidy	skipped	Linux and Mac only: it asks the system which folders are in use (/proc, lsof) before it removes a worktree
 core	jarvis-trust	shared	tested: its Task Scheduler task (logon + every 30 min) and folder watch
 core	jarvis-whereami	shared	window history is empty until jarvis-nudge comes to Windows
 core	jarvis-yt	later	needs mpv and a browser launcher

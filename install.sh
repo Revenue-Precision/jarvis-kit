@@ -390,6 +390,7 @@ for m in $MODULES; do
         jarvis-discord.service) q='Discord DM alerts (reads new Discord DMs aloud; off unless you use Discord)' ;;
         jarvis-kit-update.timer) q='Automatic kit updates at 09:00 and 14:00: fetches the kit and installs what is new without asking (otherwise: run jarvis-kit update when you want)' ;;
         jarvis-trust.path|jarvis-trust.timer) q="$u: every folder under your work folder is marked trusted for Claude Code, so it never asks \"Do you trust this folder?\" there" ;;
+        jarvis-tidy.timer) q='Tidy every 6 hours: removes git worktrees whose work is finished and pushed, and temp files untouched for 3 days, so agent work does not fill the disk (jarvis-tidy --dry shows what would go)' ;;
         jarvis-personal.timer) q='Personal features timer (wind-down line, daily question; nothing happens until you switch them on in ~/.config/jarvis/personal/settings.env)' ;;
         *) q=$u ;;
       esac
