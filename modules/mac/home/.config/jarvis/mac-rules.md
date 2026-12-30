@@ -36,6 +36,8 @@ permission request yourself.
 ## What is waiting on the person
 `jarvis-needs` lists everything waiting on the person (approvals, sessions that need them, permission requests,
 finished or failed jobs). `jarvis-needs say` gives one sentence. The person answers in the Needs You list (⌃⌥N).
+They may also answer from their phone (`jarvis-remote status` says whether that is on). `jarvis-remote on` and `pair`
+are the person's to run: tell them the command, don't run it.
 Don't press Allow or Approve for them.
 
 ## Handing work off

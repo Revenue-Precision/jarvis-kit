@@ -1,0 +1,658 @@
+#!/usr/bin/env python3
+"""jarvis-remote — Jarvis on your phone: a web page that answers what is waiting on you, hands Jarvis work, shows what
+is running and what is on the Mac's screen, and stops everything. Off until you switch it on.
+
+  jarvis-remote on            switch it on: starts the page on this Mac, publishes it to your own Tailscale network
+                              (never the internet) and shows the address and a pairing code for your phone
+  jarvis-remote pair          a new pairing code (6 digits, good for 10 minutes, one phone)
+  jarvis-remote off           switch it off: the page stops and is no longer published. Paired phones stay paired
+  jarvis-remote status        is it on, at what address, which phones are paired
+  jarvis-remote devices       the paired phones
+  jarvis-remote forget <id>|all
+                              unpair one phone, or every phone
+  jarvis-remote serve         run the page (the jarvis-remote service does this; it only listens on this Mac itself)
+
+How it is kept yours: the page only listens on 127.0.0.1 and is reached through Tailscale Serve, so only devices signed
+in to your Tailscale network get as far as the door. Behind the door every request needs the key a phone got when it was
+paired with a code shown on this Mac, and that key only works for the Tailscale account that paired it. Jarvis keeps a
+fingerprint of each key, never the key. `on` and `pair` are yours to run: a Claude session can't run them.
+
+Settings (~/.config/jarvis/kit.env): JARVIS_REMOTE_PORT (the port on this Mac, default 8791), JARVIS_REMOTE_HTTPS_PORT
+(the port on your Tailscale address, default 8443), JARVIS_REMOTE_SCREEN=0 (never show the screen),
+JARVIS_REMOTE_ASK=0 (the phone can answer and stop, but not hand Jarvis new work)."""
+import hashlib, hmac, http.server, json, os, re, secrets, shutil, subprocess, sys, tempfile, threading, time
+from http import cookies
+from pathlib import Path
+
+HOME = Path.home()
+BIN = HOME / ".local/bin"
+ST = HOME / ".local/state/jarvis"
+RS = ST / "remote"                 # devices.json (key fingerprints), pairing.json (the code that is waiting)
+NEEDS = ST / "needs"
+JOBS = HOME / ".local/share/jarvis/jobs"
+WEB = HOME / ".local/share/jarvis/remote"
+SHIMS = HOME / ".local/share/jarvis/mac/shims"
+UNIT = "jarvis-remote.service"
+COOKIE = "jarvis_remote"
+SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@-]{0,79}$")
+PAIR_SECS, PAIR_TRIES, KEY_DAYS = 600, 5, 180
+LOCK = threading.Lock()
+
+
+def kit_env():
+    env = {}
+    try:
+        for line in (HOME / ".config/jarvis/kit.env").read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env[k.strip().replace("export ", "")] = v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return env
+
+
+KIT = kit_env()
+
+
+def setting(name, default):
+    return os.environ.get(name) or KIT.get(name) or default
+
+
+def port():
+    p = setting("JARVIS_REMOTE_PORT", "8791")
+    return int(p) if p.isdigit() else 8791
+
+
+def https_port():
+    p = setting("JARVIS_REMOTE_HTTPS_PORT", "8443")
+    return int(p) if p.isdigit() else 8443
+
+
+def now():
+    return int(time.time())
+
+
+def read(path, default=None):
+    try:
+        return json.loads(Path(path).read_text())
+    except Exception:
+        return default
+
+
+def write(path, data):
+    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(data))
+    tmp.replace(path)
+
+
+def fingerprint(secret):
+    return hashlib.sha256(secret.encode()).hexdigest()
+
+
+def run(argv, timeout=30, env=None):
+    """Run one of Jarvis's own commands. Returns (exit code, stdout, stderr); never raises."""
+    e = dict(os.environ)
+    e["PATH"] = f"{BIN}:{SHIMS}:" + e.get("PATH", "/usr/bin:/bin") + ":/opt/homebrew/bin:/usr/local/bin"
+    e.update(env or {})
+    try:
+        r = subprocess.run([str(a) for a in argv], capture_output=True, text=True, timeout=timeout, env=e,
+                           stdin=subprocess.DEVNULL)
+        return r.returncode, r.stdout, r.stderr
+    except subprocess.TimeoutExpired:
+        return 124, "", "it took too long"
+    except OSError as x:
+        return 127, "", str(x)
+
+
+def detached(argv):
+    e = dict(os.environ)
+    e["PATH"] = f"{BIN}:{SHIMS}:" + e.get("PATH", "/usr/bin:/bin") + ":/opt/homebrew/bin:/usr/local/bin"
+    try:
+        subprocess.Popen([str(a) for a in argv], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, env=e)
+        return True
+    except OSError:
+        return False
+
+
+def under_claude():
+    """Is a Claude Code process asking? Read from the process tree, which a caller can't simply claim otherwise."""
+    pid = os.getppid()
+    for _ in range(40):
+        if pid <= 1:
+            break
+        try:
+            out = subprocess.run(["ps", "-o", "ppid=", "-o", "args=", "-p", str(pid)], capture_output=True, text=True,
+                                 timeout=3).stdout.strip()
+        except Exception:
+            break
+        if not out:
+            break
+        parent, _, args = out.partition(" ")
+        if any(os.path.basename(w) == "claude" for w in args.split()[:2]):
+            return True
+        try:
+            pid = int(parent)
+        except ValueError:
+            break
+    return False
+
+
+# ------------------------------------------------------------------------------------------------ paired phones
+def devices():
+    d = read(RS / "devices.json", [])
+    return d if isinstance(d, list) else []
+
+
+def device_for(key, login):
+    """The paired phone this key belongs to, or None. A key only works for the Tailscale account that paired it."""
+    if not key:
+        return None
+    fp = fingerprint(key)
+    for d in devices():
+        if hmac.compare_digest(d.get("key", ""), fp) and d.get("expires", 0) > now():
+            if d.get("login") and d["login"] != login:
+                return None
+            return d
+    return None
+
+
+def new_code():
+    code = f"{secrets.randbelow(10 ** 6):06d}"
+    write(RS / "pairing.json", {"code": fingerprint(code), "expires": now() + PAIR_SECS, "tries": 0})
+    return code
+
+
+def pair(code, login, agent):
+    """Trade a pairing code for a key. Returns (key, None) or (None, why not). A code works once; five wrong tries end it."""
+    with LOCK:
+        p = read(RS / "pairing.json")
+        if not p or p.get("expires", 0) < now():
+            (RS / "pairing.json").unlink(missing_ok=True)
+            return None, "No pairing code is waiting. Run jarvis-remote pair on the Mac for a new one."
+        if not hmac.compare_digest(p.get("code", ""), fingerprint(re.sub(r"\D", "", str(code))[:6])):
+            p["tries"] = p.get("tries", 0) + 1
+            if p["tries"] >= PAIR_TRIES:
+                (RS / "pairing.json").unlink(missing_ok=True)
+                return None, "Too many wrong tries. Run jarvis-remote pair on the Mac for a new code."
+            write(RS / "pairing.json", p)
+            return None, "That isn't the code on the Mac."
+        (RS / "pairing.json").unlink(missing_ok=True)
+        key = secrets.token_urlsafe(32)
+        ds = [d for d in devices() if d.get("expires", 0) > now()]
+        ds.append({"id": secrets.token_hex(3), "key": fingerprint(key), "name": device_name(agent), "login": login,
+                   "paired": now(), "expires": now() + KEY_DAYS * 86400})
+        write(RS / "devices.json", ds)
+    run([BIN / "jarvis-log", "remote-paired", f"{device_name(agent)} {login}".strip()], timeout=10)
+    return key, None
+
+
+def device_name(agent):
+    for name in ("iPhone", "iPad", "Android", "Macintosh", "Windows", "Linux"):
+        if name in (agent or ""):
+            return "Mac" if name == "Macintosh" else name
+    return "A browser"
+
+
+def forget(which):
+    ds = devices()
+    keep = [] if which == "all" else [d for d in ds if d.get("id") != which]
+    write(RS / "devices.json", keep)
+    return len(ds) - len(keep)
+
+
+# ------------------------------------------------------------------------------------------------ what the page shows
+_cache = {}
+
+
+def cached(name, secs, make):
+    with LOCK:
+        hit = _cache.get(name)
+        if hit and time.time() - hit[0] < secs:
+            return hit[1]
+    value = make()
+    with LOCK:
+        _cache[name] = (time.time(), value)
+    return value
+
+
+def forget_cache():
+    with LOCK:
+        _cache.clear()
+
+
+def needs():
+    def make():
+        code, out, _ = run([BIN / "jarvis-needs", "list", "--json"], timeout=40)
+        return (read_json(out) or {}).get("items", []) if code == 0 else []
+    return cached("needs", 2, make)
+
+
+def read_json(text):
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+def report_path(item_id):
+    """The report behind an item, worked out here from the item: the phone never names a file."""
+    kind, _, rest = item_id.partition(":")
+    if not SAFE_ID.match(rest or ""):
+        return None
+    if kind == "job":
+        p = JOBS / rest / "result.md"
+    elif kind == "need":
+        f = (read(NEEDS / f"{rest}.json") or {}).get("file", "")
+        p = Path(f) if f else None
+    else:
+        p = None
+    return p if p and p.is_file() else None
+
+
+def shown(item):
+    """An item as the phone sees it. Buttons that only open something on the Mac are left out; a report is read here."""
+    acts = [{"key": a["key"], "label": a["label"], "primary": bool(a.get("primary")), "danger": bool(a.get("danger"))}
+            for a in item.get("actions") or [] if not a.get("hide")]
+    return {"id": item["id"], "kind": item.get("kind", ""), "title": item.get("title", ""),
+            "detail": (item.get("detail") or "")[:1500], "source": item.get("source", ""), "age": item.get("age", ""),
+            "section": item.get("section", "update"), "url": item.get("url", ""), "actions": acts,
+            "report": bool(report_path(item["id"]))}
+
+
+def sessions():
+    def make():
+        code, out, _ = run([BIN / "jarvis-sessions", "--json", "12"], timeout=30)
+        rows = read_json(out) if code == 0 else None
+        return [{"id": r.get("id", ""), "title": r.get("title") or r.get("folder") or "A session",
+                 "folder": r.get("folder", ""), "state": r.get("state", ""), "message": (r.get("message") or "")[:300]}
+                for r in rows or [] if r.get("live")]
+    return cached("sessions", 4, make)
+
+
+def jobs():
+    out = []
+    try:
+        folders = sorted((d for d in JOBS.iterdir() if d.is_dir()), reverse=True)[:40]
+    except OSError:
+        return out
+    for d in folders:
+        j = read(d / "job.json")
+        if not j:
+            continue
+        if j.get("status") == "running":
+            out.append({"id": str(j.get("id", d.name)), "task": str(j.get("task", ""))[:160],
+                        "source": str(j.get("source", "")), "started": str(j.get("started", ""))})
+    return out
+
+
+def paused():
+    code, out, _ = run([BIN / "jarvis-ctl", "paused"], timeout=10)
+    return {"on": code == 0, "why": out.strip()[:160] if code == 0 else ""}
+
+
+def state(device):
+    items = [shown(i) for i in needs()]
+    return {"name": KIT.get("JARVIS_VOICE_NAME") or "Jarvis", "person": KIT.get("JARVIS_USER_NAME", ""),
+            "waiting": [i for i in items if i["section"] == "wait"],
+            "updates": [i for i in items if i["section"] != "wait"],
+            "sessions": sessions(), "jobs": jobs(), "paused": cached("paused", 3, paused),
+            "screen": setting("JARVIS_REMOTE_SCREEN", "1") != "0", "ask": setting("JARVIS_REMOTE_ASK", "1") != "0",
+            "device": {"id": device.get("id", ""), "name": device.get("name", "")}, "ts": now()}
+
+
+def screen():
+    """The Mac's screen as a JPEG, at most one new picture a second. (bytes, None) or (None, why not)."""
+    if setting("JARVIS_REMOTE_SCREEN", "1") == "0":
+        return None, "Showing the screen is switched off on this Mac."
+    if (ST / "locked").exists():
+        return None, "The Mac is locked."
+
+    def make():
+        with tempfile.TemporaryDirectory(prefix="jarvis-remote-") as t:
+            png, jpg = Path(t) / "screen.png", Path(t) / "screen.jpg"
+            code, _, err = run([BIN / "jarvis-mac", "screenshot", png, "screen"], timeout=20)
+            if code != 0 or not png.is_file():
+                return None, (err.strip() or "The screen couldn't be read.")[:200]
+            if shutil.which("sips"):
+                run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "60", "-Z", "1800", png, "--out", jpg], timeout=20)
+            try:
+                return (jpg if jpg.is_file() else png).read_bytes(), None
+            except OSError:
+                return None, "The screen couldn't be read."
+    return cached("screen", 1, make)
+
+
+# ------------------------------------------------------------------------------------------------ what the phone can do
+def do_act(body):
+    item_id, key = str(body.get("id", "")), str(body.get("key", ""))
+    item = next((i for i in needs() if i["id"] == item_id), None)
+    if not item:
+        return 410, {"error": "That one has gone: it was answered or it moved on."}
+    if not any(a["key"] == key and not a.get("hide") for a in item.get("actions") or []):
+        return 400, {"error": "That isn't one of its buttons."}
+    code, _, err = run([BIN / "jarvis-needs", "act", item_id, key], timeout=30)
+    forget_cache()
+    if code != 0:
+        return 409, {"error": (err.strip() or "It didn't take.")[:200]}
+    run([BIN / "jarvis-log", "remote-answered", f"{key}: {item.get('title', '')[:120]}"], timeout=10)
+    return 200, {"ok": True}
+
+
+def do_ask(body):
+    if setting("JARVIS_REMOTE_ASK", "1") == "0":
+        return 403, {"error": "Handing Jarvis work from the phone is switched off on this Mac."}
+    text = " ".join(str(body.get("text", "")).split())[:4000]
+    if not text:
+        return 400, {"error": "Say what you want done."}
+    if not detached([BIN / "jarvis-do", "--quiet", "--source", "remote", text]):
+        return 500, {"error": "Jarvis couldn't start that."}
+    run([BIN / "jarvis-log", "remote-asked", text[:160]], timeout=10)
+    return 200, {"ok": True, "said": "Started. Its report will show up here when it is done."}
+
+
+def do_tell(body):
+    if setting("JARVIS_REMOTE_ASK", "1") == "0":
+        return 403, {"error": "Messaging sessions from the phone is switched off on this Mac."}
+    sid, text = str(body.get("id", "")), " ".join(str(body.get("text", "")).split())[:4000]
+    if not SAFE_ID.match(sid) or not text:
+        return 400, {"error": "Say what you want to tell it."}
+    if not any(s["id"] == sid for s in sessions()):
+        return 410, {"error": "That session has ended."}
+    code, _, _ = run([BIN / "jarvis-sessions", "send", sid, text], timeout=30)
+    if code == 0:
+        return 200, {"ok": True, "said": "Sent to the session."}
+    if code == 2:
+        return 409, {"error": "It is waiting on a question. Answer that first."}
+    return 409, {"error": "It couldn't be delivered to that session's terminal from here."}
+
+
+def do_stop_job(body):
+    jid = str(body.get("id", ""))
+    if not SAFE_ID.match(jid) or not (JOBS / jid / "job.json").is_file():
+        return 404, {"error": "No such job."}
+    code, out, err = run([BIN / "jarvis-jobs", "stop", jid], timeout=60)
+    return (200, {"ok": True, "said": out.strip()[:160] or "Stopped."}) if code == 0 else (409, {"error": (err.strip() or "It didn't stop.")[:200]})
+
+
+def do_pause(body):
+    if body.get("on"):
+        code, _, err = run([BIN / "jarvis-ctl", "pause", "--stop", "Stopped from the phone"], timeout=90)
+    else:
+        code, _, err = run([BIN / "jarvis-ctl", "resume"], timeout=30)
+    forget_cache()
+    if code != 0:
+        return 409, {"error": (err.strip() or "It didn't take.")[:200]}
+    run([BIN / "jarvis-log", "remote-paused" if body.get("on") else "remote-resumed", ""], timeout=10)
+    return 200, {"ok": True}
+
+
+def job_log(jid):
+    if not SAFE_ID.match(jid) or not (JOBS / jid / "job.json").is_file():
+        return 404, {"error": "No such job."}
+    _, out, _ = run([BIN / "jarvis-jobs", "log", jid, "25"], timeout=30)
+    return 200, {"text": out[-6000:]}
+
+
+POSTS = {"/api/act": do_act, "/api/ask": do_ask, "/api/tell": do_tell, "/api/job/stop": do_stop_job, "/api/pause": do_pause}
+
+
+# ------------------------------------------------------------------------------------------------ the page's server
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version = "Jarvis"; sys_version = ""; protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def login(self):
+        return (self.headers.get("Tailscale-User-Login") or "").strip().lower()
+
+    def key(self):
+        try:
+            c = cookies.SimpleCookie(self.headers.get("Cookie") or "")
+            return c[COOKIE].value if COOKIE in c else ""
+        except cookies.CookieError:
+            return ""
+
+    def send(self, code, body, ctype="application/json", extra=None):
+        data = body if isinstance(body, bytes) else (json.dumps(body) if ctype == "application/json" else body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text") or ctype == "application/json" else ""))
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                         "script-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; frame-ancestors 'none'")
+        for k, v in extra or []:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def static(self, name, ctype):
+        try:
+            self.send(200, (WEB / name).read_bytes(), ctype)
+        except OSError:
+            self.send(404, {"error": "not here"})
+
+    def do_GET(self):
+        path, _, query = self.path.partition("?")
+        if path in ("/", "/index.html"):
+            return self.static("index.html", "text/html")
+        if path == "/manifest.webmanifest":
+            return self.static("manifest.webmanifest", "application/manifest+json")
+        if path in ("/icon.png", "/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):
+            return self.static("icon.png", "image/png")
+        if not path.startswith("/api/"):
+            return self.send(404, {"error": "not here"})
+        device = device_for(self.key(), self.login())
+        if not device:
+            return self.send(401, {"error": "This phone isn't paired.", "pairing": pairing_waits()})
+        args = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
+        if path == "/api/state":
+            return self.send(200, state(device))
+        if path == "/api/screen":
+            data, why = screen()
+            return self.send(200, data, "image/jpeg") if data else self.send(409, {"error": why})
+        if path == "/api/report":
+            p = report_path(unquote(args.get("id", "")))
+            if not p:
+                return self.send(404, {"error": "That report has gone."})
+            try:
+                return self.send(200, {"text": p.read_text(errors="replace")[:200000]})
+            except OSError:
+                return self.send(404, {"error": "That report has gone."})
+        if path == "/api/job/log":
+            return self.send(*job_log(unquote(args.get("id", ""))))
+        self.send(404, {"error": "not here"})
+
+    def do_POST(self):
+        path = self.path.partition("?")[0]
+        # only this page's own script may ask: a form or a script on another site can't set this header
+        if self.headers.get("X-Jarvis-Remote") != "1":
+            return self.send(403, {"error": "refused"})
+        origin, host = self.headers.get("Origin"), self.headers.get("Host", "")
+        if origin and origin.split("://", 1)[-1] != host:
+            return self.send(403, {"error": "refused"})
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n) or b"{}") if 0 <= n <= 65536 else None
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return self.send(400, {"error": "refused"})
+        if path == "/api/pair":
+            key, why = pair(body.get("code", ""), self.login(), self.headers.get("User-Agent", ""))
+            if not key:
+                return self.send(403, {"error": why})
+            return self.send(200, {"ok": True}, extra=[("Set-Cookie", f"{COOKIE}={key}; Path=/; Max-Age={KEY_DAYS * 86400}; "
+                                                         f"HttpOnly; SameSite=Strict" + ("" if host.startswith(("127.0.0.1", "localhost")) else "; Secure"))])
+        device = device_for(self.key(), self.login())
+        if not device:
+            return self.send(401, {"error": "This phone isn't paired.", "pairing": pairing_waits()})
+        if path == "/api/unpair":
+            forget(device.get("id", ""))
+            return self.send(200, {"ok": True}, extra=[("Set-Cookie", f"{COOKIE}=; Path=/; Max-Age=0")])
+        fn = POSTS.get(path)
+        if not fn:
+            return self.send(404, {"error": "not here"})
+        self.send(*fn(body))
+
+
+def unquote(s):
+    from urllib.parse import unquote as u
+    return u(s)
+
+
+def pairing_waits():
+    p = read(RS / "pairing.json")
+    return bool(p and p.get("expires", 0) > now())
+
+
+def serve():
+    RS.mkdir(parents=True, exist_ok=True); os.chmod(RS, 0o700)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port()), Handler)   # this Mac only: Tailscale Serve is the way in
+    srv.daemon_threads = True
+    srv.serve_forever()
+
+
+# ------------------------------------------------------------------------------------------------ on, off, status
+def tailscale():
+    for c in ("tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale",
+              "/Applications/Tailscale.app/Contents/MacOS/Tailscale"):
+        exe = shutil.which(c) if "/" not in c else (c if os.access(c, os.X_OK) else None)
+        if exe:
+            return exe
+    return None
+
+
+def tailnet_name():
+    """This Mac's name on your Tailscale network when it can serve HTTPS there, else ("", why not)."""
+    ts = tailscale()
+    if not ts:
+        return "", "Tailscale isn't installed. Install it on this Mac and on your phone (tailscale.com), sign in to both, then run this again."
+    code, out, _ = run([ts, "status", "--json"], timeout=15)
+    s = read_json(out) if code == 0 else None
+    if not s or s.get("BackendState") != "Running":
+        return "", "Tailscale isn't connected. Open Tailscale on this Mac, sign in, then run this again."
+    name = ((s.get("Self") or {}).get("DNSName") or "").rstrip(".")
+    if not name or name not in (s.get("CertDomains") or []):
+        return "", "Your Tailscale network has HTTPS switched off. Switch on MagicDNS and HTTPS Certificates in the Tailscale admin console (DNS page), then run this again."
+    return name, ""
+
+
+def address(name):
+    hp = https_port()
+    return f"https://{name}" + ("" if hp == 443 else f":{hp}")
+
+
+def systemctl(*a):
+    exe = SHIMS / "systemctl"
+    return run([exe if exe.exists() else "systemctl", "--user", *a], timeout=60)
+
+
+def is_on():
+    return systemctl("is-active", "--quiet", UNIT)[0] == 0
+
+
+def mine_only(what):
+    if under_claude():
+        print(f"jarvis-remote {what} opens this Mac to a phone, so it is the person's to run: a Claude session can't. "
+              f"Ask them to run it in a terminal.", file=sys.stderr)
+        return False
+    return True
+
+
+def show_code():
+    code = new_code()
+    print(f"Pairing code: {code[:3]} {code[3:]}   (10 minutes, one phone)")
+
+
+def cmd_on():
+    if not mine_only("on"):
+        return 1
+    name, why = tailnet_name()
+    if not name:
+        print(why, file=sys.stderr); return 1
+    code, _, err = systemctl("enable", "--now", UNIT)
+    if code != 0:
+        print(f"The page didn't start: {err.strip()}", file=sys.stderr); return 1
+    code, _, err = run([tailscale(), "serve", "--bg", f"--https={https_port()}", f"http://127.0.0.1:{port()}"], timeout=60)
+    if code != 0:
+        print(f"Tailscale didn't publish the page: {err.strip()}", file=sys.stderr); return 1
+    url = address(name)
+    print(f"Jarvis is on your phone at:  {url}")
+    print("Open that on your iPhone (Tailscale switched on there), then Share › Add to Home Screen.")
+    if shutil.which("pbcopy"):
+        subprocess.run(["pbcopy"], input=url, text=True)
+        print("The address is on the clipboard: with Universal Clipboard you can paste it on the phone.")
+    show_code()
+    return 0
+
+
+def cmd_off():
+    ts = tailscale()
+    if ts:
+        run([ts, "serve", f"--https={https_port()}", "off"], timeout=30)
+    systemctl("disable", "--now", UNIT)
+    (RS / "pairing.json").unlink(missing_ok=True)
+    print("Off. The page is stopped and no longer published. Paired phones stay paired for the next time.")
+    return 0
+
+
+def cmd_devices():
+    ds = [d for d in devices() if d.get("expires", 0) > now()]
+    if not ds:
+        print("No phone is paired."); return 0
+    for d in ds:
+        print(f"{d.get('id', ''):<8} {d.get('name', ''):<10} paired {time.strftime('%Y-%m-%d', time.localtime(d.get('paired', 0)))}  {d.get('login', '')}")
+    return 0
+
+
+def cmd_status():
+    name, why = tailnet_name()
+    on = is_on()
+    print(("On" if on else "Off") + (f": {address(name)}" if on and name else ""))
+    if not name:
+        print(why)
+    cmd_devices()
+    return 0
+
+
+def main(a):
+    cmd = a[0] if a else "status"
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__); return 0
+    if cmd == "serve":
+        serve(); return 0
+    if cmd == "on":
+        return cmd_on()
+    if cmd == "off":
+        return cmd_off()
+    if cmd == "pair":
+        if not mine_only("pair"):
+            return 1
+        if not is_on():
+            print("It is off. Run: jarvis-remote on", file=sys.stderr); return 1
+        show_code(); return 0
+    if cmd == "status":
+        return cmd_status()
+    if cmd == "devices":
+        return cmd_devices()
+    if cmd == "forget":
+        if len(a) < 2:
+            print("jarvis-remote forget <id>|all", file=sys.stderr); return 2
+        n = forget(a[1])
+        print(f"Unpaired {n} phone{'s' if n != 1 else ''}." if n else "No phone with that id. jarvis-remote devices lists them.")
+        return 0 if n else 1
+    print(__doc__); return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
