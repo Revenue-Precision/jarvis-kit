@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Jarvis">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.png">
+<title>Jarvis</title>
+<style>
+:root {
+  --bg: #f4f3ef; --surface: #ffffff; --sunk: #eae8e2; --ink: #1d1d1f; --ink2: #63636a; --ink3: #8e8e93;
+  --line: rgba(0,0,0,.09); --accent: #0067d6; --on-accent: #fff; --red: #c8102e; --green: #1f8a3b; --amber: #b25a00;
+  --shadow: 0 1px 0 rgba(0,0,0,.04), 0 12px 32px -18px rgba(0,0,0,.28);
+  --serif: ui-serif, "New York", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+:root[data-theme="dark"] {
+  --bg: #000000; --surface: #18181a; --sunk: #232325; --ink: #f5f5f7; --ink2: #a1a1a6; --ink3: #6e6e73;
+  --line: rgba(255,255,255,.11); --accent: #2f9bff; --on-accent: #00172e; --red: #ff6165; --green: #30d158; --amber: #ff9f45;
+  --shadow: 0 0 0 1px rgba(255,255,255,.06);
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html { background: var(--bg); color-scheme: light dark; }
+body { margin: 0; font: 400 16px/1.4 var(--sans); color: var(--ink); background: var(--bg);
+  -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; overscroll-behavior-y: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; }
+button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+[hidden] { display: none !important; }
+
+/* the island: the same black capsule that sits under the Mac's notch, and the one place Jarvis talks back */
+.island { position: fixed; z-index: 30; top: calc(env(safe-area-inset-top, 0px) + 10px); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 6px 0 14px; max-width: calc(100vw - 28px);
+  background: #000; color: #f5f5f7; border-radius: 19px; box-shadow: 0 0 0 1px rgba(255,255,255,.14), 0 10px 30px -12px rgba(0,0,0,.6);
+  transition: width .3s; white-space: nowrap; }
+.island .dot { width: 8px; height: 8px; border-radius: 50%; background: #6e6e73; flex: none; }
+.island[data-mood="working"] .dot { background: #30d158; animation: breathe 2.2s ease-in-out infinite; }
+.island[data-mood="waiting"] .dot { background: #ff9f45; }
+.island[data-mood="stopped"] .dot, .island[data-mood="lost"] .dot { background: #ff6165; }
+.island .word { font: 600 14px/1 var(--sans); letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; }
+.island .more { width: 32px; height: 28px; border-radius: 14px; color: #a1a1a6; font: 700 15px/1 var(--sans); letter-spacing: 1px; }
+.island .more:active { background: #2c2c2e; }
+@keyframes breathe { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+main { display: flex; flex-direction: column; max-width: 640px; margin: 0 auto; padding: calc(env(safe-area-inset-top, 0px) + 78px) 20px calc(env(safe-area-inset-bottom, 0px) + 150px); }
+.col { display: contents; } #waiting { order: 1; } #working { order: 2; } #screen { order: 3; } #updates { order: 4; }
+.lede { font: 500 34px/1.08 var(--serif); letter-spacing: -.02em; margin: 0 0 6px; text-wrap: balance; }
+.sub { color: var(--ink2); font-size: 15px; margin: 0 0 30px; }
+.label { display: flex; align-items: baseline; justify-content: space-between; font: 600 11px/1 var(--mono); letter-spacing: .09em;
+  text-transform: uppercase; color: var(--ink3); margin: 38px 0 12px; }
+.label button { font: 600 11px/1 var(--mono); letter-spacing: .09em; text-transform: uppercase; color: var(--ink2); padding: 8px 0 8px 12px; }
+
+/* what waits on you: one sheet each, the question in the serif, answered with a thumb */
+.sheet { background: var(--surface); border-radius: 26px; padding: 22px 20px 20px; box-shadow: var(--shadow); margin-bottom: 14px; }
+.meta { font: 500 11px/1.3 var(--mono); letter-spacing: .07em; text-transform: uppercase; color: var(--ink3); }
+.meta b { color: var(--amber); font-weight: 600; }
+.sheet h2 { font: 500 23px/1.18 var(--serif); letter-spacing: -.012em; margin: 10px 0 0; overflow-wrap: anywhere; }
+.detail { margin: 14px 0 0; padding: 12px 14px; background: var(--sunk); border-radius: 12px; font: 400 13px/1.45 var(--mono);
+  color: var(--ink2); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5; overflow: hidden; }
+.detail.open { display: block; }
+.answers { display: flex; gap: 10px; margin-top: 18px; }
+.answers button { flex: 1; min-height: 54px; border-radius: 16px; font: 600 17px/1 var(--sans); letter-spacing: -.01em;
+  background: var(--sunk); transition: transform .08s, opacity .15s; }
+.answers button:active { transform: scale(.97); }
+.answers button.primary { background: var(--accent); color: var(--on-accent); }
+.answers button.danger { color: var(--red); }
+.answers button[disabled] { opacity: .45; }
+
+/* everything else is quiet: rows on the page, no boxes */
+.rows { border-top: 1px solid var(--line); }
+.row { display: flex; align-items: center; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--line); min-height: 60px; }
+.row .mark { width: 7px; height: 7px; border-radius: 50%; background: var(--ink3); flex: none; margin: 0 3px; }
+.row .mark.live { background: var(--green); animation: breathe 2.2s ease-in-out infinite; }
+.row .mark.ask { background: var(--amber); }
+.row .mark.bad { background: var(--red); }
+.row .body { flex: 1; min-width: 0; }
+.row .title { font: 500 16px/1.25 var(--sans); letter-spacing: -.01em; display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.row .note { font: 400 12px/1.35 var(--mono); color: var(--ink3); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .said { font-size: 14px; line-height: 1.35; color: var(--ink2); margin-top: 4px; display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; overflow: hidden; }
+.row .do { flex: none; display: flex; gap: 2px; }
+.row .under { display: flex; gap: 18px; margin-top: 2px; }
+.row .under button, .row .under a { height: 40px; font: 600 14px/40px var(--sans); color: var(--accent); text-decoration: none; }
+.row.top { align-items: flex-start; } .row.top .mark { margin-top: 8px; }
+.row .do button, .row .do a { min-width: 44px; height: 44px; padding: 0 10px; border-radius: 12px; font: 600 14px/44px var(--sans);
+  color: var(--accent); text-decoration: none; text-align: center; }
+.row .do button.plain { color: var(--ink3); font-size: 20px; font-weight: 400; }
+.row .do button.danger { color: var(--red); }
+.row .do button:active, .row .do a:active { background: var(--sunk); }
+.none { color: var(--ink3); font-size: 15px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+
+/* the Mac's screen, framed like a display */
+.display { position: relative; background: #000; border-radius: 18px; padding: 7px; box-shadow: var(--shadow); overflow: hidden; }
+.display img { display: block; width: 100%; border-radius: 12px; background: #111; }
+.display .cover { aspect-ratio: 16 / 10; width: 100%; border-radius: 12px; background: #0d0d0f; color: #a1a1a6; display: flex;
+  flex-direction: column; align-items: center; justify-content: center; gap: 8px; font-size: 15px; text-align: center; padding: 20px; }
+.display .cover b { font: 500 21px/1.2 var(--serif); color: #f5f5f7; }
+.caption { font: 400 12px/1.3 var(--mono); color: var(--ink3); margin: 10px 2px 0; }
+
+/* the bar you ask from */
+.ask { position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; padding: 10px 14px calc(env(safe-area-inset-bottom, 0px) + 12px);
+  background: linear-gradient(to top, var(--bg) 62%, transparent); }
+.ask .in { max-width: 612px; margin: 0 auto; background: var(--surface); border-radius: 24px; box-shadow: var(--shadow), 0 0 0 1px var(--line);
+  padding: 6px 6px 6px 18px; display: flex; align-items: flex-end; gap: 8px; }
+.ask .to { max-width: 612px; margin: 0 auto 8px; display: flex; }
+.ask .to button { background: var(--ink); color: var(--bg); border-radius: 14px; padding: 7px 12px; font: 600 13px/1 var(--sans);
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask textarea { flex: 1; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: 400 17px/1.3 var(--sans);
+  padding: 10px 0; max-height: 132px; min-height: 42px; }
+.ask textarea::placeholder { color: var(--ink3); }
+.ask .go { width: 42px; height: 42px; border-radius: 50%; background: var(--ink); color: var(--bg); font: 600 20px/1 var(--sans); flex: none; }
+.ask .go[disabled] { opacity: .25; }
+
+/* sheets that come up from the bottom: settings, a report */
+.veil { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.5); display: flex; align-items: flex-end; justify-content: center; }
+.drawer { width: 100%; max-width: 640px; max-height: 92vh; background: var(--surface); border-radius: 28px 28px 0 0; display: flex;
+  flex-direction: column; padding-bottom: env(safe-area-inset-bottom, 0px); }
+.drawer header { display: flex; align-items: center; justify-content: space-between; padding: 20px 20px 6px 22px; }
+.drawer header h3 { font: 500 23px/1.2 var(--serif); margin: 0; letter-spacing: -.012em; }
+.drawer header button { width: 44px; height: 44px; border-radius: 50%; background: var(--sunk); font-size: 20px; color: var(--ink2); }
+.drawer .inner { padding: 8px 22px 26px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.seg { display: flex; background: var(--sunk); border-radius: 13px; padding: 3px; margin: 8px 0 24px; }
+.seg button { flex: 1; height: 40px; border-radius: 10px; font: 600 14px/1 var(--sans); color: var(--ink2); }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+.wide { display: block; width: 100%; min-height: 54px; border-radius: 16px; background: var(--sunk); font: 600 17px/1 var(--sans); margin-top: 10px; }
+.wide.danger { color: var(--red); } .wide.primary { background: var(--accent); color: var(--on-accent); }
+.fine { font-size: 13px; line-height: 1.45; color: var(--ink3); margin: 12px 2px 0; }
+.report { font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+.report h4 { font: 500 20px/1.25 var(--serif); margin: 22px 0 8px; }
+.report p { margin: 0 0 12px; } .report ul { margin: 0 0 12px; padding-left: 20px; } .report li { margin-bottom: 5px; }
+.report pre { background: var(--sunk); border-radius: 12px; padding: 12px 14px; font: 400 13px/1.45 var(--mono); white-space: pre-wrap; margin: 0 0 12px; }
+
+/* the full screen view of the Mac's screen */
+.zoom { position: fixed; inset: 0; z-index: 50; background: #000; overflow: auto; -webkit-overflow-scrolling: touch; }
+.zoom img { display: block; height: 100vh; max-width: none; }
+.zoom button { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); right: 14px; width: 44px; height: 44px; border-radius: 50%;
+  background: rgba(40,40,42,.9); color: #f5f5f7; font-size: 20px; }
+
+/* pairing */
+.pair { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; justify-content: center; max-width: 440px; margin: 0 auto;
+  padding: 40px 26px; }
+.pair h1 { font: 500 38px/1.05 var(--serif); letter-spacing: -.02em; margin: 0 0 14px; }
+.pair p { color: var(--ink2); margin: 0 0 28px; font-size: 16px; line-height: 1.45; }
+.pair code { font: 500 14px var(--mono); color: var(--ink); background: var(--sunk); padding: 3px 7px; border-radius: 7px; white-space: nowrap; }
+.pair input { width: 100%; height: 76px; border-radius: 20px; border: 0; background: var(--surface); color: var(--ink); box-shadow: var(--shadow), 0 0 0 1px var(--line);
+  font: 500 34px/1 var(--mono); letter-spacing: .32em; text-align: center; padding-left: .32em; font-variant-numeric: tabular-nums; }
+.pair .err { color: var(--red); font-size: 14px; min-height: 20px; margin: 12px 2px 0; }
+
+@media (min-width: 940px) {
+  .col { display: block; }
+  main { max-width: 1080px; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); column-gap: 64px; align-items: start;
+    padding-top: 96px; }
+  .top { grid-column: 1 / -1; } .lede { font-size: 46px; }
+  .col .label:first-child { margin-top: 8px; }
+  .zoom img { height: auto; width: 100%; }
+}
+</style>
+</head>
+<body>
+<div id="pair" class="pair" hidden>
+  <h1>Pair this phone with Jarvis.</h1>
+  <p>On your Mac, run <code>jarvis-remote pair</code> and type the six digits it shows.</p>
+  <form id="pairform">
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" placeholder="000000" aria-label="Pairing code">
+    <div class="err" id="pairerr" role="alert"></div>
+    <button class="wide primary" type="submit">Pair</button>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <div class="island" id="island" data-mood="quiet" role="status" aria-live="polite">
+    <span class="dot"></span><span class="word" id="word">Jarvis</span>
+    <button class="more" id="more" aria-label="Settings">···</button>
+  </div>
+  <main>
+    <div class="top">
+      <h1 class="lede" id="lede">&nbsp;</h1>
+      <p class="sub" id="sub">&nbsp;</p>
+    </div>
+    <div class="col">
+      <section id="waiting"></section>
+      <section id="updates"></section>
+    </div>
+    <div class="col">
+      <section id="working"></section>
+      <section id="screen"></section>
+    </div>
+  </main>
+  <div class="ask" id="ask">
+    <div class="to" id="to" hidden><button id="tobtn"></button></div>
+    <form class="in" id="askform">
+      <textarea id="text" rows="1" placeholder="Ask Jarvis to do something" aria-label="Ask Jarvis to do something" enterkeyhint="send"></textarea>
+      <button class="go" id="go" type="submit" aria-label="Send" disabled>↑</button>
+    </form>
+  </div>
+</div>
+<div id="over"></div>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var S = null, last = {}, target = null, watching = false, screenTimer = null, screenAt = 0, sayTimer = null, lost = false;
+
+  // ---- small helpers: every piece of text from the Mac goes in as text, never as markup
+  function h(tag, attrs) {
+    var el = document.createElement(tag), i, kids = Array.prototype.slice.call(arguments, 2);
+    for (var k in attrs || {}) {
+      if (k === 'on') { for (var ev in attrs.on) el.addEventListener(ev, attrs.on[ev]); }
+      else if (k === 'text') el.textContent = attrs.text;
+      else if (attrs[k] !== false && attrs[k] != null) el.setAttribute(k, attrs[k] === true ? '' : attrs[k]);
+    }
+    for (i = 0; i < kids.length; i++) if (kids[i]) el.appendChild(typeof kids[i] === 'string' ? document.createTextNode(kids[i]) : kids[i]);
+    return el;
+  }
+  function api(path, body) {
+    var opt = { credentials: 'same-origin', cache: 'no-store' };
+    if (body) { opt.method = 'POST'; opt.headers = { 'Content-Type': 'application/json', 'X-Jarvis-Remote': '1' }; opt.body = JSON.stringify(body); }
+    return fetch(path, opt).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (r.status === 401) { showPair(); throw new Error('unpaired'); }
+        if (!r.ok) throw new Error(j.error || 'That did not work.');
+        return j;
+      });
+    });
+  }
+  function words(n) { return ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'][n] || String(n); }
+  function say(text) {   // the island says it, then goes back to what it was showing
+    $('word').textContent = text; clearTimeout(sayTimer);
+    sayTimer = setTimeout(function () { sayTimer = null; island(); }, 3200);
+  }
+
+  // ---- theme: Light / Dark / System, remembered on this phone
+  function theme(set) {
+    if (set) localStorage.setItem('jarvis-theme', set);
+    var t = localStorage.getItem('jarvis-theme') || 'system';
+    var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    document.querySelector('meta[name=theme-color]').setAttribute('content', dark ? '#000000' : '#f4f3ef');
+    return t;
+  }
+  theme(); matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { theme(); });
+
+  // ---- pairing
+  function showPair() { $('app').hidden = true; $('pair').hidden = false; clearInterval(screenTimer); watching = false; }
+  $('pairform').addEventListener('submit', function (e) {
+    e.preventDefault(); $('pairerr').textContent = '';
+    api('/api/pair', { code: $('code').value }).then(function () { $('pair').hidden = true; $('code').value = ''; refresh(); })
+      .catch(function (x) { if (x.message !== 'unpaired') $('pairerr').textContent = x.message; });
+  });
+
+  // ---- the page
+  function island() {
+    if (sayTimer || !S) return;
+    var mood = 'quiet', text = S.name;
+    if (lost) { mood = 'lost'; text = "Can't reach the Mac"; }
+    else if (S.paused.on) { mood = 'stopped'; text = S.name + ' is stopped'; }
+    else if (S.waiting.length) { mood = 'waiting'; text = S.waiting.length + ' waiting on you'; }
+    else if (busy()) { mood = 'working'; text = S.name + ' is working'; }
+    $('island').setAttribute('data-mood', mood); $('word').textContent = text;
+  }
+  function busy() { return S.jobs.length + S.sessions.filter(function (s) { return s.state === 'working'; }).length; }
+  function lede() {
+    var w = S.waiting.length, b = busy(), t, s;
+    if (S.paused.on) { t = S.name + ' is stopped.'; s = 'Nothing new starts until you let it carry on.'; }
+    else if (w) { t = words(w) + (w === 1 ? ' thing is' : ' things are') + ' waiting on you.'; s = b ? b + ' more ' + (b === 1 ? 'is' : 'are') + ' still being worked on.' : 'Everything else is quiet.'; }
+    else if (b) { t = S.name + ' is working on ' + words(b).toLowerCase() + (b === 1 ? ' thing.' : ' things.'); s = 'Nothing needs you right now.'; }
+    else { t = 'All quiet.'; s = 'Nothing is running and nothing needs you.'; }
+    $('lede').textContent = t; $('sub').textContent = s;
+  }
+  function draw(name, data, make) {   // a part of the page is only rebuilt when what it shows has changed
+    var sig = JSON.stringify(data);
+    if (last[name] === sig) return;
+    last[name] = sig;
+    var box = $(name); box.textContent = '';
+    make(box);
+  }
+  function press(item, a, btn) {
+    Array.prototype.forEach.call(btn.parentNode.querySelectorAll('button'), function (b) { b.disabled = true; });
+    api('/api/act', { id: item.id, key: a.key }).then(function () { say(a.label + ': done'); refresh(); })
+      .catch(function (x) { say(x.message); refresh(true); });
+  }
+  function kindWord(i) {
+    return { permission: 'Permission', approval: 'Approval', decision: 'Your call', notify: 'Question', session: 'Session' }[i.kind] || 'Waiting';
+  }
+  function drawWaiting(box) {
+    S.waiting.forEach(function (i) {
+      var d = i.detail ? h('div', { class: 'detail', text: i.detail, on: { click: function () { d.classList.toggle('open'); } } }) : null;
+      var ans = h('div', { class: 'answers' });
+      i.actions.forEach(function (a) {
+        ans.appendChild(h('button', { class: a.primary ? 'primary' : (a.danger ? 'danger' : ''), text: a.label,
+          on: { click: function (e) { press(i, a, e.currentTarget); } } }));
+      });
+      box.appendChild(h('article', { class: 'sheet' },
+        h('div', { class: 'meta' }, h('b', { text: kindWord(i) }), (i.source ? ' · ' + i.source : '') + ' · ' + i.age),
+        h('h2', { text: i.title }), d, i.report ? h('button', { class: 'wide', text: 'Read what it wants to send', on: { click: function () { report(i); } } }) : null,
+        i.actions.length ? ans : h('p', { class: 'fine', text: 'This one is answered on the Mac, in its own session.' })));
+    });
+  }
+  function drawWorking(box) {
+    box.appendChild(h('div', { class: 'label' }, 'Working now'));
+    var rows = h('div', { class: 'rows' });
+    S.jobs.forEach(function (j) {
+      rows.appendChild(h('div', { class: 'row' }, h('span', { class: 'mark live' }),
+        h('div', { class: 'body' }, h('div', { class: 'title', text: j.task }), h('div', { class: 'note', text: 'job · ' + (j.source || 'jarvis') })),
+        h('div', { class: 'do' }, h('button', { text: 'Steps', on: { click: function () { steps(j); } } }),
+          h('button', { class: 'danger', text: 'Stop', on: { click: function () { stopJob(j); } } }))));
+    });
+    S.sessions.forEach(function (s) {
+      var st = s.state === 'working' ? 'working' : s.state === 'needs-you' ? 'needs you' : 'idle';
+      rows.appendChild(h('div', { class: 'row' }, h('span', { class: 'mark ' + (s.state === 'working' ? 'live' : s.state === 'needs-you' ? 'ask' : '') }),
+        h('div', { class: 'body' }, h('div', { class: 'title', text: s.title }),
+          h('div', { class: 'note', text: 'session · ' + (s.folder ? s.folder + ' · ' : '') + st })),
+        S.ask ? h('div', { class: 'do' }, h('button', { text: 'Tell', on: { click: function () { aim(s); } } })) : null));
+    });
+    if (!S.jobs.length && !S.sessions.length) rows.appendChild(h('div', { class: 'none', text: 'Nothing is running.' }));
+    box.appendChild(rows);
+  }
+  function drawUpdates(box) {
+    if (!S.updates.length) return;
+    box.appendChild(h('div', { class: 'label' }, 'Finished', S.updates.length > 1 ? h('button', { text: 'Clear all', on: { click: clearAll } }) : null));
+    var rows = h('div', { class: 'rows' });
+    S.updates.forEach(function (i) {
+      var under = h('div', { class: 'under' }), side = h('div', { class: 'do' });
+      if (i.report) under.appendChild(h('button', { text: 'Read the report', on: { click: function () { report(i); } } }));
+      if (i.kind === 'pr' && /^https:\/\//.test(i.url)) under.appendChild(h('a', { href: i.url, target: '_blank', rel: 'noopener', text: 'Open on GitHub ↗' }));
+      i.actions.forEach(function (a) {
+        if (a.key === 'dismiss') side.appendChild(h('button', { class: 'plain', 'aria-label': 'Dismiss', text: '×', on: { click: function (e) { press(i, a, e.currentTarget); } } }));
+        else under.appendChild(h('button', { text: a.label, on: { click: function (e) { press(i, a, e.currentTarget); } } }));
+      });
+      rows.appendChild(h('div', { class: 'row top' }, h('span', { class: 'mark ' + (i.kind === 'failed' ? 'bad' : '') }),
+        h('div', { class: 'body' }, h('div', { class: 'title', text: i.title }),
+          i.detail ? h('div', { class: 'said', text: i.detail }) : null,
+          h('div', { class: 'note', text: (i.kind === 'failed' ? 'did not finish' : i.kind) + ' · ' + i.age }),
+          under.children.length ? under : null), side));
+    });
+    box.appendChild(rows);
+  }
+  function drawScreen(box) {
+    if (!S.screen) return;
+    box.appendChild(h('div', { class: 'label' }, 'The Mac’s screen', watching ? h('button', { text: 'Stop watching', on: { click: function () { watch(false); } } }) : null));
+    var frame = h('div', { class: 'display' });
+    if (watching) frame.appendChild(h('img', { id: 'shot', alt: 'The Mac’s screen', on: { click: zoom } }));
+    else frame.appendChild(h('button', { class: 'cover', on: { click: function () { watch(true); } } }, h('b', { text: 'Watch the screen' }), 'A new picture every few seconds, only while this is open.'));
+    box.appendChild(frame);
+    box.appendChild(h('div', { class: 'caption', id: 'shotnote', text: watching ? 'Loading…' : 'Not watching.' }));
+    if (watching) shoot();
+  }
+  function render() {
+    $('pair').hidden = true; $('app').hidden = false;
+    $('ask').hidden = !S.ask;
+    island(); lede();
+    draw('waiting', S.waiting, drawWaiting);
+    draw('working', [S.jobs, S.sessions, S.ask], drawWorking);
+    draw('updates', S.updates, drawUpdates);
+    draw('screen', [S.screen, watching], drawScreen);
+  }
+  function refresh(force) {
+    if (force) last = { screen: last.screen };
+    return api('/api/state').then(function (s) { S = s; lost = false; render(); })
+      .catch(function (x) {
+        if (x.message === 'unpaired') return;
+        lost = true;
+        if (S) return island();
+        $('app').hidden = false; $('ask').hidden = true; $('island').setAttribute('data-mood', 'lost');
+        $('lede').textContent = "Can't reach the Mac."; $('sub').textContent = 'Is it awake, and is Tailscale on for both?';
+      });
+  }
+
+  // ---- the screen
+  function shoot() {
+    var img = $('shot'); if (!img || document.hidden) return;
+    fetch('/api/screen', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
+      if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || 'No picture.'); });
+      return r.blob();
+    }).then(function (b) {
+      var img = $('shot'); if (!img) return;
+      var old = img.src; img.src = URL.createObjectURL(b); if (old) setTimeout(function () { URL.revokeObjectURL(old); }, 1000);
+      var z = document.querySelector('.zoom img'); if (z) z.src = img.src;
+      screenAt = Date.now(); $('shotnote').textContent = 'Live. Tap the picture to see it full size.';
+    }).catch(function (x) { if ($('shotnote')) $('shotnote').textContent = x.message; });
+  }
+  function watch(on) {
+    watching = on; clearInterval(screenTimer);
+    if (on) screenTimer = setInterval(shoot, 3000);
+    render();
+  }
+  function zoom() {
+    var z = h('div', { class: 'zoom' }, h('img', { src: $('shot').src, alt: 'The Mac’s screen' }),
+      h('button', { 'aria-label': 'Close', text: '×', on: { click: function () { z.remove(); } } }));
+    $('over').appendChild(z);
+  }
+
+  // ---- drawers
+  function drawer(title, fill) {
+    var inner = h('div', { class: 'inner' });
+    var v = h('div', { class: 'veil', on: { click: function (e) { if (e.target === v) v.remove(); } } },
+      h('div', { class: 'drawer', role: 'dialog', 'aria-label': title },
+        h('header', null, h('h3', { text: title }), h('button', { 'aria-label': 'Close', text: '×', on: { click: function () { v.remove(); } } })), inner));
+    fill(inner, function () { v.remove(); });
+    $('over').appendChild(v);
+    return inner;
+  }
+  function prose(text) {   // a report, laid out from its plain text: headings, lists, code, paragraphs
+    var out = h('div', { class: 'report' }), lines = text.split('\n'), i = 0, para = [], list = null;
+    function flush() { if (para.length) { out.appendChild(h('p', { text: para.join(' ').replace(/\*\*|__|`/g, '') })); para = []; } list = null; }
+    for (; i < lines.length; i++) {
+      var l = lines[i];
+      if (/^```/.test(l)) { flush(); var code = []; for (i++; i < lines.length && !/^```/.test(lines[i]); i++) code.push(lines[i]); out.appendChild(h('pre', { text: code.join('\n') })); continue; }
+      if (/^#{1,6}\s/.test(l)) { flush(); out.appendChild(h('h4', { text: l.replace(/^#+\s*/, '').replace(/\*\*|`/g, '') })); continue; }
+      if (/^\s*([-*•]|\d+[.)])\s+/.test(l)) { if (para.length) flush(); if (!list) { list = h('ul'); out.appendChild(list); } list.appendChild(h('li', { text: l.replace(/^\s*([-*•]|\d+[.)])\s+/, '').replace(/\*\*|__|`/g, '') })); continue; }
+      if (!l.trim() || /^(-{3,}|\*{3,})$/.test(l.trim())) { flush(); continue; }
+      if (list) list = null;
+      para.push(l.trim());
+    }
+    flush(); return out;
+  }
+  function report(item) {
+    var inner = drawer(item.kind === 'approval' ? 'What it wants to send' : 'Report', function (box) { box.appendChild(h('p', { class: 'fine', text: 'Loading…' })); });
+    api('/api/report?id=' + encodeURIComponent(item.id)).then(function (r) { inner.textContent = ''; inner.appendChild(prose(r.text)); })
+      .catch(function (x) { inner.textContent = ''; inner.appendChild(h('p', { class: 'fine', text: x.message })); });
+  }
+  function steps(job) {
+    var inner = drawer('What it is doing', function (box) { box.appendChild(h('p', { class: 'fine', text: 'Loading…' })); });
+    api('/api/job/log?id=' + encodeURIComponent(job.id)).then(function (r) { inner.textContent = ''; inner.appendChild(prose(r.text)); })
+      .catch(function (x) { inner.textContent = ''; inner.appendChild(h('p', { class: 'fine', text: x.message })); });
+  }
+  function stopJob(job) {
+    drawer('Stop this job?', function (box, close) {
+      box.appendChild(h('p', { class: 'fine', text: job.task }));
+      box.appendChild(h('button', { class: 'wide danger', text: 'Stop it', on: { click: function () {
+        close(); say('Stopping…');
+        api('/api/job/stop', { id: job.id }).then(function (r) { say(r.said || 'Stopped.'); refresh(); }).catch(function (x) { say(x.message); });
+      } } }));
+      box.appendChild(h('button', { class: 'wide', text: 'Let it carry on', on: { click: close } }));
+    });
+  }
+  function clearAll() {
+    var list = S.updates.slice(), n = 0;
+    list.forEach(function (i) {
+      api('/api/act', { id: i.id, key: 'dismiss' }).catch(function () {}).then(function () { if (++n === list.length) refresh(); });
+    });
+  }
+  function settings() {
+    drawer('Jarvis on this phone', function (box, close) {
+      box.appendChild(h('div', { class: 'meta', text: 'Look' }));
+      var seg = h('div', { class: 'seg' }), now = theme();
+      ['light', 'dark', 'system'].forEach(function (t) {
+        seg.appendChild(h('button', { 'aria-pressed': String(t === now), text: t.charAt(0).toUpperCase() + t.slice(1), on: { click: function (e) {
+          theme(t); Array.prototype.forEach.call(seg.children, function (b) { b.setAttribute('aria-pressed', String(b === e.currentTarget)); });
+        } } }));
+      });
+      box.appendChild(seg);
+      box.appendChild(h('div', { class: 'meta', text: 'Everything at once' }));
+      if (S.paused.on) {
+        box.appendChild(h('button', { class: 'wide primary', text: 'Let ' + S.name + ' carry on', on: { click: function () {
+          close(); api('/api/pause', { on: false }).then(function () { say('Carrying on'); refresh(); }).catch(function (x) { say(x.message); });
+        } } }));
+        box.appendChild(h('p', { class: 'fine', text: S.paused.why || 'Stopped.' }));
+      } else {
+        box.appendChild(h('button', { class: 'wide danger', text: 'Stop everything', on: { click: function () {
+          close(); say('Stopping everything…');
+          api('/api/pause', { on: true }).then(function () { say('Everything is stopped'); refresh(); }).catch(function (x) { say(x.message); });
+        } } }));
+        box.appendChild(h('p', { class: 'fine', text: 'Stops every running job and agent now, and nothing new starts until you let it carry on. Sessions open in a terminal are left alone.' }));
+      }
+      box.appendChild(h('div', { class: 'meta', style: 'margin-top:28px', text: 'This ' + (S.device.name || 'phone') }));
+      box.appendChild(h('button', { class: 'wide', text: 'Unpair', on: { click: function () {
+        api('/api/unpair', {}).then(function () { close(); showPair(); }).catch(function (x) { say(x.message); });
+      } } }));
+      box.appendChild(h('p', { class: 'fine', text: 'Only reachable on your own Tailscale network. To pair again, run jarvis-remote pair on the Mac.' }));
+    });
+  }
+  $('more').addEventListener('click', settings);
+
+  // ---- asking
+  function aim(s) {
+    target = s; $('to').hidden = !s;
+    if (s) { $('tobtn').textContent = 'To ' + s.title + '  ×'; $('text').placeholder = 'Tell this session something'; $('text').focus(); }
+    else $('text').placeholder = 'Ask Jarvis to do something';
+  }
+  $('tobtn').addEventListener('click', function () { aim(null); });
+  function grow() { var t = $('text'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 132) + 'px'; $('go').disabled = !t.value.trim(); }
+  $('text').addEventListener('input', grow);
+  $('text').addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('askform').requestSubmit(); } });
+  $('askform').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var text = $('text').value.trim(); if (!text) return;
+    $('go').disabled = true;
+    (target ? api('/api/tell', { id: target.id, text: text }) : api('/api/ask', { text: text }))
+      .then(function (r) { $('text').value = ''; grow(); $('text').blur(); aim(null); say(r.said || 'Sent'); setTimeout(refresh, 1500); })
+      .catch(function (x) { say(x.message); $('go').disabled = false; });
+  });
+
+  // ---- keep it fresh while it is on screen, and quiet when it isn't
+  setInterval(function () { if (!document.hidden && $('pair').hidden) refresh(); }, 4000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && $('pair').hidden) { refresh(); if (watching) shoot(); } });
+  refresh();
+})();
+</script>
+</body>
+</html>

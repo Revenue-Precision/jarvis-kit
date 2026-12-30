@@ -322,6 +322,58 @@ certificate, put `JARVIS_WIDGETS_IDENTITY="<its name or SHA-1>"` in `~/.config/j
 A small app without a window (Jarvis Widgets, in `~/Applications`) keeps the list fresh, because a widget may not
 run commands itself. The sources are in `modules/desktop/apps/jarvis-widgets`.
 
+## Jarvis on your phone: `jarvis-remote`
+
+A web page for your iPhone (or any browser you own) that works your Mac's Jarvis while you are away from it. Off until
+you switch it on.
+
+    jarvis-remote on        # starts the page, publishes it to your Tailscale network, shows the address and a code
+    jarvis-remote pair      # a new 6-digit code for another phone (10 minutes, one phone)
+    jarvis-remote status    # on or off, the address, the paired phones
+    jarvis-remote forget <id>|all
+    jarvis-remote off
+
+On the phone: switch Tailscale on, open the address, type the code, then Share › Add to Home Screen. It opens like an app.
+
+What it does:
+
+- **Answers what waits on you.** Every approval, permission request and decision from the Needs You list, with its own
+  buttons (Approve / Reject, Allow Once / Deny). A draft that waits for your OK can be read first.
+- **Hands Jarvis work.** What you type becomes a background job (`jarvis-do`); its report shows up on the page when it
+  is done. "Tell" on a running session sends that session a message instead.
+- **Shows what is running** (jobs and Claude sessions), a job's last steps, and stops a job.
+- **Shows the Mac's screen**, a new picture every few seconds, only while you watch. Never while the Mac is locked.
+- **Stops everything** (in `···`): every running job and agent now, and nothing new starts until you let it carry on.
+
+What it needs: [Tailscale](https://tailscale.com) on the Mac and the phone, signed in to the same network, with MagicDNS
+and HTTPS Certificates on (Tailscale admin console, DNS page). `jarvis-remote on` says which of these is missing.
+
+How it is kept yours:
+
+- The page listens on the Mac itself only (127.0.0.1). The way in is Tailscale Serve, which reaches devices on your
+  Tailscale network and nothing on the internet. It never uses Tailscale Funnel.
+- A device on the network still gets nothing until it is paired with a code shown on the Mac. A code works once and
+  ends after five wrong tries. The phone gets a key; Jarvis keeps only its fingerprint, and the key only works for the
+  Tailscale account that paired it.
+- `jarvis-remote on` and `pair` are yours to run: a Claude session is refused, the same way a session can't allow its
+  own permission request.
+- The phone can press an item's own buttons and nothing else, and never names a file or a command. What it did is in
+  Jarvis's log (`remote-paired`, `remote-answered`, `remote-asked`).
+- Settings in `kit.env`: `JARVIS_REMOTE_SCREEN=0` never shows the screen, `JARVIS_REMOTE_ASK=0` lets the phone answer
+  and stop but not hand over new work, `JARVIS_REMOTE_PORT` and `JARVIS_REMOTE_HTTPS_PORT` change the ports
+  (8791 on the Mac, 8443 on your Tailscale address).
+
+For a full conversation with one Claude session from the phone, Claude Code has its own way: start the session with
+`claude --remote-control` (or run `claude remote-control` in a project) and open it in the Claude iPhone app or at
+claude.ai/code. The two go together: Claude's remote control is one session's conversation; this page is everything
+around the sessions.
+
+The look (for whoever changes the page, `~/.local/share/jarvis/remote/index.html`): the black island from under the
+Mac's notch sits at the top and is the one place Jarvis talks back; what waits on you is a sheet with the question set
+in the serif and two thumb-wide answers; everything else is plain rows with no boxes and no icons. One accent (blue)
+for the answer that says yes, red only for no and stop, mono small caps for labels. Check a change on a 390 px wide
+phone and on a desktop, light and dark.
+
 ## Routines
 
 A recurring job, said in one sentence:

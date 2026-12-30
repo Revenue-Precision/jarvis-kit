@@ -1,0 +1,8 @@
+[Unit]
+Description=Jarvis on your phone: the page jarvis-remote serves on this Mac only, reached through Tailscale (opt-in: jarvis-remote on)
+[Service]
+ExecStart=%h/.local/bin/jarvis-remote serve
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=graphical-session.target
