@@ -147,7 +147,7 @@ cmd_run() {
   [ -f "$AG/notes.md" ] || printf '# Mac doctor notes\nDurable things learned about Jarvis for Mac: where things live, recurring failures, what was fixed and why, open issues to come back to. Keep it tidy.\n' > "$AG/notes.md"
   touch "$AG/take.list"
   KEPT=$(sed -n '/^## Kept your version/,/^## /{/^- /p}' "$HOME/.local/share/jarvis-kit/last-update.md" 2>/dev/null)
-  FAILED=$(launchctl list 2>/dev/null | awk '$3 ~ /jarvis/ && $2 != 0 && $2 != "-" {print "  " $3 " (last exit " $2 ")"}')
+  FAILED=$(launchctl list 2>/dev/null | awk '$3 ~ /jarvis/ && $1 == "-" && $2 != 0 && $2 != "-" {print "  " $3 " (last exit " $2 ")"}')
 
   P=$AG/prompt.txt
   {
