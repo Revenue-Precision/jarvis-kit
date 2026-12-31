@@ -407,7 +407,7 @@ function row(it){
     const quiet = a !== primary && (a.key === "dismiss" || (a.hide && !a.danger));
     const b = el("button", (a.danger ? "danger" : "") + (quiet ? " quiet" : ""), a.label);
     if (a === primary) b.dataset.primary = "1";
-    if (a.hide && /^(open|read|session|default)$/.test(a.key)) b.dataset.open = "1";
+    if (a.hide && /^(open|reveal|read|session|default)(:\d+)?$/.test(a.key)) b.dataset.open = "1";
     b.addEventListener("click", ev => { ev.stopPropagation(); act(r, it, a, b); });
     acts.appendChild(b);
   }
