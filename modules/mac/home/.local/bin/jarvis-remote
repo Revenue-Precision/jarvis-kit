@@ -362,6 +362,23 @@ def do_ask(body):
     return 200, {"ok": True, "said": "Started. Its report will show up here when it is done."}
 
 
+def carry_on(meta, sid, text, said):
+    """A message for a session nothing can type into (it ended, or has no terminal): it carries on as a background job that
+    starts from where the session stopped. Its folder comes from Jarvis's own list of sessions, never from the phone."""
+    argv = [BIN / "jarvis-do", "--quiet", "--source", "remote"]
+    cwd = Path(meta.get("cwd") or "")
+    if cwd.is_dir() and str(cwd).startswith(str(HOME) + "/"):
+        argv += ["--cwd", cwd]
+    where = transcript_path(sid) or "Claude Code's project folder"
+    what = "Jarvis Chat conversation" if meta.get("kind") == "jarvis-chat" else "Claude Code session"
+    note = ("Carry on the %s called \"%s\" (Claude session id %s); its conversation is in %s. Read the end of it first "
+            "to see where it stopped. The person says, from their phone: %s" % (what, meta["title"], sid, where, text))
+    if not detached(argv + [note]):
+        return 500, {"error": "Jarvis couldn't start that."}
+    run([BIN / "jarvis-log", "remote-asked", f"(continue {meta['title'][:40]}) {text[:120]}"], timeout=10)
+    return 200, {"ok": True, "said": said}
+
+
 def do_tell(body):
     if setting("JARVIS_REMOTE_ASK", "1") == "0":
         return 403, {"error": "Messaging sessions from the phone is switched off on this Mac."}
@@ -375,27 +392,20 @@ def do_tell(body):
     if meta.get("kind") == "jarvis-chat" and (meta.get("engine") not in ("", "claude") or not meta.get("session")):
         return 409, {"error": "This conversation runs on another engine. Carry it on in Jarvis Chat on the Mac."}
     if not meta["live"]:
-        # a session that has ended carries on as a background job that starts from where it stopped; its folder comes from
-        # Jarvis's own list of sessions, never from the phone
-        argv = [BIN / "jarvis-do", "--quiet", "--source", "remote"]
-        cwd = Path(meta.get("cwd") or "")
-        if cwd.is_dir() and str(cwd).startswith(str(HOME) + "/"):
-            argv += ["--cwd", cwd]
-        where = transcript_path(sid) or "Claude Code's project folder"
-        what = "Jarvis Chat conversation" if meta.get("kind") == "jarvis-chat" else "Claude Code session"
-        note = ("Carry on the %s called \"%s\" (Claude session id %s); its conversation is in %s. Read the end of it first "
-                "to see where it stopped. The person says, from their phone: %s" % (what, meta["title"], sid, where, text))
-        if not detached(argv + [note]):
-            return 500, {"error": "Jarvis couldn't start that."}
-        run([BIN / "jarvis-log", "remote-asked", f"(continue {meta['title'][:40]}) {text[:120]}"], timeout=10)
-        return 200, {"ok": True, "said": "That session had ended, so it carries on as a job. Its report shows up here."}
+        return carry_on(meta, sid, text, "That session had ended, so it carries on as a job. Its report shows up here.")
+    if not meta.get("tty"):
+        # open in an app with no terminal tab (Jarvis Chat): nothing here can type into it, and trying would only put the
+        # text on the Mac's clipboard
+        return carry_on(meta, sid, text, "That session has no terminal to type into, so your message carries on as a job "
+                        "that picks up where it is. Its report shows up here.")
     code, _, _ = run([BIN / "jarvis-sessions", "send", sid, text], timeout=30)
     forget_cache()
     if code == 0:
         return 200, {"ok": True, "said": "Sent to the session."}
     if code == 2:
         return 409, {"error": "It is waiting on a question. Answer that on the Mac first."}
-    return 409, {"error": "It couldn't be delivered to that session's terminal from here."}
+    return carry_on(meta, sid, text, "Its terminal couldn't be reached, so your message carries on as a job that picks up "
+                    "where it is. Its report shows up here.")
 
 
 def do_stop_job(body):
@@ -498,7 +508,7 @@ def chats():
         rows = read_json(out) if code == 0 else None
         sessions = [{"id": r.get("id", ""), "title": r.get("title") or r.get("folder") or "A session", "folder": r.get("folder", ""),
                      "state": r.get("state", ""), "live": bool(r.get("live")), "ago": r.get("ago", ""), "ts": r.get("ts", 0),
-                     "message": (r.get("message") or "")[:400], "cwd": r.get("cwd", ""), "kind": r.get("kind", "")}
+                     "message": (r.get("message") or "")[:400], "cwd": r.get("cwd", ""), "kind": r.get("kind", ""), "tty": r.get("tty") or ""}
                     for r in rows or [] if SAFE_ID.match(str(r.get("id", "")))]
         if setting("JARVIS_REMOTE_JARVIS_CHAT", "1") == "0":
             return sessions
@@ -509,7 +519,7 @@ def chats():
             c = by_session.get(s["id"])
             if not c:
                 merged.append(s); continue
-            c.update(live=s["live"], state=s["state"], ts=max(c["ts"], s["ts"] or 0))
+            c.update(live=s["live"], state=s["state"], tty=s.get("tty", ""), ts=max(c["ts"], s["ts"] or 0))
             if s["live"] and s["message"]:
                 c["message"] = s["message"]
         merged += jc
