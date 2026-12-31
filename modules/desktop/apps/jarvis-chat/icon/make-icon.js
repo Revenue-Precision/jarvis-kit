@@ -4,7 +4,8 @@
 // so the icon can be made again at any size.
 //
 //   node make-icon.js            writes jarvis-chat.svg and jarvis-chat-small.svg here,
-//                                ../pkgbuild/jarvis-chat.svg (Linux) and ../macos/jarvis-chat.icns (Mac)
+//                                ../pkgbuild/jarvis-chat.svg (Linux), ../macos/jarvis-chat.icns (Mac) and
+//                                the phone's icon (modules/mac/.../jarvis/remote/icon.png)
 //   node make-icon.js --check    writes nothing: says whether those files are what this would make
 //
 // It needs Playwright's Chromium to turn the drawing into the PNGs an .icns holds. Nothing else.
@@ -37,7 +38,7 @@ const radial = (id, cx, cy, r, list, fx, fy) =>
 
 // The drawing. small: at 40 px and under the details drop away (the second orbit, two of the
 // three moons, the highlight on the core) and what is left is drawn heavier.
-function orbit(small) {
+function orbit(small, square) {
     const rx = 35, ry = small ? 12 : 12.5, tilt = -22
     const ring = small ? 3.6 : 1.8
     const core = small ? 16 : 14
@@ -57,8 +58,9 @@ function orbit(small) {
     return [
         `<defs>${defs.join('')}</defs>`,
         // the ground, the sheen from above
-        `<path d="${SQUIRCLE}" fill="url(#jm-bg)"/>`,
-        `<ellipse cx="50" cy="4" rx="78" ry="46" fill="url(#jm-sheen)" clip-path="url(#jm-clip)"/>`,
+        // square: the phone's home-screen icon, which the phone rounds itself, so the ground fills the square
+        square ? `<rect width="100" height="100" fill="url(#jm-bg)"/>` : `<path d="${SQUIRCLE}" fill="url(#jm-bg)"/>`,
+        `<ellipse cx="50" cy="4" rx="78" ry="46" fill="url(#jm-sheen)"${square ? '' : ' clip-path="url(#jm-clip)"'}/>`,
         // a second, fainter orbit
         small ? '' : `<g transform="translate(50 50) rotate(28)"><ellipse cx="0" cy="0" rx="42" ry="8" fill="none" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="1"/></g>`,
         // the far half of the orbit, behind the core
@@ -74,13 +76,26 @@ function orbit(small) {
             + `<path d="M${-rx} 0 A${rx} ${ry} 0 0 0 ${rx} 0" fill="none" stroke="url(#jm-ring)" stroke-width="${ring}" stroke-linecap="round"/>`
             + moon(28, small ? 5 : 4, '#FFFFFF') + (small ? '' : moon(128, 3, MINT)) + `</g>`,
         // the light along the edge
-        `<path d="${SQUIRCLE}" fill="none" stroke="url(#jm-edge)" stroke-width="1.4" clip-path="url(#jm-clip)"/>`,
+        square ? '' : `<path d="${SQUIRCLE}" fill="none" stroke="url(#jm-edge)" stroke-width="1.4" clip-path="url(#jm-clip)"/>`,
     ].join('')
 }
 
-function svg(small, size) {
+function svg(small, size, square) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="${size}" height="${size}" role="img" aria-label="Jarvis">`
-        + orbit(small) + `</svg>\n`
+        + orbit(small, square) + `</svg>\n`
+}
+
+// The phone's icon (Jarvis Remote on the home screen): the same drawing, square and opaque, 512 px.
+async function phone() {
+    const { chromium } = require('playwright')
+    const browser = await chromium.launch()
+    try {
+        const page = await browser.newPage({ viewport: { width: 512, height: 512 }, deviceScaleFactor: 1 })
+        await page.setContent(`<!doctype html><html><body style="margin:0;background:#030806">${svg(false, 512, true)}</body></html>`)
+        return await page.screenshot({ clip: { x: 0, y: 0, width: 512, height: 512 } })
+    } finally {
+        await browser.close()
+    }
 }
 
 // A Mac app icon sits on its canvas with room around it (824 of 1024), which is where its shadow falls.
@@ -130,6 +145,7 @@ async function main() {
         [path.join(here, 'jarvis-chat-small.svg'), Buffer.from(svg(true, 32))],
         [path.join(here, '..', 'pkgbuild', 'jarvis-chat.svg'), Buffer.from(svg(false, 64))],
         [path.join(here, '..', 'macos', 'jarvis-chat.icns'), icns(await pictures())],
+        [path.join(here, '..', '..', '..', '..', 'mac', 'home', '.local', 'share', 'jarvis', 'remote', 'icon.png'), await phone()],
     ]
     let different = 0
     for (const [file, bytes] of files) {

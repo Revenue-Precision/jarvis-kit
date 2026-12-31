@@ -349,7 +349,9 @@ What it does:
   said, what Claude said, one quiet line per tool it used) and to reply from the bar at the bottom. A session that is
   waiting on a question says so and can't be answered from here (a permission shows under Now); a session that has
   ended carries on as a background job that first reads the end of it. Tool results and Claude's thinking never reach
-  the phone.
+  the phone. Jarvis Chat's own conversations are listed too, marked "Jarvis Chat": a reply goes to the conversation's
+  session when it is running and otherwise carries on as a job (it shows up under Now, not in the app's window); one on
+  ChatGPT or Gemini can only be read. `JARVIS_REMOTE_JARVIS_CHAT=0` leaves them out.
 - **Agents.** The scheduled agents (state, last and next run, what the last run said), the product agents and your
   routines. Open one to read its log and your chat with it, tell it something, run it now, or switch it on or off
   (switching on asks first: it may still run on another computer).

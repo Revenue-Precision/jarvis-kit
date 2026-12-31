@@ -594,14 +594,14 @@ body::before { content: ""; position: fixed; z-index: 24; top: 0; left: 0; right
       list.forEach(function (c) {
         r.appendChild(h('button', { class: 'row linkrow', style: 'padding:14px 0', on: { click: function () { openChat(c.id); } } }, h('span', { class: 'mark ' + markOf(c.state) }),
           h('span', { class: 'body', style: 'flex:1;min-width:0;text-align:left' }, h('div', { class: 'title', text: c.title }),
-            h('div', { class: 'note', text: (c.folder ? c.folder + ' · ' : '') + (c.live ? stateWord(c.state) : ago(c.ts) || 'ended') }),
+            h('div', { class: 'note', text: (c.kind === 'jarvis-chat' ? 'Jarvis Chat · ' : '') + (c.folder ? c.folder + ' · ' : '') + (c.live ? stateWord(c.state) : ago(c.ts) || 'ended') }),
             c.state === 'needs-you' && c.message ? h('div', { class: 'said', text: c.message }) : null), h('span', { class: 'go2', text: '›' })));
       });
       if (!list.length) r.appendChild(h('div', { class: 'none', text: none }));
       return r;
     }
     box.appendChild(h('div', { class: 'label' }, 'Open now')); box.appendChild(rows(live, 'Nothing is open.'));
-    box.appendChild(h('div', { class: 'label' }, 'Recent')); box.appendChild(rows(rest.slice(0, 20), 'No earlier sessions.'));
+    box.appendChild(h('div', { class: 'label' }, 'Recent')); box.appendChild(rows(rest.slice(0, 40), 'No earlier sessions.'));
   }
 
   // ---- one conversation
@@ -619,7 +619,7 @@ body::before { content: ""; position: fixed; z-index: 24; top: 0; left: 0; right
     var box = $('v-chat'), se = c.session; box.textContent = '';
     box.appendChild(h('button', { class: 'back', text: '‹ Chats', on: { click: function () { go('chats'); } } }));
     box.appendChild(h('div', { class: 'chat-h' }, h('h2', { text: se.title }),
-      h('div', { class: 'meta', text: (se.folder ? se.folder + ' · ' : '') + (se.live ? stateWord(se.state) : 'ended') + (se.ago ? ' · ' + se.ago : '') })));
+      h('div', { class: 'meta', text: (se.kind === 'jarvis-chat' ? 'Jarvis Chat · ' : '') + (se.folder ? se.folder + ' · ' : '') + (se.live ? stateWord(se.state) : se.kind === 'jarvis-chat' ? 'not running' : 'ended') + (se.ago ? ' · ' + se.ago : '') })));
     if (se.live && se.state === 'needs-you')
       box.appendChild(h('div', { class: 'ask-banner' }, h('div', { class: 'meta' }, h('b', { text: 'Waiting on you' })),
         h('p', { text: se.message || 'It is waiting on a question or a permission.' }),
