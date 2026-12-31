@@ -331,6 +331,7 @@ you switch it on.
     jarvis-remote pair      # a new 6-digit code for another phone (10 minutes, one phone)
     jarvis-remote status    # on or off, the address, the paired phones
     jarvis-remote forget <id>|all
+    jarvis-remote shell-code  # only with JARVIS_REMOTE_SHELL=1: a code that opens the phone's shell for 15 minutes
     jarvis-remote off
 
 On the phone: switch Tailscale on, open the address, type the code, then Share › Add to Home Screen. It opens like an app.
@@ -344,6 +345,20 @@ What it does:
 - **Shows what is running** (jobs and Claude sessions), a job's last steps, and stops a job.
 - **Shows the Mac's screen**, a new picture every few seconds, only while you watch. Never while the Mac is locked.
 - **Stops everything** (in `···`): every running job and agent now, and nothing new starts until you let it carry on.
+- **Chats.** Every Claude session on the Mac, open ones first. Open one to read the end of its conversation (what you
+  said, what Claude said, one quiet line per tool it used) and to reply from the bar at the bottom. A session that is
+  waiting on a question says so and can't be answered from here (a permission shows under Now); a session that has
+  ended carries on as a background job that first reads the end of it. Tool results and Claude's thinking never reach
+  the phone.
+- **Agents.** The scheduled agents (state, last and next run, what the last run said), the product agents and your
+  routines. Open one to read its log and your chat with it, tell it something, run it now, or switch it on or off
+  (switching on asks first: it may still run on another computer).
+- **Control.** The switches (voice, wake word, gestures, battery saver, nudges, quiet mode), a check for kit updates, a
+  health check, and Update now (asks first). Never the switches that let Jarvis send mail or trust folders.
+- **Shell (off).** With `JARVIS_REMOTE_SHELL=1` in `kit.env`, the Control tab gets a shell: type a command, read what
+  it printed. It stays locked until you run `jarvis-remote shell-code` on the Mac and type its six digits on the phone
+  (once, 10 minutes); it then stays open for 15 minutes, and every command is written in Jarvis's log
+  (`remote-shell`). Runs as you, in your home folder, 60 seconds at most.
 
 What it needs: [Tailscale](https://tailscale.com) on the Mac and the phone, signed in to the same network, with MagicDNS
 and HTTPS Certificates on (Tailscale admin console, DNS page). `jarvis-remote on` says which of these is missing.
@@ -357,10 +372,14 @@ How it is kept yours:
   Tailscale account that paired it.
 - `jarvis-remote on` and `pair` are yours to run: a Claude session is refused, the same way a session can't allow its
   own permission request.
-- The phone can press an item's own buttons and nothing else, and never names a file or a command. What it did is in
-  Jarvis's log (`remote-paired`, `remote-answered`, `remote-asked`).
+- The phone never names a file: a conversation is found from its session's id, a report from its item. It runs Jarvis's
+  own commands only from a fixed list (each with its arguments checked, no program or path of the phone's choosing), and
+  asks again on the phone before anything that can't simply be undone. The one exception is the shell, which is off
+  unless you switch it on and then needs its own code from the Mac each time. What it did is in Jarvis's log
+  (`remote-paired`, `remote-answered`, `remote-asked`, `remote-control`, `remote-shell-open`, `remote-shell`).
 - Settings in `kit.env`: `JARVIS_REMOTE_SCREEN=0` never shows the screen, `JARVIS_REMOTE_ASK=0` lets the phone answer
-  and stop but not hand over new work, `JARVIS_REMOTE_PORT` and `JARVIS_REMOTE_HTTPS_PORT` change the ports
+  and stop but not hand over new work or message a session, `JARVIS_REMOTE_CONTROL=0` lets it read chats and agents but
+  not run Jarvis's commands, `JARVIS_REMOTE_SHELL=1` switches the shell on (off otherwise), `JARVIS_REMOTE_PORT` and `JARVIS_REMOTE_HTTPS_PORT` change the ports
   (8791 on the Mac, 8443 on your Tailscale address).
 
 For a full conversation with one Claude session from the phone, Claude Code has its own way: start the session with

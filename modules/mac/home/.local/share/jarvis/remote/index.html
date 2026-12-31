@@ -48,8 +48,48 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 @keyframes breathe { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
-main { display: flex; flex-direction: column; max-width: 640px; margin: 0 auto; padding: calc(env(safe-area-inset-top, 0px) + 78px) 20px calc(env(safe-area-inset-bottom, 0px) + 150px); }
+main { max-width: 640px; margin: 0 auto; padding: calc(env(safe-area-inset-top, 0px) + 66px) 20px calc(env(safe-area-inset-bottom, 0px) + 150px); }
+#v-now { display: flex; flex-direction: column; }
 .col { display: contents; } #waiting { order: 1; } #working { order: 2; } #screen { order: 3; } #updates { order: 4; }
+
+/* where you are: Now, Chats, Agents, Control. Plain words in small caps, one underlined; no icons */
+body::before { content: ""; position: fixed; z-index: 24; top: 0; left: 0; right: 0; height: calc(env(safe-area-inset-top, 0px) + 56px); background: var(--bg); }   /* what scrolls up passes under the island, not beside it */
+.tabs { position: sticky; z-index: 25; top: calc(env(safe-area-inset-top, 0px) + 56px); display: flex; gap: 4px; margin: 0 -20px 26px; padding: 6px 14px 8px;
+  background: var(--bg); box-shadow: 0 1px 0 var(--line); }
+.tabs button { flex: 1; height: 40px; border-radius: 12px; font: 600 11px/1 var(--mono); letter-spacing: .09em; text-transform: uppercase; color: var(--ink3); position: relative; }
+.tabs button[aria-current="page"] { color: var(--ink); }
+.tabs button[aria-current="page"]::after { content: ""; position: absolute; left: 28%; right: 28%; bottom: 3px; height: 2px; border-radius: 1px; background: var(--ink); }
+.tabs button .n { color: var(--amber); margin-left: 5px; }
+
+/* a conversation: what you said in a quiet block on the right, what Claude said as plain text, its tools as small lines */
+.back { font: 600 14px/44px var(--sans); color: var(--accent); margin: -8px 0 0 -4px; padding: 0 4px; }
+.chat-h { margin: 4px 0 24px; }
+.chat-h h2 { font: 500 30px/1.1 var(--serif); letter-spacing: -.02em; margin: 6px 0 8px; overflow-wrap: anywhere; text-wrap: balance; }
+.ask-banner { background: var(--surface); border-radius: 18px; box-shadow: var(--shadow); padding: 14px 16px; margin: 0 0 22px; }
+.ask-banner .meta b { color: var(--amber); }
+.ask-banner p { margin: 8px 0 0; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.msg { margin: 0 0 22px; } .msg.you { display: flex; justify-content: flex-end; }
+.msg.you .bubble { max-width: 88%; background: var(--sunk); border-radius: 20px 20px 6px 20px; padding: 11px 15px; font-size: 16px; line-height: 1.4;
+  white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.claude .report { font-size: 16px; line-height: 1.5; } .msg.claude .report p:last-child { margin-bottom: 0; }
+.tl { font: 400 12px/1.5 var(--mono); color: var(--ink3); margin-top: 8px; overflow-wrap: anywhere; }
+.tl span { display: block; } .tl span::before { content: "\2192\00a0"; }
+.earlier { text-align: center; font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink3); margin: 0 0 22px; }
+#v-chat { padding-bottom: 40px; }
+
+/* a switch you flip with a thumb, and the other controls */
+.flip { display: flex; align-items: center; justify-content: space-between; min-height: 60px; border-bottom: 1px solid var(--line); gap: 14px; }
+.flip .t { font: 500 16px/1.25 var(--sans); } .flip .d { font: 400 12px/1.35 var(--mono); color: var(--ink3); margin-top: 3px; }
+.sw { width: 51px; height: 31px; border-radius: 16px; background: var(--sunk); position: relative; flex: none; transition: background .2s; box-shadow: inset 0 0 0 1px var(--line); }
+.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .2s; }
+.sw[aria-checked="true"] { background: var(--green); } .sw[aria-checked="true"]::after { transform: translateX(20px); }
+.sw[disabled] { opacity: .5; }
+.linkrow { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 60px; border-bottom: 1px solid var(--line); text-align: left; gap: 12px; }
+.linkrow .t { font: 500 16px/1.25 var(--sans); } .linkrow .d { font: 400 12px/1.35 var(--mono); color: var(--ink3); margin-top: 3px; }
+.linkrow .go2 { color: var(--ink3); font-size: 18px; flex: none; }
+.out { background: var(--sunk); border-radius: 12px; padding: 12px 14px; font: 400 12.5px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin: 12px 0 0; max-height: 46vh; overflow: auto; }
+.term textarea, .term input { width: 100%; border: 0; outline: 0; background: var(--sunk); color: var(--ink); border-radius: 12px; padding: 12px 14px; font: 400 14px/1.4 var(--mono); }
+.field { width: 100%; border: 0; outline: 0; background: var(--sunk); color: var(--ink); border-radius: 14px; padding: 12px 14px; font: 400 16px/1.4 var(--sans); min-height: 96px; resize: vertical; margin-top: 10px; }
 .lede { font: 500 34px/1.08 var(--serif); letter-spacing: -.02em; margin: 0 0 6px; text-wrap: balance; }
 .sub { color: var(--ink2); font-size: 15px; margin: 0 0 30px; }
 .label { display: flex; align-items: baseline; justify-content: space-between; font: 600 11px/1 var(--mono); letter-spacing: .09em;
@@ -78,7 +118,7 @@ main { display: flex; flex-direction: column; max-width: 640px; margin: 0 auto; 
 .row { display: flex; align-items: center; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--line); min-height: 60px; }
 .row .mark { width: 7px; height: 7px; border-radius: 50%; background: var(--ink3); flex: none; margin: 0 3px; }
 .row .mark.live { background: var(--green); animation: breathe 2.2s ease-in-out infinite; }
-.row .mark.ask { background: var(--amber); }
+.row .mark.wait { background: var(--amber); }   /* (not .ask: that is the bar you ask from) */
 .row .mark.bad { background: var(--red); }
 .row .body { flex: 1; min-width: 0; }
 .row .title { font: 500 16px/1.25 var(--sans); letter-spacing: -.01em; display: -webkit-box; -webkit-box-orient: vertical;
@@ -156,8 +196,9 @@ main { display: flex; flex-direction: column; max-width: 640px; margin: 0 auto; 
 
 @media (min-width: 940px) {
   .col { display: block; }
-  main { max-width: 1080px; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); column-gap: 64px; align-items: start;
-    padding-top: 96px; }
+  main { max-width: 1080px; padding-top: 84px; }
+  #v-now { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); column-gap: 64px; align-items: start; }
+  #v-chats, #v-agents, #v-control, #v-chat { max-width: 640px; margin: 0 auto; }
   .top { grid-column: 1 / -1; } .lede { font-size: 46px; }
   .col .label:first-child { margin-top: 8px; }
   .zoom img { height: auto; width: 100%; }
@@ -181,18 +222,27 @@ main { display: flex; flex-direction: column; max-width: 640px; margin: 0 auto; 
     <button class="more" id="more" aria-label="Settings">···</button>
   </div>
   <main>
-    <div class="top">
-      <h1 class="lede" id="lede">&nbsp;</h1>
-      <p class="sub" id="sub">&nbsp;</p>
+    <nav class="tabs" id="tabs" aria-label="Jarvis">
+      <button data-v="now">Now</button><button data-v="chats">Chats</button><button data-v="agents">Agents</button><button data-v="control">Control</button>
+    </nav>
+    <div id="v-now">
+      <div class="top">
+        <h1 class="lede" id="lede">&nbsp;</h1>
+        <p class="sub" id="sub">&nbsp;</p>
+      </div>
+      <div class="col">
+        <section id="waiting"></section>
+        <section id="updates"></section>
+      </div>
+      <div class="col">
+        <section id="working"></section>
+        <section id="screen"></section>
+      </div>
     </div>
-    <div class="col">
-      <section id="waiting"></section>
-      <section id="updates"></section>
-    </div>
-    <div class="col">
-      <section id="working"></section>
-      <section id="screen"></section>
-    </div>
+    <div id="v-chats" hidden></div>
+    <div id="v-chat" hidden></div>
+    <div id="v-agents" hidden></div>
+    <div id="v-control" hidden></div>
   </main>
   <div class="ask" id="ask">
     <div class="to" id="to" hidden><button id="tobtn"></button></div>
@@ -316,10 +366,10 @@ main { display: flex; flex-direction: column; max-width: 640px; margin: 0 auto; 
     });
     S.sessions.forEach(function (s) {
       var st = s.state === 'working' ? 'working' : s.state === 'needs-you' ? 'needs you' : 'idle';
-      rows.appendChild(h('div', { class: 'row' }, h('span', { class: 'mark ' + (s.state === 'working' ? 'live' : s.state === 'needs-you' ? 'ask' : '') }),
+      rows.appendChild(h('div', { class: 'row' }, h('span', { class: 'mark ' + (s.state === 'working' ? 'live' : s.state === 'needs-you' ? 'wait' : '') }),
         h('div', { class: 'body' }, h('div', { class: 'title', text: s.title }),
           h('div', { class: 'note', text: 'session · ' + (s.folder ? s.folder + ' · ' : '') + st })),
-        S.ask ? h('div', { class: 'do' }, h('button', { text: 'Tell', on: { click: function () { aim(s); } } })) : null));
+        h('div', { class: 'do' }, h('button', { text: 'Open', on: { click: function () { openChat(s.id); } } }))));
     });
     if (!S.jobs.length && !S.sessions.length) rows.appendChild(h('div', { class: 'none', text: 'Nothing is running.' }));
     box.appendChild(rows);
@@ -356,8 +406,10 @@ main { display: flex; flex-direction: column; max-width: 640px; margin: 0 auto; 
   }
   function render() {
     $('pair').hidden = true; $('app').hidden = false;
-    $('ask').hidden = !S.ask;
+    $('ask').hidden = !S.ask || !(view === 'now' || view === 'chat');
     island(); lede();
+    var nw = S.waiting.length; var t0 = $('tabs').children[0]; t0.textContent = 'Now'; if (nw) t0.appendChild(h('span', { class: 'n', text: String(nw) }));
+    if (!$('tabs').querySelector('[aria-current]')) go(view);
     draw('waiting', S.waiting, drawWaiting);
     draw('working', [S.jobs, S.sessions, S.ask], drawWorking);
     draw('updates', S.updates, drawUpdates);
@@ -496,12 +548,263 @@ main { display: flex; flex-direction: column; max-width: 640px; margin: 0 auto; 
     var text = $('text').value.trim(); if (!text) return;
     $('go').disabled = true;
     (target ? api('/api/tell', { id: target.id, text: text }) : api('/api/ask', { text: text }))
-      .then(function (r) { $('text').value = ''; grow(); $('text').blur(); aim(null); say(r.said || 'Sent'); setTimeout(refresh, 1500); })
+      .then(function (r) { var inChat = view === 'chat' && target; $('text').value = ''; grow(); $('text').blur(); if (!inChat) aim(null); say(r.said || 'Sent'); setTimeout(refresh, 1500); if (inChat) { chatSig = ''; setTimeout(function () { loadChat(true); }, 2500); } })
       .catch(function (x) { say(x.message); $('go').disabled = false; });
   });
 
+
+  // ================================================================ views: Now, Chats, Agents, Control
+  var view = 'now', chatId = null, chatSig = '', AG = null, agSig = '';
+  function go(v) {
+    view = v;
+    ['now', 'chats', 'chat', 'agents', 'control'].forEach(function (n) { $('v-' + n).hidden = n !== v; });
+    Array.prototype.forEach.call($('tabs').children, function (b) {
+      var on = b.getAttribute('data-v') === (v === 'chat' ? 'chats' : v);
+      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    if (v !== 'chat') { aim(null); chatId = null; chatSig = ''; }
+    $('ask').hidden = !(S && S.ask) || !(v === 'now' || v === 'chat');
+    window.scrollTo(0, 0);
+    if (v === 'chats') loadChats(); if (v === 'agents' || v === 'control') loadAgents(true);
+  }
+  $('tabs').addEventListener('click', function (e) { var v = e.target.getAttribute && e.target.getAttribute('data-v'); if (v) go(v); });
+  function ago(ts) {
+    if (!ts) return ''; var d = Math.max(0, Math.floor(Date.now() / 1000) - ts);
+    return d < 90 ? 'just now' : d < 5400 ? Math.round(d / 60) + ' min ago' : d < 129600 ? Math.round(d / 3600) + ' h ago' : Math.round(d / 86400) + ' days ago';
+  }
+  function until(ts) {
+    if (!ts) return ''; var d = ts - Math.floor(Date.now() / 1000);
+    return d < 0 ? '' : d < 5400 ? 'in ' + Math.max(1, Math.round(d / 60)) + ' min' : d < 129600 ? 'in ' + Math.round(d / 3600) + ' h' : 'in ' + Math.round(d / 86400) + ' days';
+  }
+  function stateWord(s) { return s === 'working' ? 'working' : s === 'needs-you' ? 'needs you' : s === 'done' ? 'finished' : s || 'idle'; }
+  function markOf(s) { return s === 'working' ? 'live' : s === 'needs-you' ? 'wait' : ''; }
+
+  // ---- Chats: every session, live first
+  var chatList = [];
+  function loadChats() {
+    return api('/api/chats').then(function (r) { chatList = r.chats || []; drawChats(); }).catch(function (x) { if (x.message !== 'unpaired') $('v-chats').textContent = x.message; });
+  }
+  function drawChats() {
+    var box = $('v-chats'), live = chatList.filter(function (c) { return c.live; }), rest = chatList.filter(function (c) { return !c.live; });
+    var sig = JSON.stringify(chatList); if (box.getAttribute('data-sig') === sig) return; box.setAttribute('data-sig', sig); box.textContent = '';
+    box.appendChild(h('h1', { class: 'lede', text: live.length ? words(live.length) + (live.length === 1 ? ' session is' : ' sessions are') + ' open.' : 'No session is open.' }));
+    box.appendChild(h('p', { class: 'sub', text: 'Open one to read it and tell it what to do next.' }));
+    function rows(list, none) {
+      var r = h('div', { class: 'rows' });
+      list.forEach(function (c) {
+        r.appendChild(h('button', { class: 'row linkrow', style: 'padding:14px 0', on: { click: function () { openChat(c.id); } } }, h('span', { class: 'mark ' + markOf(c.state) }),
+          h('span', { class: 'body', style: 'flex:1;min-width:0;text-align:left' }, h('div', { class: 'title', text: c.title }),
+            h('div', { class: 'note', text: (c.folder ? c.folder + ' · ' : '') + (c.live ? stateWord(c.state) : ago(c.ts) || 'ended') }),
+            c.state === 'needs-you' && c.message ? h('div', { class: 'said', text: c.message }) : null), h('span', { class: 'go2', text: '›' })));
+      });
+      if (!list.length) r.appendChild(h('div', { class: 'none', text: none }));
+      return r;
+    }
+    box.appendChild(h('div', { class: 'label' }, 'Open now')); box.appendChild(rows(live, 'Nothing is open.'));
+    box.appendChild(h('div', { class: 'label' }, 'Recent')); box.appendChild(rows(rest.slice(0, 20), 'No earlier sessions.'));
+  }
+
+  // ---- one conversation
+  function openChat(id) { go('chat'); chatId = id; chatSig = ''; $('v-chat').textContent = ''; $('v-chat').appendChild(h('p', { class: 'fine', text: 'Loading…' })); loadChat(true); }
+  function loadChat(first) {
+    var id = chatId; if (!id) return;
+    return api('/api/chat?id=' + encodeURIComponent(id)).then(function (c) {
+      if (id !== chatId) return;
+      var sig = JSON.stringify(c); if (sig === chatSig) return; chatSig = sig;
+      var nearEnd = first || (window.innerHeight + window.scrollY >= document.body.scrollHeight - 160);
+      drawChat(c); if (nearEnd) window.scrollTo(0, document.body.scrollHeight);
+    }).catch(function (x) { if (x.message !== 'unpaired' && first) { $('v-chat').textContent = ''; $('v-chat').appendChild(h('button', { class: 'back', text: '‹ Chats', on: { click: function () { go('chats'); } } })); $('v-chat').appendChild(h('p', { class: 'fine', text: x.message })); } });
+  }
+  function drawChat(c) {
+    var box = $('v-chat'), se = c.session; box.textContent = '';
+    box.appendChild(h('button', { class: 'back', text: '‹ Chats', on: { click: function () { go('chats'); } } }));
+    box.appendChild(h('div', { class: 'chat-h' }, h('h2', { text: se.title }),
+      h('div', { class: 'meta', text: (se.folder ? se.folder + ' · ' : '') + (se.live ? stateWord(se.state) : 'ended') + (se.ago ? ' · ' + se.ago : '') })));
+    if (se.live && se.state === 'needs-you')
+      box.appendChild(h('div', { class: 'ask-banner' }, h('div', { class: 'meta' }, h('b', { text: 'Waiting on you' })),
+        h('p', { text: se.message || 'It is waiting on a question or a permission.' }),
+        h('p', { class: 'fine', text: 'A permission shows under Now. A question is answered on the Mac.' })));
+    if (c.more) box.appendChild(h('div', { class: 'earlier', text: 'Earlier messages are on the Mac' }));
+    c.messages.forEach(function (m) {
+      var el = h('div', { class: 'msg ' + m.role });
+      if (m.role === 'you') el.appendChild(h('div', { class: 'bubble', text: m.text }));
+      else {
+        if (m.text) el.appendChild(prose(m.text));
+        if (m.tools.length) { var tl = h('div', { class: 'tl' }); m.tools.forEach(function (t) { tl.appendChild(h('span', { text: t })); }); el.appendChild(tl); }
+      }
+      box.appendChild(el);
+    });
+    if (!c.messages.length) box.appendChild(h('p', { class: 'fine', text: 'Nothing has been said in this session yet.' }));
+    if (!(S && S.ask)) box.appendChild(h('p', { class: 'fine', text: 'Replying from the phone is switched off on this Mac.' }));
+    else { target = se; $('to').hidden = true; $('text').placeholder = se.live ? 'Reply to ' + se.title : 'Carry on from here'; }   // the bar belongs to this chat; no focus, so the keyboard stays where the person left it
+  }
+
+  // ---- results and questions that take a moment
+  function output(title, text) {
+    drawer(title, function (box) { box.appendChild(h('pre', { class: 'out', text: text })); });
+  }
+  function control(id, args, title, then) {   // run one of Jarvis's commands; ask first when it can't simply be undone
+    function send(confirm) {
+      say('Working…');
+      api('/api/control', { id: id, args: args || {}, confirm: confirm }).then(function (r) {
+        if (r.confirm) return sure(r.ask, function () { send(r.confirm); });
+        say(title ? title + ': done' : 'Done'); if (then) then(r); else if (r.text && !/^Done\.?$/.test(r.text)) output(title || 'Result', r.text);
+        loadAgents(true); refresh();
+      }).catch(function (x) { say(x.message); });
+    }
+    send('');
+  }
+  function sure(question, yes) {
+    drawer('Are you sure?', function (box, close) {
+      box.appendChild(h('p', { class: 'fine', style: 'font-size:16px;color:var(--ink)', text: question }));
+      box.appendChild(h('button', { class: 'wide primary', text: 'Yes, do it', on: { click: function () { close(); yes(); } } }));
+      box.appendChild(h('button', { class: 'wide', text: 'Not now', on: { click: close } }));
+    });
+  }
+  function typed(title, label, placeholder, go2) {   // a drawer with a box to type in
+    drawer(title, function (box, close) {
+      var f = h('textarea', { class: 'field', placeholder: placeholder, 'aria-label': label });
+      box.appendChild(f);
+      box.appendChild(h('button', { class: 'wide primary', text: label, on: { click: function () { var t = f.value.trim(); if (t) { close(); go2(t); } } } }));
+      setTimeout(function () { f.focus(); }, 60);
+    });
+  }
+
+  // ---- Agents: the scheduled ones, the product ones, the routines
+  function loadAgents(force) {
+    if (!force && document.hidden) return;
+    return api('/api/agents').then(function (a) { AG = a; var sig = JSON.stringify(a); if (sig !== agSig) { agSig = sig; drawAgents(); drawControl(); } }).catch(function (x) {
+      if (x.message !== 'unpaired' && !AG) $('v-agents').textContent = x.message;
+    });
+  }
+  function agentMark(a) { return a.running ? 'live' : a.state === 'failed' ? 'bad' : a.state === 'off' ? '' : a.questions ? 'wait' : 'live'; }
+  function drawAgents() {
+    var box = $('v-agents'); box.textContent = '';
+    var on = AG.scheduled.filter(function (a) { return a.state !== 'off'; }), off = AG.scheduled.filter(function (a) { return a.state === 'off'; });
+    var bad = on.filter(function (a) { return a.state === 'failed'; }).length;
+    box.appendChild(h('h1', { class: 'lede', text: bad ? words(bad) + (bad === 1 ? ' agent has' : ' agents have') + ' failed.' : on.length ? words(on.length) + (on.length === 1 ? ' agent is' : ' agents are') + ' on.' : 'No agent is on.' }));
+    box.appendChild(h('p', { class: 'sub', text: 'Open one to run it, read what it did, or give it new instructions.' }));
+    function rows(list, none) {
+      var r = h('div', { class: 'rows' });
+      list.forEach(function (a) {
+        r.appendChild(h('button', { class: 'row linkrow', style: 'padding:14px 0', on: { click: function () { agentSheet(a); } } }, h('span', { class: 'mark ' + agentMark(a) }),
+          h('span', { class: 'body', style: 'flex:1;min-width:0;text-align:left' }, h('div', { class: 'title', text: a.name }),
+            h('div', { class: 'note', text: [a.running ? 'running now' : a.state === 'off' ? 'off' : a.state, a.schedule, a.last ? 'ran ' + ago(a.last) : ''].filter(Boolean).join(' · ') }),
+            a.summary ? h('div', { class: 'said', text: a.summary }) : null), h('span', { class: 'go2', text: '›' })));
+      });
+      if (!list.length) r.appendChild(h('div', { class: 'none', text: none }));
+      return r;
+    }
+    box.appendChild(h('div', { class: 'label' }, 'Scheduled')); box.appendChild(rows(on, 'None is on.'));
+    if (AG.product.length) {
+      box.appendChild(h('div', { class: 'label' }, 'One per product'));
+      var pr = h('div', { class: 'rows' });
+      AG.product.forEach(function (a) {
+        pr.appendChild(h('button', { class: 'row linkrow', style: 'padding:14px 0', on: { click: function () { productSheet(a); } } }, h('span', { class: 'mark' }),
+          h('span', { class: 'body', style: 'flex:1;min-width:0;text-align:left' }, h('div', { class: 'title', text: a.title }), a.short ? h('div', { class: 'note', text: a.short }) : null), h('span', { class: 'go2', text: '›' })));
+      });
+      box.appendChild(pr);
+    }
+    if (AG.routines.length) {
+      box.appendChild(h('div', { class: 'label' }, 'Routines'));
+      var rr = h('div', { class: 'rows' });
+      AG.routines.forEach(function (r) {
+        rr.appendChild(h('div', { class: 'row' }, h('span', { class: 'mark' + (r.paused ? '' : ' live') }), h('div', { class: 'body' }, h('div', { class: 'title', text: r.name }), h('div', { class: 'note', text: (r.paused ? 'paused · ' : '') + r.schedule })),
+          AG.control ? h('div', { class: 'do' }, h('button', { text: 'Run', on: { click: function () { control('routine.run', { id: r.id }, 'Run'); } } }),
+            h('button', { text: r.paused ? 'Resume' : 'Pause', on: { click: function () { control(r.paused ? 'routine.resume' : 'routine.pause', { id: r.id }, r.paused ? 'Resume' : 'Pause'); } } })) : null));
+      });
+      box.appendChild(rr);
+    }
+    if (off.length) { box.appendChild(h('div', { class: 'label' }, 'Switched off')); box.appendChild(rows(off, '')); }
+  }
+  function agentSheet(a) {
+    drawer(a.name, function (box, close) {
+      box.appendChild(h('div', { class: 'meta', text: [a.running ? 'running now' : a.state === 'off' ? 'off' : a.state, a.schedule, a.last ? 'ran ' + ago(a.last) : '', a.next && a.state !== 'off' ? 'next ' + until(a.next) : ''].filter(Boolean).join(' · ') }));
+      if (a.summary) box.appendChild(h('p', { style: 'margin:14px 0 0;font-size:16px;line-height:1.45', text: a.summary }));
+      var can = AG.control;
+      box.appendChild(h('button', { class: 'wide', text: 'What it did (its log)', on: { click: function () {
+        api('/api/agent/log?id=' + encodeURIComponent(a.id)).then(function (r) { close(); output(a.name, r.text || 'Nothing yet.'); }).catch(function (x) { say(x.message); }); } } }));
+      box.appendChild(h('button', { class: 'wide', text: 'Your chat with it', on: { click: function () { close(); agentChat(a); } } }));
+      if (can) {
+        box.appendChild(h('button', { class: 'wide primary', text: 'Tell it something', on: { click: function () { close();
+          typed('Tell ' + a.name, 'Send', 'What should it do, or change?', function (t) { control('agents.ask', { id: a.id, text: t }, 'Sent'); }); } } }));
+        if (a.state !== 'off') box.appendChild(h('button', { class: 'wide', text: 'Run it now', on: { click: function () { close(); control('agents.run', { id: a.id }, 'Run now'); } } }));
+        box.appendChild(h('button', { class: 'wide' + (a.state === 'off' ? '' : ' danger'), text: a.state === 'off' ? 'Switch it on' : 'Switch it off', on: { click: function () { close(); control(a.state === 'off' ? 'agents.enable' : 'agents.disable', { id: a.id }, a.state === 'off' ? 'Switched on' : 'Switched off'); } } }));
+      } else box.appendChild(h('p', { class: 'fine', text: 'Running Jarvis’s commands from the phone is switched off on this Mac.' }));
+    });
+  }
+  function agentChat(a) {
+    var inner = drawer('Chat with ' + a.name, function (box) { box.appendChild(h('p', { class: 'fine', text: 'Loading…' })); });
+    api('/api/agent/chat?id=' + encodeURIComponent(a.id)).then(function (r) {
+      inner.textContent = '';
+      if (!r.messages.length) inner.appendChild(h('p', { class: 'fine', text: 'You have not talked to this agent yet. “Tell it something” starts it.' }));
+      r.messages.forEach(function (m) { var el = h('div', { class: 'msg ' + m.role }); if (m.role === 'you') el.appendChild(h('div', { class: 'bubble', text: m.text })); else el.appendChild(prose(m.text)); inner.appendChild(el); });
+    }).catch(function (x) { inner.textContent = ''; inner.appendChild(h('p', { class: 'fine', text: x.message })); });
+  }
+  function productSheet(a) {
+    typed(a.title, 'Start it', 'What should it work on?', function (t) { control('agent.run', { id: a.id, text: t }, 'Started'); });
+  }
+
+  // ---- Control: switches, Jarvis itself, the shell
+  var SWITCH_NAMES = { voice: ['Voice', 'Jarvis speaks out loud'], wake: ['Wake word', 'Listens for its name'], gestures: ['Hand gestures', 'Camera gestures'],
+    saver: ['Battery saver', 'Gestures off on battery'], nudges: ['Nudges', 'Gentle reminders'], quiet: ['Quiet mode', 'Only what needs you interrupts you'] };
+  function drawControl() {
+    var box = $('v-control'); box.textContent = '';
+    box.appendChild(h('h1', { class: 'lede', text: 'Control.' }));
+    box.appendChild(h('p', { class: 'sub', text: S ? 'Everything about ' + S.name + ' on the Mac, from here.' : '' }));
+    if (!AG.control) { box.appendChild(h('p', { class: 'fine', text: 'Running Jarvis’s commands from the phone is switched off on this Mac (JARVIS_REMOTE_CONTROL=0).' })); }
+    else {
+      box.appendChild(h('div', { class: 'label' }, 'Switches'));
+      var any = false;
+      Object.keys(SWITCH_NAMES).forEach(function (k) {
+        if (!(k in AG.switches)) return; any = true; var on = AG.switches[k];
+        var sw = h('button', { class: 'sw', role: 'switch', 'aria-checked': String(on), 'aria-label': SWITCH_NAMES[k][0], on: { click: function () {
+          sw.disabled = true; control('switch', { key: k, value: on ? 'off' : 'on' }, SWITCH_NAMES[k][0] + (on ? ' off' : ' on'), function () {}); } } });
+        box.appendChild(h('div', { class: 'flip' }, h('div', null, h('div', { class: 't', text: SWITCH_NAMES[k][0] }), h('div', { class: 'd', text: SWITCH_NAMES[k][1] })), sw));
+      });
+      if (!any) box.appendChild(h('div', { class: 'none', text: 'The switches could not be read.' }));
+      box.appendChild(h('div', { class: 'label' }, 'Jarvis'));
+      [['Check for an update', 'Says whether there is something new', 'kit.check'], ['Check its health', 'The same check jarvis-kit doctor does', 'kit.doctor'], ['Update now', 'Fetches the latest kit and applies it', 'kit.update']].forEach(function (r) {
+        box.appendChild(h('button', { class: 'linkrow', on: { click: function () { control(r[2], {}, r[0]); } } }, h('span', null, h('div', { class: 't', text: r[0] }), h('div', { class: 'd', text: r[1] })), h('span', { class: 'go2', text: '›' })));
+      });
+    }
+    box.appendChild(h('div', { class: 'label' }, 'Shell'));
+    if (S && S.shell && S.shell.on) {
+      box.appendChild(h('button', { class: 'linkrow', on: { click: shellSheet } }, h('span', null, h('div', { class: 't', text: S.shell.open ? 'Open the shell' : 'Unlock the shell' }),
+        h('div', { class: 'd', text: S.shell.open ? 'Unlocked for a few minutes' : 'Needs a code from jarvis-remote shell-code on the Mac' })), h('span', { class: 'go2', text: '›' })));
+    } else box.appendChild(h('p', { class: 'fine', text: 'Off. To run commands from here, add JARVIS_REMOTE_SHELL=1 to kit.env on the Mac. It then needs its own code every time.' }));
+  }
+
+  // ---- the shell: a code from the Mac, then one command at a time
+  function shellSheet() {
+    if (!S.shell.open) {
+      drawer('Unlock the shell', function (box, close) {
+        box.appendChild(h('p', { class: 'fine', style: 'font-size:15px;color:var(--ink2)', text: 'On the Mac run jarvis-remote shell-code and type the six digits. They work once. The shell then stays open for 15 minutes.' }));
+        var f = h('input', { class: 'field', style: 'min-height:0;font:500 28px/1 var(--mono);letter-spacing:.3em;text-align:center', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '7', placeholder: '000000', 'aria-label': 'Shell code' });
+        var err = h('div', { class: 'fine', style: 'color:var(--red)', role: 'alert' });
+        box.appendChild(f); box.appendChild(err);
+        box.appendChild(h('button', { class: 'wide primary', text: 'Unlock', on: { click: function () {
+          api('/api/shell/unlock', { code: f.value }).then(function () { close(); S.shell.open = true; shellSheet(); refresh(true); }).catch(function (x) { err.textContent = x.message; }); } } }));
+      });
+      return;
+    }
+    drawer('Shell', function (box, close) {
+      var out = h('pre', { class: 'out', style: 'min-height:120px;max-height:40vh', text: 'Runs on the Mac, as you, from your home folder. Every command is written in the log.\n' });
+      var f = h('input', { class: 'field', style: 'min-height:0;font:400 15px/1.4 var(--mono);margin-top:12px', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', placeholder: 'a command', 'aria-label': 'Command', enterkeyhint: 'go' });
+      function runIt() {
+        var c = f.value.trim(); if (!c) return; f.value = ''; out.textContent += '\n$ ' + c + '\n';
+        api('/api/shell', { cmd: c }).then(function (r) { out.textContent += r.text + (r.code ? '\n(exit ' + r.code + ')' : '') + '\n'; out.scrollTop = out.scrollHeight; })
+          .catch(function (x) { out.textContent += x.message + '\n'; out.scrollTop = out.scrollHeight; });
+      }
+      f.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); runIt(); } });
+      box.appendChild(out); box.appendChild(f);
+      box.appendChild(h('button', { class: 'wide primary', text: 'Run', on: { click: runIt } }));
+      box.appendChild(h('button', { class: 'wide', text: 'Lock the shell', on: { click: function () { api('/api/shell/lock', {}).then(function () { S.shell.open = false; close(); refresh(true); }); } } }));
+    });
+  }
+
   // ---- keep it fresh while it is on screen, and quiet when it isn't
-  setInterval(function () { if (!document.hidden && $('pair').hidden) refresh(); }, 4000);
+  setInterval(function () { if (!document.hidden && $('pair').hidden) { refresh(); if (view === 'chats') loadChats(); else if (view === 'chat') loadChat(false); else if (view === 'agents' || view === 'control') loadAgents(); } }, 4000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden && $('pair').hidden) { refresh(); if (watching) shoot(); } });
   refresh();
 })();

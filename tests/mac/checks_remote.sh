@@ -14,13 +14,37 @@ cat > "$RB/jarvis-sessions" <<'EOS'
 case "$1" in --json) echo '[{"id":"sess-1","title":"Billing agent","folder":"acme-site","state":"working","live":true},{"id":"sess-2","title":"Copy","folder":"site","state":"idle","live":true}]' ;;
   send) echo "$2|$3" >> "$HOME/sent.log"; [ "$2" = sess-2 ] && exit 2; exit 0 ;; esac
 EOS
+sed -i.bak 's|{"id":"sess-2","title":"Copy","folder":"site","state":"idle","live":true}\]|{"id":"sess-2","title":"Copy","folder":"site","state":"idle","live":true},{"id":"sess-3","title":"Old work","folder":"x","state":"done","live":false}]|' "$RB/jarvis-sessions"; rm -f "$RB/jarvis-sessions.bak"
+mkdir -p "$HR/.claude/projects/-p"
+python3 - "$HR/.claude/projects/-p/sess-1.jsonl" <<'EOP'
+import json, sys
+rows = [{"type": "user", "message": {"role": "user", "content": "Chase the overdue invoices."}},
+        {"type": "user", "isMeta": True, "message": {"role": "user", "content": "meta noise"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "SECRETTHOUGHT"}, {"type": "text", "text": "Starting with the list."}, {"type": "tool_use", "name": "Bash", "input": {"command": "jarvis-gmail list --overdue"}}]}},
+        {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "x", "content": "TOOLRESULTBODY"}]}},
+        {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Three are overdue."}]}},
+        {"type": "user", "message": {"role": "user", "content": "<system-reminder>HIDDEN</system-reminder>Skip the newest one."}}]
+open(sys.argv[1], "w").write("\n".join(json.dumps(r) for r in rows) + "\n")
+EOP
+cat > "$RB/jarvis-agents" <<'EOS'
+#!/bin/bash
+case "$1" in
+  list) echo '[{"id":"daywrap","name":"Day wrap","state":"ok","running":false,"lastRun":1,"nextRun":2,"schedule":"weekdays 18:00","summary":"Done."},{"id":"mkt","name":"Marketing","state":"off","schedule":"weekdays 11:30"}]' ;;
+  chat) echo '{"messages":[{"role":"user","text":"Skip Fridays"},{"role":"assistant","text":"Will do."}]}' ;;
+  log) echo "02:00 started" ;;
+  *) echo "agents $*" >> "$HOME/ctl.log"; echo ok ;; esac
+EOS
+printf '#!/bin/bash\ncase "$1" in list) echo "[{\\"id\\":\\"inv\\",\\"name\\":\\"Late invoices\\",\\"schedule\\":\\"Mon 09:00\\",\\"paused\\":false}]";; *) echo "routine $*" >> "$HOME/ctl.log";; esac\n' > "$RB/jarvis-routine"
+printf '#!/bin/bash\necho "agent $*" >> "$HOME/ctl.log"\n' > "$RB/jarvis-agent"
+printf '#!/bin/bash\necho "kit $*" >> "$HOME/ctl.log"; echo "Nothing new."\n' > "$RB/jarvis-kit"
 cat > "$RB/jarvis-jobs" <<'EOS'
 #!/bin/bash
 case "$1" in stop) echo "stop $2" >> "$HOME/jobs.log"; echo "Stopped: $2" ;; log) echo "- reading the quotes" ;; esac
 EOS
 cat > "$RB/jarvis-ctl" <<'EOS'
 #!/bin/bash
-case "$1" in paused) [ -e "$HOME/paused" ] && { echo "Stopped from the phone"; exit 0; }; exit 1 ;; pause) echo "$*" > "$HOME/paused" ;; resume) rm -f "$HOME/paused" ;; esac
+case "$1" in paused) [ -e "$HOME/paused" ] && { echo "Stopped from the phone"; exit 0; }; exit 1 ;; pause) echo "$*" > "$HOME/paused" ;; resume) rm -f "$HOME/paused" ;;
+  status) echo '{"voice":false,"quiet":true,"gestures":true,"send":true}' ;; set) echo "set $2 $3" >> "$HOME/ctl.log" ;; esac
 EOS
 printf '#!/bin/bash\necho "$*" >> "$HOME/do.log"\n' > "$RB/jarvis-do"
 printf '#!/bin/bash\necho "$*" >> "$HOME/log.log"\n' > "$RB/jarvis-log"
@@ -66,6 +90,33 @@ check "...a report is read by its item; the phone can't name a file" "RGET '/api
 RPOST /api/ask '{"text":"Book the dentist\nfor Tuesday"}' > "$T/remote-ask.out"
 check "...asking starts a background job, on one line, marked as coming from the phone" "grep -q '\"ok\": true' '$T/remote-ask.out' && waitfor \"grep -qx -- '--quiet --source remote Book the dentist for Tuesday' '$HR/do.log'\""
 check "...a message goes to a live session, and one that waits on a question is left alone" "RPOST /api/tell '{\"id\":\"sess-1\",\"text\":\"use the new logo\"}' | grep -q 'Sent to the session' && RPOST /api/tell '{\"id\":\"sess-2\",\"text\":\"hi\"}' | grep -q 'waiting on a question' && RPOST /api/tell '{\"id\":\"sess-9\",\"text\":\"hi\"}' | grep -q 'has ended'"
+# ---- chats: read what a session said, and carry on with it
+RGET /api/chats > "$T/remote-chats.json"; RGET '/api/chat?id=sess-1' > "$T/remote-chat.json"
+check "...Chats lists every session Jarvis knows, live and ended" "jq -e '.chats | length == 3 and (map(.live) == [true, true, false])' '$T/remote-chats.json'"
+check "...a conversation shows what you said and what Claude said, tools as one line each, and nothing else" "jq -e '[.messages[].text] == [\"Chase the overdue invoices.\", \"Starting with the list.\\n\\nThree are overdue.\", \"Skip the newest one.\"] and .messages[1].tools == [\"Bash: jarvis-gmail list --overdue\"] and .session.title == \"Billing agent\"' '$T/remote-chat.json' && ! grep -q 'SECRETTHOUGHT\|TOOLRESULTBODY\|HIDDEN\|meta noise' '$T/remote-chat.json'"
+check "...the phone names a session, never a file: a path in its place finds nothing" "[ \"\$(rstatus -b '$RC' '$RU/api/chat?id=..%2F..%2Fsecret')\" = 404 ] && [ \"\$(rstatus -b '$RC' '$RU/api/chat?id=nope')\" = 404 ]"
+RPOST /api/tell '{"id":"sess-3","text":"also export PDFs"}' > "$T/remote-continue.out"
+check "...a session that has ended carries on as a job that is told to read the end of it first" "grep -q 'carries on as a job' '$T/remote-continue.out' && waitfor \"grep -q 'Carry on the Claude Code session called \\\"Old work\\\".*also export PDFs' '$HR/do.log'\""
+# ---- agents and control
+RGET /api/agents > "$T/remote-agents.json"
+check "...Agents lists the scheduled agents, the routines and the switches the phone may flip" "jq -e '(.scheduled | map(.id) == [\"daywrap\", \"mkt\"]) and (.routines[0].id == \"inv\") and .switches == {voice: false, quiet: true, gestures: true} and .control' '$T/remote-agents.json'"
+check "...a command runs by name, with its arguments checked: a bad id, an unknown command and a switch it may not flip are refused" "RPOST /api/control '{\"id\":\"agents.run\",\"args\":{\"id\":\"daywrap\"}}' | grep -q '\"ok\": true' && grep -qx 'agents run daywrap' '$HR/ctl.log' && RPOST /api/control '{\"id\":\"agents.run\",\"args\":{\"id\":\"x; rm -rf ~\"}}' | grep -q 'needs something' && RPOST /api/control '{\"id\":\"rm\",\"args\":{}}' | grep -q \"isn't something\" && RPOST /api/control '{\"id\":\"switch\",\"args\":{\"key\":\"send\",\"value\":\"on\"}}' | grep -q 'needs something' && ! grep -q 'set send' '$HR/ctl.log'"
+RPOST /api/control '{"id":"agents.enable","args":{"id":"mkt"}}' > "$T/remote-ask1.json"; tok=$(jq -r .confirm "$T/remote-ask1.json")
+check "...switching an agent on asks first, and nothing runs until the answer comes back with the one-time word" "jq -e '.ask | test(\"another computer\")' '$T/remote-ask1.json' && ! grep -q 'agents enable' '$HR/ctl.log' && RPOST /api/control '{\"id\":\"agents.enable\",\"args\":{\"id\":\"other\"},\"confirm\":\"$tok\"}' | grep -q '\"confirm\"' && ! grep -q 'agents enable' '$HR/ctl.log'"
+RPOST /api/control '{"id":"agents.enable","args":{"id":"mkt"}}' > "$T/remote-ask2.json"; tok=$(jq -r .confirm "$T/remote-ask2.json")
+check "...with it, it runs once; the same word again asks again" "RPOST /api/control '{\"id\":\"agents.enable\",\"args\":{\"id\":\"mkt\"},\"confirm\":\"$tok\"}' | grep -q '\"ok\": true' && grep -qx 'agents enable mkt' '$HR/ctl.log' && RPOST /api/control '{\"id\":\"agents.enable\",\"args\":{\"id\":\"mkt\"},\"confirm\":\"$tok\"}' | grep -q '\"confirm\"'"
+check "...a switch is flipped, a quick word goes to an agent, a task to a product agent; the log says so" "RPOST /api/control '{\"id\":\"switch\",\"args\":{\"key\":\"voice\",\"value\":\"on\"}}' | grep -q ok && grep -qx 'set voice on' '$HR/ctl.log' && RPOST /api/control '{\"id\":\"agents.ask\",\"args\":{\"id\":\"daywrap\",\"text\":\"Skip Fridays\"}}' | grep -q ok && grep -qx 'agents ask daywrap Skip Fridays' '$HR/ctl.log' && RPOST /api/control '{\"id\":\"agent.run\",\"args\":{\"id\":\"acme\",\"text\":\"fix it\"}}' | grep -q ok && grep -qx 'agent run acme fix it' '$HR/ctl.log' && grep -q '^remote-control switch voice on' '$HR/log.log'"
+check "...an agent's chat and log can be read" "RGET '/api/agent/chat?id=daywrap' | jq -e '[.messages[].role] == [\"you\", \"claude\"]' && RGET '/api/agent/log?id=daywrap' | grep -q started"
+# ---- the shell: off, then behind its own code
+check "...the shell is off unless kit.env says so: no unlocking, no commands" "RPOST /api/shell '{\"cmd\":\"echo hi\"}' | grep -q 'switched off' && RPOST /api/shell/unlock '{\"code\":\"123456\"}' | grep -q 'switched off' && RGET /api/state | jq -e '.shell == {on: false, open: false}'"
+printf 'JARVIS_USER_NAME="Sam"\nJARVIS_REMOTE_PORT=%s\nJARVIS_REMOTE_SHELL=1\n' "$RPORT" > "$HR/.config/jarvis/kit.env"
+RENV "$RB/claude" "$RB/jarvis-remote" shell-code > "$T/remote-shellcode.out" 2>&1; rsc=$?
+check "...a Claude session can't ask for a shell code, and with no code waiting nothing unlocks" "[ $rsc = 1 ] && grep -q \"a Claude session can't\" '$T/remote-shellcode.out' && [ ! -e '$RST/remote/shell-code.json' ] && RPOST /api/shell '{\"cmd\":\"echo hi\"}' | grep -q 'locked' && RPOST /api/shell/unlock '{\"code\":\"135790\"}' | grep -q 'No shell code'"
+python3 -c 'import hashlib, json, sys, time; print(json.dumps({"code": hashlib.sha256(sys.argv[1].encode()).hexdigest(), "expires": int(time.time()) + 600, "tries": 0}))' 135790 > "$RST/remote/shell-code.json"
+check "...a wrong code is refused; the right one opens the shell, once" "RPOST /api/shell/unlock '{\"code\":\"000000\"}' | grep -q \"isn't the code\" && RPOST /api/shell/unlock '{\"code\":\"135 790\"}' | grep -q '\"ok\": true' && RPOST /api/shell/unlock '{\"code\":\"135790\"}' | grep -q 'No shell code'"
+RPOST /api/shell '{"cmd":"echo hi from the phone; false"}' > "$T/remote-shell.out"
+check "...an open shell runs a command, says how it ended, and writes it in the log; locking closes it" "jq -e '.code == 1 and (.text | test(\"hi from the phone\"))' '$T/remote-shell.out' && grep -q '^remote-shell echo hi from the phone' '$HR/log.log' && RPOST /api/shell/lock '{}' | grep -q ok && RPOST /api/shell '{\"cmd\":\"id\"}' | grep -q locked"
+printf 'JARVIS_USER_NAME="Sam"\nJARVIS_REMOTE_PORT=%s\n' "$RPORT" > "$HR/.config/jarvis/kit.env"
 check "...a job can be stopped, and only a job that exists" "RPOST /api/job/stop '{\"id\":\"1201-100000-2\"}' | grep -q Stopped && grep -qx 'stop 1201-100000-2' '$HR/jobs.log' && RPOST /api/job/stop '{\"id\":\"../x\"}' | grep -q 'No such job'"
 RPOST /api/pause '{"on":true}' >/dev/null
 check "...Stop everything pauses Jarvis and stops what runs; carrying on lifts it" "grep -qx 'pause --stop Stopped from the phone' '$HR/paused' && RGET /api/state | jq -e '.paused.on' && RPOST /api/pause '{\"on\":false}' | grep -q ok && [ ! -e '$HR/paused' ]"
@@ -75,10 +126,11 @@ check "...a key only works for the Tailscale account that paired it" "[ \"\$(rst
 python3 -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d[0]["login"] = ""; json.dump(d, open(p, "w"))' "$RST/remote/devices.json"
 check "...what the phone did is in Jarvis's log" "grep -q '^remote-paired' '$HR/log.log' && grep -q '^remote-answered approve' '$HR/log.log' && grep -q '^remote-asked Book the dentist' '$HR/log.log'"
 kill "$(cat "$T/remote.pid")" 2>/dev/null; sleep 0.3
-printf 'JARVIS_REMOTE_PORT=%s\nJARVIS_REMOTE_ASK=0\nJARVIS_REMOTE_SCREEN=0\n' "$RPORT" > "$HR/.config/jarvis/kit.env"; : > "$HR/do.log"
+printf 'JARVIS_REMOTE_PORT=%s\nJARVIS_REMOTE_ASK=0\nJARVIS_REMOTE_SCREEN=0\nJARVIS_REMOTE_CONTROL=0\n' "$RPORT" > "$HR/.config/jarvis/kit.env"; : > "$HR/do.log"
 ( cd "$HR" && exec env HOME="$HR" PATH="$RB:$PATH" "$RB/jarvis-remote" serve > "$T/remote-serve.log" 2>&1 & echo $! > "$T/remote.pid" )
 waitfor "curl -s -o /dev/null '$RU/'"
 check "...JARVIS_REMOTE_ASK=0 and JARVIS_REMOTE_SCREEN=0: the phone can't hand over work or see the screen" "[ \"\$(rstatus -b '$RC' -X POST -H 'X-Jarvis-Remote: 1' -d '{\"text\":\"x\"}' '$RU/api/ask')\" = 403 ] && [ ! -s '$HR/do.log' ] && [ \"\$(rstatus -b '$RC' '$RU/api/screen')\" = 409 ] && RGET /api/state | jq -e '.ask == false and .screen == false'"
+check "...JARVIS_REMOTE_CONTROL=0: the phone can read but can't run Jarvis's commands" "[ \"\$(rstatus -b '$RC' -X POST -H 'X-Jarvis-Remote: 1' -d '{\"id\":\"agents.run\",\"args\":{\"id\":\"daywrap\"}}' '$RU/api/control')\" = 403 ] && RGET /api/agents | jq -e '.control == false'"
 check "...jarvis-remote forget unpairs a phone" "RENV '$RB/jarvis-remote' devices | grep -q 'paired' && RENV '$RB/jarvis-remote' forget all | grep -q 'Unpaired 1 phone' && [ \"\$(rstatus -b '$RC' '$RU/api/state')\" = 401 ]"
 kill "$(cat "$T/remote.pid")" 2>/dev/null
 check "...the page takes what the Mac says as text, never as markup" "! grep -q 'innerHTML\|insertAdjacentHTML\|document.write' '$HR/.local/share/jarvis/remote/index.html'"

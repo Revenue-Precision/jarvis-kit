@@ -10,6 +10,8 @@ is running and what is on the Mac's screen, and stops everything. Off until you 
   jarvis-remote devices       the paired phones
   jarvis-remote forget <id>|all
                               unpair one phone, or every phone
+  jarvis-remote shell-code    a code that lets one phone run shell commands for 15 minutes (only when you have switched
+                              that on with JARVIS_REMOTE_SHELL=1; 6 digits, 10 minutes, one phone)
   jarvis-remote serve         run the page (the jarvis-remote service does this; it only listens on this Mac itself)
 
 How it is kept yours: the page only listens on 127.0.0.1 and is reached through Tailscale Serve, so only devices signed
@@ -19,7 +21,9 @@ fingerprint of each key, never the key. `on` and `pair` are yours to run: a Clau
 
 Settings (~/.config/jarvis/kit.env): JARVIS_REMOTE_PORT (the port on this Mac, default 8791), JARVIS_REMOTE_HTTPS_PORT
 (the port on your Tailscale address, default 8443), JARVIS_REMOTE_SCREEN=0 (never show the screen),
-JARVIS_REMOTE_ASK=0 (the phone can answer and stop, but not hand Jarvis new work)."""
+JARVIS_REMOTE_ASK=0 (the phone can answer and stop, but not hand Jarvis new work), JARVIS_REMOTE_CONTROL=0 (the phone
+can read chats but not run Jarvis's commands: agents, routines, switches, updates), JARVIS_REMOTE_SHELL=1 (switch on the
+shell: off unless you do, and then still behind its own code from `jarvis-remote shell-code`)."""
 import hashlib, hmac, http.server, json, os, re, secrets, shutil, subprocess, sys, tempfile, threading, time
 from http import cookies
 from pathlib import Path
@@ -303,6 +307,7 @@ def state(device):
             "updates": [i for i in items if i["section"] != "wait"],
             "sessions": sessions(), "jobs": jobs(), "paused": cached("paused", 3, paused),
             "screen": setting("JARVIS_REMOTE_SCREEN", "1") != "0", "ask": setting("JARVIS_REMOTE_ASK", "1") != "0",
+            "control": fresh("JARVIS_REMOTE_CONTROL", "1") != "0", "shell": shell_state(device),
             "device": {"id": device.get("id", ""), "name": device.get("name", "")}, "ts": now()}
 
 
@@ -362,13 +367,29 @@ def do_tell(body):
     sid, text = str(body.get("id", "")), " ".join(str(body.get("text", "")).split())[:4000]
     if not SAFE_ID.match(sid) or not text:
         return 400, {"error": "Say what you want to tell it."}
-    if not any(s["id"] == sid for s in sessions()):
+    meta = next((c for c in chats() if c["id"] == sid), None)
+    if not meta:
         return 410, {"error": "That session has ended."}
+    if not meta["live"]:
+        # a session that has ended carries on as a background job that starts from where it stopped; its folder comes from
+        # Jarvis's own list of sessions, never from the phone
+        argv = [BIN / "jarvis-do", "--quiet", "--source", "remote"]
+        cwd = Path(meta.get("cwd") or "")
+        if cwd.is_dir() and str(cwd).startswith(str(HOME) + "/"):
+            argv += ["--cwd", cwd]
+        where = transcript_path(sid) or "Claude Code's project folder"
+        note = ("Carry on the Claude Code session called \"%s\" (id %s); its conversation is in %s. Read the end of it first "
+                "to see where it stopped. The person says, from their phone: %s" % (meta["title"], sid, where, text))
+        if not detached(argv + [note]):
+            return 500, {"error": "Jarvis couldn't start that."}
+        run([BIN / "jarvis-log", "remote-asked", f"(continue {meta['title'][:40]}) {text[:120]}"], timeout=10)
+        return 200, {"ok": True, "said": "That session had ended, so it carries on as a job. Its report shows up here."}
     code, _, _ = run([BIN / "jarvis-sessions", "send", sid, text], timeout=30)
+    forget_cache()
     if code == 0:
         return 200, {"ok": True, "said": "Sent to the session."}
     if code == 2:
-        return 409, {"error": "It is waiting on a question. Answer that first."}
+        return 409, {"error": "It is waiting on a question. Answer that on the Mac first."}
     return 409, {"error": "It couldn't be delivered to that session's terminal from here."}
 
 
@@ -399,7 +420,320 @@ def job_log(jid):
     return 200, {"text": out[-6000:]}
 
 
+# ------------------------------------------------------------------------------------------------ chats
+PROJECTS = HOME / ".claude/projects"
+TAIL_BYTES = 1_500_000
+NOISE = re.compile(r"<(system-reminder|command-name|command-message|command-args|local-command-stdout|local-command-caveat)>.*?</\1>", re.S)
+
+
+def fresh(name, default=""):
+    """A setting read again from kit.env each time: the shell switch must take effect (and go) without a restart."""
+    return os.environ.get(name) or kit_env().get(name) or default
+
+
+def chats():
+    """Every session Jarvis knows, live first: what the phone lists under Chats."""
+    def make():
+        code, out, _ = run([BIN / "jarvis-sessions", "--json", "30"], timeout=30)
+        rows = read_json(out) if code == 0 else None
+        return [{"id": r.get("id", ""), "title": r.get("title") or r.get("folder") or "A session", "folder": r.get("folder", ""),
+                 "state": r.get("state", ""), "live": bool(r.get("live")), "ago": r.get("ago", ""), "ts": r.get("ts", 0),
+                 "message": (r.get("message") or "")[:400], "cwd": r.get("cwd", ""), "kind": r.get("kind", "")}
+                for r in rows or [] if SAFE_ID.match(str(r.get("id", "")))]
+    return cached("chats", 4, make)
+
+
+def transcript_path(sid):
+    """A session's conversation file, found from its id: the phone never names a path."""
+    if not SAFE_ID.match(sid or ""):
+        return None
+    try:
+        hits = [p for p in PROJECTS.glob(f"*/{sid}.jsonl") if p.is_file()]
+        return max(hits, key=lambda p: p.stat().st_mtime) if hits else None
+    except OSError:
+        return None
+
+
+def tool_line(name, inp):
+    """One quiet line for a tool Claude used: what, and on what (a file's name, the start of a command)."""
+    inp = inp if isinstance(inp, dict) else {}
+    arg = ""
+    for k in ("command", "file_path", "path", "pattern", "url", "query", "description", "prompt"):
+        if inp.get(k):
+            arg = str(inp[k]); break
+    if name in ("Read", "Edit", "Write", "NotebookEdit", "MultiEdit") and "/" in arg:
+        arg = Path(arg).name
+    arg = " ".join(arg.split())[:90]
+    return f"{name}: {arg}" if arg else str(name)[:40]
+
+
+def conversation(sid, limit=60):
+    """The end of a session's conversation, as the phone shows it: what you said, what Claude said, and a quiet line for
+    each tool it used. Reads only the tail of the file; tool results, thinking and system notes are left out."""
+    p = transcript_path(sid)
+    if not p:
+        return None
+    try:
+        size = p.stat().st_size
+        with open(p, "rb") as f:
+            if size > TAIL_BYTES:
+                f.seek(size - TAIL_BYTES); f.readline()
+            raw = f.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    msgs = []
+    for line in raw.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict) or e.get("isSidechain") or e.get("isMeta") or e.get("type") not in ("user", "assistant"):
+            continue
+        m = e.get("message")
+        c = m.get("content") if isinstance(m, dict) else None
+        text, tools = "", []
+        if isinstance(c, str):
+            text = c
+        elif isinstance(c, list):
+            for b in c:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "text":
+                    text += (b.get("text") or "") + "\n"
+                elif b.get("type") == "tool_use":
+                    tools.append(tool_line(b.get("name", ""), b.get("input")))
+        text = NOISE.sub("", text).strip()
+        if not text and not tools:
+            continue
+        role = "you" if e["type"] == "user" else "claude"
+        if role == "claude" and msgs and msgs[-1]["role"] == "claude":   # Claude Code writes one line per block: one message
+            msgs[-1]["text"] = (msgs[-1]["text"] + "\n\n" + text).strip()[:8000]
+            msgs[-1]["tools"] += tools
+        else:
+            msgs.append({"role": role, "text": text[:8000], "tools": tools, "ts": str(e.get("timestamp", ""))[:25]})
+    for m in msgs:
+        m["tools"] = m["tools"][-12:]
+    return {"messages": msgs[-limit:], "more": len(msgs) > limit or size > TAIL_BYTES}
+
+
+def chat(sid):
+    meta = next((c for c in chats() if c["id"] == sid), None)
+    conv = conversation(sid)
+    if conv is None and not meta:
+        return 404, {"error": "That conversation can't be read here."}
+    if conv is None:   # a session that has not said anything yet (or whose file is somewhere Jarvis can't see)
+        conv = {"messages": [], "more": False}
+    conv["session"] = {k: meta[k] for k in ("id", "title", "folder", "state", "live", "ago", "message")} if meta else \
+        {"id": sid, "title": "A session", "folder": "", "state": "", "live": False, "ago": "", "message": ""}
+    return 200, conv
+
+
+# ------------------------------------------------------------------------------------------------ agents and control
+def agents_list():
+    def make():
+        code, out, _ = run([BIN / "jarvis-agents", "list", "--json"], timeout=40)
+        rows = read_json(out) if code == 0 else None
+        rows = rows if isinstance(rows, list) else (rows or {}).get("agents", []) if isinstance(rows, dict) else []
+        sched = [{"id": r.get("id", ""), "name": r.get("name") or r.get("id", ""), "group": r.get("group", ""),
+                  "state": r.get("state", ""), "running": bool(r.get("running")), "last": r.get("lastRun") or 0,
+                  "next": r.get("nextRun") or 0, "schedule": str(r.get("schedule") or "")[:60],
+                  "summary": str(r.get("summary") or "")[:300], "questions": r.get("questions") or 0}
+                 for r in rows if SAFE_ID.match(str(r.get("id", "")))]
+        prod = []
+        for name, a in (read(HOME / ".config/jarvis/agents.json", {}) or {}).items():
+            if SAFE_ID.match(str(name)) and isinstance(a, dict):
+                prod.append({"id": name, "title": str(a.get("title") or name)[:60], "short": str(a.get("short") or "")[:120]})
+        rcode, rout, _ = run([BIN / "jarvis-routine", "list", "--json"], timeout=30)
+        rr = read_json(rout) if rcode == 0 else None
+        routines = [{"id": r.get("id") or r.get("name", ""), "name": str(r.get("name") or r.get("id", ""))[:80],
+                     "schedule": str(r.get("schedule") or r.get("when") or "")[:80], "paused": bool(r.get("paused"))}
+                    for r in (rr if isinstance(rr, list) else []) if isinstance(r, dict) and SAFE_ID.match(str(r.get("id") or r.get("name", "")))]
+        return {"scheduled": sched, "product": prod, "routines": routines}
+    return cached("agents", 6, make)
+
+
+SWITCHES = ("voice", "wake", "gestures", "saver", "nudges", "quiet")   # the switches the phone may flip; never send, trust or work
+
+
+def switches():
+    def make():
+        code, out, _ = run([BIN / "jarvis-ctl", "status"], timeout=20)
+        d = read_json(out) if code == 0 else None
+        return {k: bool(d.get(k)) for k in SWITCHES if isinstance(d, dict) and k in d}
+    return cached("switches", 4, make)
+
+
+# What the phone may run, by name: each is one of Jarvis's own commands with arguments checked here. It never names a
+# program or a file. The text in {braces} is filled from the checked arguments; "ask" is the question put to you on the
+# phone before anything that can't simply be undone.
+CONTROL = {
+    "agents.run":     (["jarvis-agents", "run", "{id}"], {"id": "id"}, None, 90),
+    "agents.enable":  (["jarvis-agents", "enable", "{id}"], {"id": "id"},
+                       "Switch {id} on here? If it also runs on another computer, switch it off there first: anything that sends must run on one machine.", 90),
+    "agents.disable": (["jarvis-agents", "disable", "{id}"], {"id": "id"}, None, 60),
+    "agents.log":     (["jarvis-agents", "log", "{id}", "60"], {"id": "id"}, None, 30),
+    "agents.ask":     (["jarvis-agents", "ask", "{id}", "{text}"], {"id": "id", "text": "text"}, None, 240),
+    "agent.run":      (["jarvis-agent", "run", "{id}", "{text}"], {"id": "id", "text": "text"}, None, 90),
+    "routine.run":    (["jarvis-routine", "run", "{id}"], {"id": "id"}, None, 60),
+    "routine.pause":  (["jarvis-routine", "pause", "{id}"], {"id": "id"}, None, 30),
+    "routine.resume": (["jarvis-routine", "resume", "{id}"], {"id": "id"}, None, 30),
+    "jobs.retry":     (["jarvis-jobs", "retry", "{id}"], {"id": "id"}, None, 60),
+    "switch":         (["jarvis-ctl", "set", "{key}", "{value}"], {"key": "switch", "value": "onoff"}, None, 30),
+    "kit.check":      (["jarvis-kit", "update", "--check"], {}, None, 180),
+    "kit.doctor":     (["jarvis-kit", "doctor", "--summary"], {}, None, 180),
+    "kit.update":     (["jarvis-kit", "update"], {}, "Update Jarvis on the Mac now? It fetches the latest kit and applies it.", 900),
+}
+TOKENS = {}   # one-time confirmations: token -> (device id, command, arguments, expires)
+
+
+def check_args(spec, given):
+    out = {}
+    for name, kind in spec.items():
+        v = given.get(name)
+        if kind == "id" and isinstance(v, str) and SAFE_ID.match(v):
+            out[name] = v
+        elif kind == "text" and isinstance(v, str) and " ".join(v.split()):
+            out[name] = " ".join(v.split())[:4000]
+        elif kind == "switch" and v in SWITCHES:
+            out[name] = v
+        elif kind == "onoff" and v in ("on", "off"):
+            out[name] = v
+        else:
+            return None
+    return out
+
+
+def do_control(body, device):
+    if fresh("JARVIS_REMOTE_CONTROL", "1") == "0":
+        return 403, {"error": "Running Jarvis's commands from the phone is switched off on this Mac."}
+    cid = str(body.get("id", ""))
+    entry = CONTROL.get(cid)
+    if not entry:
+        return 404, {"error": "That isn't something the phone can do."}
+    argv, spec, ask, timeout = entry
+    args = check_args(spec, body.get("args") if isinstance(body.get("args"), dict) else {})
+    if args is None:
+        return 400, {"error": "That needs something it didn't get."}
+    if cid in ("agents.ask", "agent.run") and fresh("JARVIS_REMOTE_ASK", "1") == "0":
+        return 403, {"error": "Handing Jarvis work from the phone is switched off on this Mac."}
+    dev = device.get("id", "")
+    if ask:
+        tok = str(body.get("confirm", ""))
+        for k in [k for k, v in TOKENS.items() if v[3] < time.time()]:
+            TOKENS.pop(k, None)
+        held = TOKENS.pop(tok, None) if tok else None
+        if not held or held[:3] != (dev, cid, json.dumps(args, sort_keys=True)):
+            t = secrets.token_urlsafe(12)
+            TOKENS[t] = (dev, cid, json.dumps(args, sort_keys=True), time.time() + 90)
+            return 200, {"confirm": t, "ask": ask.format(**args)}
+    full = [BIN / argv[0]] + [a.format(**args) for a in argv[1:]]
+    run([BIN / "jarvis-log", "remote-control", f"{cid} {' '.join(args.values())}"[:160]], timeout=10)
+    if cid == "kit.update":   # it can wait for a job that is using the kit clone: start it and let it carry on
+        return (200, {"ok": True, "text": "Started. It can take a few minutes; run the check again to see where it is."}) \
+            if detached(full) else (500, {"error": "It couldn't be started."})
+    code, out, err = run(full, timeout=timeout)
+    forget_cache()
+    text = (out or err).strip()[-8000:]
+    if code != 0:
+        return 409, {"error": (err.strip() or out.strip() or "It didn't work.")[-300:]}
+    return 200, {"ok": True, "text": text or "Done."}
+
+
+def agent_log(aid):
+    if not SAFE_ID.match(aid):
+        return 404, {"error": "No such agent."}
+    code, out, err = run([BIN / "jarvis-agents", "log", aid, "80"], timeout=30)
+    return (200, {"text": out[-8000:]}) if code == 0 else (409, {"error": (err.strip() or "No log.")[-200:]})
+
+
+def agent_chat(aid):
+    if not SAFE_ID.match(aid):
+        return 404, {"error": "No such agent."}
+    code, out, _ = run([BIN / "jarvis-agents", "chat", aid, "--json"], timeout=30)
+    d = read_json(out) if code == 0 else None
+    msgs = []
+    for m in (d or {}).get("messages", []) if isinstance(d, dict) else []:
+        if isinstance(m, dict):
+            t = m.get("text") or m.get("content") or m.get("body") or ""
+            who = str(m.get("role") or m.get("from") or "")
+            if t:
+                msgs.append({"role": "you" if who in ("user", "you", "me") else "claude", "text": str(t)[:6000], "tools": [], "ts": str(m.get("ts", ""))[:25]})
+    return 200, {"messages": msgs[-40:]}
+
+
+# ------------------------------------------------------------------------------------------------ the shell (off unless switched on)
+SHELL_OPEN = {}   # device id -> when its shell closes again; kept in memory only, so a restart locks every phone
+
+
+def shell_on():
+    return fresh("JARVIS_REMOTE_SHELL", "0") == "1"
+
+
+def shell_state(device):
+    return {"on": shell_on(), "open": shell_on() and SHELL_OPEN.get(device.get("id", ""), 0) > time.time()}
+
+
+def shell_code():
+    if under_claude():
+        print("jarvis-remote shell-code is yours to run, not a Claude session's.", file=sys.stderr); return 2
+    if not shell_on():
+        print("The shell is off. To allow it, add JARVIS_REMOTE_SHELL=1 to ~/.config/jarvis/kit.env, then run this again.\n"
+              "With it on, a phone that has paired and types the code from here can run any command on this Mac for 15 minutes.")
+        return 1
+    code = f"{secrets.randbelow(10**6):06d}"
+    write(RS / "shell-code.json", {"code": fingerprint(code), "expires": now() + PAIR_SECS, "tries": 0})
+    print(f"Shell code: {code}\nType it in the phone's Shell screen within 10 minutes. It works once, and for 15 minutes after that.")
+    return 0
+
+
+def do_shell_unlock(body, device):
+    if not shell_on():
+        return 403, {"error": "The shell is switched off on this Mac."}
+    with LOCK:
+        p = read(RS / "shell-code.json")
+        if not p or p.get("expires", 0) < now():
+            (RS / "shell-code.json").unlink(missing_ok=True)
+            return 403, {"error": "No shell code is waiting. Run jarvis-remote shell-code on the Mac."}
+        code = re.sub(r"\D", "", str(body.get("code", "")))
+        if not hmac.compare_digest(fingerprint(code), p.get("code", "")):
+            p["tries"] = p.get("tries", 0) + 1
+            if p["tries"] >= PAIR_TRIES:
+                (RS / "shell-code.json").unlink(missing_ok=True)
+                return 403, {"error": "Too many wrong tries. Run jarvis-remote shell-code for a new code."}
+            write(RS / "shell-code.json", p)
+            return 403, {"error": "That isn't the code."}
+        (RS / "shell-code.json").unlink(missing_ok=True)
+        SHELL_OPEN[device.get("id", "")] = time.time() + 900
+    run([BIN / "jarvis-log", "remote-shell-open", device.get("name", "")[:60]], timeout=10)
+    return 200, {"ok": True}
+
+
+def do_shell(body, device):
+    if not shell_on():
+        return 403, {"error": "The shell is switched off on this Mac."}
+    if not shell_state(device)["open"]:
+        return 403, {"error": "The shell is locked. Run jarvis-remote shell-code on the Mac and type the code."}
+    cmd = str(body.get("cmd", "")).strip()[:4000]
+    if not cmd:
+        return 400, {"error": "Type a command."}
+    run([BIN / "jarvis-log", "remote-shell", cmd[:160]], timeout=10)
+    e = dict(os.environ); e["PATH"] = f"{BIN}:{SHIMS}:" + e.get("PATH", "/usr/bin:/bin") + ":/opt/homebrew/bin:/usr/local/bin"
+    try:
+        r = subprocess.run(["/bin/bash", "-c", cmd], capture_output=True, text=True, timeout=60, env=e, cwd=str(HOME), stdin=subprocess.DEVNULL)
+        code, out = r.returncode, (r.stdout + r.stderr)
+    except subprocess.TimeoutExpired as x:
+        code, out = 124, ((x.stdout or b"").decode("utf-8", "replace") if isinstance(x.stdout, bytes) else (x.stdout or "")) + "\n(stopped after 60 seconds)"
+    return 200, {"code": code, "text": out[-20000:]}
+
+
+def do_shell_lock(body, device):
+    SHELL_OPEN.pop(device.get("id", ""), None)
+    return 200, {"ok": True}
+
+
 POSTS = {"/api/act": do_act, "/api/ask": do_ask, "/api/tell": do_tell, "/api/job/stop": do_stop_job, "/api/pause": do_pause}
+
+WITH_DEVICE = {"/api/control": do_control, "/api/shell": do_shell, "/api/shell/unlock": do_shell_unlock, "/api/shell/lock": do_shell_lock}
 
 
 # ------------------------------------------------------------------------------------------------ the page's server
@@ -470,6 +804,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send(404, {"error": "That report has gone."})
         if path == "/api/job/log":
             return self.send(*job_log(unquote(args.get("id", ""))))
+        if path == "/api/chats":
+            return self.send(200, {"chats": chats()})
+        if path == "/api/chat":
+            return self.send(*chat(unquote(args.get("id", ""))))
+        if path == "/api/agents":
+            return self.send(200, dict(agents_list(), switches=switches(), control=fresh("JARVIS_REMOTE_CONTROL", "1") != "0"))
+        if path == "/api/agent/log":
+            return self.send(*agent_log(unquote(args.get("id", ""))))
+        if path == "/api/agent/chat":
+            return self.send(*agent_chat(unquote(args.get("id", ""))))
         self.send(404, {"error": "not here"})
 
     def do_POST(self):
@@ -499,6 +843,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/unpair":
             forget(device.get("id", ""))
             return self.send(200, {"ok": True}, extra=[("Set-Cookie", f"{COOKIE}=; Path=/; Max-Age=0")])
+        if path in WITH_DEVICE:
+            return self.send(*WITH_DEVICE[path](body, device))
         fn = POSTS.get(path)
         if not fn:
             return self.send(404, {"error": "not here"})
@@ -641,6 +987,12 @@ def main(a):
         if not is_on():
             print("It is off. Run: jarvis-remote on", file=sys.stderr); return 1
         show_code(); return 0
+    if cmd == "shell-code":
+        if not mine_only("shell-code"):
+            return 1
+        if not is_on():
+            print("It is off. Run: jarvis-remote on", file=sys.stderr); return 1
+        return shell_code()
     if cmd == "status":
         return cmd_status()
     if cmd == "devices":
