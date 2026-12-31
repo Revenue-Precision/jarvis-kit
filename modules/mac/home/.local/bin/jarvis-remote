@@ -23,7 +23,8 @@ Settings (~/.config/jarvis/kit.env): JARVIS_REMOTE_PORT (the port on this Mac, d
 (the port on your Tailscale address, default 8443), JARVIS_REMOTE_SCREEN=0 (never show the screen),
 JARVIS_REMOTE_ASK=0 (the phone can answer and stop, but not hand Jarvis new work), JARVIS_REMOTE_CONTROL=0 (the phone
 can read chats but not run Jarvis's commands: agents, routines, switches, updates), JARVIS_REMOTE_SHELL=1 (switch on the
-shell: off unless you do, and then still behind its own code from `jarvis-remote shell-code`)."""
+shell: off unless you do, and then still behind its own code from `jarvis-remote shell-code`),
+JARVIS_REMOTE_JARVIS_CHAT=0 (leave Jarvis Chat's own conversations out of Chats)."""
 import hashlib, hmac, http.server, json, os, re, secrets, shutil, subprocess, sys, tempfile, threading, time
 from http import cookies
 from pathlib import Path
@@ -367,9 +368,12 @@ def do_tell(body):
     sid, text = str(body.get("id", "")), " ".join(str(body.get("text", "")).split())[:4000]
     if not SAFE_ID.match(sid) or not text:
         return 400, {"error": "Say what you want to tell it."}
-    meta = next((c for c in chats() if c["id"] == sid), None)
+    meta = find_chat(sid)
     if not meta:
         return 410, {"error": "That session has ended."}
+    sid = meta.get("session") or sid   # a Jarvis Chat conversation: its Claude session is the one that carries on
+    if meta.get("kind") == "jarvis-chat" and (meta.get("engine") not in ("", "claude") or not meta.get("session")):
+        return 409, {"error": "This conversation runs on another engine. Carry it on in Jarvis Chat on the Mac."}
     if not meta["live"]:
         # a session that has ended carries on as a background job that starts from where it stopped; its folder comes from
         # Jarvis's own list of sessions, never from the phone
@@ -378,8 +382,9 @@ def do_tell(body):
         if cwd.is_dir() and str(cwd).startswith(str(HOME) + "/"):
             argv += ["--cwd", cwd]
         where = transcript_path(sid) or "Claude Code's project folder"
-        note = ("Carry on the Claude Code session called \"%s\" (id %s); its conversation is in %s. Read the end of it first "
-                "to see where it stopped. The person says, from their phone: %s" % (meta["title"], sid, where, text))
+        what = "Jarvis Chat conversation" if meta.get("kind") == "jarvis-chat" else "Claude Code session"
+        note = ("Carry on the %s called \"%s\" (Claude session id %s); its conversation is in %s. Read the end of it first "
+                "to see where it stopped. The person says, from their phone: %s" % (what, meta["title"], sid, where, text))
         if not detached(argv + [note]):
             return 500, {"error": "Jarvis couldn't start that."}
         run([BIN / "jarvis-log", "remote-asked", f"(continue {meta['title'][:40]}) {text[:120]}"], timeout=10)
@@ -431,15 +436,85 @@ def fresh(name, default=""):
     return os.environ.get(name) or kit_env().get(name) or default
 
 
+JCHAT = HOME / "Library/Application Support/jarvis-chat/conversations"   # Jarvis Chat's own conversations, one file each
+JCHAT_PREFIX = "jc."   # their ids on the phone, so they never mix with a Claude Code session's id
+_JC_FILES = {}         # path -> (mtime, what was read): a conversation is read again only when it changed
+
+
+def short_ago(ts):
+    s = int(time.time() - ts)
+    return "now" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h" if s < 86400 else f"{s // 86400}d"
+
+
+def jchat_file(cid):
+    """A Jarvis Chat conversation, found from its id: the phone never names a path."""
+    if not SAFE_ID.match(cid or "") or ".." in cid:
+        return None
+    p = JCHAT / f"{cid}.json"
+    if not p.is_file():
+        return None
+    try:
+        mtime = p.stat().st_mtime
+        hit = _JC_FILES.get(str(p))
+        if hit and hit[0] == mtime:
+            return hit[1]
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict):
+        return None
+    _JC_FILES[str(p)] = (mtime, d)
+    return d
+
+
+def jchat_rows(limit=40):
+    """Jarvis Chat's conversations, newest first, as the phone lists them."""
+    try:
+        files = sorted((p for p in JCHAT.glob("*.json") if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]
+    except OSError:
+        return []
+    rows = []
+    for p in files:
+        d = jchat_file(p.stem)
+        if not d or not SAFE_ID.match(p.stem):
+            continue
+        entries = d.get("entries") if isinstance(d.get("entries"), list) else []
+        last = next((e.get("text") for e in reversed(entries) if isinstance(e, dict) and e.get("kind") == "text" and e.get("text")), "")
+        ts = (d.get("updated") or d.get("created") or 0) / 1000 or p.stat().st_mtime
+        folder = str(d.get("folder") or "")
+        sid = str(d.get("sessionId") or "")
+        rows.append({"id": JCHAT_PREFIX + p.stem, "title": str(d.get("title") or d.get("agentName") or "A conversation")[:120],
+                     "folder": Path(folder).name if folder else "", "state": "", "live": False, "ago": short_ago(ts), "ts": ts,
+                     "message": " ".join(str(last).split())[:400], "cwd": folder, "kind": "jarvis-chat",
+                     "session": sid if SAFE_ID.match(sid) else "", "engine": str(d.get("lastEngine") or "")})
+    return rows
+
+
 def chats():
-    """Every session Jarvis knows, live first: what the phone lists under Chats."""
+    """Every session Jarvis knows and every Jarvis Chat conversation, live first: what the phone lists under Chats.
+    A Jarvis Chat conversation that is running in a session right now is one row: its own title, the session's state."""
     def make():
         code, out, _ = run([BIN / "jarvis-sessions", "--json", "30"], timeout=30)
         rows = read_json(out) if code == 0 else None
-        return [{"id": r.get("id", ""), "title": r.get("title") or r.get("folder") or "A session", "folder": r.get("folder", ""),
-                 "state": r.get("state", ""), "live": bool(r.get("live")), "ago": r.get("ago", ""), "ts": r.get("ts", 0),
-                 "message": (r.get("message") or "")[:400], "cwd": r.get("cwd", ""), "kind": r.get("kind", "")}
-                for r in rows or [] if SAFE_ID.match(str(r.get("id", "")))]
+        sessions = [{"id": r.get("id", ""), "title": r.get("title") or r.get("folder") or "A session", "folder": r.get("folder", ""),
+                     "state": r.get("state", ""), "live": bool(r.get("live")), "ago": r.get("ago", ""), "ts": r.get("ts", 0),
+                     "message": (r.get("message") or "")[:400], "cwd": r.get("cwd", ""), "kind": r.get("kind", "")}
+                    for r in rows or [] if SAFE_ID.match(str(r.get("id", "")))]
+        if setting("JARVIS_REMOTE_JARVIS_CHAT", "1") == "0":
+            return sessions
+        jc = jchat_rows()
+        by_session = {r["session"]: r for r in jc if r["session"]}
+        merged = []
+        for s in sessions:
+            c = by_session.get(s["id"])
+            if not c:
+                merged.append(s); continue
+            c.update(live=s["live"], state=s["state"], ts=max(c["ts"], s["ts"] or 0))
+            if s["live"] and s["message"]:
+                c["message"] = s["message"]
+        merged += jc
+        merged.sort(key=lambda r: (not r["live"], -(r["ts"] or 0)))
+        return merged
     return cached("chats", 4, make)
 
 
@@ -516,15 +591,59 @@ def conversation(sid, limit=60):
     return {"messages": msgs[-limit:], "more": len(msgs) > limit or size > TAIL_BYTES}
 
 
+def find_chat(sid):
+    """A row of Chats by its id, or a Jarvis Chat conversation by the Claude session it runs in."""
+    rows = chats()
+    return next((c for c in rows if c["id"] == sid), None) or next((c for c in rows if c.get("session") == sid), None)
+
+
+def jchat_conversation(cid, limit=60):
+    """The end of a Jarvis Chat conversation: what you said, what Jarvis said, and a quiet line for each tool it used.
+    The app's own notes (which model it picked) are left out."""
+    d = jchat_file(cid)
+    if d is None:
+        return None
+    msgs = []
+    for e in d.get("entries") if isinstance(d.get("entries"), list) else []:
+        if not isinstance(e, dict):
+            continue
+        kind = e.get("kind")
+        if kind == "user" and str(e.get("text") or "").strip():
+            msgs.append({"role": "you", "text": NOISE.sub("", str(e["text"])).strip()[:8000], "tools": [], "ts": ""})
+        elif kind in ("text", "tool"):
+            if kind == "text":
+                text, tools = NOISE.sub("", str(e.get("text") or "")).strip(), []
+            else:
+                label = re.sub(r"^Using ", "", str(e.get("label") or e.get("object") or e.get("name") or "a tool"))
+                tools = [" ".join((label + (" (did not work)" if e.get("failed") is True else "")).split())[:110]]
+                text = ""
+            if not text and not tools:
+                continue
+            if msgs and msgs[-1]["role"] == "claude":
+                if text:
+                    msgs[-1]["text"] = (msgs[-1]["text"] + "\n\n" + text).strip()[:8000]
+                msgs[-1]["tools"] += tools
+            else:
+                msgs.append({"role": "claude", "text": text[:8000], "tools": tools, "ts": ""})
+    for m in msgs:
+        m["tools"] = m["tools"][-12:]
+    return {"messages": msgs[-limit:], "more": len(msgs) > limit}
+
+
 def chat(sid):
-    meta = next((c for c in chats() if c["id"] == sid), None)
-    conv = conversation(sid)
-    if conv is None and not meta:
-        return 404, {"error": "That conversation can't be read here."}
-    if conv is None:   # a session that has not said anything yet (or whose file is somewhere Jarvis can't see)
-        conv = {"messages": [], "more": False}
-    conv["session"] = {k: meta[k] for k in ("id", "title", "folder", "state", "live", "ago", "message")} if meta else \
-        {"id": sid, "title": "A session", "folder": "", "state": "", "live": False, "ago": "", "message": ""}
+    meta = find_chat(sid)
+    if meta and meta.get("kind") == "jarvis-chat":
+        conv = jchat_conversation(meta["id"][len(JCHAT_PREFIX):])
+        if conv is None:
+            return 404, {"error": "That conversation can't be read here."}
+    else:
+        conv = conversation(sid)
+        if conv is None and not meta:
+            return 404, {"error": "That conversation can't be read here."}
+        if conv is None:   # a session that has not said anything yet (or whose file is somewhere Jarvis can't see)
+            conv = {"messages": [], "more": False}
+    conv["session"] = {k: meta.get(k, "") for k in ("id", "title", "folder", "state", "live", "ago", "message", "kind")} if meta else \
+        {"id": sid, "title": "A session", "folder": "", "state": "", "live": False, "ago": "", "message": "", "kind": ""}
     return 200, conv
 
 
