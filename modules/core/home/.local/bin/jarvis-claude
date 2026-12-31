@@ -347,8 +347,23 @@ fi
 CLAUDE_BIN=${CLAUDE_BIN:-$HOME/.local/share/mise/installs/claude/latest/claude}; [ -x "$CLAUDE_BIN" ] || CLAUDE_BIN=claude
 cl() { if [ ${#RENV[@]} -gt 0 ]; then env "${RENV[@]}" "$CLAUDE_BIN" "$@"; else "$CLAUDE_BIN" "$@"; fi; }
 
-if [ -n "$slotfd" ]; then out=$(cl "$@" --output-format json {slotfd}>&-); rc=$?
-else out=$(cl "$@" --output-format json); rc=$?; fi
+# A call that asked for no tools (--tools "") only answers, but Claude Code still sends it every connected MCP server's
+# tool definitions, all at once (looking them up when needed is a tool too). With many connectors that alone is over the
+# model's limit: "Prompt is too long", and the day wrap never came. So such a call gets no MCP servers. Not when the
+# caller names tools or servers itself, or how permissions are answered.
+LEAN=(); lt=0; pv=""
+for a in "$@"; do
+  case $a in
+    --tools=) lt=1 ;;
+    --allowedTools|--allowedTools=*|--allowed-tools|--allowed-tools=*|--mcp-config|--mcp-config=*|--strict-mcp-config|--permission-mode|--permission-mode=*|--permission-prompt-tool|--permission-prompt-tool=*|--dangerously-skip-permissions) lt=-1; break ;;
+    "") [ "$pv" = --tools ] && lt=1 ;;
+  esac
+  pv=$a
+done
+[ "$lt" = 1 ] && LEAN=(--strict-mcp-config)
+
+if [ -n "$slotfd" ]; then out=$(cl "$@" "${LEAN[@]}" --output-format json {slotfd}>&-); rc=$?
+else out=$(cl "$@" "${LEAN[@]}" --output-format json); rc=$?; fi
 
 # a model on this computer couldn't do it (not running any more, model not pulled...): for a call without tools, run
 # it again exactly as the caller asked, and leave that model alone for a few minutes. A caller that asked for that
@@ -359,8 +374,8 @@ if [ "$RENGINE" = local ] && [ ${#RENV[@]} -gt 0 ] && { [ $rc -ne 0 ] || jq -e '
   if [ "$rtools" = none ] && [ "$asked" != "$RNAME" ] && [ "$asked" != "$rmodel" ] && [ -z "$LIMITED" ]; then
     RENV=(); RENGINE=""; set -- "${ORIG[@]}"; [ -n "$RIN" ] && exec < "$RIN"
     RX=$(jq -c '. + {route_fallback: true}' <<<"$RX" 2>/dev/null) || RX='{}'
-    if [ -n "$slotfd" ]; then out=$(cl "$@" --output-format json {slotfd}>&-); rc=$?
-    else out=$(cl "$@" --output-format json); rc=$?; fi
+    if [ -n "$slotfd" ]; then out=$(cl "$@" "${LEAN[@]}" --output-format json {slotfd}>&-); rc=$?
+    else out=$(cl "$@" "${LEAN[@]}" --output-format json); rc=$?; fi
   fi
 fi
 # JARVIS_CLAUDE_JSON=<file>: keep Claude's raw JSON answer (turns, stop reason, session) for the caller (jarvis-loop)

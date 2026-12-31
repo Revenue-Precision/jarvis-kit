@@ -20,7 +20,8 @@ mulast() { tail -1 "$MU" | jq -r "$1"; }                                   # of 
 mroute() { printf '%s' "$1" | JM route --json "${@:2}"; }                  # mroute PROMPT [options]
 mset() { cp "$KIT/modules/core/home/.config/jarvis/models.json" "$MJF"; rm -f "$HR/.local/state/jarvis/models-reach.json"; for m in "$@"; do JM $m >/dev/null; done; }
 OLDKEYS='["cache_read","cache_write","cost","feature","in","model","ms","ok","out","ts"]'
-ASIS='["-p","hello there","--model","claude-opus-5-6","--tools","","--output-format","json"]'
+# --strict-mcp-config: a call without tools gets no MCP servers (their definitions alone can be over the limit)
+ASIS='["-p","hello there","--model","claude-opus-5-6","--tools","","--strict-mcp-config","--output-format","json"]'
 
 # ---- what is installed, and the kit's defaults
 check "core installs jarvis-models and seeds models.json with routing off" "[ -x '$H1/.local/bin/jarvis-models' ] && [ \"\$(jq -r .routing '$H1/.config/jarvis/models.json')\" = off ] && grep -qxF 'file $H1/.config/jarvis/models.json' '$H1/.local/share/jarvis-kit/manifest'"
@@ -63,11 +64,11 @@ check "on, English: a refactor with a design goes to the deep model" "[ \"\$(mju
 check "on, Portuguese: a two-sentence summary goes to the fast model" "[ \"\$(mjudge ask 'Resume este email em duas frases: Olá, a reunião passou para sexta às 10h.')\" = 'claude-haiku-5-5 fast simple summarise' ]"
 check "on, Portuguese: a proposal to write from notes goes to the balanced model" "[ \"\$(mjudge ask 'Escreve uma proposta para o cliente novo com âmbito, prazos e preços, com base nestas notas: o cliente quer um site novo com loja online, integração com o sistema de faturação que já usa, formação para a equipa de três pessoas e manutenção mensal durante o primeiro ano; o orçamento ronda os quinze mil euros e gostava de arrancar em janeiro, com uma primeira versão pronta antes da feira de março, e pediu duas opções de preço para comparar com a outra agência que já lhe enviou a proposta dela.')\" = 'claude-sonnet-5-5 balanced standard write' ]"
 check "on, Portuguese: why it fails, investigate and fix goes to the deep model" "[ \"\$(mjudge ask 'Porque é que o deploy falha? Investiga e corrige.')\" = 'claude-opus-5-6 deep complex code' ]"
-check "...a routed call that named no model: --model is added, and the usage line says what was picked (routed_from is empty)" "[ \"\$(mlast '.args | tojson')\" = '[\"-p\",\"Porque é que o deploy falha? Investiga e corrige.\",\"--tools\",\"\",\"--model\",\"claude-opus-5-6\",\"--output-format\",\"json\"]' ] && [ \"\$(mulast '[.route, .routed_model, .routed_from, .engine, .model] | join(\"|\")')\" = 'deep|claude-opus-5-6||claude|claude-opus-5-6' ]"
+check "...a routed call that named no model: --model is added, and the usage line says what was picked (routed_from is empty)" "[ \"\$(mlast '.args | tojson')\" = '[\"-p\",\"Porque é que o deploy falha? Investiga e corrige.\",\"--tools\",\"\",\"--model\",\"claude-opus-5-6\",\"--strict-mcp-config\",\"--output-format\",\"json\"]' ] && [ \"\$(mulast '[.route, .routed_model, .routed_from, .engine, .model] | join(\"|\")')\" = 'deep|claude-opus-5-6||claude|claude-opus-5-6' ]"
 printf 'Refactor the billing module and design the new interfaces.\n' | JC ask -p --tools "" >/dev/null
 check "the prompt on stdin is judged too, and still reaches claude unchanged" "[ \"\$(mmodel)\" = claude-opus-5-6 ] && [ \"\$(mlast .stdin)\" = 'Refactor the billing module and design the new interfaces.' ]"
 JC eod -p "What's the capital of Portugal?" --model claude-opus-5-6 --tools "" </dev/null >/dev/null
-check "on: a script that names a model keeps it when no rule covers it (the arguments are untouched)" "[ \"\$(mlast '.args | tojson')\" = '[\"-p\",\"What'\\''s the capital of Portugal?\",\"--model\",\"claude-opus-5-6\",\"--tools\",\"\",\"--output-format\",\"json\"]' ] && [ \"\$(mulast '[.route, .tier, has(\"routed_from\")] | join(\" \")')\" = 'deep simple false' ]"
+check "on: a script that names a model keeps it when no rule covers it (the arguments are untouched)" "[ \"\$(mlast '.args | tojson')\" = '[\"-p\",\"What'\\''s the capital of Portugal?\",\"--model\",\"claude-opus-5-6\",\"--tools\",\"\",\"--strict-mcp-config\",\"--output-format\",\"json\"]' ] && [ \"\$(mulast '[.route, .tier, has(\"routed_from\")] | join(\" \")')\" = 'deep simple false' ]"
 JM rule 'eod*' fast >/dev/null
 JC eod -p "Wrap up my day: what got done, what is still open, what is first tomorrow" --model claude-opus-5-6 --tools "" </dev/null >/dev/null
 check "a feature rule sends those calls to the model it names, in place" "[ \"\$(mlast '.args[2:4] | tojson')\" = '[\"--model\",\"claude-haiku-5-5\"]' ] && [ \"\$(mulast '[.route, .routed_from] | join(\" \")')\" = 'fast claude-opus-5-6' ] && JM rule | grep -qx 'eod\\*	fast'"
@@ -86,7 +87,7 @@ JM set override off >/dev/null
 JC ask -p "What's the capital of Portugal?" --resume 123e4567-e89b-12d3-a456-426614174000 </dev/null >/dev/null
 check "a call with tools and one that resumes a conversation stay on Claude" "[ \"\$(mmodel)\" = claude-haiku-5-5 ] && [ \"\$(mlast .base)\" = '' ]"
 JARVIS_NO_ROUTE=1 JC ask -p "Refactor everything and design it again" --tools "" </dev/null >/dev/null
-check "JARVIS_NO_ROUTE=1: exactly as asked, whatever models.json says" "[ \"\$(mlast '.args | tojson')\" = '[\"-p\",\"Refactor everything and design it again\",\"--tools\",\"\",\"--output-format\",\"json\"]' ] && [ \"\$(mulast 'keys | tojson')\" = '$OLDKEYS' ]"
+check "JARVIS_NO_ROUTE=1: exactly as asked, whatever models.json says" "[ \"\$(mlast '.args | tojson')\" = '[\"-p\",\"Refactor everything and design it again\",\"--tools\",\"\",\"--strict-mcp-config\",\"--output-format\",\"json\"]' ] && [ \"\$(mulast 'keys | tojson')\" = '$OLDKEYS' ]"
 
 # ---- route: the answer Jarvis Chat reads, and it never fails its caller
 mroute "What's the capital of Portugal?" --tools none > "$T/models-route.json"
@@ -147,7 +148,7 @@ check "Jarvis Chat, the local model picked by hand (--asked local): it is that m
 # the local model stops answering
 echo local-fails > "$MFX/mode"; : > "$MFX/claude.jsonl"; rm -f "$HR/.local/state/jarvis/limited"
 out=$(JC ask -p "What's the capital of Portugal?" --tools "" </dev/null); rc=$?
-check "a local model that fails a call: it is run again as the caller asked, the caller gets its answer" "[ $rc = 0 ] && [ \"\$out\" = ok ] && [ \"\$(wc -l < '$MFX/claude.jsonl')\" = 2 ] && [ \"\$(sed -n 1p '$MFX/claude.jsonl' | jq -r .base)\" = '$MURL' ] && [ \"\$(mlast '[.base, (.args | tojson)] | join(\"|\")')\" = '|[\"-p\",\"What'\\''s the capital of Portugal?\",\"--tools\",\"\",\"--output-format\",\"json\"]' ] && [ \"\$(mulast '[.route, .route_fallback, .ok] | join(\" \")')\" = 'local true true' ]"
+check "a local model that fails a call: it is run again as the caller asked, the caller gets its answer" "[ $rc = 0 ] && [ \"\$out\" = ok ] && [ \"\$(wc -l < '$MFX/claude.jsonl')\" = 2 ] && [ \"\$(sed -n 1p '$MFX/claude.jsonl' | jq -r .base)\" = '$MURL' ] && [ \"\$(mlast '[.base, (.args | tojson)] | join(\"|\")')\" = '|[\"-p\",\"What'\\''s the capital of Portugal?\",\"--tools\",\"\",\"--strict-mcp-config\",\"--output-format\",\"json\"]' ] && [ \"\$(mulast '[.route, .route_fallback, .ok] | join(\" \")')\" = 'local true true' ]"
 check "...its error (it said rate limit) is never taken for Claude's usage limit" "[ ! -e '$HR/.local/state/jarvis/limited' ]"
 check "...and it is left alone for a few minutes: the next pick is Claude, and why says so" "mroute \"What's the capital of Portugal?\" --tools none | jq -e '.name == \"fast\" and (.why | test(\"local was left out: its last call failed\"))' >/dev/null"
 n0=$(wc -l < "$MFX/claude.jsonl"); out=$(JC mine -p "What's the capital of Portugal?" --model local --tools "" </dev/null); rc=$?
