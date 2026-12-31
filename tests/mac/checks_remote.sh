@@ -26,6 +26,20 @@ rows = [{"type": "user", "message": {"role": "user", "content": "Chase the overd
         {"type": "user", "message": {"role": "user", "content": "<system-reminder>HIDDEN</system-reminder>Skip the newest one."}}]
 open(sys.argv[1], "w").write("\n".join(json.dumps(r) for r in rows) + "\n")
 EOP
+# Jarvis Chat's own conversations: one running in a live session (sess-2), one that has stopped, one on another engine
+python3 - "$HR/Library/Application Support/jarvis-chat/conversations" <<'EOP'
+import json, os, sys, time
+d = sys.argv[1]; os.makedirs(d, exist_ok=True); now = int(time.time() * 1000)
+conv = lambda cid, **kw: open(os.path.join(d, cid + ".json"), "w").write(json.dumps(dict(id=cid, created=now, **kw)))
+conv("20261201-090000-aaaa1111", title="Write the launch email", folder="/x/site", sessionId="sess-2", lastEngine="claude", updated=now,
+     entries=[{"kind": "user", "text": "Draft the launch email."}, {"kind": "notice", "text": "Auto: Fast (MODELNOTICE)"},
+              {"kind": "tool", "label": "Using Gmail (create draft)", "name": "mcp__g__create_draft", "failed": False, "result": "TOOLRESULTBODY"},
+              {"kind": "text", "text": "The draft is in Gmail."}, {"kind": "tool", "label": "Using Hub (post)", "failed": True}])
+conv("20261201-080000-bbbb2222", title="Plan the offsite", folder="/x/Work", sessionId="jc-old-1", lastEngine="claude", updated=now - 7200000,
+     entries=[{"kind": "user", "text": "Find a venue."}, {"kind": "text", "text": "Three venues fit."}])
+conv("20261201-070000-cccc3333", title="Fix the build", folder="/x/app", sessionId="cx-1", lastEngine="codex", updated=now - 9000000, entries=[])
+open(os.path.join(d, "broken.json"), "w").write("{not json")
+EOP
 cat > "$RB/jarvis-agents" <<'EOS'
 #!/bin/bash
 case "$1" in
@@ -92,11 +106,18 @@ check "...asking starts a background job, on one line, marked as coming from the
 check "...a message goes to a live session, and one that waits on a question is left alone" "RPOST /api/tell '{\"id\":\"sess-1\",\"text\":\"use the new logo\"}' | grep -q 'Sent to the session' && RPOST /api/tell '{\"id\":\"sess-2\",\"text\":\"hi\"}' | grep -q 'waiting on a question' && RPOST /api/tell '{\"id\":\"sess-9\",\"text\":\"hi\"}' | grep -q 'has ended'"
 # ---- chats: read what a session said, and carry on with it
 RGET /api/chats > "$T/remote-chats.json"; RGET '/api/chat?id=sess-1' > "$T/remote-chat.json"
-check "...Chats lists every session Jarvis knows, live and ended" "jq -e '.chats | length == 3 and (map(.live) == [true, true, false])' '$T/remote-chats.json'"
+check "...Chats lists every session Jarvis knows, live and ended, and Jarvis Chat's conversations with them" "jq -e '.chats | length == 5 and (map(.live) == [true, true, false, false, false]) and (map(.id) | index(\"sess-2\") == null)' '$T/remote-chats.json'"
+check "...a Jarvis Chat conversation running in a session is one row: its own title, the session's state" "jq -e '.chats[] | select(.id == \"jc.20261201-090000-aaaa1111\") | .title == \"Write the launch email\" and .live and .kind == \"jarvis-chat\" and .folder == \"site\"' '$T/remote-chats.json'"
+RGET '/api/chat?id=jc.20261201-090000-aaaa1111' > "$T/remote-jchat.json"
+check "...a Jarvis Chat conversation reads like a session: you, Jarvis, a line per tool, no model notes or tool output" "jq -e '[.messages[].role] == [\"you\", \"claude\"] and .messages[1].text == \"The draft is in Gmail.\" and .messages[1].tools == [\"Gmail (create draft)\", \"Hub (post) (did not work)\"] and .session.kind == \"jarvis-chat\"' '$T/remote-jchat.json' && ! grep -q 'MODELNOTICE\\|TOOLRESULTBODY' '$T/remote-jchat.json'"
+check "...a Jarvis Chat id is checked: a path or a file that isn't a conversation finds nothing" "[ \"\$(rstatus -b '$RC' '$RU/api/chat?id=jc...%2F..%2Fsecret')\" = 404 ] && [ \"\$(rstatus -b '$RC' '$RU/api/chat?id=jc.broken')\" = 404 ]"
+check "...a reply to a live Jarvis Chat conversation goes to its session; one on another engine stays on the Mac" "RPOST /api/tell '{\"id\":\"jc.20261201-090000-aaaa1111\",\"text\":\"hi\"}' | grep -q 'waiting on a question' && grep -q '^sess-2|hi' '$HR/sent.log' && RPOST /api/tell '{\"id\":\"jc.20261201-070000-cccc3333\",\"text\":\"go\"}' | grep -q 'another engine'"
+RPOST /api/tell '{"id":"jc.20261201-080000-bbbb2222","text":"book the second one"}' > "$T/remote-jcontinue.out"
+check "...a stopped Jarvis Chat conversation carries on as a job from its Claude session" "grep -q 'carries on as a job' '$T/remote-jcontinue.out' && waitfor \"grep -q 'Carry on the Jarvis Chat conversation called \\\"Plan the offsite\\\" (Claude session id jc-old-1).*book the second one' '$HR/do.log'\""
 check "...a conversation shows what you said and what Claude said, tools as one line each, and nothing else" "jq -e '[.messages[].text] == [\"Chase the overdue invoices.\", \"Starting with the list.\\n\\nThree are overdue.\", \"Skip the newest one.\"] and .messages[1].tools == [\"Bash: jarvis-gmail list --overdue\"] and .session.title == \"Billing agent\"' '$T/remote-chat.json' && ! grep -q 'SECRETTHOUGHT\|TOOLRESULTBODY\|HIDDEN\|meta noise' '$T/remote-chat.json'"
 check "...the phone names a session, never a file: a path in its place finds nothing" "[ \"\$(rstatus -b '$RC' '$RU/api/chat?id=..%2F..%2Fsecret')\" = 404 ] && [ \"\$(rstatus -b '$RC' '$RU/api/chat?id=nope')\" = 404 ]"
 RPOST /api/tell '{"id":"sess-3","text":"also export PDFs"}' > "$T/remote-continue.out"
-check "...a session that has ended carries on as a job that is told to read the end of it first" "grep -q 'carries on as a job' '$T/remote-continue.out' && waitfor \"grep -q 'Carry on the Claude Code session called \\\"Old work\\\".*also export PDFs' '$HR/do.log'\""
+check "...a session that has ended carries on as a job that is told to read the end of it first" "grep -q 'carries on as a job' '$T/remote-continue.out' && waitfor \"grep -q 'Carry on the Claude Code session called \\\"Old work\\\" (Claude session id sess-3).*also export PDFs' '$HR/do.log'\""
 # ---- agents and control
 RGET /api/agents > "$T/remote-agents.json"
 check "...Agents lists the scheduled agents, the routines and the switches the phone may flip" "jq -e '(.scheduled | map(.id) == [\"daywrap\", \"mkt\"]) and (.routines[0].id == \"inv\") and .switches == {voice: false, quiet: true, gestures: true} and .control' '$T/remote-agents.json'"
