@@ -9,13 +9,17 @@
                                       answer the one permission request that is waiting (the voice uses this);
                                       refused when none or more than one is waiting
   jarvis-needs add --title "..." [--detail "..."] [--kind decision|approval|info] [--source NAME] [--file report.md]
+                   [--attach FILE ...]
                    [--action key=Label ...] [--wait SECONDS] [--id NAME --limit SECONDS]
                                       put something on the list. With --wait it stays until a button is pressed and
                                       prints that button's key (nothing if the time runs out: exit 3).
                                       With --id the wait can be picked up again: the same --id keeps the same item and
                                       its first --limit (the whole time allowed); when --wait runs out first it exits 4
                                       ("still waiting") and the item stays on the list for an hour for the next call.
-                                      An answer given while nobody is waiting is kept for that next call
+                                      An answer given while nobody is waiting is kept for that next call.
+                                      A --file or --attach on something that waits (an approval) gets "Open" and
+                                      "Show in Finder" buttons, and its name and size on the card, so you can see
+                                      the real thing before you answer. Opening changes nothing: it is still waiting
   jarvis-needs show [id] [--print]    open where that item lives in Jarvis Chat, and change nothing: a session's own
                                       conversation, an agent's chat, a chat that carries on from a report; without
                                       an id (or for anything else) the For You view. What isn't in Jarvis Chat opens
@@ -147,6 +151,55 @@ def from_notify():
     return out
 
 
+# Programs a click on "Open" must never start: opening one runs it. For these only "Show in Finder" is offered.
+RUNS_WHEN_OPENED = {".app", ".command", ".tool", ".sh", ".zsh", ".bash", ".terminal", ".workflow", ".scpt", ".scptd",
+                    ".applescript", ".action", ".jar", ".pkg", ".mpkg", ".dmg", ".iso", ".webloc", ".url", ".inetloc",
+                    ".fileloc", ".pl", ".py", ".rb", ".js", ".ps1", ".bat", ".exe", ".msi", ".service", ".plist"}
+
+
+def files_of(it):
+    """The files an item carries: its --file and any --attach, as paths, in that order, each once."""
+    out = []
+    for p in [it.get("file", "")] + list(it.get("attachments") or []):
+        if p and p not in out:
+            out.append(p)
+    return out
+
+
+def human_size(n):
+    if n < 1024:
+        return f"{n} B"
+    for unit in ("KB", "MB", "GB"):
+        n /= 1024
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if n >= 10 else f"{n:.1f} {unit}"
+
+
+def openable(path):
+    """A plain file that exists and isn't a program: what "Open" may hand to the Mac's default app."""
+    p = Path(path)
+    return p.is_file() and p.suffix.lower() not in RUNS_WHEN_OPENED
+
+
+def file_actions(it):
+    """Buttons to look at what an item carries before answering. They open something and answer nothing (hide: true,
+    like Open Session): the phone page leaves them out, as it never names a file."""
+    files = [f for f in files_of(it) if Path(f).exists()]
+    acts = []
+    for n, f in enumerate(files):
+        name = Path(f).name
+        key = "open" if n == 0 else f"open:{n}"
+        if openable(f):
+            acts.append({"key": key, "label": "Open" if len(files) == 1 else f"Open {name}", "hide": True})
+    if files:
+        acts.append({"key": "reveal", "label": "Show in Finder", "hide": True})
+    return acts, files
+
+
+def attached_line(files):
+    return "Attached: " + ", ".join(f"{Path(f).name} ({human_size(Path(f).stat().st_size)})" for f in files)
+
+
 def from_queue():
     out = []
     if not NEEDS.is_dir():
@@ -172,8 +225,14 @@ def from_queue():
             if it.get("agent"): acts.insert(0, {"key": "session", "label": "Open Session", "primary": True, "hide": True})
             if it.get("file"): acts.append({"key": "read", "label": "Read Report", "primary": not it.get("agent"), "hide": True})
             acts.append({"key": "dismiss", "label": "Dismiss"})
+        detail = it.get("detail", "")
+        if it.get("wait") or it.get("attachments"):   # something to check before you answer: look at the real thing
+            more, files = file_actions(it)
+            acts += more
+            if files:
+                detail = attached_line(files) + ("\n\n" + detail if detail else "")
         out.append({"id": f"need:{it['id']}", "kind": it.get("kind", "info"), "title": it.get("title", ""),
-                    "detail": it.get("detail", ""), "source": it.get("source", ""), "ts": it.get("ts", now()),
+                    "detail": detail, "source": it.get("source", ""), "ts": it.get("ts", now()),
                     "file": it.get("file", ""), "actions": acts})
     return out
 
@@ -390,6 +449,16 @@ def act(item_id, key):
         f = NEEDS / f"{rest}.json"; it = read(f)
         if not it:
             print("that item has gone", file=sys.stderr); return 1
+        m = re.fullmatch(r"(open|reveal)(?::(\d+))?", key)
+        if m and (it.get("wait") or it.get("attachments")):
+            files = [f for f in files_of(it) if Path(f).exists()]
+            n = int(m.group(2) or 0)
+            if n >= len(files):
+                print("that file has gone", file=sys.stderr); return 1
+            if m.group(1) == "open" and not openable(files[n]):
+                print("that file would start a program: it is only shown in Finder", file=sys.stderr); return 1
+            run_detached(["open", "-R", "--", files[n]] if m.group(1) == "reveal" else ["open", "--", files[n]])
+            return 0   # looking changes nothing: the item stays, still waiting for its answer
         if it.get("wait"):
             (NEEDS / f"{rest}.result").write_text(key); return 0
         if key == "session" and it.get("agent"):
@@ -537,7 +606,8 @@ def add(a):
         elif o == "--kind": it["kind"] = v; i += 2
         elif o == "--source": it["source"] = v; i += 2
         elif o == "--agent": it["agent"] = v; i += 2
-        elif o == "--file": it["file"] = str(Path(v).expanduser()); i += 2
+        elif o == "--file": it["file"] = str(Path(v).expanduser().resolve()); i += 2
+        elif o == "--attach": it.setdefault("attachments", []).append(str(Path(v).expanduser().resolve())); i += 2
         elif o == "--action":
             k, _, label = v.partition("="); it["actions"].append({"key": k, "label": label or k}); i += 2
         elif o == "--wait": wait = int(float(v or 0)); i += 2
