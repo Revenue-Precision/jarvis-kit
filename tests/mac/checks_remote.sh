@@ -11,10 +11,10 @@ RPORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0))
 printf 'JARVIS_USER_NAME="Sam"\nJARVIS_REMOTE_PORT=%s\n' "$RPORT" > "$HR/.config/jarvis/kit.env"
 cat > "$RB/jarvis-sessions" <<'EOS'
 #!/bin/bash
-case "$1" in --json) echo '[{"id":"sess-1","title":"Billing agent","folder":"acme-site","state":"working","live":true},{"id":"sess-2","title":"Copy","folder":"site","state":"idle","live":true}]' ;;
+case "$1" in --json) echo '[{"id":"sess-1","title":"Billing agent","folder":"acme-site","state":"working","live":true,"tty":"ttys001"},{"id":"sess-2","title":"Copy","folder":"site","state":"idle","live":true,"tty":"ttys002"},{"id":"sess-4","title":"Chat window","folder":"site","state":"working","live":true,"tty":""}]' ;;
   send) echo "$2|$3" >> "$HOME/sent.log"; [ "$2" = sess-2 ] && exit 2; exit 0 ;; esac
 EOS
-sed -i.bak 's|{"id":"sess-2","title":"Copy","folder":"site","state":"idle","live":true}\]|{"id":"sess-2","title":"Copy","folder":"site","state":"idle","live":true},{"id":"sess-3","title":"Old work","folder":"x","state":"done","live":false}]|' "$RB/jarvis-sessions"; rm -f "$RB/jarvis-sessions.bak"
+sed -i.bak 's|{"id":"sess-4","title":"Chat window","folder":"site","state":"working","live":true,"tty":""}\]|{"id":"sess-4","title":"Chat window","folder":"site","state":"working","live":true,"tty":""},{"id":"sess-3","title":"Old work","folder":"x","state":"done","live":false}]|' "$RB/jarvis-sessions"; rm -f "$RB/jarvis-sessions.bak"
 mkdir -p "$HR/.claude/projects/-p"
 python3 - "$HR/.claude/projects/-p/sess-1.jsonl" <<'EOP'
 import json, sys
@@ -95,7 +95,7 @@ check "...the code on the Mac pairs a phone, once" "grep -q '\"ok\": true' '$T/r
 rkey=$(awk '/jarvis_remote/ {print $NF}' "$RC")
 check "...Jarvis keeps a fingerprint of the phone's key, never the key, in a folder only you can read" "[ -n '$rkey' ] && ! grep -rq -- '$rkey' '$RST/remote' && [ \"\$(jq -r '.[0].key | length' '$RST/remote/devices.json')\" = 64 ] && [ \"\$(python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' '$RST/remote')\" = 0o700 ]"
 RGET /api/state > "$T/remote-state.json"
-check "...a paired phone sees what waits, what runs and what finished" "jq -e '(.waiting | length) == 1 and .waiting[0].kind == \"approval\" and ([.waiting[0].actions[].key] == [\"approve\", \"reject\"]) and (.jobs[0].id == \"1201-100000-2\") and (.sessions | length) == 2 and (.updates[0].report == true) and .person == \"Sam\"' '$T/remote-state.json'"
+check "...a paired phone sees what waits, what runs and what finished" "jq -e '(.waiting | length) == 1 and .waiting[0].kind == \"approval\" and ([.waiting[0].actions[].key] == [\"approve\", \"reject\"]) and (.jobs[0].id == \"1201-100000-2\") and (.sessions | length) == 3 and (.updates[0].report == true) and .person == \"Sam\"' '$T/remote-state.json'"
 rid=$(jq -r '.waiting[0].id' "$T/remote-state.json")
 check "...only an item's own buttons can be pressed" "RPOST /api/act '{\"id\":\"$rid\",\"key\":\"session\"}' | grep -q \"isn't one of its buttons\" && RPOST /api/act '{\"id\":\"need:nope\",\"key\":\"approve\"}' | grep -q 'has gone'"
 RPOST /api/act "{\"id\":\"$rid\",\"key\":\"approve\"}" > "$T/remote-act.out"
@@ -106,7 +106,7 @@ check "...asking starts a background job, on one line, marked as coming from the
 check "...a message goes to a live session, and one that waits on a question is left alone" "RPOST /api/tell '{\"id\":\"sess-1\",\"text\":\"use the new logo\"}' | grep -q 'Sent to the session' && RPOST /api/tell '{\"id\":\"sess-2\",\"text\":\"hi\"}' | grep -q 'waiting on a question' && RPOST /api/tell '{\"id\":\"sess-9\",\"text\":\"hi\"}' | grep -q 'has ended'"
 # ---- chats: read what a session said, and carry on with it
 RGET /api/chats > "$T/remote-chats.json"; RGET '/api/chat?id=sess-1' > "$T/remote-chat.json"
-check "...Chats lists every session Jarvis knows, live and ended, and Jarvis Chat's conversations with them" "jq -e '.chats | length == 5 and (map(.live) == [true, true, false, false, false]) and (map(.id) | index(\"sess-2\") == null)' '$T/remote-chats.json'"
+check "...Chats lists every session Jarvis knows, live and ended, and Jarvis Chat's conversations with them" "jq -e '.chats | length == 6 and (map(.live) == [true, true, true, false, false, false]) and (map(.id) | index(\"sess-2\") == null)' '$T/remote-chats.json'"
 check "...a Jarvis Chat conversation running in a session is one row: its own title, the session's state" "jq -e '.chats[] | select(.id == \"jc.20261201-090000-aaaa1111\") | .title == \"Write the launch email\" and .live and .kind == \"jarvis-chat\" and .folder == \"site\"' '$T/remote-chats.json'"
 RGET '/api/chat?id=jc.20261201-090000-aaaa1111' > "$T/remote-jchat.json"
 check "...a Jarvis Chat conversation reads like a session: you, Jarvis, a line per tool, no model notes or tool output" "jq -e '[.messages[].role] == [\"you\", \"claude\"] and .messages[1].text == \"The draft is in Gmail.\" and .messages[1].tools == [\"Gmail (create draft)\", \"Hub (post) (did not work)\"] and .session.kind == \"jarvis-chat\"' '$T/remote-jchat.json' && ! grep -q 'MODELNOTICE\\|TOOLRESULTBODY' '$T/remote-jchat.json'"
@@ -116,6 +116,8 @@ RPOST /api/tell '{"id":"jc.20261201-080000-bbbb2222","text":"book the second one
 check "...a stopped Jarvis Chat conversation carries on as a job from its Claude session" "grep -q 'carries on as a job' '$T/remote-jcontinue.out' && waitfor \"grep -q 'Carry on the Jarvis Chat conversation called \\\"Plan the offsite\\\" (Claude session id jc-old-1).*book the second one' '$HR/do.log'\""
 check "...a conversation shows what you said and what Claude said, tools as one line each, and nothing else" "jq -e '[.messages[].text] == [\"Chase the overdue invoices.\", \"Starting with the list.\\n\\nThree are overdue.\", \"Skip the newest one.\"] and .messages[1].tools == [\"Bash: jarvis-gmail list --overdue\"] and .session.title == \"Billing agent\"' '$T/remote-chat.json' && ! grep -q 'SECRETTHOUGHT\|TOOLRESULTBODY\|HIDDEN\|meta noise' '$T/remote-chat.json'"
 check "...the phone names a session, never a file: a path in its place finds nothing" "[ \"\$(rstatus -b '$RC' '$RU/api/chat?id=..%2F..%2Fsecret')\" = 404 ] && [ \"\$(rstatus -b '$RC' '$RU/api/chat?id=nope')\" = 404 ]"
+RPOST /api/tell '{"id":"sess-4","text":"also add a footer"}' > "$T/remote-notty.out"
+check "...a live session with no terminal to type into (open in Jarvis Chat) carries on as a job, and its text never goes to the clipboard" "grep -q 'no terminal to type into' '$T/remote-notty.out' && waitfor \"grep -q 'Claude session id sess-4).*also add a footer' '$HR/do.log'\" && ! grep -q 'sess-4|' '$HR/sent.log'"
 RPOST /api/tell '{"id":"sess-3","text":"also export PDFs"}' > "$T/remote-continue.out"
 check "...a session that has ended carries on as a job that is told to read the end of it first" "grep -q 'carries on as a job' '$T/remote-continue.out' && waitfor \"grep -q 'Carry on the Claude Code session called \\\"Old work\\\" (Claude session id sess-3).*also export PDFs' '$HR/do.log'\""
 # ---- agents and control
