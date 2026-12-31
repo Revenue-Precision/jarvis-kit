@@ -285,7 +285,7 @@ stray Return from a glance can't run a command or send an email. The ⋯ menu di
 
 | On the list | Where it comes from |
 |---|---|
-| **Wants your OK** | Jarvis or an agent wants your OK before it sends, buys or deletes something (`jarvis-approve`). Approve or Reject; nothing goes out without a yes |
+| **Wants your OK** | Jarvis or an agent wants your OK before it sends, buys or deletes something (`jarvis-approve`). Approve or Reject; nothing goes out without a yes. With `--file` or `--attach` the card names each file with its size and has **Open** and **Show in Finder**, so you can check the real draft or PDF first (a program is only ever shown in Finder, never opened) |
 | **Decision** | An agent stopped because the call is yours |
 | **Claude Code session** | A session asked permission or a question, or finished a long piece of work |
 | **Job failed / Job finished** | Background jobs, with their report |

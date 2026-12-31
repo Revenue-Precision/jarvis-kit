@@ -307,6 +307,25 @@ for ans in approve reject; do
 done
 check "jarvis-approve: Approve → exit 0" "grep -qx approved '$T/approve.approve' && grep -qx rc=0 '$T/approve.approve'"
 check "jarvis-approve: Reject → exit 1" "grep -qx rejected '$T/approve.reject' && grep -qx rc=1 '$T/approve.reject'"
+# an approval with a draft and an attachment: look at the real thing first (Open, Show in Finder), nothing answered by it.
+# `open` is a stand-in that only writes down what it was asked, so the test never opens anything on the person's Mac.
+mkdir -p "$T/openstub"; printf '#!/bin/sh\necho "$*" >> "%s/open.log"\n' "$T" > "$T/openstub/open"; chmod +x "$T/openstub/open"
+printf 'Hi Dana,\n%s\n' "$(head -c 2500 /dev/zero | tr '\0' x)" > "$T/ap-draft.md"; head -c 90000 /dev/zero > "$T/ap-quote.pdf"; printf '#!/bin/sh\necho x\n' > "$T/ap-tool.command"
+( M env PATH="$T/openstub:$PATH" "$B/jarvis-approve" --timeout 1 "Send the quote to Acme?" --file "$T/ap-draft.md" --attach "$T/ap-quote.pdf" --attach "$T/ap-tool.command" > "$T/approve.files" 2>&1; echo "rc=$?" >> "$T/approve.files" ) &
+for _ in $(seq 50); do aid=$(M "$B/jarvis-needs" list --json | jq -r '.items[] | select(.kind=="approval") | .id'); [ -n "$aid" ] && break; sleep 0.1; done
+M "$B/jarvis-needs" list --json > "$T/approve.files.json"
+check "an approval with a draft and attachments: the card says what is attached, with names and sizes" "jq -e '.items[0].detail | startswith(\"Attached: ap-draft.md (2.5 KB), ap-quote.pdf (88 KB), ap-tool.command (\")' '$T/approve.files.json'"
+check "...Approve and Reject stay first; Open for the draft and the PDF and Show in Finder follow, none for a program" "jq -e '.items[0].actions | map(.key) == [\"approve\",\"reject\",\"open\",\"open:1\",\"reveal\"]' '$T/approve.files.json'"
+check "...a draft cut at 1,500 characters says so" "jq -e '.items[0].detail | contains(\"the first 1,500 characters\")' '$T/approve.files.json'"
+check "...the phone page never gets the Open buttons (they carry hide)" "jq -e '[.items[0].actions[] | select(.key | test(\"^(open|reveal)\")) | .hide] | all' '$T/approve.files.json'"
+M env PATH="$T/openstub:$PATH" "$B/jarvis-needs" act "$aid" open; M env PATH="$T/openstub:$PATH" "$B/jarvis-needs" act "$aid" open:1; M env PATH="$T/openstub:$PATH" "$B/jarvis-needs" act "$aid" reveal
+M env PATH="$T/openstub:$PATH" "$B/jarvis-needs" act "$aid" open:2 >/dev/null 2>&1; rcprog=$?
+for _ in $(seq 50); do [ "$(wc -l < "$T/open.log" 2>/dev/null || echo 0)" -ge 3 ] && break; sleep 0.1; done   # the Mac's `open` is started apart
+check "Open opens the draft, then the PDF; Show in Finder reveals the draft" "grep -qx -e '-- .*ap-draft.md' '$T/open.log' && grep -qx -e '-- .*ap-quote.pdf' '$T/open.log' && grep -qx -e '-R -- .*ap-draft.md' '$T/open.log'"
+check "a file that would start a program is refused, and nothing was run" "[ $rcprog = 1 ] && ! grep -q 'ap-tool.command' '$T/open.log'"
+check "looking at the files answers nothing: the approval is still waiting" "M '$B/jarvis-needs' list --json | jq -e --arg id '$aid' '.items | map(.id) | index(\$id) != null'"
+M "$B/jarvis-needs" act "$aid" approve; wait
+check "...and Approve then answers it" "grep -qx approved '$T/approve.files' && grep -qx rc=0 '$T/approve.files'"
 M "$B/jarvis-notify" --level decision --title "Pricing agent needs a decision" --source pricing "Team plan at 40 or 45?" 2>/dev/null
 check "an agent's decision (jarvis-notify --level decision) lands on the list" "M '$B/jarvis-needs' list --json | jq -e '.items[] | select(.kind==\"decision\") | .detail == \"Team plan at 40 or 45?\"'"
 M "$B/jarvis-needs" clear; did=$(M "$B/jarvis-needs" list --json | jq -r '.items[] | select(.kind=="decision") | .id'); [ -n "$did" ] && M "$B/jarvis-needs" act "$did" dismiss
