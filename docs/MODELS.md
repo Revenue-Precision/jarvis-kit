@@ -504,8 +504,11 @@ out and where it goes, then the review: what must be fixed and what should be, e
   memory, skills, agents, plugins, hooks): the model gets the review's brief, your request and the files it opens.
 - **Any model Claude Code runs can review this way:** `jarvis-models review deep --cwd ...` is the same review on
   Claude. A model that only answers a prompt can't open files, so it is refused.
-- It is one call, written in the usage file as `review:<name>`. A large project takes several minutes; after 30 it
-  is stopped (`--timeout SECONDS` changes that). `--json` gives a program the review with what was handed over.
+- **You can see what it opened.** In a terminal each file is named as the model opens it, and the last line says how
+  many of the files it opened. `--json` gives a program the review with what was handed over, what was left out
+  and the list of files it opened.
+- It is one call, written in the usage file as `review:<name>`. A large project takes a while (a provider's strong
+  model took eleven minutes on 229 files); after 30 minutes it is stopped (`--timeout SECONDS` changes that).
 - It needs a Claude Code that knows `--restricted` (checked with 2.1.358). An older one is refused with a line that
   says to update it: the review is never run another, wider way.
 
