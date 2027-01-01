@@ -2601,6 +2601,27 @@ def review_words(cfg, name, folder, info, changes=None, base=""):
     return "\n".join(lines)
 
 
+def review_steps(ev, dest):
+    """What the model did in one line of Claude Code's stream: ("reads", file), ("looks for", pattern), ("lists", pattern)."""
+    out = []
+    content = (ev.get("message") or {}).get("content") if ev.get("type") == "assistant" and isinstance(ev.get("message"), dict) else None
+    for b in content if isinstance(content, list) else []:
+        if not (isinstance(b, dict) and b.get("type") == "tool_use" and isinstance(b.get("input"), dict)):
+            continue
+        tool, arg = b.get("name"), b["input"]
+        if tool == "Read" and arg.get("file_path"):
+            path = str(arg["file_path"])
+            for root in (dest, os.path.realpath(dest)):
+                if path.startswith(root + os.sep):
+                    path = path[len(root) + 1:]
+            out.append(("reads", path))
+        elif tool == "Grep" and arg.get("pattern"):
+            out.append(("looks for", str(arg["pattern"])[:80]))
+        elif tool == "Glob" and arg.get("pattern"):
+            out.append(("lists", str(arg["pattern"])[:80]))
+    return out
+
+
 def review_usage(cfg, name, data, ms, ok, error=""):
     """One line in the usage file, like every other call of Jarvis's."""
     u = data.get("usage") if isinstance(data.get("usage"), dict) else {}
@@ -2653,8 +2674,15 @@ def cmd_review(argv):
     except ValueError:
         timeout = REVIEW_TIMEOUT
     import shutil
+    import signal
     import subprocess
     import tempfile
+
+    def leave(signum, frame):   # told to stop (a job that is stopped, a terminal that closes): clean up first
+        sys.exit(128 + signum)
+    for sig in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, sig):
+            signal.signal(getattr(signal, sig), leave)
     tmp = tempfile.mkdtemp(prefix="jarvis-review-")
     try:
         project = re.sub(r"[^A-Za-z0-9._-]+", "-", os.path.basename(folder)).strip("-.") or "project"
@@ -2709,29 +2737,65 @@ def cmd_review(argv):
         cmd = [claude, "-p", prompt, "--model", cfg.model_id(name), "--system-prompt", REVIEW_BRIEF,
                "--restricted", "--strict-mcp-config", "--safe-mode", "--disable-slash-commands", "--tools", REVIEW_TOOLS,
                "--permission-mode", "dontAsk", "--permission-prompts", "none", "--no-session-persistence",
-               "--output-format", "json"]
+               "--output-format", "stream-json", "--verbose"]   # one line per step, so a long review shows where it is
+        shows = not as_json and sys.stderr.isatty()
         if not as_json:
             print(words, file=sys.stderr)
             sys.stderr.flush()
-        t0, data, err = time.time(), {}, ""
+        t0, data, err, text, opened, steps, late = time.time(), {}, "", "", [], 0, []
         try:
-            p = subprocess.run(cmd, cwd=dest, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=timeout)
-            raw = (p.stdout or "").strip()
-            try:
-                data = json.loads(raw[raw.index("{"):raw.rindex("}") + 1])
-            except ValueError:
-                data = {}
-            if not isinstance(data, dict):
-                data = {}
+            with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as said:
+                # in a process group of its own, so that stopping it stops whatever it started too
+                p = subprocess.Popen(cmd, cwd=dest, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=said,
+                                     text=True, encoding="utf-8", errors="replace", start_new_session=os.name != "nt")
+
+                def stop(timed=True):
+                    if timed:
+                        late.append(1)
+                    try:
+                        if os.name != "nt":
+                            os.killpg(p.pid, signal.SIGKILL)
+                        else:
+                            p.kill()
+                    except OSError:
+                        pass
+                import threading
+                clock = threading.Timer(timeout, stop)
+                clock.daemon = True
+                clock.start()
+                try:
+                    for line in p.stdout:
+                        try:
+                            ev = json.loads(line)
+                        except ValueError:
+                            continue
+                        if not isinstance(ev, dict):
+                            continue
+                        if ev.get("type") == "result" or "result" in ev:
+                            data = ev
+                        for step in review_steps(ev, dest):
+                            steps += 1
+                            if step[0] == "reads" and step[1] not in opened:
+                                opened.append(step[1])
+                            if shows:
+                                print(f"  {step[0]} {step[1]}", file=sys.stderr)
+                                sys.stderr.flush()
+                    p.wait()
+                finally:
+                    clock.cancel()
+                    if p.poll() is None:   # stopped half-way (Ctrl-C): it doesn't go on without its caller
+                        stop(False)
+                said.seek(0)
+                complaint = said.read()
             text = clean_answer(str(data.get("result") or ""))
-            if p.returncode != 0 or data.get("is_error") or not text:
-                old = re.search(r"unknown option '?(--[a-z-]+)", p.stderr or "")
+            if late:
+                err = (f"it wasn't done in {int(timeout // 60)} minutes" if timeout >= 120 else f"it wasn't done in {int(timeout)} seconds") \
+                    + " (--timeout SECONDS gives it longer)"
+            elif p.returncode != 0 or data.get("is_error") or not text:
+                old = re.search(r"unknown option '?(--[a-z-]+)", complaint)
                 err = (f"this Claude Code doesn't know {old.group(1)}, which a review kept to one folder needs: "
                        "update it (claude update) and try again") if old \
-                    else (text or last_lines(p.stderr) or "it gave no answer")
-        except subprocess.TimeoutExpired:
-            err = f"it wasn't done in {int(timeout // 60)} minutes (--timeout SECONDS gives it longer)"
+                    else (text or last_lines(complaint) or "it gave no answer")
         except OSError as e:
             err = f"couldn't start Claude Code ({e})"
         ms = int((time.time() - t0) * 1000)
@@ -2745,10 +2809,11 @@ def cmd_review(argv):
                 return fail(f"the review is done, but couldn't be written to {o['out']} ({e}):\n\n{text}")
         if as_json:
             u = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-            print(json.dumps({**plan, "review": text, "turns": data.get("num_turns") or 0, "ms": ms,
+            print(json.dumps({**plan, "review": text, "read": opened, "steps": steps, "ms": ms,
                               "in": u.get("input_tokens") or 0, "out": u.get("output_tokens") or 0}, ensure_ascii=False))
             return 0
         print(text)
+        print(f"It opened {len(opened)} of the {len(info['files'])} files, in {max(1, round(ms / 60000))} min.", file=sys.stderr)
         if o.get("out"):
             print(f"Saved to {home_short(os.path.expanduser(o['out']))}.", file=sys.stderr)
         return 0
