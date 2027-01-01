@@ -124,8 +124,12 @@ echo '{"id":"1201-110000-7","source":"remote","status":"done","spoken":"Booked i
 echo 'Booked the second venue for Friday.' > "$RJ/1201-110000-7/result.md"
 echo '{"id":"1201-110100-8","source":"remote","status":"running","task":"Carry on the Jarvis Chat conversation called \"Plan the offsite\" (Claude session id jc-old-1); its conversation is in x. The person says, from their phone: and email the team"}' > "$RJ/1201-110100-8/job.json"
 echo '{"id":"1201-110200-9","source":"remote","status":"done","spoken":"NOPE","task":"Carry on the session (Claude session id other-1). The person says, from their phone: not this chat"}' > "$RJ/1201-110200-9/job.json"
+# a job from the new year sits below the old year's by name (0101-... < 1231-...) but is newer: it must still be the one shown
+mkdir -p "$RJ/0101-090000-3"
+echo '{"id":"0101-090000-3","source":"remote","status":"done","spoken":"NEWYEAR","task":"Carry on the Jarvis Chat conversation called \"Plan the offsite\" (Claude session id jc-old-1); its conversation is in x. The person says, from their phone: anything new this year"}' > "$RJ/0101-090000-3/job.json"
+touch "$RJ/0101-090000-3" "$RJ/0101-090000-3/job.json"
 RGET '/api/chat?id=jc.20261201-080000-bbbb2222' > "$T/remote-phoneturns.json"
-check "...what was sent from the phone as a job shows under its conversation: your words, the answer, and \"working\" while it runs; another chat's stay out" "jq -e '[.messages[-4:][] | .role] == [\"you\", \"claude\", \"you\", \"claude\"] and .messages[-4].text == \"book the second one\" and .messages[-3].text == \"Booked the second venue for Friday.\" and .messages[-2].phone and .messages[-1].pending' '$T/remote-phoneturns.json' && ! grep -q 'NOPE\\|not this chat' '$T/remote-phoneturns.json'"
+check "...what was sent from the phone as a job shows under its conversation, oldest first: your words, the answer, and \"working\" while it runs; another chat's stay out" "jq -e '[.messages[] | select(.phone) | .text] == [\"book the second one\", \"Booked the second venue for Friday.\", \"and email the team\", \"Working on it. Its answer shows here when it is done.\", \"anything new this year\", \"NEWYEAR\"] and ([.messages[] | select(.phone and .role == \"you\")] | length) == 3 and .messages[-3].pending' '$T/remote-phoneturns.json' && ! grep -q 'NOPE\\|not this chat' '$T/remote-phoneturns.json'"
 RPOST /api/tell '{"id":"sess-3","text":"also export PDFs"}' > "$T/remote-continue.out"
 check "...a session that has ended carries on as a job that is told to read the end of it first" "grep -q 'carries on as a job' '$T/remote-continue.out' && waitfor \"grep -q 'Carry on the Claude Code session called \\\"Old work\\\" (Claude session id sess-3).*also export PDFs' '$HR/do.log'\""
 # ---- agents and control
