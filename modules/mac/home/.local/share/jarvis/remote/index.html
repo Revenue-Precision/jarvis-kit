@@ -203,6 +203,9 @@ body::before { content: ""; position: fixed; z-index: 24; top: 0; left: 0; right
   .col .label:first-child { margin-top: 8px; }
   .zoom img { height: auto; width: 100%; }
 }
+  .msg.pending .report { opacity: .6; font-style: italic; }
+  .msg .yw { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; max-width: 100%; }
+  .msg .via { font: 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink3); margin: 7px 4px 0; }
 </style>
 </head>
 <body>
@@ -626,8 +629,8 @@ body::before { content: ""; position: fixed; z-index: 24; top: 0; left: 0; right
         h('p', { class: 'fine', text: 'A permission shows under Now. A question is answered on the Mac.' })));
     if (c.more) box.appendChild(h('div', { class: 'earlier', text: 'Earlier messages are on the Mac' }));
     c.messages.forEach(function (m) {
-      var el = h('div', { class: 'msg ' + m.role });
-      if (m.role === 'you') el.appendChild(h('div', { class: 'bubble', text: m.text }));
+      var el = h('div', { class: 'msg ' + m.role + (m.pending ? ' pending' : '') });
+      if (m.role === 'you') { var yw = h('div', { class: 'yw' }, h('div', { class: 'bubble', text: m.text })); if (m.phone) yw.appendChild(h('div', { class: 'via', text: 'from your phone' })); el.appendChild(yw); }
       else {
         if (m.text) el.appendChild(prose(m.text));
         if (m.tools.length) { var tl = h('div', { class: 'tl' }); m.tools.forEach(function (t) { tl.appendChild(h('span', { text: t })); }); el.appendChild(tl); }

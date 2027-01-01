@@ -392,12 +392,12 @@ def do_tell(body):
     if meta.get("kind") == "jarvis-chat" and (meta.get("engine") not in ("", "claude") or not meta.get("session")):
         return 409, {"error": "This conversation runs on another engine. Carry it on in Jarvis Chat on the Mac."}
     if not meta["live"]:
-        return carry_on(meta, sid, text, "That session had ended, so it carries on as a job. Its report shows up here.")
+        return carry_on(meta, sid, text, "That session had ended, so it carries on as a job. The answer shows under the conversation here.")
     if not meta.get("tty"):
         # open in an app with no terminal tab (Jarvis Chat): nothing here can type into it, and trying would only put the
         # text on the Mac's clipboard
         return carry_on(meta, sid, text, "That session has no terminal to type into, so your message carries on as a job "
-                        "that picks up where it is. Its report shows up here.")
+                        "that picks up where it is. The answer shows under the conversation here, not in the app on the Mac.")
     code, _, _ = run([BIN / "jarvis-sessions", "send", sid, text], timeout=30)
     forget_cache()
     if code == 0:
@@ -405,7 +405,7 @@ def do_tell(body):
     if code == 2:
         return 409, {"error": "It is waiting on a question. Answer that on the Mac first."}
     return carry_on(meta, sid, text, "Its terminal couldn't be reached, so your message carries on as a job that picks up "
-                    "where it is. Its report shows up here.")
+                    "where it is. The answer shows under the conversation here, not in the app on the Mac.")
 
 
 def do_stop_job(body):
@@ -640,6 +640,40 @@ def jchat_conversation(cid, limit=60):
     return {"messages": msgs[-limit:], "more": len(msgs) > limit}
 
 
+PHONE_TASK = re.compile(r"\(Claude session id ([A-Za-z0-9][A-Za-z0-9_.@-]{0,79})\).*?from their phone: (.*)$", re.S)
+
+
+def phone_turns(sid, limit=8):
+    """What was sent from the phone to this session as a job, and what came back: a message carried on as a job never
+    lands in the conversation itself, so the phone shows the exchange under the conversation. Oldest first."""
+    pairs = []
+    try:
+        dirs = sorted((d for d in JOBS.iterdir() if d.is_dir()), key=lambda d: d.name, reverse=True)[:150]
+    except OSError:
+        return []
+    for d in dirs:
+        job = read(d / "job.json", {}) or {}
+        m = PHONE_TASK.search(str(job.get("task") or "")) if job.get("source") == "remote" else None
+        if not m or m.group(1) != sid:
+            continue
+        status = str(job.get("status") or "")
+        reply = ""
+        if status == "done":
+            reply = str(job.get("spoken") or "").strip()
+            try:
+                if (d / "result.md").is_file():
+                    reply = (d / "result.md").read_text(encoding="utf-8", errors="replace").strip() or reply
+            except OSError:
+                pass
+        waiting = "Working on it. Its answer shows here when it is done."
+        pairs.append([{"role": "you", "text": m.group(2).strip()[:4000], "tools": [], "ts": "", "phone": True},
+                      {"role": "claude", "text": reply[:8000] or ("That didn't finish." if status == "failed" else waiting),
+                       "tools": [], "ts": "", "phone": True, "pending": status not in ("done", "failed")}])
+        if len(pairs) >= limit:
+            break
+    return [m for pair in reversed(pairs) for m in pair]
+
+
 def chat(sid):
     meta = find_chat(sid)
     if meta and meta.get("kind") == "jarvis-chat":
@@ -652,6 +686,7 @@ def chat(sid):
             return 404, {"error": "That conversation can't be read here."}
         if conv is None:   # a session that has not said anything yet (or whose file is somewhere Jarvis can't see)
             conv = {"messages": [], "more": False}
+    conv["messages"] += phone_turns(meta["session"] if meta and meta.get("session") else sid)   # the exchange with the phone, last
     conv["session"] = {k: meta.get(k, "") for k in ("id", "title", "folder", "state", "live", "ago", "message", "kind")} if meta else \
         {"id": sid, "title": "A session", "folder": "", "state": "", "live": False, "ago": "", "message": "", "kind": ""}
     return 200, conv
