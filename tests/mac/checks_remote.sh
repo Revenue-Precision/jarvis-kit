@@ -118,6 +118,14 @@ check "...a conversation shows what you said and what Claude said, tools as one 
 check "...the phone names a session, never a file: a path in its place finds nothing" "[ \"\$(rstatus -b '$RC' '$RU/api/chat?id=..%2F..%2Fsecret')\" = 404 ] && [ \"\$(rstatus -b '$RC' '$RU/api/chat?id=nope')\" = 404 ]"
 RPOST /api/tell '{"id":"sess-4","text":"also add a footer"}' > "$T/remote-notty.out"
 check "...a live session with no terminal to type into (open in Jarvis Chat) carries on as a job, and its text never goes to the clipboard" "grep -q 'no terminal to type into' '$T/remote-notty.out' && waitfor \"grep -q 'Claude session id sess-4).*also add a footer' '$HR/do.log'\" && ! grep -q 'sess-4|' '$HR/sent.log'"
+# a message carried on as a job shows under the conversation: yours, then the answer (or that it is still working)
+mkdir -p "$RJ/1201-110000-7" "$RJ/1201-110100-8" "$RJ/1201-110200-9"
+echo '{"id":"1201-110000-7","source":"remote","status":"done","spoken":"Booked it.","task":"Carry on the Jarvis Chat conversation called \"Plan the offsite\" (Claude session id jc-old-1); its conversation is in x. The person says, from their phone: book the second one"}' > "$RJ/1201-110000-7/job.json"
+echo 'Booked the second venue for Friday.' > "$RJ/1201-110000-7/result.md"
+echo '{"id":"1201-110100-8","source":"remote","status":"running","task":"Carry on the Jarvis Chat conversation called \"Plan the offsite\" (Claude session id jc-old-1); its conversation is in x. The person says, from their phone: and email the team"}' > "$RJ/1201-110100-8/job.json"
+echo '{"id":"1201-110200-9","source":"remote","status":"done","spoken":"NOPE","task":"Carry on the session (Claude session id other-1). The person says, from their phone: not this chat"}' > "$RJ/1201-110200-9/job.json"
+RGET '/api/chat?id=jc.20261201-080000-bbbb2222' > "$T/remote-phoneturns.json"
+check "...what was sent from the phone as a job shows under its conversation: your words, the answer, and \"working\" while it runs; another chat's stay out" "jq -e '[.messages[-4:][] | .role] == [\"you\", \"claude\", \"you\", \"claude\"] and .messages[-4].text == \"book the second one\" and .messages[-3].text == \"Booked the second venue for Friday.\" and .messages[-2].phone and .messages[-1].pending' '$T/remote-phoneturns.json' && ! grep -q 'NOPE\\|not this chat' '$T/remote-phoneturns.json'"
 RPOST /api/tell '{"id":"sess-3","text":"also export PDFs"}' > "$T/remote-continue.out"
 check "...a session that has ended carries on as a job that is told to read the end of it first" "grep -q 'carries on as a job' '$T/remote-continue.out' && waitfor \"grep -q 'Carry on the Claude Code session called \\\"Old work\\\" (Claude session id sess-3).*also export PDFs' '$HR/do.log'\""
 # ---- agents and control
