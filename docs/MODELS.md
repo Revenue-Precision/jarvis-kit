@@ -442,8 +442,9 @@ uses it for the small requests of a run (a title, a summary), which keeps a run 
 - **Nothing goes there by itself.** The router never picks it, not even while Claude is at its usage limit: a call
   names it, or a rule of yours does. `jarvis-models give` refuses it for the same reason.
 - **What it is sent leaves this computer and is paid per use:** the prompt, every file it reads and the result of
-  every tool it uses go to that provider, under your account with them. Don't point it at a folder or a tool whose
-  contents that provider shouldn't see.
+  every tool it uses go to that provider, under your account with them. So does what Claude Code puts at the start
+  of every conversation: your CLAUDE.md files, and the names and descriptions of your skills and agents. Don't point
+  it at a folder or a tool whose contents that provider shouldn't see.
 - **Your Claude account's connectors aren't there** (Gmail, Calendar, Drive and the others you connected on
   claude.ai): Claude Code switches them off when it isn't talking to Anthropic. The MCP servers set up on this
   computer are there.
@@ -467,6 +468,7 @@ uses it for the small requests of a run (a title, a summary), which keeps a run 
 - **It can still read other folders of yours.** The sandbox keeps it from writing outside the folder of the call
   and from your keys and `.env` files, not from reading another project on this computer, and what it reads goes to
   the provider. Where that matters, close more with Claude Code's own `sandbox` settings (`filesystem.denyRead`).
+  To have it look at one project and nothing else, use `jarvis-models review` (below).
 - **Without a sandbox it doesn't start.** Where the sandbox can't run (it needs `bubblewrap` and `socat` on Linux, and
   isn't there on Windows), Claude Code refuses to start rather than run commands unchecked. Take `"sandbox"` out of
   the model in models.json if you accept that; then only the tools you `allow` run.
@@ -474,6 +476,38 @@ uses it for the small requests of a run (a title, a summary), which keeps a run 
   the model's own way above is what counts; with another mode, that mode is kept and the chat only gets narrower.
 - Switch it off and on with `jarvis-models local off --name deepseek` / `on`; take it out with
   `jarvis-models disconnect deepseek`. Built against Claude Code 2.1 and checked with DeepSeek's server.
+
+#### A review of one project, and nothing else
+
+To have such a model read one project without opening the rest of this computer to it:
+
+```sh
+jarvis-models review deepseek --cwd ~/Work/shop --dry-run     # what it would be handed; nothing is sent
+jarvis-models review deepseek --cwd ~/Work/shop               # the review, printed
+jarvis-models review deepseek --cwd ~/Work/shop --base main "the checkout code"   # only what changed since main
+jarvis-models review deepseek --cwd ~/Work/shop --out ~/shop-review.md            # also written to that file
+```
+
+**You should see** first what it gets (`gets a copy of ~/Work/shop: 412 files git tracks, 3.1 MB`), what was left
+out and where it goes, then the review: what must be fixed and what should be, each with its file and line.
+
+- **It gets a copy, not the folder.** The copy holds what git tracks in that folder and the new files git doesn't
+  ignore, as they are now. It is made in a temporary folder and deleted when the review is done. For part of a
+  project, point `--cwd` at a folder inside it. A folder git doesn't know is copied whole, minus `node_modules` and
+  the like.
+- **Keys stay behind.** Left out: `.env` files, key files by their name (`*.pem`, `id_rsa`, `credentials.json` ...),
+  any file with a private key or a provider's token inside, files over 1 MB, pictures and other files that aren't
+  text, links, and what git ignores. The first lines name them. A key written in a way the check doesn't know still
+  goes along with its file: `--dry-run` shows what is in the copy before anything is sent.
+- **It only reads, and only there.** Claude Code runs in the copy with its three tools that read files, kept to
+  that folder: no commands, no edits, no network, no MCP servers. Your own Claude setup isn't sent either (CLAUDE.md,
+  memory, skills, agents, plugins, hooks): the model gets the review's brief, your request and the files it opens.
+- **Any model Claude Code runs can review this way:** `jarvis-models review deep --cwd ...` is the same review on
+  Claude. A model that only answers a prompt can't open files, so it is refused.
+- It is one call, written in the usage file as `review:<name>`. A large project takes several minutes; after 30 it
+  is stopped (`--timeout SECONDS` changes that). `--json` gives a program the review with what was handed over.
+- It needs a Claude Code that knows `--restricted` (checked with 2.1.358). An older one is refused with a line that
+  says to update it: the review is never run another, wider way.
 
 ### 8. See what it saved
 
