@@ -4,6 +4,8 @@
 # A model Claude Code runs on another provider's server (jarvis-models connect <provider> --agent): it reads the code,
 # edits files and uses tools like a Claude model, needs a key, is paid per use, is never picked by the router itself,
 # and says how Claude Code may act there when nobody is asked (a mode, the sandbox, what is allowed and what never is).
+# And a review (jarvis-models review): such a model, or any other Claude Code runs, reads one project, handed over as
+# a copy without its keys, and nothing else.
 # `claude` is the stand-in that writes down what it was given; the provider's server, where one is asked, is the small
 # web server of tests/models/. Nothing here reaches a provider or the network, and the key is not a real one.
 AKEY=not-a-real-key
@@ -94,3 +96,71 @@ check "connecting it again keeps what you changed: what it may use, what it neve
 JM rule 'do:research' deepseek >/dev/null; JM disconnect deepseek > "$T/agent-disc.txt" 2>&1
 check "disconnect takes it out, with the rules that named it" "grep -q 'deepseek is disconnected' '$T/agent-disc.txt' && jq -e '(.models | has(\"deepseek\") | not) and ((.features // {}) | to_entries | map(select(.value == \"deepseek\")) | length == 0)' '$MJF' >/dev/null"
 aenv; tclear
+
+# ---- review: that model reads one project, handed over as a copy, and nothing else
+# The project has what must stay behind: key files, a file with a key inside (made here, so that no such string is in
+# the kit), a link to a file outside, a picture, a very large file, a file git ignores.
+aenv "DEEPSEEK_API_KEY=\"$AKEY\""$'\n'; JM connect deepseek --agent --model ds-pro >/dev/null 2>&1
+RV=$T/review-proj; RVO=$T/review-outside; rm -rf "$RV" "$RVO" "$MFX/seen"; mkdir -p "$RV/src" "$RV/docs" "$RVO"
+RKEY="sk-$(printf '0123456789abcdef%.0s' 1 2)"                                     # the shape of a provider's key
+rtok() { printf '%s.%s.%s' "$(printf '{"alg":"HS256"}' | base64 | tr -d '=\n' | tr '+/' '-_')" "$(printf '%s' "$1" | base64 | tr -d '=\n' | tr '+/' '-_')" signature0123; }   # a signed token with that body
+printf 'def total(prices):\n    return sum(prices)\n' > "$RV/src/cart.py"; printf '# Cart\n' > "$RV/README.md"
+printf 'const anon = "%s"\n' "$(rtok '{"role":"anon","iss":"shop"}')" > "$RV/src/web.js"                # public: it stays
+printf 'const admin = "%s"\n' "$(rtok '{"iss":"shop","role":"service_role"}')" > "$RV/src/admin.js"     # full rights: it doesn't
+printf 'API = "%s"\n' "$RKEY" > "$RV/src/settings.py"
+printf 'KEY=1\n' > "$RV/.env"; printf 'x\n' > "$RV/deploy.pem"; printf '*.log\n' > "$RV/.gitignore"; printf 'not for git\n' > "$RV/notes.log"
+printf 'outside\n' > "$RVO/private.txt"; ln -s "$RVO/private.txt" "$RV/link.txt"
+printf '\x89PNG\r\n' > "$RV/docs/logo.png"; head -c 1100000 /dev/zero | tr '\0' 'a' > "$RV/docs/dump.txt"
+git -C "$RV" init -q -b main; git -C "$RV" add -A; git -C "$RV" -c user.name=Sam -c user.email=sam@example.com commit -qm "A cart"
+printf 'print("new")\n' > "$RV/new.py"                                             # not in git yet, and not ignored
+RVFILES='.gitignore|README.md|new.py|src/cart.py|src/web.js|'
+
+n0=$(tcalls claude); JM review deepseek --cwd "$RV" --dry-run > "$T/review-dry.txt" 2>&1; rc=$?
+check "review --dry-run says what that model would be handed, what stays behind and where it goes, and sends nothing" "[ $rc = 0 ] && [ \"\$(tcalls claude)\" = '$n0' ] && grep -q 'gets a copy of .*review-proj: 5 files git tracks' '$T/review-dry.txt' && grep -q 'Left out: 2 key files, by their names (.env, deploy.pem); 2 files with what looks like a key inside (src/admin.js, src/settings.py); 1 file that isn.t text; 1 file over 1 MB (docs/dump.txt); 1 link\\.' '$T/review-dry.txt' && grep -q \"and it runs no commands. What it reads goes to deepseek's server\" '$T/review-dry.txt' && grep -q 'Nothing was sent' '$T/review-dry.txt'"
+
+touch "$MFX/ls"
+JM review deepseek --cwd "$RV" "the totals" > "$T/review.out" 2> "$T/review.err"; rc=$?
+rvcwd=$(mlast .cwd)
+check "review: Claude Code runs that provider's model in a copy of the project, and the review is what is printed" "[ $rc = 0 ] && [ \"\$(cat '$T/review.out')\" = ok ] && grep -q 'gets a copy of' '$T/review.err' && [ \"\$(mmodel)\" = ds-pro ] && [ \"\$(mlast '[.base, .token] | join(\"|\")')\" = 'https://api.deepseek.com/anthropic|$AKEY' ]"
+check "...the copy has what git tracks and the new files it doesn't ignore: no key file, no file with a key inside, no link, no picture, nothing git ignores" "[ \"\$(mlast .files)\" = '$RVFILES' ]"
+check "...it is not the project's own folder, and it is gone when the review is done" "[ -n '$rvcwd' ] && [ '$rvcwd' != '$RV' ] && case '$rvcwd' in '$RV'/*|'$HR'/*) false ;; *) true ;; esac && [ ! -e '$rvcwd' ] && [ -f '$RV/src/cart.py' ]"
+check "...there it only reads: the tools that read files, kept to that folder, no commands, no connectors, none of your own Claude setup, and nobody to ask" "mlast '.args' | jq -e '(index(\"--restricted\") != null) and (index(\"--strict-mcp-config\") != null) and (index(\"--safe-mode\") != null) and (index(\"--disable-slash-commands\") != null) and (.[index(\"--tools\") + 1] == \"Read,Glob,Grep\") and (.[index(\"--permission-mode\") + 1] == \"dontAsk\") and (.[index(\"--permission-prompts\") + 1] == \"none\") and (index(\"--no-session-persistence\") != null) and (index(\"--allowedTools\") == null) and (index(\"--add-dir\") == null) and (index(\"--settings\") == null)' >/dev/null"
+check "...it is told what to do in the review's own words, with what you asked it to look at; your key is in no argument" "mlast '.args' | jq -e '(.[index(\"-p\") + 1] | test(\"Review the code of this project\") and test(\"Look at this above all: the totals\") and test(\"copy made for the review\")) and (.[index(\"--system-prompt\") + 1] | test(\"You can only read the files here\")) and (join(\" \") | contains(\"$AKEY\") | not)' >/dev/null"
+check "...and the usage file has the call, on that model, at no Claude price" "[ \"\$(mulast '[.feature, .route, .engine, (.ok | tostring), (.cost | tostring)] | join(\" \")')\" = 'review:deepseek deepseek local true 0' ]"
+
+# what changed since a branch or a commit
+printf 'OLD = "%s"\n' "$RKEY" > "$RV/src/old.py"; git -C "$RV" add -A; git -C "$RV" -c user.name=Sam -c user.email=sam@example.com commit -qm "Old settings"
+printf 'OLD = None\n' > "$RV/src/old.py"; printf '\ndef count(prices):\n    return len(prices)\n' >> "$RV/src/cart.py"
+git -C "$RV" -c user.name=Sam -c user.email=sam@example.com commit -qam "Count the items"; printf 'More to come.\n' >> "$RV/README.md"; printf 'print("newer")\n' > "$RV/newer.py"
+JM review deepseek --cwd "$RV" --base HEAD~1 > "$T/review-base.out" 2> "$T/review-base.err"; rc=$?
+check "review --base: it is asked about what changed since then, and finds the commits, the files and the changes in the copy, work that isn't committed too" "[ $rc = 0 ] && grep -q 'It is asked about what changed since HEAD~1: 3 changed files, 1 new file' '$T/review-base.err' && mlast '.args' | jq -e '.[index(\"-p\") + 1] | test(\"Review what changed in this project since HEAD~1\") and test(\".jarvis-review/changes.diff\")' >/dev/null && grep -q 'Count the items' '$MFX/seen/.jarvis-review/changes.md' && grep -q '^- src/old.py' '$MFX/seen/.jarvis-review/changes.md' && grep -q '^- newer.py' '$MFX/seen/.jarvis-review/changes.md' && grep -q '^+def count' '$MFX/seen/.jarvis-review/changes.diff' && grep -q '^+More to come' '$MFX/seen/.jarvis-review/changes.diff'"
+check "...a line that was taken out can't carry its key along: that file's changes stay behind" "! grep -q 'sk-' '$MFX/seen/.jarvis-review/changes.diff' && ! grep -rq 'sk-0123' '$MFX/seen'"
+n0=$(tcalls claude); JM review deepseek --cwd "$RV" --base nosuch > "$T/review-nobase.txt" 2>&1; rc=$?
+check "...a branch git doesn't know is said in words, and nothing is sent" "[ $rc = 1 ] && [ \"\$(tcalls claude)\" = '$n0' ] && grep -q \"git doesn't know nosuch\" '$T/review-nobase.txt'"
+
+# to a file, for a program, and a folder git doesn't know
+JM review deepseek --cwd "$RV" --out "$T/review-out.md" --json > "$T/review.json" 2>/dev/null; rc=$?
+check "review --out writes the review to that file; --json gives a program the review with what was handed over and what was left out" "[ $rc = 0 ] && [ \"\$(cat '$T/review-out.md')\" = ok ] && jq -e '.ok and .review == \"ok\" and .name == \"deepseek\" and .git and .files == 7 and .leaves_this_computer and (.left_out.keys == [\".env\", \"deploy.pem\"]) and (.left_out.inside == [\"src/admin.js\", \"src/settings.py\"]) and .left_out.links == 1' '$T/review.json' >/dev/null"
+RV2=$T/review-plain; rm -rf "$RV2"; mkdir -p "$RV2/node_modules/lib" "$RV2/src"; cp "$RV/src/cart.py" "$RV2/src/"; printf 'KEY=1\n' > "$RV2/prod.env"; printf 'x\n' > "$RV2/node_modules/lib/index.js"
+check "a folder git doesn't know: all of it but what is never a project's own code, and still no key file" "JM review deepseek --cwd '$RV2' --dry-run --json | jq -e '(.git | not) and .files == 1 and .folders == {\"src/\": 1} and .left_out.keys == [\"prod.env\"]' >/dev/null"
+
+# who can't, and what can't be handed over
+n0=$(tcalls claude)
+JM review > "$T/review-usage.txt" 2>&1; r0=$?; JM review nope --cwd "$RV" >/dev/null 2>&1; r1=$?
+JM connect openai --model gpt-test >/dev/null 2>&1; JM review openai --cwd "$RV" > "$T/review-answer.txt" 2>&1; r2=$?; JM disconnect openai >/dev/null 2>&1
+JM review deepseek --cwd "$HR" > "$T/review-home.txt" 2>&1; r3=$?; JM review deepseek --cwd "$T/no-such-folder" > "$T/review-nofolder.txt" 2>&1; r4=$?
+JM review local --cwd "$RV" > "$T/review-notools.txt" 2>&1; r5=$?
+check "refused in words, with nothing sent: no name or one that isn't yours, a model that only answers a prompt, one that can't use tools, your whole home folder, a folder that isn't there" "[ '$r0 $r1 $r2 $r3 $r4 $r5' = '2 2 1 1 1 1' ] && [ \"\$(tcalls claude)\" = '$n0' ] && grep -q 'usage: jarvis-models review <name>' '$T/review-usage.txt' && grep -q \"only reads a prompt and answers: it can't open a project's files\" '$T/review-answer.txt' && grep -q 'is not one project' '$T/review-home.txt' && grep -q 'there is no folder' '$T/review-nofolder.txt' && grep -q \"isn't set up to use tools\" '$T/review-notools.txt'"
+aenv; JM review deepseek --cwd "$RV" > "$T/review-nokey.txt" 2>&1; r6=$?; aenv "DEEPSEEK_API_KEY=\"$AKEY\""$'\n'
+check "...without its key nothing is sent either, and why says how to give one" "[ $r6 = 1 ] && [ \"\$(tcalls claude)\" = '$n0' ] && grep -q \"deepseek can't take it now\" '$T/review-nokey.txt' && grep -q 'jarvis-models key deepseek' '$T/review-nokey.txt'"
+
+# when it goes wrong
+echo api-error > "$MFX/mode"; JM review deepseek --cwd "$RV" > "$T/review-fail.out" 2> "$T/review-fail.err"; r7=$?; rvcwd=$(mlast .cwd)
+check "a review the provider fails says so, prints no review, is written down as failed, and its copy is gone all the same" "[ $r7 = 1 ] && [ ! -s '$T/review-fail.out' ] && grep -q 'deepseek: API Error: 401' '$T/review-fail.err' && [ \"\$(mulast '[.feature, (.ok | tostring)] | join(\" \")')\" = 'review:deepseek false' ] && [ -n '$rvcwd' ] && [ ! -e '$rvcwd' ]"
+echo old-claude > "$MFX/mode"; JM review deepseek --cwd "$RV" > /dev/null 2> "$T/review-old.err"; r8=$?; rm -f "$MFX/mode"
+check "...and a Claude Code too old to keep it inside the copy is not used another way: it says to update it" "[ $r8 = 1 ] && grep -q \"this Claude Code doesn't know --restricted\" '$T/review-old.err' && grep -q 'claude update' '$T/review-old.err'"
+
+# a Claude model, by its name in your list
+JM review fast --cwd "$RV" > "$T/review-fast.out" 2>/dev/null; rc=$?
+check "a Claude model reviews the same way: the same copy, the same tools, on your own Claude" "[ $rc = 0 ] && [ \"\$(cat '$T/review-fast.out')\" = ok ] && [ \"\$(mmodel)\" = claude-haiku-5-5 ] && [ \"\$(mlast .base)\" = '' ] && [ \"\$(mlast .files)\" = '.gitignore|README.md|new.py|newer.py|src/cart.py|src/old.py|src/web.js|' ] && mlast '.args' | jq -e 'index(\"--restricted\") != null' >/dev/null && [ \"\$(mulast '[.feature, .engine] | join(\" \")')\" = 'review:fast claude' ]"
+rm -f "$MFX/ls"; rm -rf "$MFX/seen"; JM disconnect deepseek >/dev/null 2>&1; aenv; tclear
