@@ -1434,6 +1434,13 @@ private slots:
         QVERIFY(lean.contains("--disable-slash-commands"));
         QVERIFY(lean.at(lean.indexOf("--system-prompt") + 1).contains("no tools"));
         QCOMPARE(lean.at(lean.indexOf("--resume") + 1), QString("abc"));
+        // a model on a provider's server: what the kit says about how it may act goes last, after the app's own
+        // mode, so it is the one Claude Code takes
+        const QStringList away = Backend::claudeArguments("abc", "deepseek-v4-pro", "low", false,
+                                                          {"--permission-mode", "acceptEdits", "--disallowedTools", "mcp__vault"});
+        QCOMPARE(away.mid(away.size() - 4), (QStringList{"--permission-mode", "acceptEdits", "--disallowedTools", "mcp__vault"}));
+        QVERIFY(away.indexOf("--permission-mode") < away.size() - 4);
+        QCOMPARE(away.at(away.indexOf("--resume") + 1), QString("abc"));
 
         // ChatGPT (codex) stays in the chat's folder unless kit.env says otherwise
         QCOMPARE(Backend::codexArguments({}, {}).mid(3, 2), QStringList({"--sandbox", "workspace-write"}));
@@ -7517,7 +7524,12 @@ ApplicationWindow {
         QCOMPARE(Backend::routeArguments("auto", ""),
                  (QStringList{"route", "--feature", "chat", "--tools", "some", "--json"}));
         QCOMPARE(Backend::routeArguments("auto", "claude").mid(5), (QStringList{"--json", "--engine", "claude"}));
-        QCOMPARE(Backend::routeArguments("kit:local", "claude").mid(6), (QStringList{"--asked", "local"}));
+        qputenv("JARVIS_PERMISSION_MODE", "auto");
+        QCOMPARE(Backend::routeArguments("kit:local", "claude").mid(6),
+                 (QStringList{"--asked", "local", "--permission-mode", "auto"}));
+        qputenv("JARVIS_PERMISSION_MODE", "acceptEdits");   // the kit is told the mode, and adds nothing to it
+        QCOMPARE(Backend::routeArguments("kit:deepseek", "").mid(8), (QStringList{"--permission-mode", "acceptEdits"}));
+        qputenv("JARVIS_PERMISSION_MODE", "auto");
         QVERIFY(Backend::isRoutedModel("auto") && Backend::isRoutedModel("kit:local") && !Backend::isRoutedModel(""));
 
         QTemporaryDir dir;
@@ -7610,7 +7622,8 @@ ApplicationWindow {
         QVERIFY2(claudeRuns().last().startsWith("url=http://localhost:11434 "), qPrintable(claudeRuns().last()));
         QVERIFY(claudeRuns().last().contains("--model qwen3-coder"));
         QVERIFY(!claudeRuns().last().contains("--resume"));
-        QVERIFY(routeRuns().last().endsWith("--asked local"));
+        // the model by name, and the mode this chat runs in (what a model on a provider's server is ruled by)
+        QVERIFY(routeRuns().last().endsWith("--asked local --permission-mode auto"));
         QCOMPARE(backend.current().localSessionId, kHiSession);
         QCOMPARE(backend.current().sessionId, kHiSession);   // Claude's own thread is still there
         QCOMPARE(notices().size(), 3);                       // no "answered by another model": it is the one asked for

@@ -1156,6 +1156,9 @@ echo "== 2f. model routing: jarvis-models, and jarvis-claude with routing off, s
 echo "== 2g. the layer over all your models: other AI tools as workers, the choice across them, and what happens at Claude's limit (stand-ins for codex, gemini, agy and a local server)"
 . "$KIT/tests/models-tools.sh"
 
+echo "== 2g2. a model Claude Code runs on another provider's server: connected by name, never picked by itself, and how it may act there (stand-ins; nothing reaches a provider)"
+. "$KIT/tests/models-agent.sh"
+
 echo "== 2h. one computer an hour: two computers with the same agent, exactly one runs (two HOMEs, one local repository, both launchers)"
 . "$KIT/tests/claim.sh"
 

@@ -224,7 +224,7 @@ for a in "$@"; do [ "$prev" = --add-dir ] && tdirs+=("$a"); prev=$a; done
 [ ${#tdirs[@]} -gt 0 ] && [ -x ~/.local/bin/jarvis-trust ] && ~/.local/bin/jarvis-trust -q "${tdirs[@]}" 2>/dev/null
 
 # ---- model routing (the mode was read above)
-RX='{}'; RENV=(); RIN=""; RNAME=""; RENGINE=""; rtools=some; OTHERS=(); FELL=""
+RX='{}'; RENV=(); RARGS=(); RIN=""; RNAME=""; RENGINE=""; rtools=some; OTHERS=(); FELL=""
 if [ "$RMODE" = on ] || [ "$RMODE" = suggest ]; then
   trap '[ -n "$RIN" ] && rm -f "$RIN"; [ -n "${slot:-}" ] && rm -f "$S/slots/$slot.info"' EXIT
   ORIG=("$@"); args=("$@"); asked=""; mi=-1; meq=""; rperm=""; rres=(); ptext=""; hasp=0; noT=0; allow=0; i=0; prev=""
@@ -339,6 +339,14 @@ if [ "$RMODE" = on ] || [ "$RMODE" = suggest ]; then
     [ -n "$LIMITED" ] && { RX=$(jq -c '. + {spill: true}' <<<"$RX" 2>/dev/null) || RX='{}'; }
     while IFS= read -r kv; do [ -n "$kv" ] && RENV+=("$kv"); done \
       < <(jq -r '(.env // {}) | to_entries[] | select((.key | test("^[A-Za-z_][A-Za-z0-9_]*$")) and (.value | tostring | contains("\n") | not)) | "\(.key)=\(.value)"' <<<"$RJ" 2>/dev/null)
+    # A model on a provider's server says how Claude Code may act there (its mode, the sandbox, what is allowed or
+    # never allowed: jarvis-models, "args"). They go after the caller's own options, so they are the ones that count.
+    # Not for a call that only answers: it has no tools to rule on.
+    if [ "$RENGINE" = local ] && [ "$rtools" != none ]; then
+      while IFS= read -r kv; do [ -n "$kv" ] && RARGS+=("$kv"); done \
+        < <(jq -r '(.args // [])[] | strings | select(contains("\n") | not)' <<<"$RJ" 2>/dev/null)
+      [ ${#RARGS[@]} -gt 0 ] && set -- "$@" "${RARGS[@]}"
+    fi
   else RENGINE=""; [ -n "$LIMITED" ] && refuse "$LIMITED"; fi
   [ -n "$RIN" ] && exec < "$RIN"
 fi

@@ -70,6 +70,7 @@ public:
     QString runEffort;
     QVariantMap runEnv;         // extra environment (a local model's address)
     bool runPlain = false;      // a local model that only answers (no tools, a short system prompt)
+    QStringList runArgs;        // more options for Claude Code (a model on a provider's server: how it may act)
     QString resultText;
     bool stopped = false;
     bool retried = false;
@@ -298,8 +299,11 @@ public:
     static QString speakable(const QString &markdown);
     // plain: a small model on this computer that only answers (models.json "chat": "plain"): no tools, no
     // connectors or commands, and a short system prompt in place of Claude Code's own.
+    // more: what the kit says a model on a provider's server needs (its mode, the sandbox, what it may use).
+    // They go last, so they are the ones that count.
     static QStringList claudeArguments(const QString &sessionId, const QString &model = {},
-                                       const QString &effort = {}, bool plain = false);
+                                       const QString &effort = {}, bool plain = false,
+                                       const QStringList &more = {});
     // Claude's models, plus Gemini 4 Neon through the Antigravity CLI when it's there.
     // Claude's models, then the Gemini families agy offers (the "Antigravity" group).
     static QVariantList modelChoices(const QList<AgyFamily> &gemini);
