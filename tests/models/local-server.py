@@ -2,6 +2,8 @@
 # (/v1/messages, what Claude Code speaks) or the OpenAI way (/v1/chat/completions, what jarvis-models run speaks).
 # With a second argument, a file: every chat request is written there (who it said it was, and what it sent), and
 # "<file>.mode" holding "fail" makes the chat answer with an error.
+# A key it doesn't take: "refused-401" gets what most services answer, "refused-400" (or the shape of a Grok Build
+# token) what xAI answers: 400, where only the words say it is the key. "broken-400" gets a 400 about something else.
 import http.server, json, os, sys, threading
 LOG = sys.argv[2] if len(sys.argv) > 2 else None
 # LOCAL_SERVER_OLLAMA=1: also what `jarvis-kit setup-local` asks Ollama itself (its version, one timed answer) and
@@ -13,7 +15,16 @@ class H(http.server.BaseHTTPRequestHandler):
     def send(self, code, body):
         raw = json.dumps(body).encode(); self.send_response(code); self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+    def refused(self):
+        key = (self.headers.get("authorization") or "")[len("Bearer "):]
+        if key.startswith(("refused-400", "grok_")):
+            self.send(400, {"code": "invalid-argument", "error": "Incorrect API key provided. You can obtain an API key from https://console.example."})
+        elif key.startswith("refused-401"): self.send(401, {"error": {"message": "Invalid API key"}})
+        elif key.startswith("broken-400"): self.send(400, {"error": {"message": "That request can't be read"}})
+        else: return False
+        return True
     def do_GET(self):
+        if self.refused(): return
         if OLLAMA and self.path == "/api/version": return self.send(200, {"version": "0.99.0"})
         if OLLAMA and self.path == "/v1/models": return self.send(200, {"data": [{"id": "tiny:latest"}, {"id": "jarvis-local:latest"}]})
         self.send(200, {"data": [{"id": "tiny:latest"}]}) if self.path == "/v1/models" else self.send(404, {"error": "not found"})
@@ -30,6 +41,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 with open(LOG, "a") as f: f.write(json.dumps({"auth": self.headers.get("authorization"), "body": body}) + "\n")
                 if os.path.exists(LOG + ".mode") and open(LOG + ".mode").read().strip() == "fail":
                     return self.send(500, {"error": {"message": "the model crashed"}})
+            if self.refused(): return
             if body.get("model") not in NAMES: return self.send(404, {"error": {"message": f"model '{body.get('model')}' not found"}})
             said = [m.get("content") for m in body.get("messages", []) if m.get("role") == "user"][-1]
             return self.send(200, {"choices": [{"message": {"role": "assistant", "content": "<think>let me see</think>\nlocal: " + str(said)[:80]}}],

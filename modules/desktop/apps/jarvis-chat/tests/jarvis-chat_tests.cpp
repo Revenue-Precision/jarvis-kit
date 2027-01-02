@@ -9956,7 +9956,12 @@ ApplicationWindow {
         QCOMPARE(problem.last().first().toString(), QString("That doesn't look like an API key."));
         QVERIFY(!models.saveKey("xai", "one\ntwo"));
         QVERIFY(!models.connectTool("xai", "--model", ""));
-        QCOMPARE(problem.last().first().toString(), QString("That model's name can't be used."));
+        QCOMPARE(problem.last().first().toString(),
+                 QString("That model's name can't be used. Type its id the way the service writes it, without spaces."));
+        // nor a model's display name in place of its id
+        QVERIFY(!models.connectTool("xai", "Grok Test 1", ""));
+        QCOMPARE(problem.last().first().toString(),
+                 QString("That model's name can't be used. Type its id the way the service writes it, without spaces."));
         QVERIFY(mk.calls().isEmpty());
         QVERIFY(models.saveKey("xai", "sk-new-456"));
         QTRY_VERIFY(settled());
@@ -10248,6 +10253,19 @@ ApplicationWindow {
         press("find-xai");
         QTRY_COMPARE(says("offer-xai", "description"), QString("It refused that key."));
         QVERIFY(!item("offered-xai"));
+        // ...in the service's own words when it gave some (xAI answers 400, and only its words say it is the key)
+        write(mk.dir + "/has.json", R"j({"ok": false, "models": [], "reason": "key", "why": "xAI's API refused that key: Incorrect API key provided.",
+                                        "said": "Incorrect API key provided.\nGet one at console.example."})j");
+        press("find-xai");
+        QTRY_COMPARE(says("offer-xai", "description"), QString("It refused that key: Incorrect API key provided. Get one at console.example."));
+        // ...and a key that belongs to another product says whose it is and where the right one comes from
+        write(mk.dir + "/has.json", R"j({"ok": false, "models": [], "reason": "key", "why": "That key is for Grok Build, not for xAI's API.",
+                                        "said": "Incorrect API key provided.", "key_for": "Grok Build", "key_starts": "xai-", "key_from": "console.x.ai"})j");
+        press("find-xai");
+        QTRY_COMPARE(says("offer-xai", "description"),
+                     QString("That key is for Grok Build. This service needs a key of its own: they start with xai- and come from console.x.ai."));
+        QVERIFY(!item("offered-xai"));
+        shot(window, "models-key-refused");
         // and one it takes: its models to choose from
         write(mk.dir + "/has.json", R"({"ok": true, "models": ["grok-4", "grok-3-mini"]})");
         write(mk.dir + "/has.code", "0");

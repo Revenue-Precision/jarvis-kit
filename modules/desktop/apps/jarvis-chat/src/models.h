@@ -40,7 +40,7 @@ class Models : public QObject {
     Q_PROPERTY(QStringList ready READ ready NOTIFY changed)      // found, not connected yet
     Q_PROPERTY(QString error READ error NOTIFY changed)          // why there is no overview
     Q_PROPERTY(QVariantMap tests READ tests NOTIFY changed)      // model name -> {ok, detail}: its last test
-    Q_PROPERTY(QVariantMap offers READ offers NOTIFY changed)    // tool -> {ok, models, reason, why}: what its server has
+    Q_PROPERTY(QVariantMap offers READ offers NOTIFY changed)    // tool -> {ok, models, reason, why, ...}: what its server has
 
 public:
     explicit Models(const ModelsPaths &paths = ModelsPaths::defaults(), QObject *parent = nullptr);

@@ -219,7 +219,7 @@ bool Models::connectTool(const QString &tool, const QString &model, const QStrin
     const QStringList args = connectArguments(tool, model.trimmed());
     if (args.isEmpty() || (!secret.isEmpty() && !validKey(secret))) {
         emit problem(!secret.isEmpty() && !validKey(secret) ? tr("That doesn't look like an API key.")
-                                                             : tr("That model's name can't be used."));
+                                                             : tr("That model's name can't be used. Type its id the way the service writes it, without spaces."));
         return false;
     }
     if (!begin("connect:" + tool))
@@ -335,6 +335,12 @@ bool Models::lookUp(const QString &tool, const QString &key) {
                     names << model.toString();
             offer = {{"ok", data.value("ok").toBool() && code == 0}, {"models", names},
                      {"reason", data.value("reason").toString()}, {"why", data.value("why").toString()}};
+            // about a key it refused: the server's own words, and whose key it is when it belongs to another product
+            for (const char *more : {"said", "key_for", "key_starts", "key_from"}) {
+                const QString text = data.value(QLatin1String(more)).toString().simplified().left(200);
+                if (!text.isEmpty())
+                    offer.insert(QLatin1String(more), text);
+            }
         }
         m_offers.insert(tool, offer);
         m_busy.clear();
