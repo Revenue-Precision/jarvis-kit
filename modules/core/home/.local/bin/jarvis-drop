@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""jarvis-drop: send photos and PDFs from your phone to this computer, over your own Wi-Fi.
+
+jarvis-drop            open it and show the code to scan
+jarvis-drop status     is it open, where files go and how many came today
+jarvis-drop close      shut it
+
+It closes by itself two hours after the last file. The address holds a long random code that stays the same, so it can be
+kept on the phone's home screen. It takes files in and never shows what's there. Set JARVIS_DROP_DIR in kit.env to choose
+the folder (default: ~/Downloads/From phone) and JARVIS_DROP_PORT for the port (default 53317, which Omarchy's firewall allows)."""
+import datetime, hmac, http.server, ipaddress, json, os, pathlib, re, secrets, shutil, socket, subprocess, sys, threading, time
+
+HOME = pathlib.Path.home()
+STATE = HOME / ".local/state/jarvis/drop"
+LIMIT, IDLE, UNIT = 60 * 1024 * 1024, 2 * 3600, "jarvis-drop"
+KINDS = ((b"\xff\xd8\xff", "jpg"), (b"\x89PNG\r\n\x1a\n", "png"), (b"%PDF-", "pdf"))
+
+
+def setting(name, default):
+    if os.environ.get(name):
+        return os.environ[name]
+    try:
+        found = re.findall(rf"^\s*(?:export\s+)?{name}=(.*)$", (HOME / ".config/jarvis/kit.env").read_text(), re.M)
+    except OSError:
+        found = []
+    value = found[-1].strip().strip("\"'") if found else ""
+    return value.replace("$HOME", str(HOME)) or default
+
+
+def folder():
+    return pathlib.Path(setting("JARVIS_DROP_DIR", str(HOME / "Downloads/From phone"))).expanduser()
+
+
+def address():
+    """The Wi-Fi or cable address, never a VPN's."""
+    out = subprocess.run(["ip", "-j", "-4", "addr", "show", "up"], capture_output=True, text=True).stdout
+    for net in json.loads(out or "[]"):
+        if re.match(r"(wl|en|eth)", net["ifname"]):
+            for a in net.get("addr_info", []):
+                if ipaddress.ip_address(a["local"]).is_private:
+                    return a["local"]
+    return None
+
+
+def token():
+    f = STATE / "token"
+    if not f.exists():
+        STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+        f.write_text(secrets.token_urlsafe(24))
+        f.chmod(0o600)
+    return f.read_text().strip()
+
+
+def kind(data):
+    for start, ext in KINDS:
+        if data.startswith(start):
+            return ext
+    if data[4:8] == b"ftyp":
+        return "heic" if data[8:12] in (b"heic", b"heix", b"mif1", b"msf1", b"hevc") else "mov" if data[8:12] == b"qt  " else "mp4"
+    return "webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else None
+
+
+def save(data, note=False):
+    ext = "txt" if note else kind(data)
+    if not ext:
+        return None
+    to = folder()
+    to.mkdir(parents=True, exist_ok=True)
+    for n in range(1, 1000):
+        f = to / f"{datetime.datetime.now():%Y-%m-%d %H%M%S}-{n}.{ext}"
+        try:
+            with open(f, "xb") as out:      # the name is ours, never the phone's
+                out.write(data)
+            return f
+        except FileExistsError:
+            continue
+
+
+class Door(http.server.BaseHTTPRequestHandler):
+    timeout = 60
+    last = time.time()
+
+    def log_message(self, *a):
+        pass
+
+    def end(self, code, body=b"", kind="text/plain"):
+        self.send_response(code)
+        for k, v in (("content-type", kind + "; charset=utf-8"), ("content-length", str(len(body))), ("cache-control", "no-store"), ("referrer-policy", "no-referrer"), ("x-content-type-options", "nosniff"),
+                     ("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src blob:; form-action 'none'; frame-ancestors 'none'")):
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def known(self):
+        return hmac.compare_digest(self.path.split("?")[0][1:].encode(), token().encode())
+
+    def do_GET(self):
+        self.end(200, PAGE.encode(), "text/html") if self.known() else self.end(404)
+
+    def do_POST(self):
+        self.close_connection = True
+        if not self.known():
+            return self.end(404)
+        size = self.headers.get("content-length", "")
+        if not size.isdigit() or not 0 < int(size) <= LIMIT:
+            return self.end(413)
+        data = self.rfile.read(int(size))
+        if len(data) != int(size):
+            return self.end(400)
+        note = self.path.endswith("?note")
+        if note and len(data) > 4000:
+            return self.end(413)
+        if not save(data, note):
+            return self.end(415)
+        Door.last = time.time()
+        self.end(201, b"ok")
+
+
+def serve():
+    host = address() or sys.exit("This computer isn't on Wi-Fi.")
+    server = http.server.ThreadingHTTPServer((host, int(setting("JARVIS_DROP_PORT", "53317"))), Door)
+    server.daemon_threads = True
+
+    def tidy():
+        while time.time() - Door.last < IDLE and address() == host:
+            time.sleep(20)
+        server.shutdown()
+    threading.Thread(target=tidy, daemon=True).start()
+    server.serve_forever()
+
+
+def is_open():
+    return subprocess.run(["systemctl", "--user", "is-active", "--quiet", UNIT]).returncode == 0
+
+
+def link():
+    return f"http://{address()}:{setting('JARVIS_DROP_PORT', '53317')}/{token()}"
+
+
+def today():
+    return len(list(folder().glob(f"{datetime.date.today()}*"))) if folder().exists() else 0
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "open"
+    if cmd == "serve":
+        return serve()
+    if cmd == "close":
+        subprocess.run(["systemctl", "--user", "stop", UNIT], stderr=subprocess.DEVNULL)
+        return print("Closed.")
+    if cmd == "status":
+        return print(f"{'Open' if is_open() else 'Closed'}. Files go to {folder()}. {today()} today.")
+    if cmd != "open":
+        return print(__doc__)
+    if not address():
+        sys.exit("This computer isn't on Wi-Fi.")
+    if not is_open():
+        subprocess.run(["systemd-run", "--user", "--collect", "--quiet", f"--unit={UNIT}", "-p", "MemoryMax=400M", sys.executable, os.path.realpath(__file__), "serve"], check=True)
+        for _ in range(30):
+            try:
+                socket.create_connection((address(), int(setting("JARVIS_DROP_PORT", "53317"))), 0.3).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            sys.exit("It didn't open. Something else may be using the port (LocalSend does while it's open).")
+    print(f"Open. Files go to {folder()}.\n{link()}")
+    if shutil.which("qrencode"):
+        code = STATE / "scan.png"
+        subprocess.run(["qrencode", "-s", "12", "-m", "3", "-o", str(code), link()], check=True)
+        code.chmod(0o600)
+        if "--quiet" not in sys.argv:
+            subprocess.Popen(["setsid", "-f", "xdg-open", str(code)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Send to Jarvis</title><meta name="apple-mobile-web-app-title" content="Jarvis">
+<style>
+:root{color-scheme:light dark;--bg:#e9ecf2;--top:#fff;--ink:#12151c;--soft:#566074;--line:#c9d0dd;--hot:#1f45e0;--ok:#1f45e0;--no:#c4312a}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1118;--top:#1a1f2b;--ink:#eef1f8;--soft:#9aa5bb;--line:#2b3344;--hot:#4a6dff;--ok:#8aa2ff;--no:#ff7a70}}
+*{box-sizing:border-box}body{margin:0;min-height:100dvh;background:var(--bg);color:var(--ink);font:17px/1.45 ui-rounded,system-ui,sans-serif;padding:max(32px,env(safe-area-inset-top)) 20px max(24px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:22px;max-width:560px;margin-inline:auto}
+h1{font-size:38px;line-height:1;letter-spacing:-.035em;font-weight:800;margin:0}
+label.b{display:flex;align-items:center;justify-content:center;min-height:76px;border-radius:22px;font-weight:700;font-size:20px;background:var(--hot);color:#fff;box-shadow:0 10px 24px -14px var(--hot)}
+label.b+label.b{margin-top:10px;min-height:58px;font-size:17px;background:var(--top);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+label.b:focus-within,button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}label.b:active,button:active{transform:scale(.985)}
+input{position:absolute;opacity:0;width:1px;height:1px}
+form{display:flex;gap:8px}textarea{flex:1;min-width:0;height:58px;padding:16px;border:1px solid var(--line);border-radius:18px;background:var(--top);color:inherit;font:inherit;resize:none}
+button{border:0;border-radius:18px;padding:0 20px;background:var(--ink);color:var(--bg);font:inherit;font-weight:700}
+#n{font-weight:700;font-variant-numeric:tabular-nums;min-height:25px}
+#g{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}#g div{aspect-ratio:1;border-radius:14px;background:var(--top) center/cover;opacity:.45;transition:opacity .25s;display:grid;place-items:end;padding:8px;font-size:13px;font-weight:700}
+#g div.ok{opacity:1;box-shadow:0 0 0 3px var(--ok)}#g div.no{opacity:1;box-shadow:0 0 0 3px var(--no)}
+footer{margin-top:auto;color:var(--soft);font-size:14px}
+</style>
+<h1>Send to Jarvis</h1>
+<div><label class="b">Take a photo<input id="c" type="file" accept="image/*" capture="environment"></label>
+<label class="b">Choose photos or PDFs<input id="f" type="file" accept="image/*,video/*,application/pdf" multiple></label></div>
+<form id="t"><textarea id="w" maxlength="1000" aria-label="A note to go with them" placeholder="Add a note"></textarea><button>Send</button></form>
+<div id="n" role="status" aria-live="polite"></div><div id="g"></div>
+<footer>Goes straight to your computer over your own Wi-Fi.</footer>
+<script>
+const $=i=>document.getElementById(i),n=$('n'),g=$('g');let ok=0,bad=0,left=0,q=Promise.resolve();
+const say=()=>{n.textContent=left?'Sending, '+left+' to go':ok+' sent'+(bad?'. '+bad+' didn\\u2019t go. Is it still open on the computer?':'')};
+const put=(body,d,u='')=>{left++;say();q=q.then(async()=>{let good=false;try{good=(await fetch(location.pathname+u,{method:'POST',body})).ok}catch{}if(d)d.className=good?'ok':'no';good?ok++:bad++;left--;say();return good});return q};
+for(const id of['c','f'])$(id).onchange=e=>{for(const f of[...e.target.files]){const d=document.createElement('div');if(f.type.startsWith('image/'))d.style.backgroundImage='url('+URL.createObjectURL(f)+')';else d.textContent=f.type==='application/pdf'?'PDF':'File';g.prepend(d);put(f,d)}e.target.value=''};
+$('t').onsubmit=async e=>{e.preventDefault();const v=$('w').value.trim();if(v&&await put(v,null,'?note'))$('w').value=''};
+</script></html>"""
+
+if __name__ == "__main__":
+    main()
