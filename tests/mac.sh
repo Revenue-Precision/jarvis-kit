@@ -201,9 +201,11 @@ check "...dismissing many at once: none fails and none is lost" "[ $rc = 0 ] && 
 check "pw-record is sox" "M '$S/pw-record' --rate 16000 --channels 1 '$T/a.wav'; grep -q 'sox -q -d -r 16000 -c 1 -b 16 $T/a.wav' '$FAKE_STATE/misc.log'"
 # the recorder keeps running after voice-command has gone: whoever waits for voice-command's output must not wait for it
 printf '#!/bin/bash\nsleep 3\n' > "$T/slow-sox"; chmod +x "$T/slow-sox"; mkdir -p "$T/slowbin"; cp "$T/slow-sox" "$T/slowbin/sox"
-s0=$(date +%s%N); env HOME="$H" JARVIS_OS_OVERRIDE=Darwin PATH="$T/slowbin:$FAKE:$PATH" JARVIS_HS="$FAKE/hs" "$B/voice-command" start 2>&1 | cat >/dev/null; took=$(( ($(date +%s%N) - s0) / 1000000 ))
+# PATH starts with the kit's shims and JARVIS_MAC_ENV is set, so jrun's env.sh leaves it alone: otherwise it puts Homebrew's
+# bin in front of the stand-in, the real sox records from the microphone and outlives the test.
+s0=$(date +%s%N); env HOME="$H" JARVIS_OS_OVERRIDE=Darwin JARVIS_MAC_ENV=1 PATH="$H/.local/share/jarvis/mac/shims:$T/slowbin:$H/.local/bin:$FAKE:$PATH" JARVIS_HS="$FAKE/hs" "$B/voice-command" start 2>&1 | cat >/dev/null; took=$(( ($(date +%s%N) - s0) / 1000000 ))
 check "hold-to-talk: starting to record hands back at once, with nothing left holding the caller's output (${took} ms)" "[ $took -lt 2000 ]"
-M "$B/jarvis-dismiss" >/dev/null 2>&1; pkill -f "$T/slowbin/sox" 2>/dev/null
+M "$B/jarvis-dismiss" >/dev/null 2>&1; pkill -f "$T/slowbin/sox" 2>/dev/null; pkill -KILL -f "sox .*$H/.local/state/voice-command/" 2>/dev/null   # a real sox ignores a plain kill
 check "macOS's own say keeps its options (say -v Daniel ...): Jarvis's say steps aside" "M env JARVIS_SYSTEM_SAY='$FAKE/sys-say' '$B/say' -v Daniel 'Build finished' && grep -qx 'sys-say -v Daniel Build finished' '$FAKE_STATE/misc.log'"
 : > "$FAKE_STATE/misc.log"; M env JARVIS_SYSTEM_SAY="$FAKE/sys-say" "$B/say" "-- done --" >/dev/null 2>&1
 check "...but one sentence that happens to start with a dash is Jarvis's to say (macOS's say would say nothing)" "! grep -q '^sys-say' '$FAKE_STATE/misc.log'"
