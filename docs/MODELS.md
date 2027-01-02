@@ -414,7 +414,105 @@ JARVIS_DO_ENGINE="codex"
 Research jobs, narrow jobs and jobs outside a repository still go to Claude, and so does everything while ChatGPT
 isn't connected. `--engine claude` keeps one job on Claude. Without the setting nothing changes.
 
-### 7. See what it saved
+### 7. Let another provider's model do the work, through Claude Code
+
+Some providers' servers speak the same language as Anthropic's (the Anthropic Messages API). Claude Code can be
+pointed at one of them, and then that provider's model works like a Claude model does: it reads the code in a folder,
+edits files, runs commands, uses your MCP servers and keeps a conversation. DeepSeek has such a server; for another
+provider, give its address with `--url`.
+
+```sh
+jarvis-models connect deepseek --agent --model <its strong model> --small-model <its light model>
+jarvis-models key deepseek          # paste the key when asked (or put DEEPSEEK_API_KEY in kit.env)
+jarvis-models test deepseek         # one small message to each of the two models
+```
+
+**You should see** `deepseek is connected`, then two ✓ lines from `test` and a line that says how it may act by
+itself. Then use it, by name:
+
+```sh
+jarvis-models code deepseek                                   # Claude Code itself on that model, in this folder
+jarvis-do --model deepseek --cwd ~/Work/shop "fix the failing checkout test"     # a background job
+jarvis-models rule 'do:routine:tidy' deepseek                 # every run of one feature
+```
+
+In Jarvis Chat it is in the model menu, under its label. `--small-model` is the provider's lighter model: Claude Code
+uses it for the small requests of a run (a title, a summary), which keeps a run cheap.
+
+- **Nothing goes there by itself.** The router never picks it, not even while Claude is at its usage limit: a call
+  names it, or a rule of yours does. `jarvis-models give` refuses it for the same reason.
+- **What it is sent leaves this computer and is paid per use:** the prompt, every file it reads and the result of
+  every tool it uses go to that provider, under your account with them. So does what Claude Code puts at the start
+  of every conversation: your CLAUDE.md files, and the names and descriptions of your skills and agents. Don't point
+  it at a folder or a tool whose contents that provider shouldn't see.
+- **Your Claude account's connectors aren't there** (Gmail, Calendar, Drive and the others you connected on
+  claude.ai): Claude Code switches them off when it isn't talking to Anthropic. The MCP servers set up on this
+  computer are there.
+- **Nobody checks what it does.** On Claude, the permission mode "auto" has each command looked at before it runs.
+  That check is Anthropic's and can't see a run on another provider, so Claude Code refuses every command in that
+  mode there. A model connected with `--agent` therefore says itself how it may act, in models.json:
+
+| Key | As connected | What it means |
+|---|---|---|
+| `permission_mode` | `acceptEdits` | Claude Code's mode for a call that came in "auto" (or with none): edits in the folder of the call are accepted; anything else needs a rule |
+| `sandbox` | `true` | its commands run inside the operating system's sandbox (on a Mac and on Linux), so they need nobody to allow them: they write only in the folder of the call, reach no network host, and can't read the kit's settings and keys (`~/.config/jarvis`) or Claude Code's own. Nor any `.env` file under your home folder. The tools that read files (Read, Grep, Glob) are kept out of all of those too, and out of `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc` and `~/.npmrc`, whatever the call allows. Instead of `true`, Claude Code's own `sandbox` settings, laid over those: `{"network": {"allowedDomains": ["github.com", "registry.npmjs.org"]}}` |
+| `allow` | none | tool rules it may use without being asked, as Claude Code writes them: `["mcp__hub", "Bash(gh pr view:*)"]`. An MCP server is allowed by its name (`mcp__<server>`) |
+| `deny` | none | tool rules it is never allowed, whoever calls it: `["mcp__vault"]` keeps a whole MCP server away from it |
+
+  A call that names its own mode (a background job has `acceptEdits` and its own list of tools; a read-only job is
+  narrower still) has already decided what it may do, so the model's mode and `allow` add nothing to it. It gets
+  narrower: its commands go inside the sandbox, and `deny` holds. A job that accepts edits still has its commands
+  run by themselves there (they can write nowhere but the job's folders and reach no network); a stricter call
+  doesn't. So `jarvis-do --model deepseek` builds and tests in its folder, minus the network, minus what you deny,
+  and minus mail and calendar. Give a job an MCP server with `--tools mcp__<server>`.
+- **It can still read other folders of yours.** The sandbox keeps it from writing outside the folder of the call
+  and from your keys and `.env` files, not from reading another project on this computer, and what it reads goes to
+  the provider. Where that matters, close more with Claude Code's own `sandbox` settings (`filesystem.denyRead`).
+  To have it look at one project and nothing else, use `jarvis-models review` (below).
+- **Without a sandbox it doesn't start.** Where the sandbox can't run (it needs `bubblewrap` and `socat` on Linux, and
+  isn't there on Windows), Claude Code refuses to start rather than run commands unchecked. Take `"sandbox"` out of
+  the model in models.json if you accept that; then only the tools you `allow` run.
+- **Jarvis Chat** runs its chats in the mode `JARVIS_PERMISSION_MODE` says ("auto" when it isn't set). With "auto"
+  the model's own way above is what counts; with another mode, that mode is kept and the chat only gets narrower.
+- Switch it off and on with `jarvis-models local off --name deepseek` / `on`; take it out with
+  `jarvis-models disconnect deepseek`. Built against Claude Code 2.1 and checked with DeepSeek's server.
+
+#### A review of one project, and nothing else
+
+To have such a model read one project without opening the rest of this computer to it:
+
+```sh
+jarvis-models review deepseek --cwd ~/Work/shop --dry-run     # what it would be handed; nothing is sent
+jarvis-models review deepseek --cwd ~/Work/shop               # the review, printed
+jarvis-models review deepseek --cwd ~/Work/shop --base main "the checkout code"   # only what changed since main
+jarvis-models review deepseek --cwd ~/Work/shop --out ~/shop-review.md            # also written to that file
+```
+
+**You should see** first what it gets (`gets a copy of ~/Work/shop: 412 files git tracks, 3.1 MB`), what was left
+out and where it goes, then the review: what must be fixed and what should be, each with its file and line.
+
+- **It gets a copy, not the folder.** The copy holds what git tracks in that folder and the new files git doesn't
+  ignore, as they are now. It is made in a temporary folder and deleted when the review is done. For part of a
+  project, point `--cwd` at a folder inside it. A folder git doesn't know is copied whole, minus `node_modules` and
+  the like.
+- **Keys stay behind.** Left out: `.env` files, key files by their name (`*.pem`, `id_rsa`, `credentials.json` ...),
+  any file with a private key or a provider's token inside, files over 1 MB, pictures and other files that aren't
+  text, links, and what git ignores. The first lines name them. A key written in a way the check doesn't know still
+  goes along with its file: `--dry-run` shows what is in the copy before anything is sent.
+- **It only reads, and only there.** Claude Code runs in the copy with its three tools that read files, kept to
+  that folder: no commands, no edits, no network, no MCP servers. Your own Claude setup isn't sent either (CLAUDE.md,
+  memory, skills, agents, plugins, hooks): the model gets the review's brief, your request and the files it opens.
+- **Any model Claude Code runs can review this way:** `jarvis-models review deep --cwd ...` is the same review on
+  Claude. A model that only answers a prompt can't open files, so it is refused.
+- **You can see what it opened.** In a terminal each file is named as the model opens it, and the last line says how
+  many of the files it opened. `--json` gives a program the review with what was handed over, what was left out
+  and the list of files it opened.
+- It is one call, written in the usage file as `review:<name>`. A large project takes a while (a provider's strong
+  model took eleven minutes on 229 files); after 30 minutes it is stopped (`--timeout SECONDS` changes that).
+- It needs a Claude Code that knows `--restricted` (checked with 2.1.358). An older one is refused with a line that
+  says to update it: the review is never run another, wider way.
+
+### 8. See what it saved
 
 ```sh
 jarvis-models savings          # the last 7 days (jarvis-models savings 30 for a month)
@@ -431,8 +529,9 @@ when a tool reports them); it can't know how much of your Claude plan's allowanc
   who gets what. A call that asks for the local model by name is never sent anywhere else.
 - **Each tool runs in an empty folder of its own**, and codex in its read-only mode: it is handed the prompt, not
   your files. The one exception is a code job you hand to ChatGPT yourself (section 6).
-- **Jarvis Chat's model menu** still offers Claude, Gemini (Antigravity) and a local model run through Claude Code.
-  The other tools answer one prompt at a time, with no thread for a chat to stay on, so they aren't in that menu.
+- **Jarvis Chat's model menu** still offers Claude, Gemini (Antigravity) and a local model run through Claude Code,
+  and now a model Claude Code runs on another provider's server (section 7). The other tools answer one prompt at a
+  time, with no thread for a chat to stay on, so they aren't in that menu.
 - **A local model, two ways.** `jarvis-models connect ollama` talks to it directly: light and quick, for answers
   only (this section). `jarvis-models local on` (the section above) runs it inside Claude Code, which can let it use
   tools if you say so, but sends it a much longer prompt. You can have both.
@@ -593,7 +692,12 @@ echo "Summarise this in a line: ..." | jarvis-models route --json --tools none
   that asks for the model on this computer is never sent anywhere else, whatever the task, the rules or
   `override_callers` say. `why` says so when it isn't answering.
 - `env` is what Claude Code needs in its environment for that model: empty for Claude, and for a local model
-  `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, an empty `ANTHROPIC_API_KEY` and the model variables.
+  `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, an empty `ANTHROPIC_API_KEY` and the model variables. For a model on
+  another provider's server the token is your key for it: keep the answer out of logs.
+- `args`, only for a model on another provider's server: more options for Claude Code, to put after your own (the
+  last one of a kind is the one it takes). They say how it may act there; which ones you get depends on the
+  `--permission-mode` you pass (section 7 of "More than Claude"). `--asked` with such a model's name always answers
+  that model.
 - `changed` says the model to use differs from `asked`. `routing` is the mode in models.json: `route` always answers
   what the router would pick; whether Jarvis's own calls follow it is up to that mode.
 - It never fails its caller: on any error it exits 0 with the model that was asked for, and says why.

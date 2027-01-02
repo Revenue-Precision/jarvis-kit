@@ -361,7 +361,10 @@ def from_jobs(sn):
         except Exception:
             pass
     cutoff = max(now() - 48 * 3600, sn.get("_since", 0))
-    for d in sorted(JOBS.iterdir(), reverse=True)[:60]:
+    def _when(d):   # job folders start with month and day (1231-..., 0101-...): by name January sorts below December
+        try: return d.stat().st_mtime
+        except OSError: return 0
+    for d in sorted(JOBS.iterdir(), key=_when, reverse=True)[:60]:
         jf = d / "job.json"
         try:
             if jf.stat().st_mtime < cutoff: continue

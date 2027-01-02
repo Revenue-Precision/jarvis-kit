@@ -30,6 +30,20 @@
   jarvis-models has <tool> [--url U] [--key-stdin] [--json]
                                           the models that tool's server says it has. --key-stdin: ask with the API
                                           key read from stdin (used for this one question, kept nowhere)
+  jarvis-models connect <provider> --agent --model M [--small-model S] [--name N] [--url U] [--key-env VAR]
+                                          let Claude Code run that provider's model: it reads the code, edits files
+                                          and uses tools, like a Claude model (deepseek, or any provider whose server
+                                          speaks the Anthropic Messages API, with --url). Nothing goes there by
+                                          itself: its name does (jarvis-do --model N, Jarvis Chat's menu), or a rule
+  jarvis-models code <name> [options]     Claude Code on that model, in this folder, for you (the options are
+                                          Claude Code's own)
+  jarvis-models review <name> [--cwd FOLDER] [--base BRANCH] [--out FILE] [--dry-run] [--json] ["what to look at"]
+                                          that model reviews the code of one project (this folder, or --cwd). It gets
+                                          a copy of that folder and nothing else on this computer: what git tracks
+                                          there, without files that hold keys, and it only reads (no commands, no
+                                          edits, no network, none of your own Claude setup). --base: only what
+                                          changed since that branch or commit. --dry-run: say what it would get,
+                                          send nothing. The review is printed (--out: also written to that file)
   jarvis-models disconnect <name>         take one out again
   jarvis-models key <name> [--forget]     keep an API key for that model (read from stdin, never shown or printed)
   jarvis-models give <name> <type...|anything|nothing> [--up-to simple|standard|complex]
@@ -65,6 +79,14 @@ Everything is in ~/.config/jarvis/models.json, which is yours: the kit writes it
               "images": false, "env": {...}}. rank says how strong a model is (higher is stronger).
               "chat": "plain" on a local model: in Jarvis Chat it only answers (no tools, no files, a short
               system prompt), which is what makes a small model quick and keeps it from trying commands.
+              engine "local" with a "provider" is Claude Code pointed at that provider's server instead (connect
+              --agent): it needs a key ("key_env", or jarvis-models key), is paid per use, and is never picked by
+              the router itself. "small_model": the provider's lighter model, for a run's small background
+              requests. How it may act when nobody is there to ask: "permission_mode" (acceptEdits, dontAsk, ...:
+              Claude Code's; its mode "auto" can't check a run on another provider, so it refuses every command),
+              "sandbox": true (commands run in the operating system's sandbox: they write only in the folder of
+              the call, reach no network and can't read the kit's keys; or Claude Code's own "sandbox" settings,
+              laid over those), "allow" and "deny": lists of tool rules ("mcp__hub", "Bash(git push:*)").
               Your other AI tools only read a prompt and answer (no tools of Jarvis's, no connectors, no earlier
               conversation): engine "api" is a server that speaks the OpenAI chat-completions API ({"url", "key_env"};
               one on this computer needs no key), "codex", "gemini" and "agy" are those command-line tools, "cli" is
@@ -136,6 +158,19 @@ KIT_ENGINES = ("claude", "local")   # run by Claude Code: as it is, or pointed a
 RUN_ENGINES = ("api", "codex", "gemini", "agy", "cli")
 COSTS = ("free", "plan", "metered")   # on this computer; a subscription with its own allowance; paid per use
 KEYS = HOME / ".config/jarvis/keys"   # one file per model that needs an API key, readable by you only
+# How Claude Code may act when it runs a model on a provider's server ("permission_mode"), and what "sandbox": true
+# stands for: its commands run inside the operating system's sandbox, so nobody has to allow each one. They write
+# only in the folder of the call, reach no network host that isn't listed, and can't read the kit's settings and keys.
+PERMISSION_MODES = ("acceptEdits", "dontAsk", "default", "manual", "plan", "bypassPermissions")
+KEPT_AWAY = ("~/.config/jarvis", "~/.claude.json", "~/.claude/settings.json", "~/.claude/.credentials.json",   # the kit's keys, Claude Code's
+             "~/**/.env", "~/**/.env.*")                                                                        # and every project's
+SANDBOX = {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False, "failIfUnavailable": True,
+           "network": {"allowedDomains": [], "strictAllowlist": True}, "filesystem": {"denyRead": list(KEPT_AWAY)}}
+# ...and the same for the tools that read files (Read, Grep, Glob), which the sandbox doesn't cover and which a caller may
+# have allowed everywhere: those places, and where other keys usually are. As Claude Code writes a rule for a path.
+NO_READ = ("Read(~/.config/jarvis/**)", "Read(~/.claude.json)", "Read(~/.claude/settings.json)", "Read(~/.claude/.credentials.json)",
+           "Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.gnupg/**)", "Read(~/.config/gh/**)", "Read(~/.netrc)", "Read(~/.npmrc)",
+           "Read(~/**/.env)", "Read(~/**/.env.*)", "Read(**/.env)", "Read(**/.env.*)")
 REST_SECONDS = 3600                 # after a tool said its own limit was reached, leave it alone this long
 RUN_TIMEOUT = 300
 WORK_TIMEOUT = 14400   # run --cwd: one of your tools at work in a folder (a jarvis-do job)
@@ -284,10 +319,15 @@ class Config:
             return False
         return v is True if self.engine(name) == "local" else v is not False
 
+    def remote(self, name):
+        """Claude Code runs it on a provider's server (engine "local" with a "provider"): it needs a key, is paid per
+        use, and what it is sent leaves this computer. Nothing goes there by itself: a call names it, or a rule does."""
+        return self.engine(name) == "local" and bool(self.models[name].get("provider"))
+
     def here(self, name):
         """It runs on this computer: nothing sent to it leaves."""
         if self.engine(name) == "local":
-            return True
+            return not self.remote(name)
         hp = host_port(self.url(name))
         return self.engine(name) == "api" and bool(hp) and hp[0] in HERE
 
@@ -297,7 +337,7 @@ class Config:
             return c
         if self.here(name):
             return "free"
-        return "metered" if self.engine(name) == "api" else "plan"
+        return "metered" if self.engine(name) in ("api", "local") else "plan"
 
     def takes(self, name):
         """(types, tiers): the tasks this model is given ahead of Claude, or None when it is given none."""
@@ -384,10 +424,13 @@ class Config:
         env = {}
         if self.engine(name) == "local":
             mid = self.model_id(name)
-            env = {"ANTHROPIC_BASE_URL": self.url(name), "ANTHROPIC_AUTH_TOKEN": str(m.get("token") or "local"),
+            # "small_model": the provider's lighter model, for the small background requests of a run
+            small = (str(m.get("small_model") or "").strip() if self.remote(name) else "") or mid
+            token = str(m.get("token") or "") or (self.key(name)[0] if self.remote(name) else "") or "local"
+            env = {"ANTHROPIC_BASE_URL": self.url(name), "ANTHROPIC_AUTH_TOKEN": token,
                    "ANTHROPIC_API_KEY": "",
                    # every request of that run goes to the local model, the small background ones too
-                   "ANTHROPIC_MODEL": mid, "ANTHROPIC_DEFAULT_HAIKU_MODEL": mid, "ANTHROPIC_DEFAULT_SONNET_MODEL": mid,
+                   "ANTHROPIC_MODEL": mid, "ANTHROPIC_DEFAULT_HAIKU_MODEL": small, "ANTHROPIC_DEFAULT_SONNET_MODEL": mid,
                    "ANTHROPIC_DEFAULT_OPUS_MODEL": mid, "CLAUDE_CODE_SUBAGENT_MODEL": mid,
                    # no update checks, telemetry or error reports from a run that is meant to stay on this computer
                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
@@ -396,6 +439,43 @@ class Config:
                 if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(k)) and isinstance(v, (str, int, float)) and "\n" not in str(v):
                     env[str(k)] = str(v)
         return env
+
+    def args_for(self, name, mode=""):
+        """More arguments for Claude Code when it runs this model, to go after the caller's own. Only a model on a
+        provider's server has any. mode: the permission mode the call has.
+        A call in the mode "auto" (or none) leaves what it may do to Claude's classifier, which can't check a run on
+        another provider: every command would be refused. So the model's own way stands in: "permission_mode",
+        "sandbox" (true, or Claude Code's own sandbox settings, laid over the kit's: commands run by themselves, but
+        inside it) and "allow" (tool rules: "mcp__hub", "Bash(gh pr view:*)").
+        A call that names another mode has decided what it may do (a job's list of tools, a read-only job): the
+        model's mode and "allow" add nothing to that. It gets narrower: its commands go inside the sandbox, and "deny"
+        holds. In "acceptEdits" (a background job: edits in its folders are accepted already) a command inside the
+        sandbox still runs by itself, as it can write nowhere else and reach no network; in a stricter mode it doesn't.
+        With the sandbox, the tools that read files are kept out of the kit's keys, the usual places of other keys
+        and every .env file."""
+        if not self.remote(name):
+            return []
+        m, args = self.models[name], []
+        own = (mode or "").strip() in ("", "auto")
+
+        def rules(key):
+            return [r.strip() for r in m[key] if isinstance(r, str) and r.strip() and "\n" not in r] \
+                if isinstance(m.get(key), list) else []
+
+        if own and m.get("permission_mode") in PERMISSION_MODES:
+            args += ["--permission-mode", m["permission_mode"]]
+        box = m.get("sandbox")
+        if box is True or isinstance(box, dict):
+            box = laid_over(SANDBOX, box if isinstance(box, dict) else {})
+            if not own and (mode or "").strip() != "acceptEdits":
+                box["autoAllowBashIfSandboxed"] = False
+            args += ["--settings", json.dumps({"sandbox": box}, separators=(",", ":"), ensure_ascii=True)]
+        if own and rules("allow"):
+            args += ["--allowedTools", *rules("allow")]
+        never = (list(NO_READ) if isinstance(box, dict) else []) + rules("deny")
+        if never:
+            args += ["--disallowedTools", *never]
+        return args
 
     # -- for writing: the file as it is, or the kit's defaults when there is none
     def editable(self):
@@ -415,6 +495,14 @@ def glob_match(globs, feature):
         return feature
     hits = [g for g in globs if fnmatch.fnmatchcase(feature, g)]
     return max(hits, key=lambda g: (len(g.replace("*", "").replace("?", "")), g)) if hits else None
+
+
+def laid_over(base, more):
+    """base with more on top: a list or a value of more replaces base's, a dictionary is gone into."""
+    out = dict(base)
+    for k, v in more.items():
+        out[k] = laid_over(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
 
 
 # ---------------------------------------------------------------------------------------------- is a local server there?
@@ -460,6 +548,12 @@ def available(cfg, name):
     eng = cfg.engine(name)
     if eng == "claude":
         return True, ""
+    if eng == "local" and cfg.remote(name):
+        if not host_port(cfg.url(name)):
+            return False, f"its address isn't a web address ({cfg.url(name) or 'none set'})"
+        if not (cfg.models[name].get("token") or cfg.key(name)[0]):
+            return False, cfg.key(name)[1]
+        return rested(cfg, name)
     if eng == "local":
         return reachable(cfg.url(name))
     if eng == "api":
@@ -482,7 +576,7 @@ def rest_key(cfg, name):
     it: they share one sign-in and one allowance), or that one model of an API."""
     if cfg.here(name):
         return cfg.url(name)
-    return f"model:{name}" if cfg.engine(name) == "api" else f"tool:{cfg.command(name)}"
+    return f"model:{name}" if cfg.engine(name) in ("api", "local") else f"tool:{cfg.command(name)}"
 
 
 def rested(cfg, name):
@@ -669,6 +763,8 @@ def decide(cfg, text, feature="", asked="", tools="", permission_mode="", engine
                    "env": cfg.env_for(name)}
             if cfg.url(name):
                 out["url"] = cfg.url(name)
+            if cfg.args_for(name, permission_mode):   # a model on a provider's server: how Claude Code may act (put last)
+                out["args"] = cfg.args_for(name, permission_mode)
             if cfg.engine(name) == "local" and cfg.models[name].get("chat") == "plain":
                 out["plain"] = True   # Jarvis Chat: this model only answers (no tools, a short system prompt)
             if cfg.engine(name) in RUN_ENGINES and runs == "all":   # not Claude Code's to run: `jarvis-models run` does
@@ -693,6 +789,8 @@ def decide(cfg, text, feature="", asked="", tools="", permission_mode="", engine
             return "Claude is at its usage limit" if eng == "claude" else f"{eng} is left out of this call"
         if lock and eng != lock:
             return f"it isn't a {lock} model"
+        if lock == "local" and cfg.remote(name):
+            return "it runs on a provider's server, not on this computer"
         if not lock and eng not in KIT_ENGINES:
             if eng not in RUN_ENGINES:
                 return f"Jarvis's own calls can't run a {eng} model"
@@ -732,7 +830,7 @@ def decide(cfg, text, feature="", asked="", tools="", permission_mode="", engine
         base = cfg.table.get("default") or {}
         out = []
         if lock:
-            pool = by_rank([n for n in cfg.models if cfg.engine(n) == lock])
+            pool = by_rank([n for n in cfg.models if cfg.engine(n) == lock and not cfg.remote(n)])
             if row.get(tier) in pool:
                 out.append(row[tier])
             if pool:
@@ -742,7 +840,7 @@ def decide(cfg, text, feature="", asked="", tools="", permission_mode="", engine
         ahead = []
         if tier in cfg.local_tiers and any(fnmatch.fnmatchcase(kind, t) for t in cfg.local_types) \
                 and (cfg.local_tools == "any" or not needs_tools):
-            ahead += [n for n in cfg.models if cfg.engine(n) == "local" and cfg.enabled(n)]
+            ahead += [n for n in cfg.models if cfg.here(n) and cfg.engine(n) == "local" and cfg.enabled(n)]
         others = [n for n in cfg.models if cfg.engine(n) in RUN_ENGINES and cfg.enabled(n)] \
             if runs == "all" and not needs_tools and not needs_images else []
         named = {}   # your other tools that take this kind of task: does its "takes" name the type itself?
@@ -759,7 +857,7 @@ def decide(cfg, text, feature="", asked="", tools="", permission_mode="", engine
             # for this tier first, then the cheapest, then the one nearest to what the task needs. One that is paid
             # per use only when you gave it work ("takes").
             spare = [n for n in others if n not in named and (cfg.cost(n) != "metered" or cfg.takes(n))]
-            spare += [n for n in cfg.models if cfg.engine(n) == "local" and cfg.enabled(n) and n not in ahead]
+            spare += [n for n in cfg.models if cfg.here(n) and cfg.engine(n) == "local" and cfg.enabled(n) and n not in ahead]
             need = ti + 1
             out += sorted(spare, key=lambda n: ((cfg.rank(n) or 0) < need, COSTS.index(cfg.cost(n)), abs((cfg.rank(n) or 0) - need)))
             notes.append("Claude is at its usage limit, so only your other models were considered")
@@ -777,6 +875,12 @@ def decide(cfg, text, feature="", asked="", tools="", permission_mode="", engine
         ok, no = available(cfg, asked_name)
         return result(asked_name, f"{judged}; it asks for {asked_name}, a model on this computer, and such a call is "
                                   "never sent anywhere else" + ("" if ok else f" (but {no})"))
+    # ...and so does a call that names a model on a provider's server: whoever names it (you, in Jarvis Chat's menu or
+    # with jarvis-do --model) chose to send it there, and the router never does by itself.
+    if asked_name and cfg.remote(asked_name) and not (engine or "").strip():
+        ok, no = available(cfg, asked_name)
+        return result(asked_name, f"{judged}; it asks for {asked_name} by name, so that is the one it gets"
+                                  + ("" if ok else f" (but {no})"))
     # ...and so does a call that names another of your tools: Claude Code couldn't run that model anyway.
     if asked_name and cfg.engine(asked_name) in RUN_ENGINES and not (engine or "").strip() and not resumes:
         ok, no = available(cfg, asked_name)
@@ -892,7 +996,10 @@ def in_words(r, cfg):
         lines = [f"Model: {r['model'] or 'whatever Claude Code is set to'} (the model its script asks for)"]
     lines.append(f"Task:  {r['type']}, {r['tier']}")
     lines.append(f"Why:   {r['why']}")
-    if r["engine"] == "local" or (r["name"] in cfg.models and cfg.here(r["name"])):
+    if r["name"] in cfg.models and cfg.remote(r["name"]):
+        lines.append(f"       Claude Code runs it on {cfg.models[r['name']].get('provider')}'s server ({r.get('url', '')}): the "
+                     "prompt, and what it reads while it works, go there. It is paid per use.")
+    elif r["engine"] == "local" or (r["name"] in cfg.models and cfg.here(r["name"])):
         lines.append(f"       It runs on this computer ({r.get('url', '')}): the prompt and the answer stay here.")
     elif r.get("run") == "direct":
         lines.append("       It is one of your other tools: it gets the prompt and nothing else, and only when the call "
@@ -955,8 +1062,10 @@ def listing(cfg):
         t = cfg.takes(n)
         if t and cfg.engine(n) in RUN_ENGINES:
             m["takes"] = {"types": t[0], "tiers": t[1]}
-        if cfg.engine(n) == "api" and not cfg.here(n):   # it needs an API key: where that is ("": nowhere yet)
+        if (cfg.engine(n) == "api" and not cfg.here(n)) or cfg.remote(n):   # it needs an API key: where that is ("": nowhere yet)
             m["key"] = cfg.key_from(n)
+        if cfg.remote(n):   # Claude Code runs it on that provider's server, with tools
+            m["provider"] = str(cfg.models[n].get("provider"))
         if not ok:
             m["why"] = why
         models.append(m)
@@ -988,10 +1097,17 @@ def cmd_list(argv):
     print("Which model takes what (type: simple / standard / complex):")
     for t, row in data["table"].items():
         print(f"  {t:<10} {' / '.join(str(row.get(x, '-')) for x in TIERS)}")
-    locals_on = [m["name"] for m in data["models"] if m["engine"] == "local" and m["enabled"]]
+    locals_on = [m["name"] for m in data["models"] if m["engine"] == "local" and m["enabled"] and m["here"]]
     if locals_on:
         print(f"  {', '.join(locals_on)} takes {' and '.join(cfg.local_tiers)} tasks"
               + (" that use no tools" if cfg.local_tools == "none" else "") + " while it answers.")
+    away = [m for m in data["models"] if m.get("provider") and m["enabled"]]
+    if away:
+        print("Run by Claude Code on a provider's server (they read files and use tools; paid per use). Nothing goes "
+              "there by itself: name one (jarvis-do --model NAME, Jarvis Chat's menu, jarvis-models code NAME) or "
+              "give it a rule:")
+        for m in away:
+            print(f"  {m['name']:<13} {m['label']}")
     takers = [m for m in data["models"] if m.get("takes") and m["enabled"]]
     if takers:
         print("Ahead of Claude, when a call needs nothing but an answer (cheapest first; jarvis-models give):")
@@ -1075,26 +1191,31 @@ def cmd_local(argv):
         models = d.setdefault("models", {})
         if not isinstance(models, dict):
             return (f"\"models\" in {home_short(c.path)} isn't a list of models. Fix it first.", 1)
-        name = o.get("name") or next((n for n, m in models.items() if isinstance(m, dict) and m.get("engine") == "local"), "local")
+        name = o.get("name") or next((n for n, m in models.items() if isinstance(m, dict) and m.get("engine") == "local"
+                                      and not m.get("provider")), "local")
         m = models.get(name)
         if not isinstance(m, dict):
             m = models[name] = json.loads(json.dumps(DEFAULTS["models"]["local"]))
         elif m.get("engine") != "local":
             return (f"{name} is a {m.get('engine') or 'claude'} model, not a local one.", 1)
+        away = bool(m.get("provider"))   # Claude Code runs it on a provider's server: only switched on or off here
         if o.get("model"):
             m["model"] = o["model"]
-            m["label"] = f"Local ({o['model']}, on this computer)"
+            m["label"] = f"{o['model']} ({m['provider']}, through Claude Code)" if away else f"Local ({o['model']}, on this computer)"
         if o.get("url"):
             m["url"] = o["url"].rstrip("/")
         m["enabled"] = on
-        picked.update(name=name, model=m.get("model"), url=m.get("url"), routing=d.get("routing"))
+        picked.update(name=name, model=m.get("model"), url=m.get("url"), routing=d.get("routing"), away=away)
         if not on:
-            return f"{name} is off: nothing goes to the model on this computer."
+            return f"{name} is off: nothing goes to " + (f"{m.get('model')}." if away else "the model on this computer.")
         return f"{name} is on: {m.get('model')} at {m.get('url')}."
 
     cfg, rc = edit(change)
     if rc or not on:
         return rc
+    if picked["away"]:
+        print(f"Check it: jarvis-models test {picked['name']}")
+        return 0
     ok, _ = reachable(picked["url"], fresh=True)
     if ok:
         print(f"Something answers there. Check the model itself: jarvis-models test {picked['name']}")
@@ -1135,6 +1256,8 @@ def http_json(url, body=None, headers=None, timeout=5):
 def test_local(cfg, name):
     """Lines to print, and whether it works."""
     url, mid = cfg.url(name), cfg.model_id(name)
+    if cfg.remote(name):
+        return test_provider(cfg, name)
     token = str(cfg.models[name].get("token") or "local")
     out = [f"{name}: {mid} at {url}"]
     if not cfg.enabled(name):
@@ -1175,6 +1298,44 @@ def test_local(cfg, name):
     return out, False
 
 
+def test_provider(cfg, name):
+    """The same for a model Claude Code runs on a provider's server: one small message, the way Claude Code sends it."""
+    url, mid, who = cfg.url(name), cfg.model_id(name), cfg.models[name].get("provider")
+    out = [f"{name}: {mid} at {url} ({who}, through Claude Code)"]
+    if not cfg.enabled(name):
+        out.append(f"  it is switched off (jarvis-models local on --name {name})")
+    key = str(cfg.models[name].get("token") or "") or cfg.key(name)[0]
+    if not key:
+        out.append(f"  ✗ {cfg.key(name)[1]}")
+        return out, False
+    ask = [mid] + ([str(cfg.models[name]["small_model"])] if cfg.models[name].get("small_model") else [])
+    for model in ask:
+        status, data = http_json(f"{url}/v1/messages", timeout=120,
+                                 body={"model": model, "max_tokens": 16, "messages": [{"role": "user", "content": "Say ok."}]},
+                                 headers={"authorization": f"Bearer {key}", "x-api-key": key, "anthropic-version": "2023-06-01"})
+        if status == 200 and isinstance(data, dict) and isinstance(data.get("content"), list):
+            said = " ".join(str(b.get("text", "")) for b in data["content"] if isinstance(b, dict)).strip()
+            out.append(f"  ✓ {model} answered the way Claude Code talks to it" + (f": \"{said[:60]}\"" if said else ""))
+            continue
+        detail = (json.dumps(data) if not isinstance(data, str) else data)[:200]
+        if status in (401, 403):
+            out.append(f"  ✗ {who} refused the key ({status}). Give it the right one: jarvis-models key {name}")
+        elif status == 404:
+            out.append(f"  ✗ {model}: no such model there, or that address doesn't speak the Anthropic Messages API "
+                       f"(/v1/messages): {detail}")
+        elif status == 0:
+            out.append(f"  ✗ it didn't answer in time ({data})")
+        else:
+            out.append(f"  ✗ it answered with an error ({status}): {detail}")
+        return out, False
+    box = cfg.models[name].get("sandbox")
+    out.append("  how it may act by itself: " + (cfg.models[name].get("permission_mode") or "as the call says")
+               + (", its commands inside the sandbox, no reading of your keys" if box is True or isinstance(box, dict) else "")
+               + (f", allowed: {', '.join(map(str, cfg.models[name]['allow']))}" if isinstance(cfg.models[name].get("allow"), list) and cfg.models[name]["allow"] else "")
+               + (f", never: {', '.join(map(str, cfg.models[name]['deny']))}" if isinstance(cfg.models[name].get("deny"), list) and cfg.models[name]["deny"] else ""))
+    return out, True
+
+
 def cmd_test(argv):
     cfg = Config()
     if cfg.error:
@@ -1188,7 +1349,13 @@ def cmd_test(argv):
         eng = cfg.engine(n)
         if eng == "local":
             if not names and not cfg.enabled(n):
-                print(f"{n}: {cfg.model_id(n)} is switched off (jarvis-models local on)")
+                print(f"{n}: {cfg.model_id(n)} is switched off (jarvis-models local on{' --name ' + n if cfg.remote(n) else ''})")
+                continue
+            if not names and cfg.remote(n):   # paid per use: only when asked by name
+                ok, why = available(cfg, n)
+                print(f"{n}: {cfg.model_id(n)} through Claude Code on {cfg.models[n].get('provider')}'s server "
+                      + (f"(jarvis-models test {n} makes one small call)" if ok else f"✗ {why}"))
+                bad += not ok
                 continue
             lines, ok = test_local(cfg, n)
             print("\n".join(lines))
@@ -1328,10 +1495,10 @@ def cmd_doctor(argv):
     if cfg.error:
         print(f"{cfg.error}: model routing stays off until it is fixed")
         return 3
-    local = [n for n in cfg.models if cfg.engine(n) == "local" and cfg.enabled(n)]
+    local = [n for n in cfg.models if cfg.engine(n) == "local" and cfg.enabled(n) and cfg.here(n)]
     said = {"off": "routing off (every call uses the model its script asks for)", "suggest": "routing suggests only",
             "on": "routing on"}[cfg.routing]
-    more = [n for n in cfg.models if cfg.engine(n) in RUN_ENGINES and cfg.enabled(n)]
+    more = [n for n in cfg.models if (cfg.engine(n) in RUN_ENGINES or cfg.remote(n)) and cfg.enabled(n)]
     rc = 0
     for n in local:
         ok, why = reachable(cfg.url(n))
@@ -1381,7 +1548,8 @@ API_TOOLS = {
                "key_env": "GEMINI_API_KEY"},
     "mistral": {"what": "Mistral's API", "url": "https://api.mistral.ai/v1", "key_env": "MISTRAL_API_KEY"},
     "groq": {"what": "Groq's API", "url": "https://api.groq.com/openai/v1", "key_env": "GROQ_API_KEY"},
-    "deepseek": {"what": "DeepSeek's API", "url": "https://api.deepseek.com/v1", "key_env": "DEEPSEEK_API_KEY"},
+    "deepseek": {"what": "DeepSeek's API", "url": "https://api.deepseek.com/v1", "key_env": "DEEPSEEK_API_KEY",
+                 "agent_url": "https://api.deepseek.com/anthropic"},
     "openrouter": {"what": "OpenRouter", "url": "https://openrouter.ai/api/v1", "key_env": "OPENROUTER_API_KEY"},
     "xai": {"what": "xAI's API", "url": "https://api.x.ai/v1", "key_env": "XAI_API_KEY"},
     "api": {"what": "any other server that speaks the OpenAI chat API (--url)", "url": ""},
@@ -1427,7 +1595,8 @@ def connected_as(cfg, tool):
     if tool in CLI_TOOLS:
         return [n for n in cfg.models if cfg.engine(n) == tool]
     url = API_TOOLS.get(tool, {}).get("url")
-    return [n for n in cfg.models if cfg.engine(n) == "api" and url and api_base(cfg.url(n)) == url]
+    return [n for n in cfg.models if (cfg.engine(n) == "api" and url and api_base(cfg.url(n)) == url)
+            or (cfg.remote(n) and cfg.models[n].get("provider") == tool)]
 
 
 def connect_overview(cfg):
@@ -1497,8 +1666,9 @@ def connect_data(cfg):
         if p.get("key_env"):
             tools.append(entry(t, "key", p["what"], connected_as(cfg, t), url=p["url"], key_env=p["key_env"]))
     tools.append(entry("api", "other", API_TOOLS["api"]["what"],
-                       [n for n in cfg.models if cfg.engine(n) in RUN_ENGINES and n not in taken], url=""))
-    local = [{**m, "has": offers(api_base(m.get("url", "")), m["available"])} for m in data["models"] if m["engine"] == "local"]
+                       [n for n in cfg.models if (cfg.engine(n) in RUN_ENGINES or cfg.remote(n)) and n not in taken], url=""))
+    local = [{**m, "has": offers(api_base(m.get("url", "")), m["available"])} for m in data["models"]
+             if m["engine"] == "local" and not m.get("provider")]
     out = {"routing": cfg.routing, "tools": tools, "local": local,
            "claude": [m for m in data["models"] if m["engine"] == "claude"],
            "ready": [e["tool"] for e in tools if e["group"] in ("plan", "here") and e["found"] and not e["models"]],
@@ -1553,7 +1723,8 @@ def cmd_has(argv):
 
 
 def cmd_connect(argv):
-    o, rest_ = take(argv, "--model", "--name", "--url", "--key-env", "--rank", flags=("--all", "--one-of-many", "--json"))
+    o, rest_ = take(argv, "--model", "--name", "--url", "--key-env", "--rank", "--small-model",
+                    flags=("--all", "--one-of-many", "--json", "--agent"))
     cfg = Config()
     if o.get("json"):
         print(json.dumps(connect_data(cfg), ensure_ascii=False))
@@ -1576,6 +1747,10 @@ def cmd_connect(argv):
     if len(rest_) != 1 or (tool not in CLI_TOOLS and tool not in API_TOOLS):
         return say_err(f"jarvis-models connect: no tool called {' '.join(rest_)}. One of: {', '.join(list(CLI_TOOLS) + list(API_TOOLS))}", 2)
     add, notes = {}, []
+    if o.get("agent") and (tool in CLI_TOOLS or tool in ("ollama", "lmstudio")):
+        return say_err(f"--agent is for a provider with an API key. {tool} "
+                       + ("works in a folder with: jarvis-do --engine codex" if tool == "codex" else
+                          "is on this computer: jarvis-models local on" if tool in API_TOOLS else "only answers a prompt."), 2)
     if tool in CLI_TOOLS:
         import shutil
         for name, m in json.loads(json.dumps(CLI_TOOLS[tool]["models"])).items():
@@ -1588,6 +1763,36 @@ def cmd_connect(argv):
             notes.append(f"The {tool} command isn't installed yet: nothing goes there until it is.")
         else:
             notes.append(f"If you haven't yet: {CLI_TOOLS[tool]['signin']}. Then check it: jarvis-models test {next(iter(add))}")
+    elif o.get("agent"):
+        # Claude Code runs that provider's model: it reads the code, edits files and uses tools, like a Claude model
+        p = API_TOOLS[tool]
+        url = (o.get("url") or p.get("agent_url") or "").rstrip("/")
+        if not host_port(url):
+            return say_err(f"Say where {'it' if tool == 'api' else p['what']} speaks the Anthropic Messages API (the address "
+                           f"Claude Code is pointed at): jarvis-models connect {tool} --agent --url https://HOST/anthropic --model NAME" if not url
+                           else f"That isn't a web address: {url}")
+        if is_here(url):
+            return say_err("That address is on this computer. A model here is switched on with: jarvis-models local on --url "
+                           f"{url} --model NAME")
+        model, name = o.get("model"), o.get("name") or tool
+        if not model:
+            return say_err(f"Say which of its models: jarvis-models connect {tool} --agent --model NAME   (the name {p['what']} uses for it)")
+        m = {"engine": "local", "provider": tool, "model": model, "url": url, "label": f"{model} ({tool}, through Claude Code)",
+             "rank": 2, "cost": "metered", "tools": True, "permission_mode": "acceptEdits", "sandbox": True}
+        if o.get("small-model"):
+            m["small_model"] = o["small-model"]
+        var = o.get("key-env") or p.get("key_env")
+        if var:
+            m["key_env"] = var
+        if not ((var and (os.environ.get(var) or kit_env().get(var))) or (KEYS / name).is_file()):
+            notes.append(f"It needs an API key: jarvis-models key {name}   (paste it when asked; it is kept in a file only you can read)")
+        notes.append(f"Check it: jarvis-models test {name}")
+        notes.append(f"Use it: jarvis-models code {name} (Claude Code on it, in this folder), jarvis-do --model {name} \"task\" "
+                     f"(a background job), its name in Jarvis Chat's menu, or a rule: jarvis-models rule <feature> {name}")
+        notes.append("What it is sent (the prompt, the files it reads) goes to that provider, and it is paid per use. By itself "
+                     "it edits files in the folder of the call and runs commands inside the sandbox (no network, no reading "
+                     "of the kit's keys). More, such as an MCP server, is yours to allow: \"allow\" in models.json (docs/MODELS.md).")
+        add[name] = m
     else:
         p = API_TOOLS[tool]
         url = api_base(o.get("url") or p["url"])
@@ -1633,16 +1838,19 @@ def cmd_connect(argv):
             return (f"\"models\" in {home_short(c.path)} isn't a list of models. Fix it first.", 1)
         for n, m in add.items():
             old = models.get(n)
-            if isinstance(old, dict) and old.get("engine") != m["engine"]:
+            if isinstance(old, dict) and (old.get("engine") != m["engine"] or bool(old.get("provider")) != bool(m.get("provider"))):
                 return (f"There is already a model called {n} ({old.get('engine') or 'claude'}). Give this one another name: --name NAME", 1)
-            if isinstance(old, dict):   # connected before: keep what you changed (what it takes, its rank)
-                m = {**m, **{k: old[k] for k in ("takes", "rank", "cost", "max_chars", "enabled") if k in old and not (k == "rank" and "rank" in o)}}
+            if isinstance(old, dict):   # connected before: keep what you changed (what it takes, its rank, how it may act)
+                kept = ("takes", "rank", "cost", "max_chars", "enabled") + (("permission_mode", "sandbox", "allow", "deny") if m.get("provider") else ())
+                m = {**m, **{k: old[k] for k in kept if k in old and not (k == "rank" and "rank" in o)}}
+                add[n] = m
             models[n] = m
         lines = []
         for n, m in add.items():
             t = m.get("takes")
             lines.append(f"{n} is connected: {m['label']}. "
-                         + (f"It takes {takes_in_words(t)} that need nothing but an answer." if t else "It is given nothing by itself."))
+                         + ("Claude Code runs it, with tools, when a call names it or a rule sends work there." if m.get("provider")
+                            else f"It takes {takes_in_words(t)} that need nothing but an answer." if t else "It is given nothing by itself."))
         return "\n".join(lines)
 
     cfg, rc = edit(change)
@@ -1650,7 +1858,7 @@ def cmd_connect(argv):
         return rc
     for n in notes:
         print(n)
-    if o.get("one-of-many"):
+    if o.get("one-of-many") or o.get("agent"):
         return 0
     print(f"Change what it takes: jarvis-models give {next(iter(add))} <kinds of task>   (jarvis-models list shows it all)")
     if cfg.routing != "on":
@@ -1667,7 +1875,7 @@ def cmd_disconnect(argv):
         models = d.get("models")
         if not isinstance(models, dict) or name not in c.models:
             return (f"There's no model called {name} (jarvis-models list shows yours).", 1)
-        if c.engine(name) not in RUN_ENGINES:
+        if c.engine(name) not in RUN_ENGINES and not c.remote(name):
             return (f"{name} is a {c.engine(name)} model: it isn't one of the tools connect adds."
                     + (" Switch it off: jarvis-models local off" if c.engine(name) == "local" else ""), 1)
         if "models" not in c.raw:   # the kit's defaults were in use: write them down first
@@ -1741,6 +1949,9 @@ def cmd_give(argv):
             return (f"{name} is a Claude model: the table says what it takes (jarvis-models list).", 1)
         if "models" not in c.raw:
             d["models"] = json.loads(json.dumps(DEFAULTS["models"]))
+        if c.remote(name):
+            return (f"{name} runs on a provider's server, so nothing goes there by itself. Name it (jarvis-do --model {name}) "
+                    f"or give it a rule: jarvis-models rule <feature> {name}", 1)
         if eng == "local":   # run through Claude Code: all of them follow local_rule
             if "nothing" in kinds:
                 return ("A local model that is switched on takes what local_rule says. Switch it off: jarvis-models local off", 1)
@@ -2109,7 +2320,508 @@ def cmd_savings(argv):
     return 0
 
 
-COMMANDS = {"list": cmd_list, "route": cmd_route, "explain": cmd_explain, "set": cmd_set, "local": cmd_local,
+def cmd_code(argv):
+    """Claude Code itself, on one of your models, in this folder: for you to work with, in the terminal."""
+    cfg = Config()
+    if not argv or argv[0].startswith("-") or argv[0] not in cfg.models:
+        names = [n for n in cfg.models if cfg.engine(n) in KIT_ENGINES and cfg.enabled(n)]
+        return say_err("usage: jarvis-models code <name> [anything Claude Code takes]   (one of: " + ", ".join(names) + ")", 2)
+    name = argv[0]
+    if cfg.engine(name) not in KIT_ENGINES:
+        return say_err(f"{name} only reads a prompt and answers: jarvis-models ask --model {name} \"your question\"")
+    ok, why = available(cfg, name)
+    if not ok:
+        return say_err(f"{name} can't take it now: {why}")
+    import shutil
+    claude = shutil.which("claude")
+    if not claude:
+        return say_err("Claude Code isn't installed (jarvis doctor says how).")
+    env = {**os.environ, **cfg.env_for(name)}
+    for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):   # started from inside another session: this is its own
+        env.pop(k, None)
+    cmd = [claude, "--model", cfg.model_id(name), *cfg.args_for(name), *argv[1:]]
+    if os.environ.get("JARVIS_MODELS_CODE_DRYRUN"):   # tests: say what would run (never the key)
+        print(json.dumps({"cmd": cmd[1:], "env": {k: ("<key>" if k == "ANTHROPIC_AUTH_TOKEN" and cfg.remote(name) else v)
+                                                   for k, v in cfg.env_for(name).items()}}, ensure_ascii=False))
+        return 0
+    sys.stdout.flush()
+    os.execvpe(claude, cmd, env)
+
+
+# ---------------------------------------------------------------------------------------------- review
+# jarvis-models review <name>: that model reads one project and says what it thinks of the code. It is handed a copy
+# of that folder, made for this review, and nothing else. Claude Code runs in the copy with the tools that read files
+# only (no commands, no edits, no network, no connectors), kept to that folder (--restricted), and without your own
+# CLAUDE.md, memory, skills, plugins and hooks (--safe-mode): what goes along is the review's own brief, not your
+# setup. So a model on a provider's server sees that project and no other file of yours.
+# The copy holds what git tracks in that folder and the new files git doesn't ignore, as they are now. Left out:
+# files that hold keys, going by their name (.env, *.pem ...) or by what is in them (a private key, a provider's
+# token), files over 1 MB, images and whatever else isn't text, links, and another repository kept inside it.
+REVIEW_TIMEOUT = 1800
+REVIEW_FILE_MAX = 1_000_000
+REVIEW_FILES_MAX = 20000
+REVIEW_BYTES_MAX = 150_000_000
+REVIEW_TOOLS = "Read,Glob,Grep"
+REVIEW_NOTES = ".jarvis-review"   # in the copy: what changed since --base
+KEY_NAMES = (".env", ".env.*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx", "*.ovpn",
+             "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".npmrc", ".netrc", ".pypirc", ".htpasswd",
+             ".git-credentials", "kubeconfig", "*.tfstate", "*.tfstate.*", "*.tfvars", "*.mobileprovision",
+             "credentials", "credentials.json", "credentials.yml", "credentials.yaml", "credentials.toml",
+             "credentials.ini", "secrets", "secrets.json", "secrets.yml", "secrets.yaml", "secrets.toml", "secrets.ini",
+             "*.secret", "*.secrets", "service-account*.json", "service_account*.json")
+KEY_FOLDERS = (".ssh", ".aws", ".gnupg")
+# a folder git doesn't know: what is never the project's own code
+NOT_THE_CODE = (".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
+                ".ruff_cache", ".tox", ".next", ".nuxt", ".svelte-kit", ".turbo", ".cache", ".parcel-cache", ".gradle",
+                "Pods", "DerivedData", ".idea", ".terraform", ".vercel")
+NOT_TEXT = frozenset("""
+    .png .jpg .jpeg .gif .webp .ico .icns .bmp .tif .tiff .heic .psd .ai .sketch .fig .svg
+    .woff .woff2 .ttf .otf .eot .mp3 .mp4 .mov .avi .mkv .wav .ogg .flac .m4a .webm
+    .zip .gz .tgz .bz2 .xz .7z .rar .tar .jar .war .dmg .iso .pkg .deb .rpm
+    .exe .dll .so .dylib .a .o .obj .class .pyc .pyo .wasm .bin .dat .map
+    .pdf .doc .docx .xls .xlsx .ppt .pptx .odt .ods .pages .numbers
+    .sqlite .sqlite3 .db .mdb .parquet .feather .npy .npz .pkl .pickle .h5 .onnx .pt .pth .safetensors .gguf .tflite .pb
+    """.split())
+# What a real key looks like inside a file: a private key, or a provider's token by its shape.
+KEY_SHAPES = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|\bsk-[A-Za-z0-9_-]{32,}"
+    r"|\b[sr]k_live_[A-Za-z0-9]{16,}"
+    r"|\bwhsec_[A-Za-z0-9]{24,}"
+    r"|\bAKIA[0-9A-Z]{16}\b"
+    r"|\bgh[pousr]_[A-Za-z0-9]{36,}"
+    r"|\bgithub_pat_[A-Za-z0-9_]{40,}"
+    r"|\bxox[abprs]-[A-Za-z0-9-]{20,}"
+    r"|\bxai-[A-Za-z0-9]{40,}"
+    r"|\beyJ[A-Za-z0-9_-]{10,}\.(eyJ[A-Za-z0-9_-]{10,})\.[A-Za-z0-9_-]{10,}")
+REVIEW_BRIEF = """You are reviewing the code of a software project for its owner. The project is the current folder: a copy of its files, made for this review.
+
+You can only read the files here (Read, Glob, Grep). You cannot run commands, change files or reach the network, and nothing outside this folder opens, so do not try.
+
+How to work:
+- Start with the README and the layout of the folder, then read the code that matters most.
+- Read a file before you judge it, and check who calls a function before you call it a bug.
+- Report only what you are sure of after reading the code. Give the file and the line for every point.
+
+Write the review in Markdown, in the language of the request:
+1. In two or three sentences: what the project does, and the state of its code.
+2. "Must fix": bugs, security holes, lost data, what breaks for the people who use it. For each one: file:line, what goes wrong and when (one concrete case), and the fix.
+3. "Should fix": weak spots, such as a missing check, fragile code, a test that misses the point.
+4. "Worth a look": smaller things, one line each.
+5. "Not read": the parts you left out.
+Leave a section out when it is empty. Do not pad, do not praise, and do not repeat the code back. If the code holds a password or a key, say where it is and never quote it."""
+REVIEW_COPY_NOTE = ("This folder is a copy made for the review. It leaves out files with keys (.env and the like), images and "
+                    "other files that aren't text, very large files and what git ignores: that they are missing is not a finding.")
+
+
+def holds_key(text):
+    """Is there something in this text with the shape of a real key?"""
+    for m in KEY_SHAPES.finditer(text):
+        s = m.group(0)
+        if s.startswith("sk-") and sum(c.isdigit() for c in s) < 4:
+            continue   # a long name with dashes (a CSS class), not a key
+        if s.startswith("eyJ"):
+            # a signed token: the ones in a web page's code are public, one with a service's full rights is not
+            import base64
+            body = m.group(1)
+            try:
+                said = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)).decode("utf-8", "replace")
+            except ValueError:
+                continue
+            if not re.search(r'"role"\s*:\s*"service_role"', said):
+                continue
+        return True
+    return False
+
+
+def key_name(rel):
+    """Does this path, by its name alone, say it holds keys?"""
+    parts = rel.replace("\\", "/").split("/")
+    name = parts[-1].lower()
+    return any(p in KEY_FOLDERS for p in parts[:-1]) or any(fnmatch.fnmatchcase(name, g) for g in KEY_NAMES)
+
+
+def review_git(folder, *args, timeout=300):
+    """What that git command prints in the folder, or None when it fails (no git, not a repository, no such commit)."""
+    import subprocess
+    try:
+        r = subprocess.run(["git", "-C", folder, *args], capture_output=True, timeout=timeout,
+                           stdin=subprocess.DEVNULL, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.decode("utf-8", "surrogateescape") if r.returncode == 0 else None
+
+
+def review_files(folder):
+    """The files of that folder a review may be handed, as paths from it, and whether git said so: what git tracks
+    there plus the new files it doesn't ignore. A folder git doesn't know: all of it but what is never a project's code."""
+    listed = review_git(folder, "ls-files", "-z", "-co", "--exclude-standard")
+    if listed is not None:
+        return sorted({p for p in listed.split("\0") if p}), True
+    out = []
+    for root, dirs, names in os.walk(folder):
+        dirs[:] = sorted(d for d in dirs if d not in NOT_THE_CODE and not os.path.islink(os.path.join(root, d)))
+        rel = os.path.relpath(root, folder)
+        out += [n if rel == "." else os.path.join(rel, n) for n in sorted(names)]
+        if len(out) > REVIEW_FILES_MAX * 5:
+            break
+    return out, False
+
+
+def review_copy(folder, dest):
+    """Copy what a review may read of the folder into dest. {"files": [paths], "bytes", "git", "tops": {first folder:
+    how many}, "left": what stayed behind and why} or {"error"}."""
+    paths, git = review_files(folder)
+    left = {"keys": [], "inside": [], "big": [], "not_text": 0, "links": 0, "repos": 0}
+    files, size, tops, root = [], 0, {}, os.path.realpath(folder) + os.sep
+    for rel in paths:
+        parts = rel.replace("\\", "/").split("/")
+        src = os.path.join(folder, rel)
+        if os.path.isabs(rel) or ".." in parts:
+            continue
+        if os.path.islink(src) or not os.path.realpath(src).startswith(root):
+            left["links"] += 1   # a link can point anywhere on this computer
+            continue
+        if os.path.isdir(src):
+            left["repos"] += 1   # another repository kept inside this one
+            continue
+        if not os.path.isfile(src):
+            continue             # deleted, and not committed yet
+        if key_name(rel):
+            left["keys"].append(rel)
+            continue
+        if os.path.splitext(parts[-1].lower())[1] in NOT_TEXT:
+            left["not_text"] += 1
+            continue
+        try:
+            if os.path.getsize(src) > REVIEW_FILE_MAX:
+                left["big"].append(rel)
+                continue
+            with open(src, "rb") as f:
+                data = f.read(REVIEW_FILE_MAX + 1)
+        except OSError:
+            continue
+        if b"\0" in data[:8192]:
+            left["not_text"] += 1
+            continue
+        if holds_key(data.decode("utf-8", "ignore")):
+            left["inside"].append(rel)
+            continue
+        if len(files) >= REVIEW_FILES_MAX or size + len(data) > REVIEW_BYTES_MAX:
+            return {"error": f"that is more than one review can take (over {REVIEW_FILES_MAX:,} files or "
+                             f"{REVIEW_BYTES_MAX // 1_000_000} MB of text): point it at a part of it, with --cwd"}
+        out = os.path.join(dest, rel)
+        try:
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, "wb") as f:
+                f.write(data)
+        except OSError as e:
+            return {"error": f"couldn't make the copy ({e})"}
+        files.append(rel)
+        size += len(data)
+        top = parts[0] + "/" if len(parts) > 1 else "."
+        tops[top] = tops.get(top, 0) + 1
+    return {"files": files, "bytes": size, "git": git, "tops": tops, "left": left}
+
+
+def review_changes(folder, dest, base, files):
+    """What changed in the folder since base, written into the copy for the model to start from: the commits, the
+    names, and the changes themselves to the files that are in the copy (work not committed yet too).
+    ({"changed", "new", "gone", "commits"}, "") or (None, why not)."""
+    if review_git(folder, "rev-parse", "--verify", "--quiet", base + "^{commit}") is None:
+        return None, f"git doesn't know {base} in {home_short(folder)} (a branch, a tag or a commit)"
+    start = (review_git(folder, "merge-base", base, "HEAD") or "").strip() or base
+    have = set(files)
+    names = [n for n in (review_git(folder, "diff", "--name-only", "-z", "--relative", start, "--", ".") or "").split("\0") if n]
+    changed = [n for n in names if n in have]
+    gone = [n for n in names if not os.path.lexists(os.path.join(folder, n)) and not key_name(n)]
+    new = [n for n in (review_git(folder, "ls-files", "-z", "-o", "--exclude-standard") or "").split("\0") if n in have]
+    if not changed and not new and not gone:
+        return None, f"nothing changed there since {base}"
+    diff = ""
+    for i in range(0, len(changed), 200):
+        diff += review_git(folder, "diff", "--relative", "--no-color", "--no-ext-diff", "--no-textconv", start, "--",
+                           *changed[i:i + 200]) or ""
+    # a line that was taken out can still hold the key it had: that file's changes stay behind
+    diff = "".join(p for p in re.split(r"(?m)^(?=diff --git )", diff) if p and not holds_key(p))
+    commits = [l for l in (review_git(folder, "log", "--oneline", "--no-decorate", f"{start}..HEAD", "--", ".") or "").splitlines() if l]
+    notes = [f"# What changed since {base}", ""]
+    for title, rows in (("Commits", commits), ("Changed files", changed), ("New files, not in git yet", new), ("Deleted files", gone)):
+        if rows:
+            notes += [f"## {title}", ""] + [f"- {r}" for r in rows] + [""]
+    notes += ["The changes themselves are in changes.diff, next to this file. Work that isn't committed yet is in it too.", ""]
+    try:
+        os.makedirs(os.path.join(dest, REVIEW_NOTES), exist_ok=True)
+        for fname, text in (("changes.md", "\n".join(notes)), ("changes.diff", diff)):
+            with open(os.path.join(dest, REVIEW_NOTES, fname), "w", encoding="utf-8", errors="replace") as f:
+                f.write(text)
+    except OSError as e:
+        return None, f"couldn't write what changed into the copy ({e})"
+    return {"changed": len(changed), "new": len(new), "gone": len(gone), "commits": len(commits)}, ""
+
+
+def size_words(n):
+    return f"{n / 1_000_000:.1f} MB" if n >= 1_000_000 else f"{max(1, round(n / 1000))} KB"
+
+
+def review_words(cfg, name, folder, info, changes=None, base=""):
+    """In plain words: what that model is handed, what stays behind, and where it goes."""
+    n, left = len(info["files"]), info["left"]
+
+    def some(rows):
+        return ", ".join(rows[:4]) + (f" and {len(rows) - 4} more" if len(rows) > 4 else "")
+
+    def count(k, one, many):
+        return f"{k} {one if k == 1 else many}"
+    what = count(n, "file", "files") + (" git tracks" if info["git"] else "") + f", {size_words(info['bytes'])}"
+    lines = [f"{cfg.label(name)} gets a copy of {home_short(folder)}: {what}."]
+    if changes:
+        lines.append(f"It is asked about what changed since {base}: " + ", ".join(
+            w for w in (count(changes["changed"], "changed file", "changed files") if changes["changed"] else "",
+                        count(changes["new"], "new file", "new files") if changes["new"] else "",
+                        count(changes["gone"], "deleted file", "deleted files") if changes["gone"] else "") if w) + ".")
+    out = []
+    if left["keys"]:
+        out.append(f"{count(len(left['keys']), 'key file, by its name', 'key files, by their names')} ({some(left['keys'])})")
+    if left["inside"]:
+        out.append(f"{count(len(left['inside']), 'file', 'files')} with what looks like a key inside ({some(left['inside'])})")
+    if left["not_text"]:
+        out.append(count(left["not_text"], "file that isn't text", "files that aren't text"))
+    if left["big"]:
+        out.append(f"{count(len(left['big']), 'file', 'files')} over 1 MB ({some(left['big'])})")
+    if left["links"]:
+        out.append(count(left["links"], "link", "links"))
+    if left["repos"]:
+        out.append(count(left["repos"], "other repository inside it", "other repositories inside it"))
+    if out:
+        lines.append("Left out: " + "; ".join(out) + ".")
+    where = (f"What it reads goes to {cfg.models[name].get('provider')}'s server." if cfg.remote(name)
+             else "Nothing leaves this computer." if cfg.here(name) else "")
+    lines.append("It can read that copy and nothing else on this computer, and it runs no commands." + (" " + where if where else ""))
+    return "\n".join(lines)
+
+
+def review_steps(ev, dest):
+    """What the model did in one line of Claude Code's stream: ("reads", file), ("looks for", pattern), ("lists", pattern)."""
+    out = []
+    content = (ev.get("message") or {}).get("content") if ev.get("type") == "assistant" and isinstance(ev.get("message"), dict) else None
+    for b in content if isinstance(content, list) else []:
+        if not (isinstance(b, dict) and b.get("type") == "tool_use" and isinstance(b.get("input"), dict)):
+            continue
+        tool, arg = b.get("name"), b["input"]
+        if tool == "Read" and arg.get("file_path"):
+            path = str(arg["file_path"])
+            for root in (dest, os.path.realpath(dest)):
+                if path.startswith(root + os.sep):
+                    path = path[len(root) + 1:]
+            out.append(("reads", path))
+        elif tool == "Grep" and arg.get("pattern"):
+            out.append(("looks for", str(arg["pattern"])[:80]))
+        elif tool == "Glob" and arg.get("pattern"):
+            out.append(("lists", str(arg["pattern"])[:80]))
+    return out
+
+
+def review_usage(cfg, name, data, ms, ok, error=""):
+    """One line in the usage file, like every other call of Jarvis's."""
+    u = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    line = {"ts": int(time.time()), "feature": f"review:{name}", "model": cfg.model_id(name),
+            "in": u.get("input_tokens") or 0, "out": u.get("output_tokens") or 0,
+            "cache_read": u.get("cache_read_input_tokens") or 0, "cache_write": u.get("cache_creation_input_tokens") or 0,
+            # the price Claude Code works out is Claude's: it says nothing about another provider's bill
+            "cost": (data.get("total_cost_usd") or 0) if cfg.engine(name) == "claude" else 0,
+            "ms": ms, "ok": ok, "route": name, "engine": cfg.engine(name)}
+    if error:
+        line["error"] = error[:200]
+    try:
+        USAGE.parent.mkdir(parents=True, exist_ok=True)
+        with open(USAGE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(line, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def cmd_review(argv):
+    """One of your models reads one project and reviews its code: it gets a copy of that folder and nothing else."""
+    o, rest_ = take(argv, "--cwd", "--base", "--out", "--timeout", flags=("--json", "--dry-run"))
+    cfg = Config()
+    as_json = bool(o.get("json"))
+
+    def fail(msg, code=1):
+        if as_json:
+            print(json.dumps({"ok": False, "error": msg}, ensure_ascii=False))
+            return code
+        return say_err(msg, code)
+    if cfg.error:
+        return fail(cfg.error)
+    if not rest_ or rest_[0].startswith("-") or rest_[0] not in cfg.models or any(a.startswith("--") for a in rest_[1:]):
+        names = [n for n in cfg.models if cfg.engine(n) in KIT_ENGINES and cfg.enabled(n)]
+        return fail("usage: jarvis-models review <name> [--cwd FOLDER] [--base BRANCH] [--out FILE] [--dry-run] [--json] "
+                    "[\"what to look at\"]   (one of: " + ", ".join(names) + ")", 2)
+    name, about = rest_[0], " ".join(rest_[1:]).strip()
+    if cfg.engine(name) not in KIT_ENGINES:
+        return fail(f"{name} only reads a prompt and answers: it can't open a project's files "
+                    f"(git diff | jarvis-models ask --model {name} \"Review this\" hands it one change).")
+    if cfg.engine(name) == "local" and not cfg.can(name, "tools"):
+        return fail(f"{name} isn't set up to use tools (\"tools\": true in models.json), so it can't open a project's files.")
+    folder = os.path.realpath(os.path.expanduser(o.get("cwd") or "."))
+    if not os.path.isdir(folder):
+        return fail(f"there is no folder {o.get('cwd')}")
+    if (os.path.realpath(str(HOME)) + os.sep).startswith(folder.rstrip(os.sep) + os.sep):
+        return fail(f"{home_short(folder)} is not one project: name the folder of the project it may read (--cwd FOLDER).")
+    try:
+        timeout = max(30.0, float(o.get("timeout") or REVIEW_TIMEOUT))
+    except ValueError:
+        timeout = REVIEW_TIMEOUT
+    import shutil
+    import signal
+    import subprocess
+    import tempfile
+
+    def leave(signum, frame):   # told to stop (a job that is stopped, a terminal that closes): clean up first
+        sys.exit(128 + signum)
+    for sig in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, sig):
+            signal.signal(getattr(signal, sig), leave)
+    tmp = tempfile.mkdtemp(prefix="jarvis-review-")
+    try:
+        project = re.sub(r"[^A-Za-z0-9._-]+", "-", os.path.basename(folder)).strip("-.") or "project"
+        dest = os.path.join(os.path.realpath(tmp), project)
+        os.mkdir(dest)
+        info = review_copy(folder, dest)
+        if info.get("error"):
+            return fail(f"{home_short(folder)}: {info['error']}")
+        if not info["files"]:
+            return fail(f"there is nothing to review in {home_short(folder)}: no file with code that git tracks, or doesn't ignore.")
+        changes, base = None, (o.get("base") or "").strip()
+        if base:
+            if not info["git"]:
+                return fail(f"{home_short(folder)} isn't a git repository: --base needs one.")
+            changes, why = review_changes(folder, dest, base, info["files"])
+            if not changes:
+                return fail(why)
+        words = review_words(cfg, name, folder, info, changes, base)
+        plan = {"ok": True, "name": name, "model": cfg.model_id(name), "folder": folder, "git": info["git"],
+                "files": len(info["files"]), "bytes": info["bytes"], "folders": info["tops"], "left_out": info["left"],
+                "leaves_this_computer": cfg.remote(name) or cfg.engine(name) == "claude"}
+        if changes:
+            plan["base"], plan["changes"] = base, changes
+        if o.get("dry-run"):
+            if as_json:
+                print(json.dumps(plan, ensure_ascii=False))
+                return 0
+            print(words)
+            print("In it: " + ", ".join(f"{k} {v}" for k, v in sorted(info["tops"].items(), key=lambda kv: (-kv[1], kv[0]))[:12])
+                  + (" ..." if len(info["tops"]) > 12 else ""))
+            print("Nothing was sent. Without --dry-run the review starts.")
+            return 0
+        ok, why = available(cfg, name)
+        if not ok:
+            return fail(f"{name} can't take it now: {why}")
+        claude = shutil.which("claude")
+        if not claude:
+            return fail("Claude Code isn't installed (jarvis doctor says how).")
+        if changes:
+            prompt = (f"Review what changed in this project since {base}. Start with {REVIEW_NOTES}/changes.md (the commits and "
+                      f"the files) and {REVIEW_NOTES}/changes.diff (the changes themselves). Then read the changed files in "
+                      "full, and the code that uses them. Report on the changes: leave the code they didn't touch alone, "
+                      "unless a change breaks it.")
+        else:
+            prompt = "Review the code of this project."
+        if about:
+            prompt += f"\n\nLook at this above all: {about}"
+        prompt += "\n\n" + REVIEW_COPY_NOTE
+        env = {**os.environ, **cfg.env_for(name)}
+        for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):   # started from inside another session: this is its own
+            env.pop(k, None)
+        cmd = [claude, "-p", prompt, "--model", cfg.model_id(name), "--system-prompt", REVIEW_BRIEF,
+               "--restricted", "--strict-mcp-config", "--safe-mode", "--disable-slash-commands", "--tools", REVIEW_TOOLS,
+               "--permission-mode", "dontAsk", "--permission-prompts", "none", "--no-session-persistence",
+               "--output-format", "stream-json", "--verbose"]   # one line per step, so a long review shows where it is
+        shows = not as_json and sys.stderr.isatty()
+        if not as_json:
+            print(words, file=sys.stderr)
+            sys.stderr.flush()
+        t0, data, err, text, opened, steps, late = time.time(), {}, "", "", [], 0, []
+        try:
+            with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as said:
+                # in a process group of its own, so that stopping it stops whatever it started too
+                p = subprocess.Popen(cmd, cwd=dest, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=said,
+                                     text=True, encoding="utf-8", errors="replace", start_new_session=os.name != "nt")
+
+                def stop(timed=True):
+                    if timed:
+                        late.append(1)
+                    try:
+                        if os.name != "nt":
+                            os.killpg(p.pid, signal.SIGKILL)
+                        else:
+                            p.kill()
+                    except OSError:
+                        pass
+                import threading
+                clock = threading.Timer(timeout, stop)
+                clock.daemon = True
+                clock.start()
+                try:
+                    for line in p.stdout:
+                        try:
+                            ev = json.loads(line)
+                        except ValueError:
+                            continue
+                        if not isinstance(ev, dict):
+                            continue
+                        if ev.get("type") == "result" or "result" in ev:
+                            data = ev
+                        for step in review_steps(ev, dest):
+                            steps += 1
+                            if step[0] == "reads" and step[1] not in opened:
+                                opened.append(step[1])
+                            if shows:
+                                print(f"  {step[0]} {step[1]}", file=sys.stderr)
+                                sys.stderr.flush()
+                    p.wait()
+                finally:
+                    clock.cancel()
+                    if p.poll() is None:   # stopped half-way (Ctrl-C): it doesn't go on without its caller
+                        stop(False)
+                said.seek(0)
+                complaint = said.read()
+            text = clean_answer(str(data.get("result") or ""))
+            if late:
+                err = (f"it wasn't done in {int(timeout // 60)} minutes" if timeout >= 120 else f"it wasn't done in {int(timeout)} seconds") \
+                    + " (--timeout SECONDS gives it longer)"
+            elif p.returncode != 0 or data.get("is_error") or not text:
+                old = re.search(r"unknown option '?(--[a-z-]+)", complaint)
+                err = (f"this Claude Code doesn't know {old.group(1)}, which a review kept to one folder needs: "
+                       "update it (claude update) and try again") if old \
+                    else (text or last_lines(complaint) or "it gave no answer")
+        except OSError as e:
+            err = f"couldn't start Claude Code ({e})"
+        ms = int((time.time() - t0) * 1000)
+        review_usage(cfg, name, data, ms, not err, err)
+        if err:
+            return fail(f"{name}: {err}")
+        if o.get("out"):
+            try:
+                write_atomically(os.path.expanduser(o["out"]), text + "\n")
+            except OSError as e:
+                return fail(f"the review is done, but couldn't be written to {o['out']} ({e}):\n\n{text}")
+        if as_json:
+            u = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+            print(json.dumps({**plan, "review": text, "read": opened, "steps": steps, "ms": ms,
+                              "in": u.get("input_tokens") or 0, "out": u.get("output_tokens") or 0}, ensure_ascii=False))
+            return 0
+        print(text)
+        print(f"It opened {len(opened)} of the {len(info['files'])} files, in {max(1, round(ms / 60000))} min.", file=sys.stderr)
+        if o.get("out"):
+            print(f"Saved to {home_short(os.path.expanduser(o['out']))}.", file=sys.stderr)
+        return 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+COMMANDS = {"code": cmd_code, "review": cmd_review, "list": cmd_list, "route": cmd_route, "explain": cmd_explain, "set": cmd_set, "local": cmd_local,
             "test": cmd_test, "rule": cmd_rule, "log": cmd_log, "doctor": cmd_doctor, "failed": cmd_failed,
             "connect": cmd_connect, "disconnect": cmd_disconnect, "key": cmd_key, "give": cmd_give, "run": cmd_run,
             "ask": cmd_ask, "savings": cmd_savings, "has": cmd_has}

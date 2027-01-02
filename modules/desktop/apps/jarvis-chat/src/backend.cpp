@@ -430,7 +430,7 @@ QString Backend::promptFor(const QString &text, const QStringList &attachments) 
 }
 
 QStringList Backend::claudeArguments(const QString &sessionId, const QString &model, const QString &effort,
-                                     bool plain) {
+                                     bool plain, const QStringList &more) {
     QStringList args{"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                      "--permission-mode", permissionMode()};
     if (plain)
@@ -446,7 +446,7 @@ QStringList Backend::claudeArguments(const QString &sessionId, const QString &mo
         args << "--effort" << effort;
     if (!sessionId.isEmpty())
         args << "--resume" << sessionId;
-    return args;
+    return args + more;
 }
 
 QStringList Backend::agyArguments(const QString &conversationId, const QString &agyModel, const QString &prompt) {
@@ -718,7 +718,7 @@ QProcessEnvironment Backend::claudeEnvironment(const QProcessEnvironment &base) 
     return env;
 }
 
-// ---- The kit's models: Auto and the ones that run on this computer ----
+// ---- The kit's models: Auto, the ones on this computer and the ones on another provider's server ----
 
 QVariantList Backend::kitModelChoices(const QByteArray &listJson) {
     const QJsonObject registry = QJsonDocument::fromJson(listJson).object();
@@ -730,9 +730,9 @@ QVariantList Backend::kitModelChoices(const QByteArray &listJson) {
         const QJsonObject model = value.toObject();
         const QString name = model.value("name").toString();
         const QString engine = model.value("engine").toString();
-        // Only a model on this computer that Claude Code runs: Claude's and Gemini's have their own entries
-        // already, and the kit's other tools (ChatGPT, an API, ...) answer one prompt at a time, with no thread
-        // for a chat to stay on.
+        // Only a model Claude Code runs through another server, on this computer or a provider's (DeepSeek ...):
+        // Claude's and Gemini's have their own entries already, and the kit's other tools (ChatGPT, an API, ...)
+        // answer one prompt at a time, with no thread for a chat to stay on.
         if (name.isEmpty() || engine != "local" || !model.value("enabled").toBool(true))
             continue;
         list.append(QVariantMap{{"id", "kit:" + name},
@@ -748,7 +748,9 @@ QStringList Backend::routeArguments(const QString &asked, const QString &engine)
     // A chat may use tools, which decides whether a model that can't may take the message.
     QStringList args{"route", "--feature", "chat", "--tools", "some", "--json"};
     if (asked.startsWith("kit:"))
-        args << "--asked" << asked.mid(4);
+        // With the mode this chat runs in: a model on a provider's server can't be run in "auto" (nothing there
+        // checks what it does), so the kit answers with how it may act instead; another mode is kept.
+        args << "--asked" << asked.mid(4) << "--permission-mode" << permissionMode();
     else if (engine == "claude" || engine == "agy" || engine == "local")   // not ChatGPT's or Gemini's: the kit routes no chat there
         args << "--engine" << engine;
     return args;
@@ -931,6 +933,7 @@ void Backend::startRun(ChatSession *chat, const QString &prompt) {
     chat->runModel = ownTool || isRoutedModel(chat->askedModel) ? QString() : chat->askedModel;
     chat->runEnv.clear();
     chat->runPlain = false;
+    chat->runArgs.clear();
     launch(chat);
 }
 
@@ -975,6 +978,7 @@ void Backend::route(ChatSession *chat) {
             chat->runModel.clear();
             chat->runEnv.clear();
             chat->runPlain = false;
+            chat->runArgs.clear();
             // said once, not under every message while it stays that way
             if (c.lastPick != kNoPick)
                 chat->entries.append({{"kind", "notice"},
@@ -989,6 +993,11 @@ void Backend::route(ChatSession *chat) {
             chat->runModel = pick.value("model").toString();
             chat->runEnv = pick.value("env").toObject().toVariantMap();
             chat->runPlain = chat->runEngine == "local" && pick.value("plain").toBool();
+            chat->runArgs.clear();
+            const QJsonArray more = chat->runEngine == "local" ? pick.value("args").toArray() : QJsonArray();
+            for (const auto &value : more)
+                if (value.isString())
+                    chat->runArgs << value.toString();
             const QString label = pick.value("label").toString(pick.value("name").toString());
             const QString why = pick.value("why").toString().simplified();
             // Said when the pick changes, not under every message.
@@ -1088,7 +1097,7 @@ void Backend::launch(ChatSession *chat) {
         process->start(m_paths.gemini, geminiArguments(c.geminiSessionId, chat->runPrompt, chat->runFiles));
     else
         process->start(m_paths.claude, claudeArguments(sessionOf(chat), chat->runModel, chat->runEffort,
-                                                       chat->runEngine == "local" && chat->runPlain));
+                                                       chat->runEngine == "local" && chat->runPlain, chat->runArgs));
     if (chat->process != process)
         return;  // it failed to start and finishRun() already said so
     if (!agy && engine != "gemini")
