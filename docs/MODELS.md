@@ -322,6 +322,13 @@ An API key is never typed into models.json or shown: `jarvis-models key openai` 
 stdin) and keeps it in `~/.config/jarvis/keys/`, a folder only you can read. A variable works too: `"key_env"`
 names it (`OPENAI_API_KEY`, in your environment or in `kit.env`).
 
+The key has to be one for that service's API, which is not always the key its other products hand out. xAI is the
+usual case: its API takes keys that start with `xai-`, from console.x.ai, and a key or token from Grok Build (they
+start with `grok_` or `crsr_`) is refused. When a service refuses a key, `jarvis-models has <tool>`,
+`jarvis-models test <name>` and Jarvis Chat's Settings say that it is the key, in the service's own words, and whose
+key it is when they can tell. A model is named by its id, the way the service writes it (`grok-4.7`, not "Grok 4.7"):
+`jarvis-models has <tool>` lists them once the key is right.
+
 ### 2. What the others can take, and what stays Claude's
 
 Your other tools get **a prompt, and give back an answer. Nothing else.** No tools of Jarvis's, no files, no Gmail

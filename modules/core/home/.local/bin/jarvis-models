@@ -1253,6 +1253,23 @@ def http_json(url, body=None, headers=None, timeout=5):
         return status, raw.decode("utf-8", errors="replace")[:300]
 
 
+KEY_WORDS = r"api[ _-]?key|credential|unauthori[sz]ed|authenticat"
+
+
+def server_said(data):
+    """A server's own words about what went wrong, on one line ("" when it gave none)."""
+    text = None
+    if isinstance(data, dict):
+        e = data.get("error")
+        text = (e if isinstance(e, str) else e.get("message") if isinstance(e, dict) else None) or data.get("message") or data.get("detail")
+    return " ".join(re.sub(r"[^\x20-\x7e\u00a1-\uffff]", " ", text).split())[:200] if isinstance(text, str) else ""
+
+
+def key_refused(status, data):
+    """A server that doesn't take the key. Most answer 401 or 403; xAI answers 400, and only its words say it is the key."""
+    return status in (401, 403) or (status == 400 and bool(re.search(KEY_WORDS, server_said(data), re.I)))
+
+
 def test_local(cfg, name):
     """Lines to print, and whether it works."""
     url, mid = cfg.url(name), cfg.model_id(name)
@@ -1318,7 +1335,7 @@ def test_provider(cfg, name):
             out.append(f"  ✓ {model} answered the way Claude Code talks to it" + (f": \"{said[:60]}\"" if said else ""))
             continue
         detail = (json.dumps(data) if not isinstance(data, str) else data)[:200]
-        if status in (401, 403):
+        if key_refused(status, data):
             out.append(f"  ✗ {who} refused the key ({status}). Give it the right one: jarvis-models key {name}")
         elif status == 404:
             out.append(f"  ✗ {model}: no such model there, or that address doesn't speak the Anthropic Messages API "
@@ -1551,7 +1568,9 @@ API_TOOLS = {
     "deepseek": {"what": "DeepSeek's API", "url": "https://api.deepseek.com/v1", "key_env": "DEEPSEEK_API_KEY",
                  "agent_url": "https://api.deepseek.com/anthropic"},
     "openrouter": {"what": "OpenRouter", "url": "https://openrouter.ai/api/v1", "key_env": "OPENROUTER_API_KEY"},
-    "xai": {"what": "xAI's API", "url": "https://api.x.ai/v1", "key_env": "XAI_API_KEY"},
+    # "other_keys": keys people take for this API's, by how they start, and the product each is really for
+    "xai": {"what": "xAI's API", "url": "https://api.x.ai/v1", "key_env": "XAI_API_KEY", "key_starts": "xai-",
+            "key_from": "console.x.ai", "other_keys": {"grok_": "Grok Build", "crsr_": "Grok Build"}},
     "api": {"what": "any other server that speaks the OpenAI chat API (--url)", "url": ""},
 }
 LOCAL_MAX_CHARS = 12000   # a small model on a laptop reads a few pages; a longer prompt would be cut short unseen
@@ -1560,6 +1579,25 @@ LOCAL_MAX_CHARS = 12000   # a small model on a laptop reads a few pages; a longe
 def is_here(url):
     hp = host_port(url)
     return bool(hp) and hp[0] in HERE
+
+
+def tool_at(url):
+    """The tool of API_TOOLS whose server this address is ("api": none of them)."""
+    return next((t for t, p in API_TOOLS.items() if p.get("url") and api_base(url) == p["url"]), "api")
+
+
+def about_key(tool, key, data=None, url=""):
+    """Why a server refused a key, as far as can be told: "why" in words, "said" (its own words) and, for a key that
+    belongs to another product, "key_for" that product, with what the right keys "key_starts" with and come "key_from"."""
+    p = API_TOOLS.get(tool) or {}
+    who = (url or "It") if tool not in API_TOOLS or tool == "api" else p["what"]
+    said = server_said(data)
+    more = {"said": said} if said else {}
+    other = next((k for start, k in (p.get("other_keys") or {}).items() if key.startswith(start)), "")
+    if other:
+        return {"why": f"That key is for {other}, not for {p['what']}. Its own keys start with {p['key_starts']}: get one at {p['key_from']}.",
+                "key_for": other, "key_starts": p["key_starts"], "key_from": p["key_from"], **more}
+    return {"why": f"{who} refused that key" + (f": {said}" if said else "."), **more}
 
 
 def api_base(url):
@@ -1682,9 +1720,9 @@ def cmd_has(argv):
     o, rest_ = take(argv, "--url", flags=("--json", "--key-stdin"))
     as_json = bool(o.get("json"))
 
-    def answer(ok, why="", reason="", models=(), code=0):
+    def answer(ok, why="", reason="", models=(), code=0, **more):
         if as_json:
-            print(json.dumps({"ok": ok, "models": list(models), **({} if ok else {"why": why, "reason": reason})}, ensure_ascii=False))
+            print(json.dumps({"ok": ok, "models": list(models), **({} if ok else {"why": why, "reason": reason, **more})}, ensure_ascii=False))
             return code
         if not ok:
             return say_err(why, code)
@@ -1714,8 +1752,9 @@ def cmd_has(argv):
     status, data = http_json(f"{url}/models", headers={"authorization": f"Bearer {key or 'local'}"}, timeout=10)
     if status == 200 and isinstance(data, dict) and isinstance(data.get("data"), list):
         return answer(True, models=[str(m.get("id")) for m in data["data"] if isinstance(m, dict) and m.get("id")])
-    if status in (401, 403):
-        return answer(False, f"{p['what']} refused that key.", "key", code=1)
+    if key_refused(status, data):
+        about = about_key(tool, key, data, url)
+        return answer(False, about.pop("why"), "key", code=1, **about)
     if status == 0:
         return answer(False, f"Nothing answers at {url}." + (f" {server_help(url, 'a model')}" if is_here(url) else f" ({data})"),
                       "silent", code=1)
@@ -1746,6 +1785,9 @@ def cmd_connect(argv):
     tool = rest_[0]
     if len(rest_) != 1 or (tool not in CLI_TOOLS and tool not in API_TOOLS):
         return say_err(f"jarvis-models connect: no tool called {' '.join(rest_)}. One of: {', '.join(list(CLI_TOOLS) + list(API_TOOLS))}", 2)
+    if re.search(r"\s", o.get("model") or ""):
+        return say_err(f"\"{o['model']}\" looks like the model's display name. Say its id, the way its provider writes it, without spaces"
+                       + (f" (jarvis-models has {tool} lists them)." if tool in API_TOOLS else "."), 2)
     add, notes = {}, []
     if o.get("agent") and (tool in CLI_TOOLS or tool in ("ollama", "lmstudio")):
         return say_err(f"--agent is for a provider with an API key. {tool} "
@@ -2006,8 +2048,10 @@ def run_api(cfg, name, prompt, system, timeout):
     detail = (json.dumps(data) if not isinstance(data, str) else data)[:300]
     if status == 0:
         return {"error": f"no answer from {cfg.url(name)} ({detail})"}
-    if status in (401, 403):
-        return {"error": f"its key wasn't accepted ({status})", "hint": f"Set it again: jarvis-models key {name}"}
+    if key_refused(status, data):
+        about = about_key(tool_at(cfg.url(name)), key, data, cfg.url(name))
+        return {"error": f"its key wasn't accepted ({status})",
+                "hint": (f"{about['why']} Then: " if about.get("key_for") else "Set it again: ") + f"jarvis-models key {name}"}
     if status == 429:
         return {"error": f"its limit is reached (429): {detail}", "limit": True}
     if status == 404:
@@ -2813,7 +2857,8 @@ def cmd_review(argv):
                               "in": u.get("input_tokens") or 0, "out": u.get("output_tokens") or 0}, ensure_ascii=False))
             return 0
         print(text)
-        print(f"It opened {len(opened)} of the {len(info['files'])} files, in {max(1, round(ms / 60000))} min.", file=sys.stderr)
+        took = f"{round(ms / 60000)} min" if ms >= 90000 else f"{max(1, round(ms / 1000))} seconds"
+        print(f"It opened {len(opened)} of the {len(info['files'])} files, in {took}.", file=sys.stderr)
         if o.get("out"):
             print(f"Saved to {home_short(os.path.expanduser(o['out']))}.", file=sys.stderr)
         return 0

@@ -465,7 +465,11 @@ Column {
                     description: form.looking ? qsTr("Asking which models it has…")
                                : form.offered ? ""
                                : form.offer === null ? qsTr("Find the models your key can use, or type one's name.")
-                               : form.offer.reason === "key" ? qsTr("It refused that key.")
+                               : form.offer.reason === "key"
+                                     ? (form.offer.key_for ? qsTr("That key is for %1. This service needs a key of its own: they start with %2 and come from %3.")
+                                                                 .arg(form.offer.key_for).arg(form.offer.key_starts || "").arg(form.offer.key_from || "")
+                                        : form.offer.said ? qsTr("It refused that key: %1").arg(form.offer.said)
+                                        : qsTr("It refused that key."))
                                : form.offer.ok ? qsTr("It listed no models. Type the name of one.")
                                : qsTr("It didn't say which models it has. Type the name of one.")
                     descriptionColor: form.offer !== null && !form.offer.ok && !form.looking ? theme.dangerText : theme.text2

@@ -17,6 +17,7 @@ core	jarvis-claim	later	one computer an hour: Task Scheduler's runs don't ask it
 core	jarvis-claude	shared	the slot lock goes through the flock stand-in (tested); test written (tests/windows.sh part 7), not run yet: this PC has no jq
 core	jarvis-clip-hook	later	clipboard watcher: needs a Windows clipboard listener
 core	jarvis-close-app	skipped	closes windows through Hyprland
+core	jarvis-drop	skipped	finds the Wi-Fi address with Linux's ip command; not ported yet
 core	jarvis-fix-screenshare	skipped	restarts the Hyprland screen-share portals
 core	jarvis-crashfix	skipped	reads systemd's journal and core dumps
 core	jarvis-agents	shared	installed, not yet checked on Windows: schedules come from the systemctl stand-in (Task Scheduler)
