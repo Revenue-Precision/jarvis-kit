@@ -120,11 +120,15 @@ RPOST /api/tell '{"id":"sess-4","text":"also add a footer"}' > "$T/remote-notty.
 check "...a live session with no terminal to type into (open in Jarvis Chat) carries on as a job, and its text never goes to the clipboard" "grep -q 'no terminal to type into' '$T/remote-notty.out' && waitfor \"grep -q 'Claude session id sess-4).*also add a footer' '$HR/do.log'\" && ! grep -q 'sess-4|' '$HR/sent.log'"
 # a message carried on as a job shows under the conversation: yours, then the answer (or that it is still working)
 mkdir -p "$RJ/1201-110000-7" "$RJ/1201-110100-8" "$RJ/1201-110200-9"
-echo '{"id":"1201-110000-7","source":"remote","status":"done","spoken":"Booked it.","task":"Carry on the Jarvis Chat conversation called \"Plan the offsite\" (Claude session id jc-old-1); its conversation is in x. The person says, from their phone: book the second one"}' > "$RJ/1201-110000-7/job.json"
+echo '{"id":"1201-110000-7","source":"remote","status":"done","started":"2026-12-01T11:00:00Z","spoken":"Booked it.","task":"Carry on the Jarvis Chat conversation called \"Plan the offsite\" (Claude session id jc-old-1); its conversation is in x. The person says, from their phone: book the second one"}' > "$RJ/1201-110000-7/job.json"
 echo 'Booked the second venue for Friday.' > "$RJ/1201-110000-7/result.md"
-echo '{"id":"1201-110100-8","source":"remote","status":"running","task":"Carry on the Jarvis Chat conversation called \"Plan the offsite\" (Claude session id jc-old-1); its conversation is in x. The person says, from their phone: and email the team"}' > "$RJ/1201-110100-8/job.json"
-echo '{"id":"1201-110200-9","source":"remote","status":"done","spoken":"NOPE","task":"Carry on the session (Claude session id other-1). The person says, from their phone: not this chat"}' > "$RJ/1201-110200-9/job.json"
-# a job from the new year sits below the old year's by name (0101-... < 1231-...) but is newer: it must still be the one shown
+echo '{"id":"1201-110100-8","source":"remote","status":"running","started":"2026-12-01T11:01:00Z","task":"Carry on the Jarvis Chat conversation called \"Plan the offsite\" (Claude session id jc-old-1); its conversation is in x. The person says, from their phone: and email the team"}' > "$RJ/1201-110100-8/job.json"
+echo '{"id":"1201-110200-9","source":"remote","status":"done","started":"2026-12-01T11:02:00Z","spoken":"NOPE","task":"Carry on the session (Claude session id other-1). The person says, from their phone: not this chat"}' > "$RJ/1201-110200-9/job.json"
+# The order is when each job started (its record says), not when its folder last changed: the first job's answer is
+# written after the second one started, and folders made in the same moment have the same time.
+touch "$RJ/1201-110000-7"
+# a job from the new year sits below the old year's by name (0101-... < 1231-...) but is newer: it must still be the one
+# shown. (Its record has no start time, as an old one might: then the folder's own time counts.)
 mkdir -p "$RJ/0101-090000-3"
 echo '{"id":"0101-090000-3","source":"remote","status":"done","spoken":"NEWYEAR","task":"Carry on the Jarvis Chat conversation called \"Plan the offsite\" (Claude session id jc-old-1); its conversation is in x. The person says, from their phone: anything new this year"}' > "$RJ/0101-090000-3/job.json"
 touch "$RJ/0101-090000-3" "$RJ/0101-090000-3/job.json"

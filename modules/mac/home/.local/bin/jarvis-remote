@@ -25,7 +25,7 @@ JARVIS_REMOTE_ASK=0 (the phone can answer and stop, but not hand Jarvis new work
 can read chats but not run Jarvis's commands: agents, routines, switches, updates), JARVIS_REMOTE_SHELL=1 (switch on the
 shell: off unless you do, and then still behind its own code from `jarvis-remote shell-code`),
 JARVIS_REMOTE_JARVIS_CHAT=0 (leave Jarvis Chat's own conversations out of Chats)."""
-import hashlib, hmac, http.server, json, os, re, secrets, shutil, subprocess, sys, tempfile, threading, time
+import datetime, hashlib, hmac, http.server, json, os, re, secrets, shutil, subprocess, sys, tempfile, threading, time
 from http import cookies
 from pathlib import Path
 
@@ -281,14 +281,25 @@ def sessions():
 
 
 def newest_jobs(limit):
-    """Job folders, newest first. Their names start with the month and day (1231-..., 0101-...), so sorting by name puts
-    January below December: the order is the folder's own time."""
-    def when(d):
+    """Job folders, newest first: by when each job started, which its record says. Never by name: names start with the
+    month and day (1231-..., 0101-...), so January would sort below December. And not by the folder's own time alone:
+    that moves when the job writes its answer, and two folders made in the same moment have the same one."""
+    def touched(d):
         try:
             return d.stat().st_mtime
         except OSError:
             return 0
-    return sorted((d for d in JOBS.iterdir() if d.is_dir()), key=when, reverse=True)[:limit]
+
+    def started(d):
+        job = read(d / "job.json", {})
+        said = str(job.get("started") or "") if isinstance(job, dict) else ""
+        try:
+            at = datetime.datetime.fromisoformat(said.replace("Z", "+00:00")).timestamp() if said else touched(d)
+        except ValueError:
+            at = touched(d)
+        return (at, d.name)
+    near = sorted((d for d in JOBS.iterdir() if d.is_dir()), key=touched, reverse=True)[:limit * 2 + 20]   # without opening them all
+    return sorted(near, key=started, reverse=True)[:limit]
 
 
 def jobs():
