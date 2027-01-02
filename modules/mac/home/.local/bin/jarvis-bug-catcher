@@ -167,7 +167,9 @@ except (OSError, subprocess.SubprocessError):
     rows = []
 for row in rows:
     p = row.split("\t")
-    if len(p) == 3 and p[2].startswith("com.jarvis.") and p[1] not in ("0", "-") and not p[2].endswith(me):
+    # p[0] is the pid: a job running now (a service that came back, or one waiting for its setup) only has the exit code of
+    # an earlier run, so it isn't reported again every week; one that keeps crashing is caught between its restarts
+    if len(p) == 3 and p[2].startswith("com.jarvis.") and p[0] == "-" and p[1] not in ("0", "-") and not p[2].endswith(me):
         base = p[2][len("com.jarvis."):]
         log = f"{state_dir}/logs/{base}.log"
         t = tail(log)
