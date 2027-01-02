@@ -2857,7 +2857,8 @@ def cmd_review(argv):
                               "in": u.get("input_tokens") or 0, "out": u.get("output_tokens") or 0}, ensure_ascii=False))
             return 0
         print(text)
-        print(f"It opened {len(opened)} of the {len(info['files'])} files, in {max(1, round(ms / 60000))} min.", file=sys.stderr)
+        took = f"{round(ms / 60000)} min" if ms >= 90000 else f"{max(1, round(ms / 1000))} seconds"
+        print(f"It opened {len(opened)} of the {len(info['files'])} files, in {took}.", file=sys.stderr)
         if o.get("out"):
             print(f"Saved to {home_short(os.path.expanduser(o['out']))}.", file=sys.stderr)
         return 0
